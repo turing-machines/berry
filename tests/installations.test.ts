@@ -1,12 +1,10 @@
-import {taskSources, classified} from './fixtures/task.ts'
 import { developmentAccess } from '../composition/development.ts'
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { ModelCatalog, type GenerationDescriptor, type ClassificationDescriptor } from '../machine/models/catalog.ts'
-import type { ClassificationInput } from '../machine/models/classification.ts'
+import { ModelCatalog, type GenerationDescriptor } from '../machine/models/catalog.ts'
 import type { Generation, GenerationInput, GenerationResult } from '../machine/models/generation.ts'
 import { address, type Json } from '../machine/memory/value.ts'
 import { Memory, reference } from '../machine/memory/memory.ts'
@@ -30,7 +28,6 @@ import { writeFileSync } from 'node:fs'
 import { tool, program, flush } from './helpers.ts'
 import type { ToolResult } from '../machine/control/tool.ts'
 import {Endpoint} from '../machine/endpoint.ts'
-import {parseDocument} from 'yaml'
 
 const javascript = new JavaScript()
 
@@ -719,108 +716,6 @@ export default async function(input, tools) { await Promise.all([tools.first(),t
   release.resolve()
   assert.equal((await running).status, 'completed')
   assert.equal(m.requests.length, 2)
-})
-
-test('development composition independently inspects artifacts, routes review criteria, and uses shared task decisions for acceptance, feedback and blocking', async () => {
-  for (const acceptAt of [1, 2, Infinity, 0]) {
-    const wrongIdentity = acceptAt === 0
-    const problems = wrongIdentity ? [] : ['required_behavior: implement_missing_requirements']
-    let builds = 0, reviews = 0
-    let report: Json = null
-    const m = model(input => {
-      const args = input.input as { previous?: Json; problems?: string[]; evidence: {id: string; content: Json}[] }
-      if (input.instructions === 'Builder') {
-        builds++
-        assert.deepEqual(args.problems, builds === 1 ? [] : problems)
-        if (builds > 1) assert.deepEqual(args.previous, report)
-        return answer(JSON.stringify(report))
-      }
-      throw new Error('Completion review must not invoke generation')
-    })
-    const classifier: ClassificationDescriptor = {connection: 'classifier', version: '1', provider: 'controlled', id: 'classifier',
-      operation: 'classification', input_modalities: ['text'], output_modalities: ['decisions'], interaction: 'request',
-      context_length: 32000, settings: {type: 'object', additionalProperties: false}, defaults: {}, pricing: null, source: 'Controlled classification', observed_at: '2026-09-27'}
-    const catalog = new ModelCatalog([m.catalog.resolve({select: {operation: 'generation'}}, {operation: 'generation', tools: false, structured_output: false}),
-      {descriptor: classifier, classification: {
-        definition: {name: 'classify', description: 'Controlled completion classification', input: {type: 'object'}, output: {type: 'object'}},
-        prepare: input => input as Json,
-        async execute(input) {
-          if ('decision' in (input as ClassificationInput).questions) {
-            const state = ((input as ClassificationInput).state as any).input
-            return classified(input as ClassificationInput, {decision: !state.progress.problems.length ? 'completed' : state.rounds < 3 ? 'continue' : 'blocked',
-              reason: !state.progress.problems.length ? 'goal_met' : state.rounds < 3 ? 'unmet_requirement' : 'no_progress'})
-          }
-          if ('required_behavior' in (input as ClassificationInput).questions) reviews++
-          const {evidence} = ((input as ClassificationInput).state as {input: {evidence: {id: string; content: Json}[]}}).input
-          const sourceReview = 'required_behavior' in (input as ClassificationInput).questions
-          assert.equal(evidence.length, sourceReview ? 4 : 5)
-          assert.ok(evidence.some(item => item.id === 'work'))
-          assert.equal((evidence.find(item => item.id === 'work')!.content as any).executionIds.length, builds,
-            'Independent review must retain every builder attempt, including report-only corrections')
-          assert.ok(evidence.some(item => item.id === 'artifact:1/source:1' && JSON.stringify(item.content).includes('artifact')))
-          if (!sourceReview) assert.ok(evidence.some(item => item.id === 'test:1' && JSON.stringify(item.content).includes('Actual artifact result')))
-          const answers = Object.fromEntries(Object.entries((input as ClassificationInput).questions).map(([name, question]) => {
-            assert.equal(question.type, 'choice')
-            const choice = reviews < acceptAt && name === 'required_behavior' ? 'implement_missing_requirements' : 'complete'
-            return [name, {type: 'choice', choice, confidence: 1,
-              probabilities: Object.fromEntries(Object.keys(question.criteria!).map(label => [label, label === choice ? 1 : 0]))}]
-          }))
-          return {isError: false, content: {answers, usage: {}, metadata: null}}
-        },
-      }}])
-    const requirements = [...developmentNames, 'inspect_services']
-    const grants = ['model', 'classifier', ...requirements], clock = new TestClock()
-    clock.time = Date.now()
-    const machine = await compose(join(directory(), 'state.sqlite'), machine => [...catalog.bindings,
-      tool(async () => ({isError: false, content: {items: []}}), 'inspect_services'),
-      ...developmentTools(developmentAccess(machine), ['model'], { calls: 8, steps: 16, concurrency: 2, timeout: 60000 }, clock)], 2,
-      { load: compositionLoader(catalog, grants, javascript) })
-    try {
-      const root = await machine.prepare(buildComposition([{ path: 'artifact.md', content: `---
-name: artifact
-description: Actual installed evidence.
-language: javascript
----
-export default function(input) { return 'Actual artifact result' }` }], 'artifact'), ['model'])
-      const tools = developmentTools(developmentAccess(machine), ['model'], { calls: 8, steps: 16, concurrency: 2, timeout: 60000 }, clock)
-      const start = tools.find(tool => tool.id === 'start_agent')!
-      assert.ok('tool' in start)
-      const receipt = await start.tool.execute({root, entry:'artifact'}, {id:'review-trial', signal:new AbortController().signal})
-      const trial = (receipt.content as {executionId:string}).executionId
-      await machine.run(trial)
-      if (wrongIdentity) problems.push(
-        `Installation ${trial} has no matching retained composition and sources.`,
-        `report.tests[0] (${JSON.stringify(trial)}) belongs to uninspected installation ${JSON.stringify(root)}; report and test the actual deliverable revision.`,
-      )
-      // A test ID masquerading as an installation must fail identity checks
-      // before invoking the semantic checker.
-      report = { summary:'Artifact assembled', installations:[wrongIdentity ? trial : root], tests:[trial], selections:[] }
-      const sources = ['work', 'step', 'build', 'check', 'check_sources', 'check_runtime'].map(name => {
-        const [, frontmatter, body] = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(readFileSync(`bundles/development/${name}.md`, 'utf8'))!
-        const document = parseDocument(frontmatter!)
-        assert.equal(document.errors.length, 0)
-        if (document.has('model')) {
-          document.deleteIn(['model', 'max_output_tokens'])
-          document.deleteIn(['model', 'effort'])
-          if (document.getIn(['model', 'select', 'interaction']) === 'stream') document.setIn(['model', 'select', 'interaction'], 'request')
-        }
-        if (name === 'build') document.set('tools', ['build_agent', 'prepare_agent', 'start_agent', 'inspect_agent'])
-        return {path:`${name}.md`, content:'---\n' + document.toString({collectionStyle:'block'}) + '---\n'
-          + (name === 'work' || name === 'step' || name.startsWith('check') ? body : 'Builder')}
-      })
-      sources.push(...taskSources(), {path: 'unused.md', content: '---\nname: task_execute\ndescription: Unused general worker\nlanguage: javascript\n---\nexport default () => { throw new Error("Unexpected general work") }'})
-      sources.push({path:'evidence.js',content:readFileSync('bundles/development/evidence.js','utf8')})
-      const composition = await machine.prepare(buildComposition(sources, 'developer_work', [], requirements), grants)
-      const id = await machine.invoke(composition, 'developer_work', { goal: 'Create an artifact.', previous: {} }, {...liveLimits(), calls:120, steps:240})
-      const outcome = await machine.run(id), attempts = wrongIdentity ? 3 : Math.min(acceptAt, 3)
-      const accepted = !wrongIdentity && acceptAt <= 3
-      assert.deepEqual(outcome, {status:'completed', content:{done:accepted, problems:accepted ? [] : problems, report, attempts}})
-      assert.equal(builds, attempts)
-      assert.equal(reviews, wrongIdentity ? 0 : attempts)
-      assert.equal(machine.executions.filter(execution => execution.rootId === id).flatMap(execution => execution.calls).filter(call => call.target?.definition.name === 'inspect_agent').length,
-        (wrongIdentity ? 2 : 3) * attempts)
-    } finally { await machine.close() }
-  }
 })
 
 test('data admission and history exchange preserve content without treating a root as executable', async t => {

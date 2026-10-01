@@ -35,7 +35,7 @@ export class Content {
   }
 
   get(ref: string): Json {
-    if (!this.#allowed.has(ref)) throw new Error('Content address is outside the readable graph')
+    if (!this.#allowed.has(ref)) throw new Error('Content address is outside the readable graph. An address observed in another artifact is not read authority. Use an explicitly granted reader for that artifact, or declare the content dependency before binding this composition.')
     const value = immutable(this.#read(ref))
     if (address(value) !== ref) throw new Error('Content does not match its address')
     return value

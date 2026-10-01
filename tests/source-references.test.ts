@@ -15,6 +15,80 @@ function built(fields:string,extra=[guide]){
     guide:[...composition.sources].find(([,item])=>item.source.definition.name==='ui.guide')?.[0]}
 }
 
+test('declared namespaces survive Markdown relocation across content and callable references',()=>{
+  const worker={path:'workers/run.md',content:`---
+name: workers.run
+description: Return the original value.
+language: javascript
+---
+export default input => input`}
+  const main={path:'patterns/main.md',content:`---
+name: patterns.main
+description: Read one guide and delegate through explicit names.
+model:
+  select:
+    operation: generation
+tools:
+  - workers.run
+output:
+  const: !ref patterns.react
+next: workers.run
+---
+{{patterns.react}}
+Read [[patterns.react]].`}
+  const instruction={path:'patterns/react.md',content:`---
+name: patterns.react
+description: Observe and act.
+---
+Use the latest observation.`}
+  const sources=[main,worker,instruction]
+  const bytes=buildComposition(sources,'patterns.main')
+  const moved=buildComposition(sources.map((source,index)=>({...source,path:`reorganized/${index}/source.md`})),'patterns.main')
+  assert.deepEqual(moved,bytes,'Markdown paths do not contribute namespace prefixes or definition identities')
+  const graph=importBundle(bytes), composition=readComposition(ref=>graph.memory.get(ref),graph.root)
+  const source=composition.routines.find(item=>item.definition.name==='patterns.main')!
+  assert.ok('model' in source)
+  assert.deepEqual(source.tools,['workers.run'])
+  assert.equal(source.next,'workers.run')
+  const ref=[...composition.sources].find(([,item])=>item.source.definition.name==='patterns.react')![0]
+  assert.equal(source.definition.output!.const,ref)
+  assert.equal(source.instructions,`Use the latest observation.\nRead patterns.react — Observe and act. (reference: ${ref}).`)
+  assert.throws(()=>buildComposition(sources,'reorganized.main'),/Unresolved source reference/)
+  assert.throws(()=>buildComposition([...sources,{...instruction,path:'another/react.md'}],'patterns.main'),/Duplicate routine or instruction name/)
+  assert.throws(()=>buildComposition([main,worker,{...instruction,content:instruction.content.replace('name: patterns.react','name: react')}],'patterns.main'),
+    /Unresolved source reference: patterns.react/,'A matching directory must not invent the qualified name')
+})
+
+test('short content names resolve in the declared namespace and fail when globally ambiguous',()=>{
+  const instruction=(name:string)=>({path:name.replaceAll('.','/')+'.md',content:`---\nname: ${name}\ndescription: Local instructions.\n---\n${name}`})
+  const local=instruction('patterns.react'), other=instruction('other.react')
+  const main={path:'unrelated/main.md',content:`---
+name: patterns.main
+description: Resolve a sibling by its declared namespace.
+model:
+  select:
+    operation: generation
+output:
+  const: !ref react
+---
+{{react}}
+[[react]]`}
+  const graph=importBundle(buildComposition([main,local,other],null,['patterns.main']))
+  const source=readComposition(ref=>graph.memory.get(ref),graph.root).exports[0]!
+  assert.ok('model' in source)
+  const target=graph.memory.get(source.definition.output!.const as string) as any
+  assert.equal(target.source.definition.name,'patterns.react')
+  assert.match(source.instructions,/^patterns\.react\npatterns\.react /)
+  assert.throws(()=>buildComposition([{...main,content:main.content.replace('name: patterns.main','name: main')},local,other],null,['main']),
+    /Ambiguous source reference: react/)
+  const qualified={...main,content:main.content.replaceAll('!ref react','!ref other.react').replaceAll('{{react}}','{{other.react}}').replaceAll('[[react]]','[[other.react]]')}
+  const explicit=importBundle(buildComposition([qualified,local,other],null,['patterns.main']))
+  const qualifiedSource=readComposition(ref=>explicit.memory.get(ref),explicit.root).exports[0]!
+  assert.ok('model' in qualifiedSource)
+  const selected=qualifiedSource.definition.output!.const as string
+  assert.equal((explicit.memory.get(selected) as any).source.definition.name,'other.react')
+})
+
 test('one tagged-reference mechanism links schemas, nested data and connection expressions',()=>{
   const b=built(`input: {const: !ref ui.guide}
 output:

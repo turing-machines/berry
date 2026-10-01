@@ -20,7 +20,7 @@ const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'), {openrout
 const {routines} = composeRoutines([parseRoutine(readFileSync('bundles/assistant/choice.md', 'utf8'))], catalog, [], ['openrouter-jev'])
 const routine = routines[0]!
 const machine = await compose(join(directory, 'machine.sqlite'), [...catalog.bindings, routine.binding], 1)
-const candidate = (executionId: string, request: string) => ({executionId, instance: executionId, target: 'developer',
+const candidate = (executionId: string, request: string) => ({executionId, instance: executionId, target: 'agent_builder',
   description: 'Create and revise an application', status: 'idle', input: true, output: true,
   request: {preview: JSON.stringify(request), truncated: false}})
 const diary = candidate('diary-work', 'Create a food diary with photo upload'), meetings = candidate('meeting-work', 'Create a meeting organizer with reminders')
@@ -33,7 +33,7 @@ const crowded = [diary, meetings, ...[
   ['reading-work', 'Create a reading list and book notes application'],
 ].map(([id, request]) => candidate(id!, request!))]
 const cases = [
-  {request: 'Create a new application for planning my hiking trips.', candidates: [diary, meetings], expected: 'new_developer'},
+  {request: 'Create a new application for planning my hiking trips.', candidates: [diary, meetings], expected: 'new_builder'},
   {request: 'In the food diary, add a weekly calorie chart.', candidates: [meetings, diary], expected: 'candidate_2'},
   {request: 'For the meeting organizer, remind me ten minutes before meetings.', candidates: [diary, meetings], expected: 'candidate_2'},
   {request: 'Make its interface prettier.', candidates: [diary, meetings], expected: 'clarify'},

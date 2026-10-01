@@ -72,6 +72,15 @@ export class Presentations {
     window.setMenu(null)
     sender.setWindowOpenHandler(() => ({action: 'deny'}))
     sender.on('will-navigate', (event, url) => { if (new URL(url).origin !== this.#options.origin) event.preventDefault() })
+    // A cross-origin iframe's load event cannot prove that Chromium admitted
+    // the document. Report native failures to this view without weakening CSP.
+    sender.on('did-fail-load', (_event, code, message, url, mainFrame) => {
+      if (mainFrame || code === -3 || sender.isDestroyed()) return
+      try {
+        if (new URL(sender.getURL()).origin !== this.#options.origin) return
+        sender.send('view:frame-failure', {url, code, message})
+      } catch { /* A closing view has no trusted renderer to notify. */ }
+    })
     sender.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
     window.on('close', event => {clearTimeout(geometry); retain(); if (!event?.defaultPrevented) this.#options.disposed?.(view)})
     window.once('closed', () => {

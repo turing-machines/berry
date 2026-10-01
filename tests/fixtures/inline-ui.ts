@@ -25,7 +25,7 @@ export async function inlineUIFixture() {
     let message
     if(interpreted.pending.size) message={role:'assistant',content:'Preparing your form.'}
     else if(last.role==='tool') message={role:'assistant',content:'The form is ready here. Your notes are stored in the machine.'}
-    else message={role:'assistant',content:'Here is an interactive note form.',tool_calls:[{id:'make-form',type:'function',function:{name:'form',arguments:'{}'}}]}
+    else message={role:'assistant',content:'Here is an interactive note form.',tool_calls:[{id:'make-form',type:'function',function:{name:'form',arguments:'{"input":"{}"}'}}]}
     return Response.json({choices:[{message,finish_reason:message.tool_calls?'tool_calls':'stop'}],usage:{prompt_tokens:30,completion_tokens:15}})
   },['openrouter-haiku'])
   const grants=['openrouter-haiku','show_ui','get_state','set_state']

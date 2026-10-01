@@ -269,7 +269,7 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
         // work identities/statuses, but avoid copying every authoring revision
         // and nested inspection into the coordinator again.
         const view = await machine.observe(execution.id, {signal: call.signal, details: {exclude: [
-          'generate', 'classify', 'build_agent', 'prepare_agent', 'inspect_agent', 'start_agent',
+          'generate', 'classify', 'build_agent', 'prepare_agent', 'inspect_agent',
           'write_file', 'edit_file', 'read_text_file', 'create_directory', 'list_directory',
         ]}, ...(args.after === undefined ? {} : {after: args.after as number})})
         return present(view)

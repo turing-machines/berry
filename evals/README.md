@@ -41,7 +41,7 @@ the environment or `.env`. It tests the ordinary owner API and retained public
 output. It is **not** desktop acceptance, exact-answer grading, or evidence that
 a developer has built a working application. Supply a scenario-specific grader
 for those criteria. An optional `assembly` selects another source-snapshot YAML;
-`agent: "developer"` addresses the shipped developer on the same assembly.
+`agent: "agent_builder"` addresses the shipped Agent Builder on the same assembly.
 
 To evaluate a previously built agent, use `bundle` with an input JSON file:
 
@@ -72,7 +72,7 @@ is not Windows crash containment; use DesktopDriver for native product journeys.
 ## Ownership and reproducibility
 
 The [presentation application stress scenario](scenarios/presentations/README.md)
-uses the shipped developer in an isolated Windows desktop, then exercises the
+uses the shipped Agent Builder in an isolated Windows desktop, then exercises the
 created editor's live agent, manual edits, editable PPTX export and restart.
 Its market research, exact English request and acceptance boundaries are tracked
 beside the scenario. Run it by source path with `--desktop` and `--resource`.
@@ -183,6 +183,17 @@ its failure in an experiment. A consecutive streak resets after failure or a
 changed variant. Do not combine different revisions into five consecutive passes.
 
 ## Add a scenario
+
+The composition-pattern selector has a focused live API evaluation:
+
+```sh
+npm run eval -- run evals/scenarios/patterns.ts --resource eval-laptop
+```
+
+It starts only Jev and the shipped choose_pattern/content closure on an isolated
+machine. Twelve named, behavioral and comparative requests check selection and
+exact load results. This is selector evidence; it does not evaluate the task
+quality of agents authored from the guides or satisfy a desktop product gate.
 
 Export `scenario({...})` from a TypeScript module, with:
 

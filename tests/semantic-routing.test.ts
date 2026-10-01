@@ -32,7 +32,7 @@ test('ordinary native router preserves requests, selects one of parallel instanc
   const script = new JavaScript(), clock = new TestClock()
   const history = await History.open(new MemoryStore(), () => 'native-routing-test'), bindings = new Bindings([])
   const control = await Control.open(history, bindings, clock, 1), machine = new Machine(control, undefined, new State(history))
-  const communication = new Communication(machine, clock, [...communicationNames, 'developer'], {version: 'test', entries: () => [{name: 'developer', target: 'developer', permissions: []}]})
+  const communication = new Communication(machine, clock, [...communicationNames, 'agent_builder'], {version: 'test', entries: () => [{name: 'agent_builder', target: 'agent_builder', permissions: []}]})
   const received: {id: string; value: Json}[] = [], decisions: string[] = [], evidencePages: {incomplete: boolean; candidates: unknown[]}[] = []
   const generator: Generation = {definition: {name: 'generate', description: 'Controlled conversation'}, prepare: input => input,
     async execute(args) {
@@ -47,7 +47,7 @@ test('ordinary native router preserves requests, selects one of parallel instanc
       const evidence = (input.state as {input: {request: string; incomplete: boolean; candidates: {request?: {preview: string}}[]}}).input
       evidencePages.push(evidence)
       const index = evidence.candidates.findIndex(item => item.request?.preview.includes('diary'))
-      const choice = evidence.request.startsWith('Create') ? 'new_developer'
+      const choice = evidence.request.startsWith('Create') ? 'new_builder'
         : evidence.request.startsWith('In the diary') ? `candidate_${index + 1}` : 'clarify'
       decisions.push(choice)
       return {isError: false, content: {answers: Object.fromEntries(Object.entries(input.questions).map(([name, question]) => {
@@ -57,7 +57,7 @@ test('ordinary native router preserves requests, selects one of parallel instanc
     }}
   const catalog = new ModelCatalog([{descriptor, generation: generator}, {descriptor: classifier, classification: choose}])
   const context = contextTool({atCall: id => machine.queries.atCall(id), value: ref => machine.value(ref)})
-  const peer: Binding = {id: 'developer', version: '1', definition: {name: 'developer', description: 'Controlled second consumer'},
+  const peer: Binding = {id: 'agent_builder', version: '1', definition: {name: 'agent_builder', description: 'Controlled second consumer'},
     port: {input: true, output: true, limits: {messages: 64, bytes: 65536, pending: 8}},
     step: ({state, input, messages}) => {
       // No IO inside a Step: the returned state records exact input evidence.
@@ -117,7 +117,7 @@ Route user requests through the supplied composition.`
     await send('Change the color there', 4)
     for (const [index, name] of ['invoices', 'hiking', 'gardening', 'vocabulary', 'maintenance', 'reading'].entries()) await send(`Create ${name}`, index + 5)
     await send('In the diary, add a chart', 11, true)
-    for (const view of machine.queries.list({target: 'developer'}).items) received.push({id: view.id, value: await machine.value(view.state!)})
+    for (const view of machine.queries.list({target: 'agent_builder'}).items) received.push({id: view.id, value: await machine.value(view.state!)})
     assert.equal(received.length, 8)
     assert.deepEqual(received.find(item => JSON.stringify(item.value).includes('diary'))!.value, ['Create a food diary', 'In the diary, add breakfast reminders', 'In the diary, add a chart'])
     assert.deepEqual(received.find(item => JSON.stringify(item.value).includes('meeting'))!.value, ['Create a meeting organizer'])

@@ -14,7 +14,7 @@ const input: GenerationInput = { instructions: 'Use the tool.', input: 'some tex
 test('OpenRouter preserves reasoning and tool-call IDs and enforces its declared routing and settings', async () => {
   const message = { role: 'assistant', content: null,
     reasoning_details: [{ type: 'reasoning.encrypted', data: 'opaque-data', id: 'reasoning-id', format: 'anthropic-claude-v1' }],
-    tool_calls: [{ id: 'remote-call', type: 'function', function: { name: 'echo', arguments: '{"input":"some text"}' } }] }
+    tool_calls: [{ id: 'remote-call', type: 'function', function: { name: 'echo', arguments: JSON.stringify({input: JSON.stringify('some text')}) } }] }
   const send: typeof fetch = async (url, init) => {
     assert.equal(url, 'https://openrouter.ai/api/v1/chat/completions')
     assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer fixture-key')

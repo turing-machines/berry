@@ -108,8 +108,11 @@ for (const selection of connections) {
     const selected = models(source, {[selection.provider]: 'fixture-key'}, async (_url, init) => {
       const body = JSON.parse(init!.body as string)
       const parameters = anthropic ? body.tools[0].input_schema : body.tools[0].function.parameters
-      assert.deepEqual(parameters, {type: 'object', properties: {input: {}}, required: [], additionalProperties: false})
-      const envelope = argument === undefined ? {} : {input: argument}
+      assert.equal(parameters.properties.input.type, 'string')
+      assert.match(parameters.properties.input.description, /JSON-encoded/)
+      assert.deepEqual(parameters.required, [])
+      assert.equal(parameters.additionalProperties, false)
+      const envelope = argument === undefined ? {} : {input: JSON.stringify(argument)}
       return Response.json(anthropic ? {id: 'response', type: 'message', role: 'assistant',
         content: [{type: 'tool_use', id: 'call', name: 'identity', input: envelope}], stop_reason: 'tool_use', usage: {input_tokens: 1, output_tokens: 1}}
         : {choices: [{finish_reason: 'tool_calls', message: {role: 'assistant', content: null,

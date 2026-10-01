@@ -11,6 +11,8 @@ import {readToolChoice, supportsToolChoice} from '../../machine/models/tool-choi
 import type { GenerationDescriptor } from '../../machine/models/catalog.ts'
 import { toolSchema, toolCall, outputSchema, outputText, toolContent, budgetMessage, callNotification, portMessage } from '../models/format.ts'
 import { userContent } from './content.ts'
+import {anthropicDialect} from './dialect.ts'
+import {plainDialect, type Dialect} from '../models/dialect.ts'
 import type { Clock } from '../../machine/control/clock.ts'
 import type { Retry } from '../../machine/models/error.ts'
 import { apiError, readRetry, waitForRetry } from '../models/retry.ts'
@@ -96,7 +98,7 @@ export class AnthropicGeneration implements Generation {
       ...(toolChoice === 'none' && input.tools.length ? {tool_choice: {type: 'none'}} : {}),
       tools: input.tools.map(tool => {
         if (!/^[a-zA-Z0-9_-]{1,128}$/.test(tool.name)) throw new Error('Tool name is not supported by Anthropic')
-        return { name: tool.name, description: tool.description, input_schema: toolSchema(tool) }
+        return { name: tool.name, description: tool.description, input_schema: anthropicDialect.tool(toolSchema(tool)).schema }
       }) }
     const retry = readRetry(input.retry)
     const prepared = immutable({ body, tools: input.tools, ...(input.output === undefined ? {} : { output: input.output }), ...(retry ? { retry } : {}) })
@@ -115,6 +117,12 @@ export class AnthropicGeneration implements Generation {
     if (!request || !request.body || request.body.model !== this.#descriptor.id || !Array.isArray(request.tools)) {
       return { isError: true, content: 'Invalid prepared model request' }
     }
+    const matches = (dialect: Dialect) => encode(request.body.tools ?? []) === encode(request.tools.map(tool => ({
+      name: tool.name, description: tool.description, input_schema: dialect.tool(toolSchema(tool)).schema,
+    })))
+    // Accepted older requests keep their exact wire schemas and decoder.
+    const dialect = matches(anthropicDialect) ? anthropicDialect : matches(plainDialect) ? plainDialect : undefined
+    if (!dialect) return {isError: true, content: 'Prepared tool schemas do not match the configured model dialect'}
     const overflow = this.#capacity(request)
     if (overflow) return {isError: true, content: overflow}
     await waitForRetry(request.retry, this.#clock, call.signal)
@@ -141,7 +149,10 @@ export class AnthropicGeneration implements Generation {
       if (block.type === 'text' && typeof block.text === 'string') text += block.text
       else if (block.type === 'tool_use') {
         if (typeof block.id !== 'string' || typeof block.name !== 'string') throw new Error('Malformed tool call')
-        calls.push(toolCall(block.id, block.name, request.tools, () => block.input))
+        calls.push(toolCall(block.id, block.name, request.tools, () => {
+          const tool = request.tools.find(tool => tool.name === block.name)!
+          return dialect.tool(toolSchema(tool)).decode(block.input!)
+        }))
       } else if (block.type !== 'thinking' && block.type !== 'redacted_thinking') throw new Error('Unsupported model content')
     }
     const status: GenerationResult['status'] = body.stop_reason === 'end_turn' ? 'completed'

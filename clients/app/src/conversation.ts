@@ -1,4 +1,4 @@
-import { Api, ApiError, type Agent, type Instance, type Execution, type Page } from '../../shared/api.ts'
+import { Api, ApiError, TransportError, type Agent, type Instance, type Execution, type Page } from '../../shared/api.ts'
 import type { Json } from '../../../machine/memory/value.ts'
 import {readPresentation} from '../../../machine/ui/content.ts'
 import { readContent, type Part } from '../../../machine/ports/content.ts'
@@ -46,7 +46,7 @@ export function selectedAgent(state: Snapshot): Agent | Instance | undefined {
 
 const empty: Draft = { text: '', attachments: [] }
 const errorText = (error: unknown) => error instanceof Error ? error.message : 'The machine could not be reached'
-const retryable = (error: unknown) => error === undefined || error instanceof TypeError
+const retryable = (error: unknown) => error === undefined || error instanceof TypeError || error instanceof TransportError
   || error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name)
   || error instanceof ApiError && (error.status === 408 || error.status === 429 || error.status >= 500)
 const completed = (value: Json): { id: string; content: Json } | undefined => {

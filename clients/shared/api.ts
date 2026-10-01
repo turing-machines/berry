@@ -25,6 +25,19 @@ export class ApiError extends Error {
   constructor(status: number, message: string) { super(message); this.status = status }
 }
 
+export class TransportError extends Error {
+  readonly code: string | undefined
+  constructor(method: string, path: string, cause: unknown) {
+    // Retain diagnostic identity without echoing URLs, credentials or arbitrary
+    // transport bodies into a UI error. The original cause remains inspectable.
+    const code = (cause as {cause?: {code?: unknown}} | null)?.cause?.code
+    const safe = typeof code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(code) ? code : undefined
+    super(`Machine ${method} ${path.split('?')[0]} transport failed${safe ? ` (${safe})` : ''}`, {cause})
+    this.name = 'TransportError'
+    this.code = safe
+  }
+}
+
 export class Api {
   readonly url: string
   readonly #token: string
@@ -42,11 +55,16 @@ export class Api {
   async #request(path: string, signal: AbortSignal, body?: Json, bundle?: Uint8Array): Promise<Response> {
     const text = bundle === undefined ? body === undefined ? undefined : JSON.stringify(body) : new TextDecoder('utf-8', {fatal: true}).decode(bundle)
     if (bundle === undefined && text && new TextEncoder().encode(text).length > 8_388_608) throw new Error('Message exceeds the machine request limit')
-    const response = await this.#fetch(this.url + path, {
+    const method = text === undefined ? 'GET' : 'POST'
+    let response: Response
+    try { response = await this.#fetch(this.url + path, {
       method: text === undefined ? 'GET' : 'POST', signal, credentials: 'omit', redirect: 'error',
       headers: { authorization: `Bearer ${this.#token}`, ...(text === undefined ? {} : { 'content-type': 'application/json' }) },
       ...(text === undefined ? {} : { body: text }),
-    })
+    }) } catch (error) {
+      signal.throwIfAborted()
+      throw new TransportError(method, path, error)
+    }
     if (!response.ok) {
       let message = `Machine request failed (${response.status})`
       try { const value = await response.json(); if (typeof value.error === 'string') message = value.error } catch { /* Keep the HTTP status when a host returns no JSON. */ }
@@ -56,7 +74,24 @@ export class Api {
   }
 
   async #json(path: string, signal: AbortSignal, body?: Json): Promise<unknown> {
-    return (await this.#request(path, AbortSignal.any([signal, AbortSignal.timeout(30_000)]), body)).json()
+    // One read allowance spans attempts and body consumption. Writes retain
+    // their explicit receipt/retry owners; this loop must never replay effects.
+    const allowance = AbortSignal.any([signal, AbortSignal.timeout(30_000)])
+    for (let attempt = 0; ; attempt++) {
+      allowance.throwIfAborted()
+      try {
+        const response = await this.#request(path, allowance, body)
+        let text: string
+        try { text = await response.text() }
+        catch (error) { allowance.throwIfAborted(); throw new TransportError(body === undefined ? 'GET' : 'POST', path, error) }
+        return JSON.parse(text)
+      } catch (error) {
+        allowance.throwIfAborted()
+        if (body !== undefined || attempt >= 2 || !(error instanceof TransportError
+          || error instanceof ApiError && [502, 503, 504].includes(error.status))) throw error
+        await pause(allowance, 200 * (attempt + 1))
+      }
+    }
   }
 
   async admit(bundle: Uint8Array, signal: AbortSignal): Promise<string> {

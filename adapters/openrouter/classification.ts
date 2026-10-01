@@ -10,7 +10,7 @@ import { transportError } from '../models/transport.ts'
 import type { ClassificationDescriptor } from '../../machine/models/catalog.ts'
 import { readQuestions, readClassification, type Classification, type ClassificationInput } from '../../machine/models/classification.ts'
 import { ModelConstraintError } from '../../machine/models/constraints.ts'
-import { contextError, inputLimit } from '../../machine/models/input.ts'
+import { contextError, inputLimit, textInputCapacity, textInputPolicy } from '../../machine/models/input.ts'
 
 export class OpenRouterClassification implements Classification {
   readonly recover = recoverInference
@@ -19,6 +19,12 @@ export class OpenRouterClassification implements Classification {
   readonly #descriptor: ClassificationDescriptor
   readonly #client: TypeSafeClient
   readonly #clock: Clock
+
+  get admission(): Json {
+    return {...textInputPolicy, request_maximum: textInputCapacity(this.#descriptor.max_input_tokens ?? this.#descriptor.context_length),
+      question_maximum: textInputCapacity(this.#descriptor.context_length),
+      includes: 'Full encoded state (instructions and input) plus question criteria. Question batching never splits the shared state.'}
+  }
 
   constructor(descriptor: ClassificationDescriptor, key: string, send: typeof fetch, clock: Clock) {
     if (!key) throw new Error('OpenRouter API key is required')

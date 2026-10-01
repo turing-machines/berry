@@ -174,7 +174,7 @@ test('two instances of the same installed agent isolate context, drafts and canc
   await until(() => client.snapshot().messages.length === 2)
   await client.edit({text: 'First draft', attachments: []})
   await client.launch(fixture.tutor.id)
-  assert.match(client.snapshot().error!, /Lost start/)
+  assert.match(client.snapshot().error!, /Machine POST .*\/start transport failed/)
   const count = fixture.machine.executions.length
   client.close(); client = create(); await client.connect()
   await client.launch(fixture.tutor.id)
@@ -217,7 +217,7 @@ test('two instances of the same installed agent isolate context, drafts and canc
   await client.cancel()
   loseResume = true
   await client.send()
-  assert.match(client.snapshot().error!, /Lost resume acknowledgement/)
+  assert.match(client.snapshot().error!, /Machine POST .*\/resume transport failed/)
   const accepted = fixture.machine.executions.length
   await client.send()
   await until(() => client.snapshot().messages.length === 4)

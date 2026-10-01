@@ -66,8 +66,7 @@ test('general task performs real tool work, retains exact goals and observations
   assert.ok('model' in work)
   const sources = [...taskSources(), {path: 'task/execute.md', content: readFileSync('bundles/task/execute.md', 'utf8')},
     {path: 'work.md', content: readFileSync('bundles/task/work.md', 'utf8')
-      .replace(/tools:\n[\s\S]*?\n---\n/, 'tools:\n  - save\n  - read\n---\n').replace('{{environment}}', '')},
-    {path: 'development.md', content: '---\nname: developer_step\ndescription: Unused development worker\nlanguage: javascript\n---\nexport default () => { throw new Error("Unexpected developer work") }'}]
+      .replace(/tools:\n[\s\S]*?\n---\n/, 'tools:\n  - save\n  - read\n---\n').replace('{{environment}}', '')}]
   const root = await machine.prepare(buildComposition(sources, 'task', [], ['save', 'read', 'inspect_agent']), grants)
   const id = await machine.invoke(root, 'task', {goal: 'Retain exactly 42 and verify it.'}, {calls: 100, steps: 200, concurrency: 2, deadline: Date.now() + 30000})
   const outcome = await machine.run(id)
@@ -91,12 +90,12 @@ test('shared task can exceed three stages, returns blockers and never promotes a
       return scenario === 'failure' ? {isError: true, content: 'Worker failed'} : {isError: false,
         content: {...progress('stage ' + stages), problems: scenario === 'conflict' ? ['Required test failed'] : []}}
     }, 'task_execute')
-    const unused = tool(async () => {throw new Error('Wrong worker')}, 'developer_step')
+
     const catalog = taskCatalog(input => ({decision: scenario === 'blocked' ? 'blocked' : scenario === 'limit' || scenario === 'four' && input.rounds < 4 ? 'continue' : 'completed',
       reason: scenario === 'blocked' ? 'missing_input' : scenario === 'limit' || scenario === 'four' && input.rounds < 4 ? 'unmet_requirement' : 'goal_met'}))
-    const {routines} = composeRoutines(taskDefinitions(), catalog, [worker, unused],
-      ['task_classifier', 'task_execute', 'developer_step', ...taskDefinitions().map(item => item.definition.name)], new Map(), false, new Map(), code)
-    const {control} = await setup([...catalog.bindings, worker, unused, ...routines.map(item => item.binding)])
+    const {routines} = composeRoutines(taskDefinitions(), catalog, [worker],
+      ['task_classifier', 'task_execute', ...taskDefinitions().map(item => item.definition.name)], new Map(), false, new Map(), code)
+    const {control} = await setup([...catalog.bindings, worker, ...routines.map(item => item.binding)])
     t.after(() => control.close())
     const entry = routines.find(item => item.binding.id === 'task')!
     const id = await control.start('task', {goal: 'Complete the requested work'}, entry.permissions, {...limits, calls: 30, steps: 100})
@@ -120,7 +119,7 @@ test('async caller skips simple input and receives independent task completions 
     await new Promise<void>(resolve => releases.set(goal, resolve))
     return {isError: false, content: progress(goal)}
   }, 'task_execute')
-  const unused = tool(async () => {throw new Error('Wrong worker')}, 'developer_step')
+
   const choices = taskCatalog(() => ({decision: 'completed', reason: 'goal_met'}))
   const catalog = new ModelCatalog([{descriptor, generation: generation(input => {
     seen.push(input)
@@ -148,9 +147,9 @@ port:
     pending: 16
 ---
 Handle simple input directly and delegate complex work.`)
-  const {routines} = composeRoutines([main, ...taskDefinitions()], catalog, [worker, unused],
-    ['model', 'task_classifier', 'task_execute', 'developer_step', ...taskDefinitions().map(item => item.definition.name)], new Map(), false, new Map(), code)
-  const {control} = await setup([...catalog.bindings, worker, unused, ...routines.map(item => item.binding)])
+  const {routines} = composeRoutines([main, ...taskDefinitions()], catalog, [worker],
+    ['model', 'task_classifier', 'task_execute', ...taskDefinitions().map(item => item.definition.name)], new Map(), false, new Map(), code)
+  const {control} = await setup([...catalog.bindings, worker, ...routines.map(item => item.binding)])
   t.after(() => control.close())
   const id = await control.start('main', undefined, routines.find(item => item.binding.id === 'main')!.permissions, {...limits, calls: 100, steps: 200})
   const until = async (condition: () => boolean) => {
@@ -190,10 +189,10 @@ test('a failed independent review retains completed work without rerunning the w
     }}])
     const report = {summary: 'The authorized effect completed.', deliverable: {receipt: 'exact-effect'}}
     const worker = tool(async () => {effects++; return {isError: false, content: {...progress('unchanged'), report}}}, 'task_execute')
-    const unused = tool(async () => {throw Error('Unexpected worker')}, 'developer_step')
-    const {routines} = composeRoutines(taskDefinitions(), catalog, [worker, unused],
-      ['task_classifier', 'task_execute', 'developer_step', ...taskDefinitions().map(item => item.definition.name)], new Map(), false, new Map(), code)
-    const {control} = await setup([...catalog.bindings, worker, unused, ...routines.map(item => item.binding)])
+
+    const {routines} = composeRoutines(taskDefinitions(), catalog, [worker],
+      ['task_classifier', 'task_execute', ...taskDefinitions().map(item => item.definition.name)], new Map(), false, new Map(), code)
+    const {control} = await setup([...catalog.bindings, worker, ...routines.map(item => item.binding)])
     t.after(() => control.close())
     const entry = routines.find(item => item.binding.id === 'task')!
     const id = await control.start('task', {goal: 'Perform the authorized effect once.'}, entry.permissions, limits)

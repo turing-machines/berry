@@ -78,6 +78,101 @@ rationale, primary evidence, and decision criteria.
 
 ## Current development decision: a fresh implementation
 
+Explicit source namespaces (2026-10-01): the user selected declared logical
+names, analogous to C# namespaces, rather than names inferred from file paths.
+The frontmatter `name` is authoritative for every native source. Use qualified
+names for related definitions, such as `patterns.react`, and recommend a matching
+layout `patterns/react.md`: the basename matches the final name segment. This is
+an authoring convention, not filesystem-based resolution. Moving Markdown source
+files without changing their declarations or bodies does not rename definitions.
+Use full names across namespaces and local short names within a namespace.
+Content references, instruction inclusion, callable connections and configuration
+use the common name resolver; directories do not provide additional aliases.
+Preserve exact imported aliases and accepted historical bindings. This adopts
+explicit namespaces, not C# syntax or a new import mechanism. See
+[Native format](docs/NATIVE_FORMAT.md#source-names-and-namespaces).
+
+Agent Builder (2026-10-01): `bundles/agent-builder` replaces the removed
+`bundles/development`. Source basenames match the final segment of `name`. The
+conversation calls `develop`; code captures the original request. Builder owns
+its focused native `next` loop through `advance_development`, without depending
+on `bundles/task`. Planning, one bounded implementation change, independent
+observation and Jev review are separate routine responsibilities. The machine
+retains the existing execution, recovery, authority and budget owners. Candidate
+components identify exact prepared roots and complete retained source/resource
+scopes. Acceptance belongs to a requirement on that exact candidate; later
+changes invalidate affected evidence. Missing observations repeat verification,
+concrete defects return to implementation, and unavailable reviews preserve work
+without regenerating it. Only verified revisions reach ordinary selection CAS.
+An invalid derived obligation returns to planning without discarding candidates
+or weakening the original goal; unchanged requirement identities keep acceptance.
+This supersedes the earlier developer-specific shared-task worker. Common task
+remains independent general work. Controlled tests and live evals must be
+reported separately; passing mechanics does not prove arbitrary builder quality.
+
+Builder authoring and review repair (2026-10-01): native preparation exposes
+`env.native.format` from shared admission field inventories and
+`env.machine.tools` from exact granted definitions. Builder planning, implementation
+and observation include these explicit snapshots alongside the model catalog.
+They neither grant authority nor alter accepted historical bindings. Checked
+examples live in `bundles/agent-builder/guides/native_examples.md`. Classification
+adapters may publish measured admission constraints; Jev's request/question byte
+limits use the same helper as inference admission. A typed capacity refusal
+replans complete obligations while retaining candidate bytes and completed work.
+It never summarizes source, truncates evidence or dispatches the unchanged refused
+subject again. Indivisible oversized checks remain blocked. Earlier acceptance
+references omit only the identical goal/context already present in that request.
+Candidate services remain available for independent verification. Embedded UI
+must permit the actual client origin; HTTP success does not prove iframe rendering.
+The desktop reports native frame failures in SiteView without relaxing CSP.
+`evals/scenarios/embedded-interface.ts` passed real Windows refusal/retry recovery;
+this controlled witness is separate from the live presentation-editor gate.
+
+Builder observation retention (2026-10-01): review-capacity replanning retains
+verifier receipts, reports and exact candidate subjects. The coordinator reopens
+its own recorded children; another verifier never gains sibling-inspection
+authority. A new obligation may cite complete prior observation calls from the
+same prepared candidate, with related unsuccessful calls retained. Unknown
+references are refused; semantic coverage remains the reviewer's responsibility.
+Invalid test-report identities retain the original observed receipts for repair.
+Every source/resource has one owning builder component per prepared root;
+dependsOn expresses reuse and identity-only components own no duplicated bytes.
+This is builder policy, not a native composition restriction. Full source and
+indivisible model-input admission remain unchanged. Browser actions include a
+declared depth-5 automatic snapshot; explicit full/targeted snapshots remain
+available. A shallow automatic observation is not proof about deeper content.
+
+Client observation repair (2026-10-01): shared Api JSON reads permit at most
+three transport/502/503/504 attempts under one 30-second allowance and the caller's
+original signal. Writes, malformed JSON and permanent refusals are not replayed.
+Streaming reconnection keeps its existing cursor and owner. TransportError
+exposes method/path and a sanitized transport code while retaining the cause.
+HTTP response expiry reports 504 before headers, distinguishing observation
+timeout from an uncertain mutation; it never claims accepted work was cancelled.
+The presentation journey observes the conversation's direct develop call during
+work and retrieves the whole trace only afterward. Desktop evaluation diagnostics
+also record API transport failures. The earlier fetch failure's original cause
+was not retained, so do not retroactively attribute it to a particular socket or
+server deadline.
+
+Opus evaluation (2026-10-01): OpenRouter `anthropic/claude-opus-5.5` has request
+and stream catalog connections. The focused Agent Builder assembly uses these
+for the user's requested evaluation; classification remains Jev. The shared
+assistant assembly keeps its Luna default. Opus declares the catalog's measured
+modalities, context/output limits, mandatory reasoning effort choices and dated
+rates. Do not infer unsupported tool-choice subsets or bypass shared admission.
+Anthropic tool dialect (2026-10-01): Messages and OpenRouter Anthropic routes
+reject root schema combinators. The shared Anthropic dialect reversibly wraps
+such schemas in one `input` property on the wire. Original business definitions,
+optional fields and validation remain unchanged. Exact older accepted plain
+wire bodies retain their original decoder; new bodies use the wrapped schema.
+Malformed envelopes produce normal tool-argument feedback and never dispatch.
+Untyped values and open objects reuse the shared explicit JSON-text codec: live
+Opus emitted strings for numeric arguments even with an exhaustive type union.
+Declared encoding is decoded once; never infer JSON from an ordinary string.
+Builder observation retains start arguments and outcomes, including refusals
+before any execution exists, so rejection checks have independent evidence.
+
 Manual presentation trace repair (2026-10-01): OpenRouter's OpenAI strict response
 grammar does not accept native oneOf. The adapter lowers finite constant choices
 exactly and checks the documented strict profile before emitting response_format.
@@ -157,7 +252,7 @@ Reliable hidden native capture remains unresolved; do not call it delivered.
 
 Generation default (2026-09-30): the user selected GPT-6 Luna for generation.
 `assemblies/models.yaml` prefers its OpenRouter stream/request connections;
-assistant, developer and task generation resolve through that catalog.
+assistant, Agent Builder and task generation resolve through that catalog.
 Classification remains Jev. Luna uses the tested OpenAI route with no fallback,
 and declares auto/none/allowed_tools. Dated pricing includes prompt-length tiers
 through optional `min_prompt_tokens`; for a quantity/unit/currency the greatest
@@ -227,10 +322,10 @@ Shared tasks (2026-09-30): `bundles/task` is finite callable work for complex
 goals, not the former conversation/drafting test. Generators perform work,
 classification chooses completion, continuation or blocking, and native `next`
 implements the loop under existing machine limits. Simple answers and small
-direct operations need no task. The assistant connects task asynchronously;
-the developer's asynchronous request wrapper invokes the same task with a
-specialized build/observe/review worker before installation selection. Do not
-restore a separate three-attempt developer loop or move task policy into Control.
+direct operations need no task. The assistant connects task asynchronously.
+As of 2026-10-01, Agent Builder owns its separate focused composition and the
+task's former developer worker connection is removed. Do not move task policy
+into Control or add a private three-attempt limit.
 Preserve exact goals, original development input, specialist rejection, recorded
 effects and caller-owned clarification. Concurrent tasks have separate progress
 but share granted files, browser and State; callers must serialize conflicting
@@ -929,10 +1024,10 @@ outcomes remain non-retryable. The final user
 selection remains MiniMax M3 generation and Jev classification; the intervening
 Sonnet 5 switch request was withdrawn before deployment. Never execute tool markup
 from prose; surface the adapter diagnostic through common generation feedback.
-The developer's builder
-allows 65,536 output tokens and can host/check its web deliverables through the
-ordinary hosting/browser Tools. Independent review reads actual action evidence
-and retained resource source, excluding repeated inference transport bodies.
+Agent Builder can host/check web deliverables through the ordinary hosting/browser
+Tools. Its routine declarations own output allowances. Independent review reads
+actual action evidence and retained resource source, excluding repeated inference
+transport bodies.
 
 Model dialect research (2026-09-27): the user requested comparison with legacy
 MiniMax fixes and official guidance before designing M3 dialect support.
@@ -1312,7 +1407,7 @@ Changes to their allowed dependencies belong in `scripts/arch-check.ts`.
 | `bundles/workspace/` | Native project inspection, editing and verification routine. |
 | `bundles/compaction/` | A plain text summary routine used by declared compaction policies. |
 | `bundles/loading/` | A model routine read by address and reused through its permitted code interface. |
-| `bundles/development/` | Development conversation entry, builder, completion checker and bounded code composition over build, install, start and inspection Tools. |
+| `bundles/agent-builder/` | Self-contained development conversation, planning, bounded implementation, independent observation, acceptance and delivery. |
 | `bundles/resources/` | Portable JavaScript report using a packaged JSON table through `read_resource`; selected by `assemblies/resources.yaml`. |
 | `composition/` | Assembly build/load, host resources and cleanup, machine construction and history restoration, installation rebinding, development authority, active-binding preflight and declared startup. |
 | `composition/host.ts` | Machine driver and lifetime, attached listener shutdown; listeners cannot close the machine. |
@@ -1383,7 +1478,7 @@ selected. Removal, stopping, authority revocation and deletion are different act
 Instances retain exact targets, transcripts and drafts independently of launcher
 membership. `name` is the callable identifier; optional `title` is common display
 metadata following MCP. Keep the common bundle format and v1 markers unchanged.
-The developer coordinator selects proposed deliverables only after independent
+The Agent Builder coordinator selects proposed deliverables only after independent
 acceptance; failed selection is reported without silently rebuilding accepted work.
 [Bundles](docs/BUNDLES.md) and [Development](docs/DEVELOPMENT.md) own the contract.
 

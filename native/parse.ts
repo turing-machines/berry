@@ -11,7 +11,7 @@ import { validatePort, type PortDefinition } from '../machine/ports/port.ts'
 import { parseTemplate } from '../utils/template.ts'
 import { bundleLimits } from '../machine/memory/bundle.ts'
 import {UnavailableBinding} from '../machine/control/bindings.ts'
-import { isRoutine, type RoutineDefinition, type ModelRoutineDefinition, type CodeRoutineDefinition, type Instructions, type SourceDefinition } from './definition.ts'
+import { sourceFields, isRoutine, type RoutineDefinition, type ModelRoutineDefinition, type CodeRoutineDefinition, type Instructions, type SourceDefinition } from './definition.ts'
 
 export function readCodeRoutine(value: Json): CodeRoutineDefinition {
   const raw = immutable(value) as CodeRoutineDefinition
@@ -96,7 +96,7 @@ export function parseSource(source: string, references?: SourceReference[]): Sou
   references?.push(...frontmatter.references)
   const raw = frontmatter.value as Record<string, Json>
   if (!isObject(raw)) throw new Error('Native source frontmatter must be an object')
-  const fields = ['name', 'title', 'description', 'input', 'output', 'model', 'configure', 'tools', 'compaction', 'port', 'conversation', 'language', 'next']
+  const fields = sourceFields[Object.hasOwn(raw, 'language') ? 'code' : Object.hasOwn(raw, 'model') ? 'model' : 'instructions']
   const unsupported = Object.keys(raw).find(key => !fields.includes(key))
   if (unsupported !== undefined) throw new Error(`$.${unsupported}: unsupported native source field; expected one of: ${fields.join(', ')}. Model settings belong inside model, alongside select.`)
   if (Object.hasOwn(raw, 'language')) {

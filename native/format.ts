@@ -1,0 +1,168 @@
+import {sourceFields} from './definition.ts'
+import {connectionFields, nextFields} from './links.ts'
+import {schemaTypes, schemaKeywords} from '../machine/control/tool-definition.ts'
+import {modelSelectionFields, modelOperations, modelInteractions} from '../machine/models/catalog.ts'
+import {portFields, portLimitFields} from '../machine/ports/port.ts'
+import {compactionFields} from '../machine/context/compaction.ts'
+
+// This reference describes the source language, not Control or a builder role.
+// Field inventories are the same ones used by admission. The receiving native
+// implementation captures this text in the ordinary preparation environment.
+export function nativeFormat(): string {
+  return `Berry native source contract
+
+Source: Markdown with strict YAML 1.2 between opening and closing --- lines,
+then a body. Use expanded mappings/sequences with two-space indentation. Keep
+empty mappings/sequences as {} and []; null is data, not an empty declaration.
+Quote YAML strings containing colon-space. Duplicate keys and unknown fields fail.
+Every source requires name and description. Names: 1-128 letters, digits, _, . or -;
+env. is reserved. Optional title is a nonempty display label of at most 256 characters.
+name is the full logical identity, including any explicit namespace, e.g. patterns.react.
+Use react.md as the filename and conventionally patterns/react.md as its location.
+Directories never assign names; moving Markdown files does not rename definitions.
+Use qualified names across namespaces and short names for siblings in the same namespace.
+References use declared names, not Markdown filenames. No namespace or using field exists.
+Exactly one source kind:
+${Object.entries(sourceFields).map(([kind, fields]) => `- ${kind}: ${fields.join(', ')}`).join('\n')}
+Instructions have neither model nor language; their nonempty body is reusable text,
+not callable work. Model bodies are nonempty instructions. Code bodies are raw
+ECMAScript 2023 modules with language: javascript and a default function export.
+Do not put entry, exports, resources, interfaces, permissions or limits in routine
+frontmatter. Composition and invocation contracts own those fields.
+
+Input/output schema profile (not complete JSON Schema)
+All schemas are objects. Supported types: ${schemaTypes.join(', ')}.
+Only these keywords are accepted, recursively, for the declared type:
+${[undefined, ...schemaTypes].map(type => `- ${type ?? 'untyped'}: ${schemaKeywords(type).join(', ')}`).join('\n')}
+An omitted input permits no argument or any JSON value; input: {} requires a JSON
+argument. A declared type validates exactly: no coercion, defaults or extra-field
+removal. Object properties are optional unless listed in required. additionalProperties
+is boolean and permits extras when omitted. Array items is mandatory and is one
+schema. Integers must be safe integers. Numeric bounds are inclusive. enum is
+nonempty with distinct JSON values. oneOf requires exactly one matching branch.
+const can be any JSON value. Type-specific keywords require the explicit type.
+Schema nesting is limited to 64 levels. description is an annotation, not validation.
+Unsupported examples: default, minLength, maxLength, pattern, format, minItems,
+maxItems, uniqueItems, anyOf, allOf, $schema, $defs, schema $ref, boolean schemas,
+type arrays and schema-valued additionalProperties. Do not emit them. Implement
+necessary normalization/defaults/extra constraints explicitly in a code routine;
+keep the original user requirement and test the observable boundary.
+
+Models
+Use either model.select or model.provider plus model.id, never both.
+select accepts only: ${modelSelectionFields.join(', ')}.
+select.operation is required: ${modelOperations.join(', ')}.
+select.interaction is optional: ${modelInteractions.join(', ')}.
+input_modalities/output_modalities/supported_parameters are arrays of catalog
+strings. tool_choice is an array of supported modes. context_length has exactly
+minimum: a positive safe integer (not a scalar). Generation tools and output
+already infer tool support and structured-output capability during binding.
+Do not write model.select.structured_output or model.select.tools. Descriptor
+fields such as structured_output, pricing and max_input_tokens are not settings.
+Model settings go directly alongside select or provider/id, not under settings.
+Only settings declared by that connection's settings schema are accepted; use
+its defaults, constraints, parameter ranges and allowed values. A machine connection
+ID is a grant name, not model.id. Consult env.machine.models; never invent IDs.
+Generation without output returns text. With output it returns that JSON value.
+Classification must declare output and has no tools, port, conversation, configure
+or compaction. Its output supports const, enum, oneOf of exact const alternatives,
+boolean, a described number with minimum: 0 and maximum: 1, or closed objects of
+these with every property required. No free text, arbitrary arrays or optional
+fields. A constant choice may itself contain an object/array. Descriptions on
+choices specify criteria. Results are the declared values, not an answers wrapper.
+Classification preserves its complete input; an oversized indivisible review
+refuses. A generation summary is not a substitute for source-review evidence.
+
+Calls and continuations
+Tools are an array of distinct target names or singleton mappings from a name to
+options (${connectionFields.join(', ')}), each enabled only by true. The accepted
+short form name: async means async:true; prefer expanded mappings. Plain names
+wait for the full called next chain. Async returns an admission receipt and later
+a correlated outcome. output:true forwards emitted output through the caller port;
+it requires port.output. A Tool name grants no additional authority by itself.
+next is a target name or an object with fields: ${nextFields.join(', ')}.
+Use to, or select with nonempty cases, never both. cases maps string labels to
+names or null. Null ends that chain with the local output. Default successor input
+is the local output; an explicit next.input replaces it. next may target an ordinary
+external Tool declared in composition requirements. It need not also be in tools.
+next.output:true requires the caller output port. Loops/self-next are permitted
+within machine budgets; each transition passes its explicit input value.
+Selections use singular absolute RFC 9535 JSONPath over {input,output}, such as
+$.output.decision or $.input.items[-1]. Missing values fail; null remains data.
+No wildcards, filters, slices, unions or descendants. next.input constructs objects
+and arrays recursively. Strings there are paths; literal strings use {$literal: value}.
+A nested {select: path, cases: mapping} selects an expression by an exact string label.
+There is no default case, executable expression, template interpolation or next.with.
+
+References and environment
+Native source references share one name resolver. A qualified name resolves exactly.
+A short name first selects a sibling in the caller's declared namespace, then an
+exact declared name or external/import alias, then a unique source name with that
+final segment. Missing or ambiguous matches fail. Prefer qualified references across
+namespaces so adding another source cannot make a short reference ambiguous.
+These rules cover content references, instruction inclusion, tools, next,
+configure.routine and compaction.summary. entry and exports have no caller namespace.
+!ref source_name is a YAML tag capturing an exact address inside schema const/enum
+or next.input. A literal {$ref: name} is ordinary data, not this language operation.
+Double-brace source names include instructions at build time; double-square source
+names retain a readable dependency address. load reads a granted retained address;
+loading never invokes a routine or widens permissions. env.* placeholders are
+rendered at preparation, separately from compiler references. Runtime input/output
+are not template variables. Editing a source does not alter accepted preparations.
+
+Code execution
+Export default function(input, tools, context), optionally async. Return the actual
+JSON output, never a Step envelope. Call only declared tools, e.g. await tools.helper(input).
+Tool failures throw with recorded outcome; do not fabricate success from an exception.
+Use Promise.all only for independent work. context.receipt(promise) obtains the
+accepted callId/executionId; admission is not completion. External IO must go through
+Tools. No fetch, filesystem, Node globals, timers or dynamic imports in portable code.
+Static supporting modules must be supplied as .js/.mjs sources and resolve inside
+that captured graph. No top-level await. Pure code replays with recorded call results;
+do not depend on ambient time/randomness or mutate external state outside Tools.
+Total packaged code limit: 1 MiB. Host servers/npm dependencies are separate process
+resources, not code routine imports.
+
+Ports and lifecycle
+port has exactly ${portFields.join(', ')}. input/output are booleans with at least
+one true. limits has exactly ${portLimitFields.join(', ')}, all positive safe integers.
+conversation:true requires generation and both ports. It enables the shared
+conversation interface; a finite callable export is not automatically a chat.
+A code resident uses await context.receive() and context.emit(value); no busy loop.
+Messages carry actual JSON; structured input does not become a JSON string.
+Native model media is {parts:[{text:string},{mediaType:MIME,raw:base64}]} or uses
+url:HTTPS instead of raw. The envelope contains only parts; media has exactly one
+of raw/url, optional filename. Do not pass data URLs as raw or embed base64 in prose.
+The selected model must support each actual modality. Put other application data
+in a text part or a separate code-level argument before constructing model content.
+Generation has default machine context management. Optional compaction fields:
+${compactionFields.join(', ')}; max_tokens is positive and keep_turns nonnegative,
+both required. Optional summary names a plain generation routine without tools,
+ports, input/output schema or another compaction policy. Do not add compaction to
+classification. configure has routine and a distinct nonempty fields array;
+it is optional generation policy, not public invocation arguments. Load the model
+composition guide before authoring it. Configuration cannot alter authority,
+connections, ports, contracts or deadlines.
+
+Build, bind, run and install
+Use the actual offered build_agent input schema for file capture, resources,
+imports, packages and interface offers. Markdown sources and captured JS modules
+are sources; HTML/CSS/server code/media are resources. Resource URI and source path
+are different identities. Package every authored runtime file. requirements lists
+external Tool IDs, not local routine names or model IDs; it grants no permission.
+entry is a routine name; omit it in build_agent for a library with exports.
+A local composition YAML manifest instead requires entry (name or null) and uses
+routines paths; it is not a build_agent argument object. Imports capture exact
+prepared library exports; no ambient package lookup or dependency installation.
+Build returns immutable content. prepare_agent binds exact resources and grants;
+start_agent can prepare a content root itself, then returns prepared root and
+executionId. An existing prepared root retains its accepted permissions. Explicit
+permissions must include required model connections; omission uses host defaults.
+install_agent selects launcher membership only after acceptance. An export is
+not another launcher entry. Copy roots, versions and execution IDs unchanged.
+Read/inspect never starts work; invocation receipt never proves application success.
+A running process uses start_service, not start_agent. A service recipient uses an
+exact prepared finite export. A conversational or graphical application can compose
+both mechanisms; neither implies that a server or interface has started.
+`
+}

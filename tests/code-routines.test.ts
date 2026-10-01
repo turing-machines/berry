@@ -140,7 +140,7 @@ test('body language is explicit; code is retained literally and cannot silently 
 })
 
 test('developer fan-in example joins incremental results in request order, including a failed branch', async t => {
-  const guide = readFileSync(new URL('../bundles/development/build.md', import.meta.url), 'utf8')
+  const guide = readFileSync(new URL('../bundles/agent-builder/guides/native_authoring.md', import.meta.url), 'utf8')
   const body = [...guide.matchAll(/```javascript\n([\s\S]*?)\n```/g)].map(match => match[1]!).find(body => body.includes('Promise.all'))!
   assert.ok(body)
   for (const first of ['impact', 'action']) for (const failed of [false, true]) {

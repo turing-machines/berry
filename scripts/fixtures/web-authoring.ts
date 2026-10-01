@@ -1,8 +1,11 @@
 import {readFileSync} from 'node:fs'
 import {parseSource} from '../../native/parse.ts'
 
-const reference = parseSource(readFileSync('bundles/development/build.md', 'utf8'))
-if (!('instructions' in reference)) throw new Error('Developer authoring reference must contain instructions')
+const reference = {instructions: ['native_authoring', 'application_authoring', 'model_composition'].map(name => {
+  const source = parseSource(readFileSync('bundles/agent-builder/guides/' + name + '.md', 'utf8'))
+  if (!('instructions' in source)) throw new Error('Agent Builder guide must contain instructions')
+  return source.instructions
+}).join('\n\n')}
 // Quote the complete current reference. Prose boundaries are not a stable API.
 // Native source references stay inside a fence; environment references use the
 // template engine's literal escape instead of reading the evaluator's host.

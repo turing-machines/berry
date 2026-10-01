@@ -52,17 +52,17 @@ export default async function run(session) {
     await expect(composer).toBeEditable({timeout: 60000})
     await session.attachLocal()
     await page.getByRole('button', {name: 'Agents', exact: true}).click()
-    await page.getByRole('button', {name: 'Open developer', exact: true}).click()
+    await page.getByRole('button', {name: 'Open Agent Builder', exact: true}).click()
     await composer.fill(goal + '\nA real food photograph, sample-food.jpg, is available in the workspace for testing the upload.')
     await composer.press('Enter')
     await page.getByRole('button', {name: 'Activity', exact: true}).click()
-    const developer = (await get('/instances?limit=128')).items.find(item => item.name === 'developer')
+    const developer = (await get('/instances?limit=128')).items.find(item => item.name === 'agent_builder')
     assert.ok(developer)
     const deadline = session.deadline
     let calls = [], work, live = false
     while (Date.now() < deadline) {
       calls = await allCalls(developer.executionId)
-      work = calls.find(call => call.name === 'developer_work')
+      work = calls.find(call => call.name === 'develop')
       const active = calls.filter(call => call.status === 'running')
       live ||= active.some(call => call.progress?.content?.type === 'usage' && call.progress.content.output_tokens > 0)
       if (work?.outcome) break

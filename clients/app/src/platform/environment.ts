@@ -14,6 +14,7 @@ declare global {
     close(): Promise<void>
     onDestination(listener: (target: Destination) => void): () => void
     onResume(listener: () => void): () => void
+    onFrameFailure?(listener: (failure: {url: string; code: number; message: string}) => void): () => void
     onStartup(listener: (state: Startup) => void): () => void
     browser: { present(bounds: { x: number; y: number; width: number; height: number } | null): Promise<void> } } }
 }

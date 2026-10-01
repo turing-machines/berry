@@ -72,6 +72,7 @@ export class ModelCatalog {
       ids.add(d.connection)
       const operation = 'generation' in connection ? connection.generation : connection.classification
       const configured = Object.freeze({ definition: immutable(operation.definition),
+        ...(operation.admission === undefined ? {} : {admission: immutable(operation.admission)}),
         prepare: operation.prepare.bind(operation), execute: operation.execute.bind(operation),
         ...(operation.recover ? {recover: operation.recover.bind(operation)} : {}) })
       return Object.freeze({ descriptor: d, ...('generation' in connection
@@ -87,10 +88,13 @@ export class ModelCatalog {
       tool: 'generation' in connection ? connection.generation : connection.classification }))
   }
 
-  describe(connections: ReadonlySet<string>): Readonly<{ models: readonly ModelDescriptor[]; preference: readonly string[] }> {
+  describe(connections: ReadonlySet<string>): Readonly<{ models: readonly (ModelDescriptor & {admission?: Json})[]; preference: readonly string[] }> {
     return immutable({
-      models: this.#connections.filter(item => connections.has(item.descriptor.connection)).map(({descriptor: d}) =>
-        d.operation === 'generation' ? {...d, tool_choice: d.tools ? d.tool_choice ?? ['auto', 'none'] as const : []} : d)
+      models: this.#connections.filter(item => connections.has(item.descriptor.connection)).map(item => {
+        const d = item.descriptor, operation = 'generation' in item ? item.generation : item.classification
+        return {...d, ...(d.operation === 'generation' ? {tool_choice: d.tools ? d.tool_choice ?? ['auto', 'none'] as const : []} : {}),
+          ...(operation.admission === undefined ? {} : {admission: operation.admission})}
+      })
         .sort((a, b) => compare(a.connection, b.connection)),
       preference: this.#preference.filter(id => connections.has(id)),
     })
@@ -193,6 +197,10 @@ export function readModelDescriptor(value: unknown): ModelDescriptor {
   return d
 }
 
+export const modelSelectionFields = Object.freeze(['operation', 'interaction', 'input_modalities', 'output_modalities', 'supported_parameters', 'tool_choice', 'context_length'])
+export const modelOperations = Object.freeze(['generation', 'classification'])
+export const modelInteractions = Object.freeze(['request', 'stream'])
+
 export function validateSelection(value: ModelSelection): void {
   if (!isObject(value)) throw new Error('Invalid model selection')
   if (Object.hasOwn(value, 'settings')) throw new Error('model.settings is not a parameter container. Put model parameters directly alongside select or provider/id, for example: model: {select: {operation: generation}, max_output_tokens: 4096}. Do not nest them under settings.')
@@ -200,12 +208,15 @@ export function validateSelection(value: ModelSelection): void {
     const s = value.select
     if (value.id !== undefined || value.provider !== undefined) throw new Error('Use explicit provider and id, or select requirements, not both')
     if (!isObject(s)) throw new Error('model.select: expected an object of requirements')
-    const fields = ['operation', 'interaction', 'input_modalities', 'output_modalities', 'supported_parameters', 'tool_choice', 'context_length']
+    const fields = modelSelectionFields
     const unsupported = Object.keys(s).find(key => !fields.includes(key))
-    if (unsupported !== undefined) throw new Error(`model.select.${unsupported}: unsupported requirement; expected one of: ${fields.join(', ')}. Model settings belong alongside select, not inside it.`)
-    const operations = ['generation', 'classification']
+    if (unsupported !== undefined) throw new Error(`model.select.${unsupported}: unsupported requirement; expected one of: ${fields.join(', ')}. `
+      + (unsupported === 'structured_output' ? 'Declare the routine output schema at top level; it already requires structured-output capability. structured_output is catalog metadata, not a model setting.'
+        : unsupported === 'tools' ? 'Declare routine tools at top level; their presence already requires model tool support.'
+          : 'Only settings declared by the model catalog belong alongside select, not inside it. Catalog metadata is not a model setting.'))
+    const operations = modelOperations
     if (!operations.includes(s.operation)) throw new Error(`model.select.operation: expected one of: ${operations.join(', ')}`)
-    if (s.interaction !== undefined && !['request', 'stream'].includes(s.interaction)) throw new Error('Invalid interaction requirement')
+    if (s.interaction !== undefined && !modelInteractions.includes(s.interaction)) throw new Error('Invalid interaction requirement')
     if (s.tool_choice !== undefined) {
       validateToolChoiceModes(s.tool_choice)
       if (s.operation !== 'generation') throw new Error('Tool choice requires generation')

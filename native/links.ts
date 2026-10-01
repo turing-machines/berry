@@ -3,6 +3,8 @@ import type {Json} from '../machine/memory/value.ts'
 import {evaluate, choose, validateValue, validatePath, type ValueExpression} from './values.ts'
 
 export type Connection = Readonly<{async?: true; output?: true}>
+export const connectionFields = Object.freeze(['async', 'output'])
+export const nextFields = Object.freeze(['to', 'select', 'cases', 'input', 'output'])
 export type ToolLink = string | Readonly<Record<string, 'async' | Connection>>
 export type Next = string | Readonly<{
   to?: string
@@ -27,7 +29,7 @@ export function validateTools(tools: unknown): asserts tools is readonly ToolLin
     if (!isObject(link) || Object.keys(link).length !== 1 || !Object.keys(link)[0]?.trim()) throw new Error('A tool connection requires one target name')
     const options = Object.values(link)[0]
     if (options === 'async') continue
-    if (!isObject(options) || !Object.keys(options).length || Object.entries(options).some(([key, value]) => !['async', 'output'].includes(key) || value !== true)) throw new Error('Tool connection options are async:true and output:true')
+    if (!isObject(options) || !Object.keys(options).length || Object.entries(options).some(([key, value]) => !connectionFields.includes(key) || value !== true)) throw new Error('Tool connection options are async:true and output:true')
   }
   if (new Set(toolNames({tools})).size !== tools.length) throw new Error('Tools require distinct target names')
 }
@@ -40,7 +42,7 @@ export function nextNames(next?: Next): string[] {
 }
 export function validateNext(next: unknown): asserts next is Next {
   if (typeof next === 'string' && next.trim()) return
-  if (!isObject(next) || Object.keys(next).some(k => !['to','select','cases','input','output'].includes(k))) throw new Error('Invalid continuation')
+  if (!isObject(next) || Object.keys(next).some(k => !nextFields.includes(k))) throw new Error('Invalid continuation')
   if (typeof next.to === 'string' && next.to.trim()) {
     if (next.select !== undefined || next.cases !== undefined) throw new Error('Continuation cannot combine to and select')
   } else if (next.to !== undefined || typeof next.select !== 'string'

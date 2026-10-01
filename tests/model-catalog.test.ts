@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { parse, stringify } from 'yaml'
-import { models } from '../composition/models.ts'
+import { models, parseModelCatalog } from '../composition/models.ts'
 import { ModelCatalog, readModelDescriptor, type ModelDescriptor } from '../machine/models/catalog.ts'
 
 const source = readFileSync(new URL('../assemblies/models.yaml', import.meta.url), 'utf8')
@@ -36,7 +36,7 @@ test('Luna exposes dated prices with prompt-length tiers and rejects ambiguous o
 })
 
 test('catalog selections pin preparation and execution methods without freezing adapter state', async () => {
-  const descriptor = (parse(source) as { models: ModelDescriptor[] }).models.find(d => d.operation === 'generation')!
+  const descriptor = parseModelCatalog(source).models.find(d => d.operation === 'generation')!
   assert.equal(descriptor.operation, 'generation')
   if (descriptor.operation !== 'generation') throw new Error('Generation fixture missing')
   const generation = {

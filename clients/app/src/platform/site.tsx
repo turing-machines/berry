@@ -1,10 +1,16 @@
 import {connectMcpApp} from './mcp-app.ts'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import {Text, View} from 'react-native'
 import type { Json } from '../../../../machine/memory/value.ts'
 import {uiHeight,useUIAppearance} from '../ui-appearance.ts'
+import {Button} from '../components/button.tsx'
+import {useTheme} from '../theme.tsx'
 
 export function SiteView({url, name, bridge, format, initial, onResize, inline=false}: {url: string; name: string; format?: string | undefined; inline?:boolean; initial?: Json | undefined; onResize?: ((height: number) => void) | undefined; bridge?: ((command: unknown) => Promise<Json>) | undefined}) {
   const [error, setError] = useState('')
+  const [loadError, setLoadError] = useState('')
+  const [attempt, setAttempt] = useState(0)
+  const {color} = useTheme()
   const frame = useRef<HTMLIFrameElement>(null)
   const document = useRef({url, loaded: false})
   if (document.current.url !== url) document.current = {url, loaded: false}
@@ -16,6 +22,15 @@ export function SiteView({url, name, bridge, format, initial, onResize, inline=f
     else if (document.current.loaded) frame.current?.contentWindow?.postMessage({protocol:'berry.ui.context/1',appearance},new URL(url).origin)
   },[url,appearance,format])
   useEffect(present,[present])
+  useEffect(() => {
+    setLoadError('')
+    document.current.loaded = false
+    return window.berry?.onFrameFailure?.(failure => {
+      if (failure.url !== url) return
+      document.current.loaded = false
+      setLoadError(`${failure.message} (${failure.code})`)
+    })
+  }, [url, attempt])
   const resize = useCallback((height: number) => {
     if (Number.isFinite(height)) onResize?.(uiHeight(height))
   }, [onResize])
@@ -52,9 +67,15 @@ export function SiteView({url, name, bridge, format, initial, onResize, inline=f
     }
     window.addEventListener('message', receive)
     return () => window.removeEventListener('message', receive)
-  }, [url, bridge, format, initial, resize])
+  }, [url, attempt, bridge, format, initial, resize])
   // This iframe receives a scoped site URL, never the privileged API token.
-  return <>{!!error && <p role="alert">{error}</p>}<iframe key={url} ref={frame} title={name} src={url} onLoad={() => {document.current.loaded = true; present()}} referrerPolicy={format === 'mcp-app' ? 'origin' : 'no-referrer'}
+  return <>{!!error && <Text accessibilityRole="alert" style={{color: color.danger, padding: 16}}>{error}</Text>}{!!loadError &&
+    <View accessibilityRole="alert" style={{padding: 24, gap: 12, maxWidth: 640}}>
+      <Text style={{color: color.ink, fontSize: 20, fontWeight: '600'}}>This interface could not open</Text>
+      <Text style={{color: color.secondary, fontSize: 14, lineHeight: 21}}>The application may be unavailable or may block embedding. Its server must allow the Berry client in its frame policy.</Text>
+      <Text selectable style={{color: color.secondary, fontSize: 12}}>{loadError}</Text>
+      <View style={{alignSelf: 'flex-start'}}><Button label="Retry interface" icon="refresh-outline" onPress={() => setAttempt(value => value + 1)} /></View>
+    </View>}<iframe key={url + ':' + attempt} ref={frame} title={name} src={url} onLoad={() => {if (!loadError) {document.current.loaded = true; present()}}} referrerPolicy={format === 'mcp-app' ? 'origin' : 'no-referrer'}
     sandbox={format === 'mcp-app' ? 'allow-scripts allow-same-origin' : 'allow-scripts allow-same-origin allow-forms allow-downloads'}
-    style={{border: 0, display:'block', flex: 1, width: '100%', height: '100%', background: 'transparent'}} /></>
+    style={{border: 0, display: loadError ? 'none' : 'block', flex: 1, width: '100%', height: '100%', background: 'transparent'}} /></>
 }

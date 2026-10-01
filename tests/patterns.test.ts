@@ -1,0 +1,91 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {loadSources} from '../composition/load.ts'
+import {buildComposition, readComposition} from '../native/build.ts'
+import {parseRoutine, parseSource} from '../native/parse.ts'
+import {nextNames, toolNames} from '../native/links.ts'
+import {importBundle} from '../machine/memory/bundle.ts'
+import {ClassificationOutput} from '../machine/models/classification-output.ts'
+import {composeRoutines} from '../composition/native.ts'
+import {ModelCatalog} from '../machine/models/catalog.ts'
+import {JavaScript} from '../adapters/code/javascript.ts'
+import {buildAssembly} from '../composition/assembly.ts'
+import {setup, limits} from './helpers.ts'
+
+const guides = loadSources('bundles/agent-builder/patterns')
+const selector = loadSources('bundles/agent-builder/choose_pattern.md')
+const examples = guides.flatMap(guide => [...guide.content.matchAll(/```markdown\n([\s\S]*?)\n```/g)]
+  .map(match => ({path: /^name: (.+)$/m.exec(match[1]!)![1] + '.md', content: match[1]!})))
+
+test('pattern selection captures every inert guide by exact reference and examples compile independently', () => {
+  const {memory, root} = importBundle(buildComposition([...selector, ...guides], 'choose_pattern'))
+  const composition = readComposition(ref => memory.get(ref), root)
+  assert.equal(composition.routines.length, 1, 'Reading guides must not bind their fenced examples')
+  const choose = composition.routines[0]!
+  assert.equal(choose.definition.name, 'choose_pattern')
+  assert.equal(choose.next, 'load')
+  const choices = new ClassificationOutput(choose.definition.output!).questions.from!
+  const guideNames = new Set(guides.map(guide => parseSource(guide.content).definition.name))
+  assert.equal(Object.keys(choices.criteria!).length, guideNames.size)
+  for (const ref of Object.keys(choices.criteria!)) {
+    const selected = composition.sources.get(ref)!
+    assert.ok(selected && !('model' in selected.source) && !('code' in selected.source))
+    assert.ok(guideNames.delete(selected.source.definition.name))
+  }
+  assert.equal(guideNames.size, 0)
+  assert.equal(examples.length, guides.length - 1, 'Each pattern has a native example; the catalog is an index')
+  for (const example of examples) {
+    const source = parseRoutine(example.content)
+    const requirements = [...new Set([...toolNames(source), ...nextNames(source.next)])]
+      .filter(name => name !== source.definition.name && name !== 'load')
+    const built = importBundle(buildComposition([example], source.definition.name, [], requirements))
+    const compiled = readComposition(ref => built.memory.get(ref), built.root)
+    for (const routine of compiled.routines) if ('model' in routine && routine.model.select?.operation === 'classification') {
+      new ClassificationOutput(routine.definition.output!)
+    }
+  }
+})
+
+test('both shipping assemblies retain the selector and its content closure', () => {
+  for (const path of ['assemblies/agent-builder.yaml', 'assemblies/assistant.yaml']) {
+    const graph = importBundle(buildAssembly(path))
+    const assembly = graph.memory.get(graph.root) as any
+    assert.ok(assembly.permissions.includes('choose_pattern'))
+    const composition = readComposition(ref => graph.memory.get(ref), assembly.composition.$ref)
+    for (const name of ['agent_builder', 'plan_development', 'implement_change']) {
+      const source = composition.routines.find(item => item.definition.name === name)!
+      assert.ok(toolNames(source).includes('choose_pattern'), name)
+    }
+    assert.equal([...composition.sources.values()].filter(item => item.source.definition.name === 'patterns.composition_patterns').length, 1)
+  }
+})
+
+test('the documented Best-of-N keeps every candidate and can refuse all candidates', async t => {
+  const code = new JavaScript()
+  t.after(() => code.close())
+  const source = parseRoutine(examples.find(item => item.path === 'example_best_of_n.md')!.content)
+  const requests: unknown[] = []
+  const external = [
+    {id: 'propose', version: '1', tool: {definition: {name: 'propose', description: 'Controlled proposal'},
+      async execute(input: any) {requests.push(input.request); return {isError: false, content: input.attempt}}}},
+    {id: 'evaluate', version: '1', tool: {definition: {name: 'evaluate', description: 'Controlled verifier'},
+      async execute(input: any) {return {isError: false, content: {accepted: input.candidate.valid, score: input.candidate.score}}}}},
+  ]
+  const grants = [...external.map(item => item.id), source.definition.name]
+  const bound = composeRoutines([source], new ModelCatalog([]), external, grants, new Map(), false, new Map(), code)
+  const {control} = await setup([...external, ...bound.bindings])
+  t.after(() => control.close())
+  const request = {goal: 'Select a valid answer.', evidence: ['Exact original evidence.']}
+  const attempts = [{valid: false, score: 100}, {valid: true, score: 2}, {valid: true, score: 7}]
+  const invoke = async (attempts: {valid: boolean; score: number}[]) =>
+    control.run(await control.start(source.definition.name, {request, attempts}, grants, {...limits, calls: 30, steps: 60}))
+  const result = await invoke(attempts)
+  assert.equal(result.status, 'completed', JSON.stringify(result))
+  assert.deepEqual((result.content as any).selected, attempts[2])
+  assert.equal((result.content as any).evaluated.length, 3)
+  assert.deepEqual(requests, [request, request, request])
+  const rejected = await invoke([{valid: false, score: 100}])
+  assert.equal(rejected.status, 'completed', JSON.stringify(rejected))
+  assert.equal((rejected.content as any).selected, null)
+  assert.equal((rejected.content as any).evaluated.length, 1)
+})

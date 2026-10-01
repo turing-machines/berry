@@ -29,6 +29,14 @@ export type ToolDefinition = Readonly<{
 // them distinguishable from storage failures with an uncertain acceptance.
 export class InvalidParams extends Error {}
 
+export const definitionFields = Object.freeze(['name', 'title', 'description', 'input', 'output'])
+export const schemaTypes = Object.freeze(['string', 'number', 'integer', 'boolean', 'null', 'array', 'object'] as const)
+export function schemaKeywords(type?: Schema['type']): readonly string[] {
+  return ['type', 'description', 'const', 'enum', 'oneOf', ...(type === 'object'
+    ? ['properties', 'required', 'additionalProperties'] : type === 'array' ? ['items']
+      : type === 'number' || type === 'integer' ? ['minimum', 'maximum'] : [])]
+}
+
 export function validateDefinition(definition: ToolDefinition): void {
   encode(definition)
   if (typeof definition.name !== 'string' || !/^[a-zA-Z0-9_.-]{1,128}$/.test(definition.name)) {
@@ -36,7 +44,7 @@ export function validateDefinition(definition: ToolDefinition): void {
   }
   if (typeof definition.description !== 'string') throw new Error('Tool description is required and must be a string')
   if (definition.title !== undefined && (typeof definition.title !== 'string' || !definition.title.trim() || definition.title.length > 256)) throw new Error('Tool title must contain 1–256 characters')
-  if (Object.keys(definition).some(key => !['name', 'title', 'description', 'input', 'output'].includes(key))) {
+  if (Object.keys(definition).some(key => !definitionFields.includes(key))) {
     throw new Error('Unsupported tool definition field')
   }
   if (definition.input !== undefined) validateSchema(definition.input, '$.input')
@@ -46,12 +54,10 @@ export function validateDefinition(definition: ToolDefinition): void {
 export function validateSchema(schema: Schema, path = '$', depth = 0): void {
   if (depth > 64) throw new Error(`${path}: Schema exceeds 64 levels`)
   if (!isObject(schema)
-    || schema.type !== undefined && !['string', 'number', 'integer', 'boolean', 'null', 'array', 'object'].includes(schema.type)) {
+    || schema.type !== undefined && !schemaTypes.includes(schema.type)) {
     throw new Error(`${path}: Unsupported schema type`)
   }
-  const allowed = ['type', 'description', 'const', 'enum', 'oneOf', ...(schema.type === 'object'
-    ? ['properties', 'required', 'additionalProperties'] : schema.type === 'array' ? ['items']
-      : schema.type === 'number' || schema.type === 'integer' ? ['minimum', 'maximum'] : [])]
+  const allowed = schemaKeywords(schema.type)
   const unsupported = Object.keys(schema).filter(key => !allowed.includes(key))
   if (unsupported.length) throw new Error(`${path}: Unsupported schema keyword: ${unsupported.join(', ')}; allowed for ${schema.type ?? 'any'}: ${allowed.join(', ')}${schema.type === undefined ? '. Declare the type explicitly when using type-specific constraints.' : ''}`)
   if (schema.description !== undefined && typeof schema.description !== 'string') throw new Error(`${path}: Invalid schema description`)

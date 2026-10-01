@@ -17,6 +17,11 @@ contextBridge.exposeInMainWorld('berry', Object.freeze({
     ipcRenderer.on('view:destination', receive)
     return () => ipcRenderer.removeListener('view:destination', receive)
   },
+  onFrameFailure: listener => {
+    const receive = (_event, failure) => listener(failure)
+    ipcRenderer.on('view:frame-failure', receive)
+    return () => ipcRenderer.removeListener('view:frame-failure', receive)
+  },
   connection: () => connect('machine:connect'),
   configure: key => connect('machine:configure', key),
   onStartup: listener => {

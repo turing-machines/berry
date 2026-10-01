@@ -2,7 +2,7 @@ import {createRequire} from 'node:module'
 import {readFile, mkdir, writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import type {ElectronApplication, Page} from '../../clients/app/node_modules/playwright-core/index.js'
-import {Api} from '../../clients/shared/api.ts'
+import {Api, TransportError} from '../../clients/shared/api.ts'
 import {Evidence, Redactor} from '../evidence.ts'
 import {setTimeout as delay} from 'node:timers/promises'
 import type {DesktopRuntime} from './platform.ts'
@@ -28,6 +28,20 @@ export class DesktopSession {
   #diagnostics: unknown[] = []
   #overflow = false
   #captured = false
+  readonly #request: typeof fetch = async (input, init) => {
+    try { return await fetch(input, init) }
+    catch (error) {
+      const path = new URL(typeof input === 'string' || input instanceof URL ? input : input.url).pathname
+      this.#diagnose({type: 'machine-transport', at: Date.now(),
+        message: new TransportError(init?.method ?? 'GET', path, error).message,
+        aborted: init?.signal?.aborted ?? false})
+      throw error
+    }
+  }
+  #diagnose(value: unknown) {
+    if (this.#diagnostics.length < 4096) this.#diagnostics.push(value)
+    else this.#overflow = true
+  }
   get app() {if (!this.#application) throw new Error('Desktop is closed'); return this.#application}
   get page() {if (!this.#page) throw new Error('Desktop has no page'); return this.#page}
   get api() {if (!this.#api) throw new Error('Desktop machine is not connected'); return this.#api}
@@ -60,7 +74,7 @@ export class DesktopSession {
     this.#launches++
     // Guest dialogs belong to Berry's browser owner. An observer must not dismiss them.
     this.app.context().on('dialog', () => {})
-    const add = (value: unknown) => {if (this.#diagnostics.length < 4096) this.#diagnostics.push(value); else this.#overflow = true}
+    const add = (value: unknown) => this.#diagnose(value)
     this.app.context().on('page', page => this.#observe(page, add))
     for (const page of this.app.context().pages()) this.#observe(page, add)
     this.#page = await this.app.firstWindow()
@@ -82,7 +96,7 @@ export class DesktopSession {
     await this.page.getByRole('textbox', {name: 'Machine address', exact: true}).fill(connection.url)
     await this.page.getByRole('textbox', {name: 'Access token', exact: true}).fill(connection.token)
     await this.page.getByRole('button', {name: 'Connect', exact: true}).click()
-    this.#api = new Api(connection, fetch, 'poll')
+    this.#api = new Api(connection, this.#request, 'poll')
     await this.expect(this.page.getByRole('button', {name: 'Agents', exact: true})).toBeVisible()
   }
   async connectLocal() {
@@ -96,7 +110,7 @@ export class DesktopSession {
   async attachLocal() {
     await this.expect(this.page.getByRole('button', {name: 'Agents', exact: true})).toBeVisible({timeout: Math.max(1, this.deadline - Date.now())})
     const connection = JSON.parse(await readFile(join(this.profile, 'machine/connection.json'), 'utf8'))
-    const api = new Api(connection, fetch, 'poll'), info = await api.info(this.signal)
+    const api = new Api(connection, this.#request, 'poll'), info = await api.info(this.signal)
     if (this.#machineId && info.machineId !== this.#machineId) throw new Error('Restart changed the retained machine identity')
     this.#machineId = info.machineId; this.#api = api
   }

@@ -36,7 +36,7 @@ reopen with the same state and compatible configuration to retain work.
 `assemblies/machine.yaml` starts without an agent or inference and provides code,
 word-count and State operations. For models or process/UI capabilities, select
 needed catalog connections and components in an assembly, with explicit grants.
-`assemblies/development.yaml` shows the available authoring composition and its
+`assemblies/agent-builder.yaml` shows the available authoring composition and its
 resources. Do not grant its whole list just because an example uses it. Selected
 provider connections need credentials in the host environment.
 
@@ -49,13 +49,30 @@ A retained old preparation keeps its accepted bindings and grants.
 
 Read `native/definition.ts` and `native/links.ts` when the required construct is
 unclear. Detailed machine-independent authoring guidance and actual examples live
-in `bundles/development/build.md`, `bundles/revision/`, `bundles/support/`, and
-`examples/echo/`. `docs/NATIVE_FORMAT.md` is useful if present. Keep model policy
+in `bundles/agent-builder/guides/`, `bundles/revision/`, `bundles/support/`, and
+`examples/echo/`. `docs/NATIVE_FORMAT.md` is useful if present. The receiving native implementation
+can render `{{env.native.format}}` and `{{env.machine.tools}}` alongside the model
+catalog. These are explicit preparation snapshots, not runtime variables or grants.
+Read the supported schema profile before authoring: default, minLength and
+maxLength are currently unsupported. A routine output schema already requires
+structured output; do not add model.select.structured_output. Complete checked
+examples live in `bundles/agent-builder/guides/native_examples.md`. Keep model policy
 in compositions; do not modify Control to express a particular workflow.
 
-Use expanded YAML frontmatter with two-space indentation. Each file names its
-callable routine with `name`, not its filename. A model routine declares `model`
-and puts instructions in its body. A code routine declares `language: javascript`
+Use expanded YAML frontmatter with two-space indentation. Each source declares
+its full logical `name`; directories never assign or prefix that name. Use
+qualified names for related sources, such as `patterns.react`. Name the file
+after the final segment, conventionally `patterns/react.md` for that example.
+This layout is an authoring convention: moving a Markdown file does not rename
+its definition. Use full names across namespaces and short names for siblings
+in the same namespace. The common resolver handles `!ref`, `[[name]]`, `{{name}}`,
+`tools`, `next`, configuration and summary connections. Assembly `entry` and
+`exports` also select declared names; imported aliases are explicitly declared.
+File paths for manifests, resources and static JavaScript imports retain their
+own contracts. They do not create native source namespaces.
+
+A model routine declares `model` and puts instructions in its body.
+A code routine declares `language: javascript`
 and puts an ECMAScript module directly in its body, without Markdown fences:
 
 ```javascript

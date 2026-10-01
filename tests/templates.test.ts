@@ -188,3 +188,38 @@ export default function(input) { return '{{env.missing}} [[missing]] {{missing}}
     assert.deepEqual(await machine.run(id), {status:'completed', content:'{{env.missing}} [[missing]] {{missing}}'})
   } finally { await machine.close(); await runtime.close(); rmSync(path, {recursive:true, force:true}) }
 })
+
+test('native format and Tool snapshots are generated from owners, grant-scoped and recorded before inference', async () => {
+  const requests: any[] = []
+  const catalog = models(catalogText, {openrouter: 'fixture'}, async (_url, init) => {
+    requests.push(JSON.parse(String(init?.body)))
+    return Response.json({choices: [{finish_reason: 'stop', message: {role: 'assistant', content: 'done'}}]})
+  })
+  const bindings = ['available', 'denied'].map(id => ({id, version: '1', tool: {
+    definition: {name: id, description: 'Exact ' + id, input: {type: 'object' as const, properties: {value: {type: 'integer' as const, minimum: 3}}, additionalProperties: false}},
+    async execute() {return {isError: false, content: null}},
+  }}))
+  const grants = ['openrouter-deepseek-v4.1-flash', 'available']
+  const bytes = buildComposition([model('{{env.native.format}}\nTOOLS\n{{env.machine.tools}}')], 'main')
+  const {memory, root} = importBundle(bytes)
+  for (const key of ['native.format', 'machine.tools']) {
+    assert.throws(() => loadComposition(ref => memory.get(ref), root, catalog, bindings, grants, undefined, true, new Map([[key, 'invented']])), /supplied by/)
+  }
+  const directory = mkdtempSync(join(tmpdir(), 'berry-authoring-template-'))
+  const machine = await compose(join(directory, 'history.sqlite'), [...catalog.bindings, ...bindings], 2,
+    {load: compositionLoader(catalog, grants)})
+  try {
+    const prepared = await machine.prepare(bytes, grants)
+    const execution = await machine.invoke(prepared, 'main', {}, allowance())
+    assert.equal((await machine.run(execution)).status, 'completed')
+    const system = requests[0].messages.find((item: any) => item.role === 'system').content
+    assert.match(system, /Unsupported examples: default, minLength, maxLength/)
+    const listed = JSON.parse(system.split('\nTOOLS\n')[1])
+    assert.deepEqual(listed.map((item: any) => item.id), ['available'])
+    assert.deepEqual(listed[0].definition, bindings[0]!.tool.definition)
+    assert.doesNotMatch(system, /Exact denied/)
+    const described = catalog.describe(new Set(['openrouter-jev'])).models[0]!
+    assert.equal((described.admission as any).question_maximum, 64000)
+    assert.equal((described.admission as any).estimated, true)
+  } finally {await machine.close(); rmSync(directory, {recursive: true, force: true})}
+})

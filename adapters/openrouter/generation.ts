@@ -22,6 +22,7 @@ import { recoverInference } from '../models/recovery.ts'
 import { generationError, responseError } from './error.ts'
 import type { Retry } from '../../machine/models/error.ts'
 import { plainDialect, type Dialect } from '../models/dialect.ts'
+import { anthropicDialect } from '../anthropic/dialect.ts'
 import { ModelConstraintError } from '../../machine/models/constraints.ts'
 import { contextError, inputLimit } from '../../machine/models/input.ts'
 import {providerRouting} from './routing.ts'
@@ -166,8 +167,10 @@ export class OpenRouterGeneration implements Generation {
     }
     // Accepted requests from before the explicit opt-out keep their exact wire
     // form on recovery. New preparation always preserves optional arguments.
-    if (encode(request.body.tools ?? []) !== encode(this.#tools(request.tools))
-      && encode(request.body.tools ?? []) !== encode(this.#tools(request.tools, false))) {
+    const matches = (dialect: Dialect) => [true, false].some(explicit => encode(request.body.tools ?? []) === encode(this.#tools(request.tools, explicit, dialect)))
+    const dialect = matches(this.#dialect) ? this.#dialect
+      : this.#dialect === anthropicDialect && matches(plainDialect) ? plainDialect : undefined
+    if (!dialect) {
       return { isError: true, content: 'Prepared tool schemas do not match the configured model dialect' }
     }
     if (encode(request.body.provider) !== encode(providerRouting(request.body.provider, this.#routingSchema()))) {
@@ -247,7 +250,7 @@ export class OpenRouterGeneration implements Generation {
         }
         calls.push(toolCall(native.id, fn.name, request.tools, () => {
           const tool = request.tools.find(tool => tool.name === fn.name)!
-          return this.#dialect.tool(toolSchema(tool)).decode(JSON.parse(fn.arguments as string) as Json)
+          return dialect.tool(toolSchema(tool)).decode(JSON.parse(fn.arguments as string) as Json)
         }))
       }
     } else if (status === 'completed' && Array.isArray(message.tool_calls) && message.tool_calls.length) {
@@ -270,14 +273,14 @@ export class OpenRouterGeneration implements Generation {
       ...(status === 'incomplete' && choice.finish_reason === 'length' ? { incomplete_details: { reason: 'max_output_tokens' } } : {}) } }
   }
 
-  #tools(tools: readonly ToolDefinition[], explicitMode = true): Json[] {
+  #tools(tools: readonly ToolDefinition[], explicitMode = true, dialect = this.#dialect): Json[] {
     return tools.map(tool => {
       if (!/^[a-zA-Z0-9_-]{1,64}$/.test(tool.name)) throw new Error('Tool name is not supported by OpenRouter')
       return { type: 'function', function: { name: tool.name, description: tool.description,
         // A gateway may use Responses upstream, where an omitted strict field
         // can make every property required. Berry validates the original schema.
         ...(explicitMode ? {strict: false} : {}),
-        parameters: this.#dialect.tool(toolSchema(tool)).schema } }
+        parameters: dialect.tool(toolSchema(tool)).schema } }
     })
   }
 }

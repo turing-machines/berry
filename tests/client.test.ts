@@ -1,7 +1,7 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
-import { Api } from '../clients/shared/api.ts'
+import { Api, ApiError, TransportError } from '../clients/shared/api.ts'
 import { Conversation, type Storage } from '../clients/app/src/conversation.ts'
 import { Host } from '../composition/host.ts'
 import { Machine } from '../machine/machine.ts'
@@ -14,6 +14,68 @@ import type { Binding } from '../machine/control/step.ts'
 import type { Json } from '../machine/memory/value.ts'
 
 const token = 'client-test-token-at-least-32-characters'
+
+test('safe JSON observation retries transport and interrupted bodies under one allowance', async () => {
+  const signals: AbortSignal[] = []
+  const api = new Api({url: 'http://localhost:8080', token}, async (_url, init) => {
+    signals.push(init!.signal!)
+    assert.equal(init!.method, 'GET')
+    if (signals.length === 1) throw new TypeError('fetch failed', {cause: {code: 'ECONNRESET'}})
+    if (signals.length === 2) return new Response(new ReadableStream({start(controller) {
+      controller.enqueue(new TextEncoder().encode('{'))
+      controller.error(new TypeError('socket closed'))
+    }}))
+    return Response.json({retained: true})
+  })
+  assert.deepEqual(await api.resource('services', AbortSignal.timeout(5000)), {retained: true})
+  assert.equal(signals.length, 3)
+  assert.ok(signals.every(signal => signal === signals[0]), 'Retries cannot renew the read allowance')
+})
+
+test('transport retries never replay writes, permanent HTTP refusals or malformed JSON', async () => {
+  for (const kind of ['write', 'http', 'json', 'transport']) {
+    let attempts = 0
+    const api = new Api({url: 'http://localhost:8080', token}, async () => {
+      attempts++
+      if (kind === 'http') return Response.json({error: 'Forbidden'}, {status: 403})
+      if (kind === 'json') return new Response('{broken')
+      throw new TypeError('secret transport text', {cause: {code: 'ECONNRESET'}})
+    })
+    await assert.rejects(api.resource('services', AbortSignal.timeout(5000), kind === 'write' ? {} : undefined), error => {
+      if (kind === 'http') return error instanceof ApiError && error.status === 403
+      if (kind === 'json') return error instanceof SyntaxError
+      return error instanceof TransportError && error.code === 'ECONNRESET' && !error.message.includes('secret')
+    })
+    assert.equal(attempts, kind === 'transport' ? 3 : 1)
+  }
+})
+
+test('temporary gateway refusal retries observation but not the same resource command', async () => {
+  for (const body of [undefined, {}]) {
+    let attempts = 0
+    const api = new Api({url: 'http://localhost:8080', token}, async () => ++attempts === 1
+      ? Response.json({error: 'Observation unavailable'}, {status: 503}) : Response.json({ready: true}))
+    if (body === undefined) {
+      assert.deepEqual(await api.resource('services', AbortSignal.timeout(5000)), {ready: true})
+      assert.equal(attempts, 2)
+    } else {
+      await assert.rejects(api.resource('services', AbortSignal.timeout(5000), body), error => error instanceof ApiError && error.status === 503)
+      assert.equal(attempts, 1)
+    }
+  }
+})
+
+test('cancellation during read backoff prevents another transport attempt', async () => {
+  const cancel = new AbortController()
+  let attempts = 0
+  const api = new Api({url: 'http://localhost:8080', token}, async () => {
+    attempts++
+    setTimeout(() => cancel.abort(new Error('Caller stopped observation')), 10)
+    throw new TypeError('fetch failed')
+  })
+  await assert.rejects(api.resource('services', cancel.signal), /Caller stopped observation/)
+  assert.equal(attempts, 1)
+})
 const chat: Binding = {
   id: 'chat', version: '1', definition: { name: 'chat', description: 'Controlled conversation transport' },
   resume: () => null,

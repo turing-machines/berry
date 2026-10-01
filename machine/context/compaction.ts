@@ -7,11 +7,12 @@ import type {CompactionPolicy} from './policy.ts'
 import {ModelConstraintError} from '../models/constraints.ts'
 
 export type CompactionOptions = Readonly<{ max_tokens: number; keep_turns: number; summary?: string }>
+export const compactionFields = Object.freeze(['max_tokens', 'keep_turns', 'summary'])
 
 export function readCompactionOptions(value: unknown): CompactionOptions {
   const options = immutable(value) as CompactionOptions
   if (!isObject(options)
-    || Object.keys(options).some(key => !['max_tokens', 'keep_turns', 'summary'].includes(key))
+    || Object.keys(options).some(key => !compactionFields.includes(key))
     || !Number.isSafeInteger(options.max_tokens) || options.max_tokens < 1
     || !Number.isSafeInteger(options.keep_turns) || options.keep_turns < 0
     || options.summary !== undefined && (typeof options.summary !== 'string' || !options.summary.trim())) throw new Error('Invalid routine compaction options')

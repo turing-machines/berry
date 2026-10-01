@@ -42,7 +42,7 @@ test('generation calls a classification child and resumes through both SDKs and 
         }
         response.end(JSON.stringify({ choices: [{ finish_reason: first ? 'tool_calls' : 'stop', message: first
           ? { role: 'assistant', content: null, tool_calls: [{ id: 'native-classification-call', type: 'function',
-            function: { name: 'classify-text', arguments: '{"input":"My payment failed today."}' } }] }
+            function: { name: 'classify-text', arguments: JSON.stringify({input: JSON.stringify('My payment failed today.')}) } }] }
           : { role: 'assistant', content: 'Topic: billing' } }] }))
       }
     } catch (error) { failures.push(error); response.writeHead(500).end() }

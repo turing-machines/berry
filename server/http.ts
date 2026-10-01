@@ -135,13 +135,19 @@ export class Server {
     const lifetime = new AbortController()
     const closed = () => lifetime.abort()
     response.once('close', closed)
-    let timeout: ReturnType<typeof setTimeout> | undefined = setTimeout(() => response.destroy(), 15000)
     response.setHeader('cache-control', 'no-store')
     response.setHeader('x-content-type-options', 'nosniff')
     const json = (value: unknown, status = 200) => {
+      if (response.destroyed || response.writableEnded) return
       response.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
       response.end(JSON.stringify(value))
     }
+    let timeout: ReturnType<typeof setTimeout> | undefined = setTimeout(() => {
+      if (response.headersSent) response.destroy()
+      else json({error: request.method === 'GET' ? 'Machine observation timed out; the running work was not cancelled.'
+        : 'Machine response timed out; the operation may have been accepted. Inspect its receipt or retry the same request identity.'}, 504)
+      lifetime.abort(new Error('HTTP response allowance expired'))
+    }, 15000)
     try {
       if (this.#stopping || this.#resetting || !this.#machine.available) throw new HTTPError(503, 'Machine is unavailable')
       if (this.#origin(request, response)) return
@@ -337,7 +343,8 @@ export class Server {
         }
       } else throw new HTTPError(404, 'Unknown endpoint')
     } catch (error) {
-      if (response.headersSent || response.destroyed) response.destroy()
+      if (response.writableEnded) { /* A timeout already sent its diagnostic. */ }
+      else if (response.headersSent || response.destroyed) response.destroy()
       else {
         response.setHeader('connection', 'close')
         const status = !this.#machine.available ? 503 : error instanceof HTTPError ? error.status : 409

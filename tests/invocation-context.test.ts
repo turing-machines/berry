@@ -1,4 +1,3 @@
-import {unusedPresentation} from './fixtures/presentation-sink.ts'
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -17,23 +16,27 @@ import { SystemClock } from '../adapters/clock/system.ts'
 import type { Json } from '../machine/memory/value.ts'
 
 const fixture = JSON.parse(readFileSync('tests/fixtures/development-routing.json', 'utf8'))
-const report = { done: true, problems: [], attempts: 1, report: fixture.report }
+const progress = {transition: 'complete', rounds: 5, problems: [], report: {
+  summary: 'Verified.', phase: 'verified', artifacts: [], services: [], selections: [],
+  requirements: [{id: 'goal', status: 'accepted'}],
+}}
+const delivered = {...progress.report, installed: [], summary: 'All declared requirements were verified. Selected 0 revision(s).'}
 const answer = (content: string) => ({ role: 'assistant', content })
 const call = (args: Json = {}) => ({ ...answer('Checking.'), tool_calls: [
-  { id: 'provider-call', type: 'function', function: { name: 'developer_request', arguments: JSON.stringify(args) } },
+  { id: 'provider-call', type: 'function', function: { name: 'develop', arguments: JSON.stringify(args) } },
 ] })
 
-async function setup(t: TestContext, respond: (request: any) => ReturnType<typeof answer>) {
+async function setup(t: TestContext, respond: (request: any) => ReturnType<typeof answer>, selectionFailure = false) {
   const code = new JavaScript(), seen: {goal: string; previous: Json; context: {role: string; content: Json}[]}[] = [], requests: any[] = []
   let pause = false, sequence = 0
   let control: Control
   const context = contextTool({ atCall: id => control.queries.atCall(id), value: ref => control.value(ref) })
-  const worker = { id: 'developer_work', version: '1', tool: {
-    definition: parseSource(readFileSync('bundles/development/work.md', 'utf8')).definition,
+  const worker = { id: 'advance_development', version: '1', tool: {
+    definition: parseSource(readFileSync('bundles/agent-builder/advance_development.md', 'utf8')).definition,
     async execute(args: unknown, call: {signal: AbortSignal}) {
       seen.push(args as typeof seen[number])
       if (pause) { pause = false; await new Promise<void>(resolve => call.signal.addEventListener('abort', () => resolve(), {once: true})) }
-      return { isError: false, content: report }
+      return { isError: false, content: selectionFailure ? {...progress, report: {...progress.report, artifacts: [{root: 'prepared:one'}], selections: [{id: 'first', version: 0, root: 'prepared:one'}, {id: 'second', version: 0, root: 'prepared:one'}]}} : progress }
     },
   } }
   const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'), {openrouter: 'controlled-context-witness'}, async (_url, init) => {
@@ -52,20 +55,31 @@ async function setup(t: TestContext, respond: (request: any) => ReturnType<typeo
     return Response.json({choices: [{message, finish_reason: 'tool_calls' in message ? 'tool_calls' : 'stop'}],
       usage: {prompt_tokens: 32, completion_tokens: 16}})
   }, ['openrouter-deepseek-flash'])
-  const sources = ['main', 'request', '../compaction/main'].map(name => {
-    const source = parseSource(readFileSync(`bundles/development/${name}.md`, 'utf8').replace('interaction: stream', 'interaction: request'))
+  const sources = ['agent-builder/agent_builder', 'agent-builder/develop', 'compaction/main'].map(name => {
+    const source = parseSource(readFileSync(`bundles/${name}.md`, 'utf8').replace('interaction: stream', 'interaction: request'))
     assert.ok(isRoutine(source))
     return source
   })
-  const grants = ['openrouter-deepseek-flash', 'developer_request', 'developer_work', 'get_context', 'compaction', 'show_ui']
-  const {routines} = composeRoutines(sources, catalog, [worker, context, unusedPresentation], grants, new Map(), false, new Map(), code)
-  const bindings = new Bindings([...catalog.bindings, worker, context, unusedPresentation, ...routines.map(item => item.binding)])
+  const guidance = ['choose_pattern', 'load'].map(id => ({id, version: '1', tool: {
+    definition: {name: id, description: 'Guidance is available but unnecessary for these context-only requests.'},
+    async execute(): Promise<never> { throw new Error('Unexpected guidance lookup in context witness') },
+  }}))
+  const grants = ['openrouter-deepseek-flash', 'develop', 'advance_development', 'get_context', 'compaction', 'inspect_agent', 'inspect_services', 'install_agent', ...guidance.map(item => item.id)]
+  const inspections = ['inspect_agent', 'inspect_services', 'install_agent'].map(id => ({id, version: '1', tool: {
+    definition: {name: id, description: id, input: {type: 'object' as const}},
+    async execute(input: any) {
+      if (id === 'install_agent') return input.id === 'second' ? {isError: true, content: 'Selection version conflict'} : {isError: false, content: {...input, version: 1}}
+      return {isError: false, content: id === 'inspect_agent' ? {root: input.target, available: true} : {items: []}}
+    }
+  }}))
+  const {routines} = composeRoutines(sources, catalog, [worker, context, ...inspections, ...guidance], grants, new Map(), false, new Map(), code)
+  const bindings = new Bindings([...catalog.bindings, worker, context, ...inspections, ...guidance, ...routines.map(item => item.binding)])
   const open = async (store = new MemoryStore()) => Control.open(await History.open(store, () => 'context-witness'), bindings, new SystemClock(), 2)
   control = await open()
   t.after(async () => { await control.close(); await code.close() })
-  const main = routines.find(item => item.binding.id === 'developer')!
+  const main = routines.find(item => item.binding.id === 'agent_builder')!
   const limits = {calls: 64, steps: 128, concurrency: 2, deadline: Date.now() + 30000}
-  const start = () => control.start('developer', undefined, main.permissions, limits)
+  const start = () => control.start('agent_builder', undefined, main.permissions, limits)
   const send = async (id: string, text: string) => {
     const before = control.view(id).calls.length
     await control.send(id, {id: `message-${++sequence}`, content: text})
@@ -111,7 +125,7 @@ test('original request and prior report are supplied by code; generated replacem
   await f.reopen()
   await f.send(id, fixture.followup)
   assert.equal(f.seen[1]!.goal, fixture.followup)
-  assert.deepEqual(f.seen[1]!.previous, fixture.report)
+  assert.deepEqual(f.seen[1]!.previous, delivered)
   assert.ok(f.seen[1]!.context.some(message => message.role === 'user' && message.content === fixture.goal))
   assert.deepEqual(await f.control.queries.atCall(contextCall.id), original, 'The call snapshot survives later messages and restoration')
   assert.ok('tool' in f.context)
@@ -151,10 +165,10 @@ test('a second model request for the same input cannot start another development
   const id = await f.start()
   await f.send(id, fixture.goal)
   assert.equal(f.seen.length, 1)
-  const repeated = f.control.executions.filter(item => item.target.definition.name === 'developer_request').at(-1)!
+  const repeated = f.control.executions.filter(item => item.target.definition.name === 'develop').at(-1)!
   assert.equal(repeated.outcome?.status, 'failed')
-  assert.match(String(repeated.outcome?.content), /already requested/)
-  assert.ok(!repeated.calls.some(item => item.target?.definition.name === 'developer_work'))
+  assert.match(String(repeated.outcome?.content), /already admitted/)
+  assert.ok(!repeated.calls.some(item => item.target?.definition.name === 'advance_development'))
 })
 
 test('ordinary conversation requires no worker and no context lookup', async t => {
@@ -168,9 +182,9 @@ test('ordinary conversation requires no worker and no context lookup', async t =
 
 test('context access rejects root invocation, ungranted reads and arbitrary lookup arguments', async t => {
   const f = await setup(t, () => answer('Unused.'))
-  const id = await f.control.start('developer_request', {}, f.main.permissions, f.limits)
+  const id = await f.control.start('develop', {}, f.main.permissions, f.limits)
   assert.match(String((await f.control.run(id)).content), /Context requires a routine invoked/)
-  const denied = await f.control.start('developer_request', {}, f.main.permissions.filter(id => id !== 'get_context'), f.limits)
+  const denied = await f.control.start('develop', {}, f.main.permissions.filter(id => id !== 'get_context'), f.limits)
   assert.match(String((await f.control.run(denied)).content), /not granted/)
   assert.equal(f.seen.length, 0)
   assert.ok('tool' in f.context)
@@ -186,7 +200,7 @@ test('parallel duplicate requests cannot create parallel development loops', asy
   const id = await f.start()
   await f.send(id, fixture.goal)
   assert.equal(f.seen.length, 0)
-  const requests = f.control.executions.filter(item => item.target.definition.name === 'developer_request')
+  const requests = f.control.executions.filter(item => item.target.definition.name === 'develop')
   assert.equal(requests.length, 2)
   assert.ok(requests.every(item => item.outcome?.status === 'failed'))
 })
@@ -213,4 +227,17 @@ test('a batch retains every original text without asking the model to merge it',
   await f.send(id, 'Export its entry as normalize_title.')
   assert.equal(f.seen.length, 1)
   assert.equal(f.seen[0]!.goal, 'Create a library.\nPreserve whitespace:  X  Y.\n\nExport its entry as normalize_title.')
+})
+
+test('a selection conflict preserves verified artifacts and earlier receipts without restarting development', async t => {
+  const f = await setup(t, request => request.messages.at(-1).role === 'tool' ? answer('Delivery conflict retained.') : call(), true)
+  const id = await f.start()
+  await f.send(id, fixture.goal)
+  assert.equal(f.seen.length, 1)
+  const result = f.control.executions.find(item => item.target.definition.name === 'develop')!.outcome!.content as any
+  assert.equal(result.done, false)
+  assert.equal(result.report.phase, 'verified')
+  assert.equal(result.report.artifacts[0].root, 'prepared:one')
+  assert.deepEqual(result.report.installed, [{id: 'first', version: 1, root: 'prepared:one'}])
+  assert.match(result.problems.join(' '), /Selection version conflict/)
 })

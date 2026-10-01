@@ -34,7 +34,7 @@ test('generation feedback recovers reasoning exhaustion, empty output and invali
         }}], usage: {prompt_tokens: 100, completion_tokens: broken ? 1024 : 10, completion_tokens_details: {reasoning_tokens: broken ? 1024 : 0}},
       } : {
         stop_reason: first ? 'tool_use' : broken && failure === 'length' ? 'max_tokens' : 'end_turn',
-        content: first ? [{type: 'tool_use', id: 'save', name: 'effect', input: {}}]
+        content: first ? [{type: 'tool_use', id: 'save', name: 'effect', input: {input: '{}'}}]
           : broken && failure === 'length' ? [{type: 'thinking', thinking: 'Unfinished private reasoning', signature: 'retained'}]
             : text ? [{type: 'text', text}] : [], usage: {input_tokens: 100, output_tokens: broken ? 1024 : 10},
       })

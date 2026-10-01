@@ -48,6 +48,28 @@ test('bundle capacity refusal remains a complete HTTP error rather than a trunca
   assert.deepEqual(new Uint8Array(await accepted.arrayBuffer()), bytes)
 })
 
+test('response expiry returns a complete diagnostic and releases a read without cancelling machine work', async t => {
+  const arrived = Promise.withResolvers<void>()
+  let aborted = false
+  const resource: Resource = {name: 'slow', read: signal => new Promise((_resolve, reject) => {
+    arrived.resolve()
+    signal.addEventListener('abort', () => {aborted = true; reject(signal.reason)}, {once: true})
+  }), async send() {return null}, async *subscribe() {}}
+  const w = await fixture(t, undefined, undefined, [resource])
+  const work = await w.start()
+  t.mock.timers.enable({apis: ['setTimeout']})
+  const response = fetch(w.url + '/resources/slow', {headers: {authorization: `Bearer ${token}`}})
+  await arrived.promise
+  t.mock.timers.tick(15000)
+  const result = await response
+  assert.equal(result.status, 504)
+  assert.match((await result.json()).error, /observation timed out.*not cancelled/)
+  assert.equal(aborted, true)
+  assert.equal(w.machine.inspect(work.id).outcome, null)
+  t.mock.timers.reset()
+  assert.equal((await w.request('/machine')).status, 200)
+})
+
 test('host resources inherit HTTP authority and release transient observers without replaying actions', async t => {
   let writes = 0, detached = false
   const resource: Resource = { name: 'browser', read: async () => ({ writes }), send: async () => ({ writes: ++writes }),

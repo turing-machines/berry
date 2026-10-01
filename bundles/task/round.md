@@ -8,7 +8,6 @@ output:
   type: object
 tools:
   - task_execute
-  - developer_step
   - task_check
 next:
   select: $.output.decision
@@ -18,8 +17,7 @@ next:
     blocked: task_finish
 ---
 export default async function(input, tools, context) {
-  const worker = tools[input.request.worker]
-  const work = worker({...input.request, report: input.progress.report, problems: input.progress.problems,
+  const work = tools.task_execute({...input.request, report: input.progress.report, problems: input.progress.problems,
     carry: input.progress.carry, evidence: input.progress.evidence, review: input.review})
   const progress = await work
   const receipt = await context.receipt(work)

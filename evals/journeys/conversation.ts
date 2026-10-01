@@ -3,10 +3,14 @@ import type {DesktopSession} from '../windows/session.ts'
 export default async function run(session: DesktopSession, input: {prompt: string; expected: string; agent: string}) {
   await session.connectLocal()
   const {page, expect} = session
-  if (input.agent !== 'assistant') {
-    await page.getByRole('button', {name: 'Agents', exact: true}).click()
-    await page.getByRole('button', {name: `Open ${input.agent}`, exact: true}).click()
+  const openAgent = async () => {
+    if (input.agent === 'assistant') return
+    const agent = (await session.api.info(session.signal)).agents.find(item => item.name === input.agent)
+    if (!agent) throw new Error('Configured agent is unavailable: ' + input.agent)
+    await session.page.getByRole('button', {name: 'Agents', exact: true}).click()
+    await session.page.getByRole('button', {name: `Open ${agent.title ?? agent.name}`, exact: true}).click()
   }
+  await openAgent()
   const composer = page.getByRole('textbox', {name: 'Message', exact: true})
   await expect(composer).toBeEditable()
   await session.evidence.json('user-input', input)
@@ -21,6 +25,9 @@ export default async function run(session: DesktopSession, input: {prompt: strin
   const before = await session.api.info(session.signal)
   await session.close(); await session.launch(); await session.attachLocal()
   await expect(page.isClosed()).toBe(true)
+  await openAgent()
+  const restored = (await session.api.instances(session.signal)).find(item => item.name === input.agent)
+  await expect(restored?.executionId).toBe(execution)
   await expect(session.page.getByText(input.expected, {exact: true}).last()).toBeVisible()
   const after = await session.api.info(session.signal)
   await session.evidence.json('restart', {before: before.machineId, after: after.machineId, execution})

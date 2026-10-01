@@ -4,7 +4,7 @@ import {mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync} from 'node
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {cli, machineClient} from './fixtures/cli.ts'
-import {Api, ApiError} from '../clients/shared/api.ts'
+import {Api, ApiError, TransportError} from '../clients/shared/api.ts'
 import {Conversation} from '../clients/app/src/conversation.ts'
 import {importBundle} from '../machine/memory/bundle.ts'
 import {buildFile} from '../composition/build.ts'
@@ -47,7 +47,8 @@ test('external author iterates uninstalled revisions through one running machine
     }
     return response
   })
-  await assert.rejects(interrupted.invoke(prepared.root, 'echo', 'greeting', signal, {name: 'Ada'}), /lost acknowledgement/)
+  await assert.rejects(interrupted.invoke(prepared.root, 'echo', 'greeting', signal, {name: 'Ada'}), error =>
+    error instanceof TransportError && error.cause instanceof TypeError && /lost acknowledgement/.test(error.cause.message))
   const receipt = await first.run(...invocation)
   const outcome = await first.run('wait', receipt.executionId)
   assert.deepEqual(outcome.outcome, {status: 'completed', content: {message: 'Hello, Ada!'}})

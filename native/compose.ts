@@ -19,6 +19,7 @@ import { modelRetryPolicy, generationFeedbackPolicy } from './retry.ts'
 import { parseTemplate, renderTemplate } from '../utils/template.ts'
 import { bundleLimits } from '../machine/memory/bundle.ts'
 import {GenerationConfiguration} from '../machine/models/configuration.ts'
+import {nativeFormat} from './format.ts'
 
 export type BoundRoutine = Readonly<{ binding: Binding; permissions: readonly string[] }>
 export type ImportedBinding = BoundRoutine & Readonly<{ source?: RoutineDefinition }>
@@ -81,6 +82,8 @@ export function composeRoutines(management: ContextManagement, definitions: read
   if (grants.size !== permissions.length) throw new Error('Duplicate composition permissions')
   if (permissions.some(id => !targets.has(id) && !names.has(id) && !importedPermissions.has(id))) throw new UnavailableBinding('Composition permission names an unavailable binding')
   if (environment.has('machine.models')) throw new Error('env.machine.models is supplied by the model catalog, not an environment override')
+  if (environment.has('native.format')) throw new Error('env.native.format is supplied by the native implementation, not an environment override')
+  if (environment.has('machine.tools')) throw new Error('env.machine.tools is supplied by accepted Tool definitions, not an environment override')
   const snapshot = new Map(environment)
   const nodes = sources.map(source => {
     for (const id of [...toolNames(source), ...nextNames(source.next), ...readable(source)]) if (!names.has(id) && !targets.has(id)) throw new UnavailableBinding(`ModelRoutine tool is unavailable: ${id}`)
@@ -117,6 +120,13 @@ export function composeRoutines(management: ContextManagement, definitions: read
     const parts = parseTemplate(source.instructions, 'env', bundleLimits.bytes)
     if (!snapshot.has('machine.models') && parts.some(part => typeof part !== 'string' && part.key === 'machine.models')) {
       snapshot.set('machine.models', encode(catalog.describe(grants)))
+    }
+    if (!snapshot.has('native.format') && parts.some(part => typeof part !== 'string' && part.key === 'native.format')) snapshot.set('native.format', nativeFormat())
+    if (!snapshot.has('machine.tools') && parts.some(part => typeof part !== 'string' && part.key === 'machine.tools')) {
+      snapshot.set('machine.tools', encode(bindings.filter(binding => grants.has(binding.id)).map(binding => {
+        const target = targetOf(binding)
+        return {id: target.id, definition: target.definition, ...(target.port ? {port: target.port} : {})}
+      })))
     }
     let instructions: string
     try { instructions = renderTemplate(parts, snapshot, bundleLimits.bytes) }

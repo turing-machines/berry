@@ -14,7 +14,7 @@ const call = { id: 'machine-call', signal: new AbortController().signal }
 test('Anthropic adapter records credential-free requests and preserves opaque content and tool identities', async () => {
   let sent: Record<string, Json> | undefined
   const native = [{ type: 'thinking', thinking: 'provider content', signature: 'opaque-signature' },
-    { type: 'tool_use', id: 'native-id', name: 'count', input: { input: 'one two' } }]
+    { type: 'tool_use', id: 'native-id', name: 'count', input: { input: JSON.stringify('one two') } }]
   const send: typeof fetch = async (url, init) => {
     assert.equal(url, 'https://api.anthropic.com/v1/messages')
     assert.equal(init?.signal?.aborted, false)

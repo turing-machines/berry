@@ -22,6 +22,11 @@ test('browser uses real pages, returns images, preserves a profile and stops can
       return
     }
     response.setHeader('Content-Type', 'text/html')
+    if (request.url === '/deep') {
+      response.end('<title>Nested application</title>' + '<section aria-label="Nested region">'.repeat(8)
+        + '<button id="deep-action">Inspect deep content</button>' + '</section>'.repeat(8))
+      return
+    }
     response.end(`<!doctype html><title>Berry browser witness</title><h1>Browser notebook</h1>
       <form action="/submit"><label>Note<input name="note"></label><button>Save note</button></form>
       <label>Upload file<input type="file" onchange="document.querySelector('#uploaded').textContent=this.files[0].name"></label><p id="uploaded"></p>
@@ -43,7 +48,13 @@ test('browser uses real pages, returns images, preserves a profile and stops can
   const first = text(await call('browser_navigate', { url }))
   assert.match(first, /Browser notebook/)
   assert.match(first, /Fresh profile/)
-  const input = /textbox "Note" \[ref=([^\]]+)\]/.exec(first)?.[1]
+  const nested = text(await call('browser_navigate', {url: url + '/deep'}))
+  assert.match(nested, /depth 5; request a full or targeted/)
+  assert.doesNotMatch(nested, /Inspect deep content/, 'Automatic context is an explicitly scoped observation')
+  assert.match(text(await call('browser_snapshot', {})), /Inspect deep content/, 'Full observation remains available')
+  assert.match(text(await call('browser_snapshot', {target: '#deep-action'})), /Inspect deep content/)
+  const restored = text(await call('browser_navigate', {url}))
+  const input = /textbox "Note" \[ref=([^\]]+)\]/.exec(restored)?.[1]
   assert.ok(input, first)
   await call('browser_type', { target: input, text: 'Cedar' })
   const snapshot = text(await call('browser_snapshot', {}))

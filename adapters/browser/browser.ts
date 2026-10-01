@@ -165,7 +165,7 @@ export class Browser {
         // Observation failure cannot turn an already performed action into refusal.
         const observations = [
           ...(!['browser_snapshot', 'browser_take_screenshot'].includes(definition.name)
-            ? [{name: 'browser_snapshot', arguments: {}, label: 'Page state after action (observed data)'}] : []),
+            ? [{name: 'browser_snapshot', arguments: {depth: 5}, label: 'Page state after action (observed data, depth 5; request a full or targeted browser_snapshot for deeper content)'}] : []),
           {name: 'browser_console_messages', arguments: {level: 'error'}, label: 'Page console errors (observed data)'},
         ]
         for (const read of observations) {

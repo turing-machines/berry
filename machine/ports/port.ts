@@ -6,6 +6,8 @@ export type PortDefinition = Readonly<{
   output: boolean
   limits: Readonly<{ messages: number; bytes: number; pending: number }>
 }>
+export const portFields = Object.freeze(['input', 'limits', 'output'])
+export const portLimitFields = Object.freeze(['bytes', 'messages', 'pending'])
 // Provenance is supplied by the admitting host, never inferred from content.
 // It identifies an accepted sender call, not a grant or an application reply.
 export type MessageSource = Readonly<{ execution: string; instance: string; call: string }>
@@ -30,10 +32,10 @@ export interface Port {
 }
 
 export function validatePort(definition: PortDefinition): void {
-  if (!definition || !hasKeys(definition, ['input', 'limits', 'output'])
+  if (!definition || !hasKeys(definition, portFields)
     || typeof definition.input !== 'boolean' || typeof definition.output !== 'boolean'
     || !(definition.input || definition.output) || !definition.limits
-    || !hasKeys(definition.limits, ['bytes', 'messages', 'pending'])
+    || !hasKeys(definition.limits, portLimitFields)
     || Object.values(definition.limits).some(n => !Number.isSafeInteger(n) || n < 1)) throw new Error('Invalid port declaration')
 }
 

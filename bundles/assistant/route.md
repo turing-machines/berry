@@ -1,6 +1,6 @@
 ---
 name: route_request
-description: Route the current original user request to permitted ongoing work or a new developer instance. Return uncertainty instead of guessing. Does not accept a rewritten task.
+description: Route the current original user request to permitted ongoing work or a new Agent Builder instance. Return uncertainty instead of guessing. Does not accept a rewritten task.
 language: javascript
 input:
   type: object
@@ -37,8 +37,8 @@ export default async function (_, tools) {
   const choice = await tools.route_choice({request, recent, candidates, incomplete: page.more || eligible.length > candidates.length})
   if (choice === 'self' || choice === 'clarify') return {decision: choice, candidates}
   const filter = {type: 'object', properties: {type: {const: 'response.completed'}}, required: ['type']}
-  if (choice === 'new_developer') {
-    const receipt = await tools.start_execution({target: 'developer', input: request})
+  if (choice === 'new_builder') {
+    const receipt = await tools.start_execution({target: 'agent_builder', input: request})
     const observation = await tools.subscribe_execution({execution: receipt.executionId, output: true, filter, messages: 16})
     return {decision: choice, ...receipt, ...observation}
   }

@@ -36,7 +36,7 @@ test('CLI loads a directory composition, calls both child routines and reopens w
       let call: { id: string; name: string; arguments: string } | undefined
       if (decisions === 1) {
         assert.deepEqual(body.tools.map((t: { function: { name: string } }) => t.function.name), ['classify', 'answer'])
-        call = { id: 'classify-call', name: 'classify', arguments: '{"input":"My payment failed."}' }
+        call = { id: 'classify-call', name: 'classify', arguments: JSON.stringify({input: JSON.stringify('My payment failed.')}) }
       } else if (decisions === 2) {
         assert.deepEqual(JSON.parse(body.messages.at(-2).content), { topic: 'billing' })
         call = { id: 'answer-call', name: 'answer', arguments: '{"message":"My payment failed.","topic":"billing"}' }

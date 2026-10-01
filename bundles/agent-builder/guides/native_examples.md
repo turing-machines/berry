@@ -1,0 +1,276 @@
+---
+name: native_examples
+description: Complete native sources checked together by the compiler, covering calls, branches, code, media, ports and load.
+---
+Each Markdown block below is one complete source file named after the final
+segment of its declared name. Full names explicitly declare any namespace;
+directories never add one. For example, patterns/react.md declares
+name: patterns.react and is referenced as !ref patterns.react. These examples
+use unqualified names, so each filename matches the complete name.
+The repository witness builds this set together, checks its schemas and
+classification mappings, and executes its code and connection examples.
+These are reusable mechanisms, not extra required layers for every agent.
+Copy only the sources/dependencies needed for the task. Numeric allowances are
+examples; use the receiving model catalog and actual workload.
+
+A finite generator accepts an object and returns structured output. output,
+not model.select.structured_output, selects that capability. Deliberately leave
+out unsupported schema annotations such as default and string length keywords.
+
+```markdown
+---
+name: compose_note
+description: Draft a note for the supplied request.
+model:
+  select:
+    operation: generation
+    interaction: request
+  max_output_tokens: 2048
+input:
+  type: object
+  properties:
+    request:
+      type: string
+  required:
+    - request
+  additionalProperties: false
+output:
+  type: object
+  properties:
+    text:
+      type: string
+  required:
+    - text
+  additionalProperties: false
+---
+Write a concise note satisfying the request. Return its text in the output object.
+```
+
+Explicit normalization and validation belong in executable behavior, not a
+fabricated schema keyword. The model callable receives the actual JSON object.
+
+```markdown
+---
+name: prepare_note
+description: Validate a request and supply an explicit application default.
+language: javascript
+input:
+  type: object
+  properties:
+    request:
+      type: string
+  additionalProperties: false
+output:
+  type: object
+  properties:
+    request:
+      type: string
+  required:
+    - request
+  additionalProperties: false
+next: compose_note
+---
+export default function(input) {
+  const request = input.request ?? 'Write a welcome note.';
+  if (!request.trim() || Array.from(request).length > 1000) {
+    throw new Error('Request must contain between 1 and 1000 characters.');
+  }
+  return {request};
+}
+```
+
+A finite classifier selects a declared branch. The next.input mapping preserves
+the original request; omitting it would pass the decision instead.
+
+```markdown
+---
+name: choose_note
+description: Decide whether to draft a note.
+model:
+  select:
+    operation: classification
+    interaction: request
+input:
+  type: object
+  properties:
+    request:
+      type: string
+  required:
+    - request
+output:
+  oneOf:
+    - const: draft
+      description: The user requests a new note.
+    - const: skip
+      description: The user does not request a new note.
+next:
+  select: $.output
+  cases:
+    draft: prepare_note
+    skip: null
+  input: $.input
+---
+Decide whether the request asks for a note. Return one declared alternative.
+```
+
+Independent calls are ordinary composition. The parent waits for both results;
+writing the same file or State key concurrently would require serialization.
+
+```markdown
+---
+name: compare_notes
+description: Produce two independent notes and retain both results.
+language: javascript
+input:
+  type: object
+  properties:
+    first:
+      type: string
+    second:
+      type: string
+  required:
+    - first
+    - second
+tools:
+  - compose_note
+output:
+  type: array
+  items:
+    type: object
+---
+export default async function(input, tools) {
+  return await Promise.all([
+    tools.compose_note({request: input.first}),
+    tools.compose_note({request: input.second}),
+  ]);
+}
+```
+
+Conversation is declared, not inferred from the name. The async child remains
+independent of the continuing conversation and its result returns by correlation.
+An admission receipt is never described as a completed draft.
+
+```markdown
+---
+name: note_assistant
+description: Discuss notes while a requested draft is prepared.
+model:
+  select:
+    operation: generation
+    interaction: stream
+  max_output_tokens: 4096
+tools:
+  - prepare_note:
+      async: true
+conversation: true
+port:
+  input: true
+  output: true
+  limits:
+    messages: 1024
+    bytes: 1048576
+    pending: 16
+---
+Discuss the user's request. Call prepare_note for a requested draft. Acknowledge
+started work and use its eventual result; do not claim a receipt is the draft.
+```
+
+The following code constructs native media from actual bytes supplied by its
+caller. The outer object is application input, the inner parts envelope is the
+model input. A body containing JSON-looking text is not decoded into media.
+
+```markdown
+---
+name: describe_picture
+description: Describe the supplied actual image.
+model:
+  select:
+    operation: generation
+    interaction: request
+    input_modalities:
+      - text
+      - image
+  max_output_tokens: 2048
+---
+Describe only what is visible in the supplied image. State uncertainty honestly.
+```
+
+```markdown
+---
+name: picture_request
+description: Preserve image bytes while constructing native model input.
+language: javascript
+input:
+  type: object
+  properties:
+    mimeType:
+      type: string
+    base64:
+      type: string
+  required:
+    - mimeType
+    - base64
+tools:
+  - describe_picture
+---
+export default async function(input, tools) {
+  return await tools.describe_picture({parts: [
+    {text: 'Describe this image.'},
+    {mediaType: input.mimeType, raw: input.base64},
+  ]});
+}
+```
+
+A resident can receive JSON without repeatedly invoking a model. receive returns
+a message with content. The recipient/input port owns routing; it is not a chat API.
+
+```markdown
+---
+name: echo_resident
+description: Echo one incoming port message and finish.
+language: javascript
+port:
+  input: true
+  output: true
+  limits:
+    messages: 16
+    bytes: 65536
+    pending: 4
+---
+export default async function(input, tools, context) {
+  const message = await context.receive();
+  await context.emit(message.content);
+  return message.content;
+}
+```
+
+Any producer of an appropriate value can connect to load. A classifier is one
+example; it chooses an exact source address through !ref, not by guessing a hash.
+
+```markdown
+---
+name: note_guidance
+description: Guidance for concise notes.
+---
+Keep one clear purpose and identify any requested next action.
+```
+
+```markdown
+---
+name: choose_guidance
+description: Return the exact retained guidance through the ordinary reader.
+model:
+  select:
+    operation: classification
+output:
+  type: object
+  properties:
+    from:
+      const: !ref note_guidance
+  required:
+    - from
+  additionalProperties: false
+next: load
+---
+Return the declared guidance address.
+```

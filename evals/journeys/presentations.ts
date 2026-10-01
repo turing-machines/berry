@@ -13,19 +13,20 @@ export default async function run(session: DesktopSession, input: {goal: string}
     await session.connectLocal()
     report.stage = 'developer'
     await session.page.getByRole('button', {name: 'Agents', exact: true}).click()
-    await session.page.getByRole('button', {name: 'Open developer', exact: true}).click()
+    await session.page.getByRole('button', {name: 'Open Agent Builder', exact: true}).click()
     const composer = session.page.getByRole('textbox', {name: 'Message', exact: true})
     await composer.fill(input.goal)
     await composer.press('Enter')
-    const developer = (await session.api.instances(signal)).find(instance => instance.name === 'developer')
+    const developer = (await session.api.instances(signal)).find(instance => instance.name === 'agent_builder')
     assert.ok(developer, 'Developer instance is missing')
     let work
     for (;;) {
       signal.throwIfAborted()
-      const observation = await session.api.calls(developer.executionId, signal)
-      work = observation.calls.find(call => call.name === 'developer_work')
-      if (work?.outcome) break
+      // The conversation owns its direct develop call. Inspect that fixed
+      // frame while waiting, not the entire growing descendant trajectory.
       const view = await session.api.inspect(developer.executionId, signal)
+      work = view.calls.find(call => call.target?.definition.name === 'develop')
+      if (work?.outcome) break
       assert.equal(view.outcome, null, 'Developer terminated before reporting work')
       await delay(2000, undefined, {signal})
     }

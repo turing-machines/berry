@@ -154,7 +154,7 @@ test('streamed tool arguments wait for complete validation; reasoning fragments 
   ], tool_calls: [{ index: 0, id: 'tool-1', type: 'function', function: { name: 'echo', arguments: '{"input":' } }] }))
   c.event(first.response, chunk({ reasoning: 'second', reasoning_details: [
     { index: 0, type: 'reasoning.text', text: 'second', signature: 'signed', id: 'r', format: 'anthropic-claude-v1' },
-  ], tool_calls: [{ index: 0, function: { arguments: '"hello"}' } }] }))
+  ], tool_calls: [{ index: 0, function: { arguments: JSON.stringify(JSON.stringify('hello')) + '}' } }] }))
   await flush()
   assert.equal(called, 0)
   assert.equal(c.control.view(c.id).calls.length, 1)
@@ -170,7 +170,7 @@ test('streamed tool arguments wait for complete validation; reasoning fragments 
   assert.deepEqual(continuation.reasoning_details, [
     { index: 0, type: 'reasoning.text', text: 'first second', signature: 'signed', id: 'r', format: 'anthropic-claude-v1' },
   ])
-  assert.equal(continuation.tool_calls[0].function.arguments, '{"input":"hello"}')
+  assert.equal(continuation.tool_calls[0].function.arguments, JSON.stringify({input: JSON.stringify('hello')}))
   assert.equal('parsed' in continuation, false)
   assert.equal('parsed_arguments' in continuation.tool_calls[0].function, false)
   c.event(second.response, chunk({ role: 'assistant', content: 'Done' }, 'stop'))

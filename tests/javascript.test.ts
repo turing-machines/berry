@@ -59,7 +59,9 @@ test('authored computation runs outside the server event loop and a failed worke
   assert.equal((await worker.compile(completed('"ready"'))(input)).result?.content, 'ready')
   const pending = Promise.resolve(worker.compile('export default function() { while (true) {} }')(input))
   const failed = assert.rejects(pending, /JavaScript step failed: interrupted/)
-  const observed = await Promise.race([pending.then(() => 'computed', () => 'computed'), new Promise(resolve => setImmediate(() => resolve('responsive')))])
+  // A worker message can beat setImmediate in the next event-loop phase.
+  // A parent microtask must run before that message, regardless of host load.
+  const observed = await Promise.race([pending.then(() => 'computed', () => 'computed'), new Promise(resolve => queueMicrotask(() => resolve('responsive')))])
   assert.equal(observed, 'responsive')
   await failed
   assert.equal((await worker.compile(completed('"still available"'))(input)).result?.content, 'still available')

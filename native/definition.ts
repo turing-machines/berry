@@ -3,6 +3,13 @@ import type { ModelSelection } from '../machine/models/catalog.ts'
 import type { CompactionOptions } from '../machine/context/compaction.ts'
 import type { PortDefinition } from '../machine/ports/port.ts'
 import type { ToolLink, Next } from './links.ts'
+import {definitionFields} from '../machine/control/tool-definition.ts'
+
+export const sourceFields: Readonly<Record<'instructions' | 'model' | 'code', readonly string[]>> = Object.freeze({
+  instructions: Object.freeze(['name', 'title', 'description', 'tools']),
+  model: Object.freeze([...definitionFields, 'model', 'configure', 'tools', 'compaction', 'port', 'conversation', 'next']),
+  code: Object.freeze([...definitionFields, 'language', 'tools', 'port', 'next']),
+})
 
 // Both implementations expose the same native invocation and connection contract.
 type RoutineContract = Readonly<{

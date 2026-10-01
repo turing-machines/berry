@@ -4,9 +4,11 @@ import { exceededConstraints } from './constraints.ts'
 // Planning estimate, not provider billing or an exact tokenizer. The catalog
 // supplies capacity; this conservative text policy leaves half the usual
 // four-byte estimate as headroom. Provider rejection remains authoritative.
+export const textInputPolicy = Object.freeze({unit: 'utf8_bytes', representation: 'prepared_json', estimated: true, bytes_per_token: 2})
+export const textInputCapacity = (contextLength: number, outputTokens = 0) => Math.max(0, contextLength - outputTokens) * textInputPolicy.bytes_per_token
 export function inputLimit(value: Json, contextLength: number, outputTokens = 0, scope = 'request') {
   const bytes = new TextEncoder().encode(encode(value)).length
-  const maximum = Math.max(0, contextLength - outputTokens) * 2
+  const maximum = textInputCapacity(contextLength, outputTokens)
   const constraints = exceededConstraints([{name: 'context', scope, unit: 'utf8_bytes',
     value: bytes, maximum, estimated: true}])
   return constraints.length ? {error: {...contextError(contextLength, maximum, bytes).error, constraints,
