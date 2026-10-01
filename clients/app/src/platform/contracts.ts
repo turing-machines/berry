@@ -1,0 +1,34 @@
+import type {Connection} from '../../../shared/api.ts'
+import type {Destination, Placement, PresentationResult} from '../../../shared/destination.ts'
+import type {Storage} from '../conversation.ts'
+import type {Part} from '../../../../machine/ports/content.ts'
+
+export type Startup = Readonly<{status: string; phase: string; startedAt?: number}>
+export type Presentation = Readonly<{
+  viewId: string
+  dedicated: boolean
+  initial: Destination | undefined
+  error?: string
+  placements: readonly Placement[]
+  open(target: Destination, placement: Placement): Promise<PresentationResult>
+  onDestination(listener: (target: Destination) => void): () => void
+  close?(): Promise<void>
+  share(target: Destination): Promise<void>
+  title?(value: string): void
+  shortcut?(target: Destination): Promise<PresentationResult>
+}>
+
+export interface Environment {
+  ready?(): Promise<void>
+  request: typeof fetch
+  identity(): string
+  storage: Storage
+  presentation: Presentation
+  connection(): Promise<Connection | null>
+  saveConnection(connection: Connection | null, identity?: {machineId: string; generation: number}): Promise<void>
+  onResume(listener: () => void): () => void
+  pick(): Promise<readonly Part[]>
+  download(part: Exclude<Part, {text: string}>): Promise<void>
+  local?: Readonly<{connection(): Promise<Connection | null>; configure(key: string): Promise<Connection>
+    onStartup(listener: (state: Startup) => void): () => void}>
+}

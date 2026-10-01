@@ -12,7 +12,6 @@ export class Resident {
       if (!this.#quitting) { event.preventDefault(); options.window.hide() }
     })
     options.app.on('activate', () => this.open())
-    options.app.on('second-instance', () => this.open())
     options.app.on('before-quit', event => {
       if (this.#quitting) return
       event.preventDefault()
@@ -28,10 +27,10 @@ export class Resident {
   open() {
     const { window } = this.#options
     if (this.#quitting) return
+    void this.#options.present?.().catch(this.#options.failed)
     if (window.isMinimized()) window.restore()
     window.show()
     window.focus()
-    void this.#options.ensure().catch(this.#options.failed)
   }
   refresh() {
     const { Menu, app, machine } = this.#options

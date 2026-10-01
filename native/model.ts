@@ -154,7 +154,7 @@ export class ModelRoutine {
     if (changed && 'generation' in this.#model) {
       // Provider-specific opaque reasoning may be invalid under a changed prefix.
       // Check compilation before admitting an updated continuation, without IO.
-      context = new Context({ turns: context.turns, selection: context.selection, inheritedCalls: context.inheritedCalls })
+      context = new Context({ turns: context.turns, selection: context.selection, inheritedCalls: context.inheritedCalls }).portable()
       try {
         this.#model.generation.prepare(context.compile({ instructions: this.#source.instructions,
           ...(input === undefined ? {} : { input }), messages: interrupted,
@@ -243,6 +243,11 @@ export class ModelRoutine {
     const before = state.context.selection
     const { contextChanged, retry: previousRetry, ...current } = state
     const changed = !!contextChanged || address(context.selection) !== address(before)
+    // Completed public exchanges survive a changed prefix or model resource.
+    // Once chosen, that representation is retained alongside the exact opaque
+    // originals. New turns can again use native continuation under this prefix.
+    if (changed || this.#configuration && context.turns.some(turn => turn.replay !== 'portable'
+      && turn.observation && turn.observation.model.connection !== model.descriptor.connection)) context = context.portable()
     const source = this.#source
     const retained = [...state.messages, ...messages]
     const notifications = retry ? state.notifications ?? [] : state.queued ?? []
@@ -292,13 +297,8 @@ export class ModelRoutine {
         return {...next, ...(messages.length ? {consumeMessages: messages.map(message => message.id)} : {})}
       }
     }
-    // Internal model selection needs portable cross-resource evidence. Explicit
-    // conversation replacement keeps its existing adapter-validated replay.
-    const request = this.#configuration ? {...prepared, turns: prepared.turns.map(turn =>
-      turn.observation && turn.observation.model.connection !== model.descriptor.connection
-        ? {...turn, replay: 'portable' as const} : turn)} : prepared
     let args: Json
-    try { args = model.generation.prepare({ ...request, ...(source.definition.input ? {inputSchema: source.definition.input} : {}), ...(retry ? { retry } : {}) }, model.settings, changed) }
+    try { args = model.generation.prepare({ ...prepared, ...(source.definition.input ? {inputSchema: source.definition.input} : {}), ...(retry ? { retry } : {}) }, model.settings, changed) }
     catch (error) {
       if (error instanceof ModelConstraintError) {
         if (!retry && !this.#context && (error.content as {error?: {type?: string}})?.error?.type === 'context_length_exceeded') {

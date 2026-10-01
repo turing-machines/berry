@@ -29,16 +29,18 @@ export default async function () { return null }`}], 'board', [], [], [], [
   {uri:'file:///board.html',mimeType:'text/html',blob:Buffer.from('<!doctype html><html><body><h1>Graphical workspace</h1></body></html>').toString('base64')},
 ], [{name:'board',title:'Board',fallback:'Graphical workspace',format:'html',entry:'board',index:'file:///board.html',actions:[]}]), [])
 const {serveAssets} = await import(new URL('../clients/desktop/assets.mjs', import.meta.url).href)
-const assets = await serveAssets(resolve('clients/app/dist'), 0)
+const executable = process.env.BERRY_DESKTOP_EXECUTABLE
+const presentations = !!executable && process.env.BERRY_PRESENTATION_WINDOWS === '1'
+const assets = presentations ? undefined : await serveAssets(resolve('clients/app/dist'), 0)
+const client = assets?.url ?? 'http://127.0.0.1:18892'
 const token = randomBytes(32).toString('hex')
 // Keep the test notebook in the ordinary installed launcher, independently of
 // the configured primary entry's one-chat client policy.
 const entry = f.machine.installations.find(item => item.root === f.root)!.installation.exports.find(item => item.name === 'save')!
-const host = new Host(f.machine, {token, entry, clientOrigin: assets.url,
+const host = new Host(f.machine, {token, entry, clientOrigin: client,
   limits: {calls: 32, steps: 96, concurrency: 2, timeout: 180000}}, f.clock, [f.ui.resource])
 try {
   const machine = await host.listen(), config = join(directory, 'configuration.json')
-  const executable = process.env.BERRY_DESKTOP_EXECUTABLE
   const translate = (path:string) => {
     if (!executable || process.platform==='win32') return path
     const result=spawnSync('wslpath',['-w',resolve(path)],{encoding:'utf8'})
@@ -47,7 +49,7 @@ try {
   }
   const node=executable ? process.env.BERRY_WINDOWS_NODE : process.execPath
   if (!node) throw new Error('BERRY_WINDOWS_NODE is required for Windows acceptance')
-  writeFileSync(config, JSON.stringify({client: assets.url, machine, token, root:f.root, launcher, graphical, artifacts: translate(directory),
+  writeFileSync(config, JSON.stringify({client, presentations, machine, token, root:f.root, launcher, graphical, artifacts: translate(directory),
     ...(executable ? {executable} : {})}), {mode: 0o600})
   const child = spawn(node, [translate('clients/app/scripts/instance-ui.mjs'), translate(config)], {stdio: 'inherit', timeout: 90000})
   const status = await new Promise<number | null>((resolve, reject) => {child.once('error', reject); child.once('exit', resolve)})
@@ -59,4 +61,4 @@ try {
     [['graphics A'], ['conversation B']])
   assert.equal(f.requests.length, 4, 'Only two explicit chat messages generate, with one tool result each')
   console.log('PASS: one instance presentation path for launcher, external invocation and start_agent; exact attachment, no rendering inference')
-} finally {await host.close(); await f.close(); await assets.close()}
+} finally {await host.close(); await f.close(); await assets?.close()}

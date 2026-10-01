@@ -1,4 +1,6 @@
 import { createParser } from 'eventsource-parser'
+import {connection as readConnection, type Connection} from './connection.ts'
+export type {Connection} from './connection.ts'
 import type { Machine } from '../../machine/machine.ts'
 import type { Agents } from '../../machine/agents.ts'
 import type { Json } from '../../machine/memory/value.ts'
@@ -6,11 +8,17 @@ import type { Json } from '../../machine/memory/value.ts'
 export type Page = Awaited<ReturnType<Machine['read']>>
 export type Execution = Awaited<ReturnType<Machine['inspect']>>
 export type Observation = Awaited<ReturnType<Machine['observe']>>
-export type Connection = Readonly<{ url: string; token: string }>
 export type Agent = Readonly<{ id: string; target: string; name: string; title?: string; description: string; conversation: boolean; available: boolean; reason?: string; executionId?: string; instanceId?: string | undefined; selection?: Machine['selections'][number] }>
 export type Instance = Awaited<ReturnType<Agents['describe']>>
 type MachineInfo = Readonly<{ machineId: string; generation: number; resettable: boolean; entry?: string; agents: readonly Agent[]; executionId?: string; resources?: readonly string[] }>
 export type Preparation = Machine['installations'][number]
+
+const pause = (signal: AbortSignal, milliseconds: number) => new Promise<void>((resolve, reject) => {
+  signal.throwIfAborted()
+  const abort = () => { clearTimeout(timer); reject(signal.reason) }
+  const timer = setTimeout(() => { signal.removeEventListener('abort', abort); resolve() }, milliseconds)
+  signal.addEventListener('abort', abort, {once: true})
+})
 
 export class ApiError extends Error {
   readonly status: number
@@ -21,17 +29,14 @@ export class Api {
   readonly url: string
   readonly #token: string
   readonly #fetch: typeof fetch
+  readonly #poll: boolean
 
-  constructor(connection: Connection, request: typeof fetch) {
-    const url = new URL(connection.url)
-    if (url.username || url.password || url.search || url.hash || url.pathname !== '/'
-      || url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname))) {
-      throw new Error('Use an HTTPS machine address or local HTTP address')
-    }
-    if (!/^[\x21-\x7e]{32,256}$/.test(connection.token)) throw new Error('Enter the machine access token (32–256 characters)')
-    this.url = url.origin
-    this.#token = connection.token
+  constructor(connection: Connection, request: typeof fetch, observation: 'stream' | 'poll' = 'stream') {
+    const settings = readConnection(connection)
+    this.url = settings.url
+    this.#token = settings.token
     this.#fetch = request
+    this.#poll = observation === 'poll'
   }
 
   async #request(path: string, signal: AbortSignal, body?: Json, bundle?: Uint8Array): Promise<Response> {
@@ -155,7 +160,13 @@ export class Api {
   async resource(name: string, signal: AbortSignal, command?: Json): Promise<unknown> {
     return this.#json(`/resources/${encodeURIComponent(name)}`, signal, command)
   }
-  async *observe(name: string, signal: AbortSignal): AsyncGenerator<unknown> {
+  async *observe(name: string, signal: AbortSignal, transient = false): AsyncGenerator<unknown> {
+    if (this.#poll && !transient) {
+      for (;;) {
+        yield await this.resource(name, signal)
+        await pause(signal, 1000)
+      }
+    }
     const response = await this.#request(`/resources/${encodeURIComponent(name)}/events`, signal)
     if (!response.headers.get('content-type')?.startsWith('text/event-stream') || !response.body) throw new Error('Resource stream is unavailable')
     const reader = response.body.getReader(), decoder = new TextDecoder()
@@ -202,6 +213,17 @@ export class Api {
   }
 
   async *subscribe(id: string, after: number, signal: AbortSignal): AsyncGenerator<Page> {
+    if (this.#poll) {
+      let cursor = after
+      for (;;) {
+        const page = await this.read(id, cursor, signal)
+        if (page.cursor < cursor || page.more && page.cursor === cursor) throw new Error('Conversation history did not advance')
+        cursor = page.cursor
+        yield page
+        if (page.outcome) return
+        if (!page.more) await pause(signal, 350)
+      }
+    }
     const response = await this.#request(`/ports/${encodeURIComponent(id)}/events?after=${after}&limit=64`, signal)
     if (!response.headers.get('content-type')?.startsWith('text/event-stream') || !response.body) throw new Error('Machine did not open an event stream')
     const reader = response.body.getReader()

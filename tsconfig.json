@@ -15,5 +15,5 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["machine/**/*.ts", "server/**/*.ts", "adapters/**/*.ts", "native/**/*.ts", "bundles/**/*.ts", "composition/**/*.ts", "utils/**/*.ts", "clients/shared/api.ts", "clients/cli/**/*.ts", "examples/**/*.ts", "scripts/**/*.ts", "tests/**/*.ts", "bench/terminal-bench/src/**/*.ts"]
+  "include": ["machine/**/*.ts", "server/**/*.ts", "adapters/**/*.ts", "native/**/*.ts", "bundles/**/*.ts", "composition/**/*.ts", "utils/**/*.ts", "clients/shared/**/*.ts", "clients/cli/**/*.ts", "examples/**/*.ts", "scripts/**/*.ts", "tests/**/*.ts", "bench/terminal-bench/src/**/*.ts"]
 }

@@ -3,7 +3,7 @@ import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollVie
 import { Ionicons } from '@expo/vector-icons'
 import { useTheme, type ThemeMode } from '../theme.tsx'
 import { selectedAgent, type Conversation } from '../conversation.ts'
-import type { Environment } from '../platform/environment.ts'
+import type { Environment } from '../platform/contracts.ts'
 import { Composer } from './composer.tsx'
 import { Message } from './message.tsx'
 import { Button } from './button.tsx'
@@ -13,17 +13,18 @@ import { ServicePane, type ServiceView } from './service.tsx'
 import { Views } from '../views.ts'
 import { useAutoScroll } from '../scroll.ts'
 import { Surface, type SurfaceView, type InterfaceOffer } from './surface.tsx'
-import {InstanceView, OfferView} from './instance-view.tsx'
+import {InstanceView, OfferView, OpenInstanceWindow} from './instance-view.tsx'
 import {WorkArea} from './work-area.tsx'
 import type { SurfaceReference } from '../../../../machine/ui/content.ts'
 
 export function Workspace({ conversation, api, environment, disconnect }: { conversation: Conversation; api: Api; environment: Environment; disconnect(): void }) {
   const state = useSyncExternalStore(conversation.subscribe, conversation.snapshot)
+  const dedicated = environment.presentation.dedicated
   const { color, mode, setMode, error: themeError } = useTheme()
   const [place, setPlace] = useState<'instance' | 'agents' | 'settings' | 'service' | 'resources' | 'surface'>('instance')
   const [surface, setSurface] = useState<SurfaceReference>()
   const [offer, setOffer] = useState<InterfaceOffer>()
-  const surfaces = useResource<{items: SurfaceView[]; offers?: InterfaceOffer[]; pending: {id: string; error: string}[]}>(api, 'ui', state.resources?.includes('ui') ?? false)
+  const surfaces = useResource<{items: SurfaceView[]; offers?: InterfaceOffer[]; pending: {id: string; error: string}[]}>(api, 'ui', !dedicated && (state.resources?.includes('ui') ?? false))
   const openInterface = (offer: InterfaceOffer) => {
     setSurface(undefined); setOffer(offer); setPlace('surface')
   }
@@ -32,7 +33,7 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
     : <Button key={`${offer.root}/${offer.name}`} label={`Open graphical interface: ${offer.title}`} icon="globe-outline"
       disabled={!offer.available || state.status !== 'connected' || !!state.resetting} onPress={() => {void openInterface(offer)}} />
   const [instanceSearch, setInstanceSearch] = useState('')
-  const views = useMemo(() => new Views(environment.storage, `${api.url}/${state.machineId}/${state.generation}/closed-views`), [api, environment, state.machineId, state.generation])
+  const views = useMemo(() => new Views(environment.storage, `${api.url}/${state.machineId}/${state.generation}/${environment.presentation.viewId}/closed-views`), [api, environment, state.machineId, state.generation])
   const viewState = useSyncExternalStore(views.subscribe, views.snapshot)
   useEffect(() => { void views.load() }, [views])
   const showService = (id: string) => { void views.open(id); setServiceId(id); setPlace('service') }
@@ -44,23 +45,24 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
     setPlace('instance')
   }
   const [serviceId, setServiceId] = useState<string>()
-  const services = useResource<{items: ServiceView[]}>(api, 'services', state.resources?.includes('services') ?? false)
-  const schedules = useResource<{items: {id: string; configuration: {name: string}; status: string; runs: number; reason?: string}[]; error?: string}>(api, 'schedules', state.resources?.includes('schedules') ?? false)
+  const services = useResource<{items: ServiceView[]}>(api, 'services', !dedicated && (state.resources?.includes('services') ?? false))
+  const schedules = useResource<{items: {id: string; configuration: {name: string}; status: string; runs: number; reason?: string}[]; error?: string}>(api, 'schedules', !dedicated && (state.resources?.includes('schedules') ?? false))
   const [scheduleError, setScheduleError] = useState('')
   const [composerHeight, setComposerHeight] = useState(85)
   const [confirmReset, setConfirmReset] = useState(false)
   useEffect(() => { setConfirmReset(false); setServiceId(undefined); setPlace('instance') }, [state.generation])
   const agent = selectedAgent(state)
+  useEffect(() => {environment.presentation.title?.(agent?.title ?? agent?.name ?? '')}, [environment, agent?.title, agent?.name])
   const attachedInstance = state.instances?.find(item => item.id === surfaces.value?.items.find(item => item.surface === surface?.surface)?.instanceId)
   useEffect(() => {
-    if (viewState.ready && place === 'instance' && state.instanceId && viewState.closed.includes(state.instanceId)) setPlace('resources')
+    if (!dedicated && viewState.ready && place === 'instance' && state.instanceId && viewState.closed.includes(state.instanceId)) setPlace('resources')
   }, [viewState, place, state.instanceId])
   const opened = viewState.ready ? (state.instances ?? []).filter(instance => !viewState.closed.includes(instance.id)
     && instance.status !== 'terminated') : []
   const {scroll, atBottom, scrollToEnd} = useAutoScroll(`${state.instanceId}/${place}`)
   const working = state.execution?.status === 'running'
   return <View style={{ flex: 1, flexDirection: 'row', backgroundColor: color.ground }}>
-    <View style={{ width: 68, backgroundColor: color.panel, borderRightWidth: 1, borderColor: color.border, alignItems: 'center', paddingVertical: 10 }}>
+    {!dedicated && <View style={{ width: 68, backgroundColor: color.panel, borderRightWidth: 1, borderColor: color.border, alignItems: 'center', paddingVertical: 10 }}>
       <ScrollView style={{ flex: 1, width: '100%' }} contentContainerStyle={{ alignItems: 'center', gap: 8, paddingBottom: 16 }}>
         {opened.map(item => {
           const title = item.title ?? item.name
@@ -93,7 +95,7 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
         <View style={{ alignItems: 'center' }}><Button label="Agents" icon="grid-outline" compact selected={place === 'agents'} onPress={() => { setPlace('agents'); void conversation.refreshAgents() }} /><Text style={{ fontSize: 10, fontWeight: '600', color: place === 'agents' ? color.accent : color.muted }}>Agents</Text></View>
         <View style={{ alignItems: 'center' }}><Button label="Settings" icon="settings-outline" compact selected={place === 'settings'} onPress={() => setPlace('settings')} /><Text style={{ fontSize: 10, fontWeight: '600', color: place === 'settings' ? color.accent : color.muted }}>Settings</Text></View>
       </View>
-    </View>
+    </View>}
     {place === 'resources' ? <ScrollView style={{flex: 1}} contentContainerStyle={{width: '100%', maxWidth: 760, alignSelf: 'center', padding: 28, gap: 18}}>
       <Text style={{color: color.ink, fontSize: 24, fontWeight: '600'}}>Resources</Text>
       <Text style={{color: color.secondary, lineHeight: 21}}>Inspect work and reopen its views. Closing a view keeps its work running.</Text>
@@ -116,6 +118,9 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
         {!!item.reason && <Text style={{color: color.secondary}}>{item.reason}</Text>}
         <Text selectable style={{color: color.muted, fontSize: 12}}>{item.id}</Text>
         <Button label={`Open instance of ${item.title ?? item.name}`} icon="open-outline" onPress={() => { void showInstance(conversation.selectInstance(item.id)) }} />
+        {state.machineId && state.generation !== undefined && <OpenInstanceWindow environment={environment}
+          label={`Open ${item.title ?? item.name} in new window`}
+          target={{kind: 'instance', machineId: state.machineId, generation: state.generation, id: item.id}} />}
       </View>)}
       {!!services.value?.items.length && <Text style={{color: color.ink, fontSize: 18}}>Sites and services</Text>}
       {(services.value?.items ?? []).map(item => <View key={item.id} style={{padding: 20, gap: 10, borderRadius: 16, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface}}>
@@ -192,7 +197,8 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
         {state.status === 'offline' && !!state.error && <Button label="Reconnect" onPress={() => { void conversation.connect() }} />}
       </View>}
     </ScrollView> : <InstanceView key={`${state.machineId}/${state.generation}/${state.instanceId??''}`} api={api} state={state} environment={environment}
-      {...(state.instanceId?{close:()=>{void views.close(state.instanceId!);setPlace('resources')}}:{})}>
+      {...(dedicated ? environment.presentation.close ? {close:()=>{void environment.presentation.close!()}} : {}
+        : state.instanceId ? {close:()=>{void views.close(state.instanceId!);setPlace('resources')}} : {})}>
     {onOpen=><KeyboardAvoidingView style={{ flex: 1, minWidth: 0 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <ScrollView {...scroll} accessibilityLabel="Conversation history" style={{ flex: 1 }} contentContainerStyle={{ width: '100%', maxWidth: 760, alignSelf: 'center', paddingHorizontal: 18, paddingTop: 16, paddingBottom: composerHeight + 64, gap: 10 }}>
           {!state.messages.length && <Text style={{ color: color.muted, fontSize: 13, textAlign: 'center', paddingTop: 36 }}>{!agent ? 'Your machine is ready. Open an agent to begin.' : agent.conversation ? 'Send a message or bring a file to work on.' : 'No conversation interface. View the result in Activity.'}</Text>}

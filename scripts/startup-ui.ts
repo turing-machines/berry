@@ -35,6 +35,8 @@ try {
       const begin = () => { attempts++; startedAt = Date.now(); return new Promise((done, fail) => {accept = done; reject = fail}) }
       const state = () => ({status: 'Starting', phase, startedAt})
       Object.assign(window, {berry: {connection: () => setup ? Promise.resolve(null) : begin(), configure: begin,
+        view: {id: 'main', dedicated: false}, savedConnection: async () => null, saveConnection: async () => {},
+        onDestination: () => () => {},
         onStartup: (fn: typeof listener) => {listener = fn; listener?.(state()); return () => {listener = undefined}},
         onResume: () => () => {}, browser: {present: async () => {}},
       }, startupWitness: {

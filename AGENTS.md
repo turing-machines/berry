@@ -55,6 +55,30 @@ rationale, primary evidence, and decision criteria.
 
 ## Current development decision: a fresh implementation
 
+Client presentations (2026-10-01): a destination identifies an existing machine
+generation and instance or an idempotently opened agent entry. Shared codecs and
+opening logic live in `clients/shared`; platform capabilities live behind
+`clients/app/src/platform/contracts.ts`. Desktop Presentations owns native views,
+connection handoff and local geometry, never execution. Independent agent windows
+reuse InstanceView/WorkArea and contain no global sidebar. Resources can open an
+existing instance independently without changing the development conversation.
+Closing a view preserves work and its recoverable draft/delivery identity.
+Ordinary client observations use bounded polling so parallel windows cannot
+exhaust HTTP connection slots; browser frames retain their separate stream.
+Native links and shortcuts contain no credentials and cannot silently select a
+different machine. Windows is the current delivery/testing target; the user
+deferred Android and web testing. Other platform adapters are not acceptance
+evidence. See `docs/CLIENT_PRESENTATION_ARCHITECTURE.md`.
+
+Context replay correction (2026-10-01): editing a retained prefix, changing loaded
+interfaces, or replacing a model resource uses public completed exchanges for
+the affected history. Context records that replay choice alongside the original
+opaque continuation; later decisions and restoration preserve it. Newly produced
+turns may keep their exact native continuation under the new prefix. Adapters
+still reject incompatible opaque replay rather than modifying signed/encrypted
+reasoning. Responses, tool outcomes and media remain evidence, never new calls.
+The native content-loading and conversation tests cover this boundary.
+
 Context policy separation (2026-10-01): host defaults and semantic summary
 instructions belong in `composition/context-policy.ts`. `composition/native.ts`
 binds the explicit `machine/context/policy.ts` contract for every native load;

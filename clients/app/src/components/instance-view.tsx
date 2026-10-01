@@ -1,12 +1,13 @@
 import {useCallback, useEffect, useRef, useState, type ReactNode} from 'react'
 import {ActivityIndicator, ScrollView, Text, View} from 'react-native'
 import type {Api} from '../../../shared/api.ts'
+import type {Destination} from '../../../shared/destination.ts'
 import type {SurfaceReference} from '../../../../machine/ui/content.ts'
 import {Surface, type InterfaceOffer} from './surface.tsx'
 import {Button} from './button.tsx'
 import {useTheme} from '../theme.tsx'
 import {selectedAgent, type Snapshot} from '../conversation.ts'
-import type {Environment} from '../platform/environment.ts'
+import type {Environment} from '../platform/contracts.ts'
 import {WorkArea} from './work-area.tsx'
 import {Activity} from './activity.tsx'
 import {BrowserPane} from './browser.tsx'
@@ -42,6 +43,22 @@ export function OfferView({api, offer, identity}: {api:Api; offer:InterfaceOffer
 type Panel = {type: 'activity' | 'browser' | 'interface'}
   | {type: 'attachment'; parts: readonly MediaPart[]; index: number; dock: boolean}
 
+export function OpenInstanceWindow({environment, target, label = 'Open in new window', compact = false}: {
+  environment: Environment; target: Destination; label?: string; compact?: boolean
+}) {
+  const {color} = useTheme()
+  const [error, setError] = useState('')
+  if (!environment.presentation.placements.includes('independent')) return null
+  return <View><Button label={label} icon="open-outline" compact={compact} onPress={() => {
+    setError('')
+    void environment.presentation.open(target, 'independent').then(result => {
+      if (result.status === 'failed') setError(result.message)
+      else if (result.status === 'interaction-required') setError('Allow this browser to open a new window, then try again.')
+      else if (result.status === 'unsupported') setError('Independent windows are unavailable in this client.')
+    }).catch(error => setError(error instanceof Error ? error.message : 'Could not open the agent window'))
+  }} />{error && <Text accessibilityRole="alert" style={{color: color.danger, maxWidth: 320}}>{error}</Text>}</View>
+}
+
 export function InstanceView({api, state, environment, close, children}: {
   api: Api; state: Snapshot; environment: Environment; close?: () => void;
   children(onOpen: (parts: readonly MediaPart[], index: number) => void): ReactNode
@@ -56,6 +73,18 @@ export function InstanceView({api, state, environment, close, children}: {
   const [error,setError]=useState('')
   const [attempt,setAttempt]=useState(0)
   const [panel,setPanel]=useState<Panel>()
+  const [presentationError,setPresentationError]=useState('')
+  const target: Destination | undefined = instanceId && state.machineId && state.generation !== undefined
+    ? {kind: 'instance', id: instanceId, machineId: state.machineId, generation: state.generation} : undefined
+  const share = () => {
+    if (target) void environment.presentation.share(target).catch(error => setPresentationError(error instanceof Error ? error.message : 'Could not share the agent link'))
+  }
+  const shortcut = () => {
+    if (target) void environment.presentation.shortcut?.(target).then(result => {
+      if (result.status === 'failed') setPresentationError(result.message)
+      else if (result.status === 'unsupported') setPresentationError('Agent shortcuts are unavailable in this client.')
+    }).catch(error => setPresentationError(error instanceof Error ? error.message : 'Could not save the shortcut'))
+  }
   const browserAvailable = state.resources?.includes('browser') ?? false
   const browserCall = state.execution?.calls.findLast(call => call.target?.definition.name.startsWith('browser_'))?.id
   const observedCall = useRef<string | undefined>(undefined)
@@ -111,7 +140,11 @@ export function InstanceView({api, state, environment, close, children}: {
       {(offers?.length??0)>1 && selected && <Button label="Choose interface" icon="list-outline" compact onPress={()=>{setSelected(undefined);if(conversation)setPanel({type:'interface'})}} />}
       {conversation && (!!offers?.length || !!error) && <Button label="Interface" icon="albums-outline" compact selected={panel?.type==='interface'} onPress={()=>setPanel(panel?.type==='interface'?undefined:{type:'interface'})} />}
       <Button label="Activity" icon="pulse-outline" compact selected={panel?.type==='activity'} onPress={()=>setPanel(panel?.type==='activity'?undefined:{type:'activity'})} />
+      {target && !environment.presentation.dedicated && <OpenInstanceWindow environment={environment} target={target} compact />}
+      {target && <Button label="Share agent link" icon="share-outline" compact onPress={share} />}
+      {target && environment.presentation.shortcut && <Button label="Save agent shortcut" icon="download-outline" compact onPress={shortcut} />}
     </>}>
+    {!!presentationError && <Text accessibilityRole="alert" style={{color:color.danger,padding:12}}>{presentationError}</Text>}
     {!conversation && (offers === undefined || !!offers.length || !!error) ? interfaceContent
       : children((parts,index)=>setPanel({type:'attachment',parts,index,dock:false}))}
     {panel?.type==='attachment' && !panel.dock && viewer}

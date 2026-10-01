@@ -22,7 +22,7 @@ try {
     requests.push(JSON.parse(init!.body as string))
     return fetch(url, init)
   }
-  const grants = ['openrouter-haiku']
+  const grants = [process.env.BERRY_GENERATION_CONNECTION ?? 'openrouter-haiku']
   const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'), { openrouter: process.env.OPENROUTER_API_KEY }, send, grants)
   const directory = mkdtempSync(join(tmpdir(), 'berry-content-live-'))
   const path = join(directory, 'machine.sqlite'), options = { load: compositionLoader(catalog, grants, javascript) }
@@ -38,7 +38,7 @@ try {
     const tools = developmentTools(developmentAccess(machine), grants, { calls: 12, steps: 24, concurrency: 2, timeout: 60000 }, new SystemClock())
     const build = tools.find(tool => tool.id === 'build_agent')!
     assert.ok('tool' in build)
-    const built = await build.tool.execute({ sources: [{ path: 'main.md', content: readFileSync('bundles/loading/main.md', 'utf8') }],
+    const built = await build.tool.execute({ sources: [{ path: 'main.md', content: readFileSync('bundles/loading/main.md', 'utf8').replace('max_output_tokens: 512', 'max_output_tokens: 4096') }],
       entry: 'report_assistant', imports: [{ name: 'guide', root: installedLibrary, export: 'guide' }] },
     { id: 'build-live-content', signal: new AbortController().signal })
     assert.equal(built.isError, false, JSON.stringify(built.content))

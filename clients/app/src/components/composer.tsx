@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { ActivityIndicator, Platform, Text, TextInput, View, type TextStyle } from 'react-native'
 import { selectedAgent, type Conversation, type Snapshot } from '../conversation.ts'
-import type { Environment } from '../platform/environment.ts'
+import type { Environment } from '../platform/contracts.ts'
 import { useTheme } from '../theme.tsx'
 import { Button } from './button.tsx'
 import { ComposerStrip } from './attachments.tsx'

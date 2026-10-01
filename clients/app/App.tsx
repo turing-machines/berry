@@ -3,7 +3,8 @@ import { Text, TextInput, View } from 'react-native'
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
 import { Api, type Connection } from '../shared/api.ts'
 import { Conversation } from './src/conversation.ts'
-import { environment, type Startup as StartupState } from './src/platform/environment'
+import { environment } from './src/platform/environment'
+import type {Startup as StartupState} from './src/platform/contracts.ts'
 import { ThemeProvider, useTheme } from './src/theme.tsx'
 import { Workspace } from './src/components/workspace.tsx'
 import { Button } from './src/components/button.tsx'
@@ -15,36 +16,58 @@ function Client() {
   const [api, setApi] = useState<Api>()
   const [connection, setConnection] = useState<Connection>({ url: 'http://127.0.0.1:8080', token: '' })
   const [ready, setReady] = useState(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useState(environment.presentation.error ?? '')
   const [remote, setRemote] = useState(!environment.local)
   const [providerKey, setProviderKey] = useState('')
   const [starting, setStarting] = useState(false)
   const [startup, setStartup] = useState<StartupState>()
   const [localFailure, setLocalFailure] = useState(false)
   const current = useRef<Conversation | undefined>(undefined)
+  const connecting = useRef<AbortController | undefined>(undefined)
+  const target = useRef(environment.presentation.initial)
   useEffect(() => environment.onResume(() => current.current?.refresh()), [])
+  useEffect(() => environment.presentation.onDestination(value => {
+    target.current = value
+    const next = current.current
+    if (next?.snapshot().status === 'connected') void next.present(value)
+  }), [])
   useEffect(() => environment.local?.onStartup(setStartup), [])
-  const connect = async (settings: Connection, remember = true) => {
+  const connect = async (settings: Connection) => {
+    connecting.current?.abort()
+    const controller = new AbortController()
+    connecting.current = controller
     try {
+      if (environment.presentation.error) throw new Error(environment.presentation.error)
       setError('')
-      const api = new Api(settings, environment.request)
-      const next = new Conversation(api, environment.storage, environment.identity)
+      const api = new Api(settings, environment.request, 'poll')
+      const opening = target.current
+      const info = await api.info(controller.signal)
+      if (opening && (opening.machineId !== info.machineId || opening.generation !== info.generation)) throw new Error('Destination belongs to another machine or generation')
+      controller.signal.throwIfAborted()
+      await environment.saveConnection(settings, {machineId: info.machineId, generation: info.generation})
+      controller.signal.throwIfAborted()
+      const next = new Conversation(api, environment.storage, environment.identity, environment.presentation.viewId, opening)
       setApi(api)
       current.current?.close(); current.current = next; setConversation(next)
       await next.connect()
-      if (next.snapshot().status === 'connected') await environment.saveConnection(remember ? settings : null)
-    } catch (error) { setError(error instanceof Error ? error.message : 'Connection failed') }
+      if (current.current !== next) return
+      if (target.current && target.current !== opening) await next.present(target.current)
+      if (next.snapshot().status === 'connected') target.current = undefined
+    } catch (error) {if (!controller.signal.aborted) setError(error instanceof Error ? error.message : 'Connection failed')}
   }
   useEffect(() => {
     let live = true
-    void environment.connection().then(async settings => {
-      const selected = settings ?? await environment.local?.connection()
-      if (live && selected) { setRemote(settings !== null); setConnection(selected); await connect(selected, settings !== null) }
+    void Promise.resolve(environment.ready?.()).then(() => environment.connection()).then(async settings => {
+      if (environment.presentation.error) return
+      const selected = settings ?? (target.current ? null : await environment.local?.connection())
+      if (live && selected) { setRemote(settings !== null); setConnection(selected); await connect(selected) }
+      else if (target.current) setRemote(true)
     })
       .catch(error => { if (live) { setLocalFailure(!!environment.local); setError(error instanceof Error ? error.message : 'Saved connection could not be opened') } }).finally(() => { if (live) setReady(true) })
-    return () => { live = false; current.current?.close() }
+    return () => { live = false; connecting.current?.abort(); current.current?.close() }
   }, [])
   const disconnect = () => {
+    connecting.current?.abort()
     current.current?.close(); current.current = undefined; setConversation(undefined)
     void environment.saveConnection(null).catch(() => setError('Saved connection could not be removed'))
   }
@@ -57,7 +80,7 @@ function Client() {
       const settings = providerKey ? await environment.local.configure(providerKey) : await environment.local.connection()
       if (!settings) throw new Error('Enter your OpenRouter API key to start the local machine')
       setProviderKey('')
-      await connect(settings, false)
+      await connect(settings)
     } catch (error) { setLocalFailure(true); setError(error instanceof Error ? error.message : 'Local machine could not start') }
     finally { setStarting(false) }
   }

@@ -5,14 +5,37 @@ import { File, Paths } from 'expo-file-system'
 import { shareAsync } from 'expo-sharing'
 import * as SecureStore from 'expo-secure-store'
 import AsyncStorage from '@react-native-async-storage/async-storage'
-import { AppState } from 'react-native'
-import type { Environment } from './environment.ts'
+import { AppState, Linking, Share } from 'react-native'
+import type { Environment } from './contracts.ts'
 import type { Connection } from '../../../shared/api.ts'
 import type { Part } from '../../../../machine/ports/content.ts'
+import {destination, destinationURL, parseDestination, type Destination} from '../../../shared/destination.ts'
+
+const listeners = new Set<(target: Destination) => void>()
 
 export const environment: Environment = {
   request: request as typeof fetch,
   identity: randomUUID,
+  presentation: {
+    viewId: 'main', dedicated: false, initial: undefined, placements: ['main'],
+    open: async (target, placement) => {
+      if (placement !== 'main') return {status: 'unsupported'}
+      for (const listener of listeners) listener(destination(target))
+      return {status: 'presented', placement}
+    },
+    onDestination: listener => {
+      listeners.add(listener)
+      let live = true
+      const receive = (url: string) => {
+        if (!live) return
+        try { listener(parseDestination(url)) } catch { /* Untrusted links cannot alter a connection or start work. */ }
+      }
+      void Linking.getInitialURL().then(url => { if (url?.startsWith('berry://')) receive(url) })
+      const subscription = Linking.addEventListener('url', event => receive(event.url))
+      return () => { live = false; listeners.delete(listener); subscription.remove() }
+    },
+    share: async target => { await Share.share({message: destinationURL(target)}) },
+  },
   onResume: listener => {
     const subscription = AppState.addEventListener('change', state => { if (state === 'active') listener() })
     return () => subscription.remove()

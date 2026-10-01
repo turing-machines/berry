@@ -6,6 +6,17 @@ const connect = async (channel, ...args) => {
 }
 
 contextBridge.exposeInMainWorld('berry', Object.freeze({
+  view: JSON.parse(Buffer.from(process.argv.find(value => value.startsWith('--berry-view='))?.slice('--berry-view='.length) ?? '', 'base64').toString('utf8')),
+  savedConnection: () => ipcRenderer.invoke('view:connection'),
+  saveConnection: (connection, identity) => ipcRenderer.invoke('view:save', connection, identity),
+  open: target => ipcRenderer.invoke('view:open', target),
+  shortcut: target => ipcRenderer.invoke('view:shortcut', target),
+  close: () => ipcRenderer.invoke('view:close'),
+  onDestination: listener => {
+    const receive = (_event, target) => listener(target)
+    ipcRenderer.on('view:destination', receive)
+    return () => ipcRenderer.removeListener('view:destination', receive)
+  },
   connection: () => connect('machine:connect'),
   configure: key => connect('machine:configure', key),
   onStartup: listener => {

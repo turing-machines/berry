@@ -28,7 +28,7 @@ export function BrowserPane({ api, close, resizing = false }: { api: Api; close(
     lifetime.current = controller
     setConnected(false); setError(''); setFrame(undefined)
     void (async () => {
-      for await (const raw of api.observe('browser', controller.signal)) {
+      for await (const raw of api.observe('browser', controller.signal, true)) {
         const value = raw as State & Frame & { type: string; message?: string }
         if (value.type === 'state' && Array.isArray(value.tabs)) { setState(value); setConnected(true) }
         else if (value.type === 'frame' && typeof value.data === 'string' && value.data.length <= 1_900_000

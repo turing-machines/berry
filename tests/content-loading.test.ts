@@ -20,6 +20,8 @@ import { setup, limits, FaultStore, flush, tool } from './helpers.ts'
 import { contentToolName } from '../native/content.ts'
 import { targetOf } from '../machine/control/step.ts'
 import { loadSources } from '../composition/load.ts'
+import {OpenRouterGeneration} from '../adapters/openrouter/generation.ts'
+import {SystemClock} from '../adapters/clock/system.ts'
 
 const javascript = new JavaScript()
 after(() => javascript.close())
@@ -73,6 +75,45 @@ function directory(t: TestContext) {
   return path
 }
 const budget = () => ({ calls: 30, steps: 60, concurrency: 4, deadline: Date.now() + 20000 })
+
+test('loading content and compacting opaque reasoning retain completed effects through public replay', async () => {
+  for (const compact of [false, true]) {
+    const requests: any[] = []
+    const opaque = (id: string) => [{type: 'reasoning.encrypted', data: id, format: 'provider-specific'}]
+    const selected = {...descriptor, provider: 'openrouter', context_length: 100000}
+    const generation = new OpenRouterGeneration(selected, 'fixture', async (_url, init) => {
+      const body = JSON.parse(String(init?.body))
+      const index = requests.push(body) - 1
+      const name = index === 0 ? 'load' : body.tools.find((tool: any) => tool.function.description === 'Description of check')?.function.name
+      if (index > 0) {
+        assert.match(JSON.stringify(body.messages), /recorded_exchange/)
+        assert.equal(JSON.stringify(body.messages).includes('opaque-0'), false)
+      }
+      if (index === 2 && !compact) {
+        assert.deepEqual(body.messages.find((message: any) => message.role === 'assistant').reasoning_details, opaque('opaque-1'))
+        assert.match(JSON.stringify(body.messages), /Task original/)
+      }
+      return Response.json({choices: [{finish_reason: index === 2 ? 'stop' : 'tool_calls', message: {
+        role: 'assistant', content: index === 2 ? 'Done' : null, reasoning_details: opaque(`opaque-${index}`),
+        ...(index === 2 ? {} : {tool_calls: [{id: `call-${index}`, type: 'function', function: {name,
+          arguments: JSON.stringify(index === 0 ? {from: /reference: (sha256:[0-9a-f]{64})/.exec(body.messages[0].content)![1]} : {input: 'Task'})}}]}),
+      }}], usage: {prompt_tokens: 100, completion_tokens: 20}})
+    }, new SystemClock())
+    const catalog = new ModelCatalog([{descriptor: selected, generation}])
+    const bytes = buildComposition([main(compact ? {compaction: {max_tokens: 1, keep_turns: 1}} : {}), guide(), check()], 'main')
+    const b = bound(bytes, catalog), {control, history} = await setup(b.bindings)
+    try {
+      await history.admit(bytes)
+      const entry = b.exports.find(item => item.name === 'main')!
+      const id = await control.start(entry.target, 'Task', entry.permissions, {...limits, steps: 40})
+      assert.deepEqual(await control.run(id), {status: 'completed', content: 'Done'})
+      const retained = await control.value(control.view(id).state!) as any
+      assert.deepEqual(retained.context.turns[0].response.continuation.reasoning_details, opaque('opaque-0'))
+      assert.equal(control.executions.filter(item => item.parentCallId).length, 1, 'Loaded code runs exactly once')
+      assert.equal(requests.length, 3)
+    } finally {await control.close()}
+  }
+})
 
 test('shared Gen UI instructions load on demand in independent consumers without invoking a routine or expanding grants', async () => {
   const shared={path:'guide.md',content:readFileSync('bundles/ui/guide.md','utf8')}

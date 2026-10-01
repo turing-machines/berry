@@ -298,7 +298,7 @@ test('continuation preserves observed and cancelled queued calls without repeati
   } finally { await control.close() }
 })
 
-test('explicit model replacement retains portable history and rejects incompatible reasoning before admission', async () => {
+test('explicit model replacement retains public history without replaying incompatible reasoning', async () => {
   for (const opaque of [false, true]) {
     const response = reply('Remembered Cedar')
     const f = fixture([{ ...response, choices: response.choices.map(choice => ({ ...choice,
@@ -321,26 +321,24 @@ test('explicit model replacement retains portable history and rejects incompatib
       catalog, [f.echo], ['openrouter-deepseek-flash', 'echo']).routines[0]!
     const second = await setup([...catalog.bindings, f.echo, updated.binding], new MemoryStore(records))
     try {
-      const revision = second.control.revision
       await assert.rejects(async () => await second.control.resume(id, limits), /continuation/)
-      if (opaque) {
-        await assert.rejects(async () => await second.control.resume(id, limits, updated.permissions), /cannot replay.*reasoning/)
-        assert.equal(second.control.revision, revision)
-      } else {
-        const next = await second.control.resume(id, limits, updated.permissions)
-        assert.equal(second.control.view(id).target.version, f.main.binding.version)
-        assert.equal(second.control.view(next).target.version, updated.binding.version)
-        await second.control.pump()
-        assert.equal(requests.length, 0)
-        await second.control.send(next, { id: 'next', content: 'What is our project called?' })
-        await until(second.control, async () => (await answers(second.control, next)).length === 1)
-        assert.equal(requests[0].model, 'deepseek/deepseek-v4-flash')
-        assert.match(JSON.stringify(requests[0].messages), /Our project is Cedar/)
-        assert.match(JSON.stringify(requests[0].messages), /Remembered Cedar/)
-        assert.equal(requests[0].messages.find((message: any) => message.role === 'assistant').reasoning, 'Retained plain text')
-        assert.equal(f.effects(), 0)
-      }
-      assert.equal(requests.length, opaque ? 0 : 1)
+      const next = await second.control.resume(id, limits, updated.permissions)
+      assert.equal(second.control.view(id).target.version, f.main.binding.version)
+      assert.equal(second.control.view(next).target.version, updated.binding.version)
+      await second.control.pump()
+      assert.equal(requests.length, 0)
+      await second.control.send(next, { id: 'next', content: 'What is our project called?' })
+      await until(second.control, async () => (await answers(second.control, next)).length === 1)
+      assert.equal(requests[0].model, 'deepseek/deepseek-v4-flash')
+      assert.match(JSON.stringify(requests[0].messages), /Our project is Cedar/)
+      assert.match(JSON.stringify(requests[0].messages), /Remembered Cedar/)
+      assert.equal(JSON.stringify(requests[0]).includes('reasoning_details'), false)
+      assert.equal(JSON.stringify(requests[0]).includes('Retained plain text'), false)
+      assert.match(JSON.stringify(requests[0]), /recorded_exchange/)
+      const retained = await second.control.value(second.control.view(next).state!) as any
+      assert.equal(retained.context.turns[0].response.continuation.reasoning, 'Retained plain text')
+      assert.equal(f.effects(), 0)
+      assert.equal(requests.length, 1)
     } finally { await second.control.close() }
   }
 })

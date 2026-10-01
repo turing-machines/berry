@@ -18,6 +18,7 @@ clients/desktop/renderer/
 clients/desktop/release/
 clients/desktop/runtime/
 clients/desktop/.downloads/
+clients/desktop/generated/
 
 # private research and docs stay local
 research/

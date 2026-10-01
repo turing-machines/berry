@@ -24,6 +24,7 @@
     },
     "files": [
       "*.mjs",
+      "generated/*.mjs",
       "preload.cjs",
       "package.json",
       {
@@ -47,7 +48,8 @@
     ],
     "win": {
       "signExecutable": false
-    }
+    },
+    "protocols": [{"name": "Berry destination", "schemes": ["berry"]}]
   },
   "dependencies": {
     "ws": "8.21.3"

@@ -8,6 +8,14 @@ const turn = (id: string): ContextTurn => ({ id, response: {
 }, results: [{ id: 'provider-id', outcome: { status: 'completed', content: `Evidence ${id}` } }] })
 const input = { instructions: 'Do the task.', input: 'original input', tools: [] }
 
+test('public replay survives restoration while new turns preserve their native continuation', () => {
+  const original = new Context().append(turn('old'))
+  const edited = new Context(original.portable().state).append(turn('new'))
+  assert.deepEqual(edited.compile(input).turns.map(item => item.replay), ['portable', undefined])
+  assert.deepEqual(edited.turns[0]!.response, original.turns[0]!.response)
+  assert.equal(original.turns[0]!.replay, undefined)
+})
+
 test('context selects complete exchanges, preserves provenance, and restores omitted evidence', () => {
   const context = new Context().append(turn('a')).append(turn('b'))
   const selected = context.select({ start: 1, summary: 'Evidence a was processed.' })

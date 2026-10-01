@@ -7,8 +7,8 @@ import {instanceWindow} from '../../../tests/fixtures/instance-window.mjs'
 
 const config = JSON.parse(readFileSync(process.argv[2], 'utf8'))
 console.log('Instance UI: starting isolated renderer')
-const application = config.executable ? await _electron.launch({executablePath:instanceWindow(config.executable),timeout:60000,
-  args:[`--user-data-dir=${mkdtempSync(join(tmpdir(),'berry-instance-profile-'))}`,'--client-port=0']}) : undefined
+const application = config.executable ? await _electron.launch({executablePath:config.presentations ? config.executable : instanceWindow(config.executable),timeout:60000,
+  args:[`--user-data-dir=${mkdtempSync(join(tmpdir(),'berry-instance-profile-'))}`,`--client-port=${config.presentations ? new URL(config.client).port : 0}`]}) : undefined
 const browser = application ? undefined : await chromium.launch({headless: true, channel: 'chromium'})
 const page = application ? await application.firstWindow() : await browser.newPage({viewport: {width: 1140, height: 900}})
 console.log('Instance UI: renderer ready')
@@ -17,8 +17,9 @@ const errors = []
 page.on('pageerror', error => errors.push(error.message))
 page.setDefaultTimeout(15000)
 try {
-  await page.goto(config.client)
+  if (!config.presentations) await page.goto(config.client)
   console.log('Instance UI: client loaded')
+  if (config.presentations) await page.getByRole('button', {name: 'Connect to a remote machine', exact: true}).click()
   await page.getByRole('textbox', {name: 'Machine address', exact: true}).fill(config.machine)
   await page.getByRole('textbox', {name: 'Access token', exact: true}).fill(config.token)
   await page.getByRole('button', {name: 'Connect', exact: true}).click()
@@ -107,6 +108,21 @@ try {
   await form.getByLabel('Note').fill('graphics A')
   await form.getByRole('button', {name: 'Save', exact: true}).click()
   await expect(form.locator('#result')).toContainText('graphics A')
+  if (config.presentations) {
+    const opening = application.waitForEvent('window')
+    await page.getByRole('button', {name: 'Open in new window', exact: true}).click()
+    const independent = await opening
+    independent.on('pageerror', error => errors.push(error.message))
+    await expect(independent.getByRole('button', {name: 'Agents', exact: true})).toHaveCount(0)
+    await expect(independent.getByRole('textbox', {name: 'Message', exact: true})).toBeVisible()
+    await expect(independent.locator('#workspace-dock iframe')).toBeVisible()
+    const ownForm = independent.frameLocator('iframe[title="Instance notes"]')
+    await ownForm.getByRole('button', {name: 'Load saved', exact: true}).click()
+    await expect(ownForm.locator('#result')).toContainText('graphics A')
+    await expect(composer).toHaveValue('Unsent draft')
+    await independent.screenshot({path: join(config.artifacts, 'independent-conversation-interface.png')})
+    await independent.getByRole('button', {name: 'Close view', exact: true}).click()
+  }
   await composer.fill('load'); await composer.press('Enter')
   await expect(page.getByText(/"value":\["graphics A"\]/)).toBeVisible()
   await page.screenshot({path: join(config.artifacts, 'conversation-a.png')})
@@ -193,8 +209,22 @@ try {
   await page.getByRole('button',{name:'Close activity',exact:true}).click()
   await expect(dock).toHaveCount(0)
   await page.screenshot({path:join(config.artifacts,'graphical-only.png')})
+  if (config.presentations) {
+    const opening = application.waitForEvent('window')
+    await page.getByRole('button', {name: 'Open in new window', exact: true}).click()
+    const independent = await opening
+    independent.on('pageerror', error => errors.push(error.message))
+    await expect(independent.frameLocator('iframe[title="Board"]').getByRole('heading', {name:'Graphical workspace'})).toBeVisible()
+    await expect(independent.getByRole('textbox', {name:'Message',exact:true})).toHaveCount(0)
+    await expect(independent.getByRole('button', {name:'Agents',exact:true})).toHaveCount(0)
+    await expect(independent.locator('#workspace-dock')).toHaveCount(0)
+    const bounds = await independent.locator('#workspace-main').boundingBox()
+    assert.equal((await independent.locator('iframe[title="Board"]').boundingBox()).width, bounds.width)
+    await independent.screenshot({path: join(config.artifacts, 'independent-graphical-only.png')})
+    await independent.getByRole('button', {name:'Close view',exact:true}).click()
+  }
   assert.deepEqual(errors, [])
-  if(application)assert.equal(await application.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().some(window=>window.isFocused())),false,'The test window never takes user focus')
+  if(application && !config.presentations)assert.equal(await application.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().some(window=>window.isFocused())),false,'The test window never takes user focus')
   writeFileSync(join(config.artifacts, 'report.json'), JSON.stringify({status: 'passed', errors,
     renderer:application?'Windows Electron in an isolated window':'Chromium',
     scenarios: ['entry without callable export duplicates', 'conversation and interface together', 'one fixed right-hand header', 'no duplicate graphical header', 'wheel while conversation is focused', 'wheel after resizing', 'wheel after switching panels', 'shared dock for interface and activity', 'pointer and keyboard resize', 'retained dock width', 'narrow overlay with retained conversation draft', 'graphics to conversation A', 'conversation to graphics B', 'distinct instance data', 'restore declared interface', 'uninstalled external invocation', 'uninstalled start_agent open:true', 'UI-only instance fills workspace with optional activity dock', 'no inference for opening']}, null, 2))

@@ -14,7 +14,7 @@ function files(directory: string): string[] {
 
 function allowed(from: string, to: string): boolean {
   if (to.startsWith('berry/') || to.startsWith('../')) return false
-  if (from === 'clients/shared/api.ts') return ['eventsource-parser', 'machine/machine.ts', 'machine/agents.ts', 'machine/memory/value.ts'].includes(to)
+  if (from.startsWith('clients/shared/')) return to.startsWith('clients/shared/') || ['eventsource-parser', 'machine/machine.ts', 'machine/agents.ts', 'machine/memory/value.ts'].includes(to)
   if (from.startsWith('bench/')) return to.startsWith('node:') || to === 'yaml' || to.startsWith('composition/')
     || to.startsWith('adapters/') || to.startsWith('utils/')
     || ['machine/machine.ts', 'machine/control/step.ts'].includes(to)
@@ -24,10 +24,10 @@ function allowed(from: string, to: string): boolean {
     || to === 'utils/yaml.ts' && (from.startsWith('native/') || from.startsWith('composition/'))
     || to === 'utils/json-path.ts' && from.startsWith('native/')
   if (from.startsWith('clients/app/')) {
-    if (to.startsWith('clients/app/') || to === 'clients/shared/api.ts') return true
+    if (to.startsWith('clients/app/') || to.startsWith('clients/shared/')) return true
     if (['machine/machine.ts', 'machine/agents.ts', 'machine/services.ts', 'machine/memory/value.ts', 'machine/ports/content.ts', 'machine/ui/content.ts', 'machine/ui/input.ts'].includes(to)) return true
     if (from === 'clients/app/src/platform/mcp-app.ts') return ['@modelcontextprotocol/ext-apps/app-bridge', '@modelcontextprotocol/client'].includes(to)
-    if (from.startsWith('clients/app/src/platform/') && (to.startsWith('expo/') || to.startsWith('expo-') || to === '@react-native-async-storage/async-storage')) return true
+    if (from.startsWith('clients/app/src/platform/') && (to.startsWith('expo/') || to.startsWith('expo-') || to === '@react-native-async-storage/async-storage' || to === 'react-native-webview')) return true
     return ['react', 'react-native', 'react-native-safe-area-context', '@expo/vector-icons'].includes(to) || from === 'clients/app/index.ts' && to === 'expo'
   }
   if (from.startsWith('machine/memory/')) return to.startsWith('machine/memory/') || to === 'node:crypto'
@@ -74,7 +74,7 @@ try {
   const snapshot = api.updateSnapshot({ openProjects: [resolve('tsconfig.json'), resolve('clients/app/tsconfig.json')] })
   const project = snapshot.getProject(resolve('tsconfig.json'))!
   const client = snapshot.getProject(resolve('clients/app/tsconfig.json'))!
-  for (const file of [...roots.flatMap(files), 'clients/shared/api.ts', 'clients/app/index.ts', 'clients/app/App.tsx', ...files('clients/app/src')]) {
+  for (const file of [...roots.flatMap(files), ...files('clients/shared'), 'clients/app/index.ts', 'clients/app/App.tsx', ...files('clients/app/src')]) {
     const dependencies: string[] = []
     const source = (file.startsWith('clients/app/') ? client : project).program.getSourceFile(resolve(file))
     if (!source) throw new Error(`Source is outside the checked project: ${file}`)

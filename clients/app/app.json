@@ -2,6 +2,7 @@
   "expo": {
     "name": "Berry",
     "slug": "berry-client",
+    "scheme": "berry",
     "version": "0.1.0",
     "userInterfaceStyle": "automatic",
     "icon": "./assets/icon.png",

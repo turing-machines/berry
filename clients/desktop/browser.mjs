@@ -7,6 +7,8 @@ import { WebSocketServer } from 'ws'
 // Electron's process-wide debugging endpoint: it also exposes the app renderer.
 export class BrowserHost {
   #window
+  #primary
+  #observed = new WeakSet()
   #session
   #renderWindow
   #http = createServer((_request, response) => { response.writeHead(404); response.end() })
@@ -33,7 +35,7 @@ export class BrowserHost {
   }
 
   constructor(window, profile) {
-    this.#window = window
+    this.#window = this.#primary = window
     this.#session = session.fromPath(profile)
     this.#session.setPermissionRequestHandler((_page, _permission, callback) => callback(false))
     this.#session.setPermissionCheckHandler(() => false)
@@ -44,8 +46,7 @@ export class BrowserHost {
       if (request.url !== this.#path || request.headers.origin || this.#wire || this.#closed) { socket.destroy(); return }
       this.#sockets.handleUpgrade(request, socket, head, wire => this.#connect(wire))
     })
-    window.webContents.on('did-start-navigation', (_event, _url, _inPlace, mainFrame) => { if (mainFrame) this.present(null) })
-    for (const event of ['show', 'hide', 'minimize', 'restore']) window.on(event, () => this.#layout())
+    this.#watch(window)
   }
 
   async listen() {
@@ -53,10 +54,33 @@ export class BrowserHost {
     return `ws://127.0.0.1:${this.#http.address().port}${this.#path}`
   }
 
-  present(bounds) {
+  #watch(window) {
+    if (this.#observed.has(window)) return
+    this.#observed.add(window)
+    window.webContents.on('did-start-navigation', (_event, _url, _inPlace, mainFrame) => { if (mainFrame) this.present(null, window) })
+    for (const event of ['show', 'hide', 'minimize', 'restore']) window.on(event, () => {if (this.#window === window) this.#layout()})
+  }
+
+  detach(window) {
+    if (this.#window !== window || this.#closed) return
+    this.#bounds = undefined
+    this.#layout()
+    this.#window = this.#primary
+  }
+
+  present(bounds, window = this.#primary) {
     if (bounds !== null && (!bounds || Object.keys(bounds).sort().join(',') !== 'height,width,x,y'
       || Object.values(bounds).some(value => !Number.isFinite(value) || value < 0 || value > 16384))) {
       throw new Error('Invalid browser view bounds')
+    }
+    if (this.#closed || window.isDestroyed()) return
+    if (bounds === null && window !== this.#window) return
+    if (bounds && window !== this.#window) {
+      if (this.#bounds && !this.#window.isDestroyed() && this.#window.isVisible() && !this.#window.isMinimized()) {
+        throw new Error('Browser is displayed in another window. Close its browser dock before moving it here.')
+      }
+      this.#watch(window)
+      this.#window = window
     }
     if (bounds) {
       const [width, height] = this.#window.getContentSize()
@@ -72,7 +96,7 @@ export class BrowserHost {
     if (this.#closed) return
     for (const tab of this.#tabs.values()) {
       const presented = tab === this.#active && !!this.#bounds?.width && !!this.#bounds?.height
-      const visible = presented && this.#window.isVisible() && !this.#window.isMinimized()
+      const visible = presented && !this.#window.isDestroyed() && this.#window.isVisible() && !this.#window.isMinimized()
       const bounds = presented ? this.#bounds : tab.view.getBounds()
       // Hiding a previously shown native owner can stop its compositor even
       // with backgroundThrottling disabled. Keep the same live guests attached

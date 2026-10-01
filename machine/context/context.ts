@@ -35,6 +35,7 @@ export class Context {
         delivered.add(notification.id)
       }
       const response = readGeneration(turn.response)
+      if (turn.replay !== undefined && turn.replay !== 'portable') throw new Error('Invalid context replay representation')
       if (!['tool_calls', 'completed'].includes(response.status) || response.error !== undefined || turn.results.length !== response.calls.length
         || turn.results.some((result, index) => result.id !== response.calls[index]!.id)) {
         throw new Error('Context requires complete, ordered tool exchanges')
@@ -93,6 +94,13 @@ export class Context {
     return new Context({ ...this.state, references: [...this.references.filter(item => item.$ref !== ref.$ref), ...(held ? [ref] : [])] })
   }
 
+  // A prefix edit invalidates opaque continuations already produced under it.
+  // Retain their originals and record the public replay choice so restart and
+  // later requests cannot accidentally restore the incompatible wire form.
+  portable(): Context {
+    return new Context({...this.state, turns: this.turns.map(turn => ({...turn, replay: 'portable'}))})
+  }
+
   get state(): ContextState {
     return { turns: this.turns, selection: this.selection, ...(this.inheritedCalls.length ? {inheritedCalls: this.inheritedCalls} : {}), ...(this.references.length ? { references: this.references } : {}) }
   }
@@ -107,7 +115,7 @@ export class Context {
   }
 
   compile(input: Omit<GenerationInput, 'turns' | 'summary'>): GenerationInput {
-    return immutable({ ...input, turns: this.turns.slice(this.selection.start).map(({ id, response, results, messages, budget, observation, notifications, callModes }) => {
+    return immutable({ ...input, turns: this.turns.slice(this.selection.start).map(({ id, response, results, messages, budget, observation, notifications, callModes, replay }) => {
       const selected = this.selection.observations?.filter(item => item.turn === id) ?? []
       return {response, results: results.map(result => {
         const view = selected.find(item => item.call === result.id)
@@ -117,7 +125,7 @@ export class Context {
         }}}} : result
       // Editing an earlier result can invalidate opaque continuation in later
       // turns too. The selected view explicitly uses public replay throughout.
-      }), ...(this.selection.observations?.length ? {replay: 'portable' as const} : {}),
+      }), ...(this.selection.observations?.length || replay === 'portable' ? {replay: 'portable' as const} : {}),
       ...(callModes === undefined ? {} : {callModes}),
       ...(notifications?.length ? {notifications} : {}),
       ...(budget === undefined ? {} : { budget }),

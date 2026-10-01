@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ActivityIndicator, Image, Text, View } from 'react-native'
-import type { Startup as StartupState } from '../platform/environment.ts'
+import type { Startup as StartupState } from '../platform/contracts.ts'
 import { useTheme } from '../theme.tsx'
 import { Button } from './button.tsx'
 import icon from '../../assets/icon.png'

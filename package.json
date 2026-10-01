@@ -16,6 +16,7 @@
     "client:build": "npm run ui:build && npm --prefix clients/app run export:web",
     "test:client": "node scripts/client-ui.ts",
     "test:agents:ui": "node scripts/agents-ui.ts",
+    "test:windows:ui": "node scripts/windows-ui.ts",
     "test:scroll:ui": "node scripts/scroll-ui.ts",
     "test:startup:ui": "node scripts/startup-ui.ts",
     "test:observations:live": "node --env-file-if-exists=.env scripts/observations-live.ts",
