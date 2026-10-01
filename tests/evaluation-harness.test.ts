@@ -9,6 +9,9 @@ import {runTrial} from '../evals/runner.ts'
 import {assess, summary} from '../evals/report.ts'
 import {buildComposition} from '../native/build.ts'
 import {lease} from '../evals/lease.ts'
+import {authorSource} from '../scripts/fixtures/web-authoring.ts'
+import {parseSource} from '../native/parse.ts'
+import {parseTemplate} from '../utils/template.ts'
 
 const root = await mkdtemp(join(tmpdir(), 'berry-evaluation-test-'))
 let source: Snapshot
@@ -144,4 +147,12 @@ test('a crashed worker cannot leave its ordinary process group running', {skip: 
       assert.match(stat, /\) Z /)
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
   })
+})
+
+test('standalone authoring evaluations compile the current shared guide without active reference placeholders', () => {
+  const source = authorSource('receive')
+  assert.ok(buildComposition([source], 'author').length > 0)
+  const parsed = parseSource(source.content)
+  assert.ok('instructions' in parsed)
+  assert.ok(parseTemplate(parsed.instructions, 'env', 1_048_576).every(part => typeof part === 'string'))
 })

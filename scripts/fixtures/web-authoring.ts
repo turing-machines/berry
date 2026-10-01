@@ -1,18 +1,14 @@
-import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {parseSource} from '../../native/parse.ts'
 
 const reference = parseSource(readFileSync('bundles/development/build.md', 'utf8'))
-const instructions = 'instructions' in reference ? reference.instructions : ''
-const section = (start: string, end: string) => {
-  const from = instructions.indexOf(start), to = instructions.indexOf(end, from)
-  assert.ok(from >= 0 && to > from, 'Native authoring reference boundaries changed')
-  return instructions.slice(from, to)
-}
-const nativeReference = section('A source is a Markdown file', 'To reuse an installed library')
-  + section('For exact logic, use', 'Translate required control flow')
-  + section('Declare required media capabilities', 'Installation accepts an immutable candidate')
-const guide = `Native format reference (applies to Berry routines only):\n${nativeReference}\n
+if (!('instructions' in reference)) throw new Error('Developer authoring reference must contain instructions')
+// Quote the complete current reference. Prose boundaries are not a stable API.
+// Native source references stay inside a fence; environment references use the
+// template engine's literal escape instead of reading the evaluator's host.
+const fence = '`'.repeat(Math.max(3, ...[...reference.instructions.matchAll(/`+/g)].map(match => match[0].length)) + 1)
+const nativeReference = fence + 'markdown\n' + reference.instructions.replaceAll('{{env.', '\\{{env.') + '\n' + fence
+const guide = `Use the following current developer reference for native syntax and capabilities. The evaluator performs build, preparation, execution and verification after you return source artifacts.\n${nativeReference}\n
 For this authoring evaluation, return source artifacts rather than a development report. The required JSON is {files:[{path,mimeType,text}],sources:[{path,content}],entry:string,requirements:string[]}.
 Files are ordinary UTF-8; the evaluation runner encodes them as bundle bytes and calls real build_agent, prepare_agent and serve Tools. Only Markdown routine definitions belong in sources. Never duplicate HTML, CSS or ordinary JS files in sources. Use sources:[],requirements:[],entry:"" for a static site or ordinary Node server. No Markdown wrapping.
 Site native API: relative POST api/calls/<export> with application/json {requestId:crypto.randomUUID(),input:{action:'read'}} gives {executionId}. Poll relative GET api/executions/<encodeURIComponent(executionId)> until outcome is non-null. Read outcome.content only after status completed. Every request action needs its own ID. No owner token, no CORS, no external CDNs. Vanilla browser HTML/JS. Do not hard-code the unguessable serving path.`
