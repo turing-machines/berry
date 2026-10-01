@@ -6,7 +6,7 @@ import type {Binding} from '../machine/control/step.ts'
 import {Services} from '../machine/services.ts'
 import {State} from '../machine/history/state.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
-import {composeRoutines} from '../native/compose.ts'
+import {composeRoutines} from '../composition/native.ts'
 import {parseRoutine} from '../native/parse.ts'
 import {setup, limits, flush} from './helpers.ts'
 

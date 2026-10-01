@@ -1,4 +1,4 @@
-import { encode, type Json } from '../memory/value.ts'
+import {address, encode, type Json} from '../memory/value.ts'
 import { exceededConstraints } from './constraints.ts'
 
 // Planning estimate, not provider billing or an exact tokenizer. The catalog
@@ -9,7 +9,34 @@ export function inputLimit(value: Json, contextLength: number, outputTokens = 0,
   const maximum = Math.max(0, contextLength - outputTokens) * 2
   const constraints = exceededConstraints([{name: 'context', scope, unit: 'utf8_bytes',
     value: bytes, maximum, estimated: true}])
-  return constraints.length ? {error: {...contextError(contextLength, maximum, bytes).error, constraints}} : undefined
+  return constraints.length ? {error: {...contextError(contextLength, maximum, bytes).error, constraints,
+    attribution: {unit: 'utf8_bytes', representation: 'prepared_json', paths: largestFields(value),
+      notice: 'JSON Pointer paths identify encoded fields. Container sizes include descendants; do not add overlapping entries. This is not token attribution.'}}} : undefined
+}
+
+function largestFields(value: Json) {
+  const fields: {path: string; bytes: number}[] = []
+  const size = (value: Json, path: string, depth: number): number => {
+    let bytes: number
+    if (value === null || typeof value !== 'object') bytes = new TextEncoder().encode(encode(value)).length
+    else {
+      const entries = Object.entries(value)
+      bytes = 2 + Math.max(0, entries.length - 1)
+      for (const [key, item] of entries) {
+        if (!Array.isArray(value)) bytes += new TextEncoder().encode(encode(key)).length + 1
+        bytes += size(item, `${path}/${key.replaceAll('~', '~0').replaceAll('/', '~1')}`, depth + 1)
+      }
+    }
+    if (depth > 0 && depth <= 8) {
+      fields.push({path, bytes})
+      fields.sort((a, b) => b.bytes - a.bytes || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+      if (fields.length > 16) fields.pop()
+    }
+    return bytes
+  }
+  size(value, '', 0)
+  return fields.map(({path, bytes}) => path.length <= 256 ? {path, bytes}
+    : {path_digest: address(path), path_preview: path.slice(0, 256).toWellFormed(), bytes})
 }
 
 export function contextError(contextLength: number, maximum?: number, bytes?: number) {

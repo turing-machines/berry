@@ -4,7 +4,7 @@ import {compose} from '../../composition/compose.ts'
 import {Host} from '../../composition/host.ts'
 import {models} from '../../composition/models.ts'
 import {SystemClock} from '../../adapters/clock/system.ts'
-import {composeRoutines} from '../../native/compose.ts'
+import {composeRoutines} from '../../composition/native.ts'
 import {parseRoutine} from '../../native/parse.ts'
 import type {Binding} from '../../machine/control/step.ts'
 

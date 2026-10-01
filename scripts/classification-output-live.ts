@@ -14,7 +14,7 @@ import {History} from '../machine/history/history.ts'
 import {importBundle} from '../machine/memory/bundle.ts'
 import type {Json} from '../machine/memory/value.ts'
 import {buildComposition, readComposition} from '../native/build.ts'
-import {loadComposition} from '../native/load.ts'
+import {loadComposition} from '../composition/native.ts'
 
 // Paid, explicit Jev witness: schema -> native classification -> next load ->
 // exact content. Six requests total at most; recovery must issue none.

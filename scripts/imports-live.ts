@@ -7,7 +7,7 @@ import { JavaScript } from '../adapters/code/javascript.ts'
 import { compose } from '../composition/compose.ts'
 import { models } from '../composition/models.ts'
 import { buildComposition } from '../native/build.ts'
-import { compositionLoader } from '../native/load.ts'
+import { compositionLoader } from '../composition/native.ts'
 import type { Json } from '../machine/memory/value.ts'
 
 // Paid and bounded: shared classifier imports and a model/code revision chain.

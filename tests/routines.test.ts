@@ -8,12 +8,12 @@ import type { ToolDefinition } from '../machine/control/tool-definition.ts'
 import type { ToolResult } from '../machine/control/tool.ts'
 import { UnavailableBinding } from '../machine/control/bindings.ts'
 import { address, immutable, type Json } from '../machine/memory/value.ts'
-import { composeRoutines } from '../native/compose.ts'
+import { composeRoutines } from '../composition/native.ts'
 import { parseRoutine } from '../native/parse.ts'
 import { setup, limits, flush, tool, FaultStore } from './helpers.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import type { ContextState, ContextTurn } from '../machine/context/context.ts'
-import type { ContextPolicy } from '../native/model.ts'
+import type { ContextPolicy } from '../machine/context/policy.ts'
 
 const descriptor: GenerationDescriptor = {
   connection: 'test-model', version: '1', provider: 'test', id: 'text-model', operation: 'generation',

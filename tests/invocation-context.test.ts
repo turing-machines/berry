@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { models } from '../composition/models.ts'
-import { composeRoutines } from '../native/compose.ts'
+import { composeRoutines } from '../composition/native.ts'
 import { parseSource } from '../native/parse.ts'
 import { isRoutine } from '../native/definition.ts'
 import { contextTool } from '../composition/context.ts'
@@ -120,6 +120,23 @@ test('original request and prior report are supplied by code; generated replacem
   assert.equal((retained.content as any).turns.length, 1, 'Only the earlier schema-rejected proposal belongs to that snapshot')
   assert.deepEqual(Object.keys((retained.content as any).pending.response).sort(), ['calls', 'text'])
   assert.ok((retained.content as any).calls.every((call: any) => call.outcome === undefined && call.args === undefined))
+  const completed = (retained.content as any).turns[0]
+  const expected = completed.results[0].outcome.content
+  let offset = 0, text = ''
+  for (;;) {
+    const read: {isError: boolean; content: Json} = await f.context.tool.execute({result: {turn: completed.id, call: completed.results[0].id, offset, limit: 16}},
+      {id: contextCall.id, signal: new AbortController().signal})
+    assert.equal(read.isError, false)
+    const page = read.content as any
+    text += page.text
+    if (page.next === null) break
+    assert.ok(page.next > offset)
+    offset = page.next
+  }
+  assert.deepEqual(JSON.parse(text), expected, 'Bounded scoped reads recover exact original evidence after restart')
+  const deniedRead = await f.context.tool.execute({result: {turn: 'unrelated', call: completed.results[0].id}},
+    {id: contextCall.id, signal: new AbortController().signal})
+  assert.equal(deniedRead.isError, true)
   const other = await f.start()
   await f.send(other, 'Create an unrelated second agent.')
   assert.equal(f.seen[2]!.goal, 'Create an unrelated second agent.')

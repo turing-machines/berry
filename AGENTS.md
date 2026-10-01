@@ -55,6 +55,22 @@ rationale, primary evidence, and decision criteria.
 
 ## Current development decision: a fresh implementation
 
+Context policy separation (2026-10-01): host defaults and semantic summary
+instructions belong in `composition/context-policy.ts`. `composition/native.ts`
+binds the explicit `machine/context/policy.ts` contract for every native load;
+direct native APIs require the policy. Machine context mechanisms validate
+complete exchanges, derived observation selections and bounded preparation.
+Internal configuration receives labeled bounded evidence previews for settings
+selection; primary routine input and full-state verifier input stay exact.
+Select configuration before planning against the effective model. Summary
+fragment preparation includes rolling state and framing, preserves accepted
+retries, and records source/call provenance. Prefix repairs have a host allowance
+in addition to existing calls/deadlines. Optional get_context result pages keep
+the original frozen caller scope and never rerun Tools. Original history and
+opaque continuation remain retained. These mechanisms do not prove semantic
+quality, provider cache hits, an exact tokenizer or bounded long-run host RAM.
+The executable boundary check is `scripts/arch-check.ts`.
+
 Classification input preservation (2026-09-30): the user requires the complete
 input without loss. Do not introduce automatic model summaries or partial-state
 verdicts to fit a classifier. Catalog limits and adapter measurements remain the
@@ -1178,7 +1194,7 @@ file per concern. Pure operations use functions; objects own actual state and
 lifecycle. Do not move domain rules into utilities: canonical memory encoding,
 routine name resolution, grants and execution rules retain their component
 owners. Utilities may not import Berry components or provide ambient services.
-Changes to their allowed dependencies belong in `scripts/architecture.ts`.
+Changes to their allowed dependencies belong in `scripts/arch-check.ts`.
 
 | Path | Responsibility |
 |---|---|

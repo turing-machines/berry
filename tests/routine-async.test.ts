@@ -4,13 +4,13 @@ import {ModelCatalog, type GenerationDescriptor} from '../machine/models/catalog
 import type {Generation, GenerationInput, GenerationResult} from '../machine/models/generation.ts'
 import type {Json} from '../machine/memory/value.ts'
 import type {Binding} from '../machine/control/step.ts'
-import {composeRoutines} from '../native/compose.ts'
+import {composeRoutines} from '../composition/native.ts'
 import { parseRoutine } from '../native/parse.ts'
 import {evaluator} from '../adapters/code/evaluate.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {setup, flush, limits, tool} from './helpers.ts'
 import {Context} from '../machine/context/context.ts'
-import {compactionPolicy} from '../machine/context/compaction.ts'
+import {contextPolicy} from '../composition/context-policy.ts'
 import {Machine} from '../machine/machine.ts'
 import {Host} from '../composition/host.ts'
 import {Api} from '../clients/shared/api.ts'
@@ -33,7 +33,7 @@ class Model implements Generation {
     this.requests.push(input)
     await this.hold?.(input)
     if(this.fail) return {isError:true,content:{diagnostic:'provider refused request'}}
-    if(input.instructions===compactionPolicy.instructions) return {isError:false,content:answer('One child was admitted. Its result remains pending. Do not repeat it.')}
+    if(input.instructions===contextPolicy.compaction.instructions) return {isError:false,content:answer('One child was admitted. Its result remains pending. Do not repeat it.')}
     if(this.overflow&&input.notifications?.length&&!input.summary) return {isError:true,content:{error:{type:'context_length_exceeded'}}}
     let response: GenerationResult
     if (!input.turns.length&&!input.summary) response={...answer('Starting'),status:'tool_calls',calls:[{id:'provider-reused-id',name:'child0',args:'work'}]}

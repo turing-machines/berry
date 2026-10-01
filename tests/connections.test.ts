@@ -10,7 +10,7 @@ import type {Classification, ClassificationInput} from '../machine/models/classi
 import {importBundle} from '../machine/memory/bundle.ts'
 import {address, type Json} from '../machine/memory/value.ts'
 import {buildComposition, readComposition} from '../native/build.ts'
-import {loadComposition} from '../native/load.ts'
+import {loadComposition} from '../composition/native.ts'
 import {parseSource} from '../native/parse.ts'
 import {loadSources} from '../composition/load.ts'
 import {setup, flush, tool} from './helpers.ts'

@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {composeRoutines} from '../native/compose.ts'
+import {composeRoutines} from '../composition/native.ts'
 import { parseRoutine } from '../native/parse.ts'
 import {ModelCatalog} from '../machine/models/catalog.ts'
 import {evaluator} from '../adapters/code/evaluate.ts'

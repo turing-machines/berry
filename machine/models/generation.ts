@@ -13,6 +13,7 @@ export type GenerationObservation = Readonly<{
   execution?: NonNullable<StepInput['observation']>
   model: Readonly<{connection: string; context_tokens: number; max_output_tokens: number; configuration?: string}>
   context: Readonly<{completed_turns: number; omitted_turns: number; has_summary: boolean;
+    derived_observations?: number;
     last_reported_usage?: NonNullable<ReturnType<typeof tokenUsage>>}>
   previous_cycle_ms?: number
 }>

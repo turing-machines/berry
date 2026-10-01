@@ -13,7 +13,7 @@ import type { Binding } from '../machine/control/step.ts'
 import { setup } from './helpers.ts'
 import { readFileSync } from 'node:fs'
 import { models } from '../composition/models.ts'
-import { composeRoutines } from '../native/compose.ts'
+import { composeRoutines } from '../composition/native.ts'
 import { parseRoutine } from '../native/parse.ts'
 
 type Observation = { session_id: string; stdout: string; stderr: string; cursor: number; more: boolean;

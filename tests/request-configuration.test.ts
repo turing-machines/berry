@@ -7,12 +7,17 @@ import {recoverInference} from '../adapters/models/recovery.ts'
 import {ModelCatalog, type GenerationDescriptor, type ClassificationDescriptor} from '../machine/models/catalog.ts'
 import {GenerationConfiguration} from '../machine/models/configuration.ts'
 import type {GenerationInput, GenerationResult} from '../machine/models/generation.ts'
+import {ModelConstraintError} from '../machine/models/constraints.ts'
+import {inputLimit} from '../machine/models/input.ts'
+import {contextPolicy} from '../composition/context-policy.ts'
 import type {ClassificationInput} from '../machine/models/classification.ts'
 import type {Json} from '../machine/memory/value.ts'
 import {buildComposition, readComposition} from '../native/build.ts'
-import {loadComposition} from '../native/load.ts'
+import {loadComposition} from '../composition/native.ts'
 import {importBundle} from '../machine/memory/bundle.ts'
 import {setup, tool} from './helpers.ts'
+
+type ConfigurationInput = {request: {context: {completed_turns: number}}; evidence: {input: {text: string}}}
 
 const common = {version: '1', provider: 'test', input_modalities: ['text'], output_modalities: ['text'],
   interaction: 'request' as const, context_length: 100000, pricing: null, source: 'Request configuration witness', observed_at: '2026-09-30'}
@@ -33,11 +38,11 @@ const policy = (decisions: Json[]) => source('selector', {model: {provider: 'tes
   output: {oneOf: decisions.map((value, i) => ({const: value, description: 'Decision ' + i}))}})
 
 function fixture(decide: (input: ClassificationInput) => number = () => 0,
-  respond: (input: GenerationInput, id: string) => GenerationResult = () => answer()) {
+  respond: (input: GenerationInput, id: string) => GenerationResult = () => answer(), capacities: Record<string, number> = {}) {
   const requests: {input: GenerationInput; settings: Json; id: string}[] = [], choices: ClassificationInput[] = []
   let interrupt = false
   const catalog = new ModelCatalog([
-    ...['first', 'second'].map(id => ({descriptor: descriptor(id), generation: {
+    ...['first', 'second'].map(id => ({descriptor: {...descriptor(id), context_length: capacities[id] ?? common.context_length}, generation: {
       definition: {name: id, description: id}, recover: recoverInference,
       prepare: (input: GenerationInput, settings: Readonly<Record<string, Json>>) => ({input, settings}),
       async execute(args: unknown) {
@@ -47,8 +52,11 @@ function fixture(decide: (input: ClassificationInput) => number = () => 0,
         return {content: respond(input, id), isError: false}
       },
     }})),
-    {descriptor: classifier, classification: {definition: {name: 'classify', description: 'Classify'},
-      prepare: (input: ClassificationInput) => input,
+    {descriptor: {...classifier, context_length: capacities.classify ?? common.context_length}, classification: {definition: {name: 'classify', description: 'Classify'},
+      prepare: (input: ClassificationInput) => {
+        ModelConstraintError.check(inputLimit(input, capacities.classify ?? common.context_length))
+        return input
+      },
       async execute(args: unknown) {
         const input = args as ClassificationInput
         choices.push(input)
@@ -65,6 +73,35 @@ function bind(sources: ReturnType<typeof source>[], catalog: ModelCatalog, tools
   const bound = loadComposition(ref => graph.memory.get(ref), graph.root, catalog, tools, ['first', 'second', 'classify', ...tools.map(tool => tool.id)])
   return {...bound, bytes, graph, entry: bound.exports.find(entry => entry.name === 'main')!}
 }
+
+test('a small configurator receives bounded evidence while generation retains the complete large input', async t => {
+  const input = {goal: 'Use the exact original input.', evidence: 'original'.repeat(20000)}
+  const f = fixture(() => 0, () => answer(), {classify: 6000})
+  const b = bind([source('main', {model, configure: configuration(['effort'])}), policy([{effort: 'high'}, {}])], f.catalog)
+  const host = await setup(b.bindings); t.after(() => host.control.close())
+  const id = await host.control.start(b.entry.target, input, b.entry.permissions, budget())
+  assert.equal((await host.control.run(id)).status, 'completed')
+  assert.equal(f.choices.length, 1)
+  assert.equal((f.choices[0]!.state as any).input.evidence.input.complete, false)
+  assert.deepEqual(f.requests[0]!.input.input, input)
+})
+
+test('configuration selects capacity before proactive compaction uses any model', async t => {
+  const f = fixture(input => (input.state as {input: ConfigurationInput}).input.request.context.completed_turns >= 3 ? 1 : 0,
+    request => {
+      assert.notEqual(request.instructions, contextPolicy.compaction.instructions, 'The selected model fits without compaction')
+      return request.turns.length >= 3 ? answer() : {...answer(''), status: 'tool_calls', usage: {total_tokens: 5000},
+        calls: [{id: `effect-${request.turns.length}`, name: 'alpha', args: {}}]}
+    }, {first: 4000, second: 100000})
+  const effect = tool(async () => ({isError: false, content: 'Recorded once.'}), 'alpha')
+  const b = bind([source('main', {model, configure: configuration(['model']), tools: ['alpha']}),
+    policy([{}, {model: {provider: 'test', id: 'second'}}])], f.catalog, [effect])
+  const host = await setup(b.bindings); t.after(() => host.control.close())
+  const id = await host.control.start(b.entry.target, 'Task', b.entry.permissions, budget())
+  assert.equal((await host.control.run(id)).status, 'completed')
+  assert.deepEqual(f.requests.map(request => request.id), ['first', 'first', 'first', 'second'])
+  assert.equal(f.requests.at(-1)!.input.turns.length, 3)
+})
 
 test('ordinary routine calls preserve their exact business schema and defaults without a configurator', async t => {
   const input = {goal: 'Review architecture', input: 'business field', with: 'business field'}
@@ -86,7 +123,7 @@ test('ordinary routine calls preserve their exact business schema and defaults w
 test('a classifier configures each inference while tools, ports and caller arguments keep their contracts', async t => {
   let effects = 0
   const decisions = [{effort: 'high', tools: ['alpha']}, {model: {provider: 'test', id: 'second'}, tools: ['beta']}]
-  const f = fixture(input => ((input.state as {input: {request: GenerationInput}}).input.request.turns.length ? 1 : 0), request =>
+  const f = fixture(input => ((input.state as {input: ConfigurationInput}).input.request.context.completed_turns ? 1 : 0), request =>
     request.turns.length ? answer() : {...answer(''), status: 'tool_calls', calls: [{id: 'effect', name: 'alpha', args: {value: 1}}]})
   const port = {input: true, output: true, limits: {messages: 20, bytes: 100000, pending: 4}}
   const alpha = tool(async () => {effects++; return {content: 'effect', isError: false}}, 'alpha')
@@ -152,7 +189,7 @@ test('configuration cannot select unavailable tools or models, or hide settings 
 })
 
 test('parallel calls configure their own inference without changing the shared routine', async t => {
-  const f = fixture(input => (input.state as {input: {request: GenerationInput}}).input.request.input === 'second' ? 1 : 0,
+  const f = fixture(input => (input.state as {input: ConfigurationInput}).input.evidence.input.text === '"second"' ? 1 : 0,
     (input, id) => input.instructions === 'Caller' && !input.turns.length
       ? {...answer(''), status: 'tool_calls', calls: [{id: 'one', name: 'worker', args: 'first'}, {id: 'two', name: 'worker', args: 'second'}]}
       : answer(id))
@@ -215,7 +252,7 @@ test('the model cannot execute a declared tool excluded from its accepted reques
 
 test('loaded routine interfaces retain business schemas and become available to the next configuration decision', async t => {
   let from = ''
-  const f = fixture(input => (input.state as {input: {request: GenerationInput}}).input.request.turns.length >= 2 ? 1 : 0,
+  const f = fixture(input => (input.state as {input: ConfigurationInput}).input.request.context.completed_turns >= 2 ? 1 : 0,
     input => input.instructions === 'worker' || input.turns.length >= 2 ? answer()
       : {...answer(''), status: 'tool_calls', calls: [input.turns.length === 0
         ? {id: 'load', name: 'load', args: {from}}
@@ -264,7 +301,7 @@ test('an accepted mask survives interrupted inference and reopening without reru
 test('changing masks and effort preserves every definition and same-model continuation', async t => {
   const decisions = [{tools: ['alpha'], effort: 'high'}, {tools: ['beta']}, {tools: []}]
   const effects: string[] = []
-  const f = fixture(input => (input.state as {input: {request: GenerationInput}}).input.request.turns.length,
+  const f = fixture(input => (input.state as {input: ConfigurationInput}).input.request.context.completed_turns,
     request => request.turns.length === 2 ? answer() : {...answer(''), status: 'tool_calls',
       continuation: {opaque: 'retained-' + request.turns.length},
       calls: [{id: 'call-' + request.turns.length, name: request.turns.length ? 'beta' : 'alpha', args: {}}]})

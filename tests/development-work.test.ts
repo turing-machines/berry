@@ -1,5 +1,5 @@
 import {taskCatalog, taskDefinitions} from './fixtures/task.ts'
-import {composeRoutines} from '../native/compose.ts'
+import {composeRoutines} from '../composition/native.ts'
 import { after, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'

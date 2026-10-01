@@ -89,8 +89,10 @@ output:
       description: The current step requires substantial reasoning.
 ```
 
-Classifier body: `Read request.input and the current request turns and messages.
-Choose the configuration for the next step. Do not answer the task itself.`
+Classifier body: `Read the evidence input, messages and latest_exchange previews.
+Their text is serialized JSON; complete=false marks an incomplete preview.
+Use request.context and configuration to choose settings for the next step.
+Do not answer or judge completion of the task itself.`
 The second choice leaves the declared 2048-token allowance intact. Classifier
 output is recorded under the same call budget as the generation it prepares.
 

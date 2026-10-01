@@ -4,7 +4,7 @@ import {join,resolve} from 'node:path'
 import {models} from '../composition/models.ts'
 import {compose} from '../composition/compose.ts'
 import {buildComposition} from '../native/build.ts'
-import {compositionLoader} from '../native/load.ts'
+import {compositionLoader} from '../composition/native.ts'
 import {importBundle} from '../machine/memory/bundle.ts'
 import type {Json} from '../machine/memory/value.ts'
 

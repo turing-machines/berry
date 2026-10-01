@@ -9,6 +9,7 @@ export type ConfiguredGeneration = GenerationConnection & Readonly<{settings: Re
 export class GenerationConfiguration {
   readonly snapshot: Json
   readonly connections: readonly string[]
+  readonly view: Json
   readonly #catalog: ModelCatalog
   readonly #defaults: ModelSelection
   readonly #model: ConfiguredGeneration
@@ -28,6 +29,13 @@ export class GenerationConfiguration {
     }
     this.connections = Object.freeze(descriptors.map(model => model.connection))
     this.snapshot = immutable({fields, models: descriptors, preference: models.preference, defaults})
+    this.view = immutable({fields, preference: models.preference, defaults,
+      models: descriptors.map(d => ({connection: d.connection, provider: d.provider, id: d.id,
+        context_length: d.context_length, max_output_tokens: d.max_output_tokens,
+        input_modalities: d.input_modalities, output_modalities: d.output_modalities,
+        tools: d.tools, tool_choice: d.tool_choice ?? [], structured_output: d.structured_output,
+        interaction: d.interaction, pricing: d.pricing,
+        settings: Object.fromEntries(Object.entries(d.settings.properties ?? {}).filter(([name]) => fields.includes(name)))}))})
     Object.freeze(this)
   }
 

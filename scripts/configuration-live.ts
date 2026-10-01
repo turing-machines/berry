@@ -6,7 +6,7 @@ import {stringify} from 'yaml'
 import {compose} from '../composition/compose.ts'
 import {models} from '../composition/models.ts'
 import {buildComposition} from '../native/build.ts'
-import {compositionLoader} from '../native/load.ts'
+import {compositionLoader} from '../composition/native.ts'
 
 // Real model calls on an isolated owner. Configuration is internal; callers
 // receive the original worker schema and provide only task input.
@@ -38,7 +38,7 @@ const bytes = buildComposition([
   source('configure_request', {model: select(0), output: {oneOf: [
     {const: {model: select(1)}, description: 'The request input marker is FIRST.'},
     {const: {model: select(2)}, description: 'The request input marker is SECOND.'},
-  ]}}, 'Select the configuration using request.input.marker. This is internal request preparation, not the task answer.'),
+  ]}}, 'Read the JSON text in evidence.input.text and select the configuration using its marker. This is internal request preparation, not the task answer.'),
 ], 'main')
 writeFileSync(join(directory, 'composition.bundle'), bytes)
 const storage = join(directory, 'machine.sqlite'), options = {load: compositionLoader(catalog, grants)}

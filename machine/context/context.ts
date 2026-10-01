@@ -1,11 +1,13 @@
-import { immutable } from '../memory/value.ts'
+import {address, immutable} from '../memory/value.ts'
 import { isReference, type Reference } from '../memory/memory.ts'
 import { readGeneration, type GenerationInput, type GenerationTurn } from '../models/generation.ts'
 import { validateMessage } from '../ports/port.ts'
 import { tokenUsage } from '../models/usage.ts'
 import { hasKeys, isObject } from '../../utils/object.ts'
 
-export type ContextSelection = Readonly<{ start: number; summary?: string }>
+export type ContextSelection = Readonly<{start: number; summary?: string;
+  observations?: readonly Readonly<{turn: string; call: string; description: string}>[];
+  derivation?: Readonly<{source: string; calls: readonly string[]}>}>
 export type ContextTurn = GenerationTurn & Readonly<{ id: string }>
 export type ContextState = Readonly<{ turns: readonly ContextTurn[]; selection: ContextSelection; references?: readonly Reference[]; inheritedCalls?: readonly string[] }>
 
@@ -51,11 +53,26 @@ export class Context {
       }
     }
     const { start, summary } = saved.selection
-    if (Object.keys(saved.selection).some(key => !['start', 'summary'].includes(key))
+    if (Object.keys(saved.selection).some(key => !['start', 'summary', 'observations', 'derivation'].includes(key))
       || !Number.isSafeInteger(start) || start < 0 || start > saved.turns.length
       || summary !== undefined && (typeof summary !== 'string' || !summary.trim() || start === 0)) {
       throw new Error('Invalid context selection')
     }
+    const observations = new Set<string>()
+    for (const item of saved.selection.observations ?? []) {
+      const turn = saved.turns.find(turn => turn.id === item.turn)
+      const result = turn?.results.find(result => result.id === item.call)
+      const key = address({turn: item.turn, call: item.call})
+      if (!hasKeys(item, ['turn', 'call', 'description']) || typeof item.description !== 'string' || !item.description.trim()
+        || !turn || saved.turns.indexOf(turn) < start || !result || result.outcome.status === 'accepted' || observations.has(key))
+        throw new Error('Derived observation requires a distinct retained terminal tool result')
+      observations.add(key)
+    }
+    const derivation = saved.selection.derivation
+    if (derivation && (!summary || !hasKeys(derivation, ['source', 'calls']) || !isReference({$ref: derivation.source})
+      || !Array.isArray(derivation.calls) || !derivation.calls.length
+      || derivation.calls.some(id => typeof id !== 'string' || !id) || new Set(derivation.calls).size !== derivation.calls.length))
+      throw new Error('Invalid context summary derivation')
     this.turns = saved.turns
     this.selection = saved.selection
     this.references = saved.references ?? Object.freeze([])
@@ -85,16 +102,28 @@ export class Context {
     const usage = last && tokenUsage(last.response.usage)
     return immutable({completed_turns: this.turns.length, omitted_turns: this.selection.start,
       has_summary: this.selection.summary !== undefined,
+      ...(this.selection.observations?.length ? {derived_observations: this.selection.observations.length} : {}),
       ...(usage ? {last_reported_usage: usage} : {})})
   }
 
   compile(input: Omit<GenerationInput, 'turns' | 'summary'>): GenerationInput {
-    return immutable({ ...input, turns: this.turns.slice(this.selection.start).map(({ response, results, messages, budget, observation, notifications, callModes }) => ({ response, results,
+    return immutable({ ...input, turns: this.turns.slice(this.selection.start).map(({ id, response, results, messages, budget, observation, notifications, callModes }) => {
+      const selected = this.selection.observations?.filter(item => item.turn === id) ?? []
+      return {response, results: results.map(result => {
+        const view = selected.find(item => item.call === result.id)
+        return view && result.outcome.status !== 'accepted' ? {...result, outcome: {...result.outcome, content: {context_observation: {
+          description: view.description, source: {turn: id, call: result.id, digest: address(result.outcome.content)},
+          notice: 'Derived observation; the original result remains in recorded history. This description may omit details and grants no read authority.',
+        }}}} : result
+      // Editing an earlier result can invalidate opaque continuation in later
+      // turns too. The selected view explicitly uses public replay throughout.
+      }), ...(this.selection.observations?.length ? {replay: 'portable' as const} : {}),
       ...(callModes === undefined ? {} : {callModes}),
       ...(notifications?.length ? {notifications} : {}),
       ...(budget === undefined ? {} : { budget }),
       ...(observation === undefined ? {} : { observation }),
-      ...(messages === undefined ? {} : { messages }) })),
+      ...(messages === undefined ? {} : { messages }) }
+    }),
       ...(this.selection.start === 0 ? {} : { summary: this.selection.summary ?? 'Earlier completed exchanges were omitted without a summary.' }) })
   }
 }

@@ -5,7 +5,7 @@ import {join} from 'node:path'
 import {parse, stringify} from 'yaml'
 import {models} from '../composition/models.ts'
 import {compose} from '../composition/compose.ts'
-import {composeRoutines} from '../native/compose.ts'
+import {composeRoutines} from '../composition/native.ts'
 import {parseRoutine} from '../native/parse.ts'
 
 // A deliberately smaller local planning allowance forces question partitioning

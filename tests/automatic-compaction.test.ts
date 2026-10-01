@@ -2,12 +2,15 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {ModelConstraintError} from '../machine/models/constraints.ts'
 import {inputLimit} from '../machine/models/input.ts'
-import {Compaction, compactionPolicy} from '../machine/context/compaction.ts'
+import {Compaction} from '../machine/context/compaction.ts'
+import {contextPolicy} from '../composition/context-policy.ts'
 import {ModelCatalog, type GenerationDescriptor} from '../machine/models/catalog.ts'
 import type {Generation, GenerationInput, GenerationResult} from '../machine/models/generation.ts'
 import {readContent} from '../machine/ports/content.ts'
 import type {Json} from '../machine/memory/value.ts'
-import {composeRoutines} from '../native/compose.ts'
+import {composeRoutines} from '../composition/native.ts'
+import {composeRoutines as composeWithPolicy} from '../native/compose.ts'
+import type {ContextManagement} from '../machine/context/policy.ts'
 import {parseRoutine} from '../native/parse.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {setup, tool, limits, flush} from './helpers.ts'
@@ -20,22 +23,22 @@ const descriptor: GenerationDescriptor = {connection: 'model', version: '1', pro
 const response = (text: string, calls: GenerationResult['calls'] = [], usage: Json = null): GenerationResult => ({
   status: calls.length ? 'tool_calls' : 'completed', text, calls, usage, continuation: null, metadata: null})
 
-function fixture(overflow = false, large = false, outputTokens = 512, preflight = false) {
+function fixture(overflow = false, large = false, outputTokens = 512, preflight = false, management: ContextManagement = contextPolicy) {
   let effects = 0
   const inputs: GenerationInput[] = []
   const summarizations: GenerationInput[] = []
   const model: Generation = {
     definition: {name: 'generate', description: 'Observed generation', input: {type: 'object'}, output: {type: 'object'}},
     prepare: (input, settings) => {
-      assert.equal(settings.max_output_tokens, input.instructions === compactionPolicy.instructions
-        ? Math.min(outputTokens, compactionPolicy.max_output_tokens) : outputTokens)
+      assert.equal(settings.max_output_tokens, input.instructions === contextPolicy.compaction.instructions
+        ? Math.min(outputTokens, contextPolicy.compaction.max_output_tokens) : outputTokens)
       if (preflight) ModelConstraintError.check(inputLimit({input}, Math.max(descriptor.context_length, outputTokens * 2), outputTokens))
       return {input}
     },
     async execute(args) {
       const input = (args as {input: GenerationInput}).input
       inputs.push(input)
-      if (input.instructions === compactionPolicy.instructions) {
+      if (input.instructions === contextPolicy.compaction.instructions) {
         summarizations.push(input)
         assert.deepEqual(input.tools, [])
         assert.equal(input.output, undefined)
@@ -58,13 +61,31 @@ function fixture(overflow = false, large = false, outputTokens = 512, preflight 
     context_length: Math.max(descriptor.context_length, outputTokens * 2), defaults: {max_output_tokens: outputTokens}}, generation: model}])
   // No compaction field, dependency, grant or summary routine.
   const source = parseRoutine('---\nname: nested\ndescription: Default context witness\nmodel: {provider: fixture, id: fixture}\ntools: [effect]\n---\nComplete the task.')
-  const routine = composeRoutines([source], catalog, [effectBinding], ['model', 'effect']).routines[0]!
+  const routine = composeWithPolicy(management, [source], catalog, [effectBinding], ['model', 'effect']).routines[0]!
   const parent = {id: 'parent', version: '1', definition: {name: 'parent', description: 'Outer composition'},
     step: ({state, results}: any) => state === null
       ? {state: true, consume: [], calls: [{target: 'nested', permissions: routine.permissions, args: 'Original goal'}]}
       : {state, consume: results.map((r: any) => r.id), calls: [], result: results[0].outcome}}
   return {bindings: [...catalog.bindings, effectBinding, routine.binding, parent], inputs, summarizations, effects: () => effects}
 }
+
+test('context repair stops at the host policy allowance without repeating accepted effects', async () => {
+  const f = fixture(true, true, 512, true, {...contextPolicy, compaction: {...contextPolicy.compaction, max_attempts: 1}})
+  const {control} = await setup(f.bindings)
+  try {
+    const id = await control.start('parent', undefined, ['model', 'effect', 'nested'], {...limits, calls: 100, steps: 100})
+    const outcome = await control.run(id)
+    assert.equal(outcome.status, 'failed')
+    assert.equal((outcome.content as any).error.type, 'context_repair_exhausted')
+    assert.equal((outcome.content as any).error.attempts, 1)
+    const effects = f.effects(), summaries = f.summarizations.length
+    assert.ok(effects > 0)
+    assert.ok(summaries > 0)
+    assert.deepEqual(await control.run(id), outcome)
+    assert.equal(f.effects(), effects)
+    assert.equal(f.summarizations.length, summaries)
+  } finally {await control.close()}
+})
 
 test('nested generation compacts by default and reactive overflow cannot pin a media-bearing prefix', async () => {
   for (const overflow of [false, true]) {
@@ -75,7 +96,7 @@ test('nested generation compacts by default and reactive overflow cannot pin a m
       assert.deepEqual(await control.run(id), {status: 'completed', content: 'done'})
       assert.equal(f.effects(), 3)
       assert.ok(f.summarizations.length)
-      const final = f.inputs.filter(input => input.instructions !== compactionPolicy.instructions).at(-1)!
+      const final = f.inputs.filter(input => input.instructions !== contextPolicy.compaction.instructions).at(-1)!
       assert.equal(final.observation!.context.has_summary, true)
       assert.ok(final.observation!.context.omitted_turns > 0)
       assert.ok(f.summarizations.some(input => readContent(input.input)?.parts.some(part => 'raw' in part && part.raw === 'AAAA')))
@@ -83,6 +104,8 @@ test('nested generation compacts by default and reactive overflow cannot pin a m
       const child = control.executions.find(execution => execution.target.id === 'nested')!
       const state = await control.value(child.state!) as any
       assert.equal(state.context.turns.length, 3)
+      assert.ok(state.context.selection.derivation.source.startsWith('sha256:'))
+      assert.ok(state.context.selection.derivation.calls.every((id: string) => child.calls.some(call => call.id === id)))
       assert.deepEqual(state.context.turns[0].results[0].outcome.content.parts[1], {mediaType: 'image/png', raw: 'AAAA'})
     } finally {await control.close()}
   }
@@ -90,7 +113,7 @@ test('nested generation compacts by default and reactive overflow cannot pin a m
 
 test('large evidence is partitioned without splitting Unicode or losing bytes', () => {
   const text = 'a💚日本語'.repeat(5000)
-  const compaction = new Compaction(8192, 512)
+  const compaction = new Compaction(8192, 512, contextPolicy.compaction)
   const fragments = compaction.fragments(text)
   assert.ok(fragments.length > 1)
   assert.equal(fragments.join(''), text)
@@ -137,7 +160,7 @@ test('default compaction bounds empty-summary correction and does not retry refu
     let attempts = 0
     const bindings = f.bindings.map(binding => binding.id !== 'model' || !('tool' in binding) ? binding : {...binding,
       tool: {...binding.tool, execute: async (args: unknown, call: Parameters<Generation['execute']>[1]) => {
-        if ((args as {input: GenerationInput}).input.instructions !== compactionPolicy.instructions) return binding.tool.execute(args, call)
+        if ((args as {input: GenerationInput}).input.instructions !== contextPolicy.compaction.instructions) return binding.tool.execute(args, call)
         attempts++
         return {isError: false, content: {...response(''), status: refusal ? 'refused' : 'completed'}}
       }}})
@@ -156,7 +179,7 @@ test('cancelling default compaction preserves history and cannot restart inferen
   let summaries = 0
   const bindings = f.bindings.map(binding => binding.id !== 'model' || !('tool' in binding) ? binding : {...binding,
     tool: {...binding.tool, execute: async (args: unknown, call: Parameters<Generation['execute']>[1]) => {
-      if ((args as {input: GenerationInput}).input.instructions !== compactionPolicy.instructions) return binding.tool.execute(args, call)
+      if ((args as {input: GenerationInput}).input.instructions !== contextPolicy.compaction.instructions) return binding.tool.execute(args, call)
       summaries++
       return new Promise<never>((_resolve, reject) => call.signal.addEventListener('abort', () => reject(new Error('Cancelled')), {once: true}))
     }}})
@@ -186,7 +209,7 @@ test('concurrent agents compact independently under the shared model capacity', 
       await flush()
       try {
         const input = (args as {input: GenerationInput}).input
-        if (input.instructions === compactionPolicy.instructions) {
+        if (input.instructions === contextPolicy.compaction.instructions) {
           summaries++
           return {isError: false, content: response('The completed effects are retained. Continue without repeating them.')}
         }

@@ -22,7 +22,7 @@ import {developmentAccess, developmentTools} from '../composition/development.ts
 import {ModelCatalog, type GenerationDescriptor} from '../machine/models/catalog.ts'
 import type {Generation, GenerationInput, GenerationResult} from '../machine/models/generation.ts'
 import {buildComposition, readComposition} from '../native/build.ts'
-import {compositionLoader} from '../native/load.ts'
+import {compositionLoader} from '../composition/native.ts'
 import {readResources, Resources} from '../machine/resources.ts'
 import {cli, machineClient} from './fixtures/cli.ts'
 

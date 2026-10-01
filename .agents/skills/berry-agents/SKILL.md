@@ -92,10 +92,15 @@ configure:
     - max_output_tokens
 ```
 
-The named ordinary routine receives `{request, configuration}`. `request` has
-the exact task input, instructions, current public exchanges, messages, offered
-Tools and execution observations; `configuration` has enabled fields and fixed
-catalog/default declarations. It returns an object of enabled fields only.
+The named ordinary routine receives `{request, configuration, evidence}`.
+`request` has context counts, available Tool names and the decision purpose;
+`configuration` has enabled fields and permitted catalog/default declarations.
+`evidence` contains bounded JSON text previews of input, instructions, summary,
+messages, notifications and the latest exchange. Each preview carries its source
+digest, byte size and `complete` flag; incomplete text is only a preview. Choose
+execution settings from this representation; it is not full task-review evidence.
+The primary generation still receives the exact original input and Tool schemas.
+The configuration routine returns an object of enabled fields only.
 Use a classifier with finite output alternatives for model-directed choices.
 Settings omitted from that object keep the declaration defaults on each new
 decision. Enable `model` separately to select provider/id or capability requirements,

@@ -13,10 +13,12 @@ import { targetOf, type Binding } from '../machine/control/step.ts'
 import type { CodeRuntime } from './code.ts'
 import { address, type Json } from '../machine/memory/value.ts'
 import { UnavailableBinding } from '../machine/control/bindings.ts'
+import {contextManagement, type ContextManagement} from '../machine/context/policy.ts'
 
-export function compositionLoader(catalog: ModelCatalog, ceiling: readonly string[], code?: CodeRuntime,
+export function compositionLoader(management: ContextManagement, catalog: ModelCatalog, ceiling: readonly string[], code?: CodeRuntime,
   environment: ReadonlyMap<string, string> = new Map()): CompositionLoader {
   const granted = Object.freeze([...ceiling])
+  management = contextManagement(management)
   const snapshot = new Map(environment)
   const load: CompositionLoader = (read, root, permissions, resources) => {
     if (new Set(permissions).size !== permissions.length) throw new Error('Duplicate installation permissions')
@@ -24,7 +26,7 @@ export function compositionLoader(catalog: ModelCatalog, ceiling: readonly strin
     if (denied !== undefined) throw new UnavailableBinding(`Installation permission exceeds the machine grant: ${denied}`)
     const modelIds = new Set(catalog.bindings.map(binding => binding.id))
     const tools = resources.filter(binding => 'tool' in binding && !modelIds.has(binding.id) && granted.includes(binding.id))
-    return loadComposition(read, root, catalog, tools, permissions, code, true, snapshot)
+    return loadComposition(management, read, root, catalog, tools, permissions, code, true, snapshot)
   }
   load.entry = (read, root) => readCompositionDefinition(read(root)).entry
   return load
@@ -32,7 +34,7 @@ export function compositionLoader(catalog: ModelCatalog, ceiling: readonly strin
 
 // Imports pin content, not another installation's authority. Each dependency
 // binds under this receiver's grants; a diamond shares one effective binding.
-export function loadComposition(read: (ref: string) => Json, root: string, catalog: ModelCatalog,
+export function loadComposition(management: ContextManagement, read: (ref: string) => Json, root: string, catalog: ModelCatalog,
   tools: readonly Binding[], permissions: readonly string[], code?: CodeRuntime, scoped = true,
   environment: ReadonlyMap<string, string> = new Map()): BoundComposition {
   type Loaded = BoundComposition & Readonly<{ interfaces: ReadonlyMap<string, readonly Dependency[]>; readers: ReadonlySet<string> }>
@@ -92,7 +94,7 @@ export function loadComposition(read: (ref: string) => Json, root: string, catal
     const names = source.routines.map(routine => routine.definition.name)
     const granted = [...new Set([...permissions, ...(scoped ? names : []),
       ...[...imports.values()].flatMap(item => [item.binding.id, ...item.permissions])])]
-    const { routines, bindings: nativeBindings, interfaces: boundInterfaces, readers: boundReaders } = composeRoutines(source.routines, catalog, tools,
+    const { routines, bindings: nativeBindings, interfaces: boundInterfaces, readers: boundReaders } = composeRoutines(management, source.routines, catalog, tools,
       granted, new Map(), scoped, imports, code, { reader, sources: source.sources, interfaces, readers }, environment)
     const used = new Set(routines.flatMap(routine => routine.permissions))
     const bindings = [...tools, ...catalog.bindings].filter(binding => used.has(binding.id))

@@ -8,7 +8,8 @@ import type { CodeRuntime } from './code.ts'
 import type { Target } from '../machine/control/call.ts'
 import { ModelCatalog } from '../machine/models/catalog.ts'
 import type { RoutineDefinition } from './definition.ts'
-import { ModelRoutine, type ContextPolicy } from './model.ts'
+import { ModelRoutine } from './model.ts'
+import {contextManagement, type ContextManagement, type ContextPolicy} from '../machine/context/policy.ts'
 import { resolveName } from './names.ts'
 import type { CompiledSource } from './compile.ts'
 import type { Content } from '../machine/content.ts'
@@ -17,19 +18,19 @@ import { UnavailableBinding } from '../machine/control/bindings.ts'
 import { modelRetryPolicy, generationFeedbackPolicy } from './retry.ts'
 import { parseTemplate, renderTemplate } from '../utils/template.ts'
 import { bundleLimits } from '../machine/memory/bundle.ts'
-import { compactionPolicy } from '../machine/context/compaction.ts'
 import {GenerationConfiguration} from '../machine/models/configuration.ts'
 
 export type BoundRoutine = Readonly<{ binding: Binding; permissions: readonly string[] }>
 export type ImportedBinding = BoundRoutine & Readonly<{ source?: RoutineDefinition }>
 
-export function composeRoutines(definitions: readonly RoutineDefinition[], catalog: ModelCatalog,
+export function composeRoutines(management: ContextManagement, definitions: readonly RoutineDefinition[], catalog: ModelCatalog,
   bindings: readonly Binding[], permissions: readonly string[], context: ReadonlyMap<string, ContextPolicy> = new Map(), scoped = false,
   imports: ReadonlyMap<string, ImportedBinding> = new Map(), code?: CodeRuntime,
   content?: Readonly<{ reader: Content; sources: ReadonlyMap<string, CompiledSource>; interfaces: ReadonlyMap<string, readonly Dependency[]>; readers: ReadonlySet<string> }>,
   environment: ReadonlyMap<string, string> = new Map()): Readonly<{
     routines: readonly BoundRoutine[]; bindings: readonly Binding[]; interfaces: ReadonlyMap<string, readonly Dependency[]>; readers: ReadonlySet<string>
   }> {
+  management = contextManagement(management)
   if (!definitions.length && !content) throw new Error('Composition requires at least one routine')
   if (bindings.some(binding => !('tool' in binding))) throw new Error('External steps require explicit imported exports and permissions')
   const external = [...catalog.bindings, ...bindings]
@@ -154,7 +155,7 @@ export function composeRoutines(definitions: readonly RoutineDefinition[], catal
   const referenced = new Set(nodes.flatMap(node => [...(node.model ? [node.model.descriptor.connection] : []),
     ...(node.configuration?.connections ?? []), ...dependencies(node.source)]))
   const composition = immutable({ implementation: 'routine-v1', connections: 'values-and-calls-v1', calls: callProtocol,
-    compaction: compactionPolicy,
+    context: management,
     retry: modelRetryPolicy,
     feedback: generationFeedbackPolicy,
     ...(content ? { content: content.reader.root } : {}),
@@ -249,7 +250,7 @@ export function composeRoutines(definitions: readonly RoutineDefinition[], catal
       },
     }) })
     if (!('model' in source) || !model) throw new Error('Invalid native routine implementation')
-    return new ModelRoutine(immutable({ ...source, instructions: instructions! }), model, composition,
+    return new ModelRoutine(management, immutable({ ...source, instructions: instructions! }), model, composition,
     toolNames(source).map(id => ({ target: targets.get(id)!, permissions: granted(id), ...connection(source, id), ...(imports.has(id) ? { name: id } : {}) })),
     granted(source.definition.name), policies.get(source.definition.name), source.compaction?.summary
       ? { target: targets.get(source.compaction.summary)!, permissions: granted(source.compaction.summary) } : undefined,

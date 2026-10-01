@@ -8,7 +8,7 @@ import { readGeneration, type GenerationInput } from '../machine/models/generati
 import type { ToolDefinition } from '../machine/control/tool-definition.ts'
 import type { Port } from '../machine/ports/port.ts'
 import { immutable, type Json } from '../machine/memory/value.ts'
-import { composeRoutines } from '../native/compose.ts'
+import { composeRoutines } from '../composition/native.ts'
 import { parseRoutine } from '../native/parse.ts'
 import { setup, limits } from './helpers.ts'
 

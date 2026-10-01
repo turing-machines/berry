@@ -20,8 +20,8 @@ import type { ModelDescriptor, GenerationDescriptor } from '../machine/models/ca
 import { readGeneration } from '../machine/models/generation.ts'
 import { parseRoutine } from '../native/parse.ts'
 import type { RoutineDefinition } from '../native/definition.ts'
-import { composeRoutines } from '../native/compose.ts'
-import type { ContextPolicy } from '../native/model.ts'
+import { composeRoutines } from '../composition/native.ts'
+import type { ContextPolicy } from '../machine/context/policy.ts'
 import type { ContextState } from '../machine/context/context.ts'
 
 // Explicitly opt in: this command uses paid providers, sequentially, with no retries.

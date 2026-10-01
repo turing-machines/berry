@@ -11,7 +11,7 @@ import type { GenerationInput } from '../machine/models/generation.ts'
 import type { CodeRuntime } from '../native/code.ts'
 import { immutable, type Json } from '../machine/memory/value.ts'
 import { buildComposition } from '../native/build.ts'
-import { compositionLoader } from '../native/load.ts'
+import { compositionLoader } from '../composition/native.ts'
 import { parseSource } from '../native/parse.ts'
 import { tool } from './helpers.ts'
 

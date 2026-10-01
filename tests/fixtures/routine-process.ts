@@ -7,9 +7,9 @@ import { Control } from '../../machine/control/control.ts'
 import { Bindings } from '../../machine/control/bindings.ts'
 import { WordCount } from '../../bundles/text/word-count.ts'
 import { models } from '../../composition/models.ts'
-import { composeRoutines } from '../../native/compose.ts'
+import { composeRoutines } from '../../composition/native.ts'
 import { parseRoutine } from '../../native/parse.ts'
-import type { ContextPolicy } from '../../native/model.ts'
+import type { ContextPolicy } from '../../machine/context/policy.ts'
 
 const declaration = readFileSync(new URL('../../assemblies/models.yaml', import.meta.url), 'utf8')
 const [mode, path, endpoint, executionId, contextMode] = process.argv.slice(2)

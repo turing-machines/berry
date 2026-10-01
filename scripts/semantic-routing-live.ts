@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {models} from '../composition/models.ts'
 import {compose} from '../composition/compose.ts'
-import {composeRoutines} from '../native/compose.ts'
+import {composeRoutines} from '../composition/native.ts'
 import {parseRoutine} from '../native/parse.ts'
 
 // Policy quality witness, separate from the controlled end-to-end transport

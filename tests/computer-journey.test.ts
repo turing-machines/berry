@@ -14,7 +14,7 @@ import { ModelCatalog } from '../machine/models/catalog.ts'
 import { readContent } from '../machine/ports/content.ts'
 import { compose } from '../composition/compose.ts'
 import { buildComposition } from '../native/build.ts'
-import { compositionLoader } from '../native/load.ts'
+import { compositionLoader } from '../composition/native.ts'
 
 test('an installed code agent creates a project, interacts with its command and reads the generated media through common calls', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-computer-journey-')), root = join(directory, 'workspace')
