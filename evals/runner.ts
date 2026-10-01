@@ -102,9 +102,10 @@ export async function runTrial(source: Snapshot, directory: string, options: Omi
   child.on('message', (message: unknown) => {
     if (!message || typeof message !== 'object' || !('timeoutMs' in message) || !Number.isSafeInteger(message.timeoutMs)) return
     const milliseconds = Number(message.timeoutMs)
-    if (milliseconds <= 0 || milliseconds > hardMs) return
+    const assessment = 'assessmentTimeoutMs' in message ? Number(message.assessmentTimeoutMs) : 30000
+    if (milliseconds <= 0 || milliseconds > hardMs || !Number.isSafeInteger(assessment) || assessment < 1 || assessment > 600000) return
     clearTimeout(timer)
-    timer = setTimeout(stop, Math.max(1, started + milliseconds + 65_000 - Date.now()))
+    timer = setTimeout(stop, Math.max(1, started + milliseconds + 35_000 + assessment - Date.now()))
   })
   options.signal?.addEventListener('abort', stop, {once: true})
   if (options.signal?.aborted) stop()

@@ -1,3 +1,15 @@
+import type {Json} from '../memory/value.ts'
+import type {Reference} from '../memory/memory.ts'
+
+export type Commit = Readonly<{
+  version: 1
+  machineId: string
+  sequence: number
+  previous: Reference | null
+  events: readonly Json[]
+  values: readonly Reference[]
+}>
+
 export interface Store {
   // Return only the addressed value's canonical JSON from its accepted record.
   // Missing records/values are undefined; a stored JSON null is the text "null".

@@ -1,4 +1,4 @@
-import {app, BrowserWindow, desktopCapturer, dialog, nativeImage} from 'electron'
+import {app, BrowserWindow, desktopCapturer, dialog, nativeImage, webContents} from 'electron'
 import {createServer} from 'node:http'
 import {writeFileSync} from 'node:fs'
 import {join} from 'node:path'
@@ -13,6 +13,8 @@ app.on('browser-window-created', (_event, window) => {
   window.on('show', () => shows++)
 })
 app.setPath('userData', join(directory, 'profile'))
+// Pixel witnesses must be independent of the workstation's monitor ICC profile.
+app.commandLine.appendSwitch('force-color-profile', 'srgb')
 const {BrowserHost} = await import(pathToFileURL(process.env.BERRY_BROWSER_HOST_MODULE))
 BrowserHost.configure(app)
 app.whenReady().then(async () => {
@@ -33,8 +35,13 @@ app.whenReady().then(async () => {
         case '/minimize': window.minimize(); break
         case '/dock': host.present({x: 0, y: 100, width: 900, height: 600}); break
         case '/undock': host.present(null); break
+        case '/navigate-in-place': await window.webContents.executeJavaScript("history.pushState(null, '', '#same-document')"); break
         case '/close': await host.close(); response.end('{}'); control.close(); window.destroy(); app.quit(); return
         case '/state': break
+        case '/metrics': {
+          const page = webContents.getAllWebContents().find(page => /^http:/.test(page.getURL()))
+          response.end(JSON.stringify(await page.executeJavaScript('({width:innerWidth,height:innerHeight,fullWidth:document.documentElement.clientWidth,fullHeight:document.documentElement.scrollHeight})'))); return
+        }
         case '/image': {
           const file = url.searchParams.get('file')
           if (!file || !/^[\w-]+\.(png|jpeg)$/.test(file)) throw Error('Invalid witness image')

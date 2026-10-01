@@ -1,5 +1,5 @@
 import {History} from '../../machine/history/history.ts'
-import {MemoryStore} from '../../adapters/stores/memory.ts'
+import {BundleStore} from '../../adapters/stores/bundle.ts'
 import {readEvent} from '../../machine/control/events.ts'
 import type {Call, Outcome} from '../../machine/control/call.ts'
 import {tokenUsage} from '../../machine/models/usage.ts'
@@ -12,9 +12,10 @@ export function trajectoryGrader(historyName = 'history.bundle'): Grader {
   return {
     id: 'trajectory', version: '1', required: true,
     async assess(evidence, signal) {
-      const bytes = await evidence.bytes(historyName)
-      const history = await History.open(new MemoryStore(), () => { throw new Error('History evidence has no machine identity') },
-        {bundle: bytes, bundleLimits: {bytes: bytes.byteLength, values: 200_000}})
+      const entry = evidence.index.entries.find(entry => entry.name === historyName)
+      if (!entry) throw new Error('History evidence is missing')
+      const store = await BundleStore.open(evidence.stream(historyName, signal), {bytes: entry.bytes, values: 200_000}, signal)
+      const history = await History.open(store, () => { throw new Error('History evidence has no machine identity') })
       try {
         const calls = new Map<string, {call: Call; at: number; end?: number; outcome?: Outcome}>()
         let events = 0, first = Infinity, last = -Infinity, executions = 0

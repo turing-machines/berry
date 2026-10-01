@@ -61,7 +61,9 @@ export class BrowserHost {
   #watch(window) {
     if (this.#observed.has(window)) return
     this.#observed.add(window)
-    window.webContents.on('did-start-navigation', (_event, _url, _inPlace, mainFrame) => { if (mainFrame) this.present(null, window) })
+    // In-page routing retains the renderer and its mount. Only replacement of
+    // the owning document invalidates its native guest bounds.
+    window.webContents.on('did-start-navigation', (_event, _url, inPlace, mainFrame) => { if (mainFrame && !inPlace) this.present(null, window) })
     for (const event of ['show', 'hide', 'minimize', 'restore']) window.on(event, () => {if (this.#window === window) this.#layout()})
   }
 

@@ -59,3 +59,21 @@ test('corrupt committed data and missing records are rejected rather than discar
   await assert.rejects(async () => await History.open(new MemoryStore([...records, '{']), () => 'unused'))
   await history.close()
 })
+
+test('export checks the full pinned closure size before reading payloads or emitting bytes', async () => {
+  class ObservedStore extends MemoryStore {
+    reads = 0
+    override async get(sequence: number, ref: string) {this.reads++; return super.get(sequence, ref)}
+  }
+  const store = new ObservedStore(), history = await History.open(store, () => 'size-test', {cacheBytes: 0})
+  await history.commit(1, [{type: 'test'}], [{text: 'UTF-8 🫐 '.repeat(100)}])
+  const expected = await history.export()
+  store.reads = 0
+  assert.throws(() => history.exportStream(undefined, {bytes: expected.length - 1, values: 100}), /Bundle byte limit exceeded/)
+  assert.throws(() => history.exportStream(undefined, {bytes: expected.length, values: 1}), /value limit/)
+  assert.equal(store.reads, 0)
+  const stream = history.exportStream(undefined, {bytes: expected.length, values: 100})
+  await history.commit(2, [{type: 'later'}], ['later'])
+  assert.deepEqual(Buffer.concat(await Array.fromAsync(stream)), Buffer.from(expected), 'Admission pins the root despite later commits')
+  await history.close()
+})

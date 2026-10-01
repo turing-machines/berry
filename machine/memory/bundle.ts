@@ -1,6 +1,6 @@
-import { hasKeys } from '../../utils/object.ts'
-import { Memory, reference } from './memory.ts'
-import { encode, immutable, type Json } from './value.ts'
+import { Memory, reference, references } from './memory.ts'
+import {closure} from './closure.ts'
+import { address, encode, immutable, type Json } from './value.ts'
 
 export type BundleLimits = Readonly<{ bytes: number; values: number }>
 export const bundleLimits: BundleLimits = Object.freeze({ bytes: 64 * 1024 * 1024, values: 100_000 })
@@ -25,9 +25,19 @@ export class BundleEncoder {
     return this.#chunk(`{"root":${encode(this.#root)},"values":[`)
   }
   write(value: Json): Uint8Array {
+    const bytes = new TextEncoder().encode(encode(value))
+    this.measureValue(bytes.byteLength)
+    if (this.#values === 1) return bytes
+    const chunk = new Uint8Array(bytes.length + 1)
+    chunk[0] = 44; chunk.set(bytes, 1)
+    return chunk
+  }
+  // Size admission uses the same framing and counters as byte production.
+  measureValue(bytes: number): void {
     if (this.#state !== 'values') throw new Error('Bundle encoding is not open')
-    if (++this.#values > this.#limits.values) throw new Error('Bundle value limit exceeded')
-    return this.#chunk((this.#values === 1 ? '' : ',') + encode(value))
+    if (!Number.isSafeInteger(bytes) || bytes < 1) throw new Error('Invalid encoded value size')
+    if (++this.#values > this.#limits.values) throw new Error('Invalid canonical bundle: value limit exceeded')
+    this.#account(bytes + (this.#values === 1 ? 0 : 1))
   }
   end(): Uint8Array {
     if (this.#state !== 'values' || this.#values === 0) throw new Error('Bundle encoding has no values or is closed')
@@ -36,9 +46,12 @@ export class BundleEncoder {
   }
   #chunk(text: string): Uint8Array {
     const chunk = new TextEncoder().encode(text)
-    this.#bytes += chunk.byteLength
-    if (this.#bytes > this.#limits.bytes) throw new Error('Bundle byte limit exceeded')
+    this.#account(chunk.byteLength)
     return chunk
+  }
+  #account(bytes: number): void {
+    this.#bytes += bytes
+    if (this.#bytes > this.#limits.bytes) throw new Error(`Bundle byte limit exceeded: requires at least ${this.#bytes} bytes; allowance is ${this.#limits.bytes}`)
   }
 }
 
@@ -74,27 +87,101 @@ export function collectBundle(chunks: readonly Uint8Array[]): Uint8Array {
 }
 
 export function importBundle(bytes: Uint8Array, allowance: BundleLimits = bundleLimits): Readonly<{ memory: Memory; root: string }> {
-  validateBundleLimits(allowance)
-  if (!bytes.byteLength || bytes.byteLength > allowance.bytes) throw new Error('Bundle byte limit exceeded')
-  const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
-  const value = JSON.parse(text) as { version: number; root: string; values: Json[] }
-  if (!value || !hasKeys(value, ['root', 'values', 'version'])
-    || value.version !== 1 || typeof value.root !== 'string' || !Array.isArray(value.values)
-    || !value.values.length || value.values.length > allowance.values) throw new Error('Invalid canonical bundle')
-  reference(value.root)
-  let offset = 0
-  for (const chunk of encodeBundle(value.root, value.values, allowance)) {
-    if (!chunk.every((byte, index) => bytes[offset + index] === byte)) throw new Error('Invalid canonical bundle')
-    offset += chunk.length
+  const reader = new BundleReader(allowance)
+  const values = reader.write(bytes)
+  const root = reader.finish(), memory = new Memory()
+  memory.prepare(values.map(item => item.value)).publish()
+  return Object.freeze({memory, root})
+}
+
+type Value = Readonly<{ref: string; value: Json; bytes: Uint8Array}>
+
+// Decode the existing canonical bundle a value at a time. Callers must keep
+// received values private until finish validates the complete closure and EOF.
+export class BundleReader {
+  readonly #limits: BundleLimits
+  readonly #edges = new Map<string, readonly string[]>()
+  #state: 'header' | 'values' | 'suffix' | 'closed' = 'header'
+  #root = ''
+  #bytes = 0
+  #parts: Uint8Array[] = []
+  #length = 0
+  #depth = 0
+  #quoted = false
+  #escaped = false
+  #framing = ''
+
+  constructor(limits: BundleLimits = bundleLimits) {validateBundleLimits(limits); this.#limits = {...limits}}
+
+  write(chunk: Uint8Array): readonly Value[] {
+    if (this.#state === 'closed') throw new Error('Bundle reader is closed')
+    this.#bytes += chunk.length
+    if (this.#bytes > this.#limits.bytes) throw new Error('Bundle byte limit exceeded')
+    const values: Value[] = []
+    let start = 0
+    for (let i = 0; i < chunk.length; i++) {
+      const byte = chunk[i]!
+      if (this.#state !== 'values') {
+        this.#framing += String.fromCharCode(byte)
+        if (this.#state === 'header') {
+          if (this.#framing.length > 93) throw new Error('Invalid canonical bundle header')
+          if (byte === 91) {
+            const match = /^\{"root":"(sha256:[a-f0-9]{64})","values":\[$/.exec(this.#framing)
+            if (!match) throw new Error('Invalid canonical bundle header')
+            this.#root = match[1]!; reference(this.#root)
+            this.#state = 'values'; this.#framing = ''
+          }
+        } else if (!',"version":1}'.startsWith(this.#framing)) throw new Error('Invalid canonical bundle ending')
+        start = i + 1
+        continue
+      }
+      if (!this.#quoted && this.#depth === 0 && (byte === 44 || byte === 93)) {
+        this.#append(chunk.subarray(start, i))
+        const bytes = new Uint8Array(this.#length)
+        let offset = 0
+        for (const part of this.#parts) {bytes.set(part, offset); offset += part.length}
+        const text = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(bytes)
+        const value = JSON.parse(text) as Json
+        if (encode(value) !== text) throw new Error('Invalid canonical bundle value')
+        const ref = address(value)
+        if (this.#edges.has(ref)) throw new Error('Bundle repeats a value')
+        if (this.#edges.size >= this.#limits.values) throw new Error('Invalid canonical bundle: value limit exceeded')
+        this.#edges.set(ref, references(value))
+        values.push({ref, value, bytes})
+        this.#parts = []; this.#length = 0; start = i + 1
+        if (byte === 93) this.#state = 'suffix'
+      } else if (this.#quoted) {
+        if (this.#escaped) this.#escaped = false
+        else if (byte === 92) this.#escaped = true
+        else if (byte === 34) this.#quoted = false
+      } else {
+        if (byte === 34) this.#quoted = true
+        else if (byte === 91 || byte === 123) this.#depth++
+        else if (byte === 93 || byte === 125) this.#depth--
+        if (this.#depth < 0 || this.#depth > 129) throw new Error('Invalid bundle value nesting')
+      }
+    }
+    if (this.#state === 'values') this.#append(chunk.subarray(start))
+    return values
   }
-  if (offset !== bytes.length) throw new Error('Invalid canonical bundle')
-  const memory = new Memory(), prepared = memory.prepare(value.values)
-  const refs = prepared.refs
-  if (new Set(refs).size !== refs.length) throw new Error('Bundle repeats a value')
-  prepared.publish()
-  const expected = [...memory.closure(value.root)]
-  if (expected.length !== refs.length || expected.some((ref, index) => ref !== refs[index])) {
-    throw new Error('Bundle must contain exactly the root closure in canonical order')
+
+  finish(): string {
+    if (this.#state !== 'suffix' || this.#framing !== ',"version":1}') throw new Error('Incomplete canonical bundle')
+    const order = this.#edges.keys()
+    for (const ref of closure(this.#root, ref => {
+      const edges = this.#edges.get(ref)
+      if (!edges) throw new Error(`Unresolved content reference: ${ref}`)
+      return edges
+    }, this.#limits.values)) {
+      if (order.next().value !== ref) throw new Error('Bundle must contain exactly the root closure in canonical order')
+    }
+    if (!order.next().done) throw new Error('Bundle has values outside its root closure')
+    this.#state = 'closed'
+    this.#edges.clear()
+    return this.#root
   }
-  return Object.freeze({ memory, root: value.root })
+
+  #append(bytes: Uint8Array): void {
+    if (bytes.length) {this.#parts.push(bytes.slice()); this.#length += bytes.length}
+  }
 }

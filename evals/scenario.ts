@@ -41,6 +41,7 @@ export type Scenario = Readonly<{
   boundary: 'contract' | 'api' | 'desktop'
   modelMode: 'controlled' | 'recorded' | 'live' | 'none'
   timeoutMs: number
+  assessmentTimeoutMs?: number
   evidenceBytes: number
   run(context: TrialContext): Promise<void>
   graders: readonly Grader[]
@@ -52,6 +53,7 @@ export function scenario(value: Scenario): Scenario {
     || !['contract', 'api', 'desktop'].includes(value.boundary)
     || !['controlled', 'recorded', 'live', 'none'].includes(value.modelMode)
     || !Number.isSafeInteger(value.timeoutMs) || value.timeoutMs <= 0 || value.timeoutMs > 86_400_000
+    || value.assessmentTimeoutMs !== undefined && (!Number.isSafeInteger(value.assessmentTimeoutMs) || value.assessmentTimeoutMs < 1 || value.assessmentTimeoutMs > 600000)
     || !Number.isSafeInteger(value.evidenceBytes) || value.evidenceBytes <= 0
     || typeof value.run !== 'function' || !Array.isArray(value.graders)
     || !value.graders.some(grader => grader.required)

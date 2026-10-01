@@ -20,8 +20,8 @@ function fixture(t: { after(callback: () => void): void }): Configuration {
 test('benchmark host runs the production routine, changes the actual task workspace and retains dispatched model evidence', async t => {
   const config = fixture(t)
   let count = 0
-  const send: typeof fetch = async input => {
-    const body = await (input as Request).json() as { model: string; messages: unknown[]; max_tokens: number }
+  const send: typeof fetch = async (input, init) => {
+    const body = await new Request(input, init).json() as { model: string; messages: unknown[]; max_tokens: number }
     assert.equal(body.model, config.model)
     assert.equal(body.max_tokens, 8192, 'Workspace routine uses selected catalog output allowance')
     if(modelCalls(body.messages).pending.size) return Response.json({choices:[{finish_reason:'stop',message:{role:'assistant',content:'Waiting for execution.'}}]})
@@ -62,8 +62,8 @@ test('benchmark host refuses mislabeled model runs before dispatch', async t => 
 test('production compaction uses catalog output allowance and resumes with a recorded summary', async t => {
   const config = fixture(t)
   const allowances: number[] = []
-  const send: typeof fetch = async input => {
-    const body = await (input as Request).json() as { messages: unknown[]; max_tokens: number }
+  const send: typeof fetch = async (input, init) => {
+    const body = await new Request(input, init).json() as { messages: unknown[]; max_tokens: number }
     allowances.push(body.max_tokens)
     const count = allowances.length, tools = count <= 3, summary = count === 4
     if (count === 5) assert.match(JSON.stringify(body.messages), /Retained findings/)
@@ -89,8 +89,8 @@ test('benchmark timeout cancels inference and preserves the terminal outcome', a
   // this case verifies cancellation of an admitted inference, not boot speed.
   const config = { ...fixture(t), deadline: Date.now() + 3000 }
   let aborted = false
-  const send: typeof fetch = async input => new Promise((_resolve, reject) => {
-    const signal = (input as Request).signal
+  const send: typeof fetch = async (_input, init) => new Promise((_resolve, reject) => {
+    const signal = init!.signal!
     const abort = () => { aborted = true; reject(signal.reason) }
     if (signal.aborted) abort()
     else signal.addEventListener('abort', abort, { once: true })
@@ -107,14 +107,37 @@ test('benchmark state cannot be placed in the task workspace', async t => {
   assert.equal(existsSync(join(config.workspace, 'logs/machine.sqlite')), false)
 })
 
+test('benchmark observation preserves cancellation through garbage collection and leaves no SDK timer', t => {
+  const config = {...fixture(t), deadline: Date.now() + 3000}
+  const script = `import {runTask} from ${JSON.stringify(new URL('../bench/terminal-bench/src/task.ts', import.meta.url).href)};
+    let aborted = false;
+    const timer = setInterval(() => globalThis.gc(), 50);
+    try {
+      const result = await runTask(${JSON.stringify(config)}, {openrouter:'fixture-key'}, {}, async (input, init) =>
+        new Promise((_resolve, reject) => {
+          const signal = init?.signal ?? input.signal;
+          const abort = () => {aborted = true; reject(signal.reason)};
+          if (signal.aborted) abort(); else signal.addEventListener('abort', abort, {once:true});
+        }));
+      console.log(JSON.stringify({status:result.outcome.status, aborted}));
+    } finally {clearInterval(timer)};`
+  const path = join(config.workspace, '..', 'cancellation.mjs')
+  writeFileSync(path, script)
+  const result = spawnSync(process.execPath, ['--expose-gc', path],
+    {encoding: 'utf8', timeout: 8000})
+  assert.equal(result.error, undefined, 'Completed cancellation must leave no SDK deadline keeping the process alive')
+  assert.equal(result.status, 0, result.stderr)
+  assert.deepEqual(JSON.parse(result.stdout), {status: 'deadline', aborted: true})
+})
+
 test('the finite benchmark process exits after owned cleanup even when a transport retains a handle', t => {
   for (const deadline of [false, true]) {
     const config = { ...fixture(t), deadline: Date.now() + (deadline ? 1500 : 15000) }
     const path = join(config.workspace, '..', 'task.json')
     writeFileSync(path, JSON.stringify(config))
     const preload = `setInterval(() => {}, 60000);
-      globalThis.fetch = async request => ${deadline
-        ? 'new Promise((_, reject) => { const signal = request.signal; if (signal.aborted) reject(signal.reason); else signal.addEventListener("abort", () => reject(signal.reason), {once:true}); })'
+      globalThis.fetch = async (_request, init) => ${deadline
+        ? 'new Promise((_, reject) => { const signal = init.signal; if (signal.aborted) reject(signal.reason); else signal.addEventListener("abort", () => reject(signal.reason), {once:true}); })'
         : 'Response.json({choices:[{finish_reason:"stop",message:{role:"assistant",content:"Done"}}]})'};`
     const result = spawnSync(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(preload)}`,
       'bench/terminal-bench/src/task.ts', path], { encoding: 'utf8', timeout: 5000,

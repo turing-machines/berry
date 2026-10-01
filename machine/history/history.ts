@@ -1,22 +1,13 @@
 import { hasKeys, isObject } from '../../utils/object.ts'
 import { address, encode, immutable, type Json } from '../memory/value.ts'
-import type { Store } from './store.ts'
-import { Memory, reference, isReference, references, prepareValues, type Reference } from '../memory/memory.ts'
+import type { Store, Commit } from './store.ts'
+import { Memory, reference, isReference, references, prepareValues } from '../memory/memory.ts'
 import { importBundle, BundleEncoder, collectBundle, bundleLimits, type BundleLimits } from '../memory/bundle.ts'
 import { closure } from '../memory/closure.ts'
 import { ValueCache } from '../memory/cache.ts'
 
-export type Commit = Readonly<{
-  version: 1
-  machineId: string
-  sequence: number
-  previous: Reference | null
-  events: readonly Json[]
-  values: readonly Reference[]
-}>
-
 type RecordValue = Readonly<{ commit: Commit; hash: string; values: Readonly<Record<string, Json>> }>
-type Location = Readonly<{ sequence: number; edges: readonly string[]; commit?: Commit }>
+type Location = Readonly<{ sequence: number; edges: readonly string[]; bytes: number; commit?: Commit }>
 type Options = Readonly<{ bundle?: Uint8Array; capacity?: number; bundleLimits?: BundleLimits; cacheBytes?: number }>
 
 export type Transaction = Readonly<{
@@ -186,7 +177,7 @@ export class History {
       this.#roots.clear()
       this.#index = new Map()
       this.#cache.clear()
-      this.#publish(commit, hash, [commit], [hash], false)
+      this.#publish(commit, hash, [commit], [hash], [new TextEncoder().encode(encode(commit)).byteLength], false)
     } catch (error) { this.#failed = true; throw error }
     finally { this.#resetting = false }
   }
@@ -232,11 +223,15 @@ export class History {
   exportStream(root?: string, allowance: BundleLimits = bundleLimits): AsyncIterableIterator<Uint8Array> {
     this.#available()
     const selected = root ?? this.#hash!, index = this.#index, encoder = new BundleEncoder(selected, allowance)
-    const refs = closure(selected, ref => {
+    const refs = [...closure(selected, ref => {
       const item = index.get(ref)
       if (!item) throw new Error(`Unknown value: ${ref}`)
       return item.edges
-    }, allowance.values)
+    }, allowance.values)]
+    const measure = new BundleEncoder(selected, allowance)
+    measure.start()
+    for (const ref of refs) measure.measureValue(index.get(ref)!.bytes)
+    measure.end()
     const read = (ref: string) => this.value(ref)
     const current = () => index === this.#index
     return (async function* () {
@@ -313,7 +308,7 @@ export class History {
     const held = Object.fromEntries(prepared.refs.slice(0, -1).map((ref, index) => [ref, prepared.values[index]!]))
     try { await this.#store.append(commit.sequence, encode({ commit, hash, values: held })) }
     catch (error) { this.#failed = true; throw error }
-    this.#publish(commit, hash, prepared.values, prepared.refs, true)
+    this.#publish(commit, hash, prepared.values, prepared.refs, prepared.sizes, true)
     return commit
   }
 
@@ -341,13 +336,14 @@ export class History {
       if (prepared.refs[index] !== ref || this.#index.has(ref)) throw new Error('Invalid immutable value')
     }
     for (const event of commit.events) contentRoot(event)
-    this.#publish(prepared.values.at(-1)! as Commit, hash, prepared.values, prepared.refs, false)
+    this.#publish(prepared.values.at(-1)! as Commit, hash, prepared.values, prepared.refs, prepared.sizes, false)
   }
 
-  #publish(commit: Commit, hash: string, values: readonly Json[], refs: readonly string[], cache: boolean): void {
+  #publish(commit: Commit, hash: string, values: readonly Json[], refs: readonly string[], sizes: readonly number[], cache: boolean): void {
     for (const [i, value] of values.entries()) {
       const ref = refs[i]!
-      this.#index.set(ref, { sequence: commit.sequence, edges: references(value), ...(ref === hash ? { commit } : {}) })
+      this.#index.set(ref, { sequence: commit.sequence, edges: references(value), bytes: sizes[i]!,
+        ...(ref === hash ? { commit } : {}) })
       if (cache && ref !== hash) this.#cache.put(ref, value)
     }
     this.#commits.push(commit)

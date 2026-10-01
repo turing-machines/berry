@@ -1,4 +1,4 @@
-import { address, immutable, type Json } from './value.ts'
+import { digest, encode, immutable, type Json } from './value.ts'
 import { closure } from './closure.ts'
 
 export type Reference = Readonly<{ $ref: string }>
@@ -27,11 +27,16 @@ export function references(value: Json): readonly string[] {
 
 export function prepareValues(values: readonly Json[], has: (ref: string) => boolean) {
   const supplied = Object.freeze(values.map(value => immutable(value)))
-  const refs = Object.freeze(supplied.map(address)), available = new Set(refs)
+  const sizes: number[] = []
+  const refs = Object.freeze(supplied.map(value => {
+    const encoded = encode(value)
+    sizes.push(new TextEncoder().encode(encoded).byteLength)
+    return digest(encoded)
+  })), available = new Set(refs)
   for (const value of supplied) for (const ref of references(value)) {
     if (!available.has(ref) && !has(ref)) throw new Error(`Unresolved content reference: ${ref}`)
   }
-  return Object.freeze({ refs, values: supplied })
+  return Object.freeze({ refs, values: supplied, sizes: Object.freeze(sizes) })
 }
 
 export class Memory {

@@ -130,16 +130,16 @@ export class EvidenceReader {
       || index.gaps.some(gap => typeof gap !== 'string')) throw new Error('Invalid evidence index')
     return new EvidenceReader(directory, index, digest(bytes))
   }
-  async *stream(name: string): AsyncGenerator<Uint8Array> {
+  async *stream(name: string, signal?: AbortSignal): AsyncGenerator<Uint8Array> {
     const entry = this.index.entries.find(entry => entry.name === name)
     if (!entry) throw new Error('Evidence is unavailable: ' + name)
     const hash = createHash('sha256'); let bytes = 0
-    for await (const chunk of createReadStream(join(this.#directory, 'objects', entry.hash))) {
+    for await (const chunk of createReadStream(join(this.#directory, 'objects', entry.hash), {signal})) {
       hash.update(chunk); bytes += chunk.length; yield chunk
     }
     if (bytes !== entry.bytes || hash.digest('hex') !== entry.hash) throw new Error('Evidence integrity failure: ' + name)
   }
-  async verify(): Promise<void> { for (const entry of this.index.entries) for await (const _ of this.stream(entry.name)) { /* Verify every retained byte. */ } }
+  async verify(signal?: AbortSignal): Promise<void> { for (const entry of this.index.entries) for await (const _ of this.stream(entry.name, signal)) { /* Verify every retained byte. */ } }
   async bytes(name: string): Promise<Uint8Array> { const chunks = []; for await (const chunk of this.stream(name)) chunks.push(chunk); return Buffer.concat(chunks) }
   async json<T = unknown>(name: string): Promise<T> { return JSON.parse(Buffer.from(await this.bytes(name)).toString()) as T }
 }

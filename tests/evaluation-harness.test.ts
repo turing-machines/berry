@@ -12,12 +12,21 @@ import {lease} from '../evals/lease.ts'
 import {authorSource} from '../scripts/fixtures/web-authoring.ts'
 import {parseSource} from '../native/parse.ts'
 import {parseTemplate} from '../utils/template.ts'
+import {scenario} from '../evals/scenario.ts'
 
 const root = await mkdtemp(join(tmpdir(), 'berry-evaluation-test-'))
 let source: Snapshot
 before(async () => { source = await snapshot(process.cwd(), join(root, 'source')) })
 after(async () => { await rm(root, {recursive: true, force: true}) })
 const witness = 'evals/fixtures/lifecycle.ts'
+
+test('grading has a declared bounded allowance independent of subject execution', () => {
+  const definition = {id: 'assessment-budget', version: '1', description: 'Budget witness', boundary: 'contract', modelMode: 'none',
+    timeoutMs: 1000, evidenceBytes: 1000, async run() {},
+    graders: [{id: 'check', version: '1', required: true, assess: () => ({status: 'pass' as const, explanation: 'Done', evidence: ['result']})}]} as const
+  assert.equal(scenario({...definition, assessmentTimeoutMs: 300000}).timeoutMs, 1000)
+  for (const assessmentTimeoutMs of [0, -1, 600001, Infinity, 1.5]) assert.throws(() => scenario({...definition, assessmentTimeoutMs}), /Invalid evaluation scenario/)
+})
 
 test('evaluation evidence is immutable, bounded, verified and redacted', async () => {
   const directory = join(root, 'evidence-test'), evidence = new Evidence(directory, 1000, new Redactor(['private-value']))

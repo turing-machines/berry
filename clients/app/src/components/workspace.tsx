@@ -123,7 +123,7 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
           target={{kind: 'instance', machineId: state.machineId, generation: state.generation, id: item.id}} />}
       </View>)}
       {!!services.value?.items.length && <Text style={{color: color.ink, fontSize: 18}}>Sites and services</Text>}
-      {(services.value?.items ?? []).map(item => <View key={item.id} style={{padding: 20, gap: 10, borderRadius: 16, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface}}>
+      {(services.value?.items ?? []).map(item => <View key={item.id} testID={`service-${item.id}`} style={{padding: 20, gap: 10, borderRadius: 16, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface}}>
         <Text style={{color: color.ink, fontWeight: '600'}}>{item.name}</Text><Text style={{color: color.muted}}>{item.status}</Text>
         <Button label={`Open ${item.name}`} icon="open-outline" onPress={() => showService(item.id)} />
       </View>)}

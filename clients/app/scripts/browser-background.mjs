@@ -74,6 +74,7 @@ try {
     await call('browser_click', {target: '#save'})
     assert.match(await call('browser_snapshot', {}), /Saved/)
     const before = await control('state')
+    const metrics = await control('metrics')
     const prefix = `${++round}-${mode}`
     for (const [kind, args] of [['viewport', {}], ['element', {target: '#save', element: 'Save button'}],
       ['full', {fullPage: true}], ['jpeg', {type: 'jpeg'}]]) {
@@ -84,8 +85,9 @@ try {
         assert.equal(image.width, 96); assert.equal(image.height, 40)
         assert.ok(image.colors.button > 3000, JSON.stringify(image))
       } else {
-        assert.equal(image.width, round === 1 ? 1280 : 900)
-        assert.equal(image.height, kind === 'full' ? 1940 : round === 1 ? 800 : 600)
+        // Fractional Windows display scaling can round one CSS pixel at capture.
+        assert.ok(Math.abs(image.width - (kind === 'full' ? metrics.fullWidth : metrics.width)) <= 1, JSON.stringify(image))
+        assert.ok(Math.abs(image.height - (kind === 'full' ? metrics.fullHeight : metrics.height)) <= 1, JSON.stringify(image))
         assert.ok(image.colors.saved > 400, JSON.stringify(image))
         assert.ok(image.colors.background > 100000, JSON.stringify(image))
         if (kind === 'full') assert.ok(image.colors.footer > 3500, JSON.stringify(image))
@@ -94,6 +96,7 @@ try {
       assert.deepEqual(after, before, 'Screenshot cannot show, focus, resize or replace the shell')
     }
     if (mode === 'show' || mode === 'dock') {
+      await control('navigate-in-place')
       await control('capture')
       const image = await control('image?file=window.png')
       assert.ok(image.colors.background > 100000 && image.colors.saved > 400,

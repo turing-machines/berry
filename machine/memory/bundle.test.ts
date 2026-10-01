@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Memory, reference, references } from './memory.ts'
-import { exportBundle, importBundle, streamBundle } from './bundle.ts'
+import { exportBundle, importBundle, streamBundle, BundleReader } from './bundle.ts'
 import { address, encode, type Json } from './value.ts'
 
 const bytes = (value: unknown) => new TextEncoder().encode(encode(value))
@@ -97,4 +97,21 @@ test('streaming preserves canonical UTF-8 bytes and stops traversing when its bu
   memory.reads = 0
   assert.throws(() => [...streamBundle(memory, chain, { bytes: 1, values: 1000 })], /byte limit/)
   assert.equal(memory.reads, 0, 'A rejected frame must not traverse content')
+})
+
+test('incremental bundle admission preserves byte boundaries and refuses invalid closure or trailing data', () => {
+  const memory = new Memory()
+  const leaf = memory.put({text: 'Quoted \\\" brackets ]}, and emoji 🫐', data: [true, false, null, 1.25]})
+  const root = memory.put({child: reference(leaf)})
+  const bundle = exportBundle(memory, root)
+  for (const size of [1, 2, 7, 64, bundle.length]) {
+    const reader = new BundleReader({bytes: bundle.length, values: 2}), received: Json[] = []
+    for (let i = 0; i < bundle.length; i += size) received.push(...reader.write(bundle.subarray(i, i + size)).map(item => item.value))
+    assert.equal(reader.finish(), root)
+    assert.deepEqual(received, [memory.get(leaf), memory.get(root)])
+  }
+  for (const source of [bundle.slice(0, -1), Buffer.concat([bundle, Buffer.from(' ')]),
+    bytes({root, values: [memory.get(root), memory.get(leaf)], version: 1})]) {
+    assert.throws(() => {const reader = new BundleReader(); for (const byte of source) reader.write(Uint8Array.of(byte)); reader.finish()})
+  }
 })

@@ -22,7 +22,8 @@ let report: TrialReport, timer: ReturnType<typeof setTimeout> | undefined
 try {
   const definition = scenario((await import(pathToFileURL(join(manifest.source.directory, manifest.scenario)).href)).default)
   const timeoutMs = Math.min(manifest.timeoutMs, definition.timeoutMs)
-  process.send?.({timeoutMs})
+  const assessmentTimeoutMs = definition.assessmentTimeoutMs ?? 30000
+  process.send?.({timeoutMs, assessmentTimeoutMs})
   const deadline = Date.parse(manifest.started) + timeoutMs
   timer = setTimeout(() => controller.abort(new Error('Trial deadline exceeded')), Math.max(1, deadline - Date.now()))
   if (manifest.reassess) {
@@ -35,7 +36,7 @@ try {
     const workspace = join(directory, 'workspace'), profile = join(directory, 'profile')
     await mkdir(workspace, {recursive: true}); await mkdir(profile, {recursive: true})
     await evidence.json('scenario', {id: definition.id, version: definition.version, description: definition.description,
-      boundary: definition.boundary, modelMode: definition.modelMode, timeoutMs, evidenceBytes: definition.evidenceBytes})
+      boundary: definition.boundary, modelMode: definition.modelMode, timeoutMs, assessmentTimeoutMs, evidenceBytes: definition.evidenceBytes})
     await log('running')
     try {
       controller.signal.throwIfAborted()
@@ -57,7 +58,7 @@ try {
     await evidence.json('trial-errors', errors)
     await evidence.seal()
     await log('grading')
-    const assessment = await assess(directory, definition.graders, manifest.source.hash, AbortSignal.timeout(30000), redactor)
+    const assessment = await assess(directory, definition.graders, manifest.source.hash, AbortSignal.timeout(assessmentTimeoutMs), redactor)
     report = {id: manifest.id, variant: manifest.variant,
       status: controller.signal.aborted ? 'interrupted' : errors.length ? 'error' : assessment.status,
       elapsedMs: Date.now() - Date.parse(manifest.started), assessment, errors}

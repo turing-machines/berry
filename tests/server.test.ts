@@ -36,6 +36,18 @@ async function fixture(t: TestContext, store?: FaultStore, clientOrigin?: string
   return { machine, server, history, url, request, start }
 }
 
+test('bundle capacity refusal remains a complete HTTP error rather than a truncated success', async t => {
+  const {request, history} = await fixture(t)
+  await history.commit(history.revision, [{type: 'export-test'}], ['payload'.repeat(1000)])
+  const bytes = await history.export()
+  const rejected = await request(`/bundles?bytes=${bytes.length - 1}&values=100`)
+  assert.equal(rejected.status, 409)
+  assert.match(JSON.stringify(await rejected.json()), /Bundle byte limit exceeded/)
+  const accepted = await request(`/bundles?bytes=${bytes.length}&values=100`)
+  assert.equal(accepted.status, 200)
+  assert.deepEqual(new Uint8Array(await accepted.arrayBuffer()), bytes)
+})
+
 test('host resources inherit HTTP authority and release transient observers without replaying actions', async t => {
   let writes = 0, detached = false
   const resource: Resource = { name: 'browser', read: async () => ({ writes }), send: async () => ({ writes: ++writes }),

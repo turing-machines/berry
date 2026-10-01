@@ -16,7 +16,7 @@ export type Assessment = Readonly<{
 export async function assess(directory: string, graders: readonly Grader[], revision: string, signal: AbortSignal,
   redactor = new Redactor()): Promise<Assessment> {
   const evidence = await EvidenceReader.open(join(directory, 'evidence'))
-  await evidence.verify()
+  await evidence.verify(signal)
   const grades: Assessment['grades'][number][] = []
   for (const grader of graders) {
     let grade: Grade

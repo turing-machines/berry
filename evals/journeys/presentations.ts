@@ -43,7 +43,7 @@ export default async function run(session: DesktopSession, input: {goal: string}
     await session.evidence.json('presentation/service', service)
     const open = async () => {
       await session.page.getByRole('button', {name: 'Resources', exact: true}).click()
-      await session.page.getByRole('button', {name: 'Open ' + service.name, exact: true}).click()
+      await session.page.getByTestId('service-' + service.id).getByRole('button', {name: 'Open ' + service.name, exact: true}).click()
       const frame = session.page.frameLocator(`iframe[title=${JSON.stringify(service.name)}]`)
       await expect(frame.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable({timeout: remaining()})
       return frame

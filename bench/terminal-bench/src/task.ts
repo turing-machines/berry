@@ -62,7 +62,9 @@ export async function runTask(config: Configuration, keys: Readonly<{ openrouter
           dispatched.push(body.model)
         }
       }
-      return send(request)
+      // Observation must not substitute the transport's Request or signal.
+      // A Request-created dependent signal can detach when its owner is GC'd.
+      return send(input, init)
     }
     const opened = await openAssembly(state, buildAssembly(assemblyPath), bindings, keys, observedFetch)
     machine = opened.machine

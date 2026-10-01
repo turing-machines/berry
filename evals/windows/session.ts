@@ -111,15 +111,17 @@ export class DesktopSession {
     if (this.#captured && !this.#application) return
     if (this.#captured) throw new Error('Final desktop evidence was already captured')
     this.#captured = true
-    const signal = AbortSignal.timeout(20000)
+    // Final observation gets one bounded cleanup allowance after the scenario
+    // deadline. It cannot restart work or extend the execution's own deadline.
+    const signal = AbortSignal.timeout(Math.max(20000, this.deadline - Date.now()))
     const capture = async (name: string, action: () => Promise<void>) => {
       try {await action()} catch (error) {await this.evidence.gap(name + ': ' + this.#redactor.error(error))}
     }
     if (this.#api) {
       await capture('history', () => this.evidence.save('history.bundle', this.api.export(undefined, signal,
         {bytes: this.evidence.remainingBytes, values: 200000}), 'application/json'))
-      await capture('machine', async () => this.evidence.json('machine', await this.api.info(signal)))
-      await capture('instances', async () => this.evidence.json('instances', await this.api.instances(signal)))
+      await capture('machine', async () => this.evidence.json('machine', await this.api.info(AbortSignal.timeout(5000))))
+      await capture('instances', async () => this.evidence.json('instances', await this.api.instances(AbortSignal.timeout(5000))))
     }
     for (const [index, page] of (this.#application?.windows() ?? []).entries()) {
       await capture('page', async () => this.evidence.text(`pages/${index}/text`, await page.locator('body').innerText({timeout: 5000})))

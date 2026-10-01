@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {History} from '../../machine/history/history.ts'
-import {MemoryStore} from '../../adapters/stores/memory.ts'
+import {BundleStore} from '../../adapters/stores/bundle.ts'
 import {readEvent, type Event} from '../../machine/control/events.ts'
 import {isObject} from '../../utils/object.ts'
 import type {Grader} from '../scenario.ts'
@@ -68,9 +68,10 @@ export const presentationGrader: Grader = {
     for (const name of names) assert.ok((await evidence.bytes(name)).length > 1000, 'Empty presentation export')
     validatePresentationDocuments(report.documents)
     assert.equal(report.service?.driver, 'process')
-    const bytes = await evidence.bytes(historyName)
-    const history = await History.open(new MemoryStore(), () => {throw new Error('Missing machine identity')},
-      {bundle: bytes, bundleLimits: {bytes: bytes.byteLength, values: 200000}})
+    const entry = evidence.index.entries.find(entry => entry.name === historyName)
+    assert.ok(entry, 'History evidence is missing')
+    const store = await BundleStore.open(evidence.stream(historyName, signal), {bytes: entry.bytes, values: 200000}, signal)
+    const history = await History.open(store, () => {throw new Error('Missing machine identity')})
     try {
       const events: Event[] = []
       for (const commit of history.commits) for (const raw of commit.events) {

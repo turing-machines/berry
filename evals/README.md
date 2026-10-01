@@ -108,6 +108,21 @@ a distributed lock service between remote hosts.
 
 ## Evidence and assessment
 
+Scenarios declare their evidence byte allowance and may set
+`assessmentTimeoutMs` (default 30 seconds, maximum 10 minutes). This separate
+budget covers retained-evidence grading, never additional subject execution.
+The worker supervisor includes that declared allowance after bounded collection
+and cleanup. The presentation scenario retains up to 2 GiB and allows five
+minutes for grading its long trace.
+
+History evidence keeps the ordinary canonical bundle format. The bundle reader
+validates individual values, exact closure order and the complete ending before
+publishing a result. `BundleStore` spools these values to a private temporary
+file and exposes read-only History access; graders do not allocate one enormous
+JSON string or start another Machine. Interrupted or corrupt inputs discard the
+spool. Memory still scales with graph metadata and the largest individual value
+or commit, not just a constant byte window.
+
 ```text
 experiment.json                requested and actual trials, all outcomes, streak
 source/snapshot.json           exact source hashes and parent commit

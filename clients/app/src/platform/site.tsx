@@ -6,12 +6,14 @@ import {uiHeight,useUIAppearance} from '../ui-appearance.ts'
 export function SiteView({url, name, bridge, format, initial, onResize, inline=false}: {url: string; name: string; format?: string | undefined; inline?:boolean; initial?: Json | undefined; onResize?: ((height: number) => void) | undefined; bridge?: ((command: unknown) => Promise<Json>) | undefined}) {
   const [error, setError] = useState('')
   const frame = useRef<HTMLIFrameElement>(null)
+  const document = useRef({url, loaded: false})
+  if (document.current.url !== url) document.current = {url, loaded: false}
   const appearance=useUIAppearance(inline)
   const latest=useRef(appearance);latest.current=appearance
   const mcp=useRef<Awaited<ReturnType<typeof connectMcpApp>> | undefined>(undefined)
   const present=useCallback(()=>{
     if(format==='mcp-app')mcp.current?.present(appearance)
-    else frame.current?.contentWindow?.postMessage({protocol:'berry.ui.context/1',appearance},new URL(url).origin)
+    else if (document.current.loaded) frame.current?.contentWindow?.postMessage({protocol:'berry.ui.context/1',appearance},new URL(url).origin)
   },[url,appearance,format])
   useEffect(present,[present])
   const resize = useCallback((height: number) => {
@@ -52,7 +54,7 @@ export function SiteView({url, name, bridge, format, initial, onResize, inline=f
     return () => window.removeEventListener('message', receive)
   }, [url, bridge, format, initial, resize])
   // This iframe receives a scoped site URL, never the privileged API token.
-  return <>{!!error && <p role="alert">{error}</p>}<iframe ref={frame} title={name} src={url} onLoad={present} referrerPolicy={format === 'mcp-app' ? 'origin' : 'no-referrer'}
+  return <>{!!error && <p role="alert">{error}</p>}<iframe key={url} ref={frame} title={name} src={url} onLoad={() => {document.current.loaded = true; present()}} referrerPolicy={format === 'mcp-app' ? 'origin' : 'no-referrer'}
     sandbox={format === 'mcp-app' ? 'allow-scripts allow-same-origin' : 'allow-scripts allow-same-origin allow-forms allow-downloads'}
     style={{border: 0, display:'block', flex: 1, width: '100%', height: '100%', background: 'transparent'}} /></>
 }
