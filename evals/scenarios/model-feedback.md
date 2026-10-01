@@ -71,10 +71,10 @@ npm run eval -- run evals/scenarios/model-feedback.ts --resource eval-laptop
 ```
 
 It runs the shipped routines through an isolated native machine with Jev.
-Twenty complete contrasting cases cover ordinary versus new or existing work,
+Twenty-two complete contrasting cases cover ordinary versus new or existing work,
 ambiguous/incomplete discovery, plan-only completion, missing verification,
 missing authority, uncertain effects, plan acceptance, stale evidence, actual
-defects, invalid derived obligations and five UI guide selections. The fixture
+defects, invalid derived obligations, identity-only assembly acceptance and five UI guide selections. The fixture
 contains synthetic observations explicitly for interpreting decisions; it does
 not manufacture acceptance evidence for an application. Every outcome and full
 History is retained by the ordinary evaluation harness.
@@ -83,6 +83,9 @@ The initial run passed 20/20 decisions at
 `/tmp/berry-eval-3X1EVs/trials/001`. It reported 34,598 input and 4,634 output
 tokens across twenty classification calls. These are observed provider counters,
 not an estimate of total project cost or a comparison with the previous prompts.
+The planning-flow repair added two complete cases; the follow-up run passed
+22/22 at `/tmp/berry-eval-N9RAdC/trials/001`. It reported 39,643 input and 4,798
+output tokens across twenty-two classification calls.
 Fifty-seven focused controlled tests also passed before the full project check.
 Initial full checks exposed assertions tied to old prompt/diagnostic wording;
 those expectations were updated while preserving exact payload, receipt,

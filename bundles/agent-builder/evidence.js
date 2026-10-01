@@ -1,3 +1,5 @@
+import {componentScope} from './plan.js'
+
 export async function inspect(tools, target) {
   let value, after = 0
   for (;;) {
@@ -16,6 +18,8 @@ export async function candidate(tools, plan, result) {
   for (const artifact of result.artifacts) {
     if (!components.has(artifact.component) || seen.has(artifact.component)) throw new Error(`Candidate component is unknown or repeated: ${artifact.component}. Declared components: ${JSON.stringify([...components])}. Map each reported component once to its exact prepared root and retained scope.`)
     seen.add(artifact.component)
+    const missing = componentScope(plan, [artifact.component]).filter(id => !result.artifacts.some(item => item.component === id))
+    if (missing.length) throw new Error(`Candidate dependencies are missing: component=${artifact.component}, missing=${JSON.stringify(missing)}. Report their exact retained candidates or return replan when this stage precedes its implementation dependencies. Do not prepare empty content to stand in for missing work.`)
     const value = roots[artifact.root] ?? await inspect(tools, artifact.root)
     if (value.root !== artifact.root || !value.composition || !Array.isArray(value.sources) || value.available !== true)
       throw new Error(`Candidate must identify an available exact prepared root: component=${artifact.component}, requested=${artifact.root}, inspected=${value.root}, available=${value.available}. Copy the prepared root from prepare_agent/start_agent; a content or package root alone is not a prepared candidate.`)
@@ -58,7 +62,9 @@ export function material(plan, artifacts, roots, requirement) {
     const {sources, resources, ...identity} = retained
     return {component: item.component, root: item.root,
       contract: plan.components.find(component => component.id === item.component).contract,
-      dependencies: plan.components.filter(component => plan.components.find(c => c.id === item.component).dependsOn.includes(component.id)),
+      dependencies: artifacts.filter(artifact => artifact.component !== item.component
+        && componentScope(plan, [item.component]).includes(artifact.component)),
+      composition: identity.composition,
       ...(requirement.kind === 'source' ? {
         sources: sources.filter(source => item.sources.includes(source.definition.name)),
         resources: resources.filter(resource => item.resources.includes(resource.uri)),

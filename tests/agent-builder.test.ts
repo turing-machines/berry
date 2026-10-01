@@ -235,11 +235,186 @@ test('invalid plan feedback is retained before the next planning decision', asyn
   const run = await runDevelopment(t, {plan_development: input => {
     const plan = simplePlan()
     if (!planned) {planned = true; plan.components[0]!.dependsOn = ['missing']}
-    else assert.match(input.feedback.join(' '), /dependency/)
+    else {
+      assert.match(input.feedback[0].problems.join(' '), /dependency/)
+      assert.deepEqual(input.feedback[0].plan.components[0].dependsOn, ['missing'])
+    }
     return plan
   }})
   assert.equal(run.result.transition, 'complete')
   assert.equal(run.calls.filter(call => call.name === 'implement_change').length, 1)
+})
+
+test('planning rejects discovery-only stages and future component dependencies before implementation', async t => {
+  let plans = 0
+  const run = await runDevelopment(t, {
+    plan_development: input => {
+      const plan = simplePlan()
+      if (++plans > 1) {
+        assert.match(input.feedback[0].problems.join(' '), /preliminary discovery|Preliminary discovery/)
+        assert.match(input.feedback[0].problems.join(' '), /cannot precede its component dependencies/)
+        assert.equal(input.feedback[0].plan.changes[0].id, 'inspect')
+        return plan
+      }
+      plan.components.push({id: 'assembly', contract: 'Assemble the worker.', dependsOn: ['worker']})
+      plan.requirements.push({id: 'assembly-source', kind: 'source', components: ['assembly'],
+        description: 'Assembly identity.', procedure: 'Read the retained descriptor.'},
+      {id: 'integration', kind: 'integration', components: ['worker', 'assembly'],
+        description: 'Connected work.', procedure: 'Invoke the assembly.'})
+      plan.changes.unshift({id: 'inspect', description: 'Only inspect the empty workspace.', components: [], requirements: [], dependsOn: []},
+        {id: 'empty-assembly', description: 'Report an assembly before its worker exists.', components: ['assembly'], requirements: ['assembly-source'], dependsOn: []})
+      plan.changes.at(-1)!.requirements.push('integration')
+      return plan
+    },
+    implement_change: input => {
+      assert.equal(plans, 2)
+      assert.deepEqual(input.feedback, [], 'An accepted corrected plan must not forward stale validation failures')
+      return simpleCandidate()
+    },
+  })
+  assert.equal(run.result.transition, 'complete')
+  assert.equal(run.calls.filter(call => call.name === 'implement_change').length, 1)
+})
+
+test('an implementation can return an impossible stage to planning without fabricating a candidate', async t => {
+  let implementations = 0, plans = 0
+  const run = await runDevelopment(t, {
+    plan_development: input => {
+      if (++plans > 1) {
+        assert.equal(input.feedback[0].proposal.decision, 'replan')
+        assert.match(input.feedback[0].proposal.summary, /forbids/)
+        assert.ok(input.feedback[0].receipt.callId)
+      }
+      return simplePlan()
+    },
+    implement_change: () => ++implementations === 1
+      ? {decision: 'replan', summary: 'The proposed procedure forbids authoring the required worker.', artifacts: [], services: [], selections: []}
+      : simpleCandidate(),
+  })
+  assert.equal(run.result.transition, 'complete')
+  assert.equal(plans, 2)
+  assert.equal(implementations, 2)
+  assert.equal(run.calls.filter(call => call.name === 'review_requirement' && call.input.phase === 'source').length, 1)
+})
+
+test('an unavailable implementation capability stops with its exact candidate retained', async t => {
+  const run = await runDevelopment(t, {implement_change: () => ({...simpleCandidate(), decision: 'blocked',
+    summary: 'The required external resource is not granted; the authored worker is retained.'})})
+  assert.equal(run.result.transition, 'blocked')
+  assert.equal(run.result.report.artifacts[0].root, 'prepared:one')
+  assert.match(run.result.problems.join(' '), /not granted/)
+  assert.equal(run.calls.filter(call => call.name === 'implement_change').length, 1)
+  assert.ok(!run.calls.some(call => call.name === 'review_requirement' && call.input.phase === 'source'))
+})
+
+test('an unchanged invalid candidate report returns to planning instead of repeating discovery indefinitely', async t => {
+  let implementations = 0, plans = 0
+  const run = await runDevelopment(t, {
+    plan_development: input => {
+      if (++plans > 1) {
+        assert.equal(implementations, 2)
+        assert.match(input.feedback[0].problems.join(' '), /omitted a component/)
+        assert.deepEqual(input.proposal.artifacts, [])
+      }
+      return simplePlan()
+    },
+    implement_change: () => ++implementations < 3 ? {decision: 'ready', summary: 'No candidate exists. Observation ' + implementations,
+      artifacts: [], services: [], selections: []} : simpleCandidate(),
+  })
+  assert.equal(run.result.transition, 'complete')
+  assert.equal(plans, 2)
+  assert.equal(implementations, 3)
+})
+
+test('missing source scope is replanned with complete material instead of ending as a pending observation', async t => {
+  let plans = 0, sourceReviews = 0
+  const run = await runDevelopment(t, {
+    plan_development: input => {
+      if (++plans > 1) {
+        assert.equal(input.feedback[0].assessment.decision, 'observe')
+        assert.equal(input.feedback[0].material[0].sources[0].code, retained().sources[0]!.code)
+      }
+      const plan = simplePlan()
+      if (plans > 1) plan.requirements[0]!.procedure = 'Inspect the full source and its public input contract.'
+      return plan
+    },
+    review_requirement: input => ({decision: input.phase === 'source' && ++sourceReviews === 1 ? 'observe' : 'accepted'}),
+  })
+  assert.equal(run.result.transition, 'complete')
+  assert.equal(plans, 2)
+  assert.equal(run.calls.filter(call => call.name === 'implement_change').length, 1)
+})
+
+test('unchanged insufficient source scope cannot spin through repeated reviews after replanning', async t => {
+  const run = await runDevelopment(t, {review_requirement: input => ({decision: input.phase === 'source' ? 'observe' : 'accepted'})})
+  assert.equal(run.result.transition, 'blocked')
+  assert.equal(run.calls.filter(call => call.name === 'implement_change').length, 1)
+  assert.equal(run.calls.filter(call => call.name === 'plan_development').length, 2)
+  assert.equal(run.calls.filter(call => call.name === 'review_requirement' && call.input.phase === 'source').length, 1)
+  assert.match(run.result.problems.join(' '), /scope remains unchanged/)
+})
+
+test('new dependency acceptance allows a previously incomplete assembly review without rebuilding', async t => {
+  let plans = 0, assemblyReviews = 0
+  const run = await runDevelopment(t, {
+    plan_development: () => {
+      const plan = simplePlan()
+      plan.components.push({id: 'assembly', contract: 'Assemble the worker.', dependsOn: ['worker']})
+      plan.requirements.push({id: 'assembly', kind: 'source', description: 'The entry references the accepted worker.',
+        procedure: 'Compare the retained descriptor and earlier source acceptance.', components: ['assembly']})
+      plan.requirements[1]!.kind = 'integration'
+      plan.changes[0]!.components.push('assembly')
+      if (++plans === 1) plan.requirements.unshift(plan.requirements.pop()!)
+      plan.changes[0]!.requirements = plan.requirements.map(item => item.id)
+      return plan
+    },
+    implement_change: () => ({...simpleCandidate(), artifacts: [...simpleCandidate().artifacts,
+      {component: 'assembly', root: 'prepared:one', sources: [], resources: []}]}),
+    review_requirement: input => {
+      if (input.requirement?.id === 'assembly') {
+        assemblyReviews++
+        return {decision: input.acceptance.some((item: any) => item.id === 'source') ? 'accepted' : 'observe'}
+      }
+      return {decision: 'accepted'}
+    },
+  })
+  assert.equal(run.result.transition, 'complete', JSON.stringify(run.result))
+  assert.equal(assemblyReviews, 2)
+  assert.equal(plans, 2)
+  assert.equal(run.calls.filter(call => call.name === 'implement_change').length, 1)
+})
+
+test('a changed dependency invalidates a dependent review even when its own prepared artifact stays unchanged', async t => {
+  const plan = simplePlan()
+  plan.components.push({id: 'assembly', contract: 'Assemble the worker.', dependsOn: ['worker']})
+  plan.requirements.push({id: 'assembly-source', kind: 'source', description: 'The assembly references the worker.',
+    procedure: 'Inspect the descriptor and exact dependency.', components: ['assembly']})
+  plan.requirements[1]!.kind = 'integration'
+  plan.requirements[1]!.components.push('assembly')
+  plan.changes[0]!.components.push('assembly')
+  plan.changes[0]!.requirements.push('assembly-source')
+  plan.requirements.push({id: 'new-worker', kind: 'source', description: 'The new worker is correct.', procedure: 'Inspect its full source.', components: ['worker']})
+  plan.changes.push({id: 'revise', description: 'Change the worker.', components: ['worker'], requirements: ['new-worker'], dependsOn: ['create']})
+  let implementations = 0
+  const run = await runDevelopment(t, {
+    plan_development: () => plan,
+    implement_change: () => {
+      const result = simpleCandidate('prepared:' + ++implementations)
+      result.artifacts.push({component: 'assembly', root: 'prepared:assembly', sources: [], resources: []})
+      return result
+    },
+    inspect_agent: input => input.target === 'prepared:assembly' ? {...retained(input.target), sources: []}
+      : input.target.startsWith('prepared:') ? retained(input.target)
+      : input.target.startsWith('run:') ? {root: input.target.slice(4), executionId: input.target, calls: [], outcome: {status: 'completed', content: 'HELLO'}}
+      : {executionId: input.target, calls: [], more: false},
+  })
+  assert.equal(run.result.transition, 'complete', JSON.stringify(run.result))
+  const checks = run.calls.filter(call => call.name === 'review_requirement' && call.input.requirement?.id === 'assembly-source')
+  assert.equal(checks.length, 2)
+  assert.deepEqual(checks.map(call => call.input.material[0].dependencies[0].root), ['prepared:1', 'prepared:2'])
+  assert.ok(checks.every(call => call.input.material[0].composition.entry === 'worker'))
+  assert.ok(checks.every(call => call.input.acceptance.some((item: any) => item.id === 'source')))
+  assert.equal(implementations, 2)
 })
 
 test('a prose test identity requests report correction while preserving the completed observation', async t => {

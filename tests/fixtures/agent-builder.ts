@@ -16,7 +16,7 @@ export const simplePlan = () => ({
   ],
   changes: [{id: 'create', description: 'Implement the worker.', components: ['worker'], requirements: ['source', 'behavior'], dependsOn: [] as string[]}],
 })
-export const simpleCandidate = (root = 'prepared:one') => ({summary: 'Candidate retained.',
+export const simpleCandidate = (root = 'prepared:one') => ({decision: 'ready', summary: 'Candidate retained.',
   artifacts: [{component: 'worker', root, sources: ['worker'], resources: []}], services: [], selections: []})
 export const retained = (root = 'prepared:one') => ({root, available: true, permissions: [], resources: [],
   composition: {entry: 'worker'}, sources: [{definition: {name: 'worker'}, language: 'javascript',

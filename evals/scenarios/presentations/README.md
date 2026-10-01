@@ -6,6 +6,8 @@ The [interrupted second trial](second-run.md) records native download dialogs,
 the guest/evaluator ownership repair and independent Windows verification.
 The [manual machine trace audit](manual-trace.md) records independent user testing,
 the strict-schema failure and repairs to file editing and preparation discovery.
+The [main-branch flow audit](main-flow-audit.md) records the Luna desktop trial's
+discovery-only planning dead end and the candidate/dependency flow corrections.
 
 Research checked on 2026-10-01. These are documented product capabilities,
 not independent measurements of the vendors' reliability or internal designs.

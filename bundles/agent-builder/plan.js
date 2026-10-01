@@ -11,48 +11,72 @@ export function validatePlan(plan) {
   const components = new Set(plan.components.map(item => item.id))
   const requirements = new Set(plan.requirements.map(item => item.id))
   const seen = new Set(), owners = new Set(), available = new Set()
+  const problems = []
   for (const component of plan.components) {
     distinct(component.dependsOn, 'Component dependencies')
     if (component.dependsOn.some(id => !components.has(id) || id === component.id)) throw new Error(`Unknown or self component dependency for ${component.id}: ${JSON.stringify(component.dependsOn.filter(id => !components.has(id) || id === component.id))}. Available components: ${JSON.stringify([...components])}. Refer to another declared component or remove the incorrect edge.`)
-    const visit = (id, path) => {
-      if (path.includes(id)) throw new Error(`Component dependency cycle: ${[...path, id].join(' -> ')}. Make dependencies acyclic while preserving the required integration.`)
-      for (const child of plan.components.find(item => item.id === id).dependsOn) visit(child, [...path, id])
-    }
-    visit(component.id, [])
   }
+  const visited = new Set()
+  const visit = (id, path) => {
+    if (path.includes(id)) {
+      problems.push(`Component dependency cycle: ${[...path, id].join(' -> ')}. dependsOn describes a required implementation dependency, not every direction of communication. Extract a shared contract or group mutually dependent implementation into one component.`)
+      return
+    }
+    if (visited.has(id)) return
+    for (const child of plan.components.find(item => item.id === id).dependsOn) visit(child, [...path, id])
+    visited.add(id)
+  }
+  for (const id of components) visit(id, [])
   for (const requirement of plan.requirements) {
     distinct(requirement.components, 'Requirement scope')
-    if (!requirement.components.length || requirement.components.some(id => !components.has(id))) throw new Error(`Requirement needs known components: ${requirement.id} selects ${JSON.stringify(requirement.components)}; available components are ${JSON.stringify([...components])}. Include at least one declared component whose exact candidate will be checked.`)
+    if (!requirement.components.length || requirement.components.some(id => !components.has(id))) problems.push(`Requirement needs known components: ${requirement.id} selects ${JSON.stringify(requirement.components)}; available components are ${JSON.stringify([...components])}. Include at least one declared component whose exact candidate will be checked.`)
     if (!['source', 'behavior', 'integration', 'visual'].includes(requirement.kind)
-      || !requirement.description?.trim() || !requirement.procedure?.trim()) throw new Error(`Requirement needs a kind, description and observation procedure: ${requirement.id}. Use source, behavior, integration or visual; state the expected result and how an independent observer can obtain evidence for it.`)
+      || !requirement.description?.trim() || !requirement.procedure?.trim()) problems.push(`Requirement needs a kind, description and observation procedure: ${requirement.id}. Use source, behavior, integration or visual; state the expected result and how an independent observer can obtain evidence for it.`)
   }
   for (const component of components) if (!plan.requirements.some(item => item.kind === 'source' && item.components.includes(component)))
-    throw new Error(`Every component needs full scoped source review: ${component} has no source requirement. Add an obligation covering its retained sources and resources; do not substitute a runtime success for source review.`)
+    problems.push(`Every component needs full scoped source review: ${component} has no source requirement. Add an obligation covering its retained sources and resources; do not substitute a runtime success for source review.`)
   if (plan.components.some(item => item.dependsOn.length) && !plan.requirements.some(item => item.kind === 'integration'))
-    throw new Error('Connected components need an integration obligation. Add a requirement that observes their actual interaction against the original goal, with the participating components in scope.')
+    problems.push('Connected components need an integration obligation. Add a requirement that observes their actual interaction against the original goal, with the participating components in scope.')
   for (const change of plan.changes) {
     distinct(change.dependsOn, 'Change dependencies')
     distinct(change.components, 'Change components')
     distinct(change.requirements, 'Change requirements')
-    if (change.dependsOn.some(id => !seen.has(id))) throw new Error(`Changes must follow their dependencies: ${change.id} depends on ${JSON.stringify(change.dependsOn.filter(id => !seen.has(id)))} before they are available. Put prerequisite changes earlier and use their exact IDs.`)
-    if (!change.components.length || change.components.some(id => !components.has(id))) throw new Error(`Change needs known components: ${change.id} selects ${JSON.stringify(change.components)}. Use a nonempty subset of ${JSON.stringify([...components])}.`)
+    if (change.dependsOn.some(id => !seen.has(id))) problems.push(`Changes must follow their dependencies: ${change.id} depends on ${JSON.stringify(change.dependsOn.filter(id => !seen.has(id)))} before they are available. Put prerequisite changes earlier and use their exact IDs.`)
+    if (!change.components.length || change.components.some(id => !components.has(id)))
+      problems.push(`Change needs known components: ${change.id} selects ${JSON.stringify(change.components)}. Each change must produce or reuse a real prepared candidate. Perform preliminary discovery during planning; do not create an observation-only change or a placeholder component to satisfy this rule.`)
+    if (!change.requirements.length) problems.push(`Change needs acceptance requirements: ${change.id}. Verify its result before another change. Preliminary discovery belongs in this planning call, not an unverified implementation stage.`)
     for (const id of change.components) available.add(id)
+    for (const id of componentScope(plan, change.components)) if (!available.has(id))
+      problems.push(`A change cannot precede its component dependencies: ${change.id} requires ${id}. Make the dependency available in this or an earlier change, or correct the proposed contract. An assembly identity cannot stand in for its missing implementation.`)
     for (const id of change.requirements) {
-      if (!requirements.has(id) || owners.has(id)) throw new Error(`Each requirement needs exactly one owning change: ${change.id} refers to ${id}, which is ${requirements.has(id) ? 'already owned by an earlier change' : 'not declared in requirements'}. Assign each declared requirement once.`)
-      if (plan.requirements.find(item => item.id === id).components.some(id => !available.has(id)))
-        throw new Error(`A requirement cannot precede its components: ${id} is assigned to ${change.id}, but its scoped candidates are not all available. Schedule it after changes producing all of its components.`)
+      if (!requirements.has(id) || owners.has(id)) problems.push(`Each requirement needs exactly one owning change: ${change.id} refers to ${id}, which is ${requirements.has(id) ? 'already owned by an earlier change' : 'not declared in requirements'}. Assign each declared requirement once.`)
+      if (plan.requirements.find(item => item.id === id)?.components.some(id => !available.has(id)))
+        problems.push(`A requirement cannot precede its components: ${id} is assigned to ${change.id}, but its scoped candidates are not all available. Schedule it after changes producing all of its components.`)
       owners.add(id)
     }
     seen.add(change.id)
   }
-  if (owners.size !== requirements.size || available.size !== components.size) throw new Error(`Plan omits required work. Unassigned requirements: ${JSON.stringify([...requirements].filter(id => !owners.has(id)))}. Components without changes: ${JSON.stringify([...components].filter(id => !available.has(id)))}. Complete these mappings without weakening the goal.`)
+  if (owners.size !== requirements.size || available.size !== components.size) problems.push(`Plan omits required work. Unassigned requirements: ${JSON.stringify([...requirements].filter(id => !owners.has(id)))}. Components without changes: ${JSON.stringify([...components].filter(id => !available.has(id)))}. Complete these mappings without weakening the goal.`)
+  if (problems.length) throw new Error(problems.join('\n'))
   return plan
 }
 
+export function componentScope(plan, selected) {
+  const scope = new Set()
+  const visit = id => {
+    if (scope.has(id)) return
+    scope.add(id)
+    for (const dependency of plan.components.find(item => item.id === id)?.dependsOn ?? []) visit(dependency)
+  }
+  for (const id of selected) visit(id)
+  return [...scope]
+}
+
 export function subject(input, state, requirement) {
+  const scope = componentScope(state.plan, requirement.components)
   return {goal: input.goal, context: input.context ?? [], previous: input.previous ?? {}, requirement,
-    components: state.plan.components.filter(item => requirement.components.includes(item.id)),
-    artifacts: state.artifacts.filter(item => requirement.components.includes(item.component)),
+    components: state.plan.components.filter(item => scope.includes(item.id)),
+    artifacts: state.artifacts.filter(item => scope.includes(item.component)),
     // Exact preparation pins models, settings, dependency closures and grants.
     services: state.services, selections: state.selections}
 }
@@ -65,10 +89,13 @@ function equal(left, right) {
   return keys.length === Object.keys(right).length && keys.every(key => Object.hasOwn(right, key) && equal(left[key], right[key]))
 }
 
-export function accepted(input, state, requirement) {
+export function reviewed(input, state, requirement) {
   const current = subject(input, state, requirement)
-  return state.checks.some(check => check.id === requirement.id && check.decision === 'accepted'
-    && equal(check.subject, current))
+  return state.checks.find(check => check.id === requirement.id && equal(check.subject, current))
+}
+
+export function accepted(input, state, requirement) {
+  return reviewed(input, state, requirement)?.decision === 'accepted'
 }
 
 export function progress(input, state, summary, blocked = false, problems = []) {

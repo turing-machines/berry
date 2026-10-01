@@ -34,9 +34,14 @@ export default async function run(session: DesktopSession, input: {goal: string}
     await session.evidence.json('presentation/developer', {work, calls: await session.api.calls(developer.executionId, signal)})
     // Acceptance is graded separately. A retained runnable candidate must still
     // face the product checks when its independent development review refuses.
+    report.stage = 'delivery'
     const services = await session.api.resource('services', signal) as {items: {id: string; name: string; driver: string; status: string; observation?: {url?: string}; configuration: {recipient?: unknown}}[]}
+    await session.evidence.json('presentation/services', services)
     const running = services.items.filter(service => service.status === 'running' && service.observation?.url)
-    assert.equal(running.length, 1, 'Application service is missing or ambiguous')
+    if (running.length !== 1) {
+      report.error = `Application delivery failed: expected one running application service, observed ${running.length}. See the retained development result and service inventory.`
+      return
+    }
     const service = running[0]!
     assert.equal(service.driver, 'process')
     assert.ok(service.configuration.recipient, 'Application process has no native recipient')

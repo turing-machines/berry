@@ -11,6 +11,13 @@ input:
 output:
   type: object
   properties:
+    decision:
+      type: string
+      enum:
+        - ready
+        - replan
+        - blocked
+      description: Ready means every assigned component has a real prepared candidate for verification. Replan means the derived change cannot produce that result without correcting its contract or dependencies. Blocked means a required capability is unavailable. Preserve completed candidates in every case; explain the specific reason in summary.
     summary:
       type: string
       description: What this bounded change made ready, which feedback it addressed, and any material limitation. Describe observed work; do not claim independent acceptance or installation.
@@ -62,6 +69,7 @@ output:
           - root
         additionalProperties: false
   required:
+    - decision
     - summary
     - artifacts
     - services
@@ -105,6 +113,12 @@ Read current sources before modifying them; preserve other completed behavior.
 Use the feedback to repair a concrete defect or correct the candidate report.
 Do not reimplement working artifacts to repair a missing observation.
 Return promptly when this bounded change is ready for independent verification.
+Return decision ready only with the actual assigned candidates. If this stage
+forbids creating the very candidate it requires, or depends on work scheduled
+later, return replan with that contradiction in summary. If an indispensable
+capability is unavailable, return blocked with the specific missing capability.
+Neither situation is a reason to fabricate roots, build a placeholder bundle or
+repeat unchanged discovery. Preserve existing candidates and completed effects.
 You may run focused syntax/build checks; the verifier owns acceptance journeys.
 Do not spend this stage browsing and polishing the whole application.
 Keep source files in the workspace and capture exact files with build_agent.
@@ -116,8 +130,10 @@ names/resource URIs belonging to each component. Return the complete candidate
 mapping, including unchanged components. Every retained source and authored
 resource has exactly one owning component within a prepared root. Declare shared
 use through dependsOn instead of duplicating content ownership. A component that
-only identifies the assembled application has empty sources/resources; its
-dependencies own the implementation. Correcting ownership never requires a build.
+only identifies the assembled application has empty sources/resources and names
+the actual application's prepared root; its already available dependencies own
+the implementation. An empty composition is not an assembly of missing components.
+Correcting ownership never requires a build.
 New roots are candidates, not installed applications. Return proposed selections;
 only the coordinator may apply them after all requirements pass. Preserve existing
 selection IDs/versions for updates. Use an empty list for verification-only work.

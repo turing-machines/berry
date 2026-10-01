@@ -20,7 +20,7 @@ next:
     complete: null
     blocked: null
 ---
-import {validatePlan, subject, accepted, progress} from './plan.js'
+import {validatePlan, componentScope, subject, reviewed, accepted, progress} from './plan.js'
 import {candidate, material, observations, previousObservations} from './evidence.js'
 
 export default async function(input, tools, context) {
@@ -29,6 +29,13 @@ export default async function(input, tools, context) {
     checks: [], completed: [], change: 0, feedback: input.problems ?? [], proposal: null, observation: null, observations: [],
   }
   const stop = reason => progress(input, state, 'Development retained with an unresolved requirement.', true, [reason])
+  const replan = (feedback, summary) => {
+    state.feedback = [{plan: state.plan, ...feedback}]
+    state.plan = null
+    state.action = 'plan'
+    state.observation = null
+    return progress(input, state, summary)
+  }
   const review = async evidence => {
     const reviewSubject = evidence.phase === 'plan' ? evidence.plan : evidence.requirement
     const reviewIdentity = JSON.stringify({subject: reviewSubject, artifacts: state.artifacts,
@@ -60,16 +67,16 @@ export default async function(input, tools, context) {
       const plan = await tools.plan_development({goal: input.goal, context: input.context ?? [],
         previous: input.previous ?? {}, feedback: state.feedback,
         artifacts: state.artifacts, services: state.services, selections: state.selections,
-        observations: state.observations ?? []})
+        observations: state.observations ?? [], proposal: state.proposal})
       try { validatePlan(plan) }
       catch (error) {
-        state.feedback = [error.message]
-        return progress(input, state, 'Plan needs correction.', false, state.feedback)
+        state.feedback = [{plan, problems: [error.message]}]
+        return progress(input, state, 'Plan needs correction.', false, [error.message])
       }
       const assessment = await review({phase: 'plan', goal: input.goal, context: input.context ?? [],
         requirement: 'The plan covers the exact request with complete, testable obligations and useful bounded changes.', plan})
       if (assessment.decision !== 'accepted') {
-        state.feedback = [assessment]
+        state.feedback = [{plan, assessment}]
         return progress(input, state, 'Plan is not accepted.', assessment.decision === 'blocked', ['Plan review: ' + assessment.decision])
       }
       state.plan = plan
@@ -77,6 +84,8 @@ export default async function(input, tools, context) {
       state.change = 0
       state.completed = []
       state.observation = null
+      state.feedback = []
+      state.reportFailure = null
       // Correcting a derived obligation does not discard an existing candidate.
       // Verify it directly when its complete component mapping still fits.
       if (plan.components.every(item => state.artifacts.some(artifact => artifact.component === item.id))) {
@@ -94,13 +103,19 @@ export default async function(input, tools, context) {
       state.proposal = proposal
       state.implementation = await context.receipt(pending)
       try {
+        if (!['ready', 'replan', 'blocked'].includes(proposal.decision)) throw new Error('Implementation report needs decision: ready, replan or blocked. Ready requires the change candidates; replan corrects an impossible derived stage; blocked identifies an unavailable required capability. Preserve exact completed work in every case.')
         await candidate(tools, state.plan, proposal)
-        if (change.components.some(id => !proposal.artifacts.some(item => item.component === id)))
+        if (proposal.decision === 'ready' && change.components.some(id => !proposal.artifacts.some(item => item.component === id)))
           throw new Error(`The change omitted a component candidate. Change=${change.id}; missing components=${JSON.stringify(change.components.filter(id => !proposal.artifacts.some(item => item.component === id)))}. Report the exact retained prepared root and content scope for each missing component.`)
         for (const previous of state.artifacts) if (!proposal.artifacts.some(item => item.component === previous.component))
           throw new Error(`A completed component was omitted from the candidate mapping. Component=${previous.component}; retained root=${previous.root}. Preserve this component in the complete candidate report, using its unchanged root unless this change actually replaces it.`)
       } catch (error) {
         if (error.outcome) throw error
+        const failure = JSON.stringify({change, artifacts: proposal.artifacts, services: proposal.services,
+          selections: proposal.selections, error: error.message})
+        if (state.reportFailure === failure) return replan({change, proposal, receipt: state.implementation,
+          problems: [error.message]}, 'The same candidate-report defect remains; correct the plan before further implementation.')
+        state.reportFailure = failure
         state.feedback = ['Correct candidate identities or missing retained content without rebuilding working artifacts: ' + error.message]
         return progress(input, state, 'Candidate report needs correction.', false, state.feedback)
       }
@@ -108,7 +123,11 @@ export default async function(input, tools, context) {
       state.services = proposal.services
       state.selections = proposal.selections
       state.proposal = null
+      state.reportFailure = null
       state.observation = null
+      if (proposal.decision === 'replan') return replan({change, proposal, receipt: state.implementation},
+        'Implementation identified an invalid stage; retain completed work and correct the plan.')
+      if (proposal.decision === 'blocked') return stop('Implementation blocked: ' + proposal.summary)
       state.action = 'verify'
       state.feedback = []
       return progress(input, state, proposal.summary + ' Independent verification is pending.')
@@ -133,13 +152,18 @@ export default async function(input, tools, context) {
       material: material(state.plan, state.artifacts, roots, requirement),
       acceptance: state.checks.filter(check => {
         const obligation = state.plan.requirements.find(item => item.id === check.id)
-        return obligation && obligation.components.some(id => requirement.components.includes(id))
+        return obligation && obligation.components.some(id => componentScope(state.plan, requirement.components).includes(id))
           && accepted(input, state, obligation)
       }).map(check => ({id: check.id, decision: check.decision, reason: check.reason ?? null, receipt: check.receipt,
         // The shared goal/context/previous data is already present exactly once
         // in this request. Keep the complete scoped obligation and identities.
         subject: {requirement: check.subject.requirement, components: check.subject.components,
           artifacts: check.subject.artifacts, services: check.subject.services, selections: check.subject.selections}}))}
+    const support = evidence.acceptance.map(item => item.receipt.callId).sort()
+    const prior = reviewed(input, state, requirement)
+    if (requirement.kind === 'source' && prior?.decision === 'observe'
+      && JSON.stringify(prior.support) === JSON.stringify(support))
+      return stop('Source review scope remains unchanged after replanning: ' + requirement.id + '. The retained candidate is not accepted; correct the observation boundary before repeating its review.')
     if (requirement.kind !== 'source') {
       const previous = await previousObservations(tools, state, requirement)
       const pending = tools.verify_requirement({...evidence, feedback: state.feedback,
@@ -167,7 +191,7 @@ export default async function(input, tools, context) {
       return progress(input, state, 'Required recorded evidence is missing.', false, state.feedback)
     }
     state.checks = [...state.checks.filter(check => check.id !== requirement.id),
-      {id: requirement.id, subject: identity, ...assessment}]
+      {id: requirement.id, subject: identity, support, ...assessment}]
     if (assessment.decision === 'accepted') {
       state.feedback = []
       state.observation = null
@@ -175,17 +199,16 @@ export default async function(input, tools, context) {
     }
     state.feedback = [{requirement, assessment, observation: state.observation}]
     if (assessment.decision === 'replan') {
-      state.feedback = [{plan: state.plan, requirement, assessment, observation: state.observation}]
-      state.plan = null
-      state.action = 'plan'
-      return progress(input, state, 'A derived obligation needs correction; the candidate is retained.')
+      return replan({requirement, assessment, observation: state.observation},
+        'A derived obligation needs correction; the candidate is retained.')
     }
     if (assessment.decision === 'blocked') return stop('Requirement review blocked: ' + requirement.id)
     if (assessment.decision === 'revise') {
       state.action = 'implement'
       return progress(input, state, 'A scoped implementation correction is required.', false, ['Requirement rejected: ' + requirement.id])
     }
-    if (requirement.kind === 'source') return stop('Source review requires additional complete scope: ' + requirement.id)
+    if (requirement.kind === 'source') return replan({requirement, assessment, material: evidence.material},
+      'Source review needs additional scope; retain the candidate and correct the obligation.')
     return progress(input, state, 'Additional observation is required.', false, ['Evidence is incomplete: ' + requirement.id])
   } catch (error) {
     // Known review/observation failures must not regenerate completed effects.

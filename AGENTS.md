@@ -124,6 +124,18 @@ This supersedes the earlier developer-specific shared-task worker. Common task
 remains independent general work. Controlled tests and live evals must be
 reported separately; passing mechanics does not prove arbitrary builder quality.
 
+Builder stage flow (2026-10-01): preliminary discovery belongs to planning;
+returned changes produce or reuse real prepared candidates, with dependencies
+available in the same or an earlier change. Rejected plans travel with their
+diagnostics, and acceptance clears stale feedback. Implementation reports
+ready/replan/blocked while retaining completed work. An unchanged invalid report
+returns to planning instead of repeated discovery. Source-scope gaps replan and
+an unchanged insufficient scope stops before another review. Requirement identity
+includes transitive dependencies; identity-only material contains its actual
+composition descriptor and dependency identities. A returned done:false result
+is ended work, not a still-pending review. See the tracked
+[flow audit](evals/scenarios/presentations/main-flow-audit.md).
+
 Builder authoring and review repair (2026-10-01): native preparation exposes
 `env.native.format` from shared admission field inventories and
 `env.machine.tools` from exact granted definitions. Builder planning, implementation

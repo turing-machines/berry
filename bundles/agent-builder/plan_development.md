@@ -62,7 +62,7 @@ output:
         additionalProperties: false
     changes:
       type: array
-      description: Ordered bounded implementation steps. Each step makes its assigned components available before its requirements are observed, and depends only on earlier change IDs.
+      description: Ordered bounded implementation steps, each producing or reusing real candidates and containing acceptance requirements. All component dependencies must be available in the same or an earlier step. Preliminary discovery is performed now during planning, never as an implementation step.
       items:
         type: object
         properties:
@@ -115,7 +115,9 @@ Interpret the supplied state before planning. goal is the original requested
 outcome; context explains its constraints and prior decisions. Existing artifacts,
 observations and accepted obligations describe retained work, not an invitation
 to start over. feedback identifies the current planning defect or capacity
-boundary. Explain that defect through the corrected plan, without silently
+boundary. When it contains a rejected plan, repair that exact proposal and all
+listed defects instead of designing a new product or repeating discovery.
+Explain that defect through the corrected plan, without silently
 expanding scope. Missing observations call for an observation procedure, whereas
 an incompatible component contract calls for a coherent design correction.
 
@@ -126,6 +128,10 @@ When choosing a multi-routine design or a requested pattern, use choose_pattern
 to load relevant composition guidance. Combine only the responsibilities needed
 by the original goal; a simple direct operation needs no pattern selection.
 Components describe responsibilities and their input/output and data contracts.
+dependsOn names required implementation dependencies, not both directions of an
+HTTP exchange or every reference in a served page. A consumer can depend on the
+server contract without making the server depend on the consumer implementation.
+Group mutually dependent implementation or extract its shared contract.
 Describe requirements in terms of behavior and boundaries. Do not invent native
 frontmatter fields or code syntax as acceptance criteria; the authoring guide
 and compiler own the language grammar. A plan review precedes implementation
@@ -142,10 +148,18 @@ contract calls another routine, or impose a provider/model name when the user
 requested compatible capabilities.
 Each requirement has exactly one owning change. Every component and requirement
 ID is distinct. Dependencies name earlier changes; avoid cycles in components.
-Put the complete minimal end-to-end path in the earliest useful change. Later
+Perform preliminary workspace/resource discovery now, using your planning Tools.
+Use its results to design the changes; do not schedule that discovery as a change
+requiring a prepared artifact. An empty workspace is the normal starting state
+for creation, not a missing candidate to repair. Every returned change produces
+or reuses real prepared components and has nonempty acceptance requirements.
+Put the complete minimal end-to-end path in the first change. Later
 changes add coherent capabilities. A simple routine needs one component/change.
 Do not use a change that means "implement and debug the entire complex product".
-Plan observation before implementation. Requirements define complete review
+Specify how the candidate will be observed before asking for its implementation.
+These procedures run after the change produces its candidate. Source obligations
+assess retained source/contracts; directory or runtime inspections are not source
+review. Requirements define complete review
 subjects, including necessary caller/callee boundaries; never split arbitrary
 source chunks to fit a model or assume local acceptance proves integration.
 Account for the review model's capacity while choosing components. Keep a complete
@@ -154,12 +168,15 @@ Do not group all HTML, CSS, JavaScript and packaging into one giant source check
 or duplicate every file into a packaging component. Packaging checks can inspect
 retained identity and earlier accepted source verdicts instead of recopying them.
 Every retained source/resource has exactly one owning component; shared use is
-expressed by dependsOn. Identity-only assembly components own no source bytes.
+expressed by dependsOn. Identity-only assembly components own no source bytes and
+reference the actual prepared application, with its dependencies already available.
 Every source/resource still needs complete source coverage; integration and visual
 acceptance remain separate. Use the smallest connected path first and verify its
 actual embedded UI before expanding features. Do not postpone all visual checks
 until the end. A running candidate service must remain available to its verifier.
-All components of a requirement must be available by its owning change.
+All components of a requirement and every transitive component dependency must
+be available in the same or an earlier change. Do not require a future exporter,
+plugin or other planned feature in the contract of the first working path.
 These are candidate acceptance checks, completed before installation. The develop
 coordinator selects verified revisions afterward and retains actual selection
 receipts. Do not require installed membership before those selections can occur.

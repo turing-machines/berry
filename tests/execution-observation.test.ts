@@ -70,6 +70,7 @@ test('an owner observes only its own child subtree, with paginated actual Tool e
   const rejected = await machine.run(stranger)
   assert.equal(rejected.status, 'failed')
   assert.match(JSON.stringify(rejected.content), /not an owned child/)
+  assert.match(JSON.stringify(rejected.content), /provenance, not inspection authority/)
 })
 
 test('a bounded code coordinator inspects media work without copying binary data and authoring revisions', async t => {

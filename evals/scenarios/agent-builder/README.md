@@ -34,13 +34,25 @@ and ordered changes. Each requirement belongs to one change. Requirements cover
 source, behavior, integration and visual observations as applicable. A callable
 component requires behavior or integration coverage. Connected components need
 integration coverage; a screenshot is additional evidence, not a functional test.
+Preliminary discovery occurs inside planning. A returned change produces or reuses
+prepared components and has acceptance requirements; it cannot be a discovery-only
+stage whose report requires a nonexistent candidate. Required component dependencies
+must be available in the same or an earlier change. Planning feedback retains the
+rejected proposal and collected structural defects; acceptance clears stale feedback.
 
-An implementation returns the complete current mapping of components to prepared
+An implementation returns `decision: ready`, `replan` or `blocked` alongside the
+complete current mapping of components to prepared
 roots, native source names and resource URIs, plus exact service IDs and proposed
 installation selections. Every retained source/resource must be in scope. Large
 applications use focused source obligations and explicit cross-component checks;
 an indivisible review that exceeds model admission remains unverified. Evidence
 is never silently truncated to obtain acceptance.
+`ready` requires the assigned candidates. `replan` retains completed work while
+correcting an impossible derived stage; `blocked` identifies a required unavailable
+capability. An unchanged invalid candidate mapping returns to planning after its
+failed correction, independently of changes in report prose. Empty placeholder
+content cannot stand in for missing declared dependencies. An identity-only
+assembly references its actual prepared composition and available dependencies.
 
 The verifier is a separate generator with observation and execution tools. It
 receives one obligation and records the real candidate journey. Its granted
@@ -58,6 +70,10 @@ judgment, not a mathematical proof of rendering quality.
 Requirement identity includes the original goal, prior report, component
 contracts, exact preparations, scopes, service IDs and selection proposals. Structural equality is
 independent of JSON key order. Revised candidates invalidate affected reviews.
+Transitive dependency identities participate in that comparison even when the
+dependent component's own prepared root is unchanged. Source evidence includes
+the composition descriptor and dependency identities without duplicating their
+complete implementation bytes into every local review.
 Live availability is checked again before delivery. Preparation pins immutable
 resources and grants; mutable process files and external state still require
 explicit snapshot/version discipline in the authored application.
@@ -74,6 +90,10 @@ capability stops as blocked. These paths never restart completed implementation 
 cancellation preserve ordinary machine semantics. Installation is a sequence of
 normal compare-and-set operations; a conflict preserves earlier successful
 receipts and does not claim atomic multi-selection delivery.
+Missing source scope returns to planning; it is not a pending runtime observation.
+Repeating the same insufficient scope after replanning stops without another
+unchanged review. A returned `develop` result with `done:false` has ended: pending
+requirements do not imply that a background review is still running.
 
 ## Witnesses
 

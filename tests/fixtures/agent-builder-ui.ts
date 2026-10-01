@@ -125,7 +125,7 @@ export default function(input) { return '${revision}: ' + input.toUpperCase() }`
         const input = await opened.machine.value(builder.input!) as any
         const prior = input.previous?.artifacts?.[0]?.root
         const selection = opened.machine.selections.find(item => item.root === prior)
-        return answer(JSON.stringify({summary: 'Prepared notebook ' + revision + ' revision.',
+        return answer(JSON.stringify({decision: 'ready', summary: 'Prepared notebook ' + revision + ' revision.',
           artifacts: [{component: 'worker', root: result.root, sources: ['notebook', 'format_note'], resources: []}],
           services: [], selections: [{id: selection?.id ?? 'notebook', version: selection?.version ?? 0, root: result.root}]}))
       }
