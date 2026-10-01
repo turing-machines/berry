@@ -22,6 +22,16 @@ host. Regrading never re-executes the subject. Preserve unsuccessful attempts;
 contract/API witnesses are not the Windows product gate. Keep evaluator code
 outside machine/runtime ownership. Existing standalone live scripts require
 explicit migration; do not claim they already use the shared lifecycle.
+Windows scenarios use `DesktopDriver` and `DesktopSession`: a manifest-pinned
+cached distribution, a separate profile/backend, dynamic ports and Windows Job
+Object ownership. The developer desktop scenario is migrated; its old standalone
+runner is removed. UI trials queue on a shared Windows lease. Named resource
+leases live in the common Git directory across worktrees; never steal a stale
+lease without checking its recorded owner. Scenario source and desktop artifact
+identities are distinct. Changes in a trial's snapshot are never hot-applied.
+Read `evals/README.md` for commands, evidence boundaries and two-session workflow.
+The evaluator's Windows witness is `npm run test:eval:windows`; its controlled
+provider checks infrastructure, not live agent task quality.
 
 User reaffirmed on 2026-09-30: run authoring evaluations, application tests and
 UI smoke journeys in a separate machine with its own history, State, workspace

@@ -1,0 +1,59 @@
+import {mkdir, readFile, rm} from 'node:fs/promises'
+import {join, resolve, win32} from 'node:path'
+import {setTimeout as delay} from 'node:timers/promises'
+import type {TrialContext} from '../scenario.ts'
+import {writeJson, EvidenceReader} from '../evidence.ts'
+import {sourcePath} from '../snapshot.ts'
+import {ProcessDriver} from './process.ts'
+import {windowsPath, hostPath, windowsArgument} from '../windows/platform.ts'
+
+export class DesktopDriver {
+  readonly origin: string
+  readonly #process: ProcessDriver
+  readonly #directory: string
+  readonly #context: TrialContext
+  private constructor(context: TrialContext, directory: string, process: ProcessDriver, origin: string) {
+    this.#context = context; this.#directory = directory; this.#process = process; this.origin = origin
+  }
+  static async open(context: TrialContext) {
+    if (!context.desktop) throw new Error('Desktop scenario requires --desktop and a completed Windows distribution')
+    const {desktop} = context
+    const manifest = JSON.parse(await readFile(join(context.directory, 'manifest.json'), 'utf8'))
+    const directory = hostPath(win32.join(desktop.root, 'trials', manifest.id)), configuration = join(directory, 'private.json')
+    await mkdir(directory, {recursive: true})
+    await context.evidence.json('desktop/location', {directory, profile: join(directory, 'profile')})
+    await writeJson(configuration, {runtime: desktop, dependencies: desktop.dependencies, directory: windowsPath(directory),
+      source: windowsPath(process.cwd()), deadline: context.deadline, evidenceBytes: 134217728,
+      environment: Object.fromEntries(['OPENROUTER_API_KEY', 'ANTHROPIC_API_KEY'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : []))})
+    context.defer('desktop-credentials', () => rm(configuration, {force: true}))
+    const command = [desktop.node, windowsPath(resolve('evals/windows/bootstrap.mjs')), windowsPath(configuration)].map(windowsArgument).join(' ')
+    const child = await ProcessDriver.start(context, 'windows-job', hostPath(desktop.job),
+      [String(Math.max(1, context.deadline - Date.now() + 30000)), windowsPath(directory), command], 8388608, true)
+    context.collect('desktop', async () => {
+      const evidence = await EvidenceReader.open(join(directory, 'evidence'))
+      if (!evidence.index.sealed) await context.evidence.gap('Desktop evidence was not sealed')
+      for (const gap of evidence.index.gaps) await context.evidence.gap('Desktop: ' + gap)
+      for (const entry of evidence.index.entries) await context.evidence.save('desktop/' + entry.name, evidence.stream(entry.name), entry.mediaType)
+    })
+    let closed = false
+    void child.done.then(() => {closed = true})
+    for (;;) {
+      context.signal.throwIfAborted()
+      const ready = await readFile(join(directory, 'ready.json'), 'utf8').then(JSON.parse).catch(error => {if (error.code !== 'ENOENT') throw error})
+      if (ready) return new DesktopDriver(context, directory, child, ready.origin)
+      if (closed) throw new Error('Windows desktop stopped before readiness; inspect windows-job diagnostics')
+      await delay(100, undefined, {signal: context.signal})
+    }
+  }
+  async run(module: string, input: unknown = {}, connection?: {url: string; token: string}) {
+    const path = sourcePath(process.cwd(), module)
+    const snapshot = JSON.parse(await readFile(join(process.cwd(), 'snapshot.json'), 'utf8'))
+    if (!snapshot.files[path]) throw new Error('Desktop journey is absent from the source snapshot')
+    await this.#context.evidence.json('desktop/journey', {module: path, input})
+    await writeJson(join(this.#directory, 'command.json'), {module: path, input, ...(connection ? {connection} : {})})
+    try {
+      const exit = await this.#process.wait(this.#context.signal)
+      if (exit.code !== 0 || exit.error) throw new Error('Desktop journey failed; inspect retained desktop evidence and windows-job diagnostics')
+    } finally {await rm(join(this.#directory, 'command.json'), {force: true})}
+  }
+}

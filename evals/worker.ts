@@ -39,7 +39,7 @@ try {
     await log('running')
     try {
       controller.signal.throwIfAborted()
-      await definition.run({directory, workspace, profile, signal: controller.signal, deadline, input: manifest.input, evidence,
+      await definition.run({directory, workspace, profile, ...(manifest.desktop ? {desktop: manifest.desktop} : {}), signal: controller.signal, deadline, input: manifest.input, evidence,
         collect: (name, action) => collectors.push({name, action}), defer: (name, action) => cleanup.push({name, action})})
     } catch (error) { await log('exercise', error) }
     clearTimeout(timer)

@@ -65,8 +65,9 @@ the runner does not replace them with successful retries. Ctrl+C cancels the
 trial, collects evidence when possible, and terminates its worker if it fails to
 cooperate. Cancellation does not prove that a remote provider stopped billing.
 POSIX supervision also terminates the worker's remaining ordinary process group
-after a crash. Windows uses tree termination while the parent is alive; arbitrary
-detached children and crash containment by Windows Job Objects are not provided.
+after a crash. The Windows desktop driver owns its descendants through a Job
+Object; ordinary detached descendants are included. Generic ProcessDriver alone
+is not Windows crash containment; use DesktopDriver for native product journeys.
 
 ## Ownership and reproducibility
 
@@ -90,13 +91,14 @@ An external desktop artifact needs its own captured build identity; a source
 digest does not identify a separately built executable.
 
 Use the same `--resource eval-laptop` in both Codex sessions to serialize heavy
-work on this computer. A second owner fails with the lease path instead of
-stealing or terminating the first session's work. After an unclean supervisor
+work on this computer. A second owner waits within the configured allowance,
+without stealing or terminating the first session's work. After an unclean supervisor
 exit, verify the recorded owner has stopped before removing that lease. Separate
 worktrees protect source changes; separate trials protect machine data. Neither
 alone reserves the user's desktop or bounds total provider spending.
-Leases coordinate processes using the same host temporary directory; they are
-not a lock service between Windows, WSL and remote hosts.
+Named leases share the common Git directory across worktrees. Desktop leases
+share a physical Windows directory across WSL and native Windows. They are not
+a distributed lock service between remote hosts.
 
 ## Evidence and assessment
 
@@ -191,10 +193,113 @@ resource lease, process driver, trajectory audit and native API scenarios have
 automated positive/negative witnesses in `tests/evaluation-harness.test.ts`.
 Production imports of `evals/` are rejected by architecture checks.
 
-Existing live and Windows product scripts remain available while their scenarios
-are migrated. They are **not automatically covered** by the new runner. The new
-contract/API witnesses do not establish Windows desktop acceptance or five live
+The Windows driver and developer product scenario now use this runner. The old
+standalone Windows product lifecycle is removed. Other legacy live scripts are
+**not automatically covered** until explicitly migrated. Contract/API witnesses,
+controlled desktop witnesses and a passed harness do not establish five live
 builder successes. Distributed scheduling, universal performance scores,
 automatic prompt optimization and a hosted report service are outside this
 implementation. New sessions should add their scenarios here instead of copying
 another lifecycle or introducing an evaluation path inside the machine.
+
+
+## Windows desktop
+
+A desktop trial uses a completed distribution with `.berry-desktop-files.json`.
+It copies verified files once into a cache keyed by that manifest, then runs the
+cached executable and its packaged Node. Subsequent trials reuse that immutable
+cache; they do not scan/copy the installation again. Neither an existing user
+profile nor the user's running backend participates. The distribution identity
+is recorded separately from the scenario source; this does not assert they were
+built from the same commit. Rebuild your worktree's distribution when changing
+runtime/client behavior. Never deploy to the user's installation for an eval.
+
+```sh
+# Verify the evaluator, including forced process failures (Windows/WSL).
+npm run test:eval:windows -- /mnt/c/Berry
+
+# No paid models: actual Electron + controlled provider + ordinary native machine.
+npm run eval -- run desktop-smoke --desktop /mnt/c/Berry
+
+# Shipped backend, first setup and actual provider, in an isolated profile.
+npm run eval -- run desktop --desktop /mnt/c/Berry --input /tmp/request.json
+
+# Full developer product journey, five independently graded attempts.
+npm run eval -- run evals/scenarios/development-desktop.ts \
+  --desktop clients/desktop/release/win-unpacked --repetitions 5 \
+  --resource eval-laptop
+```
+
+`--windows-node` overrides the bootstrap Node, defaulting to
+`C:\Berry\resources\runtime\node\node.exe`. Trials use the cached distribution's Node.
+Dependencies must already be installed. Lockfiles are frozen; Windows resolves
+packages against recorded dependency roots because Windows cannot traverse a
+WSL snapshot's Unix symlinks. Playwright's installed version must match its
+snapshotted lockfile. Shared dependency directories are read-only during trials.
+
+`DesktopDriver.open(context)` launches the isolated client and exposes its actual
+origin. `run(journeyPath, input, optionalConnection)` runs a frozen journey module.
+An optional connection is for a scenario-owned remote machine, never a user
+machine. The driver itself does not select applications or replace user actions.
+A journey's default export receives `DesktopSession` and its input. Use the
+ordinary `page`, `app` and Playwright `expect`; `connectLocal()` performs first
+setup, and `api` observes the connected owner through the shared client. Read
+`evals/journeys/conversation.ts` and `evals/journeys/smoke.ts` as minimal examples.
+DesktopSession owns profile/workspace, diagnostic collection, screenshots,
+History export and shutdown. New journeys must not create another launch loop.
+
+Windows descendants are placed in a Job Object **at creation** using
+`PROC_THREAD_ATTRIBUTE_JOB_LIST`, with `KILL_ON_JOB_CLOSE`. The native supervisor
+also exits on lifetime-pipe loss or deadline. Ordinary detached descendants stay
+in the job. This handles supervisor crashes without targeting unrelated processes
+by name. It is resource ownership, not a security sandbox or a guarantee about
+external services started through another authority. The witness checks parent
+exit, pipe loss, forced supervisor termination and deadline expiry.
+
+The common finalizer retains full History, machine/instance views, page text,
+visible screenshots, console/page/network errors and bounded process diagnostics,
+including after a failed journey. Missing evidence prevents a complete pass.
+No extra guest browser connection dismisses dialogs or supplies focus behavior.
+Native hidden/minimized capture keeps its existing unsupported boundary.
+Credentials never appear in command arguments; transient private configuration
+is removed on normal completion and worker failure. An OS/power failure can leave
+private trial files. Raw profiles, bundles and binary artifacts stay private.
+
+The migrated development journey tests photo upload, actual model inference,
+UI/process/agent routing and restart persistence. It records exact photo bytes
+and source attribution. It refuses an ambiguous service selection instead of
+silently choosing the last service. It does not grade beauty through a screenshot
+or claim that model-generated applications cannot fail. Add calibrated scenario
+criteria when those properties matter.
+
+## Two Codex sessions
+
+Start both worktrees from the same harness commit. Give each session a different
+scenario module and its own branch. Each experiment freezes its source before
+running; edits during a trial only affect the next experiment. Each trial has a
+unique profile, database, workspace, request namespace and output directory.
+Desktop ports are assigned dynamically. Do not share the user's machine or a
+writable client profile between sessions.
+
+Windows UI runs automatically queue on one physical Windows resource, shared by
+WSL and native Windows. Named resources such as `--resource eval-laptop` queue in
+the repository's common Git directory, shared by its worktrees. The waiting
+allowance defaults to four hours; `--resource-wait-ms 0` requests fail-fast.
+Cancellation never steals another evaluator's lease. An interrupted supervisor
+can leave a stale lease; inspect its recorded owner/trial and verify termination
+before manually removing that specific lease. There is no unsafe PID-only
+automatic reclamation across operating systems.
+
+Lightweight API scenarios can run concurrently. Serialize heavy builds/checks
+and paid workloads on this laptop. A common resource lease also avoids quota
+contention being mistaken for a model or machine regression. One session owns
+a shared harness change; commit it separately and let the other adopt that commit
+between trials. Do not edit the other worktree or hot-update its active snapshot.
+After combining fixes, rerun affected scenarios on the combined revision.
+
+An experiment reports every attempt, including failures and interruption. Five
+consecutive passes must come from one source/input/desktop variant. Regrading a
+trace is independent of rerunning its subject and cannot erase earlier failures.
+Each session should report its source/artifact identity, trial directory,
+required grades, trajectory findings and proposed repair layer before changing
+machine policy.

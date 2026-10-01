@@ -1,90 +1,56 @@
-import {_electron, expect} from '@playwright/test'
 import assert from 'node:assert/strict'
-import {mkdtempSync, mkdirSync, readFileSync, writeFileSync, readdirSync} from 'node:fs'
-import {tmpdir} from 'node:os'
+import {mkdirSync, readFileSync, writeFileSync, readdirSync} from 'node:fs'
 import {join} from 'node:path'
-import {parseEnv} from 'node:util'
 import {DatabaseSync} from 'node:sqlite'
 import {createHash} from 'node:crypto'
-import {imageInputs} from '../../../scripts/fixtures/vision.ts'
+import {imageInputs} from '../../scripts/fixtures/vision.ts'
 
-if (process.platform !== 'win32') throw new Error('Run with packaged Windows Node')
-const [executable, environmentFile, repetitions = '5', clientPort = '17893', serverPort = '0'] = process.argv.slice(2)
-for (const port of [clientPort, serverPort]) assert.ok(/^\d+$/.test(port) && Number(port) <= 65535, 'Invalid evaluation port')
-const count = Number(repetitions)
-assert.ok(Number.isSafeInteger(count) && count >= 1 && count <= 5)
-const key = parseEnv(readFileSync(environmentFile, 'utf8')).OPENROUTER_API_KEY
-assert.ok(key, 'Provider credential is required')
-const directory = mkdtempSync(join(tmpdir(), 'berry-development-product-'))
-console.log(`Product evaluation: ${directory}`)
-const goal = 'Build me a calorie tracker where I upload food photos through a web UI and the agent takes care of the diary. Make it a beautiful consumer application. The working chain must connect the web UI, a separate process, and the agent.'
-const photoResponse = await fetch('https://upload.wikimedia.org/wikipedia/commons/1/15/Red_Apple.jpg')
-assert.equal(photoResponse.status, 200)
-const photo = Buffer.from(await photoResponse.arrayBuffer())
-assert.ok(photo.length > 10000)
-writeFileSync(join(directory, 'photo-source.txt'), 'Red Apple by Abhijit Tembhekar, CC BY 2.0: https://commons.wikimedia.org/wiki/File:Red_Apple.jpg')
-const reports = []
-const environment = {...process.env}
-delete environment.OPENROUTER_API_KEY
-// WSL does not implicitly forward arbitrary environment variables to Windows.
-// Pass isolated host settings explicitly across that process boundary.
-environment.BERRY_SERVER_PORT = serverPort
-for (let run = 1; run <= count; run++) {
-  const artifacts = join(directory, String(run)), profile = join(artifacts, 'profile')
-  mkdirSync(artifacts)
-  const workspace = join(profile, 'machine', 'workspace')
-  mkdirSync(workspace, {recursive: true})
+export default async function run(session) {
+  const {profile, workspace, expect} = session
+  const artifacts = join(profile, 'product-evidence')
+  mkdirSync(artifacts, {recursive: true})
+  const run = 1, count = 1
+  const goal = 'Build me a calorie tracker where I upload food photos through a web UI and the agent takes care of the diary. Make it a beautiful consumer application. The working chain must connect the web UI, a separate process, and the agent.'
+  const response = await fetch('https://upload.wikimedia.org/wikipedia/commons/1/15/Red_Apple.jpg', {signal: session.signal})
+  assert.equal(response.status, 200)
+  const photo = Buffer.from(await response.arrayBuffer())
+  assert.ok(photo.length > 10000)
+  await session.evidence.save('food-photo.jpg', photo, 'image/jpeg')
+  await session.evidence.json('photo-source', {url: 'https://commons.wikimedia.org/wiki/File:Red_Apple.jpg', author: 'Abhijit Tembhekar', license: 'CC BY 2.0'})
   writeFileSync(join(workspace, 'sample-food.jpg'), photo)
-  let app, page, result = {run, goal, status: 'failed'}
-  const errors = [], transport = []
-  const connection = () => JSON.parse(readFileSync(join(profile, 'machine/connection.json'), 'utf8'))
+  let app = session.app, page = session.page, result = {run, goal, status: 'failed'}
+  const errors = []
+  const key = session.credential('OPENROUTER_API_KEY')
   const get = async path => {
-    // Observe through brief connection loss just as the client does. Only GET
-    // reads are retried; HTTP refusals and invalid JSON remain test failures.
-    for (let attempt = 0; ; attempt++) {
-      const c = connection()
-      try {
-        const response = await fetch(c.url + path, {headers: {authorization: `Bearer ${c.token}`}, signal: AbortSignal.timeout(15000)})
-        assert.equal(response.status, 200, path)
-        return await response.json()
-      } catch (error) {
-        if (!(error instanceof TypeError || error.name === 'TimeoutError')) throw error
-        transport.push({path, attempt, at: Date.now(), error: error.message, cause: error.cause?.code})
-        writeFileSync(join(artifacts, 'transport.json'), JSON.stringify(transport, null, 2))
-        if (attempt === 2) throw error
-        await new Promise(resolve => setTimeout(resolve, 500))
-      }
-    }
+    // Read-only observations; all mutations below use the actual user interface.
+    const connection = JSON.parse(readFileSync(join(profile, 'machine/connection.json'), 'utf8'))
+    const response = await fetch(connection.url + path, {headers: {authorization: `Bearer ${connection.token}`}, signal: session.signal})
+    assert.equal(response.status, 200, path)
+    return response.json()
   }
   const allCalls = async id => {
     let after = 0, calls = []
-    do {
-      const page = await get(`/executions/${encodeURIComponent(id)}/calls?after=${after}&limit=128`)
-      calls.push(...page.calls); after = page.more ? page.cursor : 0
-    } while (after)
+    do {const page = await get(`/executions/${encodeURIComponent(id)}/calls?after=${after}&limit=128`)
+      calls.push(...page.calls); after = page.more ? page.cursor : 0} while (after)
     return calls
   }
-  const launch = async () => {
-    app = await _electron.launch({executablePath: executable, args: [`--user-data-dir=${profile}`,
-      `--client-port=${clientPort}`], env: environment, timeout: 60000})
-    // The evaluator observes Electron guests too. Their dialogs belong to the
-    // machine's browser driver, not Playwright's default automatic dismissal.
-    app.context().on('dialog', () => {})
+  const observe = async () => {
+    app = session.app; page = session.page
     await app.evaluate(({dialog}) => {
       globalThis.nativeDialogCalls = 0
       const show = dialog.showMessageBox
       dialog.showMessageBox = (...args) => {globalThis.nativeDialogCalls++; return show(...args)}
     })
-    page = await app.firstWindow()
-    page.setDefaultTimeout(30000)
     page.on('pageerror', error => errors.push(error.message))
   }
+  const launch = async () => {await session.launch(); await session.attachLocal(); await observe()}
   try {
-    await launch()
+    await observe()
     await page.getByRole('textbox', {name: 'OpenRouter API key', exact: true}).fill(key)
     await page.getByRole('button', {name: 'Start machine', exact: true}).click()
     const composer = page.getByRole('textbox', {name: 'Message', exact: true})
     await expect(composer).toBeEditable({timeout: 60000})
+    await session.attachLocal()
     await page.getByRole('button', {name: 'Agents', exact: true}).click()
     await page.getByRole('button', {name: 'Open developer', exact: true}).click()
     await composer.fill(goal + '\nA real food photograph, sample-food.jpg, is available in the workspace for testing the upload.')
@@ -92,15 +58,13 @@ for (let run = 1; run <= count; run++) {
     await page.getByRole('button', {name: 'Activity', exact: true}).click()
     const developer = (await get('/instances?limit=128')).items.find(item => item.name === 'developer')
     assert.ok(developer)
-    const deadline = Date.now() + 3600000
-    let calls = [], work, lastLog = '', live = false
+    const deadline = session.deadline
+    let calls = [], work, live = false
     while (Date.now() < deadline) {
       calls = await allCalls(developer.executionId)
       work = calls.find(call => call.name === 'developer_work')
       const active = calls.filter(call => call.status === 'running')
       live ||= active.some(call => call.progress?.content?.type === 'usage' && call.progress.content.output_tokens > 0)
-      const log = `${run}/${count}: ${calls.length} calls; ${active.map(call => call.name).join(' → ')}`
-      if (log !== lastLog) {console.log(log); lastLog = log}
       if (work?.outcome) break
       const view = await get('/executions/' + encodeURIComponent(developer.executionId))
       assert.equal(view.outcome, null, JSON.stringify(view.outcome))
@@ -132,11 +96,11 @@ for (let run = 1; run <= count; run++) {
       const recorded = execution.calls.find(item => item.id === call.id)
       modelCalls.push({name: call.name, metadata: recorded.outcome?.content?.metadata, usage: recorded.outcome?.content?.usage})
     }
-    assert.ok(modelCalls.some(call => call.metadata?.model === 'openai/gpt-6-luna'))
-    assert.ok(modelCalls.some(call => call.name === 'classify' && call.metadata?.model?.startsWith('typesafe/jev-1.13')))
+    assert.ok(modelCalls.some(call => call.name === 'generate' && call.metadata?.model))
+    assert.ok(modelCalls.some(call => call.name === 'classify' && call.metadata?.model))
     const services = (await get('/resources/services')).items.filter(service => service.status === 'running' && service.observation?.url)
-    assert.ok(services.length, 'No usable web interface was produced')
-    const service = services.at(-1)
+    assert.equal(services.length, 1, 'Application selection is ambiguous; retain evidence instead of guessing the last service')
+    const service = services[0]
     assert.equal(service.driver, 'process', 'The requested authored process must own the UI')
     assert.ok(service.configuration.recipient, 'Application IO must belong to the service, surviving its builder')
     const open = async () => {
@@ -170,21 +134,21 @@ for (let run = 1; run <= count; run++) {
       page.on('response', observe)
       try {
         let file = frame.locator('input[type=file]')
-        if (!await file.count()) await frame.getByRole('button', {name: /добав|add|photo|фото|upload|загруз/i}).first().click()
+        if (!await file.count()) await frame.getByRole('button', {name: /add|photo|upload/i}).first().click()
         await expect(file.first()).toBeAttached()
         await file.first().setInputFiles({name: `meal-${run}-${label}.jpg`, mimeType: 'image/jpeg', buffer: photo})
         // Auto-upload or an explicit analysis action are both ordinary UI paths.
         await new Promise(resolve => setTimeout(resolve, 1500))
-        const analyze = frame.getByRole('button', {name: /анализ|распозна|оцен|analy|estimate|scan|calculate|добавить.*(дневник|при[её]м)|(?:add|log).*(?:meal|diary|food)|загрузить|upload/i})
+        const analyze = frame.getByRole('button', {name: /analy|estimate|scan|calculate|(?:add|log).*(?:meal|diary|food)|upload/i})
         if (!photoRequests.size && await analyze.count() && await analyze.first().isEnabled()) await analyze.first().click()
-        await expect.poll(() => responses.some(item => item.photo && /apple|яблок/i.test(JSON.stringify(item.value))
-          && /calor|kcal|ккал/i.test(JSON.stringify(item.value))), {timeout: 300000}).toBe(true)
-        await expect(frame.locator('body')).toContainText(/apple|яблок/i, {timeout: 300000})
-        await expect(frame.locator('body')).toContainText(/ккал|kcal|calor/i)
-        const save = frame.getByRole('button', {name: /^(save|confirm|log|сохранить|подтвердить)(\b|\s)|add.*diary|добав.*дневник/i})
+        await expect.poll(() => responses.some(item => item.photo && /apple/i.test(JSON.stringify(item.value))
+          && /calor|kcal/i.test(JSON.stringify(item.value))), {timeout: 300000}).toBe(true)
+        await expect(frame.locator('body')).toContainText(/apple/i, {timeout: 300000})
+        await expect(frame.locator('body')).toContainText(/kcal|calor/i)
+        const save = frame.getByRole('button', {name: /^(save|confirm|log)(\b|\s)|add.*diary/i})
         if (await save.count() === 1 && await save.isVisible() && await save.isEnabled()) {
           await save.click()
-          await expect(frame.locator('body')).toContainText(/apple|яблок/i)
+          await expect(frame.locator('body')).toContainText(/apple/i)
         }
         writeFileSync(join(artifacts, `ui-${label}.txt`), await frame.locator('body').innerText())
         await page.screenshot({path: join(artifacts, `tracker-${label}.png`)})
@@ -196,8 +160,8 @@ for (let run = 1; run <= count; run++) {
     await page.reload()
     await expect(page.getByRole('button', {name: 'Agents', exact: true})).toBeVisible({timeout: 60000})
     frame = await open()
-    await expect(frame.locator('body')).toContainText(/apple|яблок/i, {timeout: 60000})
-    await app.close(); app = undefined
+    await expect(frame.locator('body')).toContainText(/apple/i, {timeout: 60000})
+    await session.close(); app = undefined
     const firstTrace = audit(join(profile, 'machine', 'machine.sqlite'), service.id, uploads)
     const retainedFiles = diaryFiles(workspace)
     assert.ok(firstTrace.writes.length || retainedFiles.length, 'No native or authored-backend diary storage was observed')
@@ -205,9 +169,10 @@ for (let run = 1; run <= count; run++) {
     await launch()
     await expect(page.getByRole('button', {name: 'Agents', exact: true})).toBeVisible({timeout: 60000})
     frame = await open()
-    await expect(frame.locator('body')).toContainText(/apple|яблок/i, {timeout: 60000})
+    await expect(frame.locator('body')).toContainText(/apple/i, {timeout: 60000})
     await upload(frame, 'after-restart')
-    await app.close(); app = undefined
+    await session.capture()
+    await session.close(); app = undefined
     const trace = audit(join(profile, 'machine', 'machine.sqlite'), service.id, uploads)
     if (firstTrace.writes.length) assert.ok(trace.reads.some(read => read.at >= restarted && JSON.stringify(read.value) === JSON.stringify(firstTrace.writes.at(-1).value)),
       'The restored process must read the exact durable diary from before restart')
@@ -222,8 +187,8 @@ for (let run = 1; run <= count; run++) {
     writeFileSync(join(artifacts, 'chain.json'), JSON.stringify({service, uploads, trace, retainedFiles}, null, 2))
     assert.deepEqual(errors, [])
     result = {...result, status: 'passed', work: work.outcome.content, modelCalls, liveUsage: live, service: service.name,
-      checks: ['user prompt in installed desktop', 'GPT-6 Luna creation and independent Jev', 'live and final tokens', 'open hosted application from Resources',
-        'real photo upload', 'authored HTTP process → stdio → native agent → actual GPT-6 Luna image request',
+      checks: ['user prompt in installed desktop', 'catalog generation and independent classification', 'live and final tokens', 'open hosted application from Resources',
+        'real photo upload', 'authored HTTP process → stdio → native agent → actual catalog vision request',
         'automatic durable diary write and displayed result', 'reload persistence', 'backend restart persistence', 'new photo through restored process']}
     console.log(`PASS ${run}/${count}`)
   } catch (error) {
@@ -237,9 +202,10 @@ for (let run = 1; run <= count; run++) {
     throw error
   } finally {
     writeFileSync(join(artifacts, 'report.json'), JSON.stringify(result, null, 2))
-    reports.push(result)
-    writeFileSync(join(directory, 'report.json'), JSON.stringify({goal, requested: count, consecutive: reports.filter(r => r.status === 'passed').length, reports}, null, 2))
-    await app?.close()
+    for (const entry of readdirSync(artifacts, {withFileTypes: true})) {
+      if (!entry.isFile()) continue
+      await session.evidence.save('application/' + entry.name, readFileSync(join(artifacts, entry.name)), entry.name.endsWith('.png') ? 'image/png' : 'application/octet-stream')
+    }
   }
 }
 
@@ -275,7 +241,7 @@ function audit(path, serviceId, uploads) {
           const images = imageInputs(request)
           if (!images.length) continue
           assert.equal(outcome?.status, 'completed')
-          assert.equal(outcome.content.metadata.model, 'openai/gpt-6-luna')
+          assert.ok(outcome.content.metadata?.model, 'Vision inference must retain its actual model identity')
           const encoded = images.find(image => JSON.stringify(values.get(root.input)).includes(image.raw))?.raw
           assert.ok(encoded && Buffer.from(encoded, 'base64').length > 1000, 'Native input must contain actual photo bytes')
           analyzed = true
@@ -304,7 +270,7 @@ function diaryFiles(root) {
     if (entry.isDirectory()) return diaryFiles(path)
     if (!entry.name.endsWith('.json')) return []
     const text = readFileSync(path,'utf8')
-    if (!/apple|яблок/i.test(text) || !/calor|kcal|ккал/i.test(text)) return []
+    if (!/apple/i.test(text) || !/calor|kcal/i.test(text)) return []
     try {return [{path,value:JSON.parse(text)}]} catch {return []}
   })
 }

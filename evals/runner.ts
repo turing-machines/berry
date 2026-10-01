@@ -1,12 +1,13 @@
-import {fork, spawnSync} from 'node:child_process'
+import {fork, spawnSync, execFileSync} from 'node:child_process'
 import {randomUUID} from 'node:crypto'
-import {mkdtemp, mkdir, readFile, writeFile} from 'node:fs/promises'
+import {mkdtemp, mkdir, readFile, writeFile, rm, realpath} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
-import {dirname, join, resolve} from 'node:path'
+import {dirname, join, resolve, win32} from 'node:path'
 import {digest, Redactor, writeJson} from './evidence.ts'
 import {snapshot, sourcePath, type Snapshot} from './snapshot.ts'
 import {summary, type Assessment} from './report.ts'
 import {lease} from './lease.ts'
+import {prepareDesktop, hostPath, windowsPath, type DesktopRuntime} from './windows/platform.ts'
 import {immutable} from '../machine/memory/value.ts'
 import {isObject} from '../utils/object.ts'
 
@@ -28,6 +29,9 @@ export type RunOptions = Readonly<{
   signal?: AbortSignal
   onStart?: (directory: string) => void
   resource?: string
+  desktop?: Readonly<{directory: string; node: string}>
+  waitResourceMs?: number
+  runtime?: DesktopRuntime & {dependencies: string}
 }>
 
 const systemEnvironment = () => Object.fromEntries(['PATH', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'PATHEXT', 'LANG', 'LC_ALL']
@@ -42,12 +46,12 @@ export async function runTrial(source: Snapshot, directory: string, options: Omi
   const module = sourcePath(source.directory, options.scenario)
   if (!source.files[module]) throw new Error('Scenario is absent from the source snapshot: ' + module)
   const secrets = Object.values(options.environment ?? {}), redactor = new Redactor(secrets)
-  const variant = digest(JSON.stringify({source: source.hash, module, input}))
+  const variant = digest(JSON.stringify({source: source.hash, module, input, desktop: options.runtime ? {identity: options.runtime.identity, playwrightVersion: options.runtime.playwrightVersion} : null}))
   await mkdir(dirname(directory), {recursive: true})
   await mkdir(directory)
   const manifest = {id, variant, scenario: module, source: {hash: source.hash, commit: source.commit, directory: source.directory},
     started: new Date(started).toISOString(), timeoutMs: hardMs, input,
-    node: process.version, platform: process.platform, architecture: process.arch, ...(reassess ? {reassess} : {})}
+    ...(options.runtime ? {desktop: options.runtime} : {}), node: process.version, platform: process.platform, architecture: process.arch, ...(reassess ? {reassess} : {})}
   await writeJson(join(directory, 'manifest.json'), redactor.value(manifest))
   // Values interpreted as scenario data must never silently change through redaction.
   if (JSON.stringify(redactor.value(input)) !== JSON.stringify(input)) throw new Error('Secret material is not permitted in scenario input')
@@ -114,6 +118,9 @@ export async function runTrial(source: Snapshot, directory: string, options: Omi
   clearTimeout(timer); clearTimeout(forceTimer); options.signal?.removeEventListener('abort', stop)
   stdout(Buffer.from('\n')); stderr(Buffer.from('\n'))
   await writeFile(join(directory, 'worker.log'), log, {mode: 0o600})
+  if (options.runtime) for (const name of ['private.json', 'command.json']) {
+    await rm(hostPath(win32.join(options.runtime.root, 'trials', id, name)), {force: true})
+  }
   let report: TrialReport, retained: TrialReport | undefined
   try {
     report = JSON.parse(await readFile(join(directory, 'report.json'), 'utf8'))
@@ -133,11 +140,26 @@ export async function runExperiment(options: RunOptions) {
   if (!Number.isSafeInteger(count) || count < 1 || count > 100) throw new Error('Repetitions must be between 1 and 100')
   const directory = await mkdtemp(join(tmpdir(), 'berry-eval-'))
   options.onStart?.(directory)
-  const release = options.resource ? await lease(options.resource, directory) : undefined
+  const releases: (() => Promise<void>)[] = []
   try {
     const source = await snapshot(resolve(options.root), join(directory, 'source'))
+    const waitMs = options.waitResourceMs ?? 14400000
+    if (!Number.isSafeInteger(waitMs) || waitMs < 0 || waitMs > 86400000) throw new Error('Invalid resource waiting allowance')
+    const wait = waitMs ? AbortSignal.any([AbortSignal.timeout(waitMs), ...(options.signal ? [options.signal] : [])]) : undefined
+    const common = resolve(options.root, execFileSync('git', ['rev-parse', '--git-common-dir'], {cwd: options.root, encoding: 'utf8'}).trim(), 'berry-eval-leases')
+    await writeJson(join(directory, 'experiment.json'), {status: 'preparing', requested: count, source: source.hash})
+    if (options.resource) releases.push(await lease(options.resource, directory, common, wait))
+    if (options.desktop) {
+      const desktop = await prepareDesktop(source.directory, options.desktop.directory, options.desktop.node, join(await realpath(join(options.root, 'clients/app/node_modules')), 'berry-evaluation-anchor.cjs'))
+      const appLock = JSON.parse(await readFile(join(source.directory, 'clients/app/package-lock.json'), 'utf8'))
+      if (appLock.packages?.['node_modules/@playwright/test']?.version !== desktop.playwrightVersion) throw new Error('Playwright installation differs from the snapshotted lockfile')
+      options = {...options, runtime: {...desktop, dependencies: windowsPath(join(await realpath(join(options.root, 'node_modules')), 'berry-evaluation-anchor.cjs'))}}
+      // WSL and native Windows resolve the same physical lease directory.
+      await writeJson(join(directory, 'experiment.json'), {status: 'waiting-for-resource', resource: 'windows-desktop', requested: count, source: source.hash})
+      releases.push(await lease('windows-desktop', directory, hostPath(desktop.root), wait))
+    }
     const trials: (TrialReport & {directory: string})[] = []
-    const configuration = {requested: count, scenario: options.scenario, source: source.hash, resource: options.resource ?? null}
+    const configuration = {requested: count, scenario: options.scenario, source: source.hash, resource: options.resource ?? null, desktop: options.runtime ?? null}
     await writeJson(join(directory, 'experiment.json'), {...configuration, trials})
     for (let index = 0; index < count; index++) {
       if (options.signal?.aborted) break
@@ -147,5 +169,10 @@ export async function runExperiment(options: RunOptions) {
       await writeJson(join(directory, 'experiment.json'), {...configuration, ...summary(trials), trials})
     }
     return {directory, source, requested: count, ...summary(trials), trials}
-  } finally { await release?.() }
+  } catch (error) {
+    const previous = await readFile(join(directory, 'experiment.json'), 'utf8').then(JSON.parse).catch(() => ({}))
+    await writeJson(join(directory, 'experiment.json'), {...previous, status: options.signal?.aborted ? 'interrupted' : 'error',
+      error: new Redactor(Object.values(options.environment ?? {})).error(error)})
+    throw error
+  } finally { for (const release of releases.reverse()) await release() }
 }

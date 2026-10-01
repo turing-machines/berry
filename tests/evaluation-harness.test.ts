@@ -156,3 +156,17 @@ test('standalone authoring evaluations compile the current shared guide without 
   assert.ok('instructions' in parsed)
   assert.ok(parseTemplate(parsed.instructions, 'env', 1_048_576).every(part => typeof part === 'string'))
 })
+
+test('resource leases wait without stealing ownership and cancellation leaves the owner intact', async () => {
+  const resource = 'queued-' + root, directory = join(root, 'leases')
+  const first = await lease(resource, 'first', directory)
+  const controller = new AbortController()
+  const waiting = lease(resource, 'cancelled', directory, controller.signal)
+  controller.abort(new Error('Cancelled waiter'))
+  await assert.rejects(waiting, /abort|Cancelled waiter/i)
+  await assert.rejects(lease(resource, 'intruder', directory), /reserved/)
+  const second = lease(resource, 'second', directory, AbortSignal.timeout(5000))
+  await first()
+  await (await second)()
+  await (await lease(resource, 'third', directory))()
+})

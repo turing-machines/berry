@@ -13,7 +13,9 @@ export class ProcessDriver {
   #stderr: Buffer[] = []
   #bytes = 0
   #overflow = false
-  private constructor(context: TrialContext, name: string, command: string, args: readonly string[], maxBytes: number) {
+  #eof = false
+  private constructor(context: TrialContext, name: string, command: string, args: readonly string[], maxBytes: number, eof: boolean) {
+    this.#eof = eof
     this.child = spawn(command, args, {cwd: context.workspace, env: process.env, stdio: 'pipe'})
     let error: string | undefined
     this.child.once('error', value => { error = value.message })
@@ -37,11 +39,11 @@ export class ProcessDriver {
       if (this.#overflow) await context.evidence.gap(name + ': process diagnostic allowance exceeded')
     })
   }
-  static async start(context: TrialContext, name: string, command: string, args: readonly string[] = [], maxBytes = 8_388_608) {
+  static async start(context: TrialContext, name: string, command: string, args: readonly string[] = [], maxBytes = 8_388_608, eof = false) {
     if (!/^[a-z][a-z0-9_-]{0,63}$/.test(name) || !Number.isSafeInteger(maxBytes) || maxBytes <= 0) throw new Error('Invalid process driver options')
     context.signal.throwIfAborted()
     await context.evidence.json(`${name}/invocation`, {command, args, cwd: context.workspace, maxBytes})
-    return new ProcessDriver(context, name, command, args, maxBytes)
+    return new ProcessDriver(context, name, command, args, maxBytes, eof)
   }
   async wait(signal: AbortSignal): Promise<ProcessResult> {
     signal.throwIfAborted()
@@ -55,7 +57,8 @@ export class ProcessDriver {
   }
   async stop(): Promise<void> {
     if (this.#result) return
-    this.child.kill('SIGTERM')
+    if (this.#eof) this.child.stdin.end()
+    else this.child.kill('SIGTERM')
     const timer = setTimeout(() => {
       if (this.#result || !this.child.pid) return
       if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(this.child.pid), '/T', '/F'], {stdio: 'ignore'})

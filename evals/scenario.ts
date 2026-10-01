@@ -1,3 +1,4 @@
+import type {DesktopRuntime} from './windows/platform.ts'
 import type {Evidence, EvidenceReader} from './evidence.ts'
 
 export type Grade = Readonly<{
@@ -22,6 +23,7 @@ export type Grader = Readonly<{
 
 export type TrialContext = Readonly<{
   directory: string
+  desktop?: DesktopRuntime & {dependencies: string}
   workspace: string
   profile: string
   signal: AbortSignal

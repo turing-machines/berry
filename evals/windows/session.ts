@@ -1,0 +1,139 @@
+import {createRequire} from 'node:module'
+import {readFile, mkdir, writeFile} from 'node:fs/promises'
+import {join} from 'node:path'
+import type {ElectronApplication, Page} from '../../clients/app/node_modules/playwright-core/index.js'
+import {Api} from '../../clients/shared/api.ts'
+import {Evidence, Redactor} from '../evidence.ts'
+import {setTimeout as delay} from 'node:timers/promises'
+import type {DesktopRuntime} from './platform.ts'
+
+export type DesktopConfiguration = {
+  runtime: DesktopRuntime; directory: string; source: string; dependencies: string; deadline: number;
+  environment: Record<string, string>; evidenceBytes: number
+}
+export class DesktopSession {
+  readonly evidence: Evidence
+  readonly profile: string
+  readonly workspace: string
+  readonly signal: AbortSignal
+  readonly deadline: number
+  readonly expect: typeof import('../../clients/app/node_modules/@playwright/test/index.js').expect
+  readonly #config: DesktopConfiguration
+  readonly #redactor: Redactor
+  #application: ElectronApplication | undefined
+  #page: Page | undefined
+  #api: Api | undefined
+  #machineId: string | undefined
+  #launches = 0
+  #diagnostics: unknown[] = []
+  #overflow = false
+  #captured = false
+  get app() {if (!this.#application) throw new Error('Desktop is closed'); return this.#application}
+  get page() {if (!this.#page) throw new Error('Desktop has no page'); return this.#page}
+  get api() {if (!this.#api) throw new Error('Desktop machine is not connected'); return this.#api}
+  constructor(config: DesktopConfiguration) {
+    this.#config = config; this.deadline = config.deadline
+    this.signal = AbortSignal.timeout(Math.max(1, config.deadline - Date.now()))
+    this.profile = join(config.directory, 'profile'); this.workspace = join(this.profile, 'machine/workspace')
+    this.#redactor = new Redactor(Object.values(config.environment))
+    this.evidence = new Evidence(join(config.directory, 'evidence'), config.evidenceBytes, this.#redactor)
+    this.expect = createRequire(config.runtime.playwright)(config.runtime.playwright).expect
+  }
+  credential(name: string): string {
+    const value = this.#config.environment[name]
+    if (!value) throw new Error('Missing evaluation credential: ' + name)
+    return value
+  }
+  async launch() {
+    this.signal.throwIfAborted()
+    if (this.#application) throw new Error('Desktop is already running')
+    if (this.#captured) throw new Error('Final desktop evidence is already captured')
+    await mkdir(this.workspace, {recursive: true})
+    const {_electron} = createRequire(this.#config.runtime.playwright)(this.#config.runtime.playwright) as typeof import('../../clients/app/node_modules/playwright-core/index.js')
+    const environment = Object.fromEntries(['PATH', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'PATHEXT', 'COMSPEC']
+      .flatMap(key => process.env[key] ? [[key, process.env[key]!]] : []))
+    this.#application = await _electron.launch({executablePath: this.#config.runtime.executable,
+      args: [`--user-data-dir=${this.profile}`, '--client-port=0'],
+      env: {...environment, USERPROFILE: this.profile, HOME: this.profile, APPDATA: join(this.profile, 'roaming'),
+        LOCALAPPDATA: join(this.profile, 'local'), BERRY_SERVER_PORT: '0'}, timeout: Math.min(60000, this.deadline - Date.now())})
+    this.#launches++
+    // Guest dialogs belong to Berry's browser owner. An observer must not dismiss them.
+    this.app.context().on('dialog', () => {})
+    const add = (value: unknown) => {if (this.#diagnostics.length < 4096) this.#diagnostics.push(value); else this.#overflow = true}
+    this.app.context().on('page', page => this.#observe(page, add))
+    for (const page of this.app.context().pages()) this.#observe(page, add)
+    this.#page = await this.app.firstWindow()
+    await this.page.waitForURL(url => url.protocol === 'http:', {timeout: Math.min(60000, this.deadline - Date.now())})
+    await this.evidence.json(`launch/${this.#launches}`, {url: this.page.url(), profile: this.profile, pid: this.app.process().pid,
+      artifact: this.#config.runtime.identity})
+  }
+  #observe(page: Page, add: (value: unknown) => void) {
+    page.setDefaultTimeout(30000)
+    page.on('pageerror', error => add({type: 'pageerror', at: Date.now(), message: error.message}))
+    page.on('console', message => {if (['error', 'warning'].includes(message.type())) add({type: message.type(), at: Date.now(), message: message.text()})})
+    page.on('requestfailed', request => add({type: 'requestfailed', at: Date.now(), url: request.url(), error: request.failure()?.errorText}))
+    page.on('response', response => {if (response.status() >= 400) add({type: 'http', at: Date.now(), url: response.url(), status: response.status()})})
+  }
+  async connectRemote(connection: {url: string; token: string}) {
+    const remote = this.page.getByRole('button', {name: 'Connect to a remote machine', exact: true})
+    await this.expect(remote).toBeVisible()
+    await remote.click()
+    await this.page.getByRole('textbox', {name: 'Machine address', exact: true}).fill(connection.url)
+    await this.page.getByRole('textbox', {name: 'Access token', exact: true}).fill(connection.token)
+    await this.page.getByRole('button', {name: 'Connect', exact: true}).click()
+    this.#api = new Api(connection, fetch, 'poll')
+    await this.expect(this.page.getByRole('button', {name: 'Agents', exact: true})).toBeVisible()
+  }
+  async connectLocal() {
+    const key = this.#config.environment.OPENROUTER_API_KEY
+    if (!key) throw new Error('Local desktop requires OPENROUTER_API_KEY')
+    await this.page.getByRole('textbox', {name: 'OpenRouter API key', exact: true}).fill(key)
+    await this.page.getByRole('button', {name: 'Start machine', exact: true}).click()
+    await this.expect(this.page.getByRole('button', {name: 'Agents', exact: true})).toBeVisible({timeout: Math.max(1, this.deadline - Date.now())})
+    await this.attachLocal()
+  }
+  async attachLocal() {
+    await this.expect(this.page.getByRole('button', {name: 'Agents', exact: true})).toBeVisible({timeout: Math.max(1, this.deadline - Date.now())})
+    const connection = JSON.parse(await readFile(join(this.profile, 'machine/connection.json'), 'utf8'))
+    const api = new Api(connection, fetch, 'poll'), info = await api.info(this.signal)
+    if (this.#machineId && info.machineId !== this.#machineId) throw new Error('Restart changed the retained machine identity')
+    this.#machineId = info.machineId; this.#api = api
+  }
+  async close() {
+    const app = this.#application; this.#application = undefined; this.#page = undefined
+    if (app) await app.close()
+  }
+  async wait<T>(read: () => Promise<T>, done: (value: T) => boolean): Promise<T> {
+    for (;;) {this.signal.throwIfAborted(); const value = await read(); if (done(value)) return value; await delay(250, undefined, {signal: this.signal})}
+  }
+  async capture() {
+    if (this.#captured && !this.#application) return
+    if (this.#captured) throw new Error('Final desktop evidence was already captured')
+    this.#captured = true
+    const signal = AbortSignal.timeout(20000)
+    const capture = async (name: string, action: () => Promise<void>) => {
+      try {await action()} catch (error) {await this.evidence.gap(name + ': ' + this.#redactor.error(error))}
+    }
+    if (this.#api) {
+      await capture('history', () => this.evidence.save('history.bundle', this.api.export(undefined, signal, {bytes: 134217728, values: 200000}), 'application/json'))
+      await capture('machine', async () => this.evidence.json('machine', await this.api.info(signal)))
+      await capture('instances', async () => this.evidence.json('instances', await this.api.instances(signal)))
+    }
+    for (const [index, page] of (this.#application?.windows() ?? []).entries()) {
+      await capture('page', async () => this.evidence.text(`pages/${index}/text`, await page.locator('body').innerText({timeout: 5000})))
+      // Native guest capture cannot run while hidden; do not alter focus to capture it.
+      await capture('screenshot', async () => this.evidence.save(`pages/${index}/screenshot.png`, await page.screenshot({timeout: 5000}), 'image/png'))
+    }
+    await this.evidence.json('diagnostics', this.#diagnostics)
+    if (this.#overflow) await this.evidence.gap('Desktop diagnostic allowance exceeded')
+  }
+  async finish(error?: unknown) {
+    try {
+      if (error !== undefined) await this.evidence.json('failure', {message: this.#redactor.error(error)})
+      await this.capture()
+    } finally {
+      try {await this.close()}
+      finally {await this.evidence.seal(); await writeFile(join(this.#config.directory, 'finished'), 'closed', {mode: 0o600})}
+    }
+  }
+}

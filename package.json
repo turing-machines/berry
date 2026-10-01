@@ -45,7 +45,7 @@
     "test:compositions": "node --env-file-if-exists=.env scripts/compositions-live.ts",
     "test:imports": "node --env-file-if-exists=.env scripts/imports-live.ts",
     "eval:development": "node --env-file-if-exists=.env scripts/development-eval.ts",
-    "eval:development:desktop": "node scripts/development-product.ts",
+    "eval:development:desktop": "node --env-file-if-exists=.env scripts/development-product.ts",
     "eval:development:review": "node --env-file-if-exists=.env scripts/development-review-live.ts",
     "eval:development:routing": "node --env-file-if-exists=.env scripts/development-routing-live.ts",
     "eval:web": "node --env-file-if-exists=.env scripts/web-live.ts",
@@ -66,7 +66,8 @@
     "test:constraints:live": "node --env-file-if-exists=.env scripts/constraints-live.ts",
     "eval:control-flow": "node --env-file-if-exists=.env scripts/control-flow-eval.ts",
     "eval:communication": "node --env-file-if-exists=.env scripts/communication-eval.ts",
-    "eval:semantic-routing": "node --env-file-if-exists=.env scripts/semantic-routing-live.ts"
+    "eval:semantic-routing": "node --env-file-if-exists=.env scripts/semantic-routing-live.ts",
+    "test:eval:windows": "node scripts/evaluation-windows.ts"
   },
   "devDependencies": {
     "@ag-ui/client": "1.0.1",
