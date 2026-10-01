@@ -1,6 +1,7 @@
 import {useCallback, useEffect, useRef, useState, type ReactNode} from 'react'
 import {ActivityIndicator, ScrollView, Text, View} from 'react-native'
 import type {Api} from '../../../shared/api.ts'
+import {encodeDestination} from '../../../shared/destination.ts'
 import type {SurfaceReference} from '../../../../machine/ui/content.ts'
 import {Surface, type InterfaceOffer} from './surface.tsx'
 import {Button} from './button.tsx'
@@ -56,7 +57,8 @@ export function InstanceView({api, state, environment, close, children}: {
   const [error,setError]=useState('')
   const [attempt,setAttempt]=useState(0)
   const [panel,setPanel]=useState<Panel>()
-  const browserAvailable = state.resources?.includes('browser') ?? false
+  const [windowError,setWindowError]=useState('')
+  const browserAvailable = (state.resources?.includes('browser') ?? false) && environment.browserHostAvailable !== false
   const browserCall = state.execution?.calls.findLast(call => call.target?.definition.name.startsWith('browser_'))?.id
   const observedCall = useRef<string | undefined>(undefined)
   useEffect(() => {
@@ -91,6 +93,12 @@ export function InstanceView({api, state, environment, close, children}: {
       : conversation ? 'Conversation' : 'Ready'
     : state.status === 'offline' && !state.error ? 'Reconnecting…' : state.status
   const closePanel = () => setPanel(undefined)
+  const openWindow = () => {
+    if (!environment.openWindow || !state.machineId || state.generation === undefined || !instanceId) return
+    setWindowError('')
+    void environment.openWindow(encodeDestination({kind: 'instance', machineId: state.machineId, generation: state.generation, instanceId, presentation: 'window'}))
+      .catch(error => setWindowError(error instanceof Error ? error.message : 'Could not open the agent window'))
+  }
   const interfaceContent = error ? <View style={{padding:24,gap:12}}>
     <Text accessibilityRole="alert" style={{color:color.danger}}>{error}</Text>
     <Button label="Retry instance interfaces" onPress={()=>setAttempt(value=>value+1)} />
@@ -111,7 +119,9 @@ export function InstanceView({api, state, environment, close, children}: {
       {(offers?.length??0)>1 && selected && <Button label="Choose interface" icon="list-outline" compact onPress={()=>{setSelected(undefined);if(conversation)setPanel({type:'interface'})}} />}
       {conversation && (!!offers?.length || !!error) && <Button label="Interface" icon="albums-outline" compact selected={panel?.type==='interface'} onPress={()=>setPanel(panel?.type==='interface'?undefined:{type:'interface'})} />}
       <Button label="Activity" icon="pulse-outline" compact selected={panel?.type==='activity'} onPress={()=>setPanel(panel?.type==='activity'?undefined:{type:'activity'})} />
+      {environment.openWindow && instanceId && <Button label="Open in new window" icon="open-outline" compact onPress={openWindow} />}
     </>}>
+    {!!windowError && <Text accessibilityRole="alert" style={{color:color.danger, padding:12}}>{windowError}</Text>}
     {!conversation && (offers === undefined || !!offers.length || !!error) ? interfaceContent
       : children((parts,index)=>setPanel({type:'attachment',parts,index,dock:false}))}
     {panel?.type==='attachment' && !panel.dock && viewer}

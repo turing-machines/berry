@@ -3,6 +3,7 @@
     "name": "Berry",
     "slug": "berry-client",
     "version": "0.1.0",
+    "scheme": "berry",
     "userInterfaceStyle": "automatic",
     "icon": "./assets/icon.png",
     "android": {

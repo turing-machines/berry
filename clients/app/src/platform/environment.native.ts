@@ -5,7 +5,7 @@ import { File, Paths } from 'expo-file-system'
 import { shareAsync } from 'expo-sharing'
 import * as SecureStore from 'expo-secure-store'
 import AsyncStorage from '@react-native-async-storage/async-storage'
-import { AppState } from 'react-native'
+import { AppState, Linking } from 'react-native'
 import type { Environment } from './environment.ts'
 import type { Connection } from '../../../shared/api.ts'
 import type { Part } from '../../../../machine/ports/content.ts'
@@ -13,6 +13,13 @@ import type { Part } from '../../../../machine/ports/content.ts'
 export const environment: Environment = {
   request: request as typeof fetch,
   identity: randomUUID,
+  viewId: 'main',
+  browserHostAvailable: true,
+  initialDestination: Linking.getInitialURL().then(value => value ?? undefined).catch(() => undefined),
+  onDestination: listener => {
+    const subscription = Linking.addEventListener('url', event => listener(event.url))
+    return () => subscription.remove()
+  },
   onResume: listener => {
     const subscription = AppState.addEventListener('change', state => { if (state === 'active') listener() })
     return () => subscription.remove()

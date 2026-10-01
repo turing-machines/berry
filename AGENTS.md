@@ -86,13 +86,15 @@ do not translate empty replacement versions into permission to overwrite files.
 Routine configuration stays in internal recorded preparation. Business fields
 named `with` or `_config` remain ordinary data and cannot alter model settings.
 
-Desktop screenshot limit (2026-09-30): Electron 44 native guest captures can hang
-when the view or its owner is hidden/minimized. BrowserHost refuses these captures
-explicitly without changing window visibility or focus; ordinary actions and
-snapshots remain available. Visible viewport/element/full-page capture is checked
-in the independent Windows witness, including native window pixels. Offscreen
-rendering was rejected because it removed the guest from the visible dock.
-Reliable hidden native capture remains unresolved; do not call it delivered.
+Desktop screenshot capture (2026-10-01): Electron 44's legacy surface copier can
+hang for native guest views when their owner is hidden or minimized. BrowserHost
+enables Chromium's `CDPScreenshotNewSurface` path before readiness and keeps the
+same live WebContentsView attached to one hidden, non-focusable render owner when
+the dock is unavailable. A capture temporarily uses that owner and restores the
+exact native dock and bounds; it never shows, focuses or reloads the user's
+window. Viewport, element, full-page and PNG/JPEG captures are checked in the
+independent Windows witness, including native window pixels and reconnects.
+This is a compositor owner, not offscreen rendering or a second page.
 
 Generation default (2026-09-30): the user selected GPT-6 Luna for generation.
 `assemblies/models.yaml` prefers its OpenRouter stream/request connections;

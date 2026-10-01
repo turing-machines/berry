@@ -99,6 +99,9 @@ test('browser uses real pages, returns images, preserves a profile and stops can
   assert.match(text(await call('browser_snapshot', {})), /Browser notebook/)
   const denied = await browser.tools.find(tool => tool.definition.name === 'browser_navigate')!.execute({ url: 'file:///etc/passwd' }, { id: 'file', signal: AbortSignal.timeout(10000) })
   assert.equal(denied.isError, true)
+  assert.match(String(denied.content), /before changing any page or tab/)
+  assert.match(String(denied.content), /start_service/)
+  assert.equal(browser.view.page?.url, url + '/')
   assert.equal(submitted, 'Cedar', 'Restart and cancellation must not resubmit the form')
 
   // The human view and MCP tools share both page selection and the actual DOM.
@@ -138,10 +141,8 @@ test('browser uses real pages, returns images, preserves a profile and stops can
     { action: 'new', url: 'file:///etc/passwd' }, { id: 'failed-tab', signal })
   assert.equal(failedTab.isError, true)
   const failedState = await browser.view.read(signal) as any
-  assert.equal(failedState.tabs.length, 2)
-  assert.equal(failedState.active, failedState.tabs[1].id, 'MCP selects the new tab even when navigation is refused')
-  await call('browser_tabs', { action: 'select', index: 0 })
-  await call('browser_tabs', { action: 'close', index: 1 })
+  assert.equal(failedState.tabs.length, 1)
+  assert.equal(failedState.active, pageId, 'Refused URLs cannot create or select a tab')
   assert.equal(submitted, 'Cedar', 'Observation and dock input must not resubmit the earlier form')
   // A closed observation does not close the underlying browser.
   assert.match(text(await call('browser_snapshot', {})), /Human input/)

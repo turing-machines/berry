@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Text, TextInput, View } from 'react-native'
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
 import { Api, type Connection } from '../shared/api.ts'
+import { parseDestination } from '../shared/destination.ts'
 import { Conversation } from './src/conversation.ts'
 import { environment, type Startup as StartupState } from './src/platform/environment'
 import { ThemeProvider, useTheme } from './src/theme.tsx'
@@ -22,16 +23,42 @@ function Client() {
   const [startup, setStartup] = useState<StartupState>()
   const [localFailure, setLocalFailure] = useState(false)
   const current = useRef<Conversation | undefined>(undefined)
+  const destinationConsumed = useRef(false)
+  const pendingDestinations = useRef<string[]>([])
+  const destinationQueue = useRef(Promise.resolve())
+  const enqueueDestination = (next: Conversation, raw: string) => {
+    const task = destinationQueue.current.then(async () => {
+      if (current.current !== next) return
+      await next.openDestination(parseDestination(raw))
+    })
+    destinationQueue.current = task.catch(() => {})
+    return task
+  }
   useEffect(() => environment.onResume(() => current.current?.refresh()), [])
+  useEffect(() => environment.onDestination(raw => {
+    const next = current.current
+    if (!next || next.snapshot().status !== 'connected') {
+      if (pendingDestinations.current.length < 32) pendingDestinations.current.push(raw)
+      return
+    }
+    void enqueueDestination(next, raw).catch(error => setError(error instanceof Error ? error.message : 'Destination could not be opened'))
+  }), [])
   useEffect(() => environment.local?.onStartup(setStartup), [])
   const connect = async (settings: Connection, remember = true) => {
     try {
       setError('')
       const api = new Api(settings, environment.request)
-      const next = new Conversation(api, environment.storage, environment.identity)
+      const next = new Conversation(api, environment.storage, environment.identity, environment.viewId)
       setApi(api)
       current.current?.close(); current.current = next; setConversation(next)
       await next.connect()
+      const rawDestination = environment.destination ?? await environment.initialDestination
+      if (rawDestination && !destinationConsumed.current) {
+        await enqueueDestination(next, rawDestination)
+        destinationConsumed.current = true
+      }
+      const queued = pendingDestinations.current.splice(0)
+      for (const raw of queued) await enqueueDestination(next, raw)
       if (next.snapshot().status === 'connected') await environment.saveConnection(remember ? settings : null)
     } catch (error) { setError(error instanceof Error ? error.message : 'Connection failed') }
   }

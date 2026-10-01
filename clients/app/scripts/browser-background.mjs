@@ -43,7 +43,11 @@ child.stderr.on('data', data => {stderr = (stderr + data).slice(-8192)})
 const site = createServer((request, response) => {
   if (request.url === '/save') {writes++; response.end('OK'); return}
   response.setHeader('content-type', 'text/html')
-  response.end('<!doctype html><title>Background witness</title><button id="save" onclick="fetch(\'/save\').then(()=>document.querySelector(\'#status\').textContent=\'Saved\')">Save</button><input id="file" type="file" onchange="document.querySelector(\'#status\').textContent=this.files[0].name"><button id="confirm" onclick="document.querySelector(\'#status\').textContent=confirm(\'Apply?\')?\'Applied\':\'Declined\'">Confirm</button><p id="status">Ready</p>')
+  response.end(`<!doctype html><title>Background witness</title>
+    <style>html{scrollbar-width:none}body{margin:0;background:#123456;color:white;height:1940px}#save{display:block;width:96px;height:40px;background:#e02040;color:white;border:0}#marker{width:24px;height:24px;background:#334455}#footer{position:absolute;top:1900px;left:0;width:100px;height:40px;background:#dc9030}</style>
+    <button id="save" onclick="fetch('/save').then(()=>{document.querySelector('#status').textContent='Saved';document.querySelector('#marker').style.background='#12cd34'})">Save</button>
+    <div id="marker"></div><input id="file" type="file" onchange="document.querySelector('#status').textContent=this.files[0].name">
+    <button id="confirm" onclick="document.querySelector('#status').textContent=confirm('Apply?')?'Applied':'Declined'">Confirm</button><p id="status">Ready</p><div id="footer"></div>`)
 })
 const control = async action => {
   const response = await fetch(connection.control + '/' + action, {signal: AbortSignal.timeout(5000)})
@@ -63,23 +67,39 @@ try {
     const result = await browser.tools.find(tool => tool.definition.name === name).execute(args, {id: name, signal: AbortSignal.timeout(15000)})
     assert.equal(result.isError, false, JSON.stringify(result)); return JSON.stringify(result.content)
   }
-  for (const mode of ['hide', 'show', 'minimize', 'hide']) {
+  let round = 0
+  for (const mode of ['hide', 'show', 'undock', 'dock', 'minimize', 'hide']) {
     await control(mode)
     await call('browser_navigate', {url: `http://127.0.0.1:${site.address().port}/`})
     await call('browser_click', {target: '#save'})
     assert.match(await call('browser_snapshot', {}), /Saved/)
-    if (mode === 'show') {
-      await call('browser_take_screenshot', {filename: 'viewport.png', scale: 'css'})
-      await call('browser_take_screenshot', {filename: 'element.png', scale: 'css', target: '#save', element: 'Save button'})
-      await call('browser_take_screenshot', {filename: 'full-page.png', scale: 'css', fullPage: true})
+    const before = await control('state')
+    const prefix = `${++round}-${mode}`
+    for (const [kind, args] of [['viewport', {}], ['element', {target: '#save', element: 'Save button'}],
+      ['full', {fullPage: true}], ['jpeg', {type: 'jpeg'}]]) {
+      const filename = `${prefix}-${kind}.${kind === 'jpeg' ? 'jpeg' : 'png'}`
+      await call('browser_take_screenshot', {filename, scale: 'css', ...args})
+      const image = await control('image?file=' + filename)
+      if (kind === 'element') {
+        assert.equal(image.width, 96); assert.equal(image.height, 40)
+        assert.ok(image.colors.button > 3000, JSON.stringify(image))
+      } else {
+        const expectedWidth = round === 1 ? 1280 : 900
+        const expectedHeight = kind === 'full' ? 1940 : round === 1 ? 800 : 600
+        assert.ok(Math.abs(image.width - expectedWidth) <= 2, `${kind} width ${image.width}`)
+        assert.ok(Math.abs(image.height - expectedHeight) <= 2, `${kind} height ${image.height}`)
+        assert.ok(image.colors.saved > 400, JSON.stringify(image))
+        assert.ok(image.colors.background > 100000, JSON.stringify(image))
+        if (kind === 'full') assert.ok(image.colors.footer > 3500, JSON.stringify(image))
+      }
+      const after = await control('state')
+      assert.deepEqual(after, before, 'Screenshot cannot show, focus, resize or replace the shell')
+    }
+    if (mode === 'show' || mode === 'dock') {
       await control('capture')
-    } else {
-      const filename = 'unavailable-' + mode + '.png'
-      const result = await browser.tools.find(tool => tool.definition.name === 'browser_take_screenshot').execute(
-        {filename, scale: 'css'}, {id: filename, signal: AbortSignal.timeout(15000)})
-      assert.equal(result.isError, true)
-      assert.match(JSON.stringify(result.content), /Screenshot unavailable: Electron cannot capture this hidden native browser view/)
-      assert.equal(existsSync(join(directory, 'browser', filename)), false)
+      const image = await control('image?file=window.png')
+      assert.ok(image.colors.background > 100000 && image.colors.saved > 400,
+        'The actual native dock must contain the live guest pixels: ' + JSON.stringify(image))
     }
     await call('browser_click', {target: '#file'})
     writeFileSync(join(directory, 'photo.txt'), 'File chooser witness')
@@ -90,10 +110,12 @@ try {
     assert.equal(state.enabled, true)
     assert.equal(state.focused, false)
     assert.equal(state.draft, 'untouched')
+    assert.equal(state.hiddenOwnersVisible, 0)
+    assert.equal(state.windows, 2, 'One render owner is shared by all hidden tabs')
     if (mode === 'hide') assert.equal(state.visible, false)
     assert.match(await call('browser_handle_dialog', {accept: false}), /Declined/)
   }
-  assert.equal(writes, 4)
+  assert.equal(writes, 6)
   await browser.close(); browser = undefined
   // Closing the adapter deliberately closes its pages. A transport disconnect
   // leaves guests alive; exercise that distinct lifecycle without an observer.
@@ -108,8 +130,8 @@ try {
     {id:'reconnected',signal:AbortSignal.timeout(15000)})
   assert.equal(reconnected.isError,false,JSON.stringify(reconnected))
   assert.match(JSON.stringify(reconnected.content), /Saved/)
-  assert.equal(writes,6)
-  writeFileSync(join(directory, 'report.json'), JSON.stringify({status: 'passed', writes, checks: ['no observer overrides', 'hidden', 'shown', 'minimized', 'reconnected', 'file chooser', 'nonmodal confirmation', 'visible screenshots', 'hidden screenshot refusal']}))
+  assert.equal(writes,8)
+  writeFileSync(join(directory, 'report.json'), JSON.stringify({status: 'passed', writes, checks: ['no observer overrides', 'hidden', 'shown', 'undocked', 'minimized', 'reconnected', 'file chooser', 'nonmodal confirmation', 'viewport and element dimensions', 'full-page footer pixels', 'PNG and JPEG', 'fresh saved pixels', 'native dock pixels', 'no focus or visibility changes']}))
   console.log('PASS independent Windows guest automation without focus or visibility changes')
 } finally {
   await driver?.close()

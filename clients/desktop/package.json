@@ -22,6 +22,12 @@
     "directories": {
       "output": "release"
     },
+    "protocols": [
+      {
+        "name": "Berry destination",
+        "schemes": ["berry"]
+      }
+    ],
     "files": [
       "*.mjs",
       "preload.cjs",

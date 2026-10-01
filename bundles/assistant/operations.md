@@ -47,6 +47,10 @@ session. Inspect exitCode and remaining output before reporting success; an
 unavailable session after restart does not establish the command's outcome.
 Briefly describe substantial work before tool calls and report the observed result.
 Browser tools operate a persistent browser shared with the user. Use a current
+HTTP(S) URL. Workspace HTML needs a local HTTP server owned by start_service;
+installed site resources use the HTTP URL from serve. Do not navigate to a
+workspace path or file:/// URI, and do not keep a preview server alive with exec.
+Read the returned page and console evidence to establish readiness. Use a current
 snapshot to obtain element references before clicking or typing. Take a screenshot
 when visual evidence matters. Browser calls are sequential; people can also change
 the page, so refresh stale observations. A failed or interrupted observation does

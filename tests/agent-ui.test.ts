@@ -117,6 +117,24 @@ test('native conversation metadata drives generic selection, isolated drafts, re
   assert.deepEqual(client.snapshot().messages, [])
 })
 
+test('independent client views keep selection and composer drafts separate', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'berry-view-isolation-'))
+  const fixture = await agentFixture(join(dir, 'machine.sqlite'))
+  const server = new Host(fixture.machine, { entry: fixture.entry, token, limits }, new SystemClock())
+  const url = await server.listen(), api = new Api({ url, token }, fetch), storage = new Map<string, string>()
+  const create = (viewId: string) => new Conversation(api, { read: async key => storage.get(key) ?? null, write: async (key, value) => { storage.set(key, value) } }, () => 'view-request', viewId)
+  const first = create('window-a'), second = create('window-b')
+  t.after(async () => { first.close(); second.close(); await server.close(); rmSync(dir, { recursive: true, force: true }) })
+  await first.connect(); await second.connect()
+  await first.select(fixture.tutor.id); await second.select(fixture.tutor.id)
+  await first.edit({ text: 'Draft in first view', attachments: [] })
+  await second.edit({ text: 'Draft in second view', attachments: [] })
+  assert.equal(first.snapshot().draft.text, 'Draft in first view')
+  assert.equal(second.snapshot().draft.text, 'Draft in second view')
+  assert.equal(storage.get(`${url}/${fixture.machine.id}/views/window-a/instances/${first.snapshot().instanceId}`)?.includes('Draft in first view'), true)
+  assert.equal(storage.get(`${url}/${fixture.machine.id}/views/window-b/instances/${second.snapshot().instanceId}`)?.includes('Draft in second view'), true)
+})
+
 test('a delayed selection write cannot replace a newer agent selection after reload', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'berry-selection-'))
   const fixture = await agentFixture(join(directory, 'machine.sqlite'))

@@ -1,4 +1,4 @@
-import { WebContentsView, session, Menu } from 'electron'
+import { BrowserWindow, WebContentsView, session, Menu } from 'electron'
 import { createServer } from 'node:http'
 import { randomBytes } from 'node:crypto'
 import { WebSocketServer } from 'ws'
@@ -8,6 +8,7 @@ import { WebSocketServer } from 'ws'
 export class BrowserHost {
   #window
   #session
+  #renderWindow
   #http = createServer((_request, response) => { response.writeHead(404); response.end() })
   #sockets = new WebSocketServer({ noServer: true, maxPayload: 2 * 1024 * 1024 })
   #wire
@@ -17,6 +18,19 @@ export class BrowserHost {
   #attach = false
   #closed = false
   #path = '/' + randomBytes(32).toString('hex')
+
+  static configure(app) {
+    if (app.isReady()) throw new Error('Configure the guest browser before Electron is ready')
+    const feature = 'CDPScreenshotNewSurface'
+    if (app.commandLine.getSwitchValue('disable-features').split(',').includes(feature)) {
+      throw new Error(`${feature} is required for native guest screenshots`)
+    }
+    // Playwright enables this Chromium path in its own launcher. Attaching to
+    // Electron does not: the older path can hang on native child surfaces.
+    const features = new Set(app.commandLine.getSwitchValue('enable-features').split(',').filter(Boolean))
+    features.add(feature)
+    app.commandLine.appendSwitch('enable-features', [...features].join(','))
+  }
 
   constructor(window, profile) {
     this.#window = window
@@ -31,6 +45,7 @@ export class BrowserHost {
       this.#sockets.handleUpgrade(request, socket, head, wire => this.#connect(wire))
     })
     window.webContents.on('did-start-navigation', (_event, _url, _inPlace, mainFrame) => { if (mainFrame) this.present(null) })
+    for (const event of ['show', 'hide', 'minimize', 'restore']) window.on(event, () => this.#layout())
   }
 
   async listen() {
@@ -54,10 +69,58 @@ export class BrowserHost {
   }
 
   #layout() {
+    if (this.#closed) return
     for (const tab of this.#tabs.values()) {
-      const visible = tab === this.#active && !!this.#bounds?.width && !!this.#bounds?.height
-      if (visible) tab.view.setBounds(this.#bounds)
-      tab.view.setVisible(visible)
+      const presented = tab === this.#active && !!this.#bounds?.width && !!this.#bounds?.height
+      const visible = presented && this.#window.isVisible() && !this.#window.isMinimized()
+      const bounds = presented ? this.#bounds : tab.view.getBounds()
+      // Hiding a previously shown native owner can stop its compositor even
+      // with backgroundThrottling disabled. Keep the same live guests attached
+      // to an initially hidden render owner. It is never shown or focused, and
+      // only the presented guest moves into the user's real native dock.
+      if (!visible) this.#renderWindow ??= new BrowserWindow({show: false, width: 1280, height: 800,
+        focusable: false, skipTaskbar: true,
+        webPreferences: {sandbox: true, contextIsolation: true, nodeIntegration: false,
+          backgroundThrottling: false, paintWhenInitiallyHidden: true}})
+      const owner = visible ? this.#window : this.#renderWindow
+      if (tab.owner !== owner) {
+        tab.owner.contentView.removeChildView(tab.view)
+        owner.contentView.addChildView(tab.view)
+        tab.owner = owner
+      }
+      tab.view.setBounds(visible ? bounds : {...bounds, x: 0, y: 0})
+      tab.view.setVisible(true)
+    }
+  }
+
+  async #capture(tab, page, params) {
+    const owner = tab.owner
+    const bounds = tab.view.getBounds()
+    // Electron's CDP surface copier can drop focus when the target is a live
+    // native child of a visible BrowserWindow. Capture through the same hidden
+    // compositor owner used for minimized windows, then restore the exact
+    // WebContentsView and bounds. The page, session and renderer are unchanged.
+    this.#renderWindow ??= new BrowserWindow({show: false, width: 1280, height: 800,
+      focusable: false, skipTaskbar: true,
+      webPreferences: {sandbox: true, contextIsolation: true, nodeIntegration: false,
+        backgroundThrottling: false, paintWhenInitiallyHidden: true}})
+    if (owner !== this.#renderWindow) {
+      owner.contentView.removeChildView(tab.view)
+      this.#renderWindow.contentView.addChildView(tab.view)
+      tab.owner = this.#renderWindow
+      tab.view.setBounds({...bounds, x: 0, y: 0})
+      tab.view.setVisible(true)
+    }
+    try { return await page.debugger.sendCommand('Page.captureScreenshot', params) }
+    finally {
+      if (!this.#closed && !this.#window.isDestroyed() && !tab.view.webContents.isDestroyed()
+        && !owner.isDestroyed() && tab.owner === this.#renderWindow) {
+        this.#renderWindow.contentView.removeChildView(tab.view)
+        owner.contentView.addChildView(tab.view)
+        tab.owner = owner
+        tab.view.setBounds(bounds)
+        this.#layout()
+      }
     }
   }
 
@@ -106,7 +169,7 @@ export class BrowserHost {
     await page.loadURL('about:blank')
     await this.#debugger(page)
     const { targetInfo } = await page.debugger.sendCommand('Target.getTargetInfo')
-    const tab = { view, id: targetInfo.targetId, session: `page-${targetInfo.targetId}`, children: new Set(), dismissDialogs }
+    const tab = { view, owner: this.#window, id: targetInfo.targetId, session: `page-${targetInfo.targetId}`, children: new Set(), dismissDialogs }
     this.#tabs.set(tab.id, tab)
     this.#active ??= tab
     page.debugger.on('message', (_event, method, params, sessionId) => {
@@ -119,7 +182,7 @@ export class BrowserHost {
       dialogs.clear()
       this.#tabs.delete(tab.id)
       if (this.#active === tab) this.#active = this.#tabs.values().next().value
-      this.#window.contentView.removeChildView(view)
+      if (!tab.owner.isDestroyed()) tab.owner.contentView.removeChildView(view)
       this.#send({ method: 'Target.detachedFromTarget', params: { sessionId: tab.session, targetId: tab.id } })
       this.#layout()
     })
@@ -190,13 +253,7 @@ export class BrowserHost {
       const page = tab.view.webContents
       if (method === 'Page.bringToFront') { this.#active = tab; this.#layout(); return {} }
       if (method === 'Page.close') { page.close({ waitForBeforeUnload: false }); return {} }
-      // Electron 44 does not reliably provide a copyable native guest surface
-      // while its view or owner is hidden. CDP otherwise hangs until timeout,
-      // sometimes leaving a late file. Do not show the user's window to capture.
-      if (method === 'Page.captureScreenshot' && (!tab.view.getVisible()
-        || !this.#window.isVisible() || this.#window.isMinimized())) {
-        throw new Error('Screenshot unavailable: Electron cannot capture this hidden native browser view. Browser actions and snapshots remain available. Repeating the screenshot without a visibility change will not help.')
-      }
+      if (method === 'Page.captureScreenshot') return this.#capture(tab, page, params)
       if (method.startsWith('Browser.') || method.startsWith('Target.') && !['Target.setAutoAttach', 'Target.detachFromTarget', 'Target.getTargetInfo'].includes(method)) {
         throw new Error('Command is outside the guest browser')
       }
@@ -236,6 +293,7 @@ export class BrowserHost {
   async close() {
     this.#closed = true
     for (const tab of [...this.#tabs.values()]) tab.view.webContents.close({ waitForBeforeUnload: false })
+    this.#renderWindow?.destroy()
     this.#wire?.terminate()
     this.#sockets.close()
     await new Promise(resolve => this.#http.close(resolve))

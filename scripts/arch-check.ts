@@ -24,7 +24,7 @@ function allowed(from: string, to: string): boolean {
     || to === 'utils/yaml.ts' && (from.startsWith('native/') || from.startsWith('composition/'))
     || to === 'utils/json-path.ts' && from.startsWith('native/')
   if (from.startsWith('clients/app/')) {
-    if (to.startsWith('clients/app/') || to === 'clients/shared/api.ts') return true
+    if (to.startsWith('clients/app/') || ['clients/shared/api.ts', 'clients/shared/destination.ts', 'clients/shared/opening.ts'].includes(to)) return true
     if (['machine/machine.ts', 'machine/agents.ts', 'machine/services.ts', 'machine/memory/value.ts', 'machine/ports/content.ts', 'machine/ui/content.ts', 'machine/ui/input.ts'].includes(to)) return true
     if (from === 'clients/app/src/platform/mcp-app.ts') return ['@modelcontextprotocol/ext-apps/app-bridge', '@modelcontextprotocol/client'].includes(to)
     if (from.startsWith('clients/app/src/platform/') && (to.startsWith('expo/') || to.startsWith('expo-') || to === '@react-native-async-storage/async-storage')) return true

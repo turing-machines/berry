@@ -2,6 +2,8 @@ import { Api, ApiError, type Agent, type Instance, type Execution, type Page } f
 import type { Json } from '../../../machine/memory/value.ts'
 import {readPresentation} from '../../../machine/ui/content.ts'
 import { readContent, type Part } from '../../../machine/ports/content.ts'
+import { openDestination } from '../../shared/opening.ts'
+import type { Destination } from '../../shared/destination.ts'
 
 export interface Storage {
   read(key: string): Promise<string | null>
@@ -64,6 +66,7 @@ export class Conversation {
   readonly #api: Api
   readonly #storage: Storage
   readonly #identity: () => string
+  readonly #viewId: string
   readonly #listeners = new Set<() => void>()
   #lifetime = new AbortController()
   #stream: AbortController | undefined
@@ -79,8 +82,9 @@ export class Conversation {
   #previewSource:ResponseSource | undefined
   #writes: Promise<void> = Promise.resolve()
 
-  constructor(api: Api, storage: Storage, identity: () => string) {
-    this.#api = api; this.#storage = storage; this.#identity = identity
+  constructor(api: Api, storage: Storage, identity: () => string, viewId = 'main') {
+    if (!/^[A-Za-z0-9._:-]{1,128}$/.test(viewId)) throw new Error('Invalid client view identity')
+    this.#api = api; this.#storage = storage; this.#identity = identity; this.#viewId = viewId
   }
   // Presentation freshness is a disposable client fact, never an authored flag.
   // Claim once so switching views or closing a component cannot auto-open it again.
@@ -120,7 +124,9 @@ export class Conversation {
       await this.#writes.catch(() => {})
       lifetime.signal.throwIfAborted()
       const scope = `${this.#api.url}/${info.machineId}`
-      const selected = this.#selected ?? await this.#storage.read(`${scope}/selected-agent`) ?? info.entry
+      const viewScope = this.#viewId === 'main' ? scope : `${scope}/views/${this.#viewId}`
+      const selectedKey = `${viewScope}/selected-agent`
+      const selected = this.#selected ?? await this.#storage.read(selectedKey) ?? info.entry
       lifetime.signal.throwIfAborted()
       let instance = instances.find(item => item.id === selected)
       const listed = info.agents.find(agent => instance ? agent.instanceId === instance.id || agent.target === instance.target : agent.id === selected)
@@ -143,8 +149,8 @@ export class Conversation {
       this.#startup = info.entry
       // Before launch a draft belongs to the launcher entry. Once launched,
       // the initial execution owns it, including after update or removal.
-      const pendingKey = agent.id === info.entry ? scope : `${scope}/agents/${agent.id}`
-      let key = instance && agent.id !== info.entry ? `${scope}/instances/${instance.id}` : pendingKey
+      const pendingKey = agent.id === info.entry ? viewScope : `${viewScope}/agents/${agent.id}`
+      let key = instance && agent.id !== info.entry ? `${viewScope}/instances/${instance.id}` : pendingKey
       let text = await this.#storage.read(key)
       if (text === null && instance && instance.id === agent.instanceId) {
         const pending = await this.#storage.read(pendingKey)
@@ -160,16 +166,25 @@ export class Conversation {
       // draft/receipt when its execution predates the retained machine origin.
       const sequence = saved.executionId?.split('/execution/')[1]
       this.#saved = info.generation > 0 && (sequence === undefined || Number(sequence) <= info.generation) ? { draft: empty } : saved
-      const id = instance?.executionId ?? (agent.conversation ? agent.executionId ?? (open && agent.available ? await this.#api.openAgent(agent.id, lifetime.signal) : undefined) : undefined)
+      let id = instance?.executionId ?? (agent.conversation ? agent.executionId : undefined)
+      if (!id && open && agent.conversation && agent.available) {
+        const opened = await openDestination(this.#api, {
+          kind: 'agent', machineId: info.machineId, selectionId: agent.id, action: 'open',
+        }, lifetime.signal, this.#identity(), undefined, { machineId: info.machineId, generation: info.generation })
+        instances = await this.#api.instances(lifetime.signal)
+        instance = instances.find(item => item.id === opened.id)
+        id = instance?.executionId
+        if (!id) throw new Error('Opened agent instance did not expose an execution')
+      }
       if (id && !instance) {
         instances = await this.#api.instances(lifetime.signal)
         instance = instances.find(item => item.executionId === id)
       }
       lifetime.signal.throwIfAborted()
-      if (instance && agent.id !== info.entry) key = `${scope}/instances/${instance.id}`
+      if (instance && agent.id !== info.entry) key = `${viewScope}/instances/${instance.id}`
       this.#key = key
       this.#saved = { ...this.#saved, executionId: id }
-      await this.#write(`${scope}/selected-agent`, this.#selected)
+      await this.#write(selectedKey, this.#selected)
       lifetime.signal.throwIfAborted()
       this.#cursor = 0
       this.#previewId = undefined
@@ -230,7 +245,10 @@ export class Conversation {
       const requestId = await this.#storage.read(key) || this.#identity()
       await this.#write(key, requestId)
       signal.throwIfAborted()
-      const instance = await this.#api.startAgent(id, requestId, signal)
+      const instance = (await openDestination(this.#api, {
+        kind: 'agent', machineId: this.#snapshot.machineId!, selectionId: id, action: 'new'
+      }, signal, requestId, undefined, this.#snapshot.generation === undefined
+        ? { machineId: this.#snapshot.machineId! } : { machineId: this.#snapshot.machineId!, generation: this.#snapshot.generation })).id
       signal.throwIfAborted()
       this.#selected = instance
       this.#publish({selecting: true})
@@ -241,6 +259,18 @@ export class Conversation {
     } catch (error) {
       if (!signal.aborted) this.#publish({ error: errorText(error) })
     } finally { this.#publish({ launching: false }) }
+  }
+
+  async openDestination(destination: Destination): Promise<void> {
+    const machineId = this.#snapshot.machineId
+    if (this.#snapshot.status !== 'connected' || machineId === undefined) throw new Error('Connect to a machine before opening a destination')
+    if (destination.machineId !== machineId) throw new Error('Destination belongs to another machine')
+    if (destination.kind === 'prepared') throw new Error('Prepared exports must be launched from the development surface')
+    const result = await openDestination(this.#api, destination, this.#lifetime.signal, this.#identity(), undefined,
+      this.#snapshot.generation === undefined ? { machineId } : { machineId, generation: this.#snapshot.generation })
+    await this.refreshAgents()
+    if (result.target !== 'instance') throw new Error('Destination did not produce an instance')
+    await this.selectInstance(result.id)
   }
 
   async refreshAgents(reportError = true): Promise<void> {
@@ -396,10 +426,12 @@ export class Conversation {
       this.#saved = { draft: empty }
       await this.#writes.catch(() => {})
       const scope = `${this.#api.url}/${machineId}`
-      const keys = new Set([scope, ...(this.#snapshot.agents ?? []).filter(agent => agent.id !== this.#startup).map(agent => `${scope}/agents/${agent.id}`),
-        ...(this.#snapshot.instances ?? []).map(instance => `${scope}/instances/${instance.id}`)])
+      const viewScope = this.#viewId === 'main' ? scope : `${scope}/views/${this.#viewId}`
+      const keys = new Set([viewScope, ...(this.#snapshot.agents ?? []).filter(agent => agent.id !== this.#startup).map(agent => `${viewScope}/agents/${agent.id}`),
+        ...(this.#snapshot.instances ?? []).map(instance => `${viewScope}/instances/${instance.id}`)])
       for (const key of keys) await this.#storage.write(key, JSON.stringify(this.#saved))
-      await this.#storage.write(`${scope}/selected-agent`, '')
+      const key = this.#viewId === 'main' ? `${scope}/selected-agent` : `${scope}/views/${this.#viewId}/selected-agent`
+      await this.#storage.write(key, '')
       this.#selected = undefined
       signal.throwIfAborted()
       await this.connect()
