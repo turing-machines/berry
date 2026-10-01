@@ -74,7 +74,7 @@ export default async function(input, tools, context) {
         return progress(input, state, 'Plan needs correction.', false, [error.message])
       }
       const assessment = await review({phase: 'plan', goal: input.goal, context: input.context ?? [],
-        requirement: 'The plan covers the exact request with complete, testable obligations and useful bounded changes.', plan})
+        requirement: 'The plan covers the exact request with complete, executable obligations and useful bounded changes. The verifier operates candidate services, files and browser Tools; it cannot restart its owning machine. External verification belongs to its caller only when explicitly assigned in the original request.', plan})
       if (assessment.decision !== 'accepted') {
         state.feedback = [{plan, assessment}]
         return progress(input, state, 'Plan is not accepted.', assessment.decision === 'blocked', ['Plan review: ' + assessment.decision])

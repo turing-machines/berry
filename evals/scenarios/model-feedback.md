@@ -71,10 +71,10 @@ npm run eval -- run evals/scenarios/model-feedback.ts --resource eval-laptop
 ```
 
 It runs the shipped routines through an isolated native machine with Jev.
-Twenty-two complete contrasting cases cover ordinary versus new or existing work,
+Twenty-four complete contrasting cases cover ordinary versus new or existing work,
 ambiguous/incomplete discovery, plan-only completion, missing verification,
 missing authority, uncertain effects, plan acceptance, stale evidence, actual
-defects, invalid derived obligations, identity-only assembly acceptance and five UI guide selections. The fixture
+defects, invalid derived obligations, identity-only assembly acceptance, internal versus explicitly external host-restart ownership, and five UI guide selections. The fixture
 contains synthetic observations explicitly for interpreting decisions; it does
 not manufacture acceptance evidence for an application. Every outcome and full
 History is retained by the ordinary evaluation harness.
@@ -104,3 +104,9 @@ This is focused regression evidence. There is no before/after randomized study,
 claim of universal model reliability, end-to-end Agent Builder quality result or
 desktop product acceptance in this audit. More informative feedback must still
 fit the selected model's measured admission limits and be evaluated on real tasks.
+
+The routing/flow follow-up passed 24/24 decisions at
+`/tmp/berry-eval-aKvETp/trials/001`, with 44,962 reported input and 4,962 output
+tokens. The two new cases distinguish an impossible internal host restart from
+one explicitly assigned to an external evaluator. Neither case drops the
+original requirement or certifies an unobserved restart.

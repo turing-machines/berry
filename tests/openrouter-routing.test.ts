@@ -45,7 +45,7 @@ async function until(check: () => boolean) {
   assert.fail('The fixture did not reach the expected boundary')
 }
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, route = connection) {
   const requests: {body: Record<string, any>; response: ServerResponse}[] = []
   const server = createServer(async (request, response) => {
     const bytes: Buffer[] = []
@@ -56,12 +56,12 @@ async function fixture(t: TestContext) {
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const origin = `http://127.0.0.1:${(server.address() as {port: number}).port}`
   const clock = new ManualClock()
-  const descriptor = parseModelCatalog(source, [connection]).models[0] as GenerationDescriptor
+  const descriptor = parseModelCatalog(source, [route]).models[0] as GenerationDescriptor
   const adapter = new OpenRouterGeneration(descriptor, 'fixture-key', (url, init) =>
     fetch(new URL(new URL(String(url)).pathname, origin), init), clock)
-  const catalog = new ModelCatalog([{descriptor, generation: adapter}], [connection])
+  const catalog = new ModelCatalog([{descriptor, generation: adapter}], [route])
   const definition = parseRoutine('---\nname: witness\ndescription: Exercise provider routing.\nmodel:\n  select:\n    operation: generation\n    interaction: stream\n---\nComplete the request.')
-  const routine = composeRoutines([definition], catalog, [], [connection]).routines[0]!
+  const routine = composeRoutines([definition], catalog, [], [route]).routines[0]!
   const c = await setup([...catalog.bindings, routine.binding])
   t.after(async () => {await c.control.close(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve()))})
   const id = await c.control.start('witness', 'Hello', routine.permissions, limits)
@@ -197,4 +197,51 @@ test('router fallback evidence survives a metadata-only final SSE chunk', async 
   })
   assert.equal(result.isError, false)
   assert.deepEqual((readGeneration(result.content).metadata as Record<string, Json>).routing, routing)
+})
+
+test('ordinary Luna permits compatible fallback while tool subsets resolve to the preserved pinned connection', () => {
+  const catalog = models(source, {openrouter: 'fixture'}, async () => {throw new Error('No dispatch during selection')})
+  for (const interaction of ['request', 'stream'] as const) {
+    const selected = catalog.resolve({select: {operation: 'generation', interaction}}, needs)
+    assert.equal(selected.descriptor.connection, 'openrouter-gpt-6-luna-routed' + (interaction === 'stream' ? '-stream' : ''))
+    const prepared = selected.generation.prepare(input, selected.settings) as any
+    assert.equal(prepared.body.provider.allow_fallbacks, true)
+    assert.equal(prepared.body.provider.only, undefined)
+    assert.equal(prepared.body.provider.require_parameters, true)
+    assert.equal(prepared.body.provider.sort, 'latency')
+    const subset = catalog.resolve({select: {operation: 'generation', interaction, tool_choice: ['allowed_tools']}}, needs)
+    assert.equal(subset.descriptor.connection, 'openrouter-gpt-6-luna' + (interaction === 'stream' ? '-stream' : ''))
+    const exact = subset.generation.prepare({...input, tools: [{name: 'echo', description: 'Echo', input: {type: 'string'}}],
+      toolChoice: {type: 'allowed_tools', tools: ['echo']}}, subset.settings) as any
+    assert.deepEqual(exact.body.provider, {allow_fallbacks: false, only: ['openai'], require_parameters: true})
+  }
+})
+
+test('Luna timeout retains safe upstream evidence and the next recorded attempt permits a different provider', {timeout: 10000}, async t => {
+  const c = await fixture(t, 'openrouter-gpt-6-luna-routed-stream'), first = await c.request(0)
+  first.response.writeHead(200, {'content-type': 'text/event-stream'})
+  first.response.write(`data: ${JSON.stringify({id: 'gen-stalled', model: 'openai/gpt-6-luna', provider: 'OpenAI',
+    openrouter_metadata: {attempt: 1, region: 'LAX', request_body: 'PRIVATE',
+      endpoints: {total: 7, available: [{provider: 'OpenAI', selected: true, secret: 'PRIVATE'}]}},
+    choices: [{index: 0, delta: {role: 'assistant', reasoning: 'working'}, finish_reason: null}]})}\n\n`)
+  await until(() => [...c.clock.pending.values()].some(wait => wait.at === c.clock.now() + 30000))
+  await delay(30)
+  c.clock.advance(30000)
+  await until(() => c.control.view(c.id).calls[0]!.outcome !== null)
+  const failure = c.control.view(c.id).calls[0]!.outcome!.content as any
+  assert.equal(failure.metadata.id, 'gen-stalled')
+  assert.equal(failure.metadata.provider, 'OpenAI')
+  assert.equal(failure.metadata.routing.endpoints.total, 7)
+  assert.equal(JSON.stringify(failure).includes('PRIVATE'), false)
+  await until(() => c.clock.pending.size > 0)
+  c.clock.advance(2000)
+  const second = await c.request(1)
+  assert.deepEqual(second.body, first.body)
+  assert.equal(second.body.provider.allow_fallbacks, true)
+  second.response.writeHead(200, {'content-type': 'text/event-stream'})
+  second.response.end(`data: ${JSON.stringify({id: 'gen-backup', provider: 'Azure', model: 'openai/gpt-6-luna',
+    choices: [{index: 0, delta: {role: 'assistant', content: 'READY'}, finish_reason: 'stop'}]})}\n\ndata: [DONE]\n\n`)
+  assert.deepEqual(await c.running, {status: 'completed', content: 'READY'})
+  const result = c.control.view(c.id).calls[1]!.outcome!.content as any
+  assert.equal(result.metadata.provider, 'Azure')
 })

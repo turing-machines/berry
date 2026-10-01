@@ -1,6 +1,8 @@
 # Configured generation and classification connections; rates are dated list prices.
 # Credentials are supplied by the host. A listed model does not establish account access.
 preference:
+  - openrouter-gpt-6-luna-routed-stream
+  - openrouter-gpt-6-luna-routed
   - openrouter-gpt-6-luna-stream
   - openrouter-gpt-6-luna
   - openrouter-opus-5.5-stream
@@ -19,6 +21,186 @@ preference:
   - openrouter-jev
   - openrouter-gemini
 models:
+  - connection: openrouter-gpt-6-luna-routed
+    version: openai-chat-sdk-v4-media
+    provider: openrouter
+    id: openai/gpt-6-luna
+    operation: generation
+    input_modalities:
+      - text
+      - image
+      - file
+    output_modalities:
+      - text
+    interaction: request
+    tools: true
+    tool_choice:
+      - auto
+      - none
+    structured_output: true
+    context_length: 1050000
+    max_output_tokens: 128000
+    settings:
+      type: object
+      properties:
+        max_output_tokens:
+          type: integer
+          minimum: 1
+          maximum: 128000
+        effort:
+          enum:
+            - none
+            - low
+            - medium
+            - high
+            - xhigh
+            - max
+      required:
+        - max_output_tokens
+      additionalProperties: false
+    defaults:
+      max_output_tokens: 16384
+      effort: medium
+      extra_body:
+        provider:
+          allow_fallbacks: true
+          sort: latency
+          preferred_max_latency:
+            p90: 10
+    pricing:
+      - quantity: input_tokens
+        unit: million_tokens
+        currency: USD
+        amount: '0.1'
+      - quantity: output_tokens
+        unit: million_tokens
+        currency: USD
+        amount: '0.5'
+      - quantity: input_cache_read
+        unit: million_tokens
+        currency: USD
+        amount: '0.01'
+      - quantity: input_cache_write
+        unit: million_tokens
+        currency: USD
+        amount: '0.125'
+      - quantity: input_tokens
+        unit: million_tokens
+        currency: USD
+        amount: '0.2'
+        min_prompt_tokens: 272000
+      - quantity: output_tokens
+        unit: million_tokens
+        currency: USD
+        amount: '0.75'
+        min_prompt_tokens: 272000
+      - quantity: input_cache_read
+        unit: million_tokens
+        currency: USD
+        amount: '0.02'
+        min_prompt_tokens: 272000
+      - quantity: input_cache_write
+        unit: million_tokens
+        currency: USD
+        amount: '0.25'
+        min_prompt_tokens: 272000
+    source: https://openrouter.ai/api/v1/models/openai/gpt-6-luna/endpoints
+    observed_at: '2026-10-01'
+  - connection: openrouter-gpt-6-luna-routed-stream
+    version: openai-chat-stream-sdk-v4-media
+    provider: openrouter
+    id: openai/gpt-6-luna
+    operation: generation
+    input_modalities:
+      - text
+      - image
+      - file
+    output_modalities:
+      - text
+    interaction: stream
+    port:
+      input: false
+      output: true
+      limits:
+        messages: 8192
+        bytes: 8388608
+        pending: 1
+    tools: true
+    tool_choice:
+      - auto
+      - none
+    structured_output: true
+    context_length: 1050000
+    max_output_tokens: 128000
+    settings:
+      type: object
+      properties:
+        max_output_tokens:
+          type: integer
+          minimum: 1
+          maximum: 128000
+        effort:
+          enum:
+            - none
+            - low
+            - medium
+            - high
+            - xhigh
+            - max
+      required:
+        - max_output_tokens
+      additionalProperties: false
+    defaults:
+      max_output_tokens: 16384
+      effort: medium
+      extra_body:
+        provider:
+          allow_fallbacks: true
+          sort: latency
+          preferred_max_latency:
+            p90: 10
+      stream_timeout:
+        first_data_ms: 30000
+        idle_ms: 30000
+    pricing:
+      - quantity: input_tokens
+        unit: million_tokens
+        currency: USD
+        amount: '0.1'
+      - quantity: output_tokens
+        unit: million_tokens
+        currency: USD
+        amount: '0.5'
+      - quantity: input_cache_read
+        unit: million_tokens
+        currency: USD
+        amount: '0.01'
+      - quantity: input_cache_write
+        unit: million_tokens
+        currency: USD
+        amount: '0.125'
+      - quantity: input_tokens
+        unit: million_tokens
+        currency: USD
+        amount: '0.2'
+        min_prompt_tokens: 272000
+      - quantity: output_tokens
+        unit: million_tokens
+        currency: USD
+        amount: '0.75'
+        min_prompt_tokens: 272000
+      - quantity: input_cache_read
+        unit: million_tokens
+        currency: USD
+        amount: '0.02'
+        min_prompt_tokens: 272000
+      - quantity: input_cache_write
+        unit: million_tokens
+        currency: USD
+        amount: '0.25'
+        min_prompt_tokens: 272000
+    source: https://openrouter.ai/api/v1/models/openai/gpt-6-luna/endpoints
+    observed_at: '2026-10-01'
   - connection: openrouter-opus-5.5
     version: openai-chat-sdk-v4-media
     provider: openrouter

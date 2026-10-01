@@ -20,7 +20,7 @@ const progress = {transition: 'complete', rounds: 5, problems: [], report: {
   summary: 'Verified.', phase: 'verified', artifacts: [], services: [], selections: [],
   requirements: [{id: 'goal', status: 'accepted'}],
 }}
-const delivered = {...progress.report, installed: [], summary: 'All declared requirements were verified. Selected 0 revision(s).'}
+const delivered = {...progress.report, installed: [], summary: 'All internal candidate requirements were verified. Selected 0 revision(s). Caller-owned external checks, if explicitly assigned in the original request, are not certified by this result.'}
 const answer = (content: string) => ({ role: 'assistant', content })
 const call = (args: Json = {}) => ({ ...answer('Checking.'), tool_calls: [
   { id: 'provider-call', type: 'function', function: { name: 'develop', arguments: JSON.stringify(args) } },

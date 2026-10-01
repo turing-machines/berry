@@ -35,3 +35,11 @@ leave its application service running, and explain how to open it. Test its
 actual UI-to-process-to-agent chain, editing, export and persistence before
 claiming it is complete. Leave one clearly identifiable application service;
 stop temporary debug services. Do not ask me to provide infrastructure details.
+
+Verification ownership: the evaluator outside your machine will stop and restart
+the whole isolated host after delivery and verify the saved presentation through
+the UI. Before delivery, verify page reload, stop/start of your owned application
+service with unchanged data, and its restoration configuration. Do not terminate
+the host running your own development work or claim the external restart check
+has already passed. The application's machine-restart requirement remains part
+of the external product acceptance.

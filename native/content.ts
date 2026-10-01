@@ -3,6 +3,8 @@ import { address, type Json } from '../machine/memory/value.ts'
 import { reference, type Reference } from '../machine/memory/memory.ts'
 import type { Target } from '../machine/control/call.ts'
 import { Context, type ContextTurn } from '../machine/context/context.ts'
+import type {GenerationInput} from '../machine/models/generation.ts'
+import {isObject} from '../utils/object.ts'
 
 export type Dependency = Readonly<{ target: Target; permissions: readonly string[]; name?: string; async?: boolean; output?: boolean }>
 export type ContentBindings = Readonly<{ content: Content; interfaces: ReadonlyMap<string, readonly Dependency[]>; readers: ReadonlySet<string> }>
@@ -22,11 +24,25 @@ export function contentTools(refs: readonly Reference[], bindings: ContentBindin
   return [...tools.values()]
 }
 
-export function contentMessages(context: Context, bindings: ContentBindings, permissions: readonly string[]) {
-  return context.references.map(ref => ({ id: `content:${ref.$ref}`, content: {
-    address: ref.$ref, value: bindings.content.get(ref.$ref),
-    tools: contentTools([ref], bindings, permissions).map(dependency => ({ ...dependency.target.definition, name: dependency.name! })),
-  } }))
+export function contentMessages(refs: readonly Reference[], input: GenerationInput, bindings: ContentBindings, permissions: readonly string[]) {
+  // Original exchanges remain exact. A held value needs another presentation
+  // only after its complete copy leaves the selected window (including an
+  // explicitly derived observation). Inspect the compiled view, not old turns
+  // hidden by compaction. Equality never grants an interface or read authority.
+  const copies = [
+    ...input.turns.flatMap(turn => [...turn.results, ...(turn.notifications ?? [])]),
+    ...(input.notifications ?? []),
+  ].filter(result => result.outcome.status === 'completed').map(result => result.outcome.content)
+  copies.push(...input.turns.flatMap(turn => turn.messages ?? []).map(message => message.content),
+    ...(input.messages ?? []).map(message => message.content))
+  return refs.flatMap(ref => {
+    const value = bindings.content.get(ref.$ref)
+    const present = copies.some(copy => isObject(copy) && 'address' in copy && 'value' in copy
+      && copy.address === ref.$ref && copy.value !== undefined && address(copy.value as Json) === ref.$ref)
+    const tools = contentTools([ref], bindings, permissions).map(dependency => ({ ...dependency.target.definition, name: dependency.name! }))
+    return [{id: `content:${ref.$ref}`, content: {address: ref.$ref,
+      ...(present ? {notice: 'The complete value is already present in the selected history. These are its currently granted callable interfaces.'} : {value}), tools}}]
+  })
 }
 
 export function retainContent(context: Context, turn: ContextTurn, bindings: ContentBindings,

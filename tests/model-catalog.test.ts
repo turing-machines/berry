@@ -14,7 +14,7 @@ test('new generation selections prefer Luna for each interaction while classific
   const catalog = models(source, {openrouter: 'fixture'}, send)
   for (const interaction of ['request', 'stream'] as const) {
     assert.equal(catalog.resolve({select: {operation: 'generation', interaction}}, needs).descriptor.connection,
-      'openrouter-gpt-6-luna' + (interaction === 'stream' ? '-stream' : ''))
+      'openrouter-gpt-6-luna-routed' + (interaction === 'stream' ? '-stream' : ''))
   }
   assert.equal(catalog.resolve({select: {operation: 'classification'}}, {operation: 'classification'}).descriptor.connection, 'openrouter-jev')
   assert.equal(catalog.resolve({provider: 'openrouter', id: 'deepseek/deepseek-v4.1-flash'}, needs).descriptor.id, 'deepseek/deepseek-v4.1-flash')

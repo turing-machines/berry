@@ -185,7 +185,7 @@ changed variant. Do not combine different revisions into five consecutive passes
 ## Add a scenario
 
 The model-feedback scenario exercises the unchanged shipped routing, task review,
-builder review and UI selection routines with twenty-two complete contrastive inputs:
+builder review and UI selection routines with twenty-four complete contrastive inputs:
 
 ```sh
 npm run eval -- run evals/scenarios/model-feedback.ts --resource eval-laptop

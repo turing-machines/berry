@@ -221,7 +221,7 @@ export class OpenRouterGeneration implements Generation {
     } catch (error) {
       call.signal.throwIfAborted()
       if (!(error instanceof StreamError) || !error.response) throw error
-      return { isError: true, content: { ...error.response, diagnostic: errorDiagnostic(error) } }
+      return { isError: true, content: { ...error.response, metadata: error.metadata, diagnostic: errorDiagnostic(error) } }
     }
     if (body?.error) {
       // A contradictory completion/error envelope is not permission to replay

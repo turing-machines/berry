@@ -264,16 +264,17 @@ export class ModelRoutine {
       context: context.observation,
       ...(at !== undefined && previousAt !== undefined && at >= previousAt ? {previous_cycle_ms: at - previousAt} : {}),
     })
-    const presented = [...(this.#content ? contentMessages(context, this.#content, this.permissions) : []), ...retained]
     const callModes = retry ? state.callModes : Object.fromEntries([...offered].map(([name, dependency]) => [name, dependency.async ? 'async' as const : 'sync' as const]))
-    const prepared = context.compile({ instructions: this.#source.instructions, ...(input === undefined ? {} : { input }),
+    let prepared = context.compile({ instructions: this.#source.instructions, ...(input === undefined ? {} : { input }),
       ...(notifications.length ? {notifications} : {}),
       ...(observed === undefined ? {} : { budget: observed }),
       ...(observation === undefined ? {} : { observation }),
-      ...(presented.length ? { messages: presented } : {}),
+      ...(retained.length ? { messages: retained } : {}),
       ...(callModes === undefined ? {} : {callModes}),
       tools, ...(toolChoice === 'auto' ? {} : {toolChoice}),
       ...(source.definition.output === undefined || !this.#transfer && state.outstanding?.length ? {} : { output: source.definition.output }) })
+    if (this.#content && context.references.length) prepared = {...prepared,
+      messages: [...contentMessages(context.references, prepared, this.#content, this.permissions), ...retained]}
     if (this.#configuration && state.configuration === undefined) {
       const dependency = this.#configuration.dependency
       // The policy is an ordinary child call. Its accepted decision and the

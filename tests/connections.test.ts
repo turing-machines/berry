@@ -34,7 +34,12 @@ const output = {type:'object',properties:{route:{type:'object',properties:{choic
   oneOf:[{const:'guide',description:'Relevant guidance'},{const:'other',description:'Other guidance'}]}},required:['choice'],additionalProperties:false}},required:['route'],additionalProperties:false}
 const selected = {route:{choice:'guide'}}
 const next = {to:'load',input:{from:{select:'$.output.route.choice',cases:{guide:taggedRef('guide'),other:taggedRef('other')}}}}
-const references = (input:GenerationInput) => input.messages?.filter(message=>message.id.startsWith('content:')) ?? []
+const references = (input:GenerationInput) => input.messages?.filter(message=>message.id.startsWith('content:')).map(message => {
+  const content = message.content as any
+  const receipt = input.turns.flatMap(turn => turn.results).map(result => result.outcome.content as any)
+    .find(result => result?.address === content.address && result.value !== undefined)
+  return {...message, content: {...content, value: content.value ?? receipt?.value}}
+}) ?? []
 const budget = () => ({calls:40,steps:100,concurrency:4,deadline:Date.now()+30000})
 
 function fixture(respond:(input:GenerationInput)=>GenerationResult, choose: string | ((criteria: Record<string, Json>) => string) = 'guide') {

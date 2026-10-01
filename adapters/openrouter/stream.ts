@@ -7,13 +7,16 @@ import { transportError } from '../models/transport.ts'
 import { generationError } from './error.ts'
 import type { APIError } from '../../machine/models/error.ts'
 import type {StreamTimeout} from './timeout.ts'
+import {streamMetadata} from './metadata.ts'
 
 export class StreamError extends Error {
   readonly response: APIError | undefined
-  constructor(message: string, cause: Error, response?: APIError) {
-    super(message, { cause })
+  readonly metadata: Record<string, Json>
+  constructor(message: string, cause: Error, response?: APIError, metadata: Record<string, Json> = {}) {
+    super(message + (Object.keys(metadata).length ? '; metadata=' + encode(metadata) : ''), { cause })
     this.name = 'StreamError'
     this.response = response
+    this.metadata = metadata
   }
 }
 
@@ -215,6 +218,6 @@ export async function streamCompletion(stream: AsyncIterable<unknown> & Readonly
       {name: 'APIError', ...(response.error.status === null ? {} : {code: response.error.status})}) : sanitized
     const unpublished = published === 0 && sequence === 0 && finish === null && !message.refusal
     throw new StreamError(`Model stream failed during ${failure ? 'publish' : stage}; elapsed_ms=${Math.max(0, clock.now() - started)}, idle_ms=${Math.max(0, clock.now() - lastChunk)}, received_chars=${received}, published_chars=${published}, pending_tool_calls=${calls.size}, finish_reason=${finish ?? 'none'}`,
-      cause, unpublished ? response : undefined)
+      cause, unpublished ? response : undefined, streamMetadata(result))
   } finally { timer?.abort(); stream.controller.abort(); await iterator.return?.(); await publication.catch(() => {}) }
 }

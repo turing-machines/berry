@@ -17,7 +17,8 @@ import { importBundle, exportBundle } from '../machine/memory/bundle.ts'
 import { compose } from '../composition/compose.ts'
 import type { Json } from '../machine/memory/value.ts'
 import { setup, limits, FaultStore, flush, tool } from './helpers.ts'
-import { contentToolName } from '../native/content.ts'
+import { contentToolName, contentMessages } from '../native/content.ts'
+import {Context} from '../machine/context/context.ts'
 import { targetOf } from '../machine/control/step.ts'
 import { loadSources } from '../composition/load.ts'
 import {OpenRouterGeneration} from '../adapters/openrouter/generation.ts'
@@ -43,7 +44,12 @@ const guide = (suffix = 'original') => source('guide', `GUIDANCE_${suffix}: use 
   { model: { select: { operation: 'generation' } }, tools: ['check'] })
 const check = (suffix = 'original') => source('check', `export default function(input) { return input + ' ${suffix}' }`, { language: 'javascript' })
 const refIn = (input: GenerationInput) => /reference: (sha256:[0-9a-f]{64})/.exec(input.instructions)![1]!
-const loaded = (input: GenerationInput) => input.messages?.filter(message => message.id.startsWith('content:')).map(message => message.content as any) ?? []
+const loaded = (input: GenerationInput) => input.messages?.filter(message => message.id.startsWith('content:')).map(message => {
+  const content = message.content as any
+  const receipt = input.turns.flatMap(turn => turn.results).map(result => result.outcome.content as any)
+    .find(result => result?.address === content.address && result.value !== undefined)
+  return {...content, value: content.value ?? receipt?.value}
+}) ?? []
 const offered = (input: GenerationInput) => input.tools.find(tool => tool.description === 'Description of check')!.name
 function fixture(respond: (input: GenerationInput, index: number) => GenerationResult) {
   const requests: GenerationInput[] = []
@@ -75,6 +81,36 @@ function directory(t: TestContext) {
   return path
 }
 const budget = () => ({ calls: 30, steps: 60, concurrency: 4, deadline: Date.now() + 20000 })
+
+test('held content has one complete presentation and returns after window selection without changing evidence', () => {
+  const memory = new Memory(), value = {text: 'EXACT_CONTENT_WITNESS'}, ref = memory.put(value)
+  const bindings = {content: new Content(ref => memory.get(ref), ref), interfaces: new Map(), readers: new Set<string>()}
+  const receipt = {address: ref, value, retain: true}
+  const context = new Context().append({id: 'load-turn', response: call({name: 'load', args: {from: ref}}),
+    results: [{id: 'call-0', outcome: {status: 'completed', content: receipt}}]}).retain(reference(ref))
+  for (const selected of [context, context.select({start: 1, summary: 'Earlier work.'}),
+    context.select({start: 0, observations: [{turn: 'load-turn', call: 'call-0', description: 'Earlier loading completed.'}]})]) {
+    const restored = new Context(JSON.parse(JSON.stringify(selected.state)))
+    const messages = contentMessages(restored.references, restored.compile({instructions: '', tools: []}), bindings, [])
+    const prepared = restored.compile({instructions: 'Continue.', tools: [], messages})
+    assert.equal(JSON.stringify(prepared).split('EXACT_CONTENT_WITNESS').length - 1, 1)
+    assert.deepEqual(restored.turns[0]!.results[0]!.outcome.content, receipt, 'Original receipts remain complete after selection and restoration')
+  }
+  const input = context.compile({instructions: '', tools: []})
+  assert.equal((contentMessages(context.references, input, bindings, [])[0]!.content as any).value, undefined)
+  assert.deepEqual(contentMessages(context.retain(reference(ref), false).references, input, bindings, []), [])
+  for (const delivered of [
+    {notifications: [{id: 'async-load', outcome: {status: 'completed' as const, content: receipt}}]},
+    {messages: [{id: 'delivered-load', content: receipt}]},
+  ]) {
+    const visible = {instructions: '', tools: [], turns: [], ...delivered}
+    const messages = contentMessages(context.references, visible, bindings, [])
+    assert.equal((messages[0]!.content as any).value, undefined)
+  }
+  const falseReceipt = {...receipt, value: {text: 'A different value'}}
+  const falseCopy = {...input, turns: [], messages: [{id: 'wrong-content', content: falseReceipt}]}
+  assert.deepEqual((contentMessages(context.references, falseCopy, bindings, [])[0]!.content as any).value, value)
+})
 
 test('loading content and compacting opaque reasoning retain completed effects through public replay', async () => {
   for (const compact of [false, true]) {
@@ -219,6 +255,7 @@ test('address possession cannot expose an ungranted interface; instruction text 
   const f = fixture((input, index) => index === 0 ? call({ name: 'load', args: { from: ref } }) : (() => {
     assert.equal(loaded(input).length, 1)
     assert.deepEqual(input.tools.map(tool => tool.name), ['load'])
+    assert.equal((input.turns[0]!.results[0]!.outcome.content as any).address, ref)
     assert.deepEqual(loaded(input)[0].tools, [])
     return answer('Read without authority')
   })())

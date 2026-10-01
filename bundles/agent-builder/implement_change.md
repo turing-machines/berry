@@ -120,6 +120,12 @@ capability is unavailable, return blocked with the specific missing capability.
 Neither situation is a reason to fabricate roots, build a placeholder bundle or
 repeat unchanged discovery. Preserve existing candidates and completed effects.
 You may run focused syntax/build checks; the verifier owns acceptance journeys.
+Use plan.discovery as the planner's handoff, not as acceptance evidence. Reuse
+known workspace paths and design choices; refresh facts only when this change
+can invalidate them. Load a guide needed for this routine's work, but do not run
+pattern selection again for an already selected design or list known empty
+directories. write_file creates missing parent directories; a separate directory
+call is only needed when the empty directory itself is required.
 Do not spend this stage browsing and polishing the whole application.
 Keep source files in the workspace and capture exact files with build_agent.
 Retain authored process/UI files as resources. Prepare once for exact service

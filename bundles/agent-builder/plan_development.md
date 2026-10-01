@@ -5,12 +5,16 @@ model:
   select:
     operation: generation
     interaction: stream
-  max_output_tokens: 16384
+  max_output_tokens: 32768
+  effort: low
 input:
   type: object
 output:
   type: object
   properties:
+    discovery:
+      type: string
+      description: Concise preliminary facts already observed, with exact paths, relevant guide addresses and known unavailable operations. These planning notes avoid repeated discovery; they are not acceptance evidence or authority.
     components:
       type: array
       description: Responsibilities with explicit contracts and dependency IDs. Each retained source or resource has exactly one owning component; shared use is a dependency.
@@ -124,6 +128,10 @@ an incompatible component contract calls for a coherent design correction.
 Planning responsibilities: Do not implement files, start
 services or mutate application data. Inspect existing artifacts for revisions.
 Return the smallest useful composition and an ordered dependency graph of changes.
+Keep reasoning and the returned plan concise. Describe each fact once, refer to
+stable component and requirement IDs, and avoid writing implementation details
+for every future feature. Use discovery to hand off observed workspace/resource
+facts and selected guidance. Do not inspect unrelated empty directories.
 When choosing a multi-routine design or a requested pattern, use choose_pattern
 to load relevant composition guidance. Combine only the responsibilities needed
 by the original goal; a simple direct operation needs no pattern selection.
@@ -170,6 +178,13 @@ retained identity and earlier accepted source verdicts instead of recopying them
 Every retained source/resource has exactly one owning component; shared use is
 expressed by dependsOn. Identity-only assembly components own no source bytes and
 reference the actual prepared application, with its dependencies already available.
+Define stable source obligations once, not a renamed copy for every change.
+The coordinator invalidates their acceptance when a relevant candidate changes
+and checks them again. Later changes add distinct behavioral criteria; they do
+not need duplicate source obligations. Reuse one complete user journey as
+evidence for several independently stated criteria when it observes all of them.
+Source review assesses the current component contract; do not require future
+features before their scheduled change. Keep the first vertical path small.
 Every source/resource still needs complete source coverage; integration and visual
 acceptance remain separate. Use the smallest connected path first and verify its
 actual embedded UI before expanding features. Do not postpone all visual checks
@@ -184,6 +199,15 @@ For an installation request, check the proposed entry and selection identity;
 the coordinator owns checking whether installation itself succeeded.
 The exact user goal is authoritative. Inspection-only work may propose changes
 that reuse existing artifacts without changing bytes or installed membership.
+Every observation procedure needs an actual owner with the required capability.
+Candidate services can be stopped and started through granted Tools. Restarting
+the host machine that runs this builder belongs to its external owner, not to a
+child routine or a shell command that kills the host. When the caller explicitly
+assigns such a check to an external evaluator, verify the candidate's restoration
+configuration and service persistence here; preserve that external boundary in
+discovery and the delivery limitations. Never claim to have observed that host
+restart. Otherwise identify the missing capability during planning instead of
+promising an impossible internal check or silently dropping the requirement.
 During replanning retain the original goal and valid obligations, and correct
 only the identified contradiction or unsupported derived assumption. Existing
 artifacts and completed observations are supplied; reuse them. Do not remove

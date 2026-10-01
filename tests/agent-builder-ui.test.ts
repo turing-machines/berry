@@ -43,9 +43,9 @@ test('shipped Agent Builder creates, tests and revises mixed agents through shar
   await client.select(developer.id)
   assert.equal(fixture.requests.length, 0, 'Selecting a developer starts no inference')
   const developerExecution = client.snapshot().executionId!
-  await send('Create a notebook agent.', 'All declared requirements were verified. Selected 1 revision(s).')
+  await send('Create a notebook agent.', 'All internal candidate requirements were verified. Selected 1 revision(s). Caller-owned external checks, if explicitly assigned in the original request, are not certified by this result.')
   assert.deepEqual(client.snapshot().messages.filter(message => message.role === 'assistant').map(message => message.content),
-    ['Checking the requested agent.', 'Waiting for accepted work.', 'All declared requirements were verified. Selected 1 revision(s).'])
+    ['Checking the requested agent.', 'Waiting for accepted work.', 'All internal candidate requirements were verified. Selected 1 revision(s). Caller-owned external checks, if explicitly assigned in the original request, are not certified by this result.'])
   const work = fixture.machine.executions.find(execution => execution.target.definition.name === 'develop')!
   assert.deepEqual(work.calls.filter(call => call.target?.kind === 'step').map(call => call.target!.definition.name), ['advance_development'])
   assert.ok(!fixture.machine.executions.some(execution => execution.rootId === work.rootId && execution.target.definition.name === 'task'))
@@ -70,7 +70,7 @@ test('shipped Agent Builder creates, tests and revises mixed agents through shar
   await client.edit({ text: 'Keep this draft', attachments: [] })
   await client.select(developer.id)
   assert.equal(client.snapshot().executionId, developerExecution)
-  await send('Revise the notebook prefix.', 'All declared requirements were verified. Selected 1 revision(s).')
+  await send('Revise the notebook prefix.', 'All internal candidate requirements were verified. Selected 1 revision(s). Caller-owned external checks, if explicitly assigned in the original request, are not certified by this result.')
   const revisionWork = fixture.machine.executions.findLast(execution => execution.target.definition.name === 'plan_development')!
   const revisionInput = await fixture.machine.value(revisionWork.input!) as {goal: string; previous: {artifacts: {root: string}[]}}
   assert.equal(revisionInput.goal, 'Revise the notebook prefix.')

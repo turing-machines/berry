@@ -92,6 +92,23 @@ rationale, primary evidence, and decision criteria.
 
 ## Current development decision: a fresh implementation
 
+Presentation routing repair (2026-10-01): ordinary Luna generation selects the
+new routed request/stream catalog connections, with gateway fallback permitted
+and latency preferred. Existing pinned OpenAI connections remain unchanged for
+accepted histories and the measured allowed_tools capability. Do not broaden
+that capability to unverified upstreams. Exact native retries retain their body,
+allowance and publication barriers; fallback permission is not a guarantee of a
+different upstream. Failed streams retain only allowlisted reported routing
+metadata and IDs, never arbitrary provider error bodies. Native content loading
+presents another full copy only when the exact loaded value is absent from the
+selected exchanges, messages and completion notices. Original history stays
+complete; compaction restores held content and grants remain independent.
+Builder plans hand off discovery, use stable source obligations revalidated on
+candidate changes, and identify who can execute each check. An explicitly
+caller-owned host restart is verified externally; internal candidate acceptance
+never certifies that restart. The presentation evaluator still performs it.
+See [routing and flow audit](evals/scenarios/presentations/routing-flow-audit.md).
+
 Explicit source namespaces (2026-10-01): the user selected declared logical
 names, analogous to C# namespaces, rather than names inferred from file paths.
 The frontmatter `name` is authoritative for every native source. Use qualified

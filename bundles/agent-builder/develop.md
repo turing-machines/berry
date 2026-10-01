@@ -59,6 +59,6 @@ export default async function(_, tools) {
       return finish(['Candidate verified; installation selection failed: ' + JSON.stringify(error.outcome.content)])
     }
   }
-  report.summary = 'All declared requirements were verified. Selected ' + report.installed.length + ' revision(s).'
+  report.summary = 'All internal candidate requirements were verified. Selected ' + report.installed.length + ' revision(s). Caller-owned external checks, if explicitly assigned in the original request, are not certified by this result.'
   return finish([])
 }
