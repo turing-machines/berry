@@ -1,0 +1,129 @@
+import assert from 'node:assert/strict'
+import {readFile} from 'node:fs/promises'
+import {setTimeout as delay} from 'node:timers/promises'
+import type {DesktopSession} from '../windows/session.ts'
+import {presentationDocument} from './presentation-document.ts'
+import {validatePresentationDocuments, type PresentationReport} from '../graders/presentations.ts'
+
+export default async function run(session: DesktopSession, input: {goal: string}) {
+  const report: PresentationReport = {status: 'failed', stage: 'setup', actions: [], documents: {}}
+  const {expect, signal} = session
+  const remaining = () => Math.max(1, session.deadline - Date.now())
+  try {
+    await session.connectLocal()
+    report.stage = 'developer'
+    await session.page.getByRole('button', {name: 'Agents', exact: true}).click()
+    await session.page.getByRole('button', {name: 'Open developer', exact: true}).click()
+    const composer = session.page.getByRole('textbox', {name: 'Message', exact: true})
+    await composer.fill(input.goal)
+    await composer.press('Enter')
+    const developer = (await session.api.instances(signal)).find(instance => instance.name === 'developer')
+    assert.ok(developer, 'Developer instance is missing')
+    let work
+    for (;;) {
+      signal.throwIfAborted()
+      const observation = await session.api.calls(developer.executionId, signal)
+      work = observation.calls.find(call => call.name === 'developer_work')
+      if (work?.outcome) break
+      const view = await session.api.inspect(developer.executionId, signal)
+      assert.equal(view.outcome, null, 'Developer terminated before reporting work')
+      await delay(2000, undefined, {signal})
+    }
+    await session.wait(() => session.api.inspect(developer.executionId, signal), view => view.status === 'idle' || view.outcome !== null)
+    await session.evidence.json('presentation/developer', {work, calls: await session.api.calls(developer.executionId, signal)})
+    // Acceptance is graded separately. A retained runnable candidate must still
+    // face the product checks when its independent development review refuses.
+    const services = await session.api.resource('services', signal) as {items: {id: string; name: string; driver: string; status: string; observation?: {url?: string}; configuration: {recipient?: unknown}}[]}
+    const running = services.items.filter(service => service.status === 'running' && service.observation?.url)
+    assert.equal(running.length, 1, 'Application service is missing or ambiguous')
+    const service = running[0]!
+    assert.equal(service.driver, 'process')
+    assert.ok(service.configuration.recipient, 'Application process has no native recipient')
+    report.service = {id: service.id, driver: service.driver}
+    await session.evidence.json('presentation/service', service)
+    const open = async () => {
+      await session.page.getByRole('button', {name: 'Resources', exact: true}).click()
+      await session.page.getByRole('button', {name: 'Open ' + service.name, exact: true}).click()
+      const frame = session.page.frameLocator(`iframe[title=${JSON.stringify(service.name)}]`)
+      await expect(frame.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable({timeout: remaining()})
+      return frame
+    }
+    let frame = await open()
+    const action = async (name: string, inference: boolean, execute: () => Promise<void>) => {
+      report.stage = name
+      const record = {name, inference, started: Date.now(), ended: 0}
+      report.actions.push(record)
+      try {await execute()} finally {record.ended = Date.now()}
+    }
+    const download = async (name: string) => {
+      const button = frame.getByRole('button', {name: 'Export PPTX', exact: true})
+      await expect(button).toBeEnabled({timeout: remaining()})
+      const pending = session.page.waitForEvent('download', {timeout: 60000})
+      await button.click()
+      const exported = await pending
+      assert.equal(await exported.failure(), null)
+      const path = await exported.path()
+      assert.ok(path)
+      const bytes = await readFile(path)
+      await session.evidence.save('presentation/' + name + '.pptx', bytes, 'application/vnd.openxmlformats-officedocument.presentationml.presentation')
+      report.documents[name] = await presentationDocument(session.page, bytes, signal)
+      await session.evidence.save('presentation/' + name + '.png', await session.page.screenshot(), 'image/png')
+    }
+    const select = (number: number) => frame.getByRole('button', {name: 'Slide ' + number, exact: true}).click()
+    const send = async (text: string) => {
+      await frame.getByRole('textbox', {name: 'Message', exact: true}).fill(text)
+      await frame.getByRole('button', {name: 'Send', exact: true}).click()
+    }
+    await action('create', true, async () => {
+      await send('Create a new presentation with exactly eight slides for a fictional neighborhood orchard launch. The audience is local volunteers. Include the purpose, audience, activities, a timeline, a sample budget clearly marked as fictional, risks, volunteer roles and next steps. Write useful presenter notes for every slide. Use your judgment and create it now without clarification.')
+      await expect(frame.getByRole('button', {name: 'Slide 8', exact: true})).toBeVisible({timeout: remaining()})
+      await download('created')
+    })
+    await action('manual', false, async () => {
+      await select(1)
+      const title = frame.getByRole('textbox', {name: 'Slide title', exact: true})
+      await title.fill('Human title retained')
+      await title.press('Tab')
+      await expect(title).toHaveValue('Human title retained')
+      await download('manual')
+    })
+    await action('edit', true, async () => {
+      await select(3)
+      await send('Change only the selected slide title to exactly: A better launch plan. Keep its other content and all other slides unchanged, including my manual edits. Apply the change now.')
+      await expect(frame.getByRole('textbox', {name: 'Slide title', exact: true})).toHaveValue('A better launch plan', {timeout: remaining()})
+      await download('edited')
+    })
+    await action('undo-redo', false, async () => {
+      await frame.getByRole('button', {name: 'Undo', exact: true}).click()
+      await download('undo')
+      await frame.getByRole('button', {name: 'Redo', exact: true}).click()
+      await download('redo')
+    })
+    await action('reload', false, async () => {
+      await session.page.reload()
+      await session.attachLocal()
+      frame = await open()
+      await download('reload')
+    })
+    await action('restart', false, async () => {
+      await session.close()
+      await session.launch()
+      await session.attachLocal()
+      frame = await open()
+      await download('restart')
+    })
+    await action('resume', true, async () => {
+      await select(4)
+      await send('Change only the selected slide title to exactly: Ready after restart. Keep every other field and every other slide unchanged. Apply the edit now.')
+      await expect(frame.getByRole('textbox', {name: 'Slide title', exact: true})).toHaveValue('Ready after restart', {timeout: remaining()})
+      await download('resumed')
+    })
+    validatePresentationDocuments(report.documents)
+    report.status = 'passed'; report.stage = 'complete'
+  } catch (error) {
+    report.error = error instanceof Error ? error.message : String(error)
+    throw error
+  } finally {
+    await session.evidence.json('presentation/report', report)
+  }
+}

@@ -82,12 +82,59 @@ test('create, exact edit, external change and stale writes obey optimistic versi
   ] as const) {
     const refused = await f.call(name, args)
     assert.equal(refused.isError, true)
-    assert.match(String(refused.content), /complete version.*sha256:/)
+    assert.match(String(refused.content), /Invalid file version.*sha256:/)
     assert.equal(await readFile(join(f.root, 'x'), 'utf8'), 'External')
   }
   const recovered = await f.call('edit_file', {path: 'x', oldText: 'External', newText: 'Updated', version: current.version})
   assert.equal(recovered.isError, false)
   assert.equal(await readFile(join(f.root, 'x'), 'utf8'), 'Updated')
+})
+
+test('malformed versions are not stale versions and never authorize edits or creation', async t => {
+  const f = await fixture(t)
+  const current = await f.workspace.write('x', 'Keep', undefined, signal)
+  for (const version of ['', current.version.slice(0, -1), current.version + '0', current.version.toUpperCase()]) {
+    for (const [name, args] of [
+      ['write_file', {path: 'x', content: 'Wrong', version}],
+      ['edit_file', {path: 'x', oldText: 'Keep', newText: 'Wrong', version}],
+    ] as const) {
+      const result = await f.call(name, args)
+      assert.equal(result.isError, true)
+      assert.match(String(result.content), /Invalid file version.*exactly 64 lowercase hexadecimal/)
+      assert.doesNotMatch(String(result.content), /Version conflict/)
+    }
+    await assert.rejects(f.workspace.write('missing/child', 'Wrong', version, signal), /Invalid file version/)
+  }
+  const stale = 'sha256:' + '0'.repeat(64)
+  await assert.rejects(f.workspace.edit('x', stale, 'Keep', 'Wrong', signal), /Version conflict/)
+  assert.equal(await readFile(join(f.root, 'x'), 'utf8'), 'Keep')
+  assert.deepEqual(await readdir(f.root), ['x'])
+})
+
+test('one file edit batch publishes once and refuses every partial, ambiguous or stale change', async t => {
+  const f = await fixture(t)
+  const initial = await f.workspace.write('source', 'first: old\nsecond: old\n', undefined, signal)
+  const changes = [{oldText: 'first: old', newText: 'first: new'}, {oldText: 'second: old', newText: 'second: new'}]
+  const accepted = await f.call('edit_file', {path: 'source', version: initial.version, edits: changes})
+  assert.equal(accepted.isError, false)
+  assert.equal(await readFile(join(f.root, 'source'), 'utf8'), 'first: new\nsecond: new\n')
+  const version = (accepted.content as {version: string}).version
+  const invalid = await f.call('edit_file', {path: 'source', version, edits: [
+    {oldText: 'first: new', newText: 'not published'}, {oldText: 'missing', newText: 'not published'},
+  ]})
+  assert.equal(invalid.isError, true)
+  assert.match(String(invalid.content), /Edit 1:.*no match.*No edits were written/)
+  for (const edits of [[], Array.from({length: 65}, () => changes[0]!), [{oldText: 'new', newText: 'ambiguous'}]]) {
+    assert.equal((await f.call('edit_file', {path: 'source', version, edits})).isError, true)
+  }
+  assert.equal((await f.call('edit_file', {path: 'source', version: initial.version, edits: changes})).isError, true)
+  await assert.rejects(f.call('edit_file', {path: 'source', version, oldText: 'new', newText: 'bad', edits: changes}), /oneOf/)
+  assert.equal((await f.workspace.read('source', signal)).version, version)
+  const sequential = await f.call('edit_file', {path: 'source', version, edits: [
+    {oldText: 'first: new', newText: 'first: intermediate'}, {oldText: 'first: intermediate', newText: 'first: final'},
+  ]})
+  assert.equal(sequential.isError, false)
+  assert.equal(await readFile(join(f.root, 'source'), 'utf8'), 'first: final\nsecond: new\n')
 })
 
 test('small corrections reuse write and edit receipts without resending a file or bypassing conflicts', async t => {

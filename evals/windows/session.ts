@@ -53,6 +53,7 @@ export class DesktopSession {
     const environment = Object.fromEntries(['PATH', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'PATHEXT', 'COMSPEC']
       .flatMap(key => process.env[key] ? [[key, process.env[key]!]] : []))
     this.#application = await _electron.launch({executablePath: this.#config.runtime.executable,
+      acceptDownloads: true,
       args: [`--user-data-dir=${this.profile}`, '--client-port=0'],
       env: {...environment, USERPROFILE: this.profile, HOME: this.profile, APPDATA: join(this.profile, 'roaming'),
         LOCALAPPDATA: join(this.profile, 'local'), BERRY_SERVER_PORT: '0'}, timeout: Math.min(60000, this.deadline - Date.now())})
@@ -115,7 +116,8 @@ export class DesktopSession {
       try {await action()} catch (error) {await this.evidence.gap(name + ': ' + this.#redactor.error(error))}
     }
     if (this.#api) {
-      await capture('history', () => this.evidence.save('history.bundle', this.api.export(undefined, signal, {bytes: 134217728, values: 200000}), 'application/json'))
+      await capture('history', () => this.evidence.save('history.bundle', this.api.export(undefined, signal,
+        {bytes: this.evidence.remainingBytes, values: 200000}), 'application/json'))
       await capture('machine', async () => this.evidence.json('machine', await this.api.info(signal)))
       await capture('instances', async () => this.evidence.json('instances', await this.api.instances(signal)))
     }

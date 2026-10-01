@@ -6,13 +6,13 @@ import { readContent } from '../../machine/ports/content.ts'
 
 const text: Schema = { type: 'string' }
 const limit: Schema = { type: 'integer', minimum: 1, maximum: 1000 }
-const version: Schema = { type: 'string', description: 'Complete version returned by the last successful read, write or edit, including the sha256: prefix. Copy it unchanged; do not compute or strip it.' }
+const version: Schema = { type: 'string', description: 'Complete version returned by the last successful read, write or edit: sha256: followed by exactly 64 lowercase hexadecimal characters. Copy it unchanged; do not compute, reconstruct or strip it.' }
 
 export function fileTools(workspace: Workspace): readonly Tool[] {
   function tool(name: string, description: string, properties: Readonly<Record<string, Schema>>, required: readonly string[],
-    perform: (args: Record<string, Json>, signal: AbortSignal) => Promise<Json>, repeatable = false): Tool {
+    perform: (args: Record<string, Json>, signal: AbortSignal) => Promise<Json>, repeatable = false, oneOf?: readonly Schema[]): Tool {
     const definition = { name, description: `${description} Workspace root: ${JSON.stringify(workspace.root)}. Paths may be relative to this root or absolute within it.`,
-      input: { type: 'object' as const, properties, required, additionalProperties: false }, output: { type: 'object' as const } }
+      input: { type: 'object' as const, properties, required, additionalProperties: false, ...(oneOf ? {oneOf} : {}) }, output: { type: 'object' as const } }
     const execute: Tool['execute'] = async (args, call) => {
       validateInput(definition, args)
       try { return { isError: false, content: await perform(args as Record<string, Json>, call.signal) } }
@@ -42,8 +42,12 @@ export function fileTools(workspace: Workspace): readonly Tool[] {
     tool('write_file', 'Create or fully replace UTF-8 text. New files automatically create missing parent directories inside the workspace. Omit version only to create a new file; replace using the version from the last successful read, write or edit. For a small correction use edit_file with that version instead of reproducing the entire file.',
       { path: workspacePath, content: text, version }, ['path', 'content'],
       (a, s) => workspace.write(a.path as string, a.content as string, a.version as string | undefined, s)),
-    tool('edit_file', 'Replace exactly one occurrence of oldText with newText, without sending the whole file. Use the complete version from the last successful read, write or edit. Chain edits of the same file using each returned version; parallel edits with the same version conflict. Ambiguous or stale edits fail.',
-      { path: workspacePath, version, oldText: text, newText: text }, ['path', 'version', 'oldText', 'newText'],
-      (a, s) => workspace.edit(a.path as string, a.version as string, a.oldText as string, a.newText as string, s)),
+    tool('edit_file', 'Apply exact text replacements to one file under one version check. Supply either oldText/newText for one edit, or edits:[{oldText,newText},...] for 1–64 sequential edits. Each oldText must identify exactly one occurrence, including sufficient surrounding text. The entire batch succeeds or writes nothing. Use a batch for several changes to the same file; parallel calls with the same version conflict. Copy the complete version from the last successful read, write or edit.',
+      { path: workspacePath, version, oldText: text, newText: text,
+        edits: {type: 'array', items: {type: 'object', properties: {oldText: text, newText: text}, required: ['oldText', 'newText'], additionalProperties: false}} }, ['path', 'version'],
+      (a, s) => workspace.editMany(a.path as string, a.version as string,
+        a.edits as {oldText: string; newText: string}[] ?? [{oldText: a.oldText as string, newText: a.newText as string}], s), false,
+      [{type: 'object', properties: {path: workspacePath, version, oldText: text, newText: text}, required: ['oldText', 'newText'], additionalProperties: false},
+        {type: 'object', properties: {path: workspacePath, version, edits: {type: 'array', items: {type: 'object'}}}, required: ['edits'], additionalProperties: false}]),
   ]
 }

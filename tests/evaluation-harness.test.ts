@@ -21,6 +21,7 @@ const witness = 'evals/fixtures/lifecycle.ts'
 
 test('evaluation evidence is immutable, bounded, verified and redacted', async () => {
   const directory = join(root, 'evidence-test'), evidence = new Evidence(directory, 1000, new Redactor(['private-value']))
+  assert.equal(evidence.remainingBytes, 1000)
   await evidence.json('result', {api_key: 'hidden', detail: 'private-value', okay: 1})
   await assert.rejects(evidence.json('result', {}), /duplicate/)
   await assert.rejects(evidence.json('../escape', {}), /Invalid/)
@@ -28,6 +29,7 @@ test('evaluation evidence is immutable, bounded, verified and redacted', async (
   await evidence.seal()
   await assert.rejects(evidence.json('late', {}), /sealed/)
   const reader = await EvidenceReader.open(directory)
+  assert.equal(evidence.remainingBytes, 1000 - reader.index.entries.reduce((total, entry) => total + entry.bytes, 0))
   assert.deepEqual(await reader.json('result'), {api_key: '[REDACTED]', detail: '[REDACTED]', okay: 1})
   assert.equal(reader.index.gaps.length, 2)
   await reader.verify()

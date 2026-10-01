@@ -23,7 +23,7 @@ export class DesktopDriver {
     await mkdir(directory, {recursive: true})
     await context.evidence.json('desktop/location', {directory, profile: join(directory, 'profile')})
     await writeJson(configuration, {runtime: desktop, dependencies: desktop.dependencies, directory: windowsPath(directory),
-      source: windowsPath(process.cwd()), deadline: context.deadline, evidenceBytes: 134217728,
+      source: windowsPath(process.cwd()), deadline: context.deadline, evidenceBytes: context.evidence.remainingBytes,
       environment: Object.fromEntries(['OPENROUTER_API_KEY', 'ANTHROPIC_API_KEY'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : []))})
     context.defer('desktop-credentials', () => rm(configuration, {force: true}))
     const command = [desktop.node, windowsPath(resolve('evals/windows/bootstrap.mjs')), windowsPath(configuration)].map(windowsArgument).join(' ')

@@ -153,12 +153,24 @@ export class Workspace {
   }
 
   edit(path: string, version: string, oldText: string, newText: string, signal: AbortSignal) {
+    return this.editMany(path, version, [{oldText, newText}], signal)
+  }
+
+  editMany(path: string, version: string, edits: readonly {oldText: string; newText: string}[], signal: AbortSignal) {
     return this.#serialize(async () => {
+      signal.throwIfAborted()
+      this.#validateVersion(version)
+      if (!edits.length || edits.length > 64) throw new Refusal('Supply 1–64 edits for one atomic file change')
       const prior = await this.read(path, signal)
       this.#checkVersion(version, prior.version)
-      const at = prior.content.indexOf(oldText)
-      if (!oldText || at < 0 || prior.content.indexOf(oldText, at + 1) >= 0) throw new Refusal(`oldText must match exactly once in ${JSON.stringify(path)}; ${!oldText ? 'it is empty' : at < 0 ? 'no match was found' : 'multiple matches were found'}. Read the current file and use an exact, unique fragment.`)
-      return this.#publish(path, prior.content.slice(0, at) + newText + prior.content.slice(at + oldText.length), version, signal)
+      let content = prior.content
+      for (const [index, {oldText, newText}] of edits.entries()) {
+        const at = content.indexOf(oldText)
+        if (!oldText || at < 0 || content.indexOf(oldText, at + 1) >= 0) throw new Refusal(`Edit ${index}: oldText must match exactly once in ${JSON.stringify(path)}; ${!oldText ? 'it is empty' : at < 0 ? 'no match was found' : 'multiple matches were found'}. No edits were written. Read the current file and include enough surrounding text to identify one occurrence. Edits in a batch apply in order.`)
+        content = content.slice(0, at) + newText + content.slice(at + oldText.length)
+        if (Buffer.byteLength(content) > this.maxBytes) throw new Refusal('Edited file exceeds 1 MiB; no edits were written')
+      }
+      return this.#publish(path, content, version, signal)
     })
   }
 
@@ -251,11 +263,15 @@ export class Workspace {
     if (expected !== actual) throw new Refusal('Version conflict; read the file again and pass its complete version unchanged, including the "sha256:" prefix. Do not delete and recreate the file to bypass this check.')
   }
 
+  #validateVersion(version: string): void {
+    if (!/^sha256:[a-f0-9]{64}$/.test(version)) {
+      throw new Refusal('Invalid file version: expected sha256: followed by exactly 64 lowercase hexadecimal characters. Copy the complete version from the last successful read, write or edit unchanged; do not reconstruct it. Omit version to create a new file only.')
+    }
+  }
+
   async #publish(path: string, content: string, version: string | undefined, signal: AbortSignal) {
     signal.throwIfAborted()
-    if (version !== undefined && !/^sha256:[a-f0-9]{64}$/.test(version)) {
-      throw new Refusal('Invalid file version. Omit version to create a new file; to replace it, copy the complete version from its last successful read, write or edit, including the sha256: prefix. An empty string is not a version.')
-    }
+    if (version !== undefined) this.#validateVersion(version)
     const bytes = Buffer.from(content, 'utf8')
     if (bytes.length > this.maxBytes || bytes.toString('utf8') !== content || content.includes('\0')) throw new Refusal('Expected UTF-8 text of at most 1 MiB')
     const resolved = this.#resolve(path)

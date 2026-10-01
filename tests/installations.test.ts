@@ -127,6 +127,15 @@ export default async function(input, tools) { return tools['private_child'](inpu
   assert.equal(receipt.compositionRoot, composition)
   assert.deepEqual(receipt.permissions, ['model'])
   assert.throws(() => new Endpoint(machine, clock, 'connection', {root: receipt.root, entry: 'missing', limits: allowance}), /missing is not exported/)
+  assert.throws(() => new Endpoint(machine, clock, 'connection', {root: 'sha256:abc??', entry: 'agent', limits: allowance}), /Invalid recipient root/)
+  const beforeLookup = machine.revision
+  const recovered = await execute('inspect_agent', {target: composition})
+  assert.equal(recovered.isError, false)
+  assert.deepEqual((recovered.content as any).preparations.map((item: any) => item.root), [receipt.root])
+  assert.equal((recovered.content as any).more, false)
+  const end = await execute('inspect_agent', {target: composition, after: (recovered.content as any).cursor})
+  assert.deepEqual((end.content as any).preparations, [])
+  assert.equal(machine.revision, beforeLookup, 'Looking up an exact content root must not prepare or run it')
   const revision = machine.revision
   const changed = await execute('prepare_agent', {root: receipt.root, permissions: []})
   assert.equal(changed.isError, true)
@@ -158,6 +167,9 @@ export default async function(input, tools) { return tools['private_child'](inpu
   assert.equal(machine.revision, beforeGuess)
   const denied = developmentTools(developmentAccess(machine), [], allowance, clock).find(item => item.id === 'inspect_agent')!
   assert.ok('tool' in denied)
+  const deniedLookup = await denied.tool.execute({target: composition}, {id: 'denied', signal: new AbortController().signal})
+  assert.equal(deniedLookup.isError, true)
+  assert.ok(!JSON.stringify(deniedLookup.content).includes(receipt.root), 'Preparation discovery retains the same grant boundary')
   const refusal = await denied.tool.execute({target: accepted.executionId}, {id: 'denied', signal: new AbortController().signal})
   assert.equal(refusal.isError, true)
   assert.match(JSON.stringify(refusal.content), /outside the development grant/)

@@ -158,6 +158,11 @@ Change only what the user requested, preserve the other behavior in those source
 and test both the changed behavior and representative unchanged behavior.
 Use inspect_agent({target: installationRoot}) for sources and
 inspect_agent({target: executionId}) for recorded tests. Never invent an ID.
+If an exact prepared root was lost, inspect the known build/package/composition
+root to recover its already accepted preparations. Copy a returned prepared root
+for a service recipient. Do not rebuild unchanged sources, change package metadata,
+or guess a hash to recover an existing binding. Separate preparation is unnecessary
+before start_agent; that operation already accepts a build root and records binding.
 Return a report with the relevant installation roots and completed test execution
 IDs, including existing artifacts reused unchanged. Tests that still run are
 not evidence of success. Report blockers honestly. Summary uses the user's
@@ -169,6 +174,21 @@ exhaustion or unavailable evidence when those are part of the goal. A successful
 happy path cannot establish those branches. Return the observed results without
 inventing unrelated tests or rewriting accepted behavior. The outer composition performs the
 independent review and decides whether another development attempt is necessary.
+
+For editable data, verify the retained result of a mutation and that unrelated
+data stayed unchanged. A button click, enabled control or success notification
+does not prove an edit, undo or redo worked. Compare the actual before/after
+values through ordinary UI, export or native observations. When keeping prior
+revisions, ensure later mutations cannot change the saved snapshots through
+shared mutable references. Test those requested behaviors before reporting them.
+
+For several text changes to one file, send one edit_file edits batch under its
+current version. Every oldText must include enough context to identify one exact
+occurrence. Separate calls to the same file must use the preceding write receipt;
+parallel calls with one version cannot all succeed. While iterating a served app,
+use revalidation or content-addressed asset URLs so a reload observes the tested
+revision. Keep request progress and failures visible in every state, including
+an empty document before the main editor exists.
 
 A source is a Markdown file with YAML frontmatter and an implementation body.
 Write frontmatter in YAML 1.2 block style: expand all nonempty mappings and

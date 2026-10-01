@@ -1,6 +1,48 @@
 import type {DesktopSession} from '../windows/session.ts'
+import assert from 'node:assert/strict'
+import {createServer} from 'node:http'
+import {readFile} from 'node:fs/promises'
+
+async function downloads(session: DesktopSession) {
+  // Controlled iframe fixture exercises the evaluator's own download owner,
+  // separately from the agent's private BrowserHost session.
+  const site = createServer((request, response) => {
+    if (request.url === '/file') {
+      response.writeHead(200, {'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename="report.txt"'})
+      response.end('HTTP download'); return
+    }
+    response.setHeader('content-type', 'text/html')
+    response.end(`<!doctype html><a href="/file">HTTP export</a>
+      <button onclick="const a=document.createElement('a'); a.href=window.URL.createObjectURL(new Blob(['Blob download'])); a.download='report.txt'; a.click()">Blob export</button>`)
+  })
+  await new Promise<void>(resolve => site.listen(0, '127.0.0.1', resolve))
+  const url = `http://127.0.0.1:${(site.address() as {port: number}).port}`
+  try {
+    await session.page.evaluate(url => {
+      const frame = document.createElement('iframe'); frame.id = 'download-witness'; frame.src = url
+      Object.assign(frame.style, {position: 'fixed', left: '0', bottom: '0', width: '400px', height: '160px', zIndex: '10000'})
+      document.body.append(frame)
+    }, url + '/')
+    const frame = session.page.frameLocator('#download-witness')
+    for (const name of ['HTTP', 'Blob'] as const) {
+      const pending = session.page.waitForEvent('download')
+      await frame.getByRole(name === 'HTTP' ? 'link' : 'button', {name: name + ' export', exact: true}).click()
+      const download = await pending
+      const path = await download.path()
+      assert.ok(path)
+      const data = await readFile(path)
+      assert.equal(data.toString(), name + ' download')
+      await session.evidence.save('downloads/' + name + '.txt', data, 'text/plain')
+    }
+    return url + '/file'
+  } finally {
+    await session.page.locator('#download-witness').evaluate(element => element.remove())
+    site.closeAllConnections(); await new Promise<void>(resolve => site.close(() => resolve()))
+  }
+}
 
 export default async function run(session: DesktopSession) {
+  const httpDownload = await downloads(session)
   const {page, expect} = session
   const composer = page.getByRole('textbox', {name: 'Message', exact: true})
   await expect(composer).toBeEditable()
@@ -18,5 +60,5 @@ export default async function run(session: DesktopSession) {
   await child.close()
   await expect(composer).toHaveValue('Retained draft')
   await session.evidence.json('result', {answer: await answer.innerText(), isolatedDraft: await composer.inputValue() === 'Retained draft',
-    instances: (await session.api.instances(session.signal)).length})
+    instances: (await session.api.instances(session.signal)).length, httpDownload})
 }

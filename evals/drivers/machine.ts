@@ -80,6 +80,7 @@ export class MachineDriver {
       await this.#context.evidence.json(`executions/${index}/view`, await this.api.inspect(id, signal))
       await this.#context.evidence.json(`executions/${index}/calls`, await this.api.calls(id, signal))
     }
-    await this.#context.evidence.save('history.bundle', this.api.export(undefined, signal, {bytes: 134_217_728, values: 200_000}), 'application/json')
+    await this.#context.evidence.save('history.bundle', this.api.export(undefined, signal,
+      {bytes: this.#context.evidence.remainingBytes, values: 200_000}), 'application/json')
   }
 }

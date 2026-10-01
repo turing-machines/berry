@@ -7,6 +7,7 @@ import type { Clock } from '../machine/control/clock.ts'
 import { validateLimits, type Limits } from '../machine/control/limits.ts'
 import { buildComposition, readComposition, exportedReference } from '../native/build.ts'
 import { importBundle, bundleLimits } from '../machine/memory/bundle.ts'
+import {reference} from '../machine/memory/memory.ts'
 import type { Source } from '../native/compile.ts'
 import type { ResourceContent } from '../machine/resources.ts'
 import { readResources } from '../machine/resources.ts'
@@ -209,8 +210,8 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
       return { root, compositionRoot: authorized(root).composition.$ref, ...packageInfo(root), executionId, ...(args.open === true ? {instanceId: executionId} : {}) }
     }),
     binding('inspect_agent', 'Inspect an installation for retained sources/resources, a started execution for recorded tests, or your own child execution for its recorded work. Execution inspection waits up to 30 seconds for active IO and releases its slot for queued work. Reading never restarts work.', {
-      target: { type: 'string', description: 'Copy an exact prepared root, executionId from start_agent/endpoint receipt, or calls[].childId from an inspection. IDs are opaque: never construct an execution ID from a call ID, cursor or sequence. Descendants of an authorized invocation and your own direct children are inspectable. Prepared artifact grants must remain within the development grant.' },
-      after: { type: 'integer', description: 'Continue the bounded call listing from a previous cursor when more is true.' },
+      target: { type: 'string', description: 'Copy an exact prepared root, executionId from start_agent/endpoint receipt, or calls[].childId from an inspection. A content/build/package root lists its already accepted preparations without preparing or starting anything. IDs are opaque: never reconstruct them. Descendants of an authorized invocation and your own direct children are inspectable. Prepared artifact grants must remain within the development grant.' },
+      after: { type: 'integer', minimum: 0, description: 'Continue the bounded call or preparation listing from a previous cursor when more is true.' },
       evidence: {type: 'boolean', description: 'For semantic review, describe encoded binary data in recorded execution outputs and call results by identity instead of copying the bytes. Full results remain in History. Includes inspected invocation inputs and call arguments as observations; originals remain unchanged in History. Does not summarize prose or alter artifact sources. Default true; use false only when exact recorded bytes are needed.'},
     }, ['target'], async (args, call) => {
       if (typeof args.target === 'string' && args.target.startsWith('service:')) {
@@ -235,7 +236,16 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
               : resource
           }) : [] }
       }
-      if (String(args.target).startsWith('sha256:')) throw new Error('No prepared installation matches this root. build_agent returns a composition root; use prepare_agent or start_agent to bind it, then inspect the returned prepared root. Inspection does not prepare or install content.')
+      if (String(args.target).startsWith('sha256:')) {
+        const target = reference(args.target as string).$ref
+        const matches = machine.installations.filter(item => (item.installation.composition.$ref === target || item.installation.package?.$ref === target)
+          && item.installation.permissions.every(id => grants.includes(id)))
+        if (!matches.length) throw new Error('No authorized preparation matches this exact address. If it is a build root, prepare_agent or start_agent can bind it. If you intended a prepared root, copy it unchanged from the receipt. Inspection never prepares content or selects a similar address.')
+        const after = args.after as number | undefined ?? 0, page = matches.slice(after, after + 16), cursor = after + page.length
+        return {contentRoot: target, preparations: page.map(item => ({root: item.root,
+          compositionRoot: item.installation.composition.$ref, permissions: item.installation.permissions,
+          exports: item.installation.exports, available: item.available, ...(item.reason ? {reason: item.reason} : {})})), cursor, more: cursor < matches.length}
+      }
       let execution: Awaited<ReturnType<Machine['inspect']>>
       try { execution = machine.inspect(args.target as string) }
       catch { throw new Error(`Unknown execution: ${String(args.target)}. Copy the exact executionId from a start/endpoint receipt or calls[].childId from inspection. IDs are opaque; do not derive them from a call ID, cursor or sequence.`) }

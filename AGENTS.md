@@ -78,6 +78,20 @@ rationale, primary evidence, and decision criteria.
 
 ## Current development decision: a fresh implementation
 
+Manual presentation trace repair (2026-10-01): OpenRouter's OpenAI strict response
+grammar does not accept native oneOf. The adapter lowers finite constant choices
+exactly and checks the documented strict profile before emitting response_format.
+Unrepresentable grammars retain the original schema in instructions and local
+final-value validation, as tool-bearing requests already do. Never make optional
+fields required, inject null, replace exclusive alternatives with anyOf, or rewrite
+accepted historical requests. Typed invalid_json_schema errors remain visible
+without recording arbitrary provider bodies. File edits can group 1–64 ordered
+exact replacements under one version and one publication; any failed replacement
+leaves the file unchanged. inspect_agent can recover authorized accepted
+preparations by exact content/package root with pagination, without new binding,
+installation, execution or fuzzy address matching. Keep build and preparation
+identities separate; start_agent already composes preparation with invocation.
+
 Client presentations (2026-10-01): a destination identifies an existing machine
 generation and instance or an idempotently opened agent entry. Shared codecs and
 opening logic live in `clients/shared`; platform capabilities live behind
@@ -583,6 +597,19 @@ native modal stealing the user's focus. Never auto-accept to unblock tests.
 Disconnect/cancellation declines pending guest requests; accepted responses are
 not replayed. [Browser](docs/BROWSER.md) owns the Electron compatibility boundary
 and its Windows witness, including the independent negative check.
+
+Browser downloads (2026-10-01): agent-owned guest downloads never open native
+Save As dialogs. BrowserHost translates only the guest CDP download contract to
+Electron DownloadItem, with synchronous destination assignment, independent
+transfer names, recorded browser-tool observations and cancellation on driver
+disconnect. Suggested page filenames cannot select the destination path. The
+ordinary Playwright attachment retains the native viewport and enables download
+handling; do not restore `noDefaults: true` without an explicit download owner.
+The evaluator separately enables `acceptDownloads` for its own application
+context. Its observer is not evidence that guest handling works. The independent
+Windows witness is `clients/app/scripts/browser-downloads.mjs` (HTTP, blob,
+duplicate names and reconnect, no second observer or user focus). This establishes
+download behavior, not successful application authoring or the product gate.
 
 Creation and installation clarification (2026-09-28): a built agent may be
 started by any authorized agent without being installed in the user environment.

@@ -71,6 +71,12 @@ is not Windows crash containment; use DesktopDriver for native product journeys.
 
 ## Ownership and reproducibility
 
+The [presentation application stress scenario](scenarios/presentations/README.md)
+uses the shipped developer in an isolated Windows desktop, then exercises the
+created editor's live agent, manual edits, editable PPTX export and restart.
+Its market research, exact English request and acceptance boundaries are tracked
+beside the scenario. Run it by source path with `--desktop` and `--resource`.
+
 An experiment captures Git-tracked and nonignored source once, with individual
 content hashes, commit ID and a combined digest. The worker runs this snapshot,
 not files being edited in the worktree. Local generated renderer artifacts are
@@ -134,6 +140,11 @@ separately. Collection/cleanup failure cannot become a successful run. Missing,
 redacted, oversized or unsealed evidence cannot establish a complete pass. A
 grader's evidence references and finite metrics are validated. Positive and
 negative witnesses test the evaluator itself.
+
+The scenario's `evidenceBytes` is the shared byte allowance. Drivers export
+History within the remaining allowance; graders validate the size of the
+retained file instead of imposing another hidden export limit. An oversized
+stream records a gap and never publishes a partial history as complete evidence.
 
 Evidence hashes detect accidental mutation, not adversarial rewriting by an
 owner with access to both files and hashes. JSON/text evidence and diagnostics

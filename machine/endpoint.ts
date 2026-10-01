@@ -3,12 +3,14 @@ import type { Clock } from './control/clock.ts'
 import type { Limits } from './control/limits.ts'
 import { validateLimits } from './control/limits.ts'
 import { address, immutable, type Json } from './memory/value.ts'
+import {reference} from './memory/memory.ts'
 import { validateMessage, type Message } from './ports/port.ts'
 import { hasKeys, isObject } from '../utils/object.ts'
 import type { Schema } from './control/tool-definition.ts'
 
 export const recipientSchema: Schema = {type: 'object', properties: {
-  execution: {type: 'string'}, root: {type: 'string'}, entry: {type: 'string'},
+  execution: {type: 'string', description: 'Exact executionId of an existing input port.'},
+  root: {type: 'string', description: 'Exact prepared root returned by preparation or invocation. Not a build/package/composition root. Copy the complete sha256: address unchanged; never abbreviate or reconstruct it.'}, entry: {type: 'string'},
   limits: {type: 'object', properties: {
     calls: {type: 'integer', minimum: 0, maximum: 1024}, steps: {type: 'integer', minimum: 1, maximum: 3072},
     concurrency: {type: 'integer', minimum: 1, maximum: 8}, timeout: {type: 'integer', minimum: 1, maximum: 3600000},
@@ -39,8 +41,10 @@ export class Endpoint {
       if (!target.target.port?.input || target.outcome) throw new Error('Recipient requires an open input port')
       this.#target = target.target.id
     } else {
+      try { reference(recipient.root) }
+      catch { throw new Error('Invalid recipient root: expected sha256: followed by 64 lowercase hexadecimal characters. Copy the complete prepared root from its receipt; do not reconstruct it.') }
       const installation = machine.installations.find(item => item.root === recipient.root)
-      if (!installation) throw new Error(`Recipient root is not prepared: ${recipient.root}. Bind the composition before connecting an export.`)
+      if (!installation) throw new Error(`Recipient root is not prepared: ${recipient.root}. Use the exact prepared root from the preparation or invocation receipt, not its composition or package root. A missing exact binding does not imply that the source needs rebuilding; never reconstruct an address.`)
       if (!installation.available) throw new Error(`Recipient binding is unavailable: ${recipient.root}. ${installation.reason ?? 'Inspect its required resources.'}`)
       const entry = installation?.installation.exports.find(item => item.name === recipient.entry)
       if (!entry) throw new Error(`Recipient export is unavailable: ${recipient.entry} is not exported by prepared root ${recipient.root}. Inspect that exact composition's exports.`)

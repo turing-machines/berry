@@ -26,6 +26,7 @@ import { ModelConstraintError } from '../../machine/models/constraints.ts'
 import { contextError, inputLimit } from '../../machine/models/input.ts'
 import {providerRouting} from './routing.ts'
 import {StreamTimeout, streamTimeouts, type StreamTimeouts} from './timeout.ts'
+import {outputGrammar} from './output.ts'
 
 type Prepared = Readonly<{ body: Readonly<Record<string, Json>>; tools: readonly ToolDefinition[]; output?: Schema; retry?: Retry; stream_timeout?: StreamTimeouts }>
 
@@ -113,7 +114,7 @@ export class OpenRouterGeneration implements Generation {
       const message = value as Record<string, Json>
       return Array.isArray(message.content) && message.content.some(part => part && typeof part === 'object' && 'type' in part && part.type !== 'text')
     })
-    const wireSchema = input.tools.length === 0 && !media ? schema : undefined
+    const wireSchema = input.tools.length === 0 && !media && schema ? outputGrammar(schema, this.#descriptor.id) : undefined
     const plugins: Json[] = files ? [{ id: 'file-parser', pdf: { engine: 'native' } }] : []
     if (wireSchema && !streaming) plugins.push({ id: 'response-healing' })
     const body = { model: this.#descriptor.id, messages, max_tokens: max, stream: streaming,

@@ -98,7 +98,9 @@ export class Browser {
       mkdirSync(configuration.profile, { recursive: true, mode: 0o700 })
       mkdirSync(join(configuration.workspace, 'browser'), { recursive: true })
       const pending = configuration.cdpEndpoint ? chromium.connectOverCDP(configuration.cdpEndpoint, {
-        noDefaults: true, timeout: 20000,
+        // CDP attachment keeps the native viewport. Apply the driver's ordinary
+        // download policy through BrowserHost's guest-only protocol bridge.
+        timeout: 20000,
       }).then(browser => browser.contexts()[0]!) : chromium.launchPersistentContext(configuration.profile, {
         channel: 'chromium', chromiumSandbox: true, headless: configuration.headless,
         viewport: { width: 1280, height: 800 }, timeout: 20000,

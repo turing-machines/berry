@@ -44,6 +44,7 @@ export class Evidence {
   #entries: Entry[] = []
   #gaps: string[] = []
   #queue: Promise<unknown> = Promise.resolve()
+  get remainingBytes(): number { return this.#limit - this.#bytes }
   constructor(directory: string, limit: number, redactor = new Redactor()) {
     this.directory = directory; this.#limit = limit; this.#redactor = redactor
   }

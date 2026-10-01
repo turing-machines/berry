@@ -1,6 +1,7 @@
 import { BrowserWindow, WebContentsView, session, Menu } from 'electron'
 import { createServer } from 'node:http'
 import { randomBytes } from 'node:crypto'
+import { BrowserDownloads } from './browser-downloads.mjs'
 import { WebSocketServer } from 'ws'
 
 // Only these unprivileged guest targets are exposed to Playwright. Never enable
@@ -19,6 +20,7 @@ export class BrowserHost {
   #bounds
   #attach = false
   #closed = false
+  #downloads
   #path = '/' + randomBytes(32).toString('hex')
 
   static configure(app) {
@@ -37,6 +39,8 @@ export class BrowserHost {
   constructor(window, profile) {
     this.#window = this.#primary = window
     this.#session = session.fromPath(profile)
+    this.#downloads = new BrowserDownloads(this.#session, event => this.#send(event), page =>
+      this.#wire && [...this.#tabs.values()].find(tab => tab.view.webContents === page))
     this.#session.setPermissionRequestHandler((_page, _permission, callback) => callback(false))
     this.#session.setPermissionCheckHandler(() => false)
     this.#session.webRequest.onBeforeRequest((details, callback) => {
@@ -162,11 +166,14 @@ export class BrowserHost {
     await page.loadURL('about:blank')
     await this.#debugger(page)
     const { targetInfo } = await page.debugger.sendCommand('Target.getTargetInfo')
-    const tab = { view, owner: this.#window, id: targetInfo.targetId, session: `page-${targetInfo.targetId}`, children: new Set(), dismissDialogs }
+    const { frameTree } = await page.debugger.sendCommand('Page.getFrameTree')
+    const tab = { view, owner: this.#window, id: targetInfo.targetId, frameId: frameTree.frame.id,
+      session: `page-${targetInfo.targetId}`, children: new Set(), dismissDialogs }
     this.#tabs.set(tab.id, tab)
     this.#active ??= tab
     page.debugger.on('message', (_event, method, params, sessionId) => {
       if (method === 'Page.javascriptDialogClosed') dialogs.clear()
+      if (method === 'Page.frameNavigated' && !sessionId && !params.frame.parentId) tab.frameId = params.frame.id
       if (method === 'Target.attachedToTarget') tab.children.add(params.sessionId)
       if (method === 'Target.detachedFromTarget') tab.children.delete(params.sessionId)
       this.#send({ method, params, sessionId: sessionId || tab.session })
@@ -200,10 +207,9 @@ export class BrowserHost {
   async #debugger(page) {
     if (page.debugger.isAttached()) page.debugger.detach()
     page.debugger.attach('1.3')
-    // noDefaults preserves the desktop viewport but also disables Playwright's
-    // focus emulation. Hidden guests then stop animation frames, so ordinary
-    // actionability checks never finish. Emulate focus only for this guest;
-    // never focus or show the user's window. Reapply after driver reconnect.
+    // Own focus emulation even for drivers using noDefaults. Hidden guests
+    // otherwise stop animation frames and ordinary actionability checks hang.
+    // Never focus or show the user's window. Reapply after driver reconnect.
     await page.debugger.sendCommand('Emulation.setFocusEmulationEnabled', {enabled: true})
   }
 
@@ -221,6 +227,7 @@ export class BrowserHost {
     wire.on('close', () => {
       if (this.#wire === wire) {
         this.#wire = undefined; this.#attach = false
+        this.#downloads.disconnect()
         for (const tab of this.#tabs.values()) tab.dismissDialogs()
       }
     })
@@ -255,6 +262,14 @@ export class BrowserHost {
       return { protocolVersion: '1.3', product: `Chrome/${process.versions.chrome}`, revision: '',
         userAgent: this.#session.getUserAgent(), jsVersion: process.versions.v8 }
     }
+    if (method === 'Browser.setDownloadBehavior') {
+      this.#downloads.configure(params)
+      return {}
+    }
+    if (method === 'Browser.cancelDownload') {
+      this.#downloads.cancel(params)
+      return {}
+    }
     if (method === 'Target.setAutoAttach') {
       this.#attach = !!params.autoAttach
       if (this.#attach) for (const tab of this.#tabs.values()) this.#attached(tab)
@@ -284,6 +299,7 @@ export class BrowserHost {
 
   async close() {
     this.#closed = true
+    this.#downloads.close()
     for (const tab of [...this.#tabs.values()]) tab.view.webContents.close({ waitForBeforeUnload: false })
     this.#renderWindow?.destroy()
     this.#wire?.terminate()

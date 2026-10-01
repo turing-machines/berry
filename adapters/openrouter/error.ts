@@ -48,6 +48,8 @@ export function requestError(provider: string, status: number, body: unknown, he
       try { return diagnostic(JSON.parse(value), depth + 1) } catch { return undefined }
     }
     if (!isObject(value)) return undefined
+    if (value.code === 'invalid_json_schema' || isObject(value.metadata) && value.metadata.provider_error_code === 'invalid_json_schema')
+      return 'The provider rejected the response schema: its strict structured-output profile does not support this schema. Repeating the unchanged request will not repair it.'
     if (value.message === 'Assistant tool call function.arguments must be valid JSON.')
       return 'The provider rejected malformed JSON in a previous assistant tool call.'
     if (value.message === 'Request could not be processed')

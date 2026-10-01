@@ -12,8 +12,9 @@ export function trajectoryGrader(historyName = 'history.bundle'): Grader {
   return {
     id: 'trajectory', version: '1', required: true,
     async assess(evidence, signal) {
+      const bytes = await evidence.bytes(historyName)
       const history = await History.open(new MemoryStore(), () => { throw new Error('History evidence has no machine identity') },
-        {bundle: await evidence.bytes(historyName), bundleLimits: {bytes: 134_217_728, values: 200_000}})
+        {bundle: bytes, bundleLimits: {bytes: bytes.byteLength, values: 200_000}})
       try {
         const calls = new Map<string, {call: Call; at: number; end?: number; outcome?: Outcome}>()
         let events = 0, first = Infinity, last = -Infinity, executions = 0
