@@ -224,9 +224,9 @@ test('Luna timeout retains safe upstream evidence and the next recorded attempt 
     openrouter_metadata: {attempt: 1, region: 'LAX', request_body: 'PRIVATE',
       endpoints: {total: 7, available: [{provider: 'OpenAI', selected: true, secret: 'PRIVATE'}]}},
     choices: [{index: 0, delta: {role: 'assistant', reasoning: 'working'}, finish_reason: null}]})}\n\n`)
-  await until(() => [...c.clock.pending.values()].some(wait => wait.at === c.clock.now() + 30000))
+  await until(() => [...c.clock.pending.values()].some(wait => wait.at === c.clock.now() + 120000))
   await delay(30)
-  c.clock.advance(30000)
+  c.clock.advance(120000)
   await until(() => c.control.view(c.id).calls[0]!.outcome !== null)
   const failure = c.control.view(c.id).calls[0]!.outcome!.content as any
   assert.equal(failure.metadata.id, 'gen-stalled')
@@ -244,4 +244,18 @@ test('Luna timeout retains safe upstream evidence and the next recorded attempt 
   assert.deepEqual(await c.running, {status: 'completed', content: 'READY'})
   const result = c.control.view(c.id).calls[1]!.outcome!.content as any
   assert.equal(result.metadata.provider, 'Azure')
+})
+
+test('the Luna catalog allowance survives buffered reasoning beyond thirty seconds without restarting inference', {timeout: 10000}, async t => {
+  const c = await fixture(t, 'openrouter-gpt-6-luna-routed-stream'), first = await c.request(0)
+  c.event(first.response, {role: 'assistant', reasoning: 'Working on the next change'})
+  await until(() => [...c.clock.pending.values()].some(wait => wait.at === c.clock.now() + 120000))
+  c.clock.advance(45000)
+  first.response.write(': OPENROUTER PROCESSING\n\n')
+  await delay(30)
+  assert.equal(c.control.view(c.id).calls[0]!.outcome, null)
+  c.done(first.response)
+  assert.deepEqual(await c.running, {status: 'completed', content: 'READY'})
+  assert.equal(c.requests.length, 1)
+  assert.equal(c.control.unresolvedCalls.length, 0)
 })

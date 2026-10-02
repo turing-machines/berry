@@ -113,6 +113,10 @@ are not template variables. Editing a source does not alter accepted preparation
 Code execution
 Export default function(input, tools, context), optionally async. Return the actual
 JSON output, never a Step envelope. Call only declared tools, e.g. await tools.helper(input).
+The tools object has literal declared names as keys, not nested namespace objects.
+For tools: [notes.compose], call await tools['notes.compose'](input), never
+tools.notes.compose(input). A short sibling declaration uses that same short key.
+Do not invent underscore aliases for dotted names. Names resolve from declarations.
 Tool failures throw with recorded outcome; do not fabricate success from an exception.
 Use Promise.all only for independent work. context.receipt(promise) obtains the
 accepted callId/executionId; admission is not completion. External IO must go through

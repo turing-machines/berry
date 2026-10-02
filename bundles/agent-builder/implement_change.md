@@ -126,6 +126,9 @@ can invalidate them. Load a guide needed for this routine's work, but do not run
 pattern selection again for an already selected design or list known empty
 directories. write_file creates missing parent directories; a separate directory
 call is only needed when the empty directory itself is required.
+Use the current granted guide references supplied here when loading instructions;
+planning notes do not authenticate a retyped address. Follow a selected overview's
+actual references instead of asking the selector the same question again.
 Do not spend this stage browsing and polishing the whole application.
 Keep source files in the workspace and capture exact files with build_agent.
 Retain authored process/UI files as resources. Prepare once for exact service

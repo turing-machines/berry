@@ -55,6 +55,31 @@ test('unavailable review retains the candidate and never regenerates successful 
   assert.match(run.result.problems.join(' '), /capacity/)
 })
 
+test('a failed stage retains its admission and completed effects even without a candidate report', async t => {
+  let writes = 0
+  const failure = {error: {type: 'api_error', message: 'Provider silence allowance exhausted'}}
+  const run = await runDevelopment(t, {implement_change: input => input.action === 'write'
+    ? {path: 'agent/main.md', version: 'retained:' + ++writes}
+    : {isError: true, content: failure}}, 'Create an uppercase worker.',
+    `export default async (input, tools) => {
+      await tools.implementation_effect({action: 'write'})
+      return tools.implementation_effect({action: 'generate'})
+    }`)
+  assert.equal(run.outcome.status, 'completed', JSON.stringify(run.outcome))
+  assert.equal(run.result.transition, 'blocked')
+  assert.deepEqual(run.result.report.artifacts, [], 'No candidate was returned before failure')
+  const retained = run.result.report.stageFailure
+  assert.equal(retained.name, 'implement_change')
+  assert.equal(retained.outcome.status, 'failed')
+  assert.equal(retained.receipt.executionId, retained.observation.executionId)
+  assert.deepEqual(retained.observation.calls.map((call: any) => call.status), ['completed', 'failed'])
+  const calls = run.control.view(retained.receipt.executionId).calls
+  assert.deepEqual(calls[0]!.outcome!.content, {path: 'agent/main.md', version: 'retained:1'})
+  assert.deepEqual(calls[1]!.outcome!.content, failure)
+  assert.equal(writes, 1, 'Observation must not rerun the failed stage or its prior effects')
+  assert.deepEqual(run.result.carry.stageFailure, retained)
+})
+
 test('a stale test cannot certify the current candidate or trigger automatic rebuilding', async t => {
   let attempts = 0
   const run = await runDevelopment(t, {observe_requirement: input => ({

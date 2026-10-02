@@ -21,12 +21,22 @@ next:
     blocked: null
 ---
 import {validatePlan, componentScope, subject, reviewed, accepted, progress} from './plan.js'
-import {candidate, material, observations, previousObservations} from './evidence.js'
+import {candidate, material, observations, previousObservations, inspect} from './evidence.js'
 
 export default async function(input, tools, context) {
   const state = input.carry?.action ? input.carry : {
     action: 'plan', plan: null, artifacts: [], services: [], selections: [],
     checks: [], completed: [], change: 0, feedback: input.problems ?? [], proposal: null, observation: null, observations: [],
+  }
+  let stageCall = null
+  const stage = async (name, input) => {
+    const pending = tools[name](input)
+    const receipt = await context.receipt(pending)
+    stageCall = {name, receipt}
+    const value = await pending
+    stageCall = null
+    state.stageFailure = null
+    return {value, receipt}
   }
   const stop = reason => progress(input, state, 'Development retained with an unresolved requirement.', true, [reason])
   const replan = (feedback, summary) => {
@@ -49,9 +59,8 @@ export default async function(input, tools, context) {
       throw Object.assign(new Error('Unchanged review capacity refusal'), {reviewSubject, reviewIdentity,
         outcome: {status: 'failed', content: {error: {type: 'context_length_exceeded'}}}})
     }
-    const pending = tools.review_requirement(evidence)
-    let result
-    try { result = await pending }
+    let result, receipt
+    try { ({value: result, receipt} = await stage('review_requirement', evidence)) }
     catch (error) {
       if (error.outcome?.status === 'failed' && error.outcome.content?.error?.type === 'context_length_exceeded') {
         error.reviewSubject = reviewSubject
@@ -60,11 +69,11 @@ export default async function(input, tools, context) {
       throw error
     }
     if (!['accepted', 'revise', 'observe', 'blocked', 'replan'].includes(result.decision)) throw new Error('Invalid review decision')
-    return {...result, receipt: await context.receipt(pending)}
+    return {...result, receipt}
   }
   try {
     if (!state.plan) {
-      const plan = await tools.plan_development({goal: input.goal, context: input.context ?? [],
+      const {value: plan} = await stage('plan_development', {goal: input.goal, context: input.context ?? [],
         previous: input.previous ?? {}, feedback: state.feedback,
         artifacts: state.artifacts, services: state.services, selections: state.selections,
         observations: state.observations ?? [], proposal: state.proposal})
@@ -96,12 +105,11 @@ export default async function(input, tools, context) {
     }
     const change = state.plan.changes[state.change]
     if (state.action === 'implement') {
-      const pending = tools.implement_change({goal: input.goal, context: input.context ?? [], plan: state.plan,
+      const {value: proposal, receipt} = await stage('implement_change', {goal: input.goal, context: input.context ?? [], plan: state.plan,
         change, previous: input.previous ?? {}, artifacts: state.artifacts, services: state.services,
         selections: state.selections, feedback: state.feedback, proposal: state.proposal})
-      const proposal = await pending
       state.proposal = proposal
-      state.implementation = await context.receipt(pending)
+      state.implementation = receipt
       try {
         if (!['ready', 'replan', 'blocked'].includes(proposal.decision)) throw new Error('Implementation report needs decision: ready, replan or blocked. Ready requires the change candidates; replan corrects an impossible derived stage; blocked identifies an unavailable required capability. Preserve exact completed work in every case.')
         await candidate(tools, state.plan, proposal)
@@ -166,10 +174,8 @@ export default async function(input, tools, context) {
       return stop('Source review scope remains unchanged after replanning: ' + requirement.id + '. The retained candidate is not accepted; correct the observation boundary before repeating its review.')
     if (requirement.kind !== 'source') {
       const previous = await previousObservations(tools, state, requirement)
-      const pending = tools.verify_requirement({...evidence, feedback: state.feedback,
+      const {value: report, receipt} = await stage('verify_requirement', {...evidence, feedback: state.feedback,
         previousObservation: state.observation, previousObservations: previous})
-      const report = await pending
-      const receipt = await context.receipt(pending)
       if (!receipt.executionId) throw new Error('Verification must be an independently recorded routine execution')
       try {
         state.observation = await observations(tools, state.artifacts, requirement, receipt.executionId, report, previous)
@@ -214,6 +220,23 @@ export default async function(input, tools, context) {
     // Known review/observation failures must not regenerate completed effects.
     // Cancellation and uncertain outcomes retain the machine's own semantics.
     if (error.outcome?.status !== 'failed') throw error
+    if (stageCall) {
+      state.stageFailure = {...stageCall, outcome: error.outcome, observation: null}
+      if (stageCall.receipt.executionId) {
+        try {
+          const work = await inspect(tools, stageCall.receipt.executionId)
+          if (work.executionId !== stageCall.receipt.executionId) throw new Error('Failed-stage inspection returned another execution')
+          // This is a receipt inventory, not replacement evidence. Exact inputs,
+          // outcomes and nested work remain under the retained execution identity.
+          state.stageFailure.observation = {executionId: work.executionId,
+            calls: work.calls.filter(call => !['generate', 'classify'].includes(call.name))
+              .map(({id, name, status}) => ({id, name, status}))}
+        } catch (inspection) {
+          if (inspection.outcome && inspection.outcome.status !== 'failed') throw inspection
+          state.stageFailure.observationError = inspection.outcome ?? {message: inspection.message}
+        }
+      }
+    }
     if (error.reviewSubject) {
       const refusal = {subject: error.reviewSubject, artifacts: state.artifacts}
       const signature = error.reviewIdentity

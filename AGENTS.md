@@ -92,6 +92,19 @@ rationale, primary evidence, and decision criteria.
 
 ## Current development decision: a fresh implementation
 
+Buffered inference and builder failures (2026-10-02): ordinary routed Luna stream
+defaults allow 120 seconds to first data and between meaningful chunks. An exact
+body replay completed after a 45-second model-data gap; heartbeats alone still do
+not renew the allowance. This is catalog policy through the existing adapter
+timeout and native retry owners, not a new retry loop or forced provider switch.
+Historical prepared requests keep their exact settings. Failed builder stages
+retain admission receipts, outcomes and a recorded non-inference call inventory,
+even before any candidate report exists. An empty candidate list never proves an
+empty workspace. Full evidence remains in History; inventory references are not
+acceptance. `evals/scenarios/model-reception.ts` observes one explicit retained
+request without dispatching proposed Tools. See the
+[silence audit](evals/scenarios/presentations/silence-flow-audit.md).
+
 Presentation routing repair (2026-10-01): ordinary Luna generation selects the
 new routed request/stream catalog connections, with gateway fallback permitted
 and latency preferred. Existing pinned OpenAI connections remain unchanged for

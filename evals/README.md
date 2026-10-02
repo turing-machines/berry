@@ -184,6 +184,16 @@ changed variant. Do not combine different revisions into five consecutive passes
 
 ## Add a scenario
 
+`evals/scenarios/model-reception.ts` is a live contract diagnostic for one retained
+OpenRouter stream request. Its JSON input contains `connection`, `requestFile`
+(an exact private prepared-request file), `requestHash` (SHA-256 of those bytes),
+and optional `streamTimeout` with `first_data_ms`/`idle_ms`. It saves the complete
+input as private binary evidence, records reception timing and the model result,
+and never dispatches proposed Tools. Timeout overrides are explicit trial input;
+the wire body remains unchanged. This tests reception, not authored agent quality
+or the desktop product gate. Keep input/evidence private like full History, use
+the shared `--resource eval-laptop` lease and preserve the failed source trial.
+
 The model-feedback scenario exercises the unchanged shipped routing, task review,
 builder review and UI selection routines with twenty-four complete contrastive inputs:
 

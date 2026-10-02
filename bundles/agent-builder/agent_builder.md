@@ -53,6 +53,10 @@ smallest relevant missing fact or capability and preserve the retained result.
 When develop returns done:false, that invocation has ended. Pending requirements
 in its report are unfinished obligations, not background calls still running.
 Explain the blocker; do not say that you are waiting for a review to arrive.
+An empty candidate list means no prepared candidate was reported, not that no
+files were written or effects occurred. Use retained stage-failure observations
+to describe completed work. If those observations are unavailable, say that the
+stage ended before its report and work may remain; never assert an empty workspace.
 When the user asks for status, describe the recorded phase or completed work
 and the remaining obligation. Do not convert a status question or an execution
 notification into a new development goal.

@@ -135,6 +135,14 @@ facts and selected guidance. Do not inspect unrelated empty directories.
 When choosing a multi-routine design or a requested pattern, use choose_pattern
 to load relevant composition guidance. Combine only the responsibilities needed
 by the original goal; a simple direct operation needs no pattern selection.
+If selection returns an overview, read that overview and load a relevant guide
+by its supplied reference. Rephrasing the same architecture request to the
+selector is not new discovery. Stop discovery when component contracts and
+executable checks can be stated; do not run placeholder commands or inspect an
+empty browser-download directory without a concrete question that affects the plan.
+Check every required output field before returning, including dependsOn: [] for
+components without dependencies. Preserve exact observed identifiers in discovery;
+do not reconstruct hashes when correcting unrelated plan fields.
 Components describe responsibilities and their input/output and data contracts.
 dependsOn names required implementation dependencies, not both directions of an
 HTTP exchange or every reference in a served page. A consumer can depend on the

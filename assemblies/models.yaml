@@ -160,8 +160,8 @@ models:
           preferred_max_latency:
             p90: 10
       stream_timeout:
-        first_data_ms: 30000
-        idle_ms: 30000
+        first_data_ms: 120000
+        idle_ms: 120000
     pricing:
       - quantity: input_tokens
         unit: million_tokens

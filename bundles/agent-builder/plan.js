@@ -105,6 +105,7 @@ export function progress(input, state, summary, blocked = false, problems = []) 
     && state.completed.length === state.plan.changes.length
   const report = {summary, phase: ready ? 'verified' : state.action,
     artifacts: state.artifacts, services: state.services, selections: state.selections,
+    ...(state.stageFailure ? {stageFailure: state.stageFailure} : {}),
     requirements, reviews: state.checks.map(({id, decision, receipt}) => ({id, decision, receipt}))}
   return {goal: input.goal, context: input.context ?? [], previous: input.previous ?? {},
     transition: blocked ? 'blocked' : ready ? 'complete' : 'continue',

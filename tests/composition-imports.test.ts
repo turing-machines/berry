@@ -101,6 +101,19 @@ test('namespaced code calls use the same dependency resolution as their declarat
   } finally { await machine.close() }
 })
 
+test('qualified code calls index the literal offered tool name across namespaces', async t => {
+  const bytes = buildComposition([code('app.main',
+    `export default (input, tools) => tools['library.echo'](input)`, ['library.echo']),
+    code('library.echo', echo(' qualified'))], 'app.main')
+  const machine = await compose(join(directory(t), 'state.sqlite'), [], 1, {load: compositionLoader(catalog, [], javascript)})
+  try {
+    const root = await machine.prepare(bytes, [])
+    const id = await machine.invoke(root, 'app.main', 'Input', budget())
+    assert.deepEqual(await machine.run(id), {status: 'completed', content: 'Input qualified'})
+    assert.equal(machine.inspect(id).calls[0]!.target!.definition.name, 'library.echo')
+  } finally {await machine.close()}
+})
+
 test('private exports, collisions, corrupt imports and denied transitive permissions fail before installation', async t => {
   const bytes = library()
   assert.throws(() => agent('consumer', bytes, 'private'), /not a public export/)
