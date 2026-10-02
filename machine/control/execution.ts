@@ -39,6 +39,9 @@ export function executionStatus(view: ExecutionView) {
 export class Execution {
   #view: ExecutionView
   #replay: Map<string, Set<string>> | undefined
+  #replayCalls: Map<string, number> | undefined
+  #replayOpen: Set<string> | undefined
+  #replaySync: Set<string> | undefined
 
   constructor(start: Extract<Event, { type: 'execution.started' }> | ExecutionView, replay = false) {
     if (replay) this.#replay = new Map()
@@ -51,12 +54,29 @@ export class Execution {
       ...(start.requestId === undefined ? {} : { requestId: start.requestId }),
       ...(start.previousExecutionId === undefined ? {} : { previousExecutionId: start.previousExecutionId }),
     } : start)
+    if (replay) {
+      this.#replayCalls = new Map(this.#view.calls.map((call, index) => [call.id, index]))
+      this.#replayOpen = new Set(this.#view.calls.filter(call => !call.outcome).map(call => call.id))
+      this.#replaySync = new Set(this.#view.calls.filter(call => !call.outcome && !call.async).map(call => call.id))
+    }
   }
 
   // During open, this projection has no observers. Seal it before Control is
   // returned; ordinary admissions still prepare independent immutable views.
-  seal(): void { this.#view = immutable(this.#view); this.#replay = undefined }
+  seal(): void {
+    this.#view = immutable(this.#view)
+    this.#replay = undefined
+    this.#replayCalls = undefined
+    this.#replayOpen = undefined
+    this.#replaySync = undefined
+  }
   #snapshot(view: ExecutionView): ExecutionView { return this.#replay ? view : immutable(view) }
+  #callIndex(id: string): number { return this.#replayCalls ? this.#replayCalls.get(id) ?? -1 : this.#view.calls.findIndex(call => call.id === id) }
+  #replaceCall(index: number, call: Call): readonly Call[] {
+    const calls = this.#replay ? this.#view.calls as Call[] : [...this.#view.calls]
+    calls[index] = call
+    return calls
+  }
 
   get view(): ExecutionView { return this.#view }
   get ready(): boolean { return this.#view.outcome === null
@@ -71,7 +91,7 @@ export class Execution {
     if (event.type === 'execution.advanced') {
       const permissions = current.position?.permissions ?? current.permissions
       if (current.outcome || event.outcome.status !== 'completed' || event.target.kind !== 'step'
-        || event.offset !== current.calls.length || current.calls.some(call => !call.outcome && !call.async)
+        || event.offset !== current.calls.length || (this.#replaySync ? this.#replaySync.size > 0 : current.calls.some(call => !call.outcome && !call.async))
         || !permissions.includes(event.target.id) || new Set(event.permissions).size !== event.permissions.length
         || event.permissions.some(id => !permissions.includes(id))) throw new Error('Invalid execution transfer')
       if (event.input !== null) exists(event.input)
@@ -83,19 +103,20 @@ export class Execution {
       return
     }
     if (event.type === 'call.reconciled') {
-      const call = current.calls.find(call => call.id === event.callId)
+      const index = this.#callIndex(event.callId), call = current.calls[index]
       if (!call?.dispatched || !call.outcome || call.childId || call.reconciliation) throw new Error('Reconciliation requires an unreconciled terminal Tool call')
-      this.#view = this.#snapshot({ ...current, calls: current.calls.map(item => item.id === call.id
-        ? { ...item, reconciliation: { at: event.at, reason: event.reason } } : item) })
+      this.#view = this.#snapshot({ ...current, calls: this.#replaceCall(index,
+        { ...call, reconciliation: { at: event.at, reason: event.reason } }) })
       return
     }
     if (event.type === 'call.observed') {
-      if (!current.calls.some(call => call.id === event.callId && call.outcome)) throw new Error('Observation requires a terminal call')
+      if (!current.calls[this.#callIndex(event.callId)]?.outcome) throw new Error('Observation requires a terminal call')
       return
     }
     if (event.type === 'port.message' || event.type === 'port.consumed') {
       if (current.outcome) throw new Error('Execution is terminal')
-      const call = event.portId === current.id ? undefined : current.calls.find(call => call.id === event.portId && !call.childId)
+      const found = event.portId === current.id ? undefined : current.calls[this.#callIndex(event.portId)]
+      const call = found?.childId ? undefined : found
       const target = event.portId === current.id ? current.target : call?.target
       const port = Object.hasOwn(current.ports, event.portId) ? current.ports[event.portId] : undefined
       if (!target?.port || !port || call?.outcome || event.at >= current.limits.deadline) throw new Error('Port is not open')
@@ -119,7 +140,7 @@ export class Execution {
       if (new Set(event.consume).size !== event.consume.length || event.consume.some(id => !current.inbox.includes(id))) {
         throw new Error('Result was not available for consumption')
       }
-      const ids = new Set(current.calls.map(call => call.id))
+      const ids = this.#replayCalls ?? new Map(current.calls.map((call, index) => [call.id, index]))
       const ports = { ...current.ports }
       if (event.wait !== undefined && typeof event.wait !== 'boolean') throw new Error('Invalid input wait')
       if (event.again !== undefined && typeof event.again !== 'boolean') throw new Error('Invalid step continuation')
@@ -129,39 +150,45 @@ export class Execution {
         if (!port) throw new Error('Execution has no message port')
         ports[current.id] = consumeMessages(port, event.consumeMessages, this.#replay !== undefined)
       }
-      for (const call of event.calls) {
+      for (const [slot, call] of event.calls.entries()) {
         if (ids.has(call.id) || call.dispatched || call.outcome || call.reconciliation !== undefined || call.recoveries !== undefined) throw new Error('Invalid new call')
         if (call.rejected !== undefined && (call.rejected !== true || call.childId !== null || call.output)) throw new Error('Invalid rejected call')
         if (call.output !== undefined && (call.output !== true || !current.target.port?.output || !call.target?.port?.output)) {
           throw new Error('Invalid output forwarding')
         }
         if (call.async !== undefined && typeof call.async !== 'boolean') throw new Error('Invalid call mode')
-        ids.add(call.id)
+        ids.set(call.id, current.calls.length + slot)
+        this.#replayOpen?.add(call.id)
+        if (!call.async) this.#replaySync?.add(call.id)
         if (call.args !== null) exists(call.args)
         if (call.target?.port && !call.childId) {
           validatePort(call.target.port)
           ports[call.id] = emptyPort()
         }
       }
-      this.#view = this.#snapshot({ ...current, state: event.state, calls: [...current.calls, ...event.calls],
+      const calls = this.#replay ? current.calls as Call[] : [...current.calls]
+      for (const call of event.calls) calls.push(call)
+      this.#view = this.#snapshot({ ...current, state: event.state, calls,
         inbox: current.inbox.filter(id => !event.consume.includes(id)), steps: current.steps + 1,
         ports, waitingInput: event.wait ?? false, ...(event.again || current.again ? {again: event.again ?? false} : {}) })
     } else if (event.type === 'execution.completed') {
-      if (current.outcome || current.calls.some(call => !call.outcome)) throw new Error('Execution cannot complete with open calls')
+      if (current.outcome || (this.#replayOpen ? this.#replayOpen.size > 0 : current.calls.some(call => !call.outcome))) throw new Error('Execution cannot complete with open calls')
       this.#view = this.#snapshot({ ...current, outcome: event.outcome, waitingInput: false })
     } else {
-      const index = current.calls.findIndex(call => call.id === event.callId)
+      const index = this.#callIndex(event.callId)
       const call = current.calls[index]
       if (!call || call.outcome) throw new Error('Call is not open')
       if (event.type === 'call.recovering') {
         if (current.outcome || !call.dispatched || call.childId || call.rejected || event.at >= current.limits.deadline) throw new Error('Call cannot be recovered')
-        this.#view = this.#snapshot({...current, calls: current.calls.map(item => item.id === call.id
-          ? {...item, recoveries: (item.recoveries ?? 0) + 1} : item)})
+        this.#view = this.#snapshot({...current, calls: this.#replaceCall(index, {...call, recoveries: (call.recoveries ?? 0) + 1})})
         return
       }
       if (event.type === 'call.dispatched' && (call.dispatched || call.childId || call.rejected)) throw new Error('Call cannot be dispatched')
-      const calls = [...current.calls]
-      calls[index] = event.type === 'call.dispatched' ? { ...call, dispatched: true } : { ...call, outcome: event.outcome }
+      const calls = this.#replaceCall(index, event.type === 'call.dispatched' ? { ...call, dispatched: true } : { ...call, outcome: event.outcome })
+      if (event.type === 'call.completed') {
+        this.#replayOpen?.delete(call.id)
+        this.#replaySync?.delete(call.id)
+      }
       this.#view = this.#snapshot({ ...current, calls, inbox: event.type === 'call.completed' ? [...current.inbox, call.id] : current.inbox })
     }
   }

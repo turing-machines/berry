@@ -16,7 +16,7 @@ import { parseSource } from '../native/parse.ts'
 import { importBundle, exportBundle } from '../machine/memory/bundle.ts'
 import { compose } from '../composition/compose.ts'
 import type { Json } from '../machine/memory/value.ts'
-import { setup, limits, FaultStore, flush, tool } from './helpers.ts'
+import { setup, limits, FaultStore, flush, tool, modelState } from './helpers.ts'
 import { contentToolName, contentMessages } from '../native/content.ts'
 import {Context} from '../machine/context/context.ts'
 import { targetOf } from '../machine/control/step.ts'
@@ -143,7 +143,7 @@ test('loading content and compacting opaque reasoning retain completed effects t
       const entry = b.exports.find(item => item.name === 'main')!
       const id = await control.start(entry.target, 'Task', entry.permissions, {...limits, steps: 40})
       assert.deepEqual(await control.run(id), {status: 'completed', content: 'Done'})
-      const retained = await control.value(control.view(id).state!) as any
+      const retained = await modelState(control, control.view(id).state!) as any
       assert.deepEqual(retained.context.turns[0].response.continuation.reasoning_details, opaque('opaque-0'))
       assert.equal(control.executions.filter(item => item.parentCallId).length, 1, 'Loaded code runs exactly once')
       assert.equal(requests.length, 3)
@@ -305,7 +305,7 @@ test('failed append and lost acknowledgement recover retained reads without repe
     await until(first.control, () => first.control.view(id).calls.some(call => call.target?.definition.name === 'load' && call.outcome?.status === 'completed'))
     store.failAt = first.control.revision
     store.after = after
-    await assert.rejects(first.control.pump(), /Injected/)
+    await assert.rejects(() => until(first.control, () => first.control.view(id).outcome !== null), /Injected/)
     await first.control.close()
     const reopened = await setup(b.bindings, new MemoryStore(await Array.fromAsync(store.read())))
     try {

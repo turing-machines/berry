@@ -5,9 +5,11 @@ import type { ToolDefinition } from './tool-definition.ts'
 import type { Budget } from './limits.ts'
 import type { Message, PortDefinition, Update } from '../ports/port.ts'
 import type { ExecutionObservation } from './observation.ts'
+import type {ContentReader, ContentWriter} from '../memory/retained.ts'
 
 export type CallRequest = Readonly<{ target: string; args?: Json; permissions?: readonly string[]; output?: boolean; async?: boolean }>
 export type StepInput = Readonly<{
+  memory?: ContentWriter
   state: Json
   input: Json | undefined
   calls: readonly Call[]
@@ -44,10 +46,10 @@ export type Step = Readonly<{
 export type StepHandler = (input: StepInput) => Step | Promise<Step>
 export type Binding = Readonly<{ id: string; version: string; port?: PortDefinition }> & (
   | Readonly<{ tool: Tool }>
-  | Readonly<{ definition: ToolDefinition; step: StepHandler; resume?: (input: StepInput & Readonly<{ outcome: Outcome }>) => Json;
-      // Pure public projection of this implementation's retained state. No IO,
-      // execution, private continuation or new authority may be introduced here.
-      describeState?: (state: Json) => Json }>
+  | Readonly<{ definition: ToolDefinition; step: StepHandler; resume?: (input: StepInput & Readonly<{ outcome: Outcome }>) => Json | Promise<Json>;
+      // Public projection may read the state's captured content closure. No
+      // external IO, execution, private continuation or new authority is added.
+      describeState?: (state: Json, memory: ContentReader) => Json | Promise<Json> }>
 )
 
 export function targetOf(binding: Binding): Target {

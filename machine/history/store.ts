@@ -10,6 +10,13 @@ export type Commit = Readonly<{
   values: readonly Reference[]
 }>
 
+export type StoreBoundary = Readonly<{sequence: number; commit: string; hash: string}>
+// An exclusive owner can erase a generation without hydrating its discarded
+// values. This is an erasure capability, never an alternative restoration path.
+export type ResetStore = Pick<Store, 'reset' | 'close'> & Readonly<{
+  boundaries(): Promise<readonly StoreBoundary[]>
+}>
+
 export interface Store {
   // Return only the addressed value's canonical JSON from its accepted record.
   // Missing records/values are undefined; a stored JSON null is the text "null".

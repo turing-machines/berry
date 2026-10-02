@@ -6,7 +6,7 @@ import { composeRoutines } from '../composition/native.ts'
 import { parseRoutine } from '../native/parse.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import type { Json } from '../machine/memory/value.ts'
-import { setup, limits, tool, flush, FaultStore } from './helpers.ts'
+import { setup, limits, tool, flush, FaultStore, modelState } from './helpers.ts'
 
 const port = 'port: {input: true, output: true, limits: {messages: 32, bytes: 16384, pending: 4}}\n'
 const source = (extra = '', conversation = true) => `---\nname: main\ndescription: Conversation witness\nmodel: {provider: openrouter, id: anthropic/claude-haiku-4.5}\ntools: [echo]\n${conversation ? 'conversation: true\n' : ''}${port}${extra}---\nAssist the user.\n`
@@ -126,7 +126,7 @@ test('answer publication and waiting survive failed append and lost acknowledgem
     await until(first.control, () => first.control.view(id).calls[0]?.outcome?.status === 'completed')
     store.failAt = first.control.revision
     store.after = after
-    await assert.rejects(async () => await first.control.pump(), /Injected/)
+    await assert.rejects(() => until(first.control, () => first.control.view(id).waitingInput), /Injected/)
     await first.control.close()
     const restored = await setup(f.bindings, new MemoryStore((await Array.fromAsync(store.read()))))
     try {
@@ -160,7 +160,7 @@ test('idle conversations remain bounded by deadline, cancellation and shared cal
       if (mode === 'deadline') clock.time = limits.deadline
       else if (mode === 'cancel') await control.cancel(id)
       else await control.send(id, { id: 'next', content: 'Second question' })
-      await control.pump()
+      await until(control, () => control.view(id).outcome !== null)
       assert.equal(control.view(id).outcome?.status, mode === 'budget' ? 'failed' : mode === 'cancel' ? 'cancelled' : 'deadline')
       assert.equal(f.requests.length, 1)
       await assert.rejects(async () => await control.send(id, { id: 'late', content: 'Resume' }))
@@ -335,7 +335,7 @@ test('explicit model replacement retains public history without replaying incomp
       assert.equal(JSON.stringify(requests[0]).includes('reasoning_details'), false)
       assert.equal(JSON.stringify(requests[0]).includes('Retained plain text'), false)
       assert.match(JSON.stringify(requests[0]), /recorded_exchange/)
-      const retained = await second.control.value(second.control.view(next).state!) as any
+      const retained = await modelState(second.control, second.control.view(next).state!) as any
       assert.equal(retained.context.turns[0].response.continuation.reasoning, 'Retained plain text')
       assert.equal(f.effects(), 0)
       assert.equal(requests.length, 1)

@@ -101,7 +101,7 @@ test('output publication and outgoing intent recover atomically before commit an
     await until(first.control, () => first.control.view(id).calls[0]?.outcome?.status === 'completed')
     store.failAt = first.control.revision
     store.after = after
-    await assert.rejects(async () => await first.control.pump(), /Injected/)
+    await assert.rejects(() => until(first.control, () => first.control.view(id).outcome !== null), /Injected/)
     assert.equal(tools, 0)
     assert.deepEqual((await first.control.read(id)).records, [])
     await first.control.close()

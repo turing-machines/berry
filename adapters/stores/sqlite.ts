@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { closeSync, openSync } from 'node:fs'
 import { reference } from '../../machine/memory/memory.ts'
+import type {StoreBoundary} from '../../machine/history/store.ts'
 
 const applicationId = 0x42455259
 
@@ -51,15 +52,15 @@ export class SqliteStore {
     return row['value']
   }
 
-  page(after: number): readonly string[] {
-    const records: string[] = []
+  page(after: number): readonly Readonly<{sequence: number; record: string}>[] {
+    const records: {sequence: number; record: string}[] = []
     let bytes = 0
-    for (const row of this.#db.prepare('SELECT sequence, record FROM commits WHERE sequence > ? ORDER BY sequence LIMIT 128').iterate(after)) {
+    for (const row of this.#db.prepare("SELECT sequence, record, record ->> '$.commit.sequence' AS recorded_sequence FROM commits WHERE sequence > ? ORDER BY sequence LIMIT 128").iterate(after)) {
       if (typeof row['sequence'] !== 'number' || typeof row['record'] !== 'string'
-        || (JSON.parse(row['record']) as { commit: { sequence: number } }).commit.sequence !== row['sequence']) throw new Error('Invalid journal sequence')
+        || row['recorded_sequence'] !== row['sequence']) throw new Error('Invalid journal sequence')
       const size = Buffer.byteLength(row['record'])
       if (records.length && bytes + size > 1_048_576) break
-      records.push(row['record'])
+      records.push({sequence: row['sequence'], record: row['record']})
       bytes += size
     }
     return records
@@ -68,6 +69,16 @@ export class SqliteStore {
   reset(sequence: number, record: string): void {
     this.#db.exec('PRAGMA secure_delete=ON')
     this.#write(sequence, record, true)
+    this.#db.exec('VACUUM')
+  }
+
+  boundaries(): readonly StoreBoundary[] {
+    return this.#db.prepare(`SELECT sequence, record -> '$.commit' AS commit_json, record ->> '$.hash' AS hash FROM commits
+      WHERE sequence = (SELECT MIN(sequence) FROM commits) OR sequence = (SELECT MAX(sequence) FROM commits) ORDER BY sequence`).all().map(row => {
+      if (typeof row['sequence'] !== 'number' || typeof row['commit_json'] !== 'string' || typeof row['hash'] !== 'string')
+        throw new Error('Invalid journal boundary')
+      return {sequence: row['sequence'], commit: row['commit_json'], hash: row['hash']}
+    })
   }
 
   initialize(records: readonly Readonly<{ sequence: number; record: string }>[]): void {

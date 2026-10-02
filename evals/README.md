@@ -48,6 +48,9 @@ durability, append throughput or arbitrary application quality.
 `evals/scenarios/desktop-startup-stress.ts` takes `fixture` (an absolute path to
 the retained canonical `history` evidence from a single-execution stress trial)
 and `records` (10000–100000), plus the usual `--desktop` distribution argument.
+Use `kind: "trajectory"` with the model trajectory fixture; the default `ports`
+uses the original message-only fixture. Trajectory records include five commits
+per model exchange plus three lifecycle commits; pass the requested round count.
 It seeds only an unopened isolated Windows profile, measures the packaged
 backend through DesktopSession, and resets through Settings → Reset machine →
 Erase and restart. Success requires the new generation and an enabled composer
@@ -55,6 +58,17 @@ Send button for an unsent draft. It retains histories before and after reset.
 Use an explicitly controlled OpenRouter credential: these completed fixtures and
 the idle startup make no model request. The [audit](scenarios/startup-stress.md)
 separates these native Windows measurements from the contract timings above.
+
+`evals/scenarios/trajectory-stress.ts` measures the model storage path at 10000
+or 100000 records (`records` input). It retains real OpenRouter-prepared request
+documents and completed context exchanges with unique evidence, moving base to
+keep eight active turns. The fixture records completed calls without dispatching
+inference. It verifies the final exact request, full original trajectory, bounded
+selected-window reads, SQLite reopening and HTTP reset, retaining pre-reset
+History. Seeding runs in a separate process that exits before opening is timed,
+so fixture construction cannot retain a second full journal on the measured heap.
+This complements the runtime automatic-compaction, retry and restart
+tests; it does not evaluate summary quality or live append throughput.
 
 `evals/scenarios/runtime-templates.ts` checks five independent live Luna/Jev
 compositions selecting caller inputs, completed plan outputs and instance State

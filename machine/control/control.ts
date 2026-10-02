@@ -3,6 +3,7 @@ import { errorDiagnostic } from '../../utils/error.ts'
 import { History, contentRoot, type Transaction } from '../history/history.ts'
 import { stateChange } from '../history/state.ts'
 import { address, immutable, type Json } from '../memory/value.ts'
+import { Retained } from '../memory/retained.ts'
 import type { Call, Outcome } from './call.ts'
 import type { Clock } from './clock.ts'
 import { eventJson, readEvent, validateReconciliation, type Event } from './events.ts'
@@ -30,7 +31,7 @@ export class Control {
   readonly #active = new Set<string>()
   readonly #usage = new Map<string, { calls: number; steps: number }>()
   readonly #inFlight = new Map<string, AbortController>()
-  readonly #computing = new Map<string, { execution: ExecutionView; computed?: () => Step }>()
+  readonly #computing = new Map<string, { execution: ExecutionView; retained: Retained; computed?: () => Step }>()
   readonly #unresolved = new Set<string>()
   readonly #receivers = new Map<string, { resolve: (message: Message) => void; reject: (error: Error) => void }>()
   readonly #subscriptions = new Subscriptions()
@@ -60,15 +61,30 @@ export class Control {
 
   async #restore(): Promise<void> {
     const history = this.#history
-    for (let sequence = history.generation; sequence < history.revision; sequence++) {
-      const commit = history.at(sequence)
-      const exists = (ref: string): void => {
-        if (!history.has(ref, sequence + 1)) throw new Error('Event references a value not yet committed')
-      }
-      const read = async (ref: string): Promise<Json> => { exists(ref); return history.value(ref) }
-      const events: Event[] = []
-      for (const value of commit.events) if (contentRoot(value) === undefined && stateChange(value) === undefined) events.push(await readEvent(value, read))
-      this.#publish(events, await this.#prepare(events, read, exists, true), commit.sequence)
+    // Read a bounded group ahead of its ordered application. Storage round trips
+    // overlap without changing event order, temporal references or effects.
+    for (let first = history.generation; first < history.revision; first += 8) {
+      const values = new Map<string, Promise<Json>>()
+      const group = await Promise.all(Array.from({length: Math.min(8, history.revision - first)}, async (_, offset) => {
+        const commit = history.at(first + offset)
+        const exists = (ref: string): void => {
+          if (!history.has(ref, commit.sequence + 1)) throw new Error('Event references a value not yet committed')
+        }
+        const read = (ref: string): Promise<Json> => {
+          exists(ref)
+          if (!values.has(ref)) values.set(ref, history.value(ref))
+          return values.get(ref)!
+        }
+        const events: Event[] = []
+        for (const value of commit.events) if (contentRoot(value) === undefined && stateChange(value) === undefined) {
+          const event = await readEvent(value, read)
+          if (event.type === 'port.message') await read(event.message.content)
+          events.push(event)
+        }
+        return {commit, events, read, exists}
+      }))
+      for (const {commit, events, read, exists} of group)
+        this.#publish(events, await this.#prepare(events, read, exists, true), commit.sequence)
     }
     for (const view of this.executions) this.#execution(view.id).seal()
   }
@@ -104,7 +120,16 @@ export class Control {
     const binding = this.#bindings.get(target.id)
     if (!binding || address(binding.target) !== address(target)) throw new Error('Recorded state implementation is unavailable or changed')
     if ('tool' in binding.implementation || !binding.implementation.describeState) throw new Error('This implementation has no public state description')
-    return immutable(binding.implementation.describeState(view.state === null ? null : await this.value(view.state)))
+    const retained = this.#retained(view.state === null ? [] : [view.state])
+    return immutable(await binding.implementation.describeState(view.state === null ? null : await retained.memory.get(view.state), retained.reader))
+  }
+
+  #retained(roots: readonly string[]): Retained {
+    const revision = this.revision
+    return new Retained(async ref => {
+      if (!this.#history.has(ref, revision)) throw new Error('Content is outside the captured history')
+      return this.value(ref)
+    }, ref => this.#history.has(ref, revision), roots)
   }
   admit(bytes: Uint8Array): Promise<string> { this.#available(); return this.#history.admit(bytes) }
   export(root?: string, allowance?: BundleLimits): Promise<Uint8Array> { return this.#history.export(root, allowance) }
@@ -249,7 +274,8 @@ export class Control {
     if (new Set(granted).size !== granted.length || granted.some(id => !this.#bindings.has(id))) throw new Error('Invalid continuation permissions')
     const inputRef = previous.position ? previous.position.input : previous.input
     const input = inputRef === null ? undefined : await this.value(inputRef)
-    const retained = previous.state === null ? null : await this.value(previous.state)
+    const content = this.#retained([previous.state, inputRef].filter(ref => ref !== null))
+    const retained = previous.state === null ? null : await content.memory.get(previous.state)
     const messages = []
     for (const messageId of previous.ports[id]!.pending) {
       const record = previous.ports[id]!.records.find(record => record.id === messageId)!
@@ -258,7 +284,7 @@ export class Control {
     validateInput(binding.target.definition, input)
     const at = this.#clock.now()
     validateLimits(limits, at)
-    const state = binding.resume({ state: retained, input, outcome: previous.outcome,
+    const state = await binding.resume({ state: retained, input, outcome: previous.outcome, memory: content.memory,
       budget: Object.freeze({ calls: limits.calls, steps: limits.steps, time_ms: limits.deadline - at }),
       calls: previous.calls.slice(previous.position?.offset ?? 0),
       background: previous.calls.slice(0, previous.position?.offset ?? 0),
@@ -270,7 +296,7 @@ export class Control {
       { type: 'execution.started', executionId: next, at, target: binding.target, input: inputRef,
         rootId: next, parentCallId: null, previousExecutionId: id, permissions: granted, limits },
       { type: 'execution.stepped', executionId: next, at, state: address(state), consume: [], calls: [], wait: true },
-    ], [state])
+    ], [...content.values, state])
     return next
   }
 
@@ -323,7 +349,7 @@ export class Control {
         if (pending) {
           if (!pending.computed) return
           this.#computing.delete(id)
-          if (address(execution.view) === address(pending.execution)) await this.#advance(transaction, execution.view, pending.computed)
+          if (execution.view === pending.execution) await this.#advance(transaction, execution.view, pending.computed, pending.retained)
         } else if (execution.ready) await this.#advance(transaction, execution.view)
       })
     }
@@ -412,7 +438,7 @@ export class Control {
     }
   }
 
-  async #advance(transaction: Transaction, execution: ExecutionView, computed?: () => Step): Promise<void> {
+  async #advance(transaction: Transaction, execution: ExecutionView, computed?: () => Step, retained?: Retained): Promise<void> {
     const target = execution.position?.target ?? execution.target
     const permissions = execution.position?.permissions ?? execution.permissions
     const offset = execution.position?.offset ?? 0
@@ -427,6 +453,8 @@ export class Control {
       return
     }
     const expected = this.revision
+    const inputRef = execution.position ? execution.position.input : execution.input
+    retained ??= this.#retained([execution.state, inputRef].filter(ref => ref !== null))
     let step: Step
     const updates: PortRecord[] = []
     try {
@@ -435,12 +463,11 @@ export class Control {
         const record = execution.ports[execution.id]!.records.find(record => record.direction === 'input' && record.id === id)!
         messages.push({ id, content: await this.value(record.content), ...messageProvenance(record) })
       }
-      const state = computed || execution.state === null ? null : await this.value(execution.state)
-      const inputRef = execution.position ? execution.position.input : execution.input
-      const input = computed || inputRef === null ? undefined : await this.value(inputRef)
+      const state = computed || execution.state === null ? null : await retained.memory.get(execution.state)
+      const input = computed || inputRef === null ? undefined : await retained.memory.get(inputRef)
       this.#available()
       const at = this.#clock.now()
-      const proposal = computed ? computed() : configured.implementation.step(Object.freeze({ state, input, calls: execution.calls.slice(offset),
+      const proposal = computed ? computed() : configured.implementation.step(Object.freeze({ state, input, memory: retained.memory, calls: execution.calls.slice(offset),
         background: execution.calls.slice(0, offset),
         notifications: execution.inbox.filter(id => execution.calls.slice(0, offset).some(call => call.id === id)).map(id => ({id, outcome: execution.calls.find(call => call.id === id)!.outcome!})),
         observation: executionObservation(execution, target => {
@@ -455,7 +482,7 @@ export class Control {
       if (proposal instanceof Promise) {
         // One proposal belongs to this execution, not to the shared pump or
         // journal queue. Only a later admission pass can accept its result.
-        const pending: { execution: ExecutionView; computed?: () => Step } = { execution }
+        const pending: { execution: ExecutionView; retained: Retained; computed?: () => Step } = { execution, retained }
         this.#computing.set(execution.id, pending)
         const failed = (error: unknown): void => { pending.computed = () => { throw error } }
         void proposal.then(value => {
@@ -534,7 +561,7 @@ export class Control {
     const at = this.#clock.now()
     const calls: Call[] = []
     const followups: Event[] = []
-    const values: Json[] = [step.state, ...(step.updates ?? []).map(update => update.content)]
+    const values: Json[] = [...retained.values, step.state, ...(step.updates ?? []).map(update => update.content)]
     for (const [slot, request] of step.calls.entries()) {
       const id = `${this.machineId}/call/${expected}/${slot}`
       const target = this.#bindings.get(request.target)?.target ?? null
@@ -602,7 +629,9 @@ export class Control {
     let work: Promise<ToolResult | undefined>
     try {
       const tool = binding.implementation.tool
-      work = (recovering ? tool.recover! : tool.execute)(args, { id: call.id, signal: controller.signal,
+      const retained = this.#retained(call.args === null ? [] : [call.args])
+      if (call.args !== null) await retained.memory.get(call.args)
+      work = (recovering ? tool.recover! : tool.execute)(args, { id: call.id, signal: controller.signal, memory: retained.reader,
         ...(call.target.port ? { port: this.#port(call.id, controller.signal) } : {}) })
     } catch (error) { work = Promise.reject(error) }
     let observed = !recovering
@@ -822,9 +851,9 @@ export class Control {
 
   async #prepare(events: readonly Event[], read: (ref: string) => Promise<Json>, exists: (ref: string) => void, replay = false): Promise<Map<string, Execution>> {
     const changed = new Map<string, Execution>()
-    const unresolved = new Set(this.#unresolved)
+    const unresolved = replay ? this.#unresolved : new Set(this.#unresolved)
     for (const event of events) {
-      await readEvent(eventJson(event), read)
+      if (!replay) await readEvent(eventJson(event), read)
       if (event.type === 'call.reconciled' && !unresolved.has(event.callId)) throw new Error('Call has no unresolved attempt')
       if (event.type === 'call.dispatched') unresolved.add(event.callId)
       else if (event.type === 'call.reconciled' || event.type === 'call.observed'

@@ -23,18 +23,13 @@ export class Reset {
     const state = join(this.#directory, 'machine.sqlite')
     if (!existsSync(state)) throw new Error('Pending reset has no machine history')
     // Hold the journal's exclusive writer lock throughout destructive cleanup.
-    const history = await History.open(new FileStore(state), () => { throw new Error('Pending reset has no machine identity') })
-    try {
-      if (history.machineId !== request.machineId || history.generation < request.generation) throw new Error('Pending reset does not match this machine')
-      if (history.generation === request.generation) {
-        const workspace = join(this.#directory, 'workspace')
-        if (existsSync(workspace)) {
-          if (lstatSync(workspace).isSymbolicLink() || !lstatSync(workspace).isDirectory()) throw new Error('Reset workspace must be an owned directory')
-          for (const name of readdirSync(workspace)) rmSync(join(workspace, name), { recursive: true, force: true })
-        }
-        await history.reset(request.generation)
+    await History.erase(new FileStore(state), request, () => {
+      const workspace = join(this.#directory, 'workspace')
+      if (existsSync(workspace)) {
+        if (lstatSync(workspace).isSymbolicLink() || !lstatSync(workspace).isDirectory()) throw new Error('Reset workspace must be an owned directory')
+        for (const name of readdirSync(workspace)) rmSync(join(workspace, name), { recursive: true, force: true })
       }
-      unlinkSync(file)
-    } finally { await history.close() }
+    })
+    unlinkSync(file)
   }
 }

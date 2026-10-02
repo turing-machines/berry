@@ -22,7 +22,7 @@ export function readCompactionOptions(value: unknown): CompactionOptions {
 export function compactUntil(context: Context, options: CompactionOptions, overflow = false): number {
   const usage = context.turns.at(-1)?.response.usage
   const total = isObject(usage) ? (usage as Record<string, Json>).total_tokens : undefined
-  const end = context.turns.length - options.keep_turns
+  const end = context.length - options.keep_turns
   return (overflow || typeof total === 'number' && Number.isSafeInteger(total) && total >= options.max_tokens)
     && end > context.selection.start ? end : context.selection.start
 }
@@ -42,7 +42,7 @@ export function summaryInput(context: Context, end: number, instructions: string
     }) }
   }
   const text = encode({ instructions, input: project(input, true), previous_summary: context.selection.summary ?? null,
-    exchanges: context.turns.slice(context.selection.start, end).map(({ id, messages, response, results, notifications }) => ({
+    exchanges: context.between(context.selection.start, end).map(({ id, messages, response, results, notifications }) => ({
       id, ...(messages === undefined ? {} : { messages: messages.map(message => ({...message, content: project(message.content)})) }),
       ...(notifications?.length ? {notifications: notifications.map(item => ({...item, outcome: {...item.outcome, content: project(item.outcome.content)}}))} : {}),
       response: { status: response.status, text: response.text, calls: response.calls },

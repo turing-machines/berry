@@ -5,6 +5,7 @@ import { validateValue, type Schema } from '../../machine/control/tool-definitio
 import type { ClassificationConnection, GenerationConnection } from '../../machine/models/catalog.ts'
 import { readClassification, readQuestions, type Questions } from '../../machine/models/classification.ts'
 import { readGeneration } from '../../machine/models/generation.ts'
+import {retainRequest} from '../../machine/models/request.ts'
 
 export const candidatesSchema: Schema = { type: 'array', items: { type: 'object',
   properties: { id: { type: 'string' }, text: { type: 'string' } }, required: ['id', 'text'], additionalProperties: false } }
@@ -32,7 +33,12 @@ export class Search {
       name: 'search', description: 'Retrieve current candidates, rank them, and answer from selected evidence.', input: { type: 'string' },
       output: { type: 'object', properties: { ...answerSchema.properties, selected: candidatesSchema },
         required: ['answer', 'citations', 'selected'], additionalProperties: false },
-    }, step: (input: StepInput) => this.#step(input) } satisfies Binding)
+    }, step: (input: StepInput) => {
+      if (!input.memory) throw new Error('Search requires retained content memory')
+      const step = this.#step(input)
+      return {...step, calls: step.calls.map(call => call.target === this.#retrieval.id ? call
+        : {...call, args: retainRequest(call.args!, input.memory!)})}
+    } } satisfies Binding)
   }
 
   #step({ state, input, results }: StepInput): Step {

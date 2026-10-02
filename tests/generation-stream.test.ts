@@ -14,7 +14,7 @@ import type { Schema } from '../machine/control/tool-definition.ts'
 import { address, type Json } from '../machine/memory/value.ts'
 import type { PortDefinition } from '../machine/ports/port.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
-import { setup, limits, flush } from './helpers.ts'
+import { setup, limits, flush, modelRequest } from './helpers.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 
 const source = readFileSync(new URL('../assemblies/models.yaml', import.meta.url), 'utf8')
@@ -281,7 +281,7 @@ test('API errors inside HTTP 200 streams use the same recorded retry path as HTT
     assert.equal(error.status, typeof code === 'number' ? code : null)
     assert.equal(error.retry_after_ms, 2000)
     assert.equal(error.retryable, true)
-    assert.equal((await c.control.value(calls[1]!.args!) as {retry: {delay_ms: number}}).retry.delay_ms, 2000)
+    assert.equal((await modelRequest(c.control, calls[1]!.args!) as {retry: {delay_ms: number}}).retry.delay_ms, 2000)
     c.event(next.response, chunk({role: 'assistant', content: 'Recovered'}, 'stop'))
     c.end(next.response)
     assert.deepEqual(await running, {status: 'completed', content: 'Recovered'})

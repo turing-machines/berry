@@ -15,8 +15,8 @@ const history = await History.open({
     for (;;) {
       const records = sqlite.page(after)
       if (!records.length) return
-      yield* records
-      after = (JSON.parse(records.at(-1)!) as { commit: { sequence: number } }).commit.sequence
+      for (const item of records) yield item.record
+      after = records.at(-1)!.sequence
     }
   },
   async initialize(records) { sqlite.initialize(records) },

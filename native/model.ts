@@ -15,12 +15,17 @@ import {configurationInput} from '../machine/context/configuration.ts'
 import type { RoutineDefinition, ModelRoutineDefinition } from './definition.ts'
 import {Compaction, compactUntil, summaryInput, prepareFragment} from '../machine/context/compaction.ts'
 import type { Message } from '../machine/ports/port.ts'
-import { contentTools, contentMessages, retainContent, type ContentBindings, type Dependency } from './content.ts'
+import { contentTools, contentMessages, retainContent, retainContentResult, type ContentBindings, type Dependency } from './content.ts'
 import { modelRetry, generationFeedbackPolicy } from './retry.ts'
 import type { Retry } from '../machine/models/error.ts'
 import { ModelConstraintError } from '../machine/models/constraints.ts'
 import type { InstructionTemplate } from './template.ts'
 import type { TemplatePart } from '../utils/template.ts'
+import {readDocument, retainDocument} from '../machine/memory/document.ts'
+import type {ContentReader, ContentWriter} from '../machine/memory/retained.ts'
+import type {Reference} from '../machine/memory/memory.ts'
+import {readTrajectory, retainTrajectory, type TrajectoryView} from '../machine/context/trajectory.ts'
+import {retainRequest} from '../machine/models/request.ts'
 
 type State = Readonly<{ phase: 'template' | 'configuration' | 'generation' | 'tools' | 'summary' | 'compaction' | 'waiting'; context: ContextState;
   pending: Omit<ContextTurn, 'results'> | null; composition: Json; summaryUntil: number | null; messages: readonly Message[];
@@ -29,6 +34,7 @@ type State = Readonly<{ phase: 'template' | 'configuration' | 'generation' | 'to
   callModes?: Readonly<Record<string, 'sync' | 'async'>>;
   outstanding?: readonly string[]; notifications?: readonly CallNotification[]; queued?: readonly CallNotification[];
   repairs?: number;
+  contextSource?: string;
   instructions?: string; rendered?: true;
   compaction?: Readonly<{part: number; offset: number; length?: number; summary: string; calls?: readonly string[]; feedback?: number}> }>
 
@@ -90,17 +96,51 @@ export class ModelRoutine {
     this.permissions = Object.freeze([...permissions])
     this.binding = Object.freeze({ id,
       version: address(this.#composition),
-      describeState: (state: Json) => this.#describeState(state),
+      describeState: async (state: Json, memory: ContentReader) => this.#describeState((await this.#read(state, memory, true)).state),
       ...(source.port === undefined ? {} : { port: this.#source.port! }),
-      ...(source.conversation ? { resume: (input: StepInput & { outcome: Outcome }) => this.#resume(input) } : {}),
+      ...(source.conversation ? { resume: async (input: StepInput & { outcome: Outcome }) => {
+        const memory = this.#memory(input)
+        const saved = await this.#read(input.state, memory, true)
+        return this.#write(this.#resume({...input, state: saved.state}), saved.trajectory, memory)
+      } } : {}),
       definition: this.#source.definition, step: (input: StepInput) => {
-        try { return this.#step(input) }
-        catch (error) {
-          if (!(error instanceof ModelConstraintError)) throw error
-          return {state: input.state, consume: input.results.map(result => result.id), calls: [],
-            result: {status: 'failed' as const, content: error.content}}
+        const memory = this.#memory(input)
+        const propose = (saved: {state: Json; trajectory?: TrajectoryView}): Step => {
+          try {
+            const step = this.#step({...input, state: saved.state})
+            const models = new Set([this.#model.descriptor.connection, ...(this.#configuration?.policy.connections ?? [])])
+            return {...step, state: this.#write(step.state, saved.trajectory, memory),
+              calls: step.calls.map(call => models.has(call.target) && call.args !== undefined
+                ? {...call, args: retainRequest(call.args, memory)} : call)}
+          } catch (error) {
+            if (!(error instanceof ModelConstraintError)) throw error
+            return {state: input.state, consume: input.results.map(result => result.id), calls: [],
+              result: {status: 'failed' as const, content: error.content}}
+          }
         }
+        // Ordinary generation materializes only the selected (base, head].
+        return input.state === null ? propose({state: null}) : this.#read(input.state, memory, !!this.#context).then(propose)
       } })
+  }
+
+  #memory(input: StepInput): ContentWriter {
+    if (!input.memory) throw new Error('Model execution requires retained content memory')
+    return input.memory
+  }
+
+  async #read(value: Json, memory: ContentReader, full: boolean): Promise<{state: Json; trajectory?: TrajectoryView}> {
+    if (value === null) return {state: null}
+    const saved = value as {data: Reference; context?: Reference}
+    const data = await readDocument(saved.data, memory)
+    if (!saved.context) return {state: data}
+    const trajectory = await readTrajectory(saved.context, memory, full)
+    return {state: {...data as Record<string, Json>, context: trajectory.context, contextSource: saved.context.$ref}, trajectory}
+  }
+
+  #write(value: Json, previous: TrajectoryView | undefined, memory: ContentWriter): Json {
+    if (value === null) return null
+    const {context, contextSource, ...data} = value as State
+    return {data: retainDocument(data, memory), ...(context ? {context: retainTrajectory(context, previous, memory)} : {})}
   }
 
   #describeState(state: Json): ModelState {
@@ -149,7 +189,7 @@ export class ModelRoutine {
     if (changed && 'generation' in this.#model) {
       // Provider-specific opaque reasoning may be invalid under a changed prefix.
       // Check compilation before admitting an updated continuation, without IO.
-      context = new Context({ turns: context.turns, selection: context.selection, inheritedCalls: context.inheritedCalls }).portable()
+      context = new Context({ ...context.state, references: [] }).portable()
       try {
         // Runtime dependencies are read by the resumed execution, under its
         // accepted grants. This preflight cannot render them or perform IO.
@@ -423,16 +463,10 @@ export class ModelRoutine {
       const previousReferences = context.references
       // Loaded content is activated only by its real successful outcome, never
       // by an admission receipt. Do not rewrite the earlier accepted exchange.
-      if (this.#content) for (const turn of context.turns) {
-        const selected = turn.results.flatMap((result, index) => {
-          const receipt = result.outcome
-          const received = receipt.status === 'accepted' ? delivered.find(item => item.id === receipt.content.callId) : undefined
-          return received ? [{index, result: {...result, outcome: received.outcome}}] : []
-        })
-        if (!selected.length) continue
-        const resolved = {...turn, response: {...turn.response, calls: selected.map(item => turn.response.calls[item.index]!)},
-          results: selected.map(item => item.result)}
-        context = retainContent(context, resolved, this.#content, this.#offered(context))
+      if (this.#content) for (const result of delivered) {
+        const target = [...calls, ...background].find(call => call.id === result.id)?.target?.id
+        if (target && [...this.#offered(context).values()].some(dependency => dependency.target.id === target))
+          context = retainContentResult(context, target, result.outcome, this.#content)
       }
       saved = {...saved, context: context.state, outstanding: saved.outstanding!.filter(id => !delivered.some(item => item.id === id)),
         ...(address(previousReferences) !== address(context.references) ? {contextChanged: true} : {}),
@@ -496,7 +530,7 @@ export class ModelRoutine {
         input, new Context(saved.context), saved.summaryUntil!)
       const {retry: previousRetry, compaction: completedCompaction, ...accepted} = saved
       const context = new Context(saved.context).select({start: saved.summaryUntil!, summary: response.text,
-        derivation: {source: address(saved.context), calls: summaryCalls}})
+        derivation: {source: saved.contextSource!, calls: summaryCalls}})
       return this.#generate(accepted, consume, input, context, messages, runtime)
     }
     if (saved.phase === 'summary') {
@@ -504,7 +538,7 @@ export class ModelRoutine {
       const summary = received.outcome.content
       if (typeof summary !== 'string' || !summary.trim()) return finish({ status: 'failed', content: 'Summary must be nonempty text' })
       const context = new Context(saved.context).select({ start: saved.summaryUntil!, summary,
-        derivation: {source: address(saved.context), calls: [received.id]} })
+        derivation: {source: saved.contextSource!, calls: [received.id]} })
       return this.#generate(saved, consume, input, context, messages, runtime)
     }
     if (saved.phase === 'generation') {

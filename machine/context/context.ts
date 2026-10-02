@@ -9,16 +9,23 @@ export type ContextSelection = Readonly<{start: number; summary?: string;
   observations?: readonly Readonly<{turn: string; call: string; description: string}>[];
   derivation?: Readonly<{source: string; calls: readonly string[]}>}>
 export type ContextTurn = GenerationTurn & Readonly<{ id: string }>
-export type ContextState = Readonly<{ turns: readonly ContextTurn[]; selection: ContextSelection; references?: readonly Reference[]; inheritedCalls?: readonly string[] }>
+// A disposable projection. Durable context is the trajectory's head/base pair.
+export type ContextState = Readonly<{ turns: readonly ContextTurn[]; selection: ContextSelection; offset?: number;
+  lastReportedUsage?: NonNullable<ReturnType<typeof tokenUsage>>; references?: readonly Reference[]; inheritedCalls?: readonly string[] }>
 
 export class Context {
   readonly turns: readonly ContextTurn[]
   readonly selection: ContextSelection
   readonly inheritedCalls: readonly string[]
   readonly references: readonly Reference[]
+  readonly offset: number
+  readonly lastReportedUsage: ContextState['lastReportedUsage']
 
   constructor(state: ContextState = { turns: [], selection: { start: 0 } }) {
     const saved = immutable(state)
+    this.offset = saved.offset ?? 0
+    this.lastReportedUsage = saved.lastReportedUsage
+    if (!Number.isSafeInteger(this.offset) || this.offset < 0) throw new Error('Invalid context projection offset')
     const ids = new Set<string>()
     const messages = new Set<string>()
     this.inheritedCalls = saved.inheritedCalls ?? Object.freeze([])
@@ -55,7 +62,7 @@ export class Context {
     }
     const { start, summary } = saved.selection
     if (Object.keys(saved.selection).some(key => !['start', 'summary', 'observations', 'derivation'].includes(key))
-      || !Number.isSafeInteger(start) || start < 0 || start > saved.turns.length
+      || !Number.isSafeInteger(start) || start < this.offset || start > this.offset + saved.turns.length
       || summary !== undefined && (typeof summary !== 'string' || !summary.trim() || start === 0)) {
       throw new Error('Invalid context selection')
     }
@@ -65,7 +72,7 @@ export class Context {
       const result = turn?.results.find(result => result.id === item.call)
       const key = address({turn: item.turn, call: item.call})
       if (!hasKeys(item, ['turn', 'call', 'description']) || typeof item.description !== 'string' || !item.description.trim()
-        || !turn || saved.turns.indexOf(turn) < start || !result || result.outcome.status === 'accepted' || observations.has(key))
+        || !turn || this.offset + saved.turns.indexOf(turn) < start || !result || result.outcome.status === 'accepted' || observations.has(key))
         throw new Error('Derived observation requires a distinct retained terminal tool result')
       observations.add(key)
     }
@@ -102,20 +109,29 @@ export class Context {
   }
 
   get state(): ContextState {
-    return { turns: this.turns, selection: this.selection, ...(this.inheritedCalls.length ? {inheritedCalls: this.inheritedCalls} : {}), ...(this.references.length ? { references: this.references } : {}) }
+    return { turns: this.turns, selection: this.selection, ...(this.offset ? {offset: this.offset} : {}),
+      ...(this.lastReportedUsage ? {lastReportedUsage: this.lastReportedUsage} : {}),
+      ...(this.inheritedCalls.length ? {inheritedCalls: this.inheritedCalls} : {}), ...(this.references.length ? { references: this.references } : {}) }
+  }
+
+  get length(): number { return this.offset + this.turns.length }
+
+  between(start: number, end = this.length): readonly ContextTurn[] {
+    if (start < this.offset || end > this.length || end < start) throw new Error('Context range is outside the captured projection')
+    return this.turns.slice(start - this.offset, end - this.offset)
   }
 
   get observation() {
     const last = this.turns.at(-1)
-    const usage = last && tokenUsage(last.response.usage)
-    return immutable({completed_turns: this.turns.length, omitted_turns: this.selection.start,
+    const usage = last ? tokenUsage(last.response.usage) : this.lastReportedUsage
+    return immutable({completed_turns: this.length, omitted_turns: this.selection.start,
       has_summary: this.selection.summary !== undefined,
       ...(this.selection.observations?.length ? {derived_observations: this.selection.observations.length} : {}),
       ...(usage ? {last_reported_usage: usage} : {})})
   }
 
   compile(input: Omit<GenerationInput, 'turns' | 'summary'>): GenerationInput {
-    return immutable({ ...input, turns: this.turns.slice(this.selection.start).map(({ id, response, results, messages, budget, observation, notifications, callModes, replay }) => {
+    return immutable({ ...input, turns: this.between(this.selection.start).map(({ id, response, results, messages, budget, observation, notifications, callModes, replay }) => {
       const selected = this.selection.observations?.filter(item => item.turn === id) ?? []
       return {response, results: results.map(result => {
         const view = selected.find(item => item.call === result.id)

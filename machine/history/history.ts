@@ -1,7 +1,7 @@
 import { hasKeys, isObject } from '../../utils/object.ts'
-import { address, encode, immutable, type Json } from '../memory/value.ts'
-import type { Store, Commit } from './store.ts'
-import { Memory, reference, isReference, references, prepareValues } from '../memory/memory.ts'
+import { address, digest, encode, immutable, parse, type Json } from '../memory/value.ts'
+import type { Store, Commit, ResetStore } from './store.ts'
+import { Memory, reference, isReference, prepareValues } from '../memory/memory.ts'
 import { importBundle, BundleEncoder, collectBundle, bundleLimits, type BundleLimits } from '../memory/bundle.ts'
 import { closure } from '../memory/closure.ts'
 import { ValueCache } from '../memory/cache.ts'
@@ -54,6 +54,35 @@ export class History {
     return history
   }
 
+  static async erase(store: ResetStore, expected: Readonly<{machineId: string; generation: number}>, cleanup: () => void | Promise<void>): Promise<void> {
+    try {
+      const boundaries = await store.boundaries()
+      if (boundaries.length < 1 || boundaries.length > 2) throw new Error('Pending reset has no machine history')
+      const commits = boundaries.map(boundary => {
+        const commit = JSON.parse(boundary.commit) as Commit
+        if (!commit || !hasKeys(commit, ['events', 'machineId', 'previous', 'sequence', 'values', 'version'])
+          || commit.version !== 1 || !Number.isSafeInteger(commit.sequence) || commit.sequence < 0
+          || commit.sequence !== boundary.sequence || typeof commit.machineId !== 'string' || !/^[a-zA-Z0-9-]{1,128}$/.test(commit.machineId)
+          || commit.previous !== null && !isReference(commit.previous) || !Array.isArray(commit.events)
+          || !Array.isArray(commit.values) || commit.values.some(ref => !isReference(ref))
+          || encode(commit) !== boundary.commit || address(commit) !== boundary.hash) throw new Error('Invalid journal boundary')
+        return commit
+      })
+      const first = commits[0]!, last = commits.at(-1)!
+      if (first.previous !== null || first.events.length || first.values.length
+        || first.machineId !== expected.machineId || last.machineId !== first.machineId
+        || first.sequence < expected.generation || last.sequence < first.sequence
+        || commits.length > 1 && (last.sequence === first.sequence || last.previous === null)
+        || !Number.isSafeInteger(last.sequence + 1)) throw new Error('Pending reset does not match this machine')
+      // A lost acknowledgement must never erase work from the new generation.
+      if (first.sequence > expected.generation) return
+      await cleanup()
+      const commit: Commit = {version: 1, machineId: first.machineId, sequence: last.sequence + 1,
+        previous: null, events: [], values: []}
+      await store.reset(commit.sequence, encode({commit, hash: address(commit), values: {}}))
+    } finally {await store.close()}
+  }
+
   async #open(newMachineId: () => string, bundle: Uint8Array | undefined, allowance: BundleLimits): Promise<void> {
     const store = this.#store
     try {
@@ -80,9 +109,8 @@ export class History {
         }
         await store.initialize(records.map((record, index) => ({ sequence: this.#commits[index]!.sequence, record })))
       } else for await (const record of store.read()) {
-        const parsed = JSON.parse(record) as RecordValue
-        if (encode(parsed) !== record) throw new Error('Invalid history envelope')
-        this.#restore(parsed)
+        const parsed = parse(record) as RecordValue
+        this.#restore(parsed, record)
       }
       if (this.#commits.length === 0) {
         const machineId = newMachineId()
@@ -177,7 +205,7 @@ export class History {
       this.#roots.clear()
       this.#index = new Map()
       this.#cache.clear()
-      this.#publish(commit, hash, [commit], [hash], [new TextEncoder().encode(encode(commit)).byteLength], false)
+      this.#publish(commit, hash, [commit], [hash], [new TextEncoder().encode(encode(commit)).byteLength], [[]], false)
     } catch (error) { this.#failed = true; throw error }
     finally { this.#resetting = false }
   }
@@ -208,12 +236,12 @@ export class History {
     try {
       const encoded = await this.#store.get(location.sequence, ref)
       if (encoded === undefined) throw new Error('Committed value is missing')
-      const value = JSON.parse(encoded) as Json
-      if (encode(value) !== encoded || address(value) !== ref) throw new Error('Invalid immutable value')
+      const value = parse(encoded)
+      const canonical = encode(value)
+      if (canonical !== encoded || digest(canonical) !== ref) throw new Error('Invalid immutable value')
       if (index !== this.#index) throw new Error('Machine generation changed during value read')
-      const held = immutable(value)
-      this.#cache.put(ref, held)
-      return held
+      this.#cache.put(ref, value)
+      return value
     } catch (error) { if (index === this.#index) this.#failed = true; throw error }
   }
 
@@ -303,16 +331,20 @@ export class History {
   }
 
   async #append(proposal: Commit, values: Readonly<Record<string, Json>>): Promise<Commit> {
-    const prepared = prepareValues([...Object.values(values), proposal], ref => this.has(ref))
+    const keys = Object.keys(values).sort()
+    const prepared = prepareValues([...keys.map(key => values[key]!), proposal], ref => this.has(ref))
     const commit = prepared.values.at(-1)! as Commit, hash = prepared.refs.at(-1)!
-    const held = Object.fromEntries(prepared.refs.slice(0, -1).map((ref, index) => [ref, prepared.values[index]!]))
-    try { await this.#store.append(commit.sequence, encode({ commit, hash, values: held })) }
+    try { await this.#store.append(commit.sequence, this.#record(hash, keys, prepared.encodings)) }
     catch (error) { this.#failed = true; throw error }
-    this.#publish(commit, hash, prepared.values, prepared.refs, prepared.sizes, true)
+    this.#publish(commit, hash, prepared.values, prepared.refs, prepared.sizes, prepared.edges, true)
     return commit
   }
 
-  #restore(parsed: RecordValue): void {
+  #record(hash: string, keys: readonly string[], encodings: readonly string[]): string {
+    return `{"commit":${encodings.at(-1)!},"hash":${JSON.stringify(hash)},"values":{${keys.map((key, index) => `${JSON.stringify(key)}:${encodings[index]!}`).join(',')}}}`
+  }
+
+  #restore(parsed: RecordValue, record?: string): void {
     if (!parsed || !hasKeys(parsed, ['commit', 'hash', 'values'])) {
       throw new Error('Invalid history envelope')
     }
@@ -330,19 +362,21 @@ export class History {
     }
     if (this.#commits.length === 0 && (commit.events.length !== 0 || commit.values.length !== 0)) throw new Error('Invalid machine origin')
     if (this.#commits.length > 0 && commit.events.length === 0) throw new Error('Empty execution commit')
-    const prepared = prepareValues([...Object.values(values), commit], ref => this.has(ref))
+    const keys = Object.keys(values).sort()
+    const prepared = prepareValues([...keys.map(key => values[key]!), commit], ref => this.has(ref))
     if (prepared.refs.at(-1) !== hash) throw new Error('Corrupt history commit')
-    for (const [index, ref] of Object.keys(values).entries()) {
+    for (const [index, ref] of keys.entries()) {
       if (prepared.refs[index] !== ref || this.#index.has(ref)) throw new Error('Invalid immutable value')
     }
+    if (record !== undefined && this.#record(hash, keys, prepared.encodings) !== record) throw new Error('Invalid history envelope')
     for (const event of commit.events) contentRoot(event)
-    this.#publish(prepared.values.at(-1)! as Commit, hash, prepared.values, prepared.refs, prepared.sizes, false)
+    this.#publish(prepared.values.at(-1)! as Commit, hash, prepared.values, prepared.refs, prepared.sizes, prepared.edges, false)
   }
 
-  #publish(commit: Commit, hash: string, values: readonly Json[], refs: readonly string[], sizes: readonly number[], cache: boolean): void {
+  #publish(commit: Commit, hash: string, values: readonly Json[], refs: readonly string[], sizes: readonly number[], edges: readonly (readonly string[])[], cache: boolean): void {
     for (const [i, value] of values.entries()) {
       const ref = refs[i]!
-      this.#index.set(ref, { sequence: commit.sequence, edges: references(value), bytes: sizes[i]!,
+      this.#index.set(ref, { sequence: commit.sequence, edges: edges[i]!, bytes: sizes[i]!,
         ...(ref === hash ? { commit } : {}) })
       if (cache && ref !== hash) this.#cache.put(ref, value)
     }

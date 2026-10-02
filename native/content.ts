@@ -1,7 +1,7 @@
 import type { Content } from '../machine/content.ts'
 import { address, type Json } from '../machine/memory/value.ts'
 import { reference, type Reference } from '../machine/memory/memory.ts'
-import type { Target } from '../machine/control/call.ts'
+import type { Target, Outcome, CallReceipt } from '../machine/control/call.ts'
 import { Context, type ContextTurn } from '../machine/context/context.ts'
 import type {GenerationInput} from '../machine/models/generation.ts'
 import {isObject} from '../utils/object.ts'
@@ -50,11 +50,15 @@ export function retainContent(context: Context, turn: ContextTurn, bindings: Con
   for (const [index, call] of turn.response.calls.entries()) {
     const result = turn.results[index]!.outcome
     const target = offered.get(call.name)?.target.id
-    if (!target || !bindings.readers.has(target) || result.status !== 'completed') continue
-    const receipt = result.content as { address: string; value: Json; retain: boolean }
-    if (!receipt || typeof receipt.retain !== 'boolean' || address(receipt.value) !== receipt.address) throw new Error('Content read does not match its retained address')
-    bindings.content.get(receipt.address)
-    context = context.retain(reference(receipt.address), receipt.retain)
+    if (target) context = retainContentResult(context, target, result, bindings)
   }
   return context
+}
+
+export function retainContentResult(context: Context, target: string, result: Outcome | CallReceipt, bindings: ContentBindings): Context {
+  if (!bindings.readers.has(target) || result.status !== 'completed') return context
+  const receipt = result.content as {address: string; value: Json; retain: boolean}
+  if (!receipt || typeof receipt.retain !== 'boolean' || address(receipt.value) !== receipt.address) throw new Error('Content read does not match its retained address')
+  bindings.content.get(receipt.address)
+  return context.retain(reference(receipt.address), receipt.retain)
 }

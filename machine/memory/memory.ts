@@ -28,15 +28,18 @@ export function references(value: Json): readonly string[] {
 export function prepareValues(values: readonly Json[], has: (ref: string) => boolean) {
   const supplied = Object.freeze(values.map(value => immutable(value)))
   const sizes: number[] = []
+  const encodings: string[] = []
   const refs = Object.freeze(supplied.map(value => {
     const encoded = encode(value)
+    encodings.push(encoded)
     sizes.push(new TextEncoder().encode(encoded).byteLength)
     return digest(encoded)
   })), available = new Set(refs)
-  for (const value of supplied) for (const ref of references(value)) {
+  const edges = supplied.map(value => references(value))
+  for (const children of edges) for (const ref of children) {
     if (!available.has(ref) && !has(ref)) throw new Error(`Unresolved content reference: ${ref}`)
   }
-  return Object.freeze({ refs, values: supplied, sizes: Object.freeze(sizes) })
+  return Object.freeze({ refs, values: supplied, edges, sizes: Object.freeze(sizes), encodings: Object.freeze(encodings) })
 }
 
 export class Memory {

@@ -9,7 +9,8 @@ import { composeRoutines } from '../composition/native.ts'
 import { parseRoutine } from '../native/parse.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import { normalizeUsage } from '../adapters/models/usage.ts'
-import { setup, limits, tool, flush, FaultStore } from './helpers.ts'
+import { setup, limits, tool, flush, FaultStore, modelState } from './helpers.ts'
+import {readRequest} from '../machine/models/request.ts'
 
 const descriptor: GenerationDescriptor = {
   connection: 'model', version: '1', provider: 'test', id: 'test', operation: 'generation',
@@ -86,7 +87,7 @@ test('usage threshold summarizes only the newly excluded prefix, preserves a suf
     assert.equal(shown.summary, 'Summary 2')
     assert.deepEqual(shown.turns.map(turn => turn.results[0]!.outcome.content), ['gamma'])
     assert.equal(shown.tools.some(tool => tool.name === 'compaction'), false)
-    const state = (await control.value(control.view(id).state!)) as any
+    const state = (await modelState(control, control.view(id).state!)) as any
     assert.deepEqual(state.context.turns.map((turn: any) => turn.results[0].outcome.content), ['alpha', 'beta', 'gamma'])
     assert.equal(state.context.selection.start, 2)
     assert.equal(control.view(id).calls.length, 9)
@@ -106,6 +107,7 @@ test('compaction may summarize admission while late tool results remain separate
   try {
     await until(control, () => tools === 2)
     assert.equal(control.executions.length, 1)
+    await until(control, () => f.model.inputs.some(input => input.instructions.trim() === 'compaction'))
     finish({ isError: false, content: 'second' })
     assert.equal((await control.run(id)).status, 'completed')
     const summary = JSON.parse(String(f.model.inputs.find(input => input.instructions.trim() === 'compaction')!.input))
@@ -144,7 +146,7 @@ test('accepted summary and undispatched continuation each reopen without repeati
     let prepared: Json | undefined
     if (stopAfterSelection) {
       store.failAt = first.control.revision + 1
-      await assert.rejects(async () => await first.control.pump(), /Injected/)
+      await assert.rejects(() => until(first.control, () => first.control.view(id).outcome !== null), /Injected/)
       const call = first.control.view(id).calls.at(-1)!
       assert.equal(call.dispatched, false)
       prepared = (await first.control.value(call.args!))
@@ -210,10 +212,11 @@ test('cancellation or loss of a pending summary cannot restart its inference or 
   for (const cancel of [false, true]) {
     const f = fixture()
     let summaries = 0
-    const bindings = f.bindings.map(binding => binding.id !== 'model' ? binding : { ...binding, tool: {
-      definition: f.model.definition,
-      async execute(args: unknown, call: { signal: AbortSignal }) {
-        if ((args as { input: GenerationInput }).input.instructions.trim() !== 'compaction') return f.model.execute(args)
+    const bindings = f.bindings.map(binding => binding.id !== 'model' || !('tool' in binding) ? binding : { ...binding, tool: {
+      ...binding.tool,
+      async execute(args: unknown, call: Parameters<Generation['execute']>[1]) {
+        const request = await readRequest(args, call.memory)
+        if ((request as { input: GenerationInput }).input.instructions.trim() !== 'compaction') return f.model.execute(request)
         summaries++
         return new Promise<never>((_resolve, reject) => call.signal.addEventListener('abort', () => reject(new Error('Aborted summary')), { once: true }))
       },

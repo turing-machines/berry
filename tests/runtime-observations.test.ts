@@ -20,7 +20,7 @@ const response = (calls: GenerationResult['calls'] = []): GenerationResult => ({
 async function idle(control: Awaited<ReturnType<typeof setup>>['control'], id: string) {
   for (let n = 0; n < 100; n++) {
     await control.pump()
-    if (control.view(id).waitingInput && !control.view(id).calls.some(call => !call.outcome)) return
+    if (control.view(id).waitingInput && !control.view(id).ports[id]!.pending.length && !control.view(id).calls.some(call => !call.outcome)) return
     await flush()
   }
   throw new Error('Conversation did not reach idle')

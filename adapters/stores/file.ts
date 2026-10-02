@@ -1,5 +1,5 @@
 import { Worker } from 'node:worker_threads'
-import type { Store } from '../../machine/history/store.ts'
+import type { Store, StoreBoundary } from '../../machine/history/store.ts'
 import type { Request, Reply } from './worker.ts'
 
 type Operation = Request extends infer R ? R extends Request ? Omit<R, 'id'> : never : never
@@ -42,8 +42,7 @@ export class FileStore implements Store {
       const reply = await this.#request({ operation: 'read', after })
       if (!reply.records) throw new Error('Invalid storage page')
       if (!reply.records.length) return
-      for (const record of reply.records) {
-        const sequence = (JSON.parse(record) as { commit: { sequence: number } }).commit.sequence
+      for (const {sequence, record} of reply.records) {
         if (!Number.isSafeInteger(sequence) || sequence <= after || after >= 0 && sequence !== after + 1) throw new Error('Invalid journal sequence')
         after = sequence
         yield record
@@ -59,6 +58,11 @@ export class FileStore implements Store {
   }
   async reset(sequence: number, record: string): Promise<void> {
     await this.#request({ operation: 'reset', sequence, record })
+  }
+  async boundaries(): Promise<readonly StoreBoundary[]> {
+    const reply = await this.#request({operation: 'boundaries'})
+    if (!reply.boundaries) throw new Error('Invalid journal boundaries')
+    return reply.boundaries
   }
   async initialize(records: readonly Readonly<{ sequence: number; record: string }>[]): Promise<void> {
     await this.#request({ operation: 'initialize', records })

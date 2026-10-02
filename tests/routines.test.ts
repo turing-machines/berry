@@ -10,7 +10,9 @@ import { UnavailableBinding } from '../machine/control/bindings.ts'
 import { address, immutable, type Json } from '../machine/memory/value.ts'
 import { composeRoutines } from '../composition/native.ts'
 import { parseRoutine } from '../native/parse.ts'
-import { setup, limits, flush, tool, FaultStore } from './helpers.ts'
+import { setup, limits, flush, tool, FaultStore, modelState, modelRequest } from './helpers.ts'
+import {Retained} from '../machine/memory/retained.ts'
+import {readRequest} from '../machine/models/request.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import type { ContextState, ContextTurn } from '../machine/context/context.ts'
 import type { ContextPolicy } from '../machine/context/policy.ts'
@@ -91,7 +93,7 @@ test('tool fan-out starts the entire batch before any result and joins by call o
     echo.calls[2]!.finish({ isError: false, content: 'third' })
     await flush()
     await control.pump()
-    assert.ok(generation.requests.length > 1, 'the parent receives receipts before the whole batch completes')
+    await until(control, () => generation.requests.length > 1)
     echo.calls[0]!.finish({ isError: false, content: 'first' })
     await until(control, () => echo.calls.length === 4)
     assert.deepEqual(outcomes(generation.requests.at(-1)!), [
@@ -286,7 +288,7 @@ test('native continuation survives restart after generation without repeating it
   assert.equal(generation.requests.length, 1)
   const revision = first.control.revision
   const before = first.control.view(id)
-  const prepared = (await first.history.value(before.calls[0]!.args!))
+  const prepared = (await modelRequest(first.history, before.calls[0]!.args!))
   assert.equal((prepared as { input: GenerationInput }).input.input, 'original')
   await first.control.close()
 
@@ -367,8 +369,9 @@ test('routine pins offered definitions instead of reading later mutations', asyn
   const routine = composeRoutines([parseRoutine(source('tools: [echo]\n'))], model, [binding], ['test-model', 'echo']).routines[0]!
   definition.description = 'changed'
   assert.ok('step' in routine.binding)
-  const step = await routine.binding.step({ state: null, input: undefined, calls: [], results: [], messages: [], budget: { calls: 20, steps: 20, time_ms: 9000 } })
-  const input = (step.calls[0]!.args as { input: GenerationInput }).input
+  const retained = new Retained(async () => {throw new Error('Unexpected external read')}, () => false, [])
+  const step = await routine.binding.step({ memory: retained.memory, state: null, input: undefined, calls: [], results: [], messages: [], budget: { calls: 20, steps: 20, time_ms: 9000 } })
+  const input = (await readRequest(step.calls[0]!.args, retained.memory) as { input: GenerationInput }).input
   assert.equal(input.tools[0]!.description, 'original')
   assert.equal(address(input), address(immutable(input)))
 })
@@ -446,7 +449,7 @@ test('a changed child invalidates the parent snapshot before a recorded tool pro
   await first.control.pump()
   await flush()
   assert.equal(first.control.view(id).calls[0]?.outcome?.status, 'completed')
-  const state = (await first.control.value(first.control.view(id).state!)) as { composition: { routines: unknown[] } }
+  const state = (await modelState(first.control, first.control.view(id).state!)) as { composition: { routines: unknown[] } }
   assert.equal(state.composition.routines.length, 2)
   await first.control.close()
   const changed = composeRoutines([definitions[0]!, parseRoutine(source('', 'Changed child.', 'child'))], model, [], grants).routines
@@ -459,6 +462,14 @@ test('a changed child invalidates the parent snapshot before a recorded tool pro
 
 test('context selection retains receipts and later child results across reopening without rewriting history', async () => {
   const generation = new ScriptedGeneration()
+  let release!: () => void
+  const childReady = new Promise<void>(resolve => {release = resolve})
+  const execute = generation.execute.bind(generation)
+  generation.execute = async args => {
+    const result = await execute(args)
+    if ((args as {input: GenerationInput}).input.instructions.startsWith('Child')) await childReady
+    return result
+  }
   generation.respond = input => input.instructions.startsWith('Child') ? answer('child evidence')
     : input.summary ? answer('finished from summary') : { ...answer(''), status: 'tool_calls', calls: [
       { id: 'child', name: 'child', args: 'original child input' }, { id: 'echo', name: 'echo', args: 'original echo input' },
@@ -481,9 +492,12 @@ test('context selection retains receipts and later child results across reopenin
   await first.control.pump()
   await first.control.pump()
   await flush()
+  await until(first.control, () => first.control.view(id).calls.filter(call => call.target?.id === 'test-model').length === 2)
+  release()
+  await flush()
   const before = first.control.view(id)
   const revision = first.control.revision
-  const pending = (await first.control.value(before.state!)) as { pending: Omit<ContextTurn, 'results'>; context: ContextState }
+  const pending = (await modelState(first.control, before.state!)) as { pending: Omit<ContextTurn, 'results'>; context: ContextState }
   assert.equal(pending.context.turns.length, 1)
   assert.equal(pending.pending, null)
   assert.ok(pending.context.turns[0]!.results.some(result => result.outcome.status === 'accepted'))
@@ -499,13 +513,13 @@ test('context selection retains receipts and later child results across reopenin
   assert.equal(restored.control.executions.length, 2)
   assert.deepEqual(restored.control.view(child.id).permissions, ['test-model'])
   assert.deepEqual((await restored.control.view(id, revision)), before)
-  assert.deepEqual((await restored.control.value(before.state!)), pending)
+  assert.deepEqual((await modelState(restored.control, before.state!)), pending)
   assert.ok(generation.requests.length >= 3)
   const shown = generation.requests.at(-1)!
   assert.deepEqual(shown.turns, [])
   assert.equal(shown.summary, 'Child and echo calls were admitted; use subsequent completion evidence.')
   assert.equal(shown.input, 'original parent input')
-  const saved = (await restored.control.value(restored.control.view(id).state!)) as { pending: null; context: ContextState }
+  const saved = (await modelState(restored.control, restored.control.view(id).state!)) as { pending: null; context: ContextState }
   assert.equal(saved.pending, null)
   assert.equal(saved.context.turns[0]!.id, before.calls[0]!.id)
   const receipt = saved.context.turns[0]!.results[0]!.outcome
@@ -532,13 +546,10 @@ test('a committed selected request reopens without rerunning policy or repeating
   const store = new FaultStore()
   const first = await setup(bindings, store)
   const id = await first.control.start('native', 'input', routine.permissions, limits)
-  await first.control.pump()
-  await flush()
-  await first.control.pump()
-  await flush()
+  await until(first.control, () => first.control.view(id).calls[1]?.outcome !== null && tools === 1)
   // The next step commits selection and request; fail the following dispatch record.
   store.failAt = first.control.revision + 1
-  await assert.rejects(async () => await first.control.pump(), /Injected persistence failure/)
+  await assert.rejects(() => until(first.control, () => first.control.view(id).outcome !== null), /Injected persistence failure/)
   const before = first.control.view(id)
   const request = before.calls.at(-1)!
   assert.equal(request.dispatched, false)

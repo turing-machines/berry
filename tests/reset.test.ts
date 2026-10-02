@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -16,6 +16,27 @@ import { ask, configuration, token } from './fixtures/server-bindings.ts'
 import { Api } from '../clients/shared/api.ts'
 import { Conversation } from '../clients/app/src/conversation.ts'
 import { address } from '../machine/memory/value.ts'
+
+test('reset validates its machine before cleanup and releases the discarded database pages', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'berry-reset-pages-')), path = join(directory, 'machine.sqlite')
+  t.after(() => rmSync(directory, {recursive: true, force: true}))
+  const history = await History.open(new FileStore(path), () => 'page-owner')
+  await history.commit(history.revision, [{type: 'fixture'}], ['retained-private-payload:'.repeat(65536)])
+  const revision = history.revision
+  await history.close()
+  assert.ok(statSync(path).size > 1000000)
+  let cleaned = false
+  await assert.rejects(History.erase(new FileStore(path), {machineId: 'another-machine', generation: 0}, () => {cleaned = true}), /does not match/)
+  assert.equal(cleaned, false)
+  const reset = new Reset(directory)
+  reset.request('page-owner', 0)
+  await reset.complete()
+  assert.ok(statSync(path).size < 65536, 'Reset must release discarded SQLite pages')
+  const reopened = await History.open(new FileStore(path), () => {throw new Error('Identity must survive')})
+  assert.equal(reopened.generation, revision)
+  assert.equal(reopened.machineId, 'page-owner')
+  await reopened.close()
+})
 
 test('reset retains identity, deletes values and files, and never reuses execution or revision identities', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'berry-reset-'))

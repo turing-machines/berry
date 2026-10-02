@@ -17,3 +17,28 @@ test('the portable codec has no host closure and preserves the same lossless JSO
     assert.throws(() => runInNewContext(`(${jsonCodec.toString()})().encode(${source})`), source)
   }
 })
+
+test('owned JSON parsing freezes complete trees without weakening the value boundary', () => {
+  const codec = jsonCodec(), source = '{"z":[1,{"a":"exact"}],"__proto__":{"data":true}}'
+  const value = codec.parse(source)
+  assert.equal(codec.encode(value), codec.encode(JSON.parse(source)))
+  assert.equal(codec.immutable(value), value)
+  assert.throws(() => { (value as any).z[1].a = 'changed' }, TypeError)
+  assert.throws(() => codec.parse('{"overflow":1e400}'), /finite JSON number/)
+  assert.throws(() => codec.parse('['.repeat(129) + '0' + ']'.repeat(129)), /nesting/)
+  assert.throws(() => codec.parse('{'))
+  assert.equal(runInNewContext(`(${jsonCodec.toString()})().encode((${jsonCodec.toString()})().parse('${source}'))`), codec.encode(value))
+})
+
+test('fast encoding preserves lexical numeric keys and ignores inherited serialization hooks', () => {
+  const codec = jsonCodec()
+  for (const input of [{z: 1, a: {2: 'two', 10: 'ten'}}, {toJSON: 'ordinary data', a: [1, {z: 3, b: 2}]}]) {
+    const expected = codec.encode(input)
+    assert.equal(codec.encode(codec.immutable(input)), expected)
+    assert.equal(codec.encode(codec.parse(JSON.stringify(input))), expected)
+  }
+  const held = codec.immutable({a: [1, 2]})
+  Object.defineProperty(Object.prototype, 'toJSON', {configurable: true, value() {throw new Error('Must not run')}})
+  try {assert.equal(codec.encode(held), '{"a":[1,2]}')}
+  finally {delete (Object.prototype as {toJSON?: unknown}).toJSON}
+})

@@ -8,7 +8,7 @@ import { composeRoutines } from '../composition/native.ts'
 import { parseRoutine } from '../native/parse.ts'
 import { models } from '../composition/models.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
-import { setup, limits, tool, flush, FaultStore } from './helpers.ts'
+import { setup, limits, tool, flush, FaultStore, modelRequest } from './helpers.ts'
 
 const port = 'port: {input: true, output: false, limits: {messages: 8, bytes: 4096, pending: 4}}\n'
 const source = (name: string, extra = '') => parseRoutine(`---\nname: ${name}\ndescription: Native input witness\nmodel: {provider: test, id: test}\n${extra}---\n${name}\n`)
@@ -83,7 +83,7 @@ test('native input is consumed in order before the tool batch completes', async 
     assert.equal(await control.send(id, first), receipt)
     assert.equal(control.revision, revision)
     await control.send(id, second)
-    await control.pump()
+    await until(control, () => f.model.inputs.length === 2)
     assert.equal(f.model.inputs.length, 2)
     assert.deepEqual(await consumed(store), ['m1', 'm2'])
     finish[1]!({ isError: false, content: 'second result' })
@@ -141,10 +141,10 @@ test('queued input and committed input requests recover with one consumption and
     let request: Json | undefined
     if (prepared) {
       store.failAt = first.control.revision + 1
-      await assert.rejects(async () => await first.control.pump(), /Injected/)
+      await assert.rejects(() => until(first.control, () => first.control.view(id).outcome !== null), /Injected/)
       const call = first.control.view(id).calls.at(-1)!
       assert.equal(call.dispatched, false)
-      request = (await first.control.value(call.args!))
+      request = (await modelRequest(first.control, call.args!))
       assert.deepEqual(await consumed(store), ['correction'])
     }
     await first.control.close()

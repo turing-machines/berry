@@ -8,7 +8,7 @@ import {composeRoutines} from '../composition/native.ts'
 import { parseRoutine } from '../native/parse.ts'
 import {evaluator} from '../adapters/code/evaluate.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
-import {setup, flush, limits, tool} from './helpers.ts'
+import {setup, flush, limits, tool, modelState} from './helpers.ts'
 import {Context} from '../machine/context/context.ts'
 import {contextPolicy} from '../composition/context-policy.ts'
 import {Machine} from '../machine/machine.ts'
@@ -76,7 +76,7 @@ test('a conversational parent handles new input while nested descendants run, th
       assert.equal(f.control.view(f.root).calls.find(c=>c.childId)?.outcome,null)
       await f.control.send(f.root,{id:'question',content:'Are you there?'})
       await f.until(()=>f.model.requests.some(r=>r.messages?.some(m=>m.id==='question'))&&f.control.view(f.root).waitingInput)
-      const state=await f.control.value(f.control.view(f.root).state!) as any
+      const state=await modelState(f.control, f.control.view(f.root).state!) as any
       assert.equal(state.context.turns.at(-1).response.text,'reply:Are you there?')
       assert.equal(f.invocations,1)
       f.finish()
@@ -176,7 +176,7 @@ test('reactive context repair preserves the undelivered child outcome and never 
     const final=f.model.requests.at(-1)!
     assert.equal(final.notifications?.[0]?.outcome.content,'unique result')
     assert.equal(f.control.executions.length,3)
-    const state=await f.control.value(f.control.view(f.root).state!) as any
+    const state=await modelState(f.control, f.control.view(f.root).state!) as any
     assert.equal(state.context.turns.flatMap((t:any)=>t.notifications??[]).length,1)
   }finally{await f.close()}
 })

@@ -92,6 +92,19 @@ rationale, primary evidence, and decision criteria.
 
 ## Current development decision: a fresh implementation
 
+Context retention (2026-10-02): native model state retains a content trajectory
+with head and base cursors. The selected interval is (base, head]; completed
+exchanges are immutable and remain in History. Automatic compaction advances
+base and retains its summary, source trajectory and recorded summary calls.
+Ordinary preparation reads the selected interval; explicit inspection and custom
+selection may reopen earlier evidence. Late content results use their admitted
+call target, without replaying all omitted turns. Prepared model requests use
+exact shared JSON documents, expanded only by the model owner. Control supplies
+captured content reads and atomically admits proposed graph values with the Step;
+it interprets neither model context nor adapter request bodies. Do not restore
+full-context or full-composition snapshots per decision. Historical bytes are
+not rewritten. The legacy implementation remains a separate read-only reference.
+
 Language boundary audit (2026-10-02): native authoring is one implementation
 above the machine, not its execution schema. Adapters never import `native/`;
 the captured-code compiler contract lives in `machine/code.ts`. A Step binding

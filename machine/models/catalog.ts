@@ -2,12 +2,13 @@ import { hasKeys, isObject } from '../../utils/object.ts'
 import { compare } from '../../utils/string.ts'
 import { UnavailableBinding } from '../control/bindings.ts'
 import { address, immutable, type Json } from '../memory/value.ts'
-import { validateSchema, validateValue, type Schema } from '../control/tool-definition.ts'
+import { validateSchema, validateValue, validateInput, type Schema } from '../control/tool-definition.ts'
 import type { Binding } from '../control/step.ts'
 import type { Generation } from './generation.ts'
 import type { Classification } from './classification.ts'
 import { validatePort, type PortDefinition } from '../ports/port.ts'
 import {supportsToolChoice, type ToolChoiceMode} from './tool-choice.ts'
+import {readRequest, requestSchema} from './request.ts'
 
 type Descriptor = Readonly<{
   connection: string
@@ -83,9 +84,24 @@ export class ModelCatalog {
   }
 
   get bindings(): readonly Binding[] {
-    return this.#connections.map(connection => ({ id: connection.descriptor.connection, version: address(connection.descriptor),
+    return this.#connections.map(connection => {
+      const operation = 'generation' in connection ? connection.generation : connection.classification
+      return { id: connection.descriptor.connection, version: address(connection.descriptor),
       ...('port' in connection.descriptor ? { port: connection.descriptor.port } : {}),
-      tool: 'generation' in connection ? connection.generation : connection.classification }))
+      tool: {...operation,
+        definition: {...operation.definition, input: requestSchema},
+        execute: async (args, call) => {
+          const request = await readRequest(args, call.memory)
+          validateInput(operation.definition, request)
+          return operation.execute(request, call)
+        },
+        ...(operation.recover ? {recover: async (args, call) => {
+          const request = await readRequest(args, call.memory)
+          validateInput(operation.definition, request)
+          return operation.recover!(request, call)
+        }} : {}),
+      }}
+    })
   }
 
   describe(connections: ReadonlySet<string>): Readonly<{ models: readonly (ModelDescriptor & {admission?: Json})[]; preference: readonly string[] }> {

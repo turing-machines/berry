@@ -289,6 +289,18 @@ owner before resuming restored work. Bindings and external resource recovery
 remain host requirements. SQLite may retain a `-journal` companion; preserve it.
 No command rewrites or resets retained history to accept an incompatible binding.
 
+Native model state retains `head` and `base` references into completed exchanges.
+Ordinary inference reads only the selected interval `(base, head]`; automatic
+compaction advances `base` and retains a derived summary with its source and call
+references. Original exchanges remain available in History. Shared composition
+data and exact prepared requests use addressed JSON documents, so unchanged
+instructions, tools and message prefixes are not copied into every checkpoint.
+Retries expand the accepted request without rebuilding it from current settings.
+The former full-context state reader is removed; this development change does
+not automatically migrate old native checkpoints. The isolated
+[trajectory stress scenario](evals/scenarios/trajectory-stress.ts) checks storage,
+restoration and reset, alongside repeated automatic-compaction runtime tests.
+
 ## Create an agent inside the machine
 
 In the running Berry client, open **Agents → developer** and describe the desired

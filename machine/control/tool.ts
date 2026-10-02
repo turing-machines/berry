@@ -1,6 +1,7 @@
 import type { Json } from '../memory/value.ts'
 import type { ToolDefinition } from './tool-definition.ts'
 import type { Port } from '../ports/port.ts'
+import type {ContentReader} from '../memory/retained.ts'
 
 export type ToolResult = Readonly<{ isError: boolean; content: Json }>
 
@@ -15,7 +16,7 @@ export interface Tool {
   // Thrown Error messages/codes/causes become bounded recorded diagnostics.
   // Sanitize external SDK errors here, as with ordinary ToolResult content.
   // Throwing leaves effects unknown; only an explicit result describes success/failure.
-  execute(args: unknown, call: Readonly<{ id: string; signal: AbortSignal; port?: Port }>): Promise<ToolResult>
+  execute(args: unknown, call: Readonly<{ id: string; signal: AbortSignal; port?: Port; memory?: ContentReader }>): Promise<ToolResult>
   // Reconcile an accepted dispatch after its owner process was lost. Only this
   // adapter can establish a result or safely repeat an idempotent operation.
   // Undefined preserves uncertainty. Never called for terminal calls; returning

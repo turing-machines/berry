@@ -126,11 +126,12 @@ export class Executions {
       for (const value of this.#history.at(sequence).events) {
         if (!value || typeof value !== 'object' || !('executionId' in value) || value.executionId !== id) continue
         const event = await readEvent(value, read)
-        if (event.type === 'execution.started') execution = new Execution(event)
+        if (event.type === 'execution.started') execution = new Execution(event, true)
         else await execution?.apply(event, read, exists)
       }
     }
     if (!execution) throw new Error('Execution did not exist at this revision')
+    execution.seal()
     return execution.view
   }
 

@@ -8,7 +8,7 @@ import { composeRoutines } from '../composition/native.ts'
 import { readQuestions, readClassification } from '../machine/models/classification.ts'
 import type { Json } from '../machine/memory/value.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
-import { setup, limits, flush } from './helpers.ts'
+import { setup, limits, flush, modelRequest } from './helpers.ts'
 import { answers, classification, questions, nativeClassification, nativeOutput } from './fixtures/classification.ts'
 
 const declaration = readFileSync(new URL('../assemblies/models.yaml', import.meta.url), 'utf8')
@@ -141,7 +141,7 @@ test('classification decodes its declared output after restart without repeating
   await first.control.pump()
   for (let i = 0; i < 20 && !first.control.view(id).calls[0]?.outcome; i++) await flush()
   assert.equal(first.control.view(id).calls[0]?.outcome?.status, 'completed')
-  const prepared = (await first.history.value(first.control.view(id).calls[0]!.args!)) as { state: Record<string, Json> }
+  const prepared = (await modelRequest(first.history, first.control.view(id).calls[0]!.args!)) as { state: Record<string, Json> }
   assert.equal(Object.hasOwn(prepared.state, 'input'), false)
   assert.equal(prepared.state.instructions, definition.instructions)
   await first.control.close()

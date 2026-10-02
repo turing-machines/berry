@@ -1,4 +1,5 @@
 import {test, type TestContext} from 'node:test'
+import {modelState} from './helpers.ts'
 import assert from 'node:assert/strict'
 import {mkdtempSync, readFileSync, rmSync} from 'node:fs'
 import {join} from 'node:path'
@@ -148,7 +149,7 @@ test('versioned state changes only the next decision; API retries retain the com
   assert.notEqual(/VERSION=(\d+)/.exec(system(f.requests[0]))![1], /VERSION=(\d+)/.exec(system(f.requests[2]))![1])
   const worker = f.machine.executions.find(item => item.target.definition.name === 'worker')!
   assert.equal(f.machine.inspect(worker.id).calls.filter(call => call.target?.definition.name === 'get_instance_state').length, 2)
-  const saved = await f.machine.value(f.machine.inspect(worker.id).state!) as any
+  const saved = await modelState(f.machine, f.machine.inspect(worker.id).state!) as any
   assert.equal(saved.context.turns[0].response.continuation.reasoning_details[0].data, 'opaque-original-prefix', 'Original opaque evidence remains retained')
   const next = await f.run(root, 'root', {})
   assert.equal(next.outcome.status, 'completed', 'Another root owns a distinct state namespace')

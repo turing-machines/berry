@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { models } from '../composition/models.ts'
 import { composeRoutines } from '../composition/native.ts'
 import { parseRoutine } from '../native/parse.ts'
-import { setup, limits, TestClock } from './helpers.ts'
+import { setup, limits, TestClock, modelRequest } from './helpers.ts'
 import { setTimeout } from 'node:timers/promises'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import { apiError, readRetry, waitForRetry } from '../adapters/models/retry.ts'
@@ -107,7 +107,7 @@ test('Retry-After, cancellation, deadline, call allowance and restart cannot sen
         await until(() => restored.control.view(id).calls.length === 3 && restored.control.view(id).calls[2]!.dispatched)
         assert.equal(requests, 1, 'Restart must not bypass the accepted provider wait')
         assert.equal(restored.control.view(id).calls[1]!.recoveries, 1)
-        const args = await restored.control.value(restored.control.view(id).calls[2]!.args!) as {retry: {delay_ms: number}}
+        const args = await modelRequest(restored.control, restored.control.view(id).calls[2]!.args!) as {retry: {delay_ms: number}}
         assert.equal(args.retry.delay_ms, 60000)
         await restored.control.cancel(id)
         assert.equal((await recovering).status, 'cancelled')
