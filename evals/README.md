@@ -26,6 +26,36 @@ request retry, independent input and reopening SQLite history. `resident` checks
 ten isolated contexts, repeated port delivery and reopening while waiting.
 These scenarios require no model credentials and do not grade model quality.
 
+`evals/scenarios/startup-stress.ts` measures reopening and resetting isolated
+SQLite histories. Input fields are `records` (up to 100000), `perExecution`
+(one long execution or distributed records), and optional `payloadBytes`
+(0 reuses one exact value; 1–1024 creates unique payloads). For example:
+
+```sh
+printf '%s\n' '{"records":100000,"perExecution":100000,"payloadBytes":1024}' > /tmp/berry-startup-case.json
+npm run eval -- run evals/scenarios/startup-stress.ts --input /tmp/berry-startup-case.json --resource eval-laptop
+```
+
+The fixture initializes ordinary canonical commits without paying for individual
+durable appends. Timings exclude fixture construction and evidence export. The
+scenario retains full pre-reset History, validates every restored message and
+completed outcome, checks no work was redispatched, and exercises HTTP reset,
+Host shutdown and a fresh owner on the same port. It reports storage opening,
+execution replay, reset completion and total reset separately. This is a contract
+witness on the runner's filesystem, not installed desktop startup, power-loss
+durability, append throughput or arbitrary application quality.
+
+`evals/scenarios/desktop-startup-stress.ts` takes `fixture` (an absolute path to
+the retained canonical `history` evidence from a single-execution stress trial)
+and `records` (10000–100000), plus the usual `--desktop` distribution argument.
+It seeds only an unopened isolated Windows profile, measures the packaged
+backend through DesktopSession, and resets through Settings → Reset machine →
+Erase and restart. Success requires the new generation and an enabled composer
+Send button for an unsent draft. It retains histories before and after reset.
+Use an explicitly controlled OpenRouter credential: these completed fixtures and
+the idle startup make no model request. The [audit](scenarios/startup-stress.md)
+separates these native Windows measurements from the contract timings above.
+
 `evals/scenarios/runtime-templates.ts` checks five independent live Luna/Jev
 compositions selecting caller inputs, completed plan outputs and instance State
 before inference, then reopens their retained results. It uses the ordinary API

@@ -39,9 +39,11 @@ test('native input wait survives reopening; input, progress, result and original
   await first.control.close()
   const second = await setup([waiting], new MemoryStore(records))
   const before = second.control.view(id)
+  assert.ok(Object.isFrozen(before) && Object.isFrozen(before.ports[id]!.records))
   assert.equal((await second.control.read(id, page.cursor)).records[0]!.content, 'Which format?')
   const receipt = await second.control.send(id, { id: 'answer-1', content: { format: 'JSON' } })
   assert.equal(receipt, 3)
+  assert.equal(before.ports[id]!.records.length, 2, 'Live admission cannot mutate a restored published view')
   const accepted = second.control.revision
   assert.equal(await second.control.send(id, { id: 'answer-1', content: { format: 'JSON' } }), receipt)
   assert.equal(second.control.revision, accepted)
@@ -273,14 +275,15 @@ test('durable input delivery cannot cross its deadline during the storage append
   await c.control.close()
 })
 
-test('recovery rejects forged port ordering, ownership and consumption even with valid journal hashes', async () => {
-  for (const forged of ['sequence', 'owner', 'consumption']) {
+test('recovery rejects forged port ordering, ownership, duplicate IDs and consumption even with valid journal hashes', async () => {
+  for (const forged of ['sequence', 'owner', 'consumption', 'duplicate']) {
     const c = await setup([waiting])
     const id = await c.control.start('ask', undefined, [], limits)
+    if (forged === 'duplicate') await c.control.send(id, {id: 'one', content: 'value'})
     await c.history.commit(c.history.revision, [forged === 'consumption'
       ? { type: 'port.consumed', executionId: id, at: 1_000, portId: id, messages: ['missing'] }
       : { type: 'port.message', executionId: id, at: 1_000, portId: forged === 'owner' ? 'other-execution' : id,
-        message: { sequence: forged === 'sequence' ? 2 : 1, id: 'one', direction: 'input', kind: 'message', content: address('value') } }], ['value'])
+        message: { sequence: forged === 'sequence' || forged === 'duplicate' ? 2 : 1, id: 'one', direction: 'input', kind: 'message', content: address('value') } }], ['value'])
     const records = await Array.fromAsync(c.store.read())
     await c.control.close()
     await assert.rejects(async () => await setup([waiting], new MemoryStore(records)), /Port|port/)

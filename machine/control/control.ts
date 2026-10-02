@@ -68,8 +68,9 @@ export class Control {
       const read = async (ref: string): Promise<Json> => { exists(ref); return history.value(ref) }
       const events: Event[] = []
       for (const value of commit.events) if (contentRoot(value) === undefined && stateChange(value) === undefined) events.push(await readEvent(value, read))
-      this.#publish(events, await this.#prepare(events, read, exists), commit.sequence)
+      this.#publish(events, await this.#prepare(events, read, exists, true), commit.sequence)
     }
+    for (const view of this.executions) this.#execution(view.id).seal()
   }
 
   get machineId(): string { return this.#history.machineId }
@@ -819,7 +820,7 @@ export class Control {
     return expanded
   }
 
-  async #prepare(events: readonly Event[], read: (ref: string) => Promise<Json>, exists: (ref: string) => void): Promise<Map<string, Execution>> {
+  async #prepare(events: readonly Event[], read: (ref: string) => Promise<Json>, exists: (ref: string) => void, replay = false): Promise<Map<string, Execution>> {
     const changed = new Map<string, Execution>()
     const unresolved = new Set(this.#unresolved)
     for (const event of events) {
@@ -847,11 +848,11 @@ export class Control {
           || [...changed.values()].some(execution => execution.view.requestId === event.requestId))) throw new Error('Invalid or duplicate start receipt')
         validateDefinition(event.target.definition)
         if (event.input !== null) exists(event.input)
-        changed.set(event.executionId, new Execution(event))
+        changed.set(event.executionId, new Execution(event, replay))
       } else {
         let execution = changed.get(event.executionId)
         if (!execution) {
-          execution = new Execution(this.view(event.executionId))
+          execution = replay ? this.#execution(event.executionId) : new Execution(this.view(event.executionId))
           changed.set(event.executionId, execution)
         }
         await execution.apply(event, read, exists)

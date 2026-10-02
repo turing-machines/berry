@@ -38,10 +38,12 @@ export function executionStatus(view: ExecutionView) {
 
 export class Execution {
   #view: ExecutionView
+  #replay: Map<string, Set<string>> | undefined
 
-  constructor(start: Extract<Event, { type: 'execution.started' }> | ExecutionView) {
+  constructor(start: Extract<Event, { type: 'execution.started' }> | ExecutionView, replay = false) {
+    if (replay) this.#replay = new Map()
     if (start.target.port) validatePort(start.target.port)
-    this.#view = immutable('type' in start ? {
+    this.#view = this.#snapshot('type' in start ? {
       id: start.executionId, target: start.target, rootId: start.rootId, parentCallId: start.parentCallId,
       input: start.input, state: null, permissions: start.permissions, limits: start.limits,
       calls: [], inbox: [], steps: 0, outcome: null,
@@ -50,6 +52,11 @@ export class Execution {
       ...(start.previousExecutionId === undefined ? {} : { previousExecutionId: start.previousExecutionId }),
     } : start)
   }
+
+  // During open, this projection has no observers. Seal it before Control is
+  // returned; ordinary admissions still prepare independent immutable views.
+  seal(): void { this.#view = immutable(this.#view); this.#replay = undefined }
+  #snapshot(view: ExecutionView): ExecutionView { return this.#replay ? view : immutable(view) }
 
   get view(): ExecutionView { return this.#view }
   get ready(): boolean { return this.#view.outcome === null
@@ -71,14 +78,14 @@ export class Execution {
       validateDefinition(event.target.definition)
       validateOutput((current.position?.target ?? current.target).definition,event.outcome.content)
       validateInput(event.target.definition,event.input === null ? undefined : await value(event.input))
-      this.#view = immutable({...current, position: {target: event.target, input: event.input, permissions: event.permissions, offset: event.offset},
+      this.#view = this.#snapshot({...current, position: {target: event.target, input: event.input, permissions: event.permissions, offset: event.offset},
         state: null, again: true, waitingInput: false})
       return
     }
     if (event.type === 'call.reconciled') {
       const call = current.calls.find(call => call.id === event.callId)
       if (!call?.dispatched || !call.outcome || call.childId || call.reconciliation) throw new Error('Reconciliation requires an unreconciled terminal Tool call')
-      this.#view = immutable({ ...current, calls: current.calls.map(item => item.id === call.id
+      this.#view = this.#snapshot({ ...current, calls: current.calls.map(item => item.id === call.id
         ? { ...item, reconciliation: { at: event.at, reason: event.reason } } : item) })
       return
     }
@@ -96,9 +103,14 @@ export class Execution {
         || event.type === 'port.message' && call && event.message.direction === 'output' && !call.dispatched) {
         throw new Error('Tool port requires a dispatched call')
       }
-      const next = event.type === 'port.message' ? appendMessage(port, target.port, event.message, await value(event.message.content))
-        : consumeMessages(port, event.messages)
-      this.#view = immutable({ ...current, ports: { ...current.ports, [event.portId]: next } })
+      let replay = this.#replay?.get(event.portId)
+      if (this.#replay && !replay) {
+        replay = new Set(port.records.map(record => `${record.direction}/${record.id}`))
+        this.#replay.set(event.portId, replay)
+      }
+      const next = event.type === 'port.message' ? appendMessage(port, target.port, event.message, await value(event.message.content), replay)
+        : consumeMessages(port, event.messages, this.#replay !== undefined)
+      this.#view = this.#snapshot({ ...current, ports: { ...current.ports, [event.portId]: next } })
       return
     }
     if (event.type === 'execution.stepped') {
@@ -115,7 +127,7 @@ export class Execution {
       if (event.consumeMessages !== undefined) {
         const port = ports[current.id]
         if (!port) throw new Error('Execution has no message port')
-        ports[current.id] = consumeMessages(port, event.consumeMessages)
+        ports[current.id] = consumeMessages(port, event.consumeMessages, this.#replay !== undefined)
       }
       for (const call of event.calls) {
         if (ids.has(call.id) || call.dispatched || call.outcome || call.reconciliation !== undefined || call.recoveries !== undefined) throw new Error('Invalid new call')
@@ -131,26 +143,26 @@ export class Execution {
           ports[call.id] = emptyPort()
         }
       }
-      this.#view = immutable({ ...current, state: event.state, calls: [...current.calls, ...event.calls],
+      this.#view = this.#snapshot({ ...current, state: event.state, calls: [...current.calls, ...event.calls],
         inbox: current.inbox.filter(id => !event.consume.includes(id)), steps: current.steps + 1,
         ports, waitingInput: event.wait ?? false, ...(event.again || current.again ? {again: event.again ?? false} : {}) })
     } else if (event.type === 'execution.completed') {
       if (current.outcome || current.calls.some(call => !call.outcome)) throw new Error('Execution cannot complete with open calls')
-      this.#view = immutable({ ...current, outcome: event.outcome, waitingInput: false })
+      this.#view = this.#snapshot({ ...current, outcome: event.outcome, waitingInput: false })
     } else {
       const index = current.calls.findIndex(call => call.id === event.callId)
       const call = current.calls[index]
       if (!call || call.outcome) throw new Error('Call is not open')
       if (event.type === 'call.recovering') {
         if (current.outcome || !call.dispatched || call.childId || call.rejected || event.at >= current.limits.deadline) throw new Error('Call cannot be recovered')
-        this.#view = immutable({...current, calls: current.calls.map(item => item.id === call.id
+        this.#view = this.#snapshot({...current, calls: current.calls.map(item => item.id === call.id
           ? {...item, recoveries: (item.recoveries ?? 0) + 1} : item)})
         return
       }
       if (event.type === 'call.dispatched' && (call.dispatched || call.childId || call.rejected)) throw new Error('Call cannot be dispatched')
       const calls = [...current.calls]
       calls[index] = event.type === 'call.dispatched' ? { ...call, dispatched: true } : { ...call, outcome: event.outcome }
-      this.#view = immutable({ ...current, calls, inbox: event.type === 'call.completed' ? [...current.inbox, call.id] : current.inbox })
+      this.#view = this.#snapshot({ ...current, calls, inbox: event.type === 'call.completed' ? [...current.inbox, call.id] : current.inbox })
     }
   }
 }
