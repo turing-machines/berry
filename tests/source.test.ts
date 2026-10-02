@@ -98,7 +98,7 @@ test('source diagnostics reject ambiguity, collisions, non-callable entries and 
   assert.throws(() => build([source('task', '[[missing]]')], 'task'), /Unresolved.*task.md/)
   assert.throws(() => build([source('task', '[[task')], 'task'), /Unclosed.*task.md/)
   assert.throws(() => build([source('task', 'A'), source('task', 'B')], 'task'), /Duplicate.*task.md/)
-  assert.throws(() => build([source('task', 'A')], 'task', [], ['task']), /collide/)
+  assert.deepEqual(build([source('task', 'A')], 'task', [], ['task']), build([source('task', 'A')], 'task'))
   assert.throws(() => build([source('guide', 'A', '')], 'guide'), /requires a callable/)
   assert.throws(() => build([source('task', 'A'), source('a.guide', 'B', '')], 'task', ['guide', 'a.guide']), /Duplicate source exports/)
   assert.throws(() => build([source('task', 'A', 'model: {select: {operation: generation}}\ntools: [guide]\n'),

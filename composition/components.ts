@@ -64,8 +64,8 @@ export async function components(options?: Readonly<{ workspace: string; environ
   let communication: Communication | undefined
   return { bindings: bindings as readonly Binding[],
     bind: (machine: Machine, grants?: readonly string[], configured?: ConfiguredExecutions): readonly Binding[] => {
-      hosting = new Hosting(machine, new SystemClock(), workspace, options?.environment, grants)
       ui = new UIHost(machine, new SystemClock(), renderers)
+      hosting = new Hosting(machine, new SystemClock(), workspace, options?.environment, grants, ui.instanceScope)
       communication = new Communication(machine, new SystemClock(), grants ?? [], configured)
       return [...bindings, ...hosting.bindings, ...ui.bindings, ...instanceTools(machine, ui.instanceScope), ...communication.bindings, ...stateTools(machine.state!, 'user'),
       contextTool({ atCall: machine.queries.atCall.bind(machine.queries), value: machine.value.bind(machine) }), ...(workspace ? directoryTools(workspace, Object.freeze({

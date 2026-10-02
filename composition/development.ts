@@ -11,7 +11,7 @@ import {reference} from '../machine/memory/memory.ts'
 import type { Source } from '../native/compile.ts'
 import type { ResourceContent } from '../machine/resources.ts'
 import { readResources } from '../machine/resources.ts'
-import { interfacesSchema, type InterfaceOffer } from '../native/interfaces.ts'
+import { interfacesSchema, type InterfaceOffer } from '../machine/interfaces.ts'
 import { textEvidence } from '../machine/context/evidence.ts'
 import { MediaType } from '../utils/media-type.ts'
 import { packageBundle, packageMetadataSchema, readPackageMetadata } from '../machine/package.ts'
@@ -103,8 +103,8 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
           version: {type: 'string' as const, description: 'Optional expected file version when reading path.'}} : {}),
       }, required: ['uri', 'mimeType'], additionalProperties: false } },
       imports: { type: 'array', items: { type: 'object', properties: {
-        name: { type: 'string', description: 'Local explicit native name used by this composition for the imported export. Use this same name in native references; directory paths do not create aliases.' }, root: { type: 'string', description: 'Exact accepted prepared library root whose retained content closure will be imported. Copy it from preparation or inspection.' }, export: { type: 'string', description: 'Exact public export name in that library. Inspect the library exports rather than guessing from its title or source filename.' },
-      }, required: ['name', 'root', 'export'], additionalProperties: false } },
+        name: { type: 'string', description: 'Local explicit name for the imported content or library export. Use this name in native references; directory paths do not create aliases.' }, root: { type: 'string', description: 'Without export: exact retained content root, including a directory snapshot with program files. With export: exact accepted prepared library root. Copies the complete selected closure, without executing it or granting authority.' }, export: { type: 'string', description: 'Optional exact public library export. Omit to retain opaque content, referenced with !ref name; opaque content cannot be called as a routine. Inspect library exports before selecting one.' },
+      }, required: ['name', 'root'], additionalProperties: false } },
     }, ['sources'], async (args, call) => {
       const sources = args.sources as readonly (Source & {version?: string})[]
       const resources = args.resources as readonly (ResourceContent & {text?: string; path?: string; version?: string})[] | undefined ?? []
@@ -154,8 +154,9 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
       const built = buildComposition(loaded,
       args.entry as string | undefined ?? null, args.exports as readonly string[] | undefined ?? [],
       args.requirements as readonly string[] | undefined ?? [],
-      await Promise.all((args.imports as readonly Readonly<{ name: string; root: string; export: string }>[] | undefined ?? []).map(async item => ({
-        name: item.name, export: item.export, bundle: await machine.export(authorized(item.root).composition.$ref),
+      await Promise.all((args.imports as readonly Readonly<{ name: string; root: string; export?: string }>[] | undefined ?? []).map(async item => ({
+        name: item.name, ...(item.export === undefined ? {} : {export: item.export}),
+        bundle: await machine.export(item.export === undefined ? item.root : authorized(item.root).composition.$ref),
       }))), contents, args.interfaces as readonly InterfaceOffer[] | undefined ?? [])
       return {root: await machine.admit(args.package === undefined ? built : packageBundle(built, readPackageMetadata(args.package)))}
     }),
@@ -187,15 +188,15 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
         exports: machine.installations.find(item => item.root === root)!.installation.exports,
         content: values, ...(source.definition.interfaces ? {interfaces: source.definition.interfaces} : {}) }
     }),
-    binding('install_agent', 'Select a prepared revision in the user environment, replace an explicitly identified installation, or remove it with root:null. Agents lists its declared launcher entry. Package updates retain their distribution name. New installations use version:0. Does not start, stop or modify instances or data.', {
+    binding('install_agent', 'Select retained content in the user environment, replace an explicitly identified installation, or remove it with root:null. A content or package root installs without binding or execution. An exact accepted prepared root also pins its existing capabilities; Agents lists its declared launcher entry. Returns the selected content root and optional preparation identity separately. Package updates retain their distribution name. New installations use version:0. Does not start, stop or modify instances or data.', {
       id: {type: 'string', description: 'Stable local selection ID. For a new selection, use its first installation root; updates retain the inspected ID.'},
       version: {type: 'integer', minimum: 0, description: 'Expected version returned by inspection or prior selection; 0 creates a selection.'},
-      root: {description: 'Accepted installation root, or null to remove the selection.'},
+      root: {description: 'Retained content/package root, exact accepted prepared root to also expose its capabilities, or null to remove the selection.'},
     }, ['id', 'version', 'root'], async args => {
       if (args.root !== null && typeof args.root !== 'string') throw new Error('Selection root must be an installation address or null')
       const previous = machine.selections.find(item => item.id === args.id)
-      if (previous?.root) authorized(previous.root)
-      if (args.root !== null) authorized(args.root)
+      if (previous?.preparation) authorized(previous.preparation)
+      if (args.root !== null && machine.installations.some(item => item.root === args.root)) authorized(args.root)
       return machine.selectInstallation(args.id as string, args.version as number, args.root)
     }),
     binding('start_agent', 'Start an export from a built composition or exact prepared root as separate bounded work. Resource binding is recorded before execution; no installation in Agents is required or created. Returns the prepared root and execution receipt immediately. Inspect that executionId for its result; admission does not mean the application has finished or passed verification. Do not start another invocation merely to wait for this one. Set open:true to expose this instance in the sidebar; it remains independently inspectable after completion.', {
@@ -224,7 +225,7 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
         const source = readComposition(ref => graph.memory.get(ref), graph.root)
         return { root: installation.root, compositionRoot: installation.installation.composition.$ref, ...packageInfo(installation.root),
           permissions: installation.installation.permissions, available: installation.available,
-          selections: machine.selections.filter(item => item.root === installation.root),
+          selections: machine.selections.filter(item => item.preparation === installation.root),
           ...(installation.available ? {} : { reason: installation.reason }),
           composition: source.definition, sources: [...source.sources].map(([address, value]) => ({ address, ...value.source })),
           resources: source.definition.resources ? readResources(ref => graph.memory.get(ref), source.definition.resources).map(resource => {

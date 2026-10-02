@@ -65,7 +65,7 @@ try {
   const status = await new Promise<number | null>((resolve, reject) => {child.once('error', reject); child.once('exit', resolve)})
   assert.equal(status, 0)
   assert.equal(fixture.requests.length, 2, 'Only the finite fixture and explicit preview message invoke a model; view and site actions do not')
-  assert.equal(fixture.machine.selections.some(item => item.root === (preview.content as {root: string}).root), false, 'Opening and interacting with a created agent never installs it')
+  assert.equal(fixture.machine.selections.some(item => item.preparation === (preview.content as {root: string}).root), false, 'Opening and interacting with a created agent never installs it')
   assert.equal((await hosting.services.list() as any[]).filter(item => item.desired === 'running').length, 1)
   console.log('PASS lifecycle UI: waiting conversation retained, terminal work excluded from sidebar and inspectable in Resources, persistent view preferences, independent stop/close; viewing does not invoke models')
 } finally {await host.close(); await assets?.close()}

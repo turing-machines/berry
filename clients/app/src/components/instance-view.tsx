@@ -12,6 +12,7 @@ import {WorkArea} from './work-area.tsx'
 import {Activity} from './activity.tsx'
 import {BrowserPane} from './browser.tsx'
 import {AttachmentViewer, type MediaPart} from './attachments.tsx'
+import {ServiceContent, type ServiceView} from './service.tsx'
 
 // An explicit offer opening publishes and mounts through the existing owner UI
 // resource. Launcher and instance presentation use exactly this operation.
@@ -59,8 +60,9 @@ export function OpenInstanceWindow({environment, target, label = 'Open in new wi
   }} />{error && <Text accessibilityRole="alert" style={{color: color.danger, maxWidth: 320}}>{error}</Text>}</View>
 }
 
-export function InstanceView({api, state, environment, close, children}: {
+export function InstanceView({api, state, environment, services, close, children}: {
   api: Api; state: Snapshot; environment: Environment; close?: () => void;
+  services: readonly ServiceView[];
   children(onOpen: (parts: readonly MediaPart[], index: number) => void): ReactNode
 }) {
   const {color}=useTheme()
@@ -70,6 +72,10 @@ export function InstanceView({api, state, environment, close, children}: {
   const ui = state.resources?.includes('ui') ?? false
   const [offers,setOffers]=useState<InterfaceOffer[]>()
   const [selected,setSelected]=useState<InterfaceOffer>()
+  const [selectedService,setSelectedService]=useState<string>()
+  const attached = services.filter(service => service.instanceId === instanceId)
+  const service = attached.find(service => service.id === selectedService)
+  const seenServices = useRef(new Set<string>())
   const [error,setError]=useState('')
   const [attempt,setAttempt]=useState(0)
   const [panel,setPanel]=useState<Panel>()
@@ -96,7 +102,7 @@ export function InstanceView({api, state, environment, close, children}: {
   }, [browserAvailable, browserCall])
   useEffect(()=>{
     const controller=new AbortController()
-    setOffers(undefined);setSelected(undefined);setError('')
+    setOffers(undefined);setSelected(undefined);setSelectedService(undefined);setError('');seenServices.current.clear()
     if(!instanceId||!ui){setOffers([]);return}
     void api.resource('ui',controller.signal,{operation:'offers',instanceId}).then(value=>{
       if(controller.signal.aborted)return
@@ -112,6 +118,14 @@ export function InstanceView({api, state, environment, close, children}: {
     })
     return()=>controller.abort()
   },[api,instanceId,ui,attempt,conversation])
+  useEffect(() => {
+    const fresh = attached.filter(service => !seenServices.current.has(service.id))
+    attached.forEach(service => seenServices.current.add(service.id))
+    if (!fresh.length) return
+    if (!selected && !selectedService && !offers?.length && attached.length === 1) setSelectedService(attached[0]!.id)
+    if (conversation) setPanel(current => current ?? {type: 'interface'})
+  }, [services, instanceId, offers, selected, selectedService, conversation])
+  const interfaceCount = (offers?.length ?? 0) + attached.length
   const outcome = state.execution?.outcome
   const failure = !!outcome && outcome.status !== 'completed' && outcome.status !== 'cancelled'
   const responseStatus = outcome ? {completed:'Response completed',cancelled:'Response stopped',failed:'Response failed',deadline:'Time limit reached',unknown:'Response interrupted'}[outcome.status] : undefined
@@ -120,13 +134,14 @@ export function InstanceView({api, state, environment, close, children}: {
       : conversation ? 'Conversation' : 'Ready'
     : state.status === 'offline' && !state.error ? 'Reconnecting…' : state.status
   const closePanel = () => setPanel(undefined)
-  const interfaceContent = error ? <View style={{padding:24,gap:12}}>
+  const interfaceContent = service ? <ServiceContent service={service} /> : error ? <View style={{padding:24,gap:12}}>
     <Text accessibilityRole="alert" style={{color:color.danger}}>{error}</Text>
     <Button label="Retry instance interfaces" onPress={()=>setAttempt(value=>value+1)} />
   </View> : !offers ? <ActivityIndicator accessibilityLabel="Loading instance interfaces" color={color.accent} />
     : selected ? <OfferView key={`${selected.root}/${selected.name}/${selected.instanceId??''}`} api={api} offer={selected} identity={environment.identity} />
       : <ScrollView style={{flex:1}} contentContainerStyle={{padding:16,gap:8}}>
         {offers.map(offer => <Button key={`${offer.root}/${offer.name}`} label={offer.title} onPress={()=>setSelected(offer)} />)}
+        {attached.map(service => <Button key={service.id} label={service.name} onPress={()=>{setSelected(undefined);setSelectedService(service.id)}} />)}
       </ScrollView>
   const viewer = panel?.type === 'attachment' ? <AttachmentViewer {...panel} environment={environment} close={closePanel}
     onIndex={index=>setPanel({...panel,index})} onDock={()=>setPanel({...panel,dock:!panel.dock})} /> : undefined
@@ -137,15 +152,15 @@ export function InstanceView({api, state, environment, close, children}: {
   return <WorkArea title={agent?.title??agent?.name??'Berry'} status={status} problem={failure} close={close}
     storage={environment.storage} wide={panel?.type==='interface'||panel?.type==='browser'} auxiliary={auxiliary} actions={<>
       {browserAvailable && <Button label="Browser" icon="globe-outline" compact selected={panel?.type==='browser'} onPress={()=>setPanel(panel?.type==='browser'?undefined:{type:'browser'})} />}
-      {(offers?.length??0)>1 && selected && <Button label="Choose interface" icon="list-outline" compact onPress={()=>{setSelected(undefined);if(conversation)setPanel({type:'interface'})}} />}
-      {conversation && (!!offers?.length || !!error) && <Button label="Interface" icon="albums-outline" compact selected={panel?.type==='interface'} onPress={()=>setPanel(panel?.type==='interface'?undefined:{type:'interface'})} />}
+      {interfaceCount>1 && (selected || service) && <Button label="Choose interface" icon="list-outline" compact onPress={()=>{setSelected(undefined);setSelectedService(undefined);if(conversation)setPanel({type:'interface'})}} />}
+      {conversation && (!!interfaceCount || !!error) && <Button label="Interface" icon="albums-outline" compact selected={panel?.type==='interface'} onPress={()=>setPanel(panel?.type==='interface'?undefined:{type:'interface'})} />}
       <Button label="Activity" icon="pulse-outline" compact selected={panel?.type==='activity'} onPress={()=>setPanel(panel?.type==='activity'?undefined:{type:'activity'})} />
       {target && !environment.presentation.dedicated && <OpenInstanceWindow environment={environment} target={target} compact />}
       {target && <Button label="Share agent link" icon="share-outline" compact onPress={share} />}
       {target && environment.presentation.shortcut && <Button label="Save agent shortcut" icon="download-outline" compact onPress={shortcut} />}
     </>}>
     {!!presentationError && <Text accessibilityRole="alert" style={{color:color.danger,padding:12}}>{presentationError}</Text>}
-    {!conversation && (offers === undefined || !!offers.length || !!error) ? interfaceContent
+    {!conversation && (offers === undefined || !!interfaceCount || !!error) ? interfaceContent
       : children((parts,index)=>setPanel({type:'attachment',parts,index,dock:false}))}
     {panel?.type==='attachment' && !panel.dock && viewer}
   </WorkArea>

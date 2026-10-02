@@ -35,11 +35,11 @@ export function composeRoutines(management: ContextManagement, definitions: read
   management = contextManagement(management)
   if (!definitions.length && !content) throw new Error('Composition requires at least one routine')
   if (bindings.some(binding => !('tool' in binding))) throw new Error('External steps require explicit imported exports and permissions')
-  const external = [...catalog.bindings, ...bindings]
+  const declared = new Set(definitions.map(source => source.definition.name))
+  const external = [...catalog.bindings, ...bindings].filter(binding => !declared.has(binding.id) && !imports.has(binding.id))
   const targets = new Map(external.map(binding => [binding.id, immutable(targetOf(binding))]))
   if (targets.size !== external.length) throw new Error('Duplicate external binding ID')
   for (const [name, imported] of imports) {
-    if (targets.has(name)) throw new Error('Conflicting imported binding')
     targets.set(name, immutable(targetOf(imported.binding)))
   }
   const sources = [...definitions].map(immutable).sort((a, b) => compare(a.definition.name, b.definition.name))
@@ -110,6 +110,7 @@ export function composeRoutines(management: ContextManagement, definitions: read
         || policies.has(summary.definition.name)) throw new Error('Summary must name a plain text generation routine without tools or context policy')
     }
     const model = catalog.resolve(source.model, {tools: source.tools.length > 0, structured_output: source.definition.output !== undefined}, grants)
+    if (names.has(model.descriptor.connection) || imports.has(model.descriptor.connection)) throw new UnavailableBinding('Selected model resource collides with a local definition; use distinct explicit names')
     if (source.configure && (!('generation' in model) || !names.has(source.configure.routine) && !imports.get(source.configure.routine)?.source)) {
       throw new Error('Generation configuration requires a bound routine')
     }

@@ -12,23 +12,31 @@ import { isObject } from '../utils/object.ts'
 import { importBundle } from '../machine/memory/bundle.ts'
 import { Site } from '../server/site.ts'
 import type { Resource } from '../server/resource.ts'
-import {readComposition} from '../native/build.ts'
 import {readResources} from '../machine/resources.ts'
 import {htmlFiles} from '../server/files.ts'
 import { Refusal, type Workspace } from '../adapters/workspace/workspace.ts'
 import { Process } from '../adapters/computer/process.ts'
 import { commandProperties } from '../adapters/computer/tools.ts'
+import {directoryBundleLimits} from '../adapters/workspace/directory.ts'
+import {materializeProgram, programEntry} from '../adapters/workspace/program.ts'
+import {resolveInstance, type InstanceScope} from './instance.ts'
 
 const processIOBytes = 1048576
+const instancePresentation: Schema = {type: 'string', enum: ['instance'], description: 'Explicitly attach this service view to the calling instance. The machine resolves its identity from the admitted call; no instance ID is accepted from input. Omit for an independent service. Attachment grants no additional authority and does not couple closing a view to stopping the service.'}
 const processProtocol = 'stdout sends JSONL with exactly {id,content}; id is a non-empty string of at most 256 characters and content matches the recipient input schema. stdin returns {id,accepted} then {id,executionId,outcome}; rejected requests return {id,error:{code,message}} without starting work. Keep the same string id when correlating replies. Diagnostics belong on stderr.'
 
 const web: ToolDefinition = { name: 'serve', description: 'Serve packaged HTML, CSS, JavaScript and media from an installed composition as an ordinary local website. Optional public native exports are callable over its scoped HTTP API. Returns a durable service identity. No model or conversation is required. Closing its view does not stop serving. Inspect the returned service and open its actual URL to verify readiness and behavior. A listening HTTP service alone does not prove that the interface renders or that its application actions work.',
   input: {type: 'object', properties: {name: {type: 'string'}, root: {type: 'string', description: 'Accepted sha256: installation root containing the site resources, not a workspace path. Use start_service for a workspace server.'},
-    index: {type: 'string', description: 'Exact packaged HTML URI, e.g. file:///index.html.'}, restore: {type: 'boolean', description: 'Restore serving after host restart; defaults to true.'}}, required: ['name', 'root', 'index'], additionalProperties: false}, output: {type: 'object'} }
+    index: {type: 'string', description: 'Exact packaged HTML URI, e.g. file:///index.html.'}, scope: instancePresentation, restore: {type: 'boolean', description: 'Restore serving after host restart; defaults to true.'}}, required: ['name', 'root', 'index'], additionalProperties: false}, output: {type: 'object'} }
 const native: ToolDefinition = { name: 'start_service', description: 'Start an independently owned native process in the workspace. It outlives this call and ends on stop, output limit or host shutdown. This is trusted host code, not a sandbox. Failed or uncertain launches are not retried. restore permits a fresh start after confirmed orderly shutdown, never after an uncertain crash. Preserve the returned service ID and inspect_services observations; do not launch another process to poll status. A running process is not proof of HTTP readiness, successful rendering or completion of its task.',
   input: {type: 'object', properties: {name: {type: 'string'}, ...commandProperties, restore: {type: 'boolean'}, url: {type: 'string', description: 'Optional HTTP interface served by this process: http://127.0.0.1:<port>/. Availability is established by the application, not by successful spawn.'},
+    scope: instancePresentation,
+    program: {type: 'object', description: 'Optional exact retained directory bundle. Materializes private program files for this service; cwd remains the separate mutable workspace. With command, invokes that interpreter with the captured entry as its first argument. Without command, directly executes an executable entry. No dependency download or installation scripts.', properties: {
+      root: {type: 'string', description: 'Exact retained directory root, including a content import captured by this composition.'},
+      entry: {type: 'string', description: 'Relative slash-separated file path inside that directory, for example server/main.mjs.'},
+    }, required: ['root', 'entry'], additionalProperties: false},
     recipient: {...recipientSchema, description: `Optional service-owned JSONL endpoint: {root,entry,limits:{calls,steps,concurrency,timeout}}. Only finite prepared exports. ${processProtocol} Reattached to a fresh process on confirmed orderly restoration. Each message starts separately bounded work; no owner credentials are exposed. Do not also call connect_service.`}},
-    required: ['name', 'command'], additionalProperties: false}, output: {type: 'object'} }
+    required: ['name'], additionalProperties: false}, output: {type: 'object'} }
 
 // Assembly connects retained service intent to the two concrete host facilities.
 // The web API invokes Machine admission, never a Tool implementation directly.
@@ -40,7 +48,7 @@ export class Hosting {
   readonly resource: Resource
   readonly scheduleResource: Resource
 
-  constructor(machine: Machine, clock: Clock, workspace?: Workspace, environment: Readonly<Record<string, string>> = {}, grants?: readonly string[]) {
+  constructor(machine: Machine, clock: Clock, workspace?: Workspace, environment: Readonly<Record<string, string>> = {}, grants?: readonly string[], instanceScope?: InstanceScope) {
     if (!machine.state) throw new Error('Hosting requires persistent state')
     const installed = (root: string) => {
       const found = machine.installations.find(item => item.root === root)
@@ -56,8 +64,8 @@ export class Hosting {
     const content = async (configuration: Json) => {
       const {root, index} = siteConfiguration(configuration)
       const source = installed(root), graph = importBundle(await machine.export(source.composition.$ref))
-      const composition = readComposition(ref => graph.memory.get(ref), graph.root)
-      return htmlFiles(readResources(ref => graph.memory.get(ref), composition.definition.resources ?? []), index)
+      const resources = machine.installations.find(item => item.root === root)!.description.resources ?? []
+      return htmlFiles(readResources(ref => graph.memory.get(ref), resources), index)
     }
     const drivers: ServiceDriver[] = [{ name: 'http', version: address({implementation: 'http-service-v1', definition: web}), recoverable: true,
       validate: async configuration => { await content(configuration) },
@@ -98,9 +106,11 @@ export class Hosting {
     const processConfiguration = (configuration: Json) => {
       if (!isObject(configuration)) throw new Error('Invalid process configuration')
       const recipient = configuration.recipient
-      const decoded = {...configuration, ...(isObject(recipient) && isReference(recipient.root!) ? {recipient: {...recipient, root: recipient.root.$ref}} : {})}
+      const program = configuration.program
+      const decoded = {...configuration, ...(isObject(recipient) && isReference(recipient.root!) ? {recipient: {...recipient, root: recipient.root.$ref}} : {}),
+        ...(isObject(program) && isReference(program.root!) ? {program: {...program, root: program.root.$ref}} : {})}
       validateInput(native, decoded)
-      return decoded as {command: string; args?: string[]; cwd?: string; url?: string; recipient?: Recipient}
+      return decoded as {command?: string; args?: string[]; cwd?: string; url?: string; recipient?: Recipient; program?: {root: string; entry: string}}
     }
     if (workspace) drivers.push({ name: 'process', version: address({implementation: 'process-service-v1', workspace: workspace.version, environment, grants: grants ?? null, bytes: processIOBytes, inputBytes: processIOBytes, diagnostics: 1024, io: true, definition: native}), recoverable: false,
       validate: async configuration => {
@@ -108,7 +118,8 @@ export class Hosting {
         if (args.recipient) {
           this.connections.validate(args.recipient)
         }
-        if (!args.command || args.command.includes('\0') || args.args?.some(arg => arg.includes('\0'))) throw new Error('Invalid process command')
+        if ((!args.command && !args.program) || args.command !== undefined && (!args.command || args.command.includes('\0')) || args.args?.some(arg => arg.includes('\0'))) throw new Error('Supply a command or a captured program; process arguments must not contain NUL bytes')
+        if (args.program) programEntry(await machine.export(args.program.root, directoryBundleLimits), args.program.entry, args.command === undefined)
         if (args.url) {
           const url = new URL(args.url)
           if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !url.port || url.username || url.password) throw new Error('Service UI must use a loopback HTTP URL')
@@ -118,9 +129,13 @@ export class Hosting {
       start: async (id, configuration, signal) => {
         const args = processConfiguration(configuration)
         const cwd = await workspace.directory(args.cwd ?? '.')
+        const program = args.program ? await materializeProgram(await machine.export(args.program.root, directoryBundleLimits), args.program.entry, args.command === undefined, signal) : undefined
         let diagnostics = ''
-        const process = new Process({command: args.command, ...(args.args ? {args: args.args} : {}), cwd, timeout: null, bytes: processIOBytes, inputBytes: processIOBytes}, environment, clock,
+        let process: Process
+        try { process = new Process({command: args.command ?? program!.entry,
+          args: [...(program && args.command ? [program.entry] : []), ...(args.args ?? [])], cwd, timeout: null, bytes: processIOBytes, inputBytes: processIOBytes}, environment, clock,
           async fragment => { if (fragment.stream === 'stderr') diagnostics = (diagnostics + fragment.text).slice(-1024) })
+        } catch (error) { await program?.close(); throw error }
         try {
           await process.ready
           const handle: ServiceHandle = {read: () => {
@@ -140,11 +155,11 @@ export class Hosting {
           }, done: process.done.then(() => {
             const result = process.read()
             if (result.exitCode !== 0 || result.truncated) throw new Error(result.truncated ? 'Service output limit reached' : `Service exited with ${result.signal ?? result.exitCode}`)
-          }),
-            close: async () => { await process.stop(); await process.done }}
+          }).finally(() => program?.close()),
+            close: async () => { try { await process.stop(); await process.done } finally { await program?.close() } }}
           if (args.recipient) this.connections.attach(id, handle.io!, signal, args.recipient)
           return handle
-        } catch (error) { await process.stop(); await process.done.catch(() => {}); throw error }
+        } catch (error) { await process.stop(); await process.done.catch(() => {}); await program?.close(); throw error }
       },
     })
     this.services = new Services(machine.state, drivers)
@@ -152,7 +167,7 @@ export class Hosting {
     this.connections = new ServiceConnections(machine, this.services, connectName, clock, grants)
     this.schedules = new Schedules(machine, clock)
     const start = (definition: ToolDefinition, driver: string): Binding => ({id: definition.name,
-      version: address({implementation: 'hosting-v1', definition, driver: drivers.find(item => item.name === driver)!.version}),
+      version: address({implementation: 'hosting-v1', definition, driver: drivers.find(item => item.name === driver)!.version, ...(instanceScope ? {instanceScope: instanceScope.version} : {})}),
       tool: {definition, observe: callId => {
         const service = this.services.observe(callId)
         return driver === 'process' && isObject(service) && typeof service.id === 'string'
@@ -160,11 +175,17 @@ export class Hosting {
       }, execute: async (input, call) => {
         validateInput(definition, input)
         call.signal.throwIfAborted()
-        const configuration = input as {name: string; restore?: boolean}
+        const configuration = input as {name: string; restore?: boolean; scope?: 'instance'}
+        let instanceId: string | undefined
         let retained: Json
         // Reuse driver validation before admission. This phase has no launch or
         // journal effect; failures during service admission still propagate.
         try {
+          if (configuration.scope === 'instance') {
+            const context = await resolveInstance(machine, call.id, definition.name, 'context', instanceScope)
+            if ('error' in context) throw new Error(context.error)
+            instanceId = context.instanceId
+          }
           retained = driver === 'http' ? {...input as Record<string, Json>, root: reference((input as {root: string}).root)} : input as Json
           if (driver === 'process' && isObject(input) && input.recipient !== undefined) {
             const recipient = input.recipient as Recipient
@@ -172,12 +193,15 @@ export class Hosting {
             if ('execution' in recipient) throw new Error('A service-owned recipient must be a finite installed export')
             retained = {...input, recipient: {...recipient, root: reference(recipient.root)}} as Json
           }
+          if (driver === 'process' && isObject(input) && isObject(input.program)) {
+            retained = {...retained as Record<string, Json>, program: {...input.program, root: reference(input.program.root as string)}}
+          }
           await drivers.find(item => item.name === driver)!.validate(retained)
         } catch (error) {
           call.signal.throwIfAborted()
           return {isError: true, content: {error: error instanceof Error ? error.message : 'Invalid service configuration'}}
         }
-        const record = await this.services.start(configuration.name, driver, retained, configuration.restore ?? driver === 'http', call.id, call.signal)
+        const record = await this.services.start(configuration.name, driver, retained, configuration.restore ?? driver === 'http', call.id, call.signal, instanceId)
         return {isError: record.status !== 'running', content: record}
       }},
     })

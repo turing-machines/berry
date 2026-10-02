@@ -11,13 +11,12 @@ import { exportBundle, importBundle } from '../machine/memory/bundle.ts'
 import { Surfaces, UIRefusal, type Publication, type UIAction } from '../machine/ui/surfaces.ts'
 import { readSurface, type SurfaceReference } from '../machine/ui/content.ts'
 import { hasKeys, isObject } from '../utils/object.ts'
-import { readComposition } from '../native/build.ts'
 import { buildResources, readResources, type ResourceContent, type Resource as ContentResource } from '../machine/resources.ts'
 import { htmlRenderer, type UIRenderer } from './ui-renderers.ts'
 import { Site } from '../server/site.ts'
 import { uiClient, uiContext } from '../server/ui-client.ts'
 import type { Resource } from '../server/resource.ts'
-import { actionSchema, readInterfaces, type InterfaceOffer } from '../native/interfaces.ts'
+import { actionSchema, type InterfaceOffer } from '../machine/interfaces.ts'
 import {UIActions, type ToolAction} from './ui-actions.ts'
 import {UIInputs} from './ui-input.ts'
 import {uiCatalogContent} from './ui-catalogs.ts'
@@ -259,9 +258,7 @@ export class UIHost {
   async #declared(root: string) {
     const found = this.#machine.installations.find(item => item.root === root)
     if (!found) throw new UIRefusal('Unknown prepared UI root')
-    const definition = await this.#machine.value(found.installation.composition.$ref)
-    if (!isObject(definition) || definition.implementation !== 'composition-v1') throw new UIRefusal('Unsupported interface composition')
-    return {found, interfaces: definition.interfaces === undefined ? [] : readInterfaces(definition.interfaces)}
+    return {found, interfaces: found.description.interfaces ?? []}
   }
 
   #offer(found:Machine['installations'][number], offer:InterfaceOffer) {
@@ -273,8 +270,8 @@ export class UIHost {
   }
 
   async offers() {
-    const groups = await Promise.all(this.#machine.selections.filter(selection => selection.root !== null).map(async selection => {
-      const {found, interfaces} = await this.#declared(selection.root!)
+    const groups = await Promise.all(this.#machine.selections.filter(selection => selection.preparation !== undefined).map(async selection => {
+      const {found, interfaces} = await this.#declared(selection.preparation!)
       return interfaces.map(offer=>({...this.#offer(found,offer),selection}))
     }))
     return groups.flat()
@@ -382,7 +379,7 @@ export class UIHost {
     const root=(value[key] as {$ref:string}).$ref
     const graph = importBundle(await this.#machine.export(direct ? root : this.#installed(root).composition.$ref))
     const read = (ref: string) => graph.memory.get(ref)
-    const resources=direct ? read(graph.root) as readonly ContentResource[] : readComposition(read,graph.root).definition.resources ?? []
+    const resources=direct ? read(graph.root) as readonly ContentResource[] : this.#machine.installations.find(item => item.root === root)!.description.resources ?? []
     try { return await renderer.prepare(readResources(read,resources), value.index) }
     catch (error) { throw new UIRefusal(error instanceof Error ? error.message : 'Invalid UI resources') }
   }

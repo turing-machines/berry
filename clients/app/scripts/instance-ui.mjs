@@ -223,11 +223,25 @@ try {
     await independent.screenshot({path: join(config.artifacts, 'independent-graphical-only.png')})
     await independent.getByRole('button', {name:'Close view',exact:true}).click()
   }
+  for (const [index, name] of ['service_conversation', 'service_graphical'].entries()) {
+    await api('/executions', {root: config.serviceRoots[index], entry: name, input: config.sites, requestId: name})
+    await page.getByRole('button', {name:'Resources',exact:true}).click()
+    await page.getByRole('button', {name:'Open instance of '+name,exact:true}).click()
+    const region = index === 0 ? dock : main
+    await expect(region.locator('iframe')).toBeVisible()
+    await expect(region.frameLocator('iframe').getByRole('heading', {name:'Attached service interface',exact:true})).toBeVisible()
+    await expect(page.getByRole('button', {name:'Switch to '+name,exact:true})).toHaveCount(1)
+    if (index === 0) await expect(composer).toBeVisible()
+    else { await expect(composer).toHaveCount(0); await expect(dock).toHaveCount(0) }
+    await page.reload()
+    await expect(region.frameLocator('iframe').getByRole('heading', {name:'Attached service interface',exact:true})).toBeVisible()
+    await page.screenshot({path: join(config.artifacts, name+'.png')})
+  }
   assert.deepEqual(errors, [])
   if(application && !config.presentations)assert.equal(await application.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().some(window=>window.isFocused())),false,'The test window never takes user focus')
   writeFileSync(join(config.artifacts, 'report.json'), JSON.stringify({status: 'passed', errors,
     renderer:application?'Windows Electron in an isolated window':'Chromium',
-    scenarios: ['entry without callable export duplicates', 'conversation and interface together', 'one fixed right-hand header', 'no duplicate graphical header', 'wheel while conversation is focused', 'wheel after resizing', 'wheel after switching panels', 'shared dock for interface and activity', 'pointer and keyboard resize', 'retained dock width', 'narrow overlay with retained conversation draft', 'graphics to conversation A', 'conversation to graphics B', 'distinct instance data', 'restore declared interface', 'uninstalled external invocation', 'uninstalled start_agent open:true', 'UI-only instance fills workspace with optional activity dock', 'no inference for opening']}, null, 2))
+    scenarios: ['entry without callable export duplicates', 'conversation and interface together', 'one fixed right-hand header', 'no duplicate graphical header', 'wheel while conversation is focused', 'wheel after resizing', 'wheel after switching panels', 'shared dock for interface and activity', 'pointer and keyboard resize', 'retained dock width', 'narrow overlay with retained conversation draft', 'graphics to conversation A', 'conversation to graphics B', 'distinct instance data', 'restore declared interface', 'uninstalled external invocation', 'uninstalled start_agent open:true', 'UI-only instance fills workspace with optional activity dock', 'attached service in conversation dock', 'attached service fills graphical instance', 'attached service survives client reload without duplicate sidebar entries', 'no inference for opening']}, null, 2))
 } catch (error) {
   console.error(error)
   await page.screenshot({path: join(config.artifacts, 'failure.png'),timeout:5000}).catch(() => {})

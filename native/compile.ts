@@ -37,7 +37,6 @@ export class Compiler {
     for (const source of sources) if (/\.(?:m?js)$/.test(source.path)) {
       const name = moduleName(source.path)
       if (modules.has(name)) throw new Error('Duplicate module source: ' + name)
-      moduleImports(source.content)
       modules.set(name, source.content)
     }
     let omitted = 0
@@ -79,12 +78,12 @@ export class Compiler {
   }
 
   compile(entry: string | null, exports: readonly string[], external: readonly string[],
-    imports: ReadonlyMap<string, Readonly<{ ref: string; source: SourceDefinition }>> = new Map()): Readonly<{
+    imports: ReadonlyMap<string, Readonly<{ ref: string; source?: SourceDefinition }>> = new Map()): Readonly<{
     entry: string | null; routines: readonly string[]; exports: readonly string[]; requirements: readonly string[];
     values: ReadonlyMap<string, PendingValue>
   }> {
-    if (external.some(id => this.#sources.has(id))) throw new Error('Source and external binding IDs collide')
-    const names = new Set(this.#sources.keys())
+    if ([...imports.keys()].some(id => this.#sources.has(id))) throw new Error('Source and imported binding IDs collide')
+    const names = new Set([...this.#sources.keys(), ...imports.keys()])
     const resolve = (name: string, from?: string): string => {
       try { return resolveName(name, names, from, external) }
       catch (error) { throw new Error(`${error instanceof Error ? error.message : 'Invalid source reference'}${from ? ` in ${this.#sources.get(from)!.path}` : ''}`) }
@@ -183,7 +182,8 @@ export class Compiler {
         let size = 0
         const instructions = parts.map(part => {
           const imported = typeof part === 'string' ? undefined : imports.get(part.name)
-          const metadata = typeof part === 'string' ? undefined : (imported?.source ?? source(part.name)).definition
+          const metadata = typeof part === 'string' ? undefined : imported
+            ? imported.source?.definition ?? {name: part.name, description: 'Retained content', title: undefined} : source(part.name).definition
           const text = typeof part === 'string' ? part
             : `${metadata!.name}${metadata!.title ? ` (${metadata!.title})` : ''} — ${metadata!.description.replace(/\s+/g, ' ')} (reference: ${imported?.ref ?? addresses.get(part.name)!})`
           size += new TextEncoder().encode(text).length
@@ -224,6 +224,7 @@ export class Compiler {
       for (const dependency of [...toolNames(definition), ...nextNames('next' in definition ? definition.next : undefined),
         ...('configure' in definition && definition.configure ? [definition.configure.routine] : []),
         ...('compaction' in definition && definition.compaction?.summary ? [definition.compaction.summary] : [])]) {
+        if (imports.has(dependency) && !imports.get(dependency)!.source) throw new Error('Content import is not callable: ' + dependency)
         if (!this.#sources.has(dependency)) { requirements.add(dependency); continue }
         if (!isRoutine(source(dependency))) throw new Error(`Routine dependency is not callable: ${dependency}`)
         selected.add(dependency)

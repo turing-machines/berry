@@ -32,6 +32,7 @@ export type Service = Readonly<{
   binding: string
   configuration: Json
   restore: boolean
+  instanceId?: string
   desired: 'running' | 'stopped'
   status: 'starting' | 'running' | 'stopped' | 'completed' | 'failed' | 'unknown'
   reason?: string
@@ -70,12 +71,13 @@ export class Services {
         if (!Array.isArray(saved.value) || saved.value.length > 64) throw new Error('Invalid retained services')
         this.#records = saved.value.map(value => {
           if (!isObject(value) || !hasKeys(value, ['id', 'name', 'driver', 'binding', 'configuration', 'restore', 'desired', 'status',
-            ...(value.reason === undefined ? [] : ['reason'])])
+            ...(value.reason === undefined ? [] : ['reason']), ...(value.instanceId === undefined ? [] : ['instanceId'])])
             || typeof value.id !== 'string' || typeof value.name !== 'string' || typeof value.driver !== 'string'
             || typeof value.binding !== 'string' || typeof value.restore !== 'boolean'
             || !['running', 'stopped'].includes(String(value.desired))
             || !['starting', 'running', 'stopped', 'completed', 'failed', 'unknown'].includes(String(value.status))
-            || value.reason !== undefined && typeof value.reason !== 'string') throw new Error('Invalid retained service')
+            || value.reason !== undefined && typeof value.reason !== 'string'
+            || value.instanceId !== undefined && (typeof value.instanceId !== 'string' || !value.instanceId)) throw new Error('Invalid retained service')
           return immutable(value) as Service
         })
         if (new Set(this.#records.map(record => record.id)).size !== this.#records.length) throw new Error('Duplicate retained service')
@@ -96,7 +98,7 @@ export class Services {
     })
   }
 
-  async start(name: string, driverName: string, configuration: Json, restore: boolean, requestId: string, signal?: AbortSignal): Promise<Service> {
+  async start(name: string, driverName: string, configuration: Json, restore: boolean, requestId: string, signal?: AbortSignal, instanceId?: string): Promise<Service> {
     await this.open()
     return this.#serialize(async () => {
       signal?.throwIfAborted()
@@ -105,7 +107,8 @@ export class Services {
       if (!driver) throw new Error('Unknown service driver')
       const id = serviceId(requestId)
       const prior = this.#records.find(record => record.id === id)
-      const definition = { name, driver: driverName, binding: driver.version, configuration: immutable(configuration), restore }
+      if (instanceId !== undefined && !instanceId.trim()) throw new Error('Invalid service instance identity')
+      const definition = { name, driver: driverName, binding: driver.version, configuration: immutable(configuration), restore, ...(instanceId === undefined ? {} : {instanceId}) }
       if (prior) {
         const { id: _, desired: __, status: ___, reason: ____, ...original } = prior
         if (address(original) !== address(definition)) throw new Error('Service request identity was already used with another definition')

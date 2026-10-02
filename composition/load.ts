@@ -4,6 +4,8 @@ import { join, relative, dirname } from 'node:path'
 import { bundleLimits } from '../machine/memory/bundle.ts'
 import type { Source } from '../native/compile.ts'
 import type { ResourceContent } from '../machine/resources.ts'
+import {readFrontmatter} from '../native/references.ts'
+import {isObject} from '../utils/object.ts'
 
 export function loadResources(files: readonly Readonly<{ uri: string; mimeType: string; path: string }>[]): readonly ResourceContent[] {
   let bytes = 0
@@ -39,9 +41,17 @@ export function loadSources(path: string): readonly Source[] {
     if (stat.isFile()) {
       bytes += stat.size
       if (bytes > bundleLimits.bytes || sources.length >= bundleLimits.values) throw new Error('Source limit exceeded')
-      sources.push({ path: relative(root, current).replaceAll('\\', '/'), content: readFileSync(current, 'utf8') })
+      const content = readFileSync(current, 'utf8')
+      if (current !== path && current.endsWith('.md')) {
+        const header = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(content)
+        if (!header) return
+        const metadata = readFrontmatter(header[1]!).value
+        if (!isObject(metadata) || !Object.hasOwn(metadata, 'name')) return
+      }
+      sources.push({ path: relative(root, current).replaceAll('\\', '/'), content })
     } else if (stat.isDirectory()) {
       for (const entry of readdirSync(current, { withFileTypes: true }).sort((a, b) => compare(a.name, b.name))) {
+        if (entry.isDirectory() && (entry.name.startsWith('.') || entry.name === 'node_modules')) continue
         if (entry.isSymbolicLink()) throw new Error('Source entries must be regular files or directories')
         if (entry.isDirectory() || /\.(?:md|m?js)$/.test(entry.name)) visit(join(current, entry.name), depth + 1)
       }

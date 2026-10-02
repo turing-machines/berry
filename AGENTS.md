@@ -92,6 +92,23 @@ rationale, primary evidence, and decision criteria.
 
 ## Current development decision: a fresh implementation
 
+Content foundation (2026-10-02): selected membership retains a content/package
+root independently of executable preparation. Selecting an exact accepted
+preparation also pins its capabilities; public selection receipts distinguish
+root from preparation. Data-only membership needs no loader and grants nothing.
+Historical accepted selections retain their original bytes. Loader.describe owns
+entry, resources and interfaces; common UI/HTTP hosting never parses native roots.
+Directory discovery recognizes named native frontmatter and does not interpret
+ordinary program JavaScript as native code. Local definitions win over unrelated
+external catalog names. Opaque imports retain exact content closures; callable
+imports still require explicit exports. start_service.program materializes a
+retained directory using the existing workspace format, with separate mutable
+cwd. Explicit scope: instance on service creation uses admitted caller identity
+and the existing instance authority resolver. It adds presentation, never grants
+or lifecycle coupling. WorkArea presents these services through ServiceContent.
+Author source declarations and host assemblies remain representation above these
+mechanisms; neither a main.md filename nor package metadata makes data executable.
+
 Retained-work repair (2026-10-02): code replay transports exact position-local
 state, input, calls and deliveries once; completed predecessor outcomes remain in
 History instead of consuming every later guest envelope. Inherited pending work

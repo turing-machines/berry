@@ -1,5 +1,5 @@
 import type {Installation} from '../machine/installations.ts'
-import type {InterfaceAction} from '../native/interfaces.ts'
+import type {InterfaceAction} from '../machine/interfaces.ts'
 import {invoke} from '../machine/control/invoke.ts'
 import type {Machine} from '../machine/machine.ts'
 import {targetOf, type Binding} from '../machine/control/step.ts'

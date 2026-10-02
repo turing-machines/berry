@@ -13,6 +13,7 @@ function files(directory: string): string[] {
 }
 
 function allowed(from: string, to: string): boolean {
+  if (['composition/ui-host.ts', 'composition/ui-actions.ts', 'composition/hosting.ts'].includes(from) && to.startsWith('native/')) return false
   if (from === 'composition/instance.ts' && (to.startsWith('composition/ui-') || to.startsWith('machine/ui/') || to.startsWith('server/'))) return false
   if (to.startsWith('evals/')) return false
   if (to.startsWith('berry/') || to.startsWith('../')) return false

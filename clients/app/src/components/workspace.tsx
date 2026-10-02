@@ -45,7 +45,7 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
     setPlace('instance')
   }
   const [serviceId, setServiceId] = useState<string>()
-  const services = useResource<{items: ServiceView[]}>(api, 'services', !dedicated && (state.resources?.includes('services') ?? false))
+  const services = useResource<{items: ServiceView[]}>(api, 'services', state.resources?.includes('services') ?? false)
   const schedules = useResource<{items: {id: string; configuration: {name: string}; status: string; runs: number; reason?: string}[]; error?: string}>(api, 'schedules', !dedicated && (state.resources?.includes('schedules') ?? false))
   const [scheduleError, setScheduleError] = useState('')
   const [composerHeight, setComposerHeight] = useState(85)
@@ -80,7 +80,7 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
             <Text numberOfLines={2} style={{ maxWidth: '100%', fontSize: 10, fontWeight: '600', textAlign: 'center', color: selected ? color.accent : color.muted }}>{label}</Text>
           </Pressable>
         })}
-        {(viewState.ready ? services.value?.items ?? [] : []).filter(item => !viewState.closed.includes(item.id)
+        {(viewState.ready ? services.value?.items ?? [] : []).filter(item => !item.instanceId && !viewState.closed.includes(item.id)
           && !['stopped', 'completed', 'failed'].includes(item.status)).map(item => <Pressable key={item.id}
           accessibilityRole="button" accessibilityLabel={`Switch to ${item.name}`} accessibilityState={{selected: place === 'service' && serviceId === item.id}}
           onPress={() => { setServiceId(item.id); setPlace('service') }}
@@ -196,7 +196,7 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
         {!!state.error && <Text accessibilityRole="alert" style={{ color: color.danger }}>{state.error}</Text>}
         {state.status === 'offline' && !!state.error && <Button label="Reconnect" onPress={() => { void conversation.connect() }} />}
       </View>}
-    </ScrollView> : <InstanceView key={`${state.machineId}/${state.generation}/${state.instanceId??''}`} api={api} state={state} environment={environment}
+    </ScrollView> : <InstanceView key={`${state.machineId}/${state.generation}/${state.instanceId??''}`} api={api} state={state} environment={environment} services={services.value?.items ?? []}
       {...(dedicated ? environment.presentation.close ? {close:()=>{void environment.presentation.close!()}} : {}
         : state.instanceId ? {close:()=>{void views.close(state.instanceId!);setPlace('resources')}} : {})}>
     {onOpen=><KeyboardAvoidingView style={{ flex: 1, minWidth: 0 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>

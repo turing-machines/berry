@@ -16,11 +16,19 @@ export type InstanceScope = Readonly<{
 const context: ToolDefinition = {name: 'get_instance_context', description: 'Read the stable root instance identity of this accepted call. For attached UI actions, returns their explicitly bound instance and source. This is naming/provenance, not a grant to another conversation, files or state. Standalone UI actions have no attached instance.',
   input: {type: 'object', properties: {}, additionalProperties: false}, output: {type: 'object'}}
 
+export async function resolveInstance(machine: Machine, callId: string, target: string, access: 'context' | 'state', scope?: InstanceScope) {
+  const accepted = await machine.queries.atCall(callId), caller = machine.inspect(accepted.id)
+  const receipt = caller.calls.find(item => item.id === callId)
+  if (!receipt?.dispatched || receipt.outcome || caller.outcome || receipt.target?.id !== target)
+    return {error: 'Instance access requires an active admitted call'} as const
+  const root = machine.inspect(machine.queries.first(caller.rootId))
+  return await scope?.resolve(root, access) ?? {instanceId: root.id}
+}
+
 export function instanceTools(machine: Machine, scope?: InstanceScope): readonly Binding[] {
   const state = machine.state
   if (!state) throw new Error('Instance access requires persistent state')
   if (scope && !scope.version.trim()) throw new Error('Instance scope requires an authority policy version')
-  const resolve = scope?.resolve.bind(scope)
   const definitions = stateTools(state, 'instance').map(binding => {
     if (!('tool' in binding)) throw new Error('State binding must be a Tool')
     const definition = binding.tool.definition
@@ -31,12 +39,7 @@ export function instanceTools(machine: Machine, scope?: InstanceScope): readonly
     const tool: Extract<Binding, {tool: unknown}>['tool'] = {definition, async execute(input, call) {
       validateInput(definition, input)
       call.signal.throwIfAborted()
-      const accepted = await machine.queries.atCall(call.id), caller = machine.inspect(accepted.id)
-      const receipt = caller.calls.find(item => item.id === call.id)
-      if (!receipt?.dispatched || receipt.outcome || caller.outcome || receipt.target?.id !== definition.name)
-        return {isError: true, content: {error: 'Instance access requires an active admitted call'}}
-      const root = machine.inspect(machine.queries.first(caller.rootId))
-      const resolved = await resolve?.(root, definition.name === context.name ? 'context' : 'state') ?? {instanceId: root.id}
+      const resolved = await resolveInstance(machine, call.id, definition.name, definition.name === context.name ? 'context' : 'state', scope)
       call.signal.throwIfAborted()
       if ('error' in resolved) return {isError: true, content: {error: resolved.error}}
       if (definition.name === context.name) return {isError: false, content: resolved}

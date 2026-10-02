@@ -382,7 +382,7 @@ test('composition rejects missing dependencies, duplicate IDs, ambiguous names a
   assert.throws(() => composeRoutines([parent], model, [], ['test-model']).routines, /unavailable/)
   assert.throws(() => composeRoutines([parent, child], model, [echo], ['test-model', 'child']).routines, /not granted: echo/)
   assert.throws(() => composeRoutines([child, child], model, [echo], ['test-model', 'echo']).routines, /Duplicate/)
-  assert.throws(() => composeRoutines([parseRoutine(source('', 'Task.', 'echo'))], model, [echo], ['test-model']).routines, /Duplicate/)
+  assert.equal(composeRoutines([parseRoutine(source('', 'Task.', 'echo'))], model, [echo], ['test-model']).routines.length, 1)
   assert.throws(() => composeRoutines([child], model, [echo, echo], ['test-model', 'echo']).routines, /Duplicate/)
   const alias = { ...echo, id: 'second' }
   assert.throws(() => composeRoutines([parseRoutine(source('tools: [echo, second]\n'))], model, [echo, alias],

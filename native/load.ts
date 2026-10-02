@@ -28,7 +28,10 @@ export function compositionLoader(management: ContextManagement, catalog: ModelC
     const tools = resources.filter(binding => 'tool' in binding && !modelIds.has(binding.id) && granted.includes(binding.id))
     return loadComposition(management, read, root, catalog, tools, permissions, code, true, snapshot)
   }
-  load.entry = (read, root) => readCompositionDefinition(read(root)).entry
+  load.describe = (read, root) => {
+    const {entry, resources, interfaces} = readCompositionDefinition(read(root))
+    return {...(entry === null ? {} : {entry}), ...(resources ? {resources} : {}), ...(interfaces ? {interfaces} : {})}
+  }
   return load
 }
 
@@ -69,6 +72,7 @@ export function loadComposition(management: ContextManagement, read: (ref: strin
       dependencies.set(binding.id, binding)
     }
     for (const item of source.definition.imports ?? []) {
+      if ('content' in item) continue
       const library = readComposition(read, item.composition.$ref), exported = exportedReference(library, item.export)
       if (!exported) throw new Error(`Import is not a public export: ${item.export}`)
       const definition = library.sources.get(exported)!.source

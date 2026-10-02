@@ -7,7 +7,8 @@ description: Author, compile, run, inspect, and iterate Berry native agents and 
 
 Work from the Berry repository root. The CLI and desktop are clients of the same
 machine. A build produces immutable content; preparation binds resources and
-grants; invocation starts work; installation selects a revision for the launcher.
+grants; invocation starts work; installation selects content in the environment.
+An explicitly selected preparation also exposes its declared launcher entry.
 Only the host owns the open history file. No development-specific machine,
 execution type, test registry, or direct SQLite editing is needed.
 
@@ -239,7 +240,8 @@ remain unknown; only a justified owner reconciliation can release their capacity
 Editing source does not alter a prepared or running revision. Build, admit and
 prepare a new root, then invoke it with a new request ID. Old work stays exact.
 `preparations` lists bound revisions; `instances` observes launched work;
-`installations` lists launcher selections. Testing requires no selection.
+`installations` lists selected content roots with optional exact `preparation`
+identities. Data and libraries need no fabricated launcher. Testing requires no selection.
 When installation is requested, `select <id> <version> <prepared-root>` updates
 membership. Use version 0 only for a new ID, then use the exact returned version;
 versions are opaque journal positions, not counters to increment. Selecting null
@@ -257,8 +259,13 @@ focus. Ordinary page rendering does not require inference.
 Services and HTTP resources use the same machine capabilities as in-app agents.
 Use prepared exported recipients with explicit IO/authority. Never embed the
 owner bearer token in generated pages/processes to bypass those grants. Mutable
-workspace/server files are not frozen by a routine bundle: use separate revision
-paths or declared snapshots when the service must retain exact code. Separate
+workspace/server files are not frozen by a routine bundle. To capture code, use
+import_directory, then import that root without `export` and reference it with
+`!ref`. start_service accepts `program: {root, entry}`; optional `command` is its
+interpreter and `cwd` is mutable working data. No dependencies are downloaded.
+`scope: instance` explicitly attaches a service view to its admitted caller's
+stable instance, without granting access or tying service lifetime to the view.
+Omit scope for independent services and builder-owned probes. Separate
 application data from replaceable content. A separate machine state does not
 establish host process/filesystem isolation.
 

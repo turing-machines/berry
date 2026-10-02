@@ -1,7 +1,7 @@
-import { immutable } from '../machine/memory/value.ts'
-import { validateInput, type Schema } from '../machine/control/tool-definition.ts'
-import { validateLimits } from '../machine/control/limits.ts'
-import { actionUsesSchema, type UIAction } from '../machine/ui/surfaces.ts'
+import { immutable } from './memory/value.ts'
+import { validateInput, type Schema } from './control/tool-definition.ts'
+import { validateLimits } from './control/limits.ts'
+import { actionUsesSchema, type UIAction } from './ui/surfaces.ts'
 
 export type InterfaceAction = Readonly<{name: string; entry: string; uses: number; limits: UIAction['limits']; access?: NonNullable<UIAction['access']>}>
 export type InterfaceOffer = Readonly<{name: string; title: string; fallback: string; format: string; index: string; entry?: string; scope?: 'instance'; actions: readonly InterfaceAction[]}>

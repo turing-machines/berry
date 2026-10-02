@@ -32,7 +32,21 @@ const load: CompositionLoader = (read, root) => {
     resume: ({state}) => state,
   }], exports: [{name: 'entry', target: id, permissions: [], conversation: true}]}
 }
-load.entry = () => 'entry'
+load.describe = () => ({entry: 'entry'})
+
+test('historical preparation selections reopen as separate content and preparation identities without rewriting history', async t => {
+  const machine = await compose(new MemoryStore(), [], 1, {load, clock})
+  t.after(() => machine.close())
+  const prepared = await machine.prepare(bytes('historical'), [])
+  const content = machine.installations[0]!.installation.composition.$ref
+  const saved = await machine.state!.set('selected.installations', 'historical', 0, reference(prepared))
+  const snapshot = await machine.export()
+  const restored = await compose(new MemoryStore(), [], 1, {load, clock, bundle: snapshot})
+  t.after(() => restored.close())
+  assert.deepEqual(restored.selections, [{id: 'historical', root: content, preparation: prepared, version: saved.version}])
+  assert.deepEqual(await restored.export(), snapshot)
+  assert.equal(new Agents(restored, {limits}, clock).list()[0]!.available, true)
+})
 
 test('launcher entry is distinct from callable exports, survives unavailable bindings and never rewrites retained content', async t => {
   const interpreter: CompositionLoader = (read, root, permissions, resources) => {
@@ -41,7 +55,7 @@ test('launcher entry is distinct from callable exports, survives unavailable bin
     return {bindings: [...bound.bindings, helper], exports: [...bound.exports,
       {name: 'helper', target: helper.id, permissions: [], conversation: true}]}
   }
-  interpreter.entry = (read, root) => (read(root) as {revision:string}).revision === 'library' ? null : 'entry'
+  interpreter.describe = (read, root) => (read(root) as {revision:string}).revision === 'library' ? {} : {entry: 'entry'}
   const machine = await compose(new MemoryStore(), [], 2, {load: interpreter, clock})
   t.after(() => machine.close())
   const root = await machine.prepare(bytes('application'), [])
@@ -54,7 +68,7 @@ test('launcher entry is distinct from callable exports, survives unavailable bin
   const helper = await machine.invoke(root, 'helper', undefined, {...limits, deadline: clock.now() + 60000}, 'helper-test')
   assert.equal(machine.inspect(helper).target.definition.name, 'helper', 'Export invocation remains available')
   const unavailable: CompositionLoader = () => {throw new UnavailableBinding('Component removed')}
-  unavailable.entry = interpreter.entry
+  unavailable.describe = interpreter.describe
   const restored = await compose(new MemoryStore(), [], 2, {bundle: await machine.export(), load: unavailable, clock})
   t.after(() => restored.close())
   const listed = new Agents(restored, {limits}, clock).list()
@@ -77,7 +91,9 @@ test('a bare machine admits arbitrary bundle data; installation-shaped bytes car
   t.after(() => restored.close())
   assert.deepEqual(restored.installations, [])
   assert.deepEqual(await restored.export(root), artifact)
-  await assert.rejects(restored.selectInstallation('forged', 0, root), /Unknown installation/)
+  const retained = await restored.selectInstallation('forged', 0, root)
+  assert.equal(retained.root, root)
+  assert.equal(retained.preparation, undefined, 'Selecting transferred preparation-shaped data grants no execution authority')
   assert.throws(() => restored.invoke(root, 'entry', undefined, {...limits, deadline: clock.now() + 1000}), /Unknown installed/)
 })
 
@@ -143,7 +159,7 @@ test('competing and failed selection commits never silently replace a chosen rev
     await machine.close()
     const restored = await compose(new MemoryStore(await Array.fromAsync(store.read())), [], 1, {load, clock})
     t.after(() => restored.close())
-    assert.equal(restored.selections.find(item => item.id === 'diary')!.root, after ? first : current.root)
+    assert.equal(restored.selections.find(item => item.id === 'diary')!.root, after ? machine.installations.find(item => item.root === first)!.installation.composition.$ref : current.root)
   }
 })
 

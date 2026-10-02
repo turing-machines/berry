@@ -23,7 +23,7 @@ import { compose } from './compose.ts'
 import { developmentTools, developmentNames, type BuildFiles } from './development.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
-import type { InterfaceOffer } from '../native/interfaces.ts'
+import type { InterfaceOffer } from '../machine/interfaces.ts'
 import type {ConfiguredExecutions} from './communication.ts'
 
 type Declaration = Readonly<{
@@ -150,7 +150,7 @@ export async function openAssembly(path: string, bytes: Uint8Array, installed: r
     return assembly.bindings
   }
   const load: CompositionLoader = (...args) => assembly.load(...args)
-  load.entry = (read, root) => assembly.load.entry?.(read, root) ?? null
+  load.describe = (read, root) => assembly.load.describe?.(read, root) ?? {}
   const options = {load}
   // Factories only assemble bindings. Validate their actual contracts using an
   // in-memory Machine before opening user storage; then bind the real owner.

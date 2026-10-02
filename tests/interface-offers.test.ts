@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {buildComposition, readComposition} from '../native/build.ts'
-import {readInterfaces, type InterfaceOffer} from '../native/interfaces.ts'
+import {readInterfaces, type InterfaceOffer} from '../machine/interfaces.ts'
 import {importBundle, exportBundle} from '../machine/memory/bundle.ts'
 import {Memory} from '../machine/memory/memory.ts'
 import {presentationFixture, html} from './fixtures/presentation.ts'

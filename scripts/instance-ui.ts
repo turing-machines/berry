@@ -29,6 +29,25 @@ export default async function () { return null }`}], 'board', [], [], [], [
   {uri:'file:///board.html',mimeType:'text/html',blob:Buffer.from('<!doctype html><html><body><h1>Graphical workspace</h1></body></html>').toString('base64')},
 ], [{name:'board',title:'Board',fallback:'Graphical workspace',format:'html',entry:'board',index:'file:///board.html',actions:[]}]), [])
 const {serveAssets} = await import(new URL('../clients/desktop/assets.mjs', import.meta.url).href)
+const sites = await f.machine.prepare(buildComposition([], null, [], [], [], [
+  {uri:'file:///site.html', mimeType:'text/html', blob:Buffer.from('<!doctype html><html><body><h1>Attached service interface</h1></body></html>').toString('base64')},
+]), [])
+const serviceRoots = await Promise.all([true, false].map(conversation => {
+  const name = conversation ? 'service_conversation' : 'service_graphical'
+  return f.machine.prepare(buildComposition([{path:name+'.md', content:`---
+name: ${name}
+description: Explicit service interface attachment.
+${conversation ? 'model: {select: {operation: generation}}\nconversation: true' : 'language: javascript'}
+port: {input: true, output: true, limits: {messages: 64, bytes: 8192, pending: 8}}
+tools: [serve]
+---
+${conversation ? 'Serve an explicitly attached interface. Call serve using the exact prepared root in the input, with name service_conversation, index file:///site.html and scope instance. Then report readiness.' : `export default async (input, tools, context) => {
+  await tools.serve({root: input, name: '${name}', index: 'file:///site.html', scope: 'instance'});
+  context.emit('Service interface ready.');
+  await context.receive();
+  return 'Finished';
+}`}`}], name, [], ['serve']), ['serve', ...(conversation ? ['openrouter-haiku'] : [])])
+}))
 const executable = process.env.BERRY_DESKTOP_EXECUTABLE
 const presentations = !!executable && process.env.BERRY_PRESENTATION_WINDOWS === '1'
 const assets = presentations ? undefined : await serveAssets(resolve('clients/app/dist'), 0)
@@ -38,7 +57,7 @@ const token = randomBytes(32).toString('hex')
 // the configured primary entry's one-chat client policy.
 const entry = f.machine.installations.find(item => item.root === f.root)!.installation.exports.find(item => item.name === 'save')!
 const host = new Host(f.machine, {token, entry, clientOrigin: client,
-  limits: {calls: 32, steps: 96, concurrency: 2, timeout: 180000}}, f.clock, [f.ui.resource])
+  limits: {calls: 32, steps: 96, concurrency: 2, timeout: 180000}}, f.clock, [f.ui.resource, f.hosting.resource])
 try {
   const machine = await host.listen(), config = join(directory, 'configuration.json')
   const translate = (path:string) => {
@@ -49,7 +68,7 @@ try {
   }
   const node=executable ? process.env.BERRY_WINDOWS_NODE : process.execPath
   if (!node) throw new Error('BERRY_WINDOWS_NODE is required for Windows acceptance')
-  writeFileSync(config, JSON.stringify({client, presentations, machine, token, root:f.root, launcher, graphical, artifacts: translate(directory),
+  writeFileSync(config, JSON.stringify({client, presentations, machine, token, root:f.root, launcher, graphical, sites, serviceRoots, artifacts: translate(directory),
     ...(executable ? {executable} : {})}), {mode: 0o600})
   const child = spawn(node, [translate('clients/app/scripts/instance-ui.mjs'), translate(config)], {stdio: 'inherit', timeout: 90000})
   const status = await new Promise<number | null>((resolve, reject) => {child.once('error', reject); child.once('exit', resolve)})
@@ -59,6 +78,6 @@ try {
   assert.equal(new Set(publications.filter(item=>item.instanceId).map(item => item.instanceId)).size, 4)
   assert.deepEqual(await Promise.all(publications.slice(0,2).map(async p => (await f.machine.state!.get('user', `notes:${p.instanceId}`)).value)),
     [['graphics A'], ['conversation B']])
-  assert.equal(f.requests.length, 4, 'Only two explicit chat messages generate, with one tool result each')
+  assert.equal(f.requests.length, 6, 'Two explicit chat messages and one explicit service start generate; opening interfaces performs no inference')
   console.log('PASS: one instance presentation path for launcher, external invocation and start_agent; exact attachment, no rendering inference')
 } finally {await host.close(); await f.close(); await assets?.close()}

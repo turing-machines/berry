@@ -23,7 +23,7 @@ const usage = `Usage: cli <command> [arguments]
   read <port> [--after <cursor>] | send <port> --request-id <id> --input <JSON>
   resource <name> [--input <JSON>]         Observe or operate a host resource
   value <address> | resume <execution> | cancel <execution>
-  select <id> <version> <prepared-root|null>
+  select <id> <version> <content-or-prepared-root|null>
   reconcile <call> <reason>                Record an explicit owner decision
   export <file> [root] [--max-bytes <n>] [--max-values <n>]
 

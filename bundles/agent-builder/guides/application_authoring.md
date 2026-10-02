@@ -12,8 +12,17 @@ Ordinary HTTP servers run as process services. Use start_service for continuing
 processes, exec for finite commands. Continuing services use restore:true and
 their own recipient:{root,entry,limits}. A separate connect_service is scoped to
 its execution, not durable ownership. Copy the exact prepared root.
-Package every authored server/UI file as a resource and serve the tested
-revision. Use revision-specific code paths and separate mutable data paths.
+For portable process code, capture the complete program directory with the
+import_directory operation when granted. Import its root without an export field, reference
+it with !ref, and pass start_service.program: {root, entry}. command supplies an
+interpreter when needed; the captured entry becomes its first argument. Dependencies
+must already be in the snapshot. cwd is separate mutable working data. The machine
+materializes the exact retained files for each launch without dependency downloads.
+Program-content retention is not source-review evidence by itself. Include every
+program file in the independent verification obligation, with exact snapshot
+identity and recorded observations; block if the offered readers cannot inspect it.
+For static HTML, package resources and use serve or an interface offer.
+Mutable workspace commands remain useful for experiments but do not freeze code.
 
 JSONL stdout frames contain exactly id and content. id is a nonempty string;
 content is the actual JSON input, not a string containing JSON. Serialize the
@@ -129,8 +138,12 @@ or publication updates require the corresponding access declaration and granted
 Tools. Conversation plus a declared interface uses the common auxiliary dock;
 a UI-only application uses the main region. No second title/header is needed.
 Use gen_ui for the installed renderer's bridge contract before writing an offer.
-The server-backed app is a different surface from a packaged interface: opening
-one does not automatically associate it with a conversation entry.
+To attach an HTTP service view, the application's own invocation calls serve or
+start_service with scope: instance. The machine resolves that admitted call's
+stable instance; input never supplies an arbitrary instance ID. Conversation uses
+the auxiliary dock and a graphical-only instance uses the whole workspace. Omit
+scope for independent services, including builder-owned tests. Attachment grants
+no new capabilities and does not couple stopping the service to closing its view.
 
 serve uses packaged resources and exposes declared exports through its scoped
 HTTP API. start_service runs a real executable and can connect stdout/stdin to a

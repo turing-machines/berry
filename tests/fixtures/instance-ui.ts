@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { models } from '../../composition/models.ts'
 import { compose } from '../../composition/compose.ts'
 import { UIHost } from '../../composition/ui-host.ts'
+import {Hosting} from '../../composition/hosting.ts'
 import { buildComposition } from '../../native/build.ts'
 import { compositionLoader } from '../../composition/native.ts'
 import { Agents } from '../../machine/agents.ts'
@@ -26,17 +27,23 @@ export async function instanceUIFixture(store: Store = new MemoryStore()) {
     const {messages,pending} = modelCalls(request.messages.filter((message: any) => !(typeof message.content === 'string' && message.content.startsWith('Execution budget remaining'))))
     if(pending.size) return Response.json({choices:[{finish_reason:'stop',message:{role:'assistant',content:'Waiting for notes.'}}]})
     const last = messages.at(-1), text = String(messages.findLast((message: any) => message.role === 'user')?.content)
+    if (messages.some((message: any) => message.role === 'system' && String(message.content).includes('Serve an explicitly attached interface.'))) {
+      return Response.json({choices:[{finish_reason:last.role === 'tool' ? 'stop' : 'tool_calls', message:last.role === 'tool'
+        ? {role:'assistant',content:'Service interface ready.'}
+        : {role:'assistant',content:null,tool_calls:[{id:'serve',type:'function',function:{name:'serve',arguments:JSON.stringify({root:text,name:'service_conversation',index:'file:///site.html',scope:'instance'})}}]}}]})
+    }
     const message = last.role === 'tool' ? {role: 'assistant', content: last.content}
       : {role: 'assistant', content: null, tool_calls: [{id: 'notes', type: 'function', function: {
         name: text.startsWith('save: ') ? 'save' : 'read_notes', arguments: JSON.stringify(text.startsWith('save: ') ? {note: text.slice(6)} : {}),
       }}]}
     return Response.json({choices: [{finish_reason: last.role === 'tool' ? 'stop' : 'tool_calls', message}], usage: {prompt_tokens: 20, completion_tokens: 10}})
   }, ['openrouter-haiku'])
-  const grants = ['openrouter-haiku', 'get_state', 'set_state', 'get_instance_context', 'unpublish_ui', 'get_instance_state', 'set_instance_state', 'update_ui', 'send_instance_input', 'start_agent']
-  let ui!: UIHost
+  const grants = ['openrouter-haiku', 'get_state', 'set_state', 'get_instance_context', 'unpublish_ui', 'get_instance_state', 'set_instance_state', 'update_ui', 'send_instance_input', 'start_agent', 'serve']
+  let ui!: UIHost, hosting!: Hosting
   const machine = await compose(store, machine => {
     ui = new UIHost(machine, clock)
-    return [...catalog.bindings, ...ui.bindings,...instanceTools(machine,ui.instanceScope), ...stateTools(machine.state!, 'user'),
+    hosting = new Hosting(machine, clock, undefined, {}, grants, ui.instanceScope)
+    return [...catalog.bindings, ...ui.bindings, ...hosting.bindings, ...instanceTools(machine,ui.instanceScope), ...stateTools(machine.state!, 'user'),
       ...developmentTools(developmentAccess(machine),grants,{calls:32,steps:96,concurrency:2,timeout:180000},clock)]
   }, 2, {load: compositionLoader(catalog, grants, code)})
   const sources = [{path: 'notebook.md', content: `---
@@ -83,6 +90,6 @@ export default async function(input, tools) { const instance=await tools.get_ins
       throw new Error('Missing conversation response')
     } finally {await machine.cancel(latest); await running}
   }
-  return {machine, ui, store, clock, code, agents, entry, root, sources, resources, offer, grants, requests, chat,
-    close: async () => {await ui.close(); await machine.close(); await code.close()}}
+  return {machine, ui, hosting, store, clock, code, agents, entry, root, sources, resources, offer, grants, requests, chat,
+    close: async () => {await hosting.services.close(); await ui.close(); await machine.close(); await code.close()}}
 }

@@ -46,7 +46,7 @@ export class Agents {
       if (target) entries.set(target.id, { ...entry, definition: target.definition, available: true })
     }
     for (const selection of selections) {
-      const selected = installed.find(item => item.root === selection.root)
+      const selected = installed.find(item => item.root === selection.preparation)
       if (!selected) continue
       const {installation, available, reason} = selected
       const entry = installation.exports.find(entry => entry.name === selected.entry)

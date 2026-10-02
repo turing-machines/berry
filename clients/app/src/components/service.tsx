@@ -8,15 +8,13 @@ import { Button } from './button.tsx'
 import { useAutoScroll } from '../scroll.ts'
 import {WorkArea} from './work-area.tsx'
 
-export type ServiceView = Pick<Service, 'id' | 'name' | 'driver' | 'desired' | 'status' | 'reason'> & {
+export type ServiceView = Pick<Service, 'id' | 'name' | 'driver' | 'desired' | 'status' | 'reason' | 'instanceId'> & {
   observation?: {url?: string; stdout?: string; stderr?: string; reason?: string}}
 
 export function ServicePane({service, api, connected, close}: {service: ServiceView | undefined; api: Api; connected: boolean; close(): void}) {
   const {color} = useTheme(), [error, setError] = useState(''), [stopping, setStopping] = useState(false)
-  const {scroll} = useAutoScroll(service?.id)
   if (!service) return <WorkArea title="Service" status="Loading…" close={close}><View /></WorkArea>
   const observation = service.observation
-  const url = observation?.url
   const stop = async () => {
     setStopping(true); setError('')
     try { await api.resource('services', new AbortController().signal, {id: service.id}) }
@@ -26,7 +24,18 @@ export function ServicePane({service, api, connected, close}: {service: ServiceV
   return <WorkArea title={service.name} status={connected ? service.status : 'Connecting…'} close={close}
     actions={<Button label="Stop service" icon="stop-outline" compact disabled={!connected || stopping || service.desired === 'stopped'} onPress={() => { void stop() }} />}>
     {!!(error || service.reason || observation?.reason) && <Text style={{color: color.danger, padding: 16}}>{error || service.reason || observation?.reason}</Text>}
-    {url && service.desired === 'running' ? <SiteView key={url} name={service.name} url={url} /> :
-      <ScrollView {...scroll} accessibilityLabel="Service output" contentContainerStyle={{padding: 24, gap: 12}}><Text selectable style={{color: color.secondary}}>{[observation?.stdout, observation?.stderr].filter(Boolean).join('\n') || 'No graphical interface is currently available.'}</Text></ScrollView>}
+    <ServiceContent service={service} />
   </WorkArea>
+}
+
+// A service has the same content in its own view and an explicitly attached
+// instance dock. The surrounding WorkArea owns the header and close action.
+export function ServiceContent({service}: {service: ServiceView}) {
+  const {color} = useTheme(), {scroll} = useAutoScroll(service.id)
+  const observation = service.observation, url = observation?.url
+  return url && service.desired === 'running' && service.status === 'running'
+    ? <SiteView key={url} name={service.name} url={url} />
+    : <ScrollView {...scroll} accessibilityLabel="Service output" contentContainerStyle={{padding: 24, gap: 12}}>
+      <Text selectable style={{color: color.secondary}}>{[service.reason, observation?.reason, observation?.stdout, observation?.stderr].filter(Boolean).join('\n') || 'No graphical interface is currently available.'}</Text>
+    </ScrollView>
 }

@@ -131,7 +131,7 @@ export default function(input) { return '${revision}: ' + input.toUpperCase() }`
       if (previous === 'build_agent') return call('prepare_agent', { root: result.root })
       if (previous === 'prepare_agent') {
         const prior = selected('implement_change', 'previous').artifacts?.[0]?.root
-        const selection = opened.machine.selections.find(item => item.root === prior)
+        const selection = opened.machine.selections.find(item => item.preparation === prior)
         return answer(JSON.stringify({decision: 'ready', summary: 'Prepared notebook ' + revision + ' revision.',
           artifacts: [{component: 'worker', root: result.root, sources: ['notebook', 'format_note'], resources: []}],
           services: [], selections: [{id: selection?.id ?? 'notebook', version: selection?.version ?? 0, root: result.root}]}))
