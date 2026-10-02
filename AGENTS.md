@@ -906,9 +906,10 @@ The user set these decisions on 2026-09-24:
 - Build the new implementation at the repository root, `/home/costa-al/berry`.
   The user deliberately removed the previous root implementation. Preserve those
   deletions; do not restore that code or its tooling without an explicit request.
-- `/home/costa-al/berry/berry/` is the protected legacy implementation. **Do not
-  delete it.** Keep it as a read-only reference unless the user explicitly asks
-  to change it. This includes its nested repositories, configuration, and state.
+- User reaffirmed on 2026-10-02: `/home/costa-al/berry/berry/` is the protected
+  legacy implementation. It must remain at that path. Do not modify, move or
+  delete it without the user's explicit permission. Its configuration, nested
+  repositories and runtime state are included in this protection.
 - The legacy implementation is a source of examples, behavior, and failure
   history. Its architecture and internal formats are not the contract for the
   new implementation. Do not import it as a dependency or recreate its structure
