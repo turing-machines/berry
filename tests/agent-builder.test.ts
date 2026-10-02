@@ -30,10 +30,60 @@ test('a missing observation repeats verification without repeating implementatio
   assert.ok(run.calls.filter(call => call.name === 'observe_requirement')[1]!.input.previousObservation)
 })
 
+test('replacing a service invalidates behavior but keeps acceptance of unchanged source', async t => {
+  let changes = 0, runtimeReviews = 0
+  const run = await runDevelopment(t, {
+    implement_change: () => ({...simpleCandidate(), services: ['service:' + ++changes]}),
+    inspect_services: () => ({items: [{id: 'service:' + changes, desired: 'running', status: 'running'}]}),
+    review_requirement: input => ({decision: input.phase === 'behavior' && ++runtimeReviews === 1 ? 'revise' : 'accepted'}),
+  })
+  assert.equal(run.result.transition, 'complete', JSON.stringify(run.result))
+  assert.equal(changes, 2)
+  assert.equal(run.calls.filter(call => call.name === 'review_requirement' && call.input.phase === 'source').length, 1)
+  assert.deepEqual(run.calls.filter(call => call.name === 'review_requirement' && call.input.phase === 'behavior')
+    .map(call => call.input.services), [['service:1'], ['service:2']])
+})
+
+test('an unchanged rejected source returns to planning once instead of repeating reviews and service restarts', async t => {
+  let changes = 0, plans = 0
+  const run = await runDevelopment(t, {
+    plan_development: () => {plans++; return simplePlan()},
+    implement_change: () => ({...simpleCandidate(), services: ['service:' + ++changes]}),
+    inspect_services: () => ({items: [{id: 'service:' + changes, desired: 'running', status: 'running'}]}),
+    review_requirement: input => {
+      if (input.phase === 'source') assert.equal(input.change.id, 'create')
+      return {decision: input.phase === 'source' ? 'revise' : 'accepted'}
+    },
+  })
+  assert.equal(run.result.transition, 'blocked', JSON.stringify(run.result))
+  assert.equal(changes, 2)
+  assert.equal(plans, 2)
+  assert.equal(run.calls.filter(call => call.name === 'review_requirement' && call.input.phase === 'source').length, 1)
+  assert.match(run.result.problems.join(' '), /rejected source subject remains unchanged/)
+})
+
+test('rewriting a report cannot repeat a capacity-refused subject and exact observed call set', async t => {
+  const exact = {id: 'original-observation', name: 'operation', status: 'completed', args: {},
+    outcome: {status: 'completed', content: 'Complete evidence'}}
+  let reports = 0
+  const run = await runDevelopment(t, {
+    observe_requirement: () => ({summary: 'Report wording ' + ++reports, tests: [], limitations: []}),
+    inspect_agent: input => input.target.startsWith('prepared:') ? retained(input.target)
+      : {executionId: input.target, calls: [exact], more: false},
+    review_requirement: input => input.phase === 'behavior'
+      ? {isError: true, content: {error: {type: 'context_length_exceeded'}}} : {decision: 'accepted'},
+  })
+  assert.equal(run.result.transition, 'blocked', JSON.stringify(run.result))
+  assert.equal(reports, 2)
+  assert.equal(run.calls.filter(call => call.name === 'review_requirement' && call.input.phase === 'behavior').length, 1)
+  assert.equal(run.calls.filter(call => call.name === 'implement_change').length, 1)
+})
+
 test('a concrete defect returns only the responsible change to implementation', async t => {
   let reviews = 0, writes = 0
+  const summary = 'Current sources: revisions/second/worker.md; retained data: data/records.json. Do not use revisions/first.'
   const run = await runDevelopment(t, {
-    implement_change: () => simpleCandidate('prepared:' + ++writes),
+    implement_change: () => ({...simpleCandidate('prepared:' + ++writes), summary}),
     review_requirement: input => ({decision: input.phase === 'source' && ++reviews === 1 ? 'revise' : 'accepted'}),
   })
   assert.equal(run.result.transition, 'complete')
@@ -41,6 +91,12 @@ test('a concrete defect returns only the responsible change to implementation', 
   const second = run.calls.filter(call => call.name === 'implement_change')[1]!.input
   assert.equal(second.change.id, 'create')
   assert.equal(second.feedback[0].requirement.id, 'source')
+  assert.equal(second.implementation.summary, summary)
+  const previous = run.calls.filter(call => call.name === 'implement_change')[0]!
+  const retainedCall = run.control.view(run.execution).calls.find(call => call.id === second.implementation.receipt.callId)!
+  assert.equal(retainedCall.target!.definition.name, 'implement_change')
+  assert.equal((retainedCall.outcome!.content as any).summary, summary)
+  assert.equal(previous.input.implementation, null)
   assert.equal(run.calls.filter(call => call.name === 'observe_requirement').length, 1)
 })
 
@@ -243,7 +299,7 @@ test('instruction libraries need source acceptance without a fabricated callable
 
 test('specific classifier feedback reaches the owning change without an explanation generator', async t => {
   let reviewed = false
-  const run = await runDevelopment(t, {review_requirement: input => {
+  const run = await runDevelopment(t, {implement_change: () => simpleCandidate(reviewed ? 'prepared:corrected' : 'prepared:one'), review_requirement: input => {
     if (input.phase === 'source' && !reviewed) {
       reviewed = true
       return {decision: 'revise', reason: 'contract_mismatch'}

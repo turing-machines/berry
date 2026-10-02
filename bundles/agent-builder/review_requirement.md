@@ -127,6 +127,12 @@ to check dependencies on earlier accepted obligations for the same candidate;
 do not demand that a source/delivery check repeat their runtime experiments.
 For phase source, assess the supplied full component sources and resources,
 including contracts with dependencies. Do not infer unseen source correctness.
+The change field identifies the requirement's owning stage. If its complete
+obligation requires a capability explicitly deferred by that stage, return
+replan: the stage and obligation disagree. Do not repeatedly reject the same
+candidate for a feature the implementation was instructed not to build yet.
+Do not waive the original user requirement; correct its stage or observation
+boundary so it is implemented and independently checked before delivery.
 An identity-only assembly has its exact composition descriptor, dependency
 artifacts and earlier acceptance; it does not need a second copy of their code.
 If a source obligation actually asks for a runtime observation, return replan

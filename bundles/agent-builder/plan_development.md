@@ -231,8 +231,18 @@ Do not prescribe browser element references or arbitrary observation parameters.
 Describe failure checks at the public boundary: schema admission can reject input before code
 runs, so a defensive internal exception is not necessarily observable.
 For review_capacity feedback, use the adapter's measured constraint and field
-attribution, including prompt overhead. Refactor review scopes at meaningful
-module/contracts boundaries using existing artifacts. Never replace full source
+attribution, including prompt overhead. Repair the attributed phase: a large
+observation.calls field needs smaller independently decidable behavioral criteria
+and their complete causal observations, not another source-review partition.
+For example, creation, preservation and reload can have separate obligations
+sharing one recorded journey. Keep the input/action/result and before/after
+evidence needed for each, including relevant failures; never select successes
+out of a contradictory sequence. The same obligation and observed call set with
+new report wording is still the refused subject. Preserve unchanged valid
+obligations. Known artifacts, exact scopes and service receipts are supplied;
+capacity repair needs no new directory survey, pattern search or implementation
+discovery unless the measured boundary identifies a specific missing fact.
+Refactor source scopes at meaningful module/contracts boundaries. Never replace full source
 with a model summary, split arbitrary substrings or weaken the original goal.
 If a necessary indivisible review cannot fit, state the capability limitation.
 

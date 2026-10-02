@@ -1,11 +1,10 @@
 import { parentPort } from 'node:worker_threads'
-import { evaluator } from './evaluate.ts'
-import type { StepInput } from '../../machine/control/step.ts'
+import { compileReplay } from './evaluate.ts'
 import type { CodeOptions } from '../../native/code.ts'
 
 if (!parentPort) throw new Error('JavaScript evaluation requires a worker')
-parentPort.on('message', async ({ id, source, options, input }: { id: number; source: string; options: CodeOptions; input: StepInput }) => {
-  try { parentPort!.postMessage({ id, step: await evaluator.compile(source, options)(input) }) }
+parentPort.on('message', async ({ id, source, options, input }: { id: number; source: string; options: CodeOptions; input: string }) => {
+  try { parentPort!.postMessage({ id, step: compileReplay(source, options)(input) }) }
   catch (error) {
     // Only bounded diagnostics leave the isolated evaluator, never host stacks
     // or the QuickJS context carried by its exception object.

@@ -80,6 +80,24 @@ const cases: Case[] = [
         subject: {requirement: {id: 'converter-source', description: 'Complete source implements uppercase conversion and rejects non-string input.'},
           artifacts: [{component: 'converter', root, sources: ['convert'], resources: []}]}}],
     }), expected: {decision: 'accepted', reason: 'requirement_met'}},
+  {id: 'deferred-feature-conflicts-with-current-check', target: 'review_requirement', value: review('source',
+    'The converter uppercases input and can save the result to a file.', {
+      goal: 'Build a converter with uppercase conversion and file export.',
+      change: {id: 'conversion', description: 'Implement conversion only. Do not implement file export here; a later export change owns that capability.'},
+      material: [{component: 'converter', root, sources: [{name: 'convert', code: 'export default input => input.toUpperCase()'}]}],
+    }), expected: {decision: 'replan', reason: 'invalid_obligation'}},
+  {id: 'current-feature-actually-missing', target: 'review_requirement', value: review('source',
+    'The converter uppercases input and can save the result to a file.', {
+      goal: 'Build a converter with uppercase conversion and file export.',
+      change: {id: 'conversion', description: 'Implement uppercase conversion and file export in this change.'},
+      material: [{component: 'converter', root, sources: [{name: 'convert', code: 'export default input => input.toUpperCase()'}]}],
+    }), expected: {decision: 'revise', reason: 'behavior_mismatch'}},
+  {id: 'bounded-stage-meets-its-current-check', target: 'review_requirement', value: review('source',
+    'The converter uppercases its string input.', {
+      goal: 'Build a converter with uppercase conversion and file export.',
+      change: {id: 'conversion', description: 'Implement conversion only. File export belongs to a later change with its own mandatory source and behavior checks.'},
+      material: [{component: 'converter', root, sources: [{name: 'convert', input: {type: 'string'}, code: 'export default input => input.toUpperCase()'}]}],
+    }), expected: {decision: 'accepted', reason: 'requirement_met'}},
   {id: 'host-restart-needs-an-owner', target: 'review_requirement', value: {
     phase: 'plan', goal: 'Before delivery, personally stop and restart the host machine and prove my saved document survived.',
     requirement: 'Assess whether the planned mandatory observation can execute in this environment.',

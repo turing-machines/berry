@@ -20,7 +20,7 @@ output:
       description: Ready means every assigned component has a real prepared candidate for verification. Replan means the derived change cannot produce that result without correcting its contract or dependencies. Blocked means a required capability is unavailable. Preserve completed candidates in every case; explain the specific reason in summary.
     summary:
       type: string
-      description: What this bounded change made ready, which feedback it addressed, and any material limitation. Describe observed work; do not claim independent acceptance or installation.
+      description: What this bounded change made ready, which feedback it addressed, and any material limitation. Include the exact current source/revision paths and data directory needed to continue this candidate; these are authoring hints, not acceptance evidence. Do not claim independent acceptance or installation.
     artifacts:
       type: array
       description: Complete current candidate mapping, including unchanged components. Every root is copied from a real prepared receipt and every source name or resource URI identifies retained content within that root.
@@ -133,6 +133,14 @@ can invalidate them. Load a guide needed for this routine's work, but do not run
 pattern selection again for an already selected design or list known empty
 directories. write_file creates missing parent directories; a separate directory
 call is only needed when the empty directory itself is required.
+implementation retains the preceding worker's exact receipt and summary. Use its
+source/revision paths to continue the current candidate, verifying them against
+the prepared source/resource bytes before editing. A prior worker receipt identifies
+provenance; it does not grant sibling-inspection authority. Do not silently return to an
+older workspace copy and undo an accepted repair. A newly named directory,
+package label or restarted service does not prove that its source changed.
+If the rejected source and criterion remain unchanged, explain the conflict and
+return replan instead of copying/rebuilding/restarting the same implementation.
 Use the current granted guide references supplied here when loading instructions;
 planning notes do not authenticate a retyped address. Follow a selected overview's
 actual references instead of asking the selector the same question again.

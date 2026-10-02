@@ -67,6 +67,12 @@ test('browser uses real pages, returns images, preserves a profile and stops can
   const image = screenshot.parts.find(part => 'raw' in part)
   assert.ok(image && 'raw' in image)
   assert.equal(Buffer.from(image.raw, 'base64').subarray(1, 4).toString(), 'PNG')
+  const saved = await call('browser_take_screenshot', {scale: 'css', filename: 'saved-observation.png'})
+  assert.ok(!readContent(saved)!.parts.some(part => 'raw' in part))
+  assert.match(text(saved), /file-only output: no pixels/)
+  assert.match(text(saved), /read.*exact saved file/i)
+  assert.match(browser.tools.find(tool => tool.definition.name === 'browser_take_screenshot')!.definition.description,
+    /omit filename.*returned inline/)
   await call('browser_navigate_back', {})
   assert.match(text(await call('browser_snapshot', {})), /Browser notebook/)
   await call('browser_tabs', { action: 'new', url })

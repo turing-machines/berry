@@ -152,6 +152,10 @@ export class Browser {
       // this owner remains responsible for physically closing that context.
       if (definition.name === 'browser_close' && response.isError !== true) await this.#stop()
       const content = [...response.content as { type: string; text?: string; data?: string; mimeType?: string }[]]
+      if (definition.name === 'browser_take_screenshot' && response.isError !== true
+        && typeof (args as {filename?: unknown}).filename === 'string' && !content.some(block => block.type === 'image')) {
+        content.push({type: 'text', text: 'Screenshot saved as requested, but filename selected file-only output: no pixels were returned to this call. Read the exact saved file with a granted media reader to inspect this capture. For future inline visual observations, omit filename; the image will still be saved automatically. This file link alone cannot establish visual correctness.'})
+      }
       // MCP reports a pending chooser/dialog in the action result. Its ordinary
       // page readers cannot run until that modal is handled; do not manufacture
       // observation errors for a successful action that opened a chooser.

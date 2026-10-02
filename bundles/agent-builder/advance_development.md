@@ -53,8 +53,8 @@ export default async function(input, tools, context) {
       // follows its recorded observations; a new complete observation is not the
       // same refused request merely because the requirement is unchanged.
       observation: evidence.observation ? {
-        tests: evidence.observation.tests?.map(test => test.executionId),
-        calls: evidence.observation.calls?.map(call => call.id), report: evidence.observation.observerReport} : null})
+        tests: evidence.observation.tests?.map(test => test.executionId).sort(),
+        calls: evidence.observation.calls?.map(call => call.id).sort()} : null})
     if (state.capacityRefusals?.includes(reviewIdentity)) {
       throw Object.assign(new Error('Unchanged review capacity refusal'), {reviewSubject, reviewIdentity,
         outcome: {status: 'failed', content: {error: {type: 'context_length_exceeded'}}}})
@@ -75,7 +75,7 @@ export default async function(input, tools, context) {
     if (!state.plan) {
       const {value: plan} = await stage('plan_development', {feedback: state.feedback,
         artifacts: state.artifacts, services: state.services, selections: state.selections,
-        observations: state.observations ?? [], proposal: state.proposal})
+        observations: state.observations ?? [], proposal: state.proposal, implementation: state.implementation ?? null})
       try { validatePlan(plan) }
       catch (error) {
         state.feedback = [{plan, problems: [error.message]}]
@@ -106,9 +106,9 @@ export default async function(input, tools, context) {
     if (state.action === 'implement') {
       const {value: proposal, receipt} = await stage('implement_change', {change,
         artifacts: state.artifacts, services: state.services,
-        selections: state.selections, feedback: state.feedback, proposal: state.proposal})
+        selections: state.selections, feedback: state.feedback, proposal: state.proposal, implementation: state.implementation ?? null})
       state.proposal = proposal
-      state.implementation = receipt
+      state.implementation = {receipt, summary: proposal.summary}
       try {
         if (!['ready', 'replan', 'blocked'].includes(proposal.decision)) throw new Error('Implementation report needs decision: ready, replan or blocked. Ready requires the change candidates; replan corrects an impossible derived stage; blocked identifies an unavailable required capability. Preserve exact completed work in every case.')
         await candidate(tools, state.plan, proposal)
@@ -120,7 +120,7 @@ export default async function(input, tools, context) {
         if (error.outcome) throw error
         const failure = JSON.stringify({change, artifacts: proposal.artifacts, services: proposal.services,
           selections: proposal.selections, error: error.message})
-        if (state.reportFailure === failure) return replan({change, proposal, receipt: state.implementation,
+        if (state.reportFailure === failure) return replan({change, proposal, receipt: state.implementation.receipt,
           problems: [error.message]}, 'The same candidate-report defect remains; correct the plan before further implementation.')
         state.reportFailure = failure
         state.feedback = ['Correct candidate identities or missing retained content without rebuilding working artifacts: ' + error.message]
@@ -132,11 +132,15 @@ export default async function(input, tools, context) {
       state.proposal = null
       state.reportFailure = null
       state.observation = null
-      if (proposal.decision === 'replan') return replan({change, proposal, receipt: state.implementation},
+      if (proposal.decision === 'replan') return replan({change, proposal, receipt: state.implementation.receipt},
         'Implementation identified an invalid stage; retain completed work and correct the plan.')
       if (proposal.decision === 'blocked') return stop('Implementation blocked: ' + proposal.summary)
       state.action = 'verify'
       state.feedback = []
+      const unchanged = state.plan.requirements.find(item => item.kind === 'source'
+        && reviewed(input, state, item)?.decision === 'revise')
+      if (unchanged) return replan({requirement: unchanged, assessment: reviewed(input, state, unchanged)},
+        'Implementation returned the same rejected source subject; correct the obligation or change boundary before another review.')
       return progress(input, state, proposal.summary + ' Independent verification is pending.')
     }
     let requirement = state.plan.requirements.find(item => change.requirements.includes(item.id) && !accepted(input, state, item))
@@ -159,6 +163,7 @@ export default async function(input, tools, context) {
     // request from this recorded invocation instead of duplicating arguments.
     const {goal, context: priorContext, previous: priorResult, ...scopedIdentity} = identity
     const evidence = {phase: requirement.kind, ...scopedIdentity,
+      change: state.plan.changes.find(item => item.requirements.includes(requirement.id)),
       material: material(state.plan, state.artifacts, roots, requirement),
       acceptance: state.checks.filter(check => {
         const obligation = state.plan.requirements.find(item => item.id === check.id)
@@ -171,6 +176,8 @@ export default async function(input, tools, context) {
           artifacts: check.subject.artifacts, services: check.subject.services, selections: check.subject.selections}}))}
     const support = evidence.acceptance.map(item => item.receipt.callId).sort()
     const prior = reviewed(input, state, requirement)
+    if (requirement.kind === 'source' && prior?.decision === 'revise')
+      return stop('The rejected source subject remains unchanged after replanning: ' + requirement.id + '. Preserve the candidate and resolve the rejected obligation or its implementation before another review.')
     if (requirement.kind === 'source' && prior?.decision === 'observe'
       && JSON.stringify(prior.support) === JSON.stringify(support))
       return stop('Source review scope remains unchanged after replanning: ' + requirement.id + '. The retained candidate is not accepted; correct the observation boundary before repeating its review.')
@@ -246,7 +253,7 @@ export default async function(input, tools, context) {
       state.capacityRefusals = [...state.capacityRefusals ?? [], signature]
       state.feedback = [{reason: 'review_capacity', plan: state.plan, ...refusal,
         diagnostic: error.outcome.content.error,
-        instruction: 'Replan complete, independently meaningful source obligations and explicit integration checks to fit the measured reviewer constraints. Keep every original user requirement and every byte of the candidate. Reassign existing retained files to component scopes when appropriate; do not regenerate working code, summarize source, truncate evidence or retry the same review. If an indivisible obligation cannot fit, report capability_unavailable.'}]
+        instruction: 'Use the attributed oversized field to repair this exact review phase. For source, reassign complete retained modules to meaningful component scopes. For behavior/integration/visual, separate independently decidable criteria and their complete causal observations; source repartitioning cannot shrink observation.calls. Reuse recorded whole calls and preserve failures and before/after evidence. Keep every original user requirement and every byte of the candidate. Do not regenerate working code, summarize source, truncate evidence or retry the same subject/call set with rewritten report prose. If an indivisible obligation cannot fit, report capability_unavailable.'}]
       state.plan = null
       state.action = 'plan'
       state.observation = null

@@ -1,13 +1,14 @@
-import type { CallRequest, Step, StepInput } from '../../machine/control/step.ts'
+import type { CallRequest, Step } from '../../machine/control/step.ts'
+import type { ReplayInput } from './input.ts'
 import type { Outcome, callReceipt } from '../../machine/control/call.ts'
 import type { Json } from '../../machine/memory/value.ts'
 import type { CodeOptions } from '../../native/code.ts'
 
 // Evaluated inside the guest. Only the adapter owns replay envelopes; authored
 // functions receive invocation input, scoped tools and explicit interaction IO.
-export function replay(input: StepInput, options: CodeOptions, encode: (value: unknown) => string, digest: (text: string) => string,
+export function replay(input: ReplayInput, options: CodeOptions, encode: (value: unknown) => string, digest: (text: string) => string,
   accepted: typeof callReceipt) {
-  type Event = {call: number} | {accepted: number} | {message: StepInput['messages'][number]} | {notification: NonNullable<StepInput['notifications']>[number]}
+  type Event = {call: number} | {accepted: number} | {message: ReplayInput['messages'][number]} | {notification: NonNullable<ReplayInput['notifications']>[number]}
   type State = {requests: string[]; events: Event[]; updates: string[]}
   const saved = input.state as State | null
   const requests: CallRequest[] = [], pending: {resolve(value: unknown): void; reject(value: unknown): void}[] = []
@@ -56,7 +57,7 @@ export function replay(input: StepInput, options: CodeOptions, encode: (value: u
       return admissions[index]!.promise
     },
     receive() {
-      if (!options.port?.input && !input.background?.length) throw new Error('Routine has no input port or inherited call')
+      if (!options.port?.input && !input.inherited) throw new Error('Routine has no input port or inherited call')
       return new Promise(resolve => receivers.push(resolve))
     },
     emit(content: unknown, kind: 'message' | 'progress' = 'message') {
@@ -117,14 +118,14 @@ export function replay(input: StepInput, options: CodeOptions, encode: (value: u
       const message = input.messages[consumed.length]
       if (!message || !receivers.length) return false
       consumed.push(message.id)
-      events.push({message: clone(message) as StepInput['messages'][number]})
+      events.push({message: clone(message) as ReplayInput['messages'][number]})
       receivers.shift()!(clone(message))
       return true
     },
     finish(): Step {
       if (diverged || requests.length < input.calls.length || updates.length < (saved?.updates.length ?? 0)) throw new Error('Code replay changed previously accepted effects')
       const calls = requests.slice(input.calls.length)
-      const open = calls.length > 0 || input.calls.some(call => !call.outcome) || !!input.background?.some(call => !call.outcome)
+      const open = calls.length > 0 || input.calls.some(call => !call.outcome) || input.pending
       const transfer = options.continuation && !calls.length && input.calls.every(call => call.outcome || call.async)
       if (failed && !open) {
         if (thrown !== null && typeof thrown === 'object' && failures.has(thrown)) result = failures.get(thrown)

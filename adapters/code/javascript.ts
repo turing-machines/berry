@@ -1,6 +1,7 @@
 import { Worker } from 'node:worker_threads'
 import { limits, version } from './limits.ts'
-import { address, encode, immutable } from '../../machine/memory/value.ts'
+import { address, immutable } from '../../machine/memory/value.ts'
+import { encodeInput } from './input.ts'
 import type { Step, StepInput } from '../../machine/control/step.ts'
 import type { CodeRuntime, CodeOptions } from '../../native/code.ts'
 
@@ -23,10 +24,8 @@ export class JavaScript implements CodeRuntime {
     if (Buffer.byteLength(source) + Object.values(options.modules ?? {}).reduce((sum, code) => sum + Buffer.byteLength(code), 0) > limits.source) throw new Error('JavaScript source limit exceeded')
     return (input: StepInput): Promise<Step> => {
       if (this.#closed) throw new Error('JavaScript runtime is closed')
-      const { input: value, ...recorded } = input
-      const encoded = encode({ ...recorded, ...(value === undefined ? {} : { input: value }) })
+      const encoded = encodeInput(input)
       if (Buffer.byteLength(encoded) > limits.bytes) throw new Error('JavaScript input limit exceeded')
-      const copy = JSON.parse(encoded) as StepInput
       if (this.#pending.size >= capacity) throw new Error('JavaScript compute capacity exceeded')
       clearTimeout(this.#idle)
       const worker = this.#worker ?? this.#open()
@@ -35,7 +34,7 @@ export class JavaScript implements CodeRuntime {
       return new Promise((resolve, reject) => {
         const timer = setTimeout(() => this.#fail(worker, new Error('JavaScript worker deadline exceeded')), timeout)
         this.#pending.set(id, { resolve, reject, timer })
-        try { worker.postMessage({ id, source, options, input: copy }) }
+        try { worker.postMessage({ id, source, options, input: encoded }) }
         catch { this.#fail(worker, new Error('JavaScript worker is unavailable')) }
       })
     }

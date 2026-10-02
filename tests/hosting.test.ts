@@ -63,6 +63,19 @@ test('serve rejects workspace paths and missing installations without admitting 
   assert.deepEqual(await f.hosting.services.list(), [])
 })
 
+test('an unknown service stop is a known refusal without changing existing service intent', async t => {
+  const f = await fixture(t)
+  const root = await f.machine.prepare(buildComposition([], null, [], [], [], files), [])
+  const live = await f.serve(root)
+  const before = await f.machine.state!.get('machine.services', 'entries')
+  const rejected = await f.call('stop_service', {id: 'service:invented'})
+  assert.equal(rejected.isError, true)
+  assert.match(JSON.stringify(rejected.content), /No stop was performed.*exact id/)
+  assert.deepEqual(await f.machine.state!.get('machine.services', 'entries'), before)
+  assert.equal((await fetch(live.url)).status, 200)
+  assert.equal((await f.call('stop_service', {id: live.id})).isError, false)
+})
+
 test('invalid native URL is a known rejection before any process or service exists', async t => {
   const f = await fixture(t, new MemoryStore(), true)
   const rejected = await f.call('start_service', {name: 'Invalid URL', command: process.execPath,

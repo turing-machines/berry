@@ -92,6 +92,19 @@ rationale, primary evidence, and decision criteria.
 
 ## Current development decision: a fresh implementation
 
+Retained-work repair (2026-10-02): code replay transports exact position-local
+state, input, calls and deliveries once; completed predecessor outcomes remain in
+History instead of consuming every later guest envelope. Inherited pending work
+and notifications retain completion/recovery semantics and existing limits.
+Builder source acceptance excludes mutable service IDs; runtime acceptance keeps
+them. Unchanged rejected source replans before further review, worker handoff
+retains its receipt and source-location summary, and review-capacity repair follows
+the attributed phase without summarizing evidence. The verifier uses existing
+execution discovery and individual network inspection. Playwright screenshots
+with filename return file-only output; omit it for inline pixels or read the saved
+image before judging it. See the
+[retained-work audit](evals/scenarios/presentations/retained-work-audit.md).
+
 Runtime instruction data (2026-10-02): authored model bodies support singular
 RFC 9535 paths inside Berry double-brace tags. input is the active argument;
 parent traverses caller inputs/calls frozen at child admission; calls refers to

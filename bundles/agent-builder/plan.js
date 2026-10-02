@@ -78,7 +78,7 @@ export function subject(input, state, requirement) {
     components: state.plan.components.filter(item => scope.includes(item.id)),
     artifacts: state.artifacts.filter(item => scope.includes(item.component)),
     // Exact preparation pins models, settings, dependency closures and grants.
-    services: state.services, selections: state.selections}
+    services: requirement.kind === 'source' ? [] : state.services, selections: state.selections}
 }
 
 function equal(left, right) {

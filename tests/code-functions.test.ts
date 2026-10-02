@@ -228,6 +228,38 @@ test('replay state fingerprints large arguments instead of copying payloads into
   assert.ok(JSON.stringify(first.state).length<200)
 })
 
+test('code positions retain inherited completion semantics without transporting prior payloads', async () => {
+  const history = [call('earlier', 'x'.repeat(5 * 1024 * 1024))]
+  for (const engine of [evaluator, runtime]) {
+    const complete = engine.compile('export default input => input')
+    assert.deepEqual((await complete({...base, background: history})).result, {status: 'completed', content: 'hello'})
+    const pending = {...history[0]!, outcome: null}
+    assert.equal((await complete({...base, background: [pending]})).result, undefined,
+      'A terminal position still waits for inherited work')
+    const receive = engine.compile('export default async (_, tools, context) => (await context.receive()).content')
+    const waiting = await receive({...base, background: [pending]})
+    const notification = {id: 'earlier', outcome: {status: 'completed' as const, content: {exact: 'retained result'}}}
+    const received = await receive({...base, state: waiting.state, background: history, notifications: [notification]})
+    assert.deepEqual(received.result, {status: 'completed', content: {type: 'call.completed', outcome: notification.outcome}})
+    assert.deepEqual(received.consume, ['earlier'])
+    assert.deepEqual((await receive({...base, state: received.state, background: history})).result, received.result,
+      'The original notification remains replayable after consumption')
+    await assert.rejects(async () => complete({...base, input: 'x'.repeat(5 * 1024 * 1024)}), /input limit/,
+      'The current business input is never truncated or exempted from its allowance')
+  }
+})
+
+test('a delivered result crosses the code boundary once while preserving its exact value', async () => {
+  const content = 'Exact result. '.repeat(180_000)
+  for (const engine of [evaluator, runtime]) {
+    const execute = engine.compile('export default async (input, tools) => (await tools.save(input)).length', {tools: ['save']})
+    const first = await execute(base), completed = call('large-result', content)
+    const final = await execute({...base, state: first.state, calls: [completed], results: [{id: completed.id, outcome: completed.outcome!}]})
+    assert.deepEqual(final.result, {status: 'completed', content: content.length})
+    assert.deepEqual(final.calls, [])
+  }
+})
+
 test('ports replay received messages and publications once, interleaved with tool completion', () => {
   const execute = evaluator.compile(`export default async (_, tools, context) => {
     const first = await context.receive();

@@ -123,7 +123,7 @@ export class Services {
     await this.open()
     return this.#serialize(async () => {
       const record = this.#records.find(record => record.id === id)
-      if (!record) throw new Error('Unknown service')
+      if (!record) throw new ServiceRefusal('Unknown service ID. No stop was performed. Copy the exact id from start_service or inspect_services; names, driver bindings and execution IDs are not service IDs.')
       // Revocation is durable before cleanup. A lost stop acknowledgement must
       // never restore a service the owner asked to stop.
       await this.#save({ ...record, desired: 'stopped' })

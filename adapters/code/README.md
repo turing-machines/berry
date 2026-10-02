@@ -78,6 +78,13 @@ finishes. `await promise` separately waits for its result. Both use the same
 recorded call; receipt delivery cannot redispatch it. No ambient execution or grant is exposed.
 The replay transcript, including consumed messages, shares the 4 MiB envelope
 bound; this is bounded resident execution, not an unlimited process heap.
+At a native `next` transition, the guest receives the new position's calls and
+exact input, state and delivered messages. Completed predecessor outcomes remain
+in History; they are not copied wholesale into every later guest input. Inherited
+pending work still prevents premature completion and its notifications retain
+their exact content. Current call results cross the worker boundary once, with
+separate IDs retaining their settlement order. This transport projection does
+not raise the admission limit or summarize any value visible to authored code.
 
 ## Verification
 

@@ -53,6 +53,10 @@ capability. An unchanged invalid candidate mapping returns to planning after its
 failed correction, independently of changes in report prose. Empty placeholder
 content cannot stand in for missing declared dependencies. An identity-only
 assembly references its actual prepared composition and available dependencies.
+The next implementing worker receives the previous worker's receipt and summary,
+including current revision/source paths. These hints locate retained work; exact
+prepared bytes and observations remain authoritative. A replacement service or
+directory name cannot stand in for repairing unchanged rejected source.
 
 The verifier is a separate generator with observation and execution tools. It
 receives one obligation and records the real candidate journey. Its granted
@@ -68,7 +72,9 @@ screenshot observation by the image-capable verifier. This remains a model
 judgment, not a mathematical proof of rendering quality.
 
 Requirement identity includes the original goal, prior report, component
-contracts, exact preparations, scopes, service IDs and selection proposals. Structural equality is
+contracts, exact preparations, scopes and selection proposals. Runtime and visual
+subjects additionally include service IDs; replacing a service does not invalidate
+unchanged source acceptance. Structural equality is
 independent of JSON key order. Revised candidates invalidate affected reviews.
 Transitive dependency identities participate in that comparison even when the
 dependent component's own prepared root is unchanged. Source evidence includes
@@ -94,6 +100,20 @@ Missing source scope returns to planning; it is not a pending runtime observatio
 Repeating the same insufficient scope after replanning stops without another
 unchanged review. A returned `develop` result with `done:false` has ended: pending
 requirements do not imply that a background review is still running.
+The same rejected source after a proposed implementation correction returns to
+planning. If its subject remains unchanged after planning, work stops with the
+candidate retained. A check demanding a feature explicitly deferred by its owning
+stage is a plan conflict; it must be reassigned or the stage corrected, without
+removing the user's requirement. Review-capacity repair follows the attributed
+phase: source-module scope changes cannot repair oversized runtime observations.
+Rewording a report while retaining the same obligation and observed call set does
+not authorize another unchanged refused review.
+
+The verifier uses ordinary `list_executions` discovery and `inspect_agent` to
+correlate permitted UI/process work without repeating inference. Browser traffic
+lists and individual response inspection are distinct Tools. Screenshots with
+`filename` are file-only in the installed Playwright driver: obtain inline pixels
+by omitting it, or read the exact saved image before making a visual judgment.
 
 ## Witnesses
 

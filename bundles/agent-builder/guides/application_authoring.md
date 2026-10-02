@@ -72,6 +72,11 @@ Register the pending request before writing; one id identifies one request. The
 accepted frame is not an HTTP success payload. Handle rejection, failure and
 unknown terminal outcomes. The application owns durable request records and
 recovery; restarting a process does not replay lost in-memory Promises safely.
+Retain the admitted executionId beside the application's own request identity
+and terminal result. Make that correlation inspectable through the application's
+ordinary diagnostic/data interface without exposing credentials. A request can
+then be investigated without rerunning it; list_executions and inspect_agent
+provide the corresponding permitted machine observations.
 
 ```javascript
 import {createInterface} from 'node:readline';
@@ -90,10 +95,7 @@ lines.on('line', line => {
   }
   if (!message.error && !message.outcome) return;
   pending.delete(message.id);
-  if (message.error) request.reject(new Error(message.error.message));
-  else if (message.outcome.status !== 'completed') {
-    request.reject(new Error(JSON.stringify(message.outcome)));
-  } else request.resolve(message.outcome.content);
+  request.resolve(message);
 });
 export function invoke(content) {
   const id = randomUUID();
@@ -105,6 +107,12 @@ export function invoke(content) {
   });
 }
 ```
+
+invoke returns the whole terminal frame, including a refusal or a non-completed
+outcome. The HTTP handler must persist that frame with its application request,
+check error and outcome.status, and only then use outcome.content as a successful
+application value. Keep executionId in the diagnostic record; do not discard it
+while translating the reply into UI data.
 
 This finite snippet explains correlation; a production server must also resolve
 outstanding waiters on stdin closure and implement the requested persistence and
