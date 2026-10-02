@@ -44,7 +44,10 @@ export type Step = Readonly<{
 export type StepHandler = (input: StepInput) => Step | Promise<Step>
 export type Binding = Readonly<{ id: string; version: string; port?: PortDefinition }> & (
   | Readonly<{ tool: Tool }>
-  | Readonly<{ definition: ToolDefinition; step: StepHandler; resume?: (input: StepInput & Readonly<{ outcome: Outcome }>) => Json }>
+  | Readonly<{ definition: ToolDefinition; step: StepHandler; resume?: (input: StepInput & Readonly<{ outcome: Outcome }>) => Json;
+      // Pure public projection of this implementation's retained state. No IO,
+      // execution, private continuation or new authority may be introduced here.
+      describeState?: (state: Json) => Json }>
 )
 
 export function targetOf(binding: Binding): Target {

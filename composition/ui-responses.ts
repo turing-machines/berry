@@ -4,14 +4,14 @@ import {address} from '../machine/memory/value.ts'
 import {readGeneration} from '../machine/models/generation.ts'
 import {UIRefusal} from '../machine/ui/surfaces.ts'
 import {isObject} from '../utils/object.ts'
-import {ModelRoutine} from '../native/model.ts'
+import {readModelGeneration} from '../machine/models/state.ts'
 
 export type ResponseSource=Readonly<{executionId:string;recordId:string}>
 type OutputRecord=Awaited<ReturnType<Machine['read']>>['records'][number]
 
-// Projects an exact admitted native response, following only recorded output
+// Projects an exact admitted model response, following only recorded output
 // connections. Client selection, supplied text and the latest grants confer no
-// authority. This adapter owns native output interpretation, not Control.
+// authority. The bound producer describes its state; Control never interprets it.
 export class UIResponses {
   readonly machine:Machine
   readonly capability:Target
@@ -33,10 +33,8 @@ export class UIResponses {
     const accepted=await this.machine.queries.atCall(callId)
     const caller=this.machine.inspect(accepted.id),call=caller.calls.find(item=>item.id===callId)
     if(!call?.dispatched || call.target?.kind!=='tool' || complete && caller.id!==executionId)throw new UIRefusal('UI response is outside its recorded producer')
-    const saved=accepted.state ? await this.machine.value(accepted.state) : null
-    const target=accepted.position?.target ?? accepted.target
     const permissions=accepted.position?.permissions ?? accepted.permissions
-    const generation=ModelRoutine.generation(saved,target)
+    const generation=readModelGeneration(await this.machine.describeState(accepted))
     const capability=generation.tools.find(item=>item.kind==='tool' && item.id===this.capability.id)
     if(call.target.id!==generation.connection || !capability || !permissions.includes(this.capability.id))throw new UIRefusal('This response has no matching installed UI output contract')
     const available=address(capability)===address(this.capability)

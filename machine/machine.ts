@@ -58,6 +58,7 @@ export class Machine {
     return revision === undefined ? observe(this.#control.view(id)) : this.#control.view(id, revision).then(observe)
   }
   value(ref: string): Promise<Json> { return this.#control.value(ref) }
+  describeState(view: ExecutionView): Promise<Json> { return this.#control.describeState(view) }
   export(root?: string, allowance?: BundleLimits): Promise<Uint8Array> { return this.#control.export(root, allowance) }
   exportStream(root?: string, allowance?: BundleLimits): AsyncIterableIterator<Uint8Array> { return this.#control.exportStream(root, allowance) }
   get installations() { return this.#installations?.entries ?? noInstallations }

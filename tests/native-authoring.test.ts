@@ -31,6 +31,8 @@ test('the authoring reference shares admitted field inventories and describes kn
     assert.throws(() => validateSchema({type: 'string', [keyword]: 4} as never), /Unsupported schema keyword/)
   }
   assert.throws(() => validateSelection({select: {operation: 'generation', structured_output: true}} as never),
+    /unsupported requirement/)
+  assert.throws(() => parseRoutine('---\nname: invalid\ndescription: Invalid model selection.\nmodel: {select: {operation: generation, structured_output: true}}\n---\nReturn JSON.'),
     /Declare the routine output schema at top level/)
 })
 

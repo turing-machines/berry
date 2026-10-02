@@ -30,7 +30,7 @@ async function setup(t: TestContext, respond: (request: any) => ReturnType<typeo
   const code = new JavaScript(), seen: {goal: string; previous: Json; context: {role: string; content: Json}[]}[] = [], requests: any[] = []
   let pause = false, sequence = 0
   let control: Control
-  const context = contextTool({ atCall: id => control.queries.atCall(id), value: ref => control.value(ref) })
+  const context = contextTool({ atCall: id => control.queries.atCall(id), value: ref => control.value(ref), describeState: view => control.describeState(view) })
   const worker = { id: 'advance_development', version: '1', tool: {
     definition: parseSource(readFileSync('bundles/agent-builder/advance_development.md', 'utf8')).definition,
     async execute(args: unknown, call: {signal: AbortSignal}) {

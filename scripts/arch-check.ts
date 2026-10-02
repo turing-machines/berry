@@ -6,6 +6,10 @@ import * as ts from 'typescript/unstable/ast'
 const root = process.cwd()
 const roots = ['machine', 'server', 'adapters', 'native', 'bundles', 'composition', 'utils', 'clients/cli', 'bench/terminal-bench/src']
 const graph = new Map<string, string[]>()
+const nativeIntegrations = new Set(['composition/assembly.ts', 'composition/build.ts', 'composition/load.ts',
+  'composition/native.ts', 'composition/development.ts', 'composition/package.ts'])
+const languageIndependent = ['composition/context.ts', 'composition/ui-host.ts', 'composition/ui-actions.ts',
+  'composition/ui-responses.ts', 'composition/hosting.ts', 'composition/instance.ts']
 
 function files(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap(entry => entry.isDirectory()
@@ -13,7 +17,7 @@ function files(directory: string): string[] {
 }
 
 function allowed(from: string, to: string): boolean {
-  if (['composition/ui-host.ts', 'composition/ui-actions.ts', 'composition/hosting.ts'].includes(from) && to.startsWith('native/')) return false
+  if (from.startsWith('composition/') && to.startsWith('native/') && !nativeIntegrations.has(from)) return false
   if (from === 'composition/instance.ts' && (to.startsWith('composition/ui-') || to.startsWith('machine/ui/') || to.startsWith('server/'))) return false
   if (to.startsWith('evals/')) return false
   if (to.startsWith('berry/') || to.startsWith('../')) return false
@@ -54,7 +58,7 @@ function allowed(from: string, to: string): boolean {
   if (from.startsWith('adapters/')) return to.startsWith('node:') || to.startsWith('adapters/')
     || from.startsWith('adapters/web/') && ['htmlparser2', 'html-to-text'].includes(to)
     || from === 'adapters/packages/archive.ts' && to === 'yauzl'
-    || from.startsWith('adapters/code/') && ['quickjs-emscripten', 'native/code.ts'].includes(to)
+    || from.startsWith('adapters/code/') && to === 'quickjs-emscripten'
     || from.startsWith('adapters/browser/') && (['@playwright/mcp', 'playwright-core'].includes(to) || to.startsWith('@modelcontextprotocol/sdk/'))
     || from.startsWith('adapters/mcp-app/') && to === '@modelcontextprotocol/sdk/types.js'
     || from.startsWith('adapters/ag-ui/') && to === '@ag-ui/core/schemas'
@@ -123,5 +127,12 @@ try {
     done.add(file)
   }
   for (const file of graph.keys()) acyclic(file, new Set())
+  function independent(file: string, seen: Set<string>): void {
+    if (seen.has(file)) return
+    seen.add(file)
+    if (file.startsWith('native/')) throw new Error(`Language-independent subsystem depends on native implementation: ${[...seen].join(' -> ')}`)
+    for (const target of graph.get(file) ?? []) independent(target, seen)
+  }
+  for (const file of languageIndependent) independent(file, new Set())
   console.log(`Architecture checked: ${graph.size} source files, inward dependencies, no cycles`)
 } finally { api.close() }

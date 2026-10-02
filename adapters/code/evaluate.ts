@@ -1,6 +1,7 @@
 import { newQuickJSWASMModule, newVariant, RELEASE_SYNC, Scope, type QuickJSContext } from 'quickjs-emscripten'
-import { encode, immutable, digest } from '../../machine/memory/value.ts'
-import { moduleName, type CodeRuntime, type CodeOptions } from '../../native/code.ts'
+import { immutable, digest } from '../../machine/memory/value.ts'
+import {jsonCodec} from '../../machine/memory/json.ts'
+import { moduleName, type CodeRuntime, type CodeOptions } from '../../machine/code.ts'
 import { limits, version, microtasks, arena } from './limits.ts'
 import { replay } from './replay.ts'
 import { callReceipt } from '../../machine/control/call.ts'
@@ -37,7 +38,7 @@ export function compileReplay(source: string, options: CodeOptions = {}) {
       vm.unwrapResult(vm.evalCode('delete globalThis.Date; delete Math.random')).dispose()
       const argument = scope.manage(vm.unwrapResult(vm.evalCode(`JSON.parse(${JSON.stringify(encoded)})`)))
       // Reuse the machine's exact, lossless JSON admission law in the guest.
-      const serializer = scope.manage(vm.unwrapResult(vm.evalCode(`(${encode.toString()})`)))
+      const serializer = scope.manage(vm.unwrapResult(vm.evalCode(`(${jsonCodec.toString()})().encode`)))
       // Pure identity callback only; no guest-selected host operation or IO.
       const hash = scope.manage(vm.newFunction('digest', value => vm.newString(digest(vm.getString(value)))))
       const factory = scope.manage(vm.unwrapResult(vm.evalCode(`(${replay.toString()})`)))

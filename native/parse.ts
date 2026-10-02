@@ -1,7 +1,7 @@
 import {validateTools, validateNext, toolNames, connection, type ToolLink, type Next} from './links.ts'
 import { hasKeys, isObject } from '../utils/object.ts'
 import {readFrontmatter, type SourceReference} from './references.ts'
-import { codeBytes, moduleName } from './code.ts'
+import { codeBytes, moduleName } from '../machine/code.ts'
 import { parse, type AnyNode } from 'acorn'
 import { immutable, type Json } from '../machine/memory/value.ts'
 import { validateDefinition, type ToolDefinition } from '../machine/control/tool-definition.ts'
@@ -134,7 +134,17 @@ export function readModelRoutine(value: Json): ModelRoutineDefinition {
   const { definition, model, tools, next, instructions, compaction, port, conversation, configure } = raw
   validateDefinition(definition as ToolDefinition)
   validateName((definition as ToolDefinition).name)
-  validateSelection(model as ModelSelection)
+  try { validateSelection(model as ModelSelection) }
+  catch (error) {
+    const hint = isObject(model) && Object.hasOwn(model, 'settings')
+      ? ' For example: model: {select: {operation: generation}, max_output_tokens: 4096}.'
+      : isObject(model?.select) && Object.hasOwn(model.select, 'structured_output')
+        ? ' Declare the routine output schema at top level; it already requires structured-output capability.'
+        : isObject(model?.select) && Object.hasOwn(model.select, 'tools')
+          ? ' Declare routine tools at top level; their presence already requires model tool support.' : ''
+    if (!hint || !(error instanceof Error)) throw error
+    throw new Error(error.message + hint, {cause: error})
+  }
   validateTools(tools)
   if (next !== undefined) validateNext(next)
   if (typeof instructions !== 'string' || !instructions.trim()) throw new Error('Routine instructions are empty')

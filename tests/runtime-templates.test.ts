@@ -34,7 +34,7 @@ async function fixture(t: TestContext, respond: (body: any, signal: AbortSignal)
     return respond(body, init!.signal!)
   })
   const open = (file = 'history.sqlite', bundle?: Uint8Array) => compose(join(directory, file), machine => [...catalog.bindings,
-    contextTool({atCall: id => machine.queries.atCall(id), value: ref => machine.value(ref)}), ...instanceTools(machine)], 4,
+    contextTool({atCall: id => machine.queries.atCall(id), value: ref => machine.value(ref), describeState: view => machine.describeState(view)}), ...instanceTools(machine)], 4,
     {load: compositionLoader(catalog, grants, runtime, new Map([['fixture.literal', '{{ $.parent.input.secret }}']])),
       ...(bundle ? {bundle} : {})})
   let machine = await open()
@@ -91,7 +91,7 @@ test('concurrent children read exact caller inputs and completed outputs without
   assert.deepEqual(children.map(child => f.machine.inspect(child.id)), before)
   assert.deepEqual(await f.machine.run(result.id), result.outcome)
   assert.equal(f.requests.length, 2, 'Recovery does not render or infer completed work again')
-  const reader = contextTool({atCall: id => f.machine.queries.atCall(id), value: ref => f.machine.value(ref)})
+  const reader = contextTool({atCall: id => f.machine.queries.atCall(id), value: ref => f.machine.value(ref), describeState: view => f.machine.describeState(view)})
   assert.ok('tool' in reader)
   const future = await reader.tool.execute({select: ['$.parent.calls[-1].output']},
     {id: before[0]!.calls[0]!.id, signal: new AbortController().signal})

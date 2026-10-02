@@ -45,7 +45,7 @@ export function validateDefinition(definition: ToolDefinition): void {
   if (typeof definition.description !== 'string') throw new Error('Tool description is required and must be a string')
   if (definition.title !== undefined && (typeof definition.title !== 'string' || !definition.title.trim() || definition.title.length > 256)) throw new Error('Tool title must contain 1–256 characters')
   if (Object.keys(definition).some(key => !definitionFields.includes(key))) {
-    throw new Error(`Unsupported tool definition field: ${Object.keys(definition).filter(key => !definitionFields.includes(key)).join(', ')}. Allowed fields: ${definitionFields.join(', ')}. Put native model configuration in the routine model declaration, not in its callable definition.`)
+    throw new Error(`Unsupported tool definition field: ${Object.keys(definition).filter(key => !definitionFields.includes(key)).join(', ')}. Allowed fields: ${definitionFields.join(', ')}.`)
   }
   if (definition.input !== undefined) validateSchema(definition.input, '$.input')
   if (definition.output !== undefined) validateSchema(definition.output, '$.output')

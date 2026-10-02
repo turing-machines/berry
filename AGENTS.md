@@ -92,6 +92,25 @@ rationale, primary evidence, and decision criteria.
 
 ## Current development decision: a fresh implementation
 
+Language boundary audit (2026-10-02): native authoring is one implementation
+above the machine, not its execution schema. Adapters never import `native/`;
+the captured-code compiler contract lives in `machine/code.ts`. A Step binding
+may supply a pure `describeState` projection. Control resolves the exact retained
+position/Target and delegates opaque state to that implementation; it does not
+interpret model context, source syntax or provider continuation. Public model
+observations use `machine/models/state.ts`; shared context and UI readers consume
+them without importing ModelRoutine. Their original frozen-call scope and UI
+authority checks remain mandatory. Missing or changed implementations refuse
+inspection; never substitute a latest binding or expose private state as a fallback.
+Native syntax guidance belongs in its parser/reference, not generic model or
+callable admission. The architecture checker restricts native integration to
+explicit host construction/authoring modules and checks common readers
+transitively. `tests/language-boundaries.test.ts` exercises a non-native producer,
+frozen context, recovery and transferred UI provenance. This does not deliver
+another source language or an automatic format-discovery registry. The pure JSON
+codec in `machine/memory/json.ts` is shared by host and guest through its closed
+factory; adapters do not copy an arbitrary memory function's source or imports.
+
 Content foundation (2026-10-02): selected membership retains a content/package
 root independently of executable preparation. Selecting an exact accepted
 preparation also pins its capabilities; public selection receipts distinguish

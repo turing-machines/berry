@@ -1,4 +1,4 @@
-import type { StepHandler } from '../machine/control/step.ts'
+import type { StepHandler } from './control/step.ts'
 
 export const codeBytes = 1024 * 1024
 
@@ -25,6 +25,6 @@ export function moduleName(specifier: string, from = ''): string {
   return parts.join('/')
 }
 
-// Native composition requires a host-supplied compiler; Control only sees its
+// Code composition requires a host-supplied compiler; Control only sees its
 // StepHandler. Compilation cannot perform IO or run authored code.
 export type CodeRuntime = Readonly<{ version: string; compile: (source: string, options?: CodeOptions) => StepHandler }>

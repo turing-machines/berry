@@ -96,6 +96,15 @@ export class Control {
   }
 
   value(ref: string): Promise<Json> { return this.#history.value(ref) }
+  // The caller supplies a retained execution view, including its exact position.
+  // Interpret state only through that accepted implementation, never a newer one.
+  async describeState(view: ExecutionView): Promise<Json> {
+    const target = view.position?.target ?? view.target
+    const binding = this.#bindings.get(target.id)
+    if (!binding || address(binding.target) !== address(target)) throw new Error('Recorded state implementation is unavailable or changed')
+    if ('tool' in binding.implementation || !binding.implementation.describeState) throw new Error('This implementation has no public state description')
+    return immutable(binding.implementation.describeState(view.state === null ? null : await this.value(view.state)))
+  }
   admit(bytes: Uint8Array): Promise<string> { this.#available(); return this.#history.admit(bytes) }
   export(root?: string, allowance?: BundleLimits): Promise<Uint8Array> { return this.#history.export(root, allowance) }
   exportStream(root?: string, allowance?: BundleLimits): AsyncIterableIterator<Uint8Array> { return this.#history.exportStream(root, allowance) }

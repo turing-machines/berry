@@ -8,7 +8,7 @@ import type { PendingValue } from '../machine/memory/link.ts'
 import { bundleLimits } from '../machine/memory/bundle.ts'
 import { parseSource, readInstructions, readModelRoutine, readCodeRoutine, moduleImports } from './parse.ts'
 import { isRoutine, type SourceDefinition } from './definition.ts'
-import { moduleName } from './code.ts'
+import { moduleName } from '../machine/code.ts'
 import { InstructionTemplate } from './template.ts'
 
 export type Source = Readonly<{ path: string; content: string }>

@@ -3,7 +3,7 @@ import { limits, version } from './limits.ts'
 import { address, immutable } from '../../machine/memory/value.ts'
 import { encodeInput } from './input.ts'
 import type { Step, StepInput } from '../../machine/control/step.ts'
-import type { CodeRuntime, CodeOptions } from '../../native/code.ts'
+import type { CodeRuntime, CodeOptions } from '../../machine/code.ts'
 
 const capacity = 32, timeout = 2000, idle = 1000
 

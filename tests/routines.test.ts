@@ -714,7 +714,7 @@ test('a native Tool continuation lowers to a recorded call under the same invoca
 test('get_context reads the exact calling position input after a transfer', async () => {
   const generation = new ScriptedGeneration(), model = catalog(generation)
   let control: Control
-  const reader = contextTool({atCall: id => control.queries.atCall(id), value: ref => control.value(ref)})
+  const reader = contextTool({atCall: id => control.queries.atCall(id), value: ref => control.value(ref), describeState: view => control.describeState(view)})
   const child = {id: 'child', version: '1', definition: {name: 'child', description: 'Read caller', input: {}, output: {}},
     step: ({state, results}: import('../machine/control/step.ts').StepInput) => state === null
       ? {state: 1, consume: [], calls: [{target: 'get_context', args: {}}]}

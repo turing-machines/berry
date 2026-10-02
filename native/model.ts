@@ -5,6 +5,7 @@ import { callReceipt, type Call, type Outcome, type Target } from '../machine/co
 import type {GenerationConfiguration} from '../machine/models/configuration.ts'
 import {readToolChoice, allowsTool, type ToolChoice} from '../machine/models/tool-choice.ts'
 import type { ModelConnection } from '../machine/models/catalog.ts'
+import type {ModelState} from '../machine/models/state.ts'
 import { readGeneration, type GenerationObservation, type CallNotification } from '../machine/models/generation.ts'
 import { readClassification, classificationRequests, type Questions, type Answer } from '../machine/models/classification.ts'
 import {ClassificationOutput} from '../machine/models/classification-output.ts'
@@ -48,35 +49,6 @@ function admittedTurn(turn: Omit<ContextTurn, 'results'>, calls: readonly Call[]
 }
 
 export class ModelRoutine {
-  // Expose captured generation dependencies through the native owner rather
-  // than making consumers interpret this implementation's saved state.
-  static generation(state:Json,target:Target) {
-    const saved=state as State|null
-    const composition=saved?.composition as {implementation?:string;tools?:Target[];routines?:{source:RoutineDefinition;model?:{connection:string}}[]}|undefined
-    const node=composition?.routines?.find(node=>node.source.definition.name===target.definition.name)
-    if(!saved || saved.phase!=='generation' || composition?.implementation!=='routine-v1' || address(saved.composition)!==target.version
-      || !node?.model?.connection || !Array.isArray(composition.tools))throw new Error('Caller has no captured native generation')
-    return immutable({connection:saved.observation?.model.connection ?? node.model.connection,tools:composition.tools})
-  }
-
-  // Read only the context accepted with a native tool proposal. Later messages,
-  // compaction and continuation cannot change this immutable snapshot.
-  static context(state: Json, target: Target) {
-    const saved = state as State | null
-    const composition = saved?.composition as { implementation?: string; routines?: { source: RoutineDefinition }[] } | undefined
-    if (!saved || saved.phase !== 'tools' || !saved.pending
-      || composition?.implementation !== 'routine-v1' || address(saved.composition) !== target.version
-      || !composition.routines?.some(node => node.source.definition.name === target.definition.name && 'model' in node.source)) {
-      throw new Error('Caller has no native model context')
-    }
-    const context = new Context(saved.context)
-    const visible = (turn: Omit<ContextTurn, 'results'>) => ({ id: turn.id,
-      ...(turn.notifications?.length ? {notifications: turn.notifications} : {}),
-      ...(turn.messages ? { messages: turn.messages } : {}),
-      response: { text: turn.response.text, calls: turn.response.calls } })
-    return immutable({ turns: context.turns.map(turn => ({ ...visible(turn), results: turn.results })), pending: visible(saved.pending) })
-  }
-
   readonly binding: Binding
   readonly permissions: readonly string[]
   readonly #transfer: ((input: Json | undefined, output: Json) => Step['next']) | undefined
@@ -118,6 +90,7 @@ export class ModelRoutine {
     this.permissions = Object.freeze([...permissions])
     this.binding = Object.freeze({ id,
       version: address(this.#composition),
+      describeState: (state: Json) => this.#describeState(state),
       ...(source.port === undefined ? {} : { port: this.#source.port! }),
       ...(source.conversation ? { resume: (input: StepInput & { outcome: Outcome }) => this.#resume(input) } : {}),
       definition: this.#source.definition, step: (input: StepInput) => {
@@ -128,6 +101,22 @@ export class ModelRoutine {
             result: {status: 'failed' as const, content: error.content}}
         }
       } })
+  }
+
+  #describeState(state: Json): ModelState {
+    const saved = state as State | null
+    if (!saved || address(saved.composition) !== address(this.#composition)) throw new Error('State does not belong to this model routine')
+    if (saved.phase === 'generation' && 'generation' in this.#model) return {generation: {
+      connection: saved.observation?.model.connection ?? this.#model.descriptor.connection,
+      tools: (this.#composition as {tools: Target[]}).tools,
+    }}
+    if (saved.phase !== 'tools' || !saved.pending) return {}
+    const context = new Context(saved.context)
+    const visible = (turn: Omit<ContextTurn, 'results'>) => ({id: turn.id,
+      ...(turn.notifications?.length ? {notifications: turn.notifications} : {}),
+      ...(turn.messages ? {messages: turn.messages} : {}),
+      response: {text: turn.response.text, calls: turn.response.calls}})
+    return {context: {turns: context.turns.map(turn => ({...visible(turn), results: turn.results})), pending: visible(saved.pending)}}
   }
 
   #resume({ state, input, calls, messages, outcome, background = [] }: StepInput & { outcome: Outcome }): State {

@@ -68,7 +68,7 @@ export async function components(options?: Readonly<{ workspace: string; environ
       hosting = new Hosting(machine, new SystemClock(), workspace, options?.environment, grants, ui.instanceScope)
       communication = new Communication(machine, new SystemClock(), grants ?? [], configured)
       return [...bindings, ...hosting.bindings, ...ui.bindings, ...instanceTools(machine, ui.instanceScope), ...communication.bindings, ...stateTools(machine.state!, 'user'),
-      contextTool({ atCall: machine.queries.atCall.bind(machine.queries), value: machine.value.bind(machine) }), ...(workspace ? directoryTools(workspace, Object.freeze({
+      contextTool({ atCall: machine.queries.atCall.bind(machine.queries), value: machine.value.bind(machine), describeState: machine.describeState.bind(machine) }), ...(workspace ? directoryTools(workspace, Object.freeze({
       admit: machine.admit.bind(machine), export: machine.export.bind(machine),
     })) : [])]
     },

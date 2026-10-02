@@ -203,7 +203,7 @@ export const modelInteractions = Object.freeze(['request', 'stream'])
 
 export function validateSelection(value: ModelSelection): void {
   if (!isObject(value)) throw new Error('Invalid model selection')
-  if (Object.hasOwn(value, 'settings')) throw new Error('model.settings is not a parameter container. Put model parameters directly alongside select or provider/id, for example: model: {select: {operation: generation}, max_output_tokens: 4096}. Do not nest them under settings.')
+  if (Object.hasOwn(value, 'settings')) throw new Error('model.settings is not a parameter container. Model parameters belong directly alongside select or provider/id. Do not nest them under settings.')
   if (value.select !== undefined) {
     const s = value.select
     if (value.id !== undefined || value.provider !== undefined) throw new Error('Use explicit provider and id, or select requirements, not both')
@@ -211,9 +211,7 @@ export function validateSelection(value: ModelSelection): void {
     const fields = modelSelectionFields
     const unsupported = Object.keys(s).find(key => !fields.includes(key))
     if (unsupported !== undefined) throw new Error(`model.select.${unsupported}: unsupported requirement; expected one of: ${fields.join(', ')}. `
-      + (unsupported === 'structured_output' ? 'Declare the routine output schema at top level; it already requires structured-output capability. structured_output is catalog metadata, not a model setting.'
-        : unsupported === 'tools' ? 'Declare routine tools at top level; their presence already requires model tool support.'
-          : 'Only settings declared by the model catalog belong alongside select, not inside it. Catalog metadata is not a model setting.'))
+      + 'Only settings declared by the model catalog belong alongside select, not inside it. Catalog metadata is not a model setting.')
     const operations = modelOperations
     if (!operations.includes(s.operation)) throw new Error(`model.select.operation: expected one of: ${operations.join(', ')}`)
     if (s.interaction !== undefined && !modelInteractions.includes(s.interaction)) throw new Error('Invalid interaction requirement')

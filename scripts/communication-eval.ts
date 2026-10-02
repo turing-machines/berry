@@ -51,7 +51,7 @@ let report: Record<string, unknown> = {status: 'failed'}
 const open = async () => {
   machine = await compose(join(directory, 'machine.sqlite'), owner => {
     communication = new Communication(owner, clock, grants, {version: graph.root, entries: () => native.exports})
-    const context = contextTool({atCall: id => owner.queries.atCall(id), value: ref => owner.value(ref)})
+    const context = contextTool({atCall: id => owner.queries.atCall(id), value: ref => owner.value(ref), describeState: view => owner.describeState(view)})
     native = loadComposition(ref => graph.memory.get(ref), graph.root, catalog, [...communication.bindings, context], grants, code, false)
     return native.bindings
   }, 4)
