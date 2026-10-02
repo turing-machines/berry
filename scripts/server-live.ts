@@ -9,8 +9,7 @@ import { stringify } from 'yaml'
 import { Host } from '../composition/host.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { components } from '../composition/components.ts'
-import { loadAssembly, checkAssembly } from '../composition/assembly.ts'
-import { compose } from '../composition/compose.ts'
+import { buildAssembly, openAssembly, checkAssembly } from '../composition/assembly.ts'
 
 // One finite paid task, including observer reconnect and completed-machine reopen.
 // Keep failures and their journal; do not retry model quality until it passes.
@@ -32,18 +31,20 @@ try {
     input: { type: 'object' }, model: { select: { operation: 'generation', interaction: 'stream', input_modalities: ['image'] }, max_output_tokens: 512 },
     tools: ['word-count'], port: { input: true, output: true, limits: { messages: 128, bytes: 1_048_576, pending: 4 } },
   })}---\nIdentify the tallest bar from the supplied image. Before calling a tool, briefly describe what you will check. Call word-count exactly once with the text "one two three". Report the observed color and the returned count in one sentence.\n`)
+  writeFileSync(join(directory, 'berry.yaml'), stringify({entry: 'server-check'}))
   writeFileSync(join(directory, 'assembly.yaml'), stringify({
     models: { catalog: resolve('assemblies/models.yaml'), connections: ['openrouter-haiku-stream'] },
-    components: ['word-count'], routines: [join(directory, 'main.md')], entry: 'server-check',
+    components: ['word-count'], installations: {'server-check': 'berry.yaml'}, entry: 'server-check',
     permissions: ['openrouter-haiku-stream', 'word-count'], limits: { calls: 6, steps: 16, concurrency: 2, timeout: 60000 },
   }))
-  const assembly = loadAssembly(join(directory, 'assembly.yaml'), installed.bindings, { openrouter: process.env.OPENROUTER_API_KEY }, async (url, init) => {
+  const bytes = await buildAssembly(join(directory, 'assembly.yaml'))
+  const open = () => openAssembly(state, bytes, installed.bindings, { openrouter: process.env.OPENROUTER_API_KEY! }, async (url, init) => {
     if (++attempts > 3) throw new Error('Provider request allowance exceeded')
     const response = await fetch(url, init)
     requests.push({ status: response.status })
     return response
   })
-  const machine = await compose(state, assembly.bindings, 2)
+  const {machine, assembly} = await open()
   checkAssembly(machine, assembly)
   server = new Host(machine, { entry: assembly.entry, limits: assembly.limits, token }, new SystemClock())
   let base = await server.listen()
@@ -94,7 +95,7 @@ try {
   finally { db.close() }
   assert.equal(events.filter(event => event.type === 'execution.started').length, 1)
   assert.equal(events.filter(event => event.type === 'execution.completed').length, 1)
-  const reopened = await compose(state, assembly.bindings, 2)
+  const {machine: reopened} = await open()
   checkAssembly(reopened, assembly)
   server = new Host(reopened, { entry: assembly.entry, limits: assembly.limits, token }, new SystemClock())
   const before = attempts, revision = reopened.revision

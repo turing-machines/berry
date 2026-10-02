@@ -20,7 +20,7 @@ import { setup, limits, FaultStore, flush, tool, modelState } from './helpers.ts
 import { contentToolName, contentMessages } from '../native/content.ts'
 import {Context} from '../machine/context/context.ts'
 import { targetOf } from '../machine/control/step.ts'
-import { loadSources } from '../composition/load.ts'
+import { SourceCapture } from '../composition/build.ts'
 import {OpenRouterGeneration} from '../adapters/openrouter/generation.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 
@@ -163,7 +163,7 @@ test('shared Gen UI instructions load on demand in independent consumers without
     return answer('Read shared UI instructions')
   })
   const bytes=buildComposition([main({},'[[ui.guide]]'),source('second','[[ui.guide]]',
-    {model:{select:{operation:'generation'}},tools:['load']}),shared,...loadSources('bundles/ui').filter(source=>!source.path.endsWith('guide.md'))],'main',['second'])
+    {model:{select:{operation:'generation'}},tools:['load']}),shared,...(await new SourceCapture().sources('bundles/ui')).filter(source=>!source.path.endsWith('guide.md') && source.path !== 'gen_ui.md')],'main',['second'])
   const graph=importBundle(bytes)
   expected=[...readComposition(ref=>graph.memory.get(ref),graph.root).sources.values()].find(item=>item.source.definition.name==='ui.guide')!.source
   const b=bound(bytes,f.catalog),{control,history}=await setup(b.bindings)

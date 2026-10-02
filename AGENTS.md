@@ -92,6 +92,19 @@ rationale, primary evidence, and decision criteria.
 
 ## Current development decision: a fresh implementation
 
+Assembly audit (2026-10-02): host binding construction contains only configured
+resources. Installations alone binds application content after reopening History;
+existing selections and removal tombstones prevent changed defaults from binding.
+The startup input contract comes from the accepted preparation. There is no
+assembly export registry or standalone loadAssembly/loadBundle execution path.
+SourceCapture in composition/build.ts owns the shared bounded directory/file
+capture; the duplicate composition/load.ts is removed. Source-level witnesses and
+manifest builds use the same reader. tests/manifest.test.ts reproduces reopening
+an accepted/removed application while its changed default requires an unavailable
+model. The witness fails under the removed eager-binding path and passes through
+ordinary preparation/selection. Unavailable accepted resources stay observable;
+opening never replaces them with the latest default.
+
 Context retention (2026-10-02): native model state retains a content trajectory
 with head and base cursors. The selected interval is (base, head]; completed
 exchanges are immutable and remain in History. Automatic compaction advances
@@ -104,6 +117,31 @@ captured content reads and atomically admits proposed graph values with the Step
 it interprets neither model context nor adapter request bodies. Do not restore
 full-context or full-composition snapshots per decision. Historical bytes are
 not rewritten. The legacy implementation remains a separate read-only reference.
+
+Bundle manifests (2026-10-02): composition/build.ts owns one manifest capture and
+build path for CLI, workspace build_agent and host assemblies. The manifest
+directory bounds native source discovery; frontmatter names remain authoritative
+and no main.md is required. Optional entry, exports, imports, resources, interfaces
+and package describe author intent. Imports select exactly one source manifest,
+bundle file or retained root, with optional public export. Machine Tool symbols
+come from the supplied build catalog; requirements are derived, never a second
+author list. CLI can use connected targets or an explicit offline target catalog.
+build_agent accepts a workspace manifest path and optional manifest file version;
+the old inline sources API and assembly routines fields are removed. Native
+buildComposition remains the captured-content compiler API, not a second parser.
+Prepared applications appear in Agents only through selected membership, including
+the startup application. The machine's public entry is the published agent ID,
+not its execution target ID. Removal hides the launcher immediately but retains
+accepted instances. evals/scenarios/preinstalled.ts checks the packaged Windows
+path in an isolated profile without inference.
+Assemblies declare installations by stable local ID and manifest path; entry
+selects an installation's declared launcher or a host Step, and startup requests
+execution separately. The default desktop assembly supplies Assistant and Agent
+Builder as ordinary selected preparations. Defaults initialize only absent
+selections; removals and user-selected revisions survive reopening. Changes to
+default sources do not silently replace accepted user selections. Runtime
+bundles, exact preparation, authority, instances and user state retain their
+existing owners. Manifest loading never downloads or executes dependencies.
 
 Language boundary audit (2026-10-02): native authoring is one implementation
 above the machine, not its execution schema. Adapters never import `native/`;
@@ -1545,7 +1583,7 @@ Changes to their allowed dependencies belong in `scripts/arch-check.ts`.
 | `native/content.ts` | Native content presentation and permitted interface projection over addressed reads and Context references. |
 | `machine/resources.ts` | Packaged URI/MIME descriptors and addressed base64 bytes, with an ordinary scoped `read_resource` Tool; no host filesystem or network lookup. |
 | `composition/hosting.ts` | Validated packaged resources projected into ordinary web paths; static content needs no native entry or model. |
-| `assemblies/` | Model catalog and machine declarations selecting components, native sources, entry, permissions and limits. |
+| `assemblies/` | Model catalog and machine declarations selecting components, default manifest installations, entry, permissions and limits. |
 | `bundles/text/` | Code and native-routine examples, word-count Tool, and classification questions. |
 | `bundles/assistant/` | Default personal assistant instructions, continuing conversation, workspace and browser Tool composition. |
 | `bundles/support/` | A native agent composition of entry, classification, and response routines. |

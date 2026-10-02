@@ -2,13 +2,15 @@ import {simplePlan} from './agent-builder.ts'
 import {encode} from '../../machine/memory/value.ts'
 import {modelCalls} from './model-calls.ts'
 import assert from 'node:assert/strict'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import {stringify} from 'yaml'
 import { dirname, join } from 'node:path'
 import { components } from '../../composition/components.ts'
 import { buildAssembly, openAssembly, startAssembly } from '../../composition/assembly.ts'
 
 // Actual shipped assembly, tools, guest code and SDK; only inference is controlled.
-export async function agentBuilderFixture(path: string, bytes = buildAssembly('assemblies/assistant.yaml')) {
+export async function agentBuilderFixture(path: string, bytes?: Uint8Array) {
+  bytes ??= await buildAssembly('assemblies/assistant.yaml')
   const workspace = join(dirname(path), 'workspace')
   mkdirSync(workspace, { recursive: true })
   const host = await components({ workspace, state: path, environment: { PATH: process.env.PATH ?? '/usr/bin:/bin' } })
@@ -109,7 +111,7 @@ export async function agentBuilderFixture(path: string, bytes = buildAssembly('a
           && messages[index - 1]?.tool_calls?.[0]?.function.name === 'write_stdin')
           .map(message => JSON.parse(message.content).stdout).join('')
         assert.match(output, /done:pipeline/)
-        return call('build_agent', { entry: 'notebook', sources: [
+        const sources = [
         { path: 'main.md', content: `---
 name: notebook
 description: Notebook ${revision} revision.
@@ -126,7 +128,14 @@ language: javascript
 input: {type: string}
 ---
 export default function(input) { return '${revision}: ' + input.toUpperCase() }` },
-      ] })
+        ]
+        // Controlled author fixture writes the same files a model would create;
+        // compilation still runs through the real workspace manifest Tool.
+        const project = join(workspace, revision)
+        mkdirSync(project, {recursive: true})
+        for (const source of sources) writeFileSync(join(project, source.path), source.content)
+        writeFileSync(join(project, 'berry.yaml'), stringify({entry: 'notebook'}))
+        return call('build_agent', {manifest: revision + '/berry.yaml'})
       }
       if (previous === 'build_agent') return call('prepare_agent', { root: result.root })
       if (previous === 'prepare_agent') {

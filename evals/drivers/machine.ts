@@ -23,7 +23,7 @@ export class MachineDriver {
   get api(): Api { if (!this.#api) throw new Error('Test machine is closed'); return this.#api }
   private constructor(context: TrialContext, bytes: Uint8Array) { this.#context = context; this.#bytes = bytes }
   static async open(context: TrialContext, path: string): Promise<MachineDriver> {
-    const driver = new MachineDriver(context, buildAssembly(sourcePath(process.cwd(), path)))
+    const driver = new MachineDriver(context, await buildAssembly(sourcePath(process.cwd(), path)))
     context.defer('machine', () => driver.close())
     context.collect('machine', signal => driver.capture(signal))
     await context.evidence.save('assembly.bundle', driver.#bytes, 'application/json')
@@ -41,7 +41,7 @@ export class MachineDriver {
     try {
       const executionId = await startAssembly(machine, assembly, Date.now())
       const token = randomBytes(32).toString('hex')
-      this.#host = new Host(machine, {entry: assembly.entry, exports: assembly.exports, limits: assembly.limits, token,
+      this.#host = new Host(machine, {entry: assembly.entry, limits: assembly.limits, token,
         ...(executionId ? {executionId} : {})}, new SystemClock(), resource.resources)
       this.#api = new Api({url: await this.#host.listen(), token}, fetch, 'poll')
       await this.#context.evidence.json(`machine/open-${++this.#sequence}`, await this.api.info(this.#context.signal))

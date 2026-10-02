@@ -1,0 +1,5 @@
+entry: resource_report
+resources:
+  - uri: file:///table.json
+    mimeType: application/json
+    path: table.json

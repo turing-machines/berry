@@ -29,7 +29,7 @@ try {
     'drawbox=x=30:y=130:w=60:h=80:color=red:t=fill,drawbox=x=130:y=30:w=60:h=180:color=blue:t=fill,drawbox=x=230:y=90:w=60:h=120:color=green:t=fill',
     '-frames:v', '1', '-threads', '1', image], { timeout: 10000, encoding: 'utf8' })
   assert.equal(fixture.status, 0, fixture.stderr || fixture.error?.message)
-  const bytes = buildAssembly('assemblies/assistant.yaml')
+  const bytes = await buildAssembly('assemblies/assistant.yaml')
   const open = () => openAssembly(state, bytes, installed.bind, { openrouter: process.env.OPENROUTER_API_KEY! }, async (url, init) => {
     if (++attempts > 8) throw new Error('Provider request allowance exceeded')
     const body = JSON.parse(String(init?.body))

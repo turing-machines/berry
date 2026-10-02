@@ -129,7 +129,7 @@ cancellation policy. Do not resend an uncertain request under a new identity.
 
 ## Packaged interfaces and HTTP sites
 
-build_agent.interfaces follows its actual input schema. The index names a retained
+The manifest interfaces field follows the shared InterfaceOffer contract. The index names a retained
 resource URI. The associated entry and action entries must be public callable
 exports. scope: instance requires entry and attaches to that exact instance;
 otherwise the offer is standalone. Export association alone is not attachment.

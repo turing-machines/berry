@@ -31,7 +31,7 @@ const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP', 'PA
 const installed = await components({ workspace, state, environment, browser: { headless: process.platform !== 'win32' } })
 let requests = 0
 const responses: number[] = []
-const { assembly, machine } = await openAssembly(state, buildAssembly(fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url))),
+const { assembly, machine } = await openAssembly(state, await buildAssembly(fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url))),
   installed.bind, { openrouter: process.env.OPENROUTER_API_KEY }, async (url, init) => {
     if (++requests > 12) throw new Error('Browser acceptance model allowance exceeded')
     const response = await fetch(url, init)

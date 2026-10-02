@@ -67,8 +67,8 @@ after the final segment, conventionally `patterns/react.md` for that example.
 This layout is an authoring convention: moving a Markdown file does not rename
 its definition. Use full names across namespaces and short names for siblings
 in the same namespace. The common resolver handles `!ref`, `[[name]]`, `{{name}}`,
-`tools`, `next`, configuration and summary connections. Assembly `entry` and
-`exports` also select declared names; imported aliases are explicitly declared.
+`tools`, `next`, configuration and summary connections. Manifest `entry` and
+`exports` select declared names; imported aliases are explicitly declared.
 File paths for manifests, resources and static JavaScript imports retain their
 own contracts. They do not create native source namespaces.
 
@@ -163,23 +163,20 @@ choices fail before inference. Configuration calls share the normal budget and
 recovery; accepted retries keep their decision. Without `configure`, execution
 uses the ordinary defaults with no configuration call.
 
-Write a composition manifest relative to its own directory:
+Write a manifest beside its source tree. Its directory is the source scope; no main.md is required. External Tool requirements are derived against the build catalog, not repeated in the manifest. CLI build can obtain that catalog from the connected machine or --catalog @targets.json offline. In-machine build_agent accepts {manifest: "app/berry.yaml"} with optional manifest version. Both use the same compiler and exact closure.
+
+Example:
 
 ```yaml
-routines:
-  - agent
 entry: main
 exports:
   - analyze
-requirements:
-  - get_state
-  - set_state
 ```
 
-`entry: null` builds a library; `exports` exposes its reusable definitions.
+Omitting `entry` builds a library; `exports` exposes its reusable definitions.
 Selecting a composition adds its declared entry to Agents. Callable exports such
 as UI action handlers stay callable without becoming separate launcher entries.
-`imports` names exact bundle files and their exports. `resources` packages files
+`imports` selects another manifest, bundle file or retained root and optionally a public export. Exactly one of `manifest`, `bundle` or `root` is required alongside its local `name`. `resources` packages files
 with `uri`, `mimeType`, and `path`; `interfaces` declares optional packaged offers.
 No models, grants or execution budgets belong in this source manifest. Those are
 selected by the receiving machine/preparation. Model connection IDs need not be
@@ -215,7 +212,7 @@ All CLI responses are JSON; use `node clients/cli/main.ts` to omit npm's banner
 when a script parses stdout.
 
 ```sh
-npm run cli -- build examples/echo/composition.yaml /tmp/echo-v1.bundle
+npm run cli -- build examples/echo/berry.yaml /tmp/echo-v1.bundle
 npm run cli -- admit /tmp/echo-v1.bundle
 npm run cli -- prepare <content-root> --permissions '[]'
 npm run cli -- invoke <prepared-root> echo --request-id echo-v1-1 --input '{"name":"Ada"}'
@@ -272,3 +269,10 @@ establish host process/filesystem isolation.
 Keep artifacts and reports in the chosen workspace. Stop only resources started
 for this task. Report what ran, which revision, observed outcome, and any remaining
 limits. A scripted/fake model test proves mechanics, not live model task quality.
+
+Host assemblies select bundle manifests through
+`installations: {local_id: path/to/berry.yaml}`. Their entry names an installation
+or a configured host Step, or is null; startup:true requests its launch. Default
+installations initialize absent selections only. Reopening never reinstalls a
+user-removed selection or replaces a user-selected revision. Content edits require
+an explicit new build/preparation/selection.

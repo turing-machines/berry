@@ -77,7 +77,7 @@ export class Communication {
           observationError: this.observations.failure,
           subscriptions: (await this.observations.list(this.#root(caller))).filter(item => item.request.execution === view.id)}
       }),
-      binding('start_execution', 'Start a granted configured routine as independent bounded work. Returns admission, not its answer. Reuse the receipt; do not start again to poll. Use start_agent for a prepared export.', {
+      binding('start_execution', 'Start a granted target from list_executions as independent bounded work. Targets come from configured entries and selected installations within this caller grant. Returns admission, not its answer. Reuse the receipt; do not start again to poll. Use start_agent for an unselected prepared export.', {
         target: {...string, description: 'Exact startable target ID from list_executions.targets. A display name, existing execution ID or prepared root is not a configured target ID.'}, input: {description: 'The actual JSON value matching the discovered target input schema. Omit only when the target permits it; do not stringify structured input.'},
       }, ['target'], async (args, caller, call) => {
         const target = String(args.target), requestId = `message:${address(call.id).slice(7)}`
@@ -129,7 +129,13 @@ export class Communication {
 
   #root(caller: ExecutionView): string { return this.#machine.queries.first(caller.rootId) }
 
-  #entries(): readonly Entry[] { return this.#configured?.entries().filter(entry => this.#grants.includes(entry.target)) ?? [] }
+  #entries(): readonly Entry[] {
+    const configured = this.#configured?.entries().filter(entry => this.#grants.includes(entry.target)) ?? []
+    const selected = new Set(this.#machine.selections.flatMap(item => item.preparation ? [item.preparation] : []))
+    const installed = this.#machine.installations.filter(item => selected.has(item.root) && item.available
+      && item.installation.permissions.every(id => this.#grants.includes(id))).flatMap(item => item.installation.exports)
+    return [...new Map([...configured, ...installed].map(entry => [entry.target, entry])).values()]
+  }
 
   #allowed(view: ExecutionView, caller: ExecutionView): boolean {
     if (this.#root(view) === this.#root(caller)) return true

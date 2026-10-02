@@ -1,8 +1,10 @@
+import {workspaceBuildInput} from '../composition/build.ts'
+import {stringify} from 'yaml'
 import assert from 'node:assert/strict'
 import {mkdirSync, mkdtempSync, readFileSync, writeFileSync} from 'node:fs'
 import {appendFile, readFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
-import {dirname, join} from 'node:path'
+import {join} from 'node:path'
 import {createServer} from 'node:net'
 import {chromium} from 'playwright-core'
 import {models} from '../composition/models.ts'
@@ -66,7 +68,7 @@ try {
       const open = () => compose(`${path}.sqlite`, machine => {
         hosting = new Hosting(machine, clock, workspace, {PATH: process.env.PATH ?? ''})
         return [...catalog.bindings, ...stateTools(machine.state!, 'user'), ...hosting.bindings,
-          ...developmentTools(developmentAccess(machine), grants, allowance, clock)]
+          ...developmentTools(developmentAccess(machine), grants, allowance, clock, undefined, workspaceBuildInput(workspace))]
       }, 4, {load: compositionLoader(catalog, grants, code)})
       let machine = await open(), host: Host | undefined, produced = false
       const errors: string[] = [], firstBatch = new Map<string, number>()
@@ -125,17 +127,16 @@ output: {type: object}
 tools: ${JSON.stringify(grants)}
 ---
 export default async function(input, tools) { return tools[input.target](input.args) }`}], 'invoke', [], grants), grants)
-        const built = await call('build_agent', {sources: authored.sources, entry: authored.entry, requirements: authored.requirements,
-          resources: authored.files.map(file => ({uri: `file:///${file.path}`, mimeType: file.mimeType, blob: Buffer.from(file.text).toString('base64')}))})
+        const resources = authored.files.map(file => ({uri: `file:///${file.path}`, mimeType: file.mimeType, path: '../' + file.path}))
+          for (const file of authored.files) await workspace.write(file.path, file.text, undefined, new AbortController().signal)
+          for (const source of authored.sources) await workspace.write('native/' + source.path, source.content, undefined, new AbortController().signal)
+          await workspace.write('native/berry.yaml', stringify({...(authored.entry ? {entry: authored.entry} : {}), resources}), undefined, new AbortController().signal)
+          const built = await call('build_agent', {manifest: 'native/berry.yaml'})
         installation = (await call('prepare_agent', {root: built.root, permissions: authored.requirements})).root
         await boot()
         const runtimeRequests = requests
         if (item.name !== 'scheduled') {
           assert.ok(authored.files.some(file => file.path === (item.name === 'webhook' ? 'server.mjs' : 'listener.mjs')), 'Missing required process entry file')
-          for (const file of authored.files) {
-            await workspace.createDirectory(dirname(file.path), new AbortController().signal)
-            await workspace.write(file.path, file.text, undefined, new AbortController().signal)
-          }
           let port = 0
           if (item.name === 'webhook') {
             const reservation = createServer(); await new Promise<void>(resolve => reservation.listen(0, '127.0.0.1', resolve))

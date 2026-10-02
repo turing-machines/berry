@@ -15,7 +15,7 @@ import { Control } from '../machine/control/control.ts'
 import { Bindings } from '../machine/control/bindings.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import { FileStore } from '../adapters/stores/file.ts'
-import { buildAssembly, loadBundle, startAssembly, checkAssembly } from '../composition/assembly.ts'
+import { buildAssembly, openAssembly, startAssembly, checkAssembly } from '../composition/assembly.ts'
 import { compose } from '../composition/compose.ts'
 import { components } from '../composition/components.ts'
 import type { Binding } from '../machine/control/step.ts'
@@ -161,10 +161,11 @@ test('native startup runs from built definitions after source removal, using rec
   const dir = directory(t), source = join(dir, 'assembly.yaml'), routine = join(dir, 'entry.md'), catalog = join(dir, 'models.yaml')
   writeFileSync(catalog, readFileSync('assemblies/models.yaml'))
   writeFileSync(routine, '---\nname: greeting\ndescription: Greet the user.\nmodel:\n  select:\n    operation: generation\n---\nSay hello from the bundled instructions.\n')
+  writeFileSync(join(dir, 'berry.yaml'), 'entry: greeting\n')
   writeFileSync(source, stringify({ models: { catalog: 'models.yaml', connections: ['openrouter-haiku'] },
-    routines: ['entry.md'], entry: 'greeting', startup: true, permissions: ['openrouter-haiku'], limits }))
-  const bytes = buildAssembly(source)
-  assert.deepEqual(buildAssembly(source), bytes)
+    installations: {greeting: 'berry.yaml'}, entry: 'greeting', startup: true, permissions: ['openrouter-haiku'], limits }))
+  const bytes = await buildAssembly(source)
+  assert.deepEqual(await buildAssembly(source), bytes)
   assert.equal(new TextDecoder().decode(bytes).includes(dir), false)
   for (const path of [source, routine, catalog]) unlinkSync(path)
   let calls = 0
@@ -174,17 +175,16 @@ test('native startup runs from built definitions after source removal, using rec
     assert.match(body, /Say hello from the bundled instructions/)
     return Response.json({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'Hello from the bundle' } }] })
   }
-  assert.throws(() => loadBundle(bytes, [], {}, send), /no credentials/)
-  const assembly = loadBundle(bytes, [], { openrouter: 'receiver-only-key' }, send)
+  await assert.rejects(() => openAssembly(new MemoryStore(), bytes, [], {}, send), /no credentials/)
+  const {machine, assembly} = await openAssembly(join(dir, 'machine.sqlite'), bytes, [], {openrouter: 'receiver-only-key'}, send)
   assert.equal(calls, 0)
-  const path = join(dir, 'machine.sqlite'), machine = await compose(path, assembly.bindings, 2)
   const id = (await startAssembly(machine, assembly, Date.now()))!
   assert.deepEqual(await machine.run(id), { status: 'completed', content: 'Hello from the bundle' })
   assert.equal(calls, 1)
   const view = machine.inspect(id), snapshot = (await machine.export())
   assert.equal(new TextDecoder().decode(snapshot).includes('receiver-only-key'), false)
   await machine.close()
-  const restored = await compose(join(dir, 'restored.sqlite'), assembly.bindings, 2, { bundle: snapshot })
+  const restored = await compose(join(dir, 'restored.sqlite'), assembly.bindings, 2, { bundle: snapshot, load: assembly.load })
   t.after(async () => await restored.close())
   assert.deepEqual(restored.inspect(id), view)
   checkAssembly(restored, assembly)
@@ -196,15 +196,14 @@ test('two bundle roots select different startup entries on the same machine impl
   const dir = directory(t), path = join(dir, 'assembly.yaml')
   const bindings: Binding[] = ['first', 'second'].map(id => ({ id, version: '1', definition: { name: id, description: id },
     step: () => ({ state: null, consume: [], calls: [], result: { status: 'completed', content: id } }) }))
-  const bundles = bindings.map(binding => {
+  const bundles = await Promise.all(bindings.map(async binding => {
     writeFileSync(path, stringify({ components: [binding.id], entry: binding.id, startup: true, permissions: [], limits }))
-    return buildAssembly(path)
-  })
+    return await buildAssembly(path)
+  }))
   unlinkSync(path)
   for (const [index, bytes] of bundles.entries()) {
-    assert.throws(() => loadBundle(bytes, [], {}, noNetwork), /not installed/)
-    const assembly = loadBundle(bytes, bindings, {}, noNetwork)
-    const machine = await compose(join(dir, `${index}.sqlite`), assembly.bindings, 2)
+    await assert.rejects(() => openAssembly(new MemoryStore(), bytes, [], {}, noNetwork), /not installed/)
+    const {machine, assembly} = await openAssembly(join(dir, `${index}.sqlite`), bytes, bindings, {}, noNetwork)
     try { assert.deepEqual(await machine.run((await startAssembly(machine, assembly, Date.now()))!), { status: 'completed', content: bindings[index]!.id }) }
     finally { await machine.close() }
   }
@@ -237,13 +236,13 @@ test('valid bytes with an unsupported root or invalid native definition cannot b
   const installed = await components()
   try {
     const memory = new Memory(), data = memory.put('ordinary data')
-    assert.throws(() => loadBundle(exportBundle(memory, data), installed.bindings, {}, noNetwork), /not an assembly/)
+    await assert.rejects(() => openAssembly(new MemoryStore(), exportBundle(memory, data), installed.bindings, {}, noNetwork), /not an assembly/)
     const invalid = memory.put({ source: { definition: { name: 'bad', description: 'Invalid instructions' }, model: { select: { operation: 'generation' } }, tools: [], instructions: '' }, references: [] })
     const composition = memory.put({ implementation: 'composition-v1', routines: [reference(invalid)], exports: [], requirements: [], entry: 'bad' })
-    const root = memory.put({ implementation: 'assembly-v1', components: [], composition: reference(composition), entry: 'bad', permissions: [], limits })
-    assert.throws(() => loadBundle(exportBundle(memory, root), [], {}, noNetwork), /instructions are empty/)
+    const root = memory.put({ implementation: 'assembly-v1', components: [], installations: {app: reference(composition)}, entry: 'app', permissions: [], limits })
+    await assert.rejects(() => openAssembly(new MemoryStore(), exportBundle(memory, root), [], {}, noNetwork), /instructions are empty/)
     const history = await History.open(new MemoryStore(), () => 'wrong-root')
-    await assert.rejects(async () => loadBundle((await history.export()), [], {}, noNetwork), /not an assembly/)
+    await assert.rejects(async () => openAssembly(new MemoryStore(), (await history.export()), [], {}, noNetwork), /not an assembly/)
     await history.close()
     assert.throws(() => importBundle(new TextEncoder().encode(encode({ version: 1, root, values: [memory.get(root)] }))), /Unresolved/)
   } finally { await installed.close() }

@@ -1,8 +1,31 @@
 models:
   catalog: models.yaml
-  connections: [openrouter-haiku]
-components: [create_directory, list_directory, read_text_file, read_media_file, write_file, edit_file, exec, write_stdin]
-routines: [../bundles/workspace/main.md, ../bundles/compaction/main.md]
+  connections:
+    - openrouter-haiku
+components:
+  - create_directory
+  - list_directory
+  - read_text_file
+  - read_media_file
+  - write_file
+  - edit_file
+  - exec
+  - write_stdin
 entry: workspace-task
-permissions: [openrouter-haiku, create_directory, list_directory, read_text_file, read_media_file, write_file, edit_file, exec, write_stdin, compaction]
-limits: {calls: 32, steps: 64, concurrency: 2, timeout: 180000}
+permissions:
+  - openrouter-haiku
+  - create_directory
+  - list_directory
+  - read_text_file
+  - read_media_file
+  - write_file
+  - edit_file
+  - exec
+  - write_stdin
+limits:
+  calls: 32
+  steps: 64
+  concurrency: 2
+  timeout: 180000
+installations:
+  workspace-task: ../bundles/workspace/berry.yaml

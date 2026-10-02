@@ -6,7 +6,7 @@ import {join} from 'node:path'
 import {Scalar, stringify} from 'yaml'
 import {FileStore} from '../adapters/stores/file.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
-import {loadSources} from '../composition/load.ts'
+import {SourceCapture} from '../composition/build.ts'
 import {models} from '../composition/models.ts'
 import {Bindings} from '../machine/control/bindings.ts'
 import {Control} from '../machine/control/control.ts'
@@ -33,7 +33,7 @@ const catalog=models(readFileSync('assemblies/models.yaml','utf8'),{openrouter:p
 const taggedRef = (name: string) => { const node = new Scalar(name); node.tag = '!ref'; return node }
 const source=(name:string,body:string,fields:Record<string,unknown>={})=>({path:name+'.md',
   content:`---\n${stringify({name,description:name,...fields})}---\n${body}`})
-const ui=buildComposition([{path:'gen-ui.md',content:readFileSync('bundles/gen-ui.md','utf8')},...loadSources('bundles/ui')],'gen_ui')
+const ui=buildComposition([{path:'gen-ui.md',content:readFileSync('bundles/ui/gen_ui.md','utf8')},...(await new SourceCapture().sources('bundles/ui')).filter(source => source.path !== 'gen_ui.md')],'gen_ui')
 const documents=buildComposition([
   source('pick','Select the document relevant to the request.',{model:{select:{operation:'classification'}},next:'load',
     output:{type:'object',properties:{from:{type:'string',description:'Which document answers the request?',oneOf:[

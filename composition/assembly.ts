@@ -13,27 +13,22 @@ import { validateInput } from '../machine/control/tool-definition.ts'
 import { validateLimits, type Limits } from '../machine/control/limits.ts'
 import type { Machine } from '../machine/machine.ts'
 import { ModelCatalog } from '../machine/models/catalog.ts'
-import { readComposition } from '../native/build.ts'
-import { compositionLoader, loadComposition } from './native.ts'
-import type { CompositionLoader, Entry } from '../machine/installations.ts'
+import { compositionLoader } from './native.ts'
+import type { CompositionLoader } from '../machine/installations.ts'
 import type { CodeRuntime } from '../machine/code.ts'
-import { buildSource } from './build.ts'
+import { buildFile } from './build.ts'
 import { models, parseModelCatalog, readModelCatalog, connectModels } from './models.ts'
 import { compose } from './compose.ts'
 import { developmentTools, developmentNames, type BuildFiles } from './development.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
-import type { InterfaceOffer } from '../machine/interfaces.ts'
+import type { Store } from '../machine/history/store.ts'
 import type {ConfiguredExecutions} from './communication.ts'
 
 type Declaration = Readonly<{
   models?: Readonly<{ catalog: string; connections: readonly string[] }>
   components?: readonly string[]
-  routines?: readonly string[]
-  exports?: readonly string[]
-  imports?: readonly Readonly<{ name: string; bundle: string; export: string }>[]
-  resources?: readonly Readonly<{ uri: string; mimeType: string; path: string }>[]
-  interfaces?: readonly InterfaceOffer[]
+  installations?: Readonly<Record<string, string>>
   entry: string | null
   startup?: true
   permissions: readonly string[]
@@ -43,21 +38,22 @@ type Declaration = Readonly<{
 export type Assembly = Readonly<{
   bundle: Uint8Array
   catalog: ModelCatalog
-  code?: CodeRuntime
   load: CompositionLoader
   bindings: readonly Binding[]
   entry: Readonly<{ target: string; permissions: readonly string[]; conversation?: true }> | undefined
-  exports: readonly Entry[]
   startup?: true
   permissions: readonly string[]
   limits: Declaration['limits']
+  installations: readonly Readonly<{id: string; bundle: Uint8Array}>[]
+  grants: readonly string[]
+  entrySelection?: string
 }>
 
 type AssemblyDefinition = Readonly<{
   implementation: 'assembly-v1'
   models?: Reference
   components: readonly string[]
-  composition: Reference
+  installations: Readonly<Record<string, Reference>>
   entry: string | null
   startup?: true
   permissions: readonly string[]
@@ -67,22 +63,26 @@ type AssemblyDefinition = Readonly<{
 const strings = (value: unknown): value is readonly string[] => Array.isArray(value)
   && value.every(item => typeof item === 'string' && item.trim()) && new Set(value).size === value.length
 
-function validateConfiguration(data: Pick<Declaration, 'entry' | 'startup' | 'permissions' | 'limits'>): void {
+function validateConfiguration(data: Pick<Declaration, 'entry' | 'startup' | 'permissions' | 'limits' | 'components'> & {
+  installations?: Readonly<Record<string, unknown>>
+}): void {
   if (data.entry !== null && (typeof data.entry !== 'string' || !data.entry.trim()) || !strings(data.permissions)
     || data.startup !== undefined && data.startup !== true
     || data.startup && data.entry === null
     || !data.limits || !hasKeys(data.limits, ['calls', 'concurrency', 'steps', 'timeout'])) throw new Error('Invalid assembly declaration')
   const { timeout, ...limits } = data.limits
   validateLimits({ ...limits, deadline: timeout }, 0)
+  for (const id of Object.keys(data.installations ?? {})) if (data.components?.includes(id))
+    throw new Error('Assembly installation and component names collide: ' + id)
 }
 
-export function buildAssembly(path: string): Uint8Array {
+export async function buildAssembly(path: string): Promise<Uint8Array> {
   const data = immutable(parseYaml(readFileSync(path, 'utf8'), 'Invalid assembly YAML')) as Declaration
   if (!isObject(data)
-    || Object.keys(data).some(key => !['models', 'components', 'routines', 'exports', 'imports', 'resources', 'interfaces', 'entry', 'startup', 'permissions', 'limits'].includes(key))
+    || Object.keys(data).some(key => !['models', 'components', 'installations', 'entry', 'startup', 'permissions', 'limits'].includes(key))
     || data.components !== undefined && !strings(data.components)
-    || data.routines !== undefined && !strings(data.routines)
-    || data.exports !== undefined && !strings(data.exports)) throw new Error('Invalid assembly declaration')
+    || data.installations !== undefined && (!isObject(data.installations) || Object.entries(data.installations).some(([id, path]) =>
+      !id.trim() || typeof path !== 'string' || !path.trim()))) throw new Error('Invalid assembly declaration')
   validateConfiguration(data)
   if (data.models !== undefined && (!data.models || !hasKeys(data.models, ['catalog', 'connections'])
     || typeof data.models.catalog !== 'string' || !data.models.catalog.trim()
@@ -91,34 +91,26 @@ export function buildAssembly(path: string): Uint8Array {
   const memory = new Memory()
   const relative = (file: string) => resolve(dirname(path), file)
   const catalog = data.models ? parseModelCatalog(readFileSync(relative(data.models.catalog), 'utf8'), data.models.connections) : undefined
-  const composition = importBundle(buildSource({ entry: data.entry, routines: data.routines ?? [], exports: data.exports ?? [],
-    requirements: [...(data.components ?? []), ...(catalog?.models.map(model => model.connection) ?? [])],
-    imports: data.imports ?? [], resources: data.resources ?? [], interfaces: data.interfaces ?? [] }, dirname(path)))
-  memory.prepare(Array.from(composition.memory.closure(composition.root), ref => composition.memory.get(ref))).publish()
-  const entry = readComposition(ref => memory.get(ref), composition.root).definition.entry ?? data.entry
+  const installations: Record<string, Reference> = Object.create(null)
+  for (const [id, manifest] of Object.entries(data.installations ?? {})) {
+    const content = importBundle(await buildFile(relative(manifest), data.components ?? []))
+    memory.prepare(Array.from(content.memory.closure(content.root), ref => content.memory.get(ref))).publish()
+    installations[id] = reference(content.root)
+  }
   const root = memory.put({ implementation: 'assembly-v1',
     ...(catalog ? { models: reference(memory.put(catalog)) } : {}),
-    components: data.components ?? [], composition: reference(composition.root), entry,
+    components: data.components ?? [], installations, entry: data.entry,
     ...(data.startup ? { startup: true } : {}), permissions: data.permissions, limits: data.limits })
   return exportBundle(memory, root)
-}
-
-export function loadAssembly(path: string, installed: readonly Binding[], keys: Parameters<typeof models>[1], send: typeof fetch, runtime?: CodeRuntime,
-  environment: ReadonlyMap<string, string> = new Map()): Assembly {
-  return loadBundle(buildAssembly(path), installed, keys, send, runtime, environment)
-}
-
-export function loadBundle(bytes: Uint8Array, installed: readonly Binding[], keys: Parameters<typeof models>[1], send: typeof fetch, runtime?: CodeRuntime,
-  environment: ReadonlyMap<string, string> = new Map()): Assembly {
-  return bindAssembly(bytes, readAssembly(bytes), installed, keys, send, runtime, environment)
 }
 
 function readAssembly(bytes: Uint8Array) {
   const { memory, root } = importBundle(bytes)
   const data = memory.get(root) as AssemblyDefinition
   if (!isObject(data) || data.implementation !== 'assembly-v1'
-    || Object.keys(data).some(key => !['implementation', 'models', 'components', 'composition', 'entry', 'startup', 'permissions', 'limits'].includes(key))
-    || !strings(data.components) || !isReference(data.composition)
+    || Object.keys(data).some(key => !['implementation', 'models', 'components', 'installations', 'entry', 'startup', 'permissions', 'limits'].includes(key))
+    || !strings(data.components) || !isObject(data.installations)
+    || Object.entries(data.installations).some(([id, ref]) => !id.trim() || !isReference(ref))
     || data.models !== undefined && !isReference(data.models)) throw new Error('Bundle root is not an assembly')
   validateConfiguration(data)
   return { memory, data }
@@ -126,20 +118,21 @@ function readAssembly(bytes: Uint8Array) {
 
 // Machine-bound capabilities receive the actual owner before native binding or
 // installation recovery. No placeholder Tool can enter an accepted composition.
-export async function openAssembly(path: string, bytes: Uint8Array, installed: readonly Binding[] | ((machine: Machine, grants: readonly string[], configured: ConfiguredExecutions) => readonly Binding[]), keys: Parameters<typeof models>[1], send: typeof fetch, runtime?: CodeRuntime,
+export async function openAssembly(path: string | Store, bytes: Uint8Array, installed: readonly Binding[] | ((machine: Machine, grants: readonly string[], configured: ConfiguredExecutions) => readonly Binding[]), keys: Parameters<typeof models>[1], send: typeof fetch, runtime?: CodeRuntime,
   environment: ReadonlyMap<string, string> = new Map(), files?: BuildFiles) {
   const content = readAssembly(bytes), { data, memory } = content
   const snapshot = new Map(environment)
   if (typeof installed !== 'function' && !data.components.some(id => developmentNames.includes(id))) {
     const assembly = bindAssembly(bytes, content, installed, keys, send, runtime, snapshot)
     const machine = await compose(path, assembly.bindings, data.limits.concurrency, { load: assembly.load })
-    return { machine, assembly }
+    return { machine, assembly: await initializeAssembly(machine, assembly) }
   }
   let assembly!: Assembly
   const bind = (machine: Machine) => {
-    // Resolve only after binding; callbacks read the assembly's existing export
-    // contract rather than maintaining another callable directory.
-    const configured: ConfiguredExecutions = {version: address(data), entries: () => assembly?.exports ?? []}
+    // Only host Steps need a configured entry. Prepared applications are
+    // discovered through selections by the ordinary communication owner.
+    const configured: ConfiguredExecutions = {version: address({entry: data.entry, permissions: data.permissions}),
+      entries: () => assembly?.entrySelection === undefined && assembly?.entry ? [{name: data.entry!, ...assembly.entry}] : []}
     const supplied = typeof installed === 'function' ? installed(machine, data.permissions, configured) : installed
     const external = new Set([...supplied.filter(binding => 'tool' in binding).map(binding => binding.id),
       ...(data.models ? readModelCatalog(memory.get(data.models.$ref)).models.map(model => model.connection) : [])])
@@ -157,6 +150,7 @@ export async function openAssembly(path: string, bytes: Uint8Array, installed: r
   const candidate = await compose(new MemoryStore(), bind, data.limits.concurrency, options)
   await candidate.close()
   const machine = await compose(path, bind, data.limits.concurrency, options)
+  assembly = await initializeAssembly(machine, assembly)
   return { machine, assembly }
 }
 
@@ -172,38 +166,53 @@ function bindAssembly(bytes: Uint8Array, { memory, data }: ReturnType<typeof rea
     return binding
   })
   const catalog = data.models ? connectModels(readModelCatalog(memory.get(data.models.$ref)), keys, send, true) : new ModelCatalog([])
-  // Reuse the native compiler's dependency and grant checks; no YAML flow engine.
+  // Content is prepared under the same scoped loader used by ordinary installs.
+  // Host entry selection does not change a bundle's declared launcher or flow.
   const steps = new Set(code.filter(binding => !('tool' in binding)).map(binding => binding.id))
-  const native = loadComposition(ref => memory.get(ref), data.composition.$ref, catalog, code.filter(binding => 'tool' in binding),
-    data.permissions.filter(id => !steps.has(id)), runtime, false, environment)
+  const grants = data.permissions.filter(id => !steps.has(id))
+  const load = compositionLoader(catalog, data.permissions, runtime, environment)
   const configured = new Bindings([...code, ...catalog.bindings])
-  configured.prepare(native.bindings)()
-  const bindings = configured.implementations
   if (data.permissions.some(id => !configured.has(id))) throw new Error('Assembly permission names an unavailable binding')
-  const entry = data.entry === null ? undefined : configured.get(data.entry)?.target
-  if (data.entry !== null && entry?.kind !== 'step') throw new Error('Assembly entry must name a configured step')
-  if (data.startup) validateInput(entry!.definition, undefined)
-  const exported = native.exports.find(entry => entry.target === data.entry)
-  return Object.freeze({ bundle: bytes.slice(), catalog, ...(runtime ? { code: runtime } : {}),
-    load: compositionLoader(catalog, data.permissions, runtime, environment), bindings: Object.freeze(bindings), exports: native.exports,
-    entry: data.entry === null ? undefined : immutable({ target: data.entry, permissions: exported?.permissions ?? data.permissions,
-      ...(exported?.conversation ? { conversation: true as const } : {}) }),
-    // Native binding already checked external grants. Its own content/resource
-    // readers are composition capabilities too, and must survive host reopen.
-    permissions: [...new Set([...data.permissions, ...native.bindings.map(binding => binding.id)])],
-    limits: data.limits, ...(data.startup ? { startup: true as const } : {}) })
+  const selected = data.entry !== null && Object.hasOwn(data.installations, data.entry)
+  const entry = data.entry === null || selected ? undefined : configured.get(data.entry)?.target
+  if (data.entry !== null && !selected && entry?.kind !== 'step') throw new Error('Assembly entry must name an installation or configured step')
+  if (data.startup && entry) validateInput(entry.definition, undefined)
+  return Object.freeze({ bundle: bytes.slice(), catalog,
+    load, grants, bindings: Object.freeze(configured.implementations),
+    installations: Object.entries(data.installations).map(([id, ref]) => ({id, bundle: exportBundle(memory, ref.$ref)})),
+    ...(selected ? {entrySelection: data.entry!} : {}),
+    entry: entry === undefined ? undefined : immutable({target: entry.id, permissions: data.permissions}),
+    permissions: data.permissions, limits: data.limits, ...(data.startup ? { startup: true as const } : {}) })
+}
+
+async function initializeAssembly(machine: Machine, assembly: Assembly): Promise<Assembly> {
+  try {
+    for (const item of assembly.installations) {
+      // A selection (including a removal tombstone) is user-owned. Defaults only
+      // initialize absent selections; opening a host never overwrites that choice.
+      if (machine.selections.some(selection => selection.id === item.id)) continue
+      const root = await machine.prepare(item.bundle, assembly.grants)
+      await machine.selectInstallation(item.id, 0, root)
+    }
+    const selected = assembly.entrySelection === undefined ? undefined
+      : machine.selections.find(item => item.id === assembly.entrySelection)
+    const prepared = selected?.preparation ? machine.installations.find(item => item.root === selected.preparation) : undefined
+    const entry = assembly.entrySelection === undefined ? assembly.entry
+      : prepared?.available ? prepared.installation.exports.find(entry => entry.name === prepared.entry) : undefined
+    if (prepared?.available && !entry) throw new Error('Assembly entry installation has no launcher')
+    if (assembly.startup && entry) validateInput(machine.targets.find(target => target.id === entry.target)!.definition, undefined)
+    return Object.freeze({...assembly, entry})
+  } catch (error) { await machine.close(); throw error }
 }
 
 // Startup is host composition policy; its identity and continuation stay in History.
 export async function startAssembly(machine: Machine, assembly: Assembly, now: number, updateConversations = false): Promise<string | undefined> {
-  // An application update may retire its startup and exported conversations.
+  // A host Step update may retire its configured startup conversation.
   // Keep their terminal tips; only a user message requests continuation.
   if (updateConversations) {
-    const entries = new Set([...(assembly.startup && assembly.entry ? [assembly.entry.target] : []),
-      ...assembly.exports.filter(entry => entry.conversation).map(entry => entry.target)])
     for (const execution of [...activeExecutions(machine)]) {
       const entry = assembly.bindings.find(binding => binding.id === execution.target.id)
-      if (!execution.outcome && execution.parentCallId === null && entries.has(execution.target.id)
+      if (!execution.outcome && execution.parentCallId === null && assembly.startup && assembly.entry?.target === execution.target.id
         && entry && 'step' in entry && entry.resume
         && (execution.requestId?.startsWith('startup:') || execution.requestId?.startsWith('conversation:')
           || execution.requestId?.startsWith('instance:') || execution.previousExecutionId)
@@ -213,7 +222,6 @@ export async function startAssembly(machine: Machine, assembly: Assembly, now: n
   checkAssembly(machine, assembly)
   await machine.admit(assembly.bundle)
   if (!assembly.startup || !assembly.entry) return undefined
-  const entry = assembly.entry
   let initial: string | undefined, cursor = 0
   for (;;) {
     const page = machine.queries.list({ target: assembly.entry.target, roots: true, after: cursor, limit: 128 })
@@ -222,7 +230,7 @@ export async function startAssembly(machine: Machine, assembly: Assembly, now: n
     cursor = page.cursor
   }
   const existing = initial === undefined ? undefined : machine.inspect(machine.queries.latest(initial))
-  const resumable = assembly.bindings.some(binding => binding.id === entry.target && 'step' in binding && binding.resume)
+  const resumable = existing && machine.canResume(existing.id)
   // Continuing conversations retain their terminal tip until the next user
   // message requests fresh work. Opening an app never renews a work budget.
   if (existing && resumable) return existing.id

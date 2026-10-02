@@ -52,8 +52,8 @@ test('ten independent views share work, keep separate drafts and navigate during
   const sending = first.send()
   await delay(30)
   assert.ok(first.snapshot().pending)
-  await first.select(fixture.entry.target)
-  assert.equal(first.snapshot().agentId, fixture.entry.target, 'Navigation never waits for old delivery')
+  await first.select(fixture.assistant.id)
+  assert.equal(first.snapshot().agentId, fixture.assistant.id, 'Navigation never waits for old delivery')
   held = false
   await sending
   await first.selectInstance(instance.id)

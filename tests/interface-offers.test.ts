@@ -1,3 +1,4 @@
+import {buildFixture} from './fixtures/build.ts'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {buildComposition, readComposition} from '../native/build.ts'
@@ -12,6 +13,8 @@ import {developmentAccess} from '../composition/development.ts'
 const resources = [{uri: 'file:///index.html', mimeType: 'text/html', blob: Buffer.from(html).toString('base64')}]
 const offer: InterfaceOffer = {name: 'notes', title: 'Packaged notes', fallback: 'A durable notes interface.', format: 'html', index: 'file:///index.html', actions: []}
 const decode = (bytes: Uint8Array) => {const graph = importBundle(bytes); return readComposition(ref => graph.memory.get(ref), graph.root)}
+
+const builds = buildFixture()
 
 test('interface declarations are exact bundle content and graphics need no synthetic routine', async t => {
   const f = await presentationFixture(); t.after(f.close)
@@ -97,7 +100,7 @@ test('receiving a forged interface declaration revalidates it independently of t
 
 test('the development build and prepare tools preserve declared interfaces without starting work', async t => {
   const f = await presentationFixture(); t.after(f.close)
-  const tools = developmentTools(developmentAccess(f.machine), [], {calls: 8, steps: 24, concurrency: 1, timeout: 30000}, f.clock)
+  const tools = developmentTools(developmentAccess(f.machine), [], {calls: 8, steps: 24, concurrency: 1, timeout: 30000}, f.clock, undefined, builds.files)
   const call = async (name: string, input: unknown) => {
     const binding = tools.find(binding => binding.id === name)!
     assert.ok('tool' in binding)
@@ -105,7 +108,7 @@ test('the development build and prepare tools preserve declared interfaces witho
     assert.equal(result.isError, false, JSON.stringify(result))
     return result.content as any
   }
-  const built = await call('build_agent', {sources: [], resources: [{uri: 'file:///index.html', mimeType: 'text/html', text: html}], interfaces: [offer]})
+  const built = await call('build_agent', builds.capture({sources: [], resources: [{uri: 'file:///index.html', mimeType: 'text/html', text: html}], interfaces: [offer]}))
   const prepared = await call('prepare_agent', {root: built.root})
   assert.deepEqual(prepared.interfaces, [offer]); assert.deepEqual(prepared.exports, [])
   assert.equal(f.machine.executions.length, 0)

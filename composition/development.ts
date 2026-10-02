@@ -5,23 +5,21 @@ import type { Tool } from '../machine/control/tool.ts'
 import { validateInput, type Schema } from '../machine/control/tool-definition.ts'
 import type { Clock } from '../machine/control/clock.ts'
 import { validateLimits, type Limits } from '../machine/control/limits.ts'
-import { buildComposition, readComposition, exportedReference } from '../native/build.ts'
-import { importBundle, bundleLimits } from '../machine/memory/bundle.ts'
+import { readComposition, exportedReference } from '../native/build.ts'
+import { importBundle } from '../machine/memory/bundle.ts'
 import {reference} from '../machine/memory/memory.ts'
-import type { Source } from '../native/compile.ts'
-import type { ResourceContent } from '../machine/resources.ts'
 import { readResources } from '../machine/resources.ts'
-import { interfacesSchema, type InterfaceOffer } from '../machine/interfaces.ts'
 import { textEvidence } from '../machine/context/evidence.ts'
 import { MediaType } from '../utils/media-type.ts'
-import { packageBundle, packageMetadataSchema, readPackageMetadata } from '../machine/package.ts'
+import { packageMetadataSchema, readPackageMetadata } from '../machine/package.ts'
 import { decodePackage, packageFormats } from './package.ts'
+import { buildManifest, type BuildInput } from './build.ts'
 
 export const developmentNames = Object.freeze(['build_agent', 'import_package', 'prepare_agent', 'start_agent', 'inspect_agent', 'install_agent'])
 
 // Optional scoped file input. Compilation still receives only captured content;
 // paths never become executable imports or authority in the resulting bundle.
-export type BuildFiles = Readonly<{
+export type BuildFiles = BuildInput & Readonly<{
   version: string
   maxBytes: number
   read(path: string, signal: AbortSignal): Promise<Readonly<{content: Uint8Array; version: string}>>
@@ -85,80 +83,17 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
       tool: {definition, execute: invoke, ...(name !== 'install_agent' ? {recover: invoke} : {})}}
   }
   return [
-    binding('build_agent', 'Build and retain a native agent or routine library. Returns a content root; optional package metadata gives it a distribution identity. Does not install or run it. Keep content/build roots separate from prepared roots and execution IDs: prepare_agent binds resources; start_agent invokes an export; install_agent selects a prepared revision. Fix reported source or reference errors before rebuilding, and reuse unchanged successful artifacts.'
-      + (files ? ` Existing workspace files can be captured directly: omit source content or supply a resource path. Each file is limited to ${files.maxBytes} bytes. No model copying is needed; the bundle retains exact bytes.` : ''), {
-      sources: { type: 'array', items: { type: 'object', properties: { path: { type: 'string', description: files
-        ? 'Source label; when content is omitted, read this file inside the configured workspace.' : 'Source label only; supply content.' },
-        content: { type: 'string', description: 'Complete routine Markdown with YAML frontmatter and body, or plain JavaScript for a .js/.mjs module dependency.' },
-        ...(files ? {version: {type: 'string' as const, description: 'Optional expected file version when reading path. A mismatch refuses the build.'}} : {}) },
-        required: files ? ['path'] : ['path', 'content'], additionalProperties: false } },
-      entry: { type: 'string', description: 'Exact declared routine name, including its namespace, for the launcher entry. This is not a source path. Omit for a library with explicit exports; filenames do not implicitly define native names.' },
-      package: packageMetadataSchema,
-      interfaces: interfacesSchema,
-      exports: {...strings, description: 'Exact declared routine names exposed for external invocation/import, including namespaces. Include intended library entry points; internal helper routines can remain private.'}, requirements: {...strings, description: 'External machine Tool IDs used by any routine, e.g. ["get_state", "set_state"]. Routine tools lists declare calls; requirements declares which names come from the machine instead of the supplied sources/imports. This does not grant permissions.'},
-      resources: { type: 'array', items: { type: 'object', properties: {
-        uri: { type: 'string', description: 'Canonical credential-free packaged identifier, such as file:///index.html. This labels supplied bytes; it does not read a workspace file or fetch a network URL.' }, mimeType: { type: 'string', description: 'MIME type, e.g. text/html; charset=utf-8, text/css, application/javascript or image/png. Type and parameter names are case-insensitive. Parameters are retained. With text, an explicit charset must be UTF-8.' }, blob: { type: 'string', description: 'Canonical base64 file content. No host path or network lookup.' },
-        text: {type: 'string', description: `UTF-8 text content for HTML, CSS, JavaScript, JSON or other text. Supply exactly one of ${files ? 'text, blob or path' : 'text or blob'}; do not generate base64 for text files.`},
-        ...(files ? {path: {type: 'string' as const, description: 'Read exact binary or text bytes from this workspace file instead of supplying text/blob. URI remains the packaged identifier.'},
-          version: {type: 'string' as const, description: 'Optional expected file version when reading path.'}} : {}),
-      }, required: ['uri', 'mimeType'], additionalProperties: false } },
-      imports: { type: 'array', items: { type: 'object', properties: {
-        name: { type: 'string', description: 'Local explicit name for the imported content or library export. Use this name in native references; directory paths do not create aliases.' }, root: { type: 'string', description: 'Without export: exact retained content root, including a directory snapshot with program files. With export: exact accepted prepared library root. Copies the complete selected closure, without executing it or granting authority.' }, export: { type: 'string', description: 'Optional exact public library export. Omit to retain opaque content, referenced with !ref name; opaque content cannot be called as a routine. Inspect library exports before selecting one.' },
-      }, required: ['name', 'root'], additionalProperties: false } },
-    }, ['sources'], async (args, call) => {
-      const sources = args.sources as readonly (Source & {version?: string})[]
-      const resources = args.resources as readonly (ResourceContent & {text?: string; path?: string; version?: string})[] | undefined ?? []
-      if (sources.length + resources.length > bundleLimits.values) throw new Error('Build input count exceeds bundle limit')
-      for (const [index, resource] of resources.entries()) {
-        if ([resource.text, resource.blob, resource.path].filter(value => value !== undefined).length !== 1)
-          throw new Error(`resources[${index}] (${resource.uri}): supply exactly one of ${files ? 'text, blob or path' : 'text or blob'}; a URI alone does not load file content`)
-        if (resource.version !== undefined && resource.path === undefined) throw new Error(`resources[${index}].version requires path`)
-      }
-      const captured = new Map<string, Awaited<ReturnType<BuildFiles['read']>>>()
-      let bytes = 0
-      const read = async (path: string, version?: string) => {
-        if (!files) throw new Error('Workspace file input is unavailable')
-        let value = captured.get(path)
-        if (!value) {
-          value = await files.read(path, call.signal)
-          bytes += value.content.byteLength
-          if (bytes > bundleLimits.bytes) throw new Error('Captured file content exceeds bundle byte limit')
-          captured.set(path, value)
-        }
-        if (version !== undefined && value.version !== version) throw new Error(`${path}: file version changed; read the current file before building`)
-        return value.content
-      }
-      const loaded: Source[] = []
-      for (const source of sources) {
-        if (source.content !== undefined && source.version !== undefined) throw new Error(`${source.path}: version requires file input without content`)
-        let content = source.content
-        if (content === undefined) {
-          const bytes = await read(source.path, source.version)
-          try { content = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(bytes) }
-          catch { throw new Error(`${source.path}: source must be UTF-8 text`) }
-        }
-        loaded.push({path: source.path, content})
-      }
-      const contents: ResourceContent[] = []
-      for (const [index, resource] of resources.entries()) {
-        const mime = new MediaType(resource.mimeType, `resources[${index}].mimeType (${resource.uri})`)
-        if (resource.text !== undefined && mime.parameters.charset !== undefined
-          && !['utf-8', 'utf8'].includes(mime.parameters.charset.toLowerCase())) {
-          throw new Error(`resources[${index}].mimeType: text is encoded as UTF-8; use charset=utf-8 or supply blob with bytes matching the declared charset`)
-        }
-        const blob = resource.path !== undefined ? Buffer.from(await read(resource.path, resource.version)).toString('base64')
-          : resource.text === undefined ? resource.blob : Buffer.from(resource.text, 'utf8').toString('base64')
-        contents.push({uri: resource.uri, mimeType: resource.mimeType, blob})
-      }
-      call.signal.throwIfAborted()
-      const built = buildComposition(loaded,
-      args.entry as string | undefined ?? null, args.exports as readonly string[] | undefined ?? [],
-      args.requirements as readonly string[] | undefined ?? [],
-      await Promise.all((args.imports as readonly Readonly<{ name: string; root: string; export?: string }>[] | undefined ?? []).map(async item => ({
-        name: item.name, ...(item.export === undefined ? {} : {export: item.export}),
-        bundle: await machine.export(item.export === undefined ? item.root : authorized(item.root).composition.$ref),
-      }))), contents, args.interfaces as readonly InterfaceOffer[] | undefined ?? [])
-      return {root: await machine.admit(args.package === undefined ? built : packageBundle(built, readPackageMetadata(args.package)))}
+    binding('build_agent', 'Compile and retain a native bundle from its workspace manifest. The manifest directory owns its sources; declared names select the entry and exports. Imports capture exact dependencies, resources capture files, and interfaces use the shared interface contract. External Tool names are resolved against the granted build catalog; requirements are derived. Returns a content root without preparation, installation or execution. Reuse unchanged successful artifacts.'
+      + (files ? ` Each captured workspace file is limited to ${files.maxBytes} bytes.` : ' Workspace capture is unavailable on this host.'), {
+      manifest: {type: 'string', description: 'Workspace path to the YAML manifest, usually app/berry.yaml. Minimal agent: entry: declared_name. Omit entry for a library or data. Optional fields: exports, imports, resources, interfaces, package. No routines, requirements, models or permissions fields. Source/resource paths are relative to this file.'},
+      version: {type: 'string', description: 'Optional expected manifest file version. A mismatch refuses capture; source and resource files are captured as they are read.'},
+    }, ['manifest'], async (args, call) => {
+      if (!files) throw new Error('Workspace manifest capture is unavailable')
+      const built = await buildManifest(args.manifest as string, {...files, content: async root => {
+        const prepared = machine.installations.find(item => item.root === root)
+        return machine.export(prepared ? authorized(root).package?.$ref ?? authorized(root).composition.$ref : root)
+      }}, grants, call.signal, args.version as string | undefined)
+      return {root: await machine.admit(built)}
     }),
     binding('import_package', 'Capture a package file from the configured workspace and retain its validated closure. Requires workspace file access. Supports native bundles, Agent Skills ZIP files and the skills-only Agent Plugins profile. No execution, installation, dependency download or permission grant occurs.', {
       path: {type: 'string'}, version: {type: 'string', description: 'Optional expected workspace file version.'},

@@ -1,6 +1,7 @@
+import {readFileSync} from 'node:fs'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {loadSources} from '../composition/load.ts'
+import {SourceCapture} from '../composition/build.ts'
 import {buildComposition, readComposition} from '../native/build.ts'
 import {parseRoutine, parseSource} from '../native/parse.ts'
 import {nextNames, toolNames} from '../native/links.ts'
@@ -12,8 +13,8 @@ import {JavaScript} from '../adapters/code/javascript.ts'
 import {buildAssembly} from '../composition/assembly.ts'
 import {setup, limits} from './helpers.ts'
 
-const guides = loadSources('bundles/agent-builder/patterns')
-const selector = loadSources('bundles/agent-builder/choose_pattern.md')
+const guides = (await new SourceCapture().sources('bundles/agent-builder/patterns'))
+const selector = [{path: 'choose_pattern.md', content: readFileSync('bundles/agent-builder/choose_pattern.md', 'utf8')}]
 const examples = guides.flatMap(guide => [...guide.content.matchAll(/```markdown\n([\s\S]*?)\n```/g)]
   .map(match => ({path: /^name: (.+)$/m.exec(match[1]!)![1] + '.md', content: match[1]!})))
 
@@ -46,12 +47,12 @@ test('pattern selection captures every inert guide by exact reference and exampl
   }
 })
 
-test('both shipping assemblies retain the selector and its content closure', () => {
+test('both shipping assemblies retain the selector and its content closure', async () => {
   for (const path of ['assemblies/agent-builder.yaml', 'assemblies/assistant.yaml']) {
-    const graph = importBundle(buildAssembly(path))
+    const graph = importBundle(await buildAssembly(path))
     const assembly = graph.memory.get(graph.root) as any
-    assert.ok(assembly.permissions.includes('choose_pattern'))
-    const composition = readComposition(ref => graph.memory.get(ref), assembly.composition.$ref)
+    assert.ok(!assembly.permissions.includes('choose_pattern'), 'Internal calls are not host grants')
+    const composition = readComposition(ref => graph.memory.get(ref), (assembly.installations['agent-builder'] ?? assembly.installations.agent_builder).$ref)
     for (const name of ['agent_builder', 'plan_development', 'implement_change']) {
       const source = composition.routines.find(item => item.definition.name === name)!
       assert.ok(toolNames(source).includes('choose_pattern'), name)

@@ -20,6 +20,7 @@ import { importBundle } from '../machine/memory/bundle.ts'
 import { program } from './helpers.ts'
 import { developmentTools } from '../composition/development.ts'
 import { developmentAccess } from '../composition/development.ts'
+import { buildFixture } from './fixtures/build.ts'
 
 const files = [
   {uri: 'file:///index.html', mimeType: 'text/html', blob: Buffer.from('<!doctype html><title>Tracker</title><link rel="stylesheet" href="style.css"><h1>Tracker</h1><script src="app.js"></script>').toString('base64')},
@@ -115,12 +116,13 @@ test('static resource-only installations serve normal HTTP with isolated origins
 
 test('development packages parameterized MIME resources and serves exact types and bytes over HTTP', async t => {
   const f = await fixture(t)
-  const tools = developmentTools(developmentAccess(f.machine), [], {calls: 10, steps: 20, concurrency: 2, timeout: 20000}, new SystemClock())
+  const author = buildFixture()
+  const tools = developmentTools(developmentAccess(f.machine), [], {calls: 10, steps: 20, concurrency: 2, timeout: 20000}, new SystemClock(), [], author.files)
   const build = tools.find(binding => binding.id === 'build_agent')!
   assert.ok('tool' in build)
   const resources = files.map((file, index) => ({uri: file.uri, text: Buffer.from(file.blob, 'base64').toString('utf8'),
     mimeType: index === 0 ? 'Text/HTML; Charset="UTF-8"' : file.mimeType + '; charset=utf-8'}))
-  const result = await build.tool.execute({sources: [], resources}, {id: 'build', signal: new AbortController().signal})
+  const result = await build.tool.execute(author.capture({sources: [], resources}), {id: 'build', signal: new AbortController().signal})
   assert.equal(result.isError, false, JSON.stringify(result.content))
   const root = (result.content as {root: string}).root
   const bytes = await f.machine.export(root)
@@ -133,10 +135,11 @@ test('development packages parameterized MIME resources and serves exact types a
     assert.equal(await response.text(), resource.text)
   }
   assert.deepEqual(await f.machine.export(root), bytes, 'Interpretation cannot rewrite accepted bundle content')
-  for (const [mimeType, expected] of [['text/plain; charset=iso-8859-1', /UTF-8.*blob/],
-    ['text/plain; charset', /resources\[0\]\.mimeType.*parameter/],
+  // Manifest resources retain file bytes. Charset is metadata, not a request
+  // to convert UTF-8 text: only malformed MIME parameters are refused here.
+  for (const [mimeType, expected] of [['text/plain; charset', /resources\[0\]\.mimeType.*parameter/],
     ['text/plain; charset=utf-8; charset=latin1', /duplicate MIME parameter/]] as const) {
-    const failed = await build.tool.execute({sources: [], resources: [{uri: 'file:///index.html', mimeType, text: 'é'}]},
+    const failed = await build.tool.execute(author.capture({sources: [], resources: [{uri: 'file:///index.html', mimeType, text: 'é'}]}),
       {id: 'refuse', signal: new AbortController().signal})
     assert.equal(failed.isError, true)
     assert.match((failed.content as {error: string}).error, expected)

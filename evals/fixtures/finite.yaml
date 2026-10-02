@@ -1,14 +1,10 @@
 components: []
-routines:
-  - finite.md
-  - sum.md
-  - maximum.md
 entry: calculate
-permissions:
-  - sum
-  - maximum
+permissions: []
 limits:
   calls: 32
   steps: 64
   concurrency: 4
   timeout: 60000
+installations:
+  calculate: finite/berry.yaml

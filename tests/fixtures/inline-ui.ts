@@ -78,9 +78,10 @@ export default async (_, tools) => {
 }`}]
   const chatRoot=await machine.prepare(buildComposition(sources,'inline',[],['show_ui','get_state','set_state']),grants)
   const entry=machine.installations.find(item=>item.root===chatRoot)!.installation.exports[0]!
+  await machine.selectInstallation('inline',0,chatRoot)
   const limits={calls:40,steps:128,concurrency:2,timeout:180000}
   const agents=new Agents(machine,{entry,limits},clock)
-  const executionId=await agents.open(entry.target)
+  const executionId=await agents.open(agents.entry!)
   return {machine,ui,clock,entry,limits,executionId,get requests(){return requests},
     close:async()=>{await ui.close();await machine.close();await code.close()}}
 }

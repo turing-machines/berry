@@ -16,23 +16,23 @@ import type {Json} from '../../machine/memory/value.ts'
 // Real UI, real State and optional paid vision inference on an isolated ordinary
 // machine. Nothing is written to the user's personal diary by this witness.
 const directory=mkdtempSync(join(tmpdir(),'berry-plate-'))
-const source=fileURLToPath(new URL('./composition.yaml',import.meta.url))
+const source=fileURLToPath(new URL('./berry.yaml',import.meta.url))
 const grants=['get_state','set_state','openrouter-deepseek-v4.1-flash','openrouter-deepseek-v4.1-flash-stream','openrouter-minimax-m3']
 const assemblyPath=join(directory,'machine.yaml')
 writeFileSync(assemblyPath,stringify({models:{catalog:resolve('assemblies/models.yaml'),connections:grants.slice(2)},
   components:grants.slice(0,2),entry:null,permissions:grants,limits:{calls:64,steps:256,concurrency:2,timeout:300000}}))
 const installed=await components()
-const {machine,assembly}=await openAssembly(join(directory,'machine.sqlite'),buildAssembly(assemblyPath),installed.bind,
+const {machine,assembly}=await openAssembly(join(directory,'machine.sqlite'),await buildAssembly(assemblyPath),installed.bind,
   {openrouter:process.env.OPENROUTER_API_KEY??''},fetch,installed.code)
 const {serveAssets}=await import(new URL('../../clients/desktop/assets.mjs',import.meta.url).href)
 const assets=await serveAssets(resolve('clients/app/dist'),0)
-const host=new Host(machine,{clientOrigin:assets.url,entry:assembly.entry,exports:assembly.exports,limits:assembly.limits,token:'p'.repeat(48)},new SystemClock(),installed.resources)
+const host=new Host(machine,{clientOrigin:assets.url,entry:assembly.entry,limits:assembly.limits,token:'p'.repeat(48)},new SystemClock(),installed.resources)
 const browser=await chromium.launch({headless:true,channel:'chromium'})
 const signal=new AbortController().signal
 let inspectedPage: import('playwright-core').Page | undefined
 try {
   const api=new Api({url:await host.listen(),token:'p'.repeat(48)},fetch)
-  const built=await api.admit(buildFile(source),signal),prepared=await api.prepare(built,grants,signal)
+  const built=await api.admit(await buildFile(source, ['get_state', 'set_state']),signal),prepared=await api.prepare(built,grants,signal)
   await api.selectInstallation('plate',0,prepared.root,signal)
   const outer=await browser.newPage({viewport:{width:1320,height:1150}})
   inspectedPage=outer

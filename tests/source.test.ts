@@ -38,10 +38,10 @@ test('native routines admit model and code implementations while reusable instru
   assert.throws(() => parseSource(inputs[1]!.content.replace('language: javascript', 'language: javascript\nmodel: {select: {operation: generation}}')))
 })
 
-test('missing callable dependencies explain explicit requirements without inferring external authority', () => {
+test('missing callable dependencies explain the build catalog without inferring external authority', () => {
   for (const fields of ['language: javascript\n', 'model: {select: {operation: generation}}\n']) {
     const sources = [source('diary_ops', fields.startsWith('language') ? 'export default function() {}' : 'Read state.', fields + 'tools: [get_state]\n')]
-    assert.throws(() => build(sources, 'diary_ops'), /Unresolved source reference: get_state in diary_ops.md.*tools\[0\].*requirements.*do not grant permissions/)
+    assert.throws(() => build(sources, 'diary_ops'), /Unresolved source reference: get_state in diary_ops.md.*tools\[0\].*build catalog.*never grants permissions/)
     const result = build(sources, 'diary_ops', [], ['get_state'])
     assert.deepEqual(result.built.requirements, ['get_state'])
     assert.deepEqual(result.definitions[0]!.tools, ['get_state'])
@@ -93,7 +93,7 @@ test('fenced examples, same-line code spans and escaped reference markers remain
 })
 
 test('source diagnostics reject ambiguity, collisions, non-callable entries and duplicate exports', () => {
-  assert.throws(() => build([source('a.check', 'A'), source('b.check', 'B')], 'check'), /Assembly entry: Ambiguous/)
+  assert.throws(() => build([source('a.check', 'A'), source('b.check', 'B')], 'check'), /Composition entry: Ambiguous/)
   assert.throws(() => build([source('task', '[[check]]'), source('a.check', 'A'), source('b.check', 'B')], 'task'), /Ambiguous.*task.md/)
   assert.throws(() => build([source('task', '[[missing]]')], 'task'), /Unresolved.*task.md/)
   assert.throws(() => build([source('task', '[[task')], 'task'), /Unclosed.*task.md/)

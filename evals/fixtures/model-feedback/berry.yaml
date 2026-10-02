@@ -1,0 +1,14 @@
+entry: feedback_probe
+imports:
+  - name: route_choice
+    manifest: ../../../bundles/assistant/routing.yaml
+    export: route_choice
+  - name: task_check
+    manifest: ../../../bundles/task/review.yaml
+    export: task_check
+  - name: review_requirement
+    manifest: ../../../bundles/agent-builder/review.yaml
+    export: review_requirement
+  - name: gen_ui
+    manifest: ../../../bundles/ui/berry.yaml
+    export: gen_ui

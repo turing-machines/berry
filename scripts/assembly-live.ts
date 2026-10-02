@@ -5,9 +5,8 @@ import { tmpdir } from 'node:os'
 import { spawnSync } from 'node:child_process'
 import { DatabaseSync } from 'node:sqlite'
 import { stringify } from 'yaml'
-import { loadAssembly, checkAssembly } from '../composition/assembly.ts'
+import { buildAssembly, openAssembly, checkAssembly } from '../composition/assembly.ts'
 import { components } from '../composition/components.ts'
-import { compose } from '../composition/compose.ts'
 import type { Json } from '../machine/memory/value.ts'
 import type { Outcome } from '../machine/control/call.ts'
 
@@ -48,7 +47,7 @@ for (const name of cases.filter(name => !selected.length || selected.includes(na
   mkdirSync(workspace, { recursive: true })
   let report: Record<string, unknown> = { name, status: 'failed' }
   let installed: Awaited<ReturnType<typeof components>> | undefined
-  let machine: Awaited<ReturnType<typeof compose>> | undefined
+  let machine: Awaited<ReturnType<typeof openAssembly>>['machine'] | undefined
   let running: Promise<Outcome> | undefined
   let observe: Promise<void> | undefined
   const requests: { status: number }[] = []
@@ -107,19 +106,23 @@ for (const name of cases.filter(name => !selected.length || selected.includes(na
     const connection = name === 'workspace' ? 'openrouter-haiku-stream' : name === 'image' || name === 'pdf' ? 'openrouter-haiku' : 'openrouter-gemini'
     writeFileSync(join(path, 'main.md'), prompt)
     const tools = name === 'workspace' ? ['create_directory', 'list_directory', 'read_text_file', 'read_media_file', 'write_file', 'edit_file', 'exec', 'write_stdin'] : []
+  writeFileSync(join(path, 'berry.yaml'), stringify({entry: name === 'workspace' ? 'workspace-task' : 'media-task', ...(name === 'workspace' ? {imports: [{name: 'compaction', manifest: resolve('bundles/compaction/berry.yaml'), export: 'compaction'}]} : {})}))
     writeFileSync(join(path, 'assembly.yaml'), stringify({ models: { catalog: resolve('assemblies/models.yaml'), connections: [connection] },
-      components: tools, routines: [join(path, 'main.md'), ...(name === 'workspace' ? [resolve('bundles/compaction/main.md')] : [])],
+      components: tools, installations: {[name === 'workspace' ? 'workspace-task' : 'media-task']: 'berry.yaml'},
       entry: name === 'workspace' ? 'workspace-task' : 'media-task',
-      permissions: [connection, ...tools, ...(name === 'workspace' ? ['compaction'] : [])],
+      permissions: [connection, ...tools],
       limits: { calls: 24, steps: 48, concurrency: 2, timeout: 120000 } }))
     installed = await components({ workspace, state, environment: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8' } })
-    const assembly = loadAssembly(join(path, 'assembly.yaml'), installed.bindings, { openrouter: process.env.OPENROUTER_API_KEY }, async (url, init) => {
+    const bytes = await buildAssembly(join(path, 'assembly.yaml'))
+    const open = () => openAssembly(state, bytes, installed!.bindings, { openrouter: process.env.OPENROUTER_API_KEY! }, async (url, init) => {
       if (++attempts > (name === 'workspace' ? 12 : 1)) throw new Error('Provider request allowance exceeded')
       const response = await fetch(url, init)
       requests.push({ status: response.status })
       return response
     })
-    machine = (await compose(state, assembly.bindings, 2))
+    const opened = await open()
+    const assembly = opened.assembly
+    machine = opened.machine
     const id = await machine.start(assembly.entry!.target, input, assembly.entry!.permissions,
       { calls: 24, steps: 48, concurrency: 2, deadline: Date.now() + 120000 })
     const observer = new AbortController()
@@ -166,7 +169,7 @@ for (const name of cases.filter(name => !selected.length || selected.includes(na
       assert.ok(streaming.length)
       for (const record of streaming) assert.ok(record.commit.events.some(e => e.type === 'port.message' && e.portId !== id), 'Forwarded output must share its source commit')
     }
-    machine = (await compose(state, assembly.bindings, 2))
+    machine = (await open()).machine
     checkAssembly(machine, assembly)
     const before = attempts
     assert.deepEqual((await machine.read(id)), page)

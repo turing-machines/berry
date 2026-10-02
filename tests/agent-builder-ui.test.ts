@@ -15,7 +15,7 @@ test('shipped Agent Builder creates, tests and revises mixed agents through shar
   const directory = mkdtempSync(join(tmpdir(), 'berry-development-ui-')), path = join(directory, 'machine.sqlite')
   const token = 'development-ui-owner-token-at-least-32-characters'
   let fixture = await agentBuilderFixture(path)
-  const serverFor = () => new Host(fixture.machine, { entry: fixture.assembly.entry, exports: fixture.assembly.exports,
+  const serverFor = () => new Host(fixture.machine, { entry: fixture.assembly.entry,
     limits: fixture.assembly.limits, token, ...(fixture.executionId ? { executionId: fixture.executionId } : {}) }, new SystemClock())
   let server = serverFor()
   const url = await server.listen(), api = new Api({ url, token }, fetch), storage = new Map<string, string>()
@@ -36,7 +36,8 @@ test('shipped Agent Builder creates, tests and revises mixed agents through shar
     await until(() => client.snapshot().messages.filter(message => message.role === 'assistant' && message.content === expected).length > count)
   }
   await client.connect()
-  assert.deepEqual(client.snapshot().agents!.map(agent => agent.name), ['assistant', 'agent_builder'])
+  assert.deepEqual(client.snapshot().agents!.map(agent => agent.name).sort(), ['agent_builder', 'assistant'])
+  const assistant = client.snapshot().agents!.find(agent => agent.name === 'assistant')!
   assert.ok(!fixture.assembly.entry!.permissions.includes('develop'), 'Assistant does not implicitly own the developer composition')
   await client.edit({ text: 'Assistant draft', attachments: [] })
   const developer = client.snapshot().agents!.find(agent => agent.name === 'agent_builder')!
@@ -54,8 +55,9 @@ test('shipped Agent Builder creates, tests and revises mixed agents through shar
   await client.refreshAgents()
   const first = client.snapshot().agents!.find(agent => agent.name === 'notebook')!
   assert.ok(first.conversation && first.available)
-  assert.equal(fixture.machine.installations.length, 1)
-  assert.ok(fixture.machine.installations[0]!.installation.permissions.every(id => !developmentNames.includes(id)))
+  assert.equal(fixture.machine.installations.length, 3, 'Two ordinary preinstalled agents plus the authored candidate')
+  const candidate = fixture.machine.installations.find(item => item.entry === 'notebook')!
+  assert.ok(candidate.installation.permissions.every(id => !developmentNames.includes(id)))
   assert.ok(fixture.machine.executions.some(execution => execution.target.definition.name === 'format_note' && execution.outcome?.content === 'first: TRIAL'))
   const trial = fixture.machine.executions.find(execution => execution.requestId?.startsWith('agent:'))!
   assert.equal(trial.waitingInput, true)
@@ -76,7 +78,7 @@ test('shipped Agent Builder creates, tests and revises mixed agents through shar
   assert.equal(Object.hasOwn(revisionInput, 'goal'), false)
   const inherited = fixture.machine.inspect(revisionWork.id).calls.find(call => call.target?.definition.name === 'get_context')!.outcome!.content as any
   assert.equal(inherited.values['$.parent.input.goal'], 'Revise the notebook prefix.')
-  const priorRoot = fixture.machine.installations[0]!.root
+  const priorRoot = candidate.root
   assert.equal(inherited.values['$.parent.input.previous'].artifacts[0]!.root, priorRoot)
   const reviews = fixture.machine.executions.filter(execution => execution.target.definition.name === 'review_requirement')
   const inspected = await Promise.all(reviews.map(async review => await fixture.machine.value(review.input!)))
@@ -120,7 +122,7 @@ test('shipped Agent Builder creates, tests and revises mixed agents through shar
   assert.ok(client.snapshot().instances!.every(instance => !fixture.machine.inspect(instance.id).requestId?.startsWith('agent:')),
     'Reopening must not promote retained test executions into user instances')
   assert.ok(fixture.machine.inspect(trial.id), 'Test evidence remains inspectable in history')
-  await client.select(fixture.assembly.entry!.target)
+  await client.select(assistant.id)
   assert.equal(client.snapshot().draft.text, 'Assistant draft')
   assert.equal(fixture.requests.length, 0)
 })

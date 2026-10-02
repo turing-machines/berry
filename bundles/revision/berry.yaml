@@ -1,0 +1,3 @@
+entry: revise
+exports:
+  - prepare_revision

@@ -1,0 +1,11 @@
+entry: assistant
+imports:
+  - name: environment
+    manifest: ../environment/berry.yaml
+    export: environment
+  - name: gen_ui
+    manifest: ../ui/berry.yaml
+    export: gen_ui
+  - name: task
+    manifest: ../task/berry.yaml
+    export: task

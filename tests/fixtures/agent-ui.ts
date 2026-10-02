@@ -38,6 +38,7 @@ ${name}` })
   const machine = await compose(path, catalog.bindings, 2, { load: compositionLoader(catalog, ['openrouter-haiku']) })
   const root = await machine.prepare(buildComposition([source('assistant', true, ['internal']), source('internal')],
     'assistant'), ['openrouter-haiku'])
+  if (!machine.selections.some(item => item.id === 'assistant')) await machine.selectInstallation('assistant', 0, root)
   const exports = [...machine.installations.find(item => item.root === root)!.installation.exports]
   const entry = exports.find(entry => entry.name === 'assistant')!
   // Independent applications declare their own entry. Reusable exports in one
@@ -51,5 +52,5 @@ ${name}` })
   const publicEntry = (name: string) => ({...exports.find(entry => entry.name === name)!, id: agents.find(agent => agent.name === name)!.id})
   // A retained fixture can reopen after its installation was removed. Resolve
   // launcher entries only for scenarios that actually use the launcher.
-  return { machine, entry, requests, get tutor() { return publicEntry('tutor') }, get finite() { return publicEntry('finite') } }
+  return { machine, entry, requests, get assistant() { return publicEntry('assistant') }, get tutor() { return publicEntry('tutor') }, get finite() { return publicEntry('finite') } }
 }

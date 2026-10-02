@@ -7,13 +7,7 @@ import { setTimeout } from 'node:timers/promises'
 import { DatabaseSync } from 'node:sqlite'
 import { stringify } from 'yaml'
 import { components } from '../composition/components.ts'
-import { loadAssembly, checkAssembly } from '../composition/assembly.ts'
-import { History } from '../machine/history/history.ts'
-import { Control } from '../machine/control/control.ts'
-import { Bindings } from '../machine/control/bindings.ts'
-import { Machine } from '../machine/machine.ts'
-import { FileStore } from '../adapters/stores/file.ts'
-import { SystemClock } from '../adapters/clock/system.ts'
+import { buildAssembly, openAssembly, checkAssembly } from '../composition/assembly.ts'
 
 // Paid acceptance across actual process exit. The low threshold exercises the
 // same policy without filling a production-sized model window.
@@ -26,23 +20,22 @@ if (mode === 'worker') {
   const installed = await components({ workspace: join(directory, 'project'), state,
     environment: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8' } })
   let requests = 0
-  const assembly = loadAssembly(join(directory, 'assembly.yaml'), installed.bindings, { openrouter: process.env.OPENROUTER_API_KEY }, (url, init) => {
+  const {machine, assembly} = await openAssembly(state, await buildAssembly(join(directory, 'assembly.yaml')), installed.bindings, { openrouter: process.env.OPENROUTER_API_KEY }, (url, init) => {
     if (++requests > 16) throw new Error('Provider request allowance exceeded')
     assert.equal(JSON.parse(String(init?.body)).model, model)
     return fetch(url, init)
   })
-  const control = (await Control.open((await History.open(new FileStore(state), () => 'context-live')), new Bindings(assembly.bindings), new SystemClock(), 2))
-  const machine = new Machine(control)
   try {
     checkAssembly(machine, assembly)
     const id = executionId ?? (await machine.start(assembly.entry!.target,
       'Read notes.txt and sum.mjs first. Run node --test sum.test.mjs to observe the failure. Fix sum.mjs using edit_file without modifying tests or notes. Run the test again. Report the result and preserve the exact project marker from the notes in your final answer.',
       assembly.entry!.permissions, { calls: 48, steps: 72, concurrency: 2, deadline: Date.now() + timeout }))
     if (!executionId) {
+      const running = machine.run(id)
+      void running.catch(() => {})
       const end = Date.now() + timeout
-      while (!machine.inspect(id).calls.some(call => call.target?.id === 'compaction' && call.outcome?.status === 'completed')) {
+      while (!machine.inspect(id).calls.some(call => call.target?.definition.name === 'compaction' && call.outcome?.status === 'completed')) {
         if (Date.now() > end || machine.inspect(id).outcome) throw new Error('No accepted summary before completion or timeout')
-        await control.pump()
         await setTimeout(5)
       }
       const saved = (await machine.value(machine.inspect(id).state!)) as { phase: string }
@@ -66,10 +59,11 @@ if (mode === 'worker') {
   writeFileSync(join(project, 'sum.test.mjs'), testSource)
   writeFileSync(join(directory, 'main.md'), readFileSync('bundles/workspace/main.md', 'utf8')
     .replace('max_tokens: 120000', 'max_tokens: 1000'))
+  writeFileSync(join(directory, 'berry.yaml'), stringify({entry: 'workspace-task', imports: [{name: 'compaction', manifest: resolve('bundles/compaction/berry.yaml'), export: 'compaction'}]}))
   writeFileSync(join(directory, 'assembly.yaml'), stringify({ models: { catalog: resolve('assemblies/models.yaml'), connections: ['openrouter-deepseek-flash'] },
     components: ['create_directory', 'list_directory', 'read_text_file', 'read_media_file', 'write_file', 'edit_file', 'exec', 'write_stdin'],
-    routines: [join(directory, 'main.md'), resolve('bundles/compaction/main.md')], entry: 'workspace-task',
-    permissions: ['openrouter-deepseek-flash', 'create_directory', 'list_directory', 'read_text_file', 'read_media_file', 'write_file', 'edit_file', 'exec', 'write_stdin', 'compaction'],
+    installations: {'workspace-task': 'berry.yaml'}, entry: 'workspace-task',
+    permissions: ['openrouter-deepseek-flash', 'create_directory', 'list_directory', 'read_text_file', 'read_media_file', 'write_file', 'edit_file', 'exec', 'write_stdin'],
     limits: { calls: 48, steps: 72, concurrency: 2, timeout } }))
   const run = (name: string, id?: string) => {
     const result = spawnSync(process.execPath, [resolve('scripts/context-live.ts'), 'worker', directory, ...(id ? [id] : [])],
@@ -104,7 +98,7 @@ if (mode === 'worker') {
     const outcomes = events.filter(event => event.type === 'call.completed').map(event => event.callId)
     assert.equal(new Set(dispatched).size, dispatched.length)
     assert.equal(new Set(outcomes).size, outcomes.length)
-    assert.ok(events.filter(event => event.type === 'execution.started' && event.target.id === 'compaction').length > 0)
+    assert.ok(events.filter(event => event.type === 'execution.started' && event.target.definition.name === 'compaction').length > 0)
     const last = run('completed-resume', first.id)
     assert.equal(last.requests, 0)
     assert.deepEqual(await records(), completed)

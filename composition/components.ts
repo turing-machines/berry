@@ -7,7 +7,7 @@ import { directoryTools } from '../adapters/workspace/directories.ts'
 import type { Machine } from '../machine/machine.ts'
 import { stateTools } from '../machine/state.ts'
 import { contextTool } from './context.ts'
-import type { BuildFiles } from './development.ts'
+import {workspaceBuildInput} from './build.ts'
 import { Processes } from '../adapters/computer/processes.ts'
 import { processTools, commandPort } from '../adapters/computer/tools.ts'
 import { Browser } from '../adapters/browser/browser.ts'
@@ -72,7 +72,7 @@ export async function components(options?: Readonly<{ workspace: string; environ
       admit: machine.admit.bind(machine), export: machine.export.bind(machine),
     })) : [])]
     },
-    files: workspace ? Object.freeze({version: workspace.version, maxBytes: workspace.maxBytes, read: workspace.bytes.bind(workspace)}) satisfies BuildFiles : undefined,
+    files: workspace ? workspaceBuildInput(workspace) : undefined,
     code, environment: new Map<string, string>(workspace && processes ? [
       ['host.platform', processes.platform], ['host.runtime', processes.runtime], ['composition.workspace', workspace.root],
     ] : []),

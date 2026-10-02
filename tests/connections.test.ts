@@ -12,7 +12,7 @@ import {address, type Json} from '../machine/memory/value.ts'
 import {buildComposition, readComposition} from '../native/build.ts'
 import {loadComposition} from '../composition/native.ts'
 import {parseSource} from '../native/parse.ts'
-import {loadSources} from '../composition/load.ts'
+import {SourceCapture} from '../composition/build.ts'
 import {setup, flush, tool} from './helpers.ts'
 
 const javascript = new JavaScript()
@@ -232,7 +232,7 @@ test('shipped Gen UI is a normal composed reader with the same mechanism as docu
   const f=fixture(input=>references(input).length?answer('UI recipe ready'):invoke('gen_ui','Cards and tables'),
     criteria=>Object.entries(criteria).find(([,description])=>String(description).includes('ready-made controls'))![0])
   const b=bind([source('main','Consumer',{...gen,tools:['gen_ui']}),
-    {path:'gen-ui.md',content:readFileSync('bundles/gen-ui.md','utf8')},...loadSources('bundles/ui')],f.catalog)
+    {path:'gen-ui.md',content:readFileSync('bundles/ui/gen_ui.md','utf8')},...(await new SourceCapture().sources('bundles/ui')).filter(source => source.path !== 'gen_ui.md')],f.catalog)
   const {control,history}=await setup(b.bindings);t.after(()=>control.close());await history.admit(b.bytes)
   const id=await control.start(b.entry.target,'Make a UI',b.entry.permissions,budget())
   assert.deepEqual(await control.run(id),{status:'completed',content:'UI recipe ready'})
@@ -242,13 +242,13 @@ test('shipped Gen UI is a normal composed reader with the same mechanism as docu
 })
 
 test('every shipped composition pattern is selected and retained through the ordinary reader without execution',async t=>{
-  const guides=loadSources('bundles/agent-builder/patterns')
+  const guides=(await new SourceCapture().sources('bundles/agent-builder/patterns'))
   for(const guide of guides) await t.test(parseSource(guide.content).definition.name,async t=>{
     const name=parseSource(guide.content).definition.name
     let selectedRef=''
     const f=fixture(input=>references(input).length?answer('Pattern guidance ready'):invoke('choose_pattern',name),()=>selectedRef)
     const b=bind([source('main','Read design guidance.',{...gen,tools:['choose_pattern']}),
-      ...loadSources('bundles/agent-builder/choose_pattern.md'),...guides],f.catalog)
+      ...[{path: 'choose_pattern.md', content: readFileSync('bundles/agent-builder/choose_pattern.md', 'utf8')}],...guides],f.catalog)
     const compiled=readComposition(ref=>b.graph.memory.get(ref),b.graph.root)
     selectedRef=[...compiled.sources].find(([,item])=>item.source.definition.name===name)![0]
     const {control,history}=await setup(b.bindings);t.after(()=>control.close());await history.admit(b.bytes)

@@ -1,7 +1,16 @@
 models:
   catalog: models.yaml
-  connections: [openrouter-haiku, openrouter-jev]
-routines: [../bundles/support]
+  connections:
+    - openrouter-haiku
+    - openrouter-jev
 entry: support
-permissions: [classify, answer, openrouter-haiku, openrouter-jev]
-limits: {calls: 16, steps: 48, concurrency: 4, timeout: 60000}
+permissions:
+  - openrouter-haiku
+  - openrouter-jev
+limits:
+  calls: 16
+  steps: 48
+  concurrency: 4
+  timeout: 60000
+installations:
+  support: ../bundles/support/berry.yaml

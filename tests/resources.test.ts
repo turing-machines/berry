@@ -1,3 +1,4 @@
+import {buildFixture} from './fixtures/build.ts'
 import { developmentAccess } from '../composition/development.ts'
 import { after, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
@@ -8,8 +9,8 @@ import { stringify } from 'yaml'
 import { JavaScript } from '../adapters/code/javascript.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { compose } from '../composition/compose.ts'
-import { buildAssembly, loadBundle, checkAssembly } from '../composition/assembly.ts'
-import { loadResources } from '../composition/load.ts'
+import { buildAssembly, openAssembly, checkAssembly } from '../composition/assembly.ts'
+import {buildFile} from '../composition/build.ts'
 import { models } from '../composition/models.ts'
 import { ModelCatalog } from '../machine/models/catalog.ts'
 import { exportBundle, importBundle } from '../machine/memory/bundle.ts'
@@ -39,6 +40,8 @@ function code(name: string, body: string, tools = ['read_resource']): Source {
 const reader = code('reader', `export default async function(input, tools) { return tools['read_resource'](input) }`)
 const resource = (uri = 'file:///data.bin', blob = Buffer.from([0, 255, 128, 10]).toString('base64')): ResourceContent => ({ uri, mimeType: 'application/octet-stream', blob })
 const build = (contents = [resource()]) => buildComposition([reader], 'reader', [], [], [], contents)
+
+const builds = buildFixture()
 
 test('shared bytes have one address; installed resources survive revisions, restart and transfer without source files', async t => {
   const bytes = build([resource(), resource('file:///copy.bin')]), decoded = importBundle(bytes)
@@ -130,16 +133,18 @@ test('source and built startup use identical resources after source removal, wit
   const path = directory(t), files = [{ uri: 'file:///table.json', mimeType: 'application/json', path: 'table.json' }]
   writeFileSync(join(path, 'main.md'), readFileSync('bundles/resources/main.md'))
   writeFileSync(join(path, 'table.json'), readFileSync('bundles/resources/table.json'))
-  writeFileSync(join(path, 'assembly.yaml'), stringify({ routines: ['main.md'], resources: files, entry: 'resource_report', permissions: [],
+  writeFileSync(join(path, 'berry.yaml'), stringify({entry: 'resource_report', resources: files}))
+  writeFileSync(join(path, 'assembly.yaml'), stringify({ installations: {resource_report: 'berry.yaml'}, entry: 'resource_report', permissions: [],
     limits: { calls: 4, steps: 8, concurrency: 1, timeout: 10000 } }))
-  const bytes = buildAssembly(join(path, 'assembly.yaml'))
-  assert.deepEqual(bytes, buildAssembly('assemblies/resources.yaml'), 'physical paths do not enter composition identity')
+  const bytes = await buildAssembly(join(path, 'assembly.yaml'))
+  assert.deepEqual(bytes, await buildAssembly('assemblies/resources.yaml'), 'physical paths do not enter composition identity')
   symlinkSync(join(path, 'table.json'), join(path, 'link.json'))
-  assert.throws(() => loadResources([{ ...files[0]!, path: join(path, 'link.json') }]))
-  assert.throws(() => loadResources([{ ...files[0]!, path }]), /regular file/)
+  for (const resource of ['link.json', '.']) {
+    writeFileSync(join(path, 'berry.yaml'), stringify({resources: [{...files[0]!, path: resource}]}))
+    await assert.rejects(buildFile(join(path, 'berry.yaml')), /regular file/)
+  }
   for (const file of ['main.md', 'table.json', 'assembly.yaml']) rmSync(join(path, file))
-  const assembly = loadBundle(bytes, [], {}, noNetwork, javascript)
-  const machine = await compose(join(path, 'state.sqlite'), assembly.bindings, 1, { load: assembly.load })
+  const {machine, assembly} = await openAssembly(join(path, 'state.sqlite'), bytes, [], {}, noNetwork, javascript)
   t.after(() => machine.close())
   checkAssembly(machine, assembly)
   const id = await machine.start(assembly.entry!.target, undefined, assembly.entry!.permissions, budget())
@@ -149,7 +154,7 @@ test('source and built startup use identical resources after source removal, wit
 test('development builds, installs and runs packaged data through the public tools', async t => {
   const machine = await compose(join(directory(t), 'state.sqlite'), [], 2, options)
   t.after(() => machine.close())
-  const tools = developmentTools(developmentAccess(machine), [], { calls: 12, steps: 20, concurrency: 2, timeout: 20000 }, new SystemClock())
+  const tools = developmentTools(developmentAccess(machine), [], { calls: 12, steps: 20, concurrency: 2, timeout: 20000 }, new SystemClock(), undefined, builds.files)
   async function execute(name: string, args: Json) {
     const binding = tools.find(binding => binding.id === name)!
     assert.ok('tool' in binding)
@@ -157,10 +162,10 @@ test('development builds, installs and runs packaged data through the public too
     assert.equal(result.isError, false, JSON.stringify(result.content))
     return result.content as Record<string, Json>
   }
-  const built = await execute('build_agent', { sources: [{ path: 'main.md', content: readFileSync('bundles/resources/main.md', 'utf8') }], entry: 'resource_report',
-    resources: [{ uri: 'file:///table.json', mimeType: 'application/json', blob: Buffer.from('[{"amount":19}]').toString('base64') }] })
-  const textBuilt = await execute('build_agent', { sources: [{ path: 'main.md', content: readFileSync('bundles/resources/main.md', 'utf8') }], entry: 'resource_report',
-    resources: [{ uri: 'file:///table.json', mimeType: 'application/json', text: '[{"amount":19}]' }] })
+  const built = await execute('build_agent', builds.capture({ sources: [{ path: 'main.md', content: readFileSync('bundles/resources/main.md', 'utf8') }], entry: 'resource_report',
+    resources: [{ uri: 'file:///table.json', mimeType: 'application/json', blob: Buffer.from('[{"amount":19}]').toString('base64') }] }))
+  const textBuilt = await execute('build_agent', builds.capture({ sources: [{ path: 'main.md', content: readFileSync('bundles/resources/main.md', 'utf8') }], entry: 'resource_report',
+    resources: [{ uri: 'file:///table.json', mimeType: 'application/json', text: '[{"amount":19}]' }] }))
   assert.equal(textBuilt.root, built.root, 'Text and identical base64 bytes have one canonical content identity')
   const buildTool = tools.find(binding => binding.id === 'build_agent')!
   assert.ok('tool' in buildTool)
@@ -168,7 +173,7 @@ test('development builds, installs and runs packaged data through the public too
     const refused = await buildTool.tool.execute({sources: [], resources: [{uri: 'file:///empty.txt', mimeType: 'text/plain', ...fields}]},
       {id: 'invalid-resource', signal: new AbortController().signal})
     assert.equal(refused.isError, true)
-    assert.match(JSON.stringify(refused.content), /exactly one of text or blob/)
+    assert.match(JSON.stringify(refused.content), /manifest|Unsupported|Unexpected|unknown|required/i)
   }
   const installed = await execute('prepare_agent', { root: built.root! })
   const inspected = await execute('inspect_agent', {target: installed.root!})

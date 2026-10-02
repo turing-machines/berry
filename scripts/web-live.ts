@@ -1,3 +1,5 @@
+import {workspaceBuildInput} from '../composition/build.ts'
+import {stringify} from 'yaml'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -80,7 +82,7 @@ try {
       const open = () => compose(`${path}.sqlite`, machine => {
         hosting = new Hosting(machine, clock, workspace, {PATH: process.env.PATH ?? ''})
         bindings = [...catalog.bindings, ...stateTools(machine.state!, 'user'), ...hosting.bindings,
-          ...developmentTools(developmentAccess(machine), grants, {calls: 64, steps: 192, concurrency: 2, timeout: 300000}, clock)]
+          ...developmentTools(developmentAccess(machine), grants, {calls: 64, steps: 192, concurrency: 2, timeout: 300000}, clock, undefined, workspaceBuildInput(workspace))]
         return bindings
       }, 2, {load: compositionLoader(catalog, grants, code)})
       let machine = await open(), host: Host | undefined
@@ -120,8 +122,11 @@ try {
           return result.content as any
         }
         if (item.name !== 'process') {
-          const built = await call('build_agent', {sources: authored.sources, ...(authored.entry ? {entry: authored.entry} : {}), requirements: authored.requirements,
-            resources: authored.files.map(file => ({uri: `file:///${file.path}`, mimeType: file.mimeType, blob: Buffer.from(file.text).toString('base64')}))})
+          const resources = authored.files.map(file => ({uri: `file:///${file.path}`, mimeType: file.mimeType, path: '../' + file.path}))
+          for (const file of authored.files) await workspace.write(file.path, file.text, undefined, new AbortController().signal)
+          for (const source of authored.sources) await workspace.write('native/' + source.path, source.content, undefined, new AbortController().signal)
+          await workspace.write('native/berry.yaml', stringify({...(authored.entry ? {entry: authored.entry} : {}), resources}), undefined, new AbortController().signal)
+          const built = await call('build_agent', {manifest: 'native/berry.yaml'})
           installation = (await call('prepare_agent', {root: built.root, permissions: authored.requirements})).root
         }
         let port = 0
@@ -131,7 +136,7 @@ try {
           await new Promise<void>(resolve => reservation.close(() => resolve()))
           for (const file of authored.files) {
             await workspace.createDirectory(dirname(file.path), new AbortController().signal)
-            await workspace.write(file.path, file.text, undefined, new AbortController().signal)
+            if (item.name === 'process') await workspace.write(file.path, file.text, undefined, new AbortController().signal)
           }
           const service = await call('start_service', {name: processIO ? 'Photo diary process' : 'Process counter', command: process.execPath, args: ['server.mjs', String(port)], url: `http://127.0.0.1:${port}/`, restore: true})
           serviceId = service.id

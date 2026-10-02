@@ -1,8 +1,16 @@
 models:
   catalog: models.yaml
-  connections: [openrouter-haiku, openrouter-jev]
-routines: [../bundles/revision]
+  connections:
+    - openrouter-haiku
+    - openrouter-jev
 entry: revise
-exports: [prepare_revision]
-permissions: [generator, classify, prepare_revision, openrouter-haiku, openrouter-jev]
-limits: {calls: 12, steps: 24, concurrency: 2, timeout: 60000}
+permissions:
+  - openrouter-haiku
+  - openrouter-jev
+limits:
+  calls: 12
+  steps: 24
+  concurrency: 2
+  timeout: 60000
+installations:
+  revise: ../bundles/revision/berry.yaml

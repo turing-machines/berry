@@ -9,8 +9,7 @@ import { once } from 'node:events'
 import { DatabaseSync } from 'node:sqlite'
 import { token } from './fixtures/server-bindings.ts'
 import { components } from '../composition/components.ts'
-import { buildAssembly, loadAssembly } from '../composition/assembly.ts'
-import { compose } from '../composition/compose.ts'
+import { buildAssembly, openAssembly } from '../composition/assembly.ts'
 
 async function launch(t: TestContext, args: string[], environment: NodeJS.ProcessEnv = {}) {
   const child = spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...environment } })
@@ -127,7 +126,7 @@ test('the composition entrypoint serves a built bundle after source removal with
   const assembly = join(w.directory, 'assembly.yaml')
   writeFileSync(assembly, 'components: [text-report, word-count]\nentry: text-report\npermissions: [word-count]\nlimits:\n  calls: 4\n  steps: 8\n  concurrency: 2\n  timeout: 10000\n')
   const bundle = join(w.directory, 'startup.bundle')
-  writeFileSync(bundle, buildAssembly(assembly))
+  writeFileSync(bundle, await buildAssembly(assembly))
   unlinkSync(assembly)
   const host = await launch(t, [resolve('composition/serve.ts'), w.state, '--bundle', bundle], {
     BERRY_SERVER_TOKEN: token, BERRY_SERVER_PORT: '0', OPENROUTER_API_KEY: '', ANTHROPIC_API_KEY: '',
@@ -149,8 +148,7 @@ test('the composition entrypoint serves a built bundle after source removal with
 test('server startup refuses changed active grants before listening or advancing the journal', async t => {
   const w = workspace(t)
   const installed = await components()
-  const assembly = loadAssembly('assemblies/text.yaml', installed.bindings, {}, fetch)
-  const machine = await compose(w.state, assembly.bindings, 2)
+  const {machine, assembly} = await openAssembly(w.state, await buildAssembly('assemblies/text.yaml'), installed.bindings, {}, fetch)
   await machine.start(assembly.entry!.target, 'pending', assembly.entry!.permissions,
     { calls: 8, steps: 16, concurrency: 2, deadline: Date.now() + 10000 })
   await machine.close()
@@ -168,19 +166,22 @@ test('the shipped assistant assembly boots and reopens its idle conversation wit
   const w = workspace(t)
   // Both starts use one immutable revision even while source authoring proceeds.
   const bundle = join(w.directory, 'assistant.bundle')
-  writeFileSync(bundle, buildAssembly('assemblies/assistant.yaml'))
+  writeFileSync(bundle, await buildAssembly('assemblies/assistant.yaml'))
   const args = ['composition/serve.ts', w.state, '--bundle', bundle]
   const environment = { BERRY_SERVER_TOKEN: token, BERRY_SERVER_PORT: '0', OPENROUTER_API_KEY: 'fixture-not-used' }
   const first = await launch(t, args, environment)
   assert.ok(first.executionId)
   const metadata = await first.request('/machine')
   assert.equal(metadata.executionId, first.executionId)
+  assert.deepEqual(metadata.agents.map((agent: {name: string}) => agent.name).sort(), ['agent_builder', 'assistant'])
+  assert.equal(metadata.agents.every((agent: {available: boolean}) => agent.available), true)
   let view = await first.request('/executions/' + encodeURIComponent(first.executionId))
   for (let attempt = 0; !view.waitingInput && attempt < 100; attempt++) {
     await new Promise(resolve => setTimeout(resolve, 10))
     view = await first.request('/executions/' + encodeURIComponent(first.executionId))
   }
-  assert.equal(view.target.id, 'assistant')
+  assert.equal(view.target.definition.name, 'assistant')
+  assert.equal(metadata.agents.find((agent: {id: string}) => agent.id === metadata.entry)?.target, view.target.id)
   assert.equal(view.waitingInput, true)
   assert.deepEqual(view.calls, [])
   first.child.kill('SIGKILL')

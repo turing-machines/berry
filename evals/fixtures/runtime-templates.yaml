@@ -7,14 +7,8 @@ components:
   - get_context
   - get_instance_state
   - set_instance_state
-routines:
-  - runtime-templates
 entry: template_trial
 permissions:
-  - template_trial
-  - make_plan
-  - draft
-  - check
   - get_context
   - get_instance_state
   - set_instance_state
@@ -25,3 +19,5 @@ limits:
   steps: 64
   concurrency: 2
   timeout: 180000
+installations:
+  template_trial: runtime-templates/berry.yaml

@@ -1,7 +1,8 @@
 import { readFileSync, statSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Api } from '../shared/api.ts'
-import { buildFile } from '../../composition/build.ts'
+import { resolve } from 'node:path'
+import { buildManifest, localBuildInput } from '../../composition/build.ts'
 import { buildAssembly } from '../../composition/assembly.ts'
 import { compose } from '../../composition/compose.ts'
 import { bundleLimits, importBundle, validateBundleLimits } from '../../machine/memory/bundle.ts'
@@ -10,7 +11,7 @@ import { writeBundle } from './export.ts'
 import {acquirePackage, type PackageInput} from '../../composition/package.ts'
 
 const usage = `Usage: cli <command> [arguments]
-  build <composition.yaml> <bundle>        Compile native content locally
+  build <berry.yaml> <bundle>              Compile native content locally
   build-assembly <assembly.yaml> <bundle>  Compile machine configuration locally
   pack <file-or-https-url> <bundle>        Capture content into a portable package
   restore <archive> <empty-state>          Restore offline into empty storage
@@ -28,6 +29,8 @@ const usage = `Usage: cli <command> [arguments]
   export <file> [root] [--max-bytes <n>] [--max-values <n>]
 
 Remote commands use BERRY_MACHINE_URL and BERRY_SERVER_TOKEN (or --url).
+build discovers Tool contracts from that machine when connected, or from
+--catalog @targets.json offline (the output of targets). No work is started.
 pack/admit accept --format bundle|skill|agent-plugin, --package <JSON>,
 and --integrity sha256:<hex>. Skill releases require package name and version.
 JSON arguments may be @file. Invocations return a durable receipt immediately.
@@ -56,7 +59,8 @@ try {
       inspect: [1], calls: [1], wait: [1], read: [1], send: [1], resource: [1], value: [1], resume: [1], cancel: [1], select: [3], reconcile: [2], export: [1, 2]}
     if (!arity[command]?.includes(args.length)) throw new Error(usage)
     const offline = ['build', 'build-assembly', 'pack', 'restore'].includes(command)
-    const allowed = [...(!offline ? ['--url'] : []),
+    const allowed = [...(!offline || command === 'build' ? ['--url'] : []),
+      ...(command === 'build' ? ['--catalog'] : []),
       ...(['pack', 'admit'].includes(command) ? ['--format', '--package', '--integrity'] : []),
       ...(['export', 'restore'].includes(command) ? ['--max-bytes', '--max-values'] : []),
       ...(['invoke', 'start', 'send'].includes(command) ? ['--request-id', '--input'] : []),
@@ -84,7 +88,29 @@ try {
     }
     let result: unknown
     if (command === 'build' || command === 'build-assembly') {
-      const bytes = command === 'build' ? buildFile(args[0]!) : buildAssembly(args[0]!)
+      let external: string[] = []
+      let connected: Api | undefined
+      if (command === 'build') {
+        const url = options.get('--url') ?? process.env.BERRY_MACHINE_URL, token = process.env.BERRY_SERVER_TOKEN
+        if (options.has('--url') && !token) throw new Error('Set BERRY_SERVER_TOKEN to use the selected build machine')
+        connected = url && token ? new Api({url, token}, fetch) : undefined
+        const catalog = options.has('--catalog') ? json('--catalog') : connected ? await connected.targets(abort.signal) : []
+        if (!Array.isArray(catalog) || catalog.some(item => !item || typeof item !== 'object' || !('id' in item) || typeof item.id !== 'string'
+          || !('kind' in item) || !['tool', 'step'].includes(String(item.kind)))) throw new Error('Build catalog must contain published targets from the targets command')
+        external = catalog.filter(item => 'kind' in item && item.kind === 'tool').map(item => (item as {id: string}).id)
+      }
+      const bytes = command === 'build' ? await buildManifest(resolve(args[0]!), {...localBuildInput,
+        ...(connected ? {content: async (root: string) => {
+          const chunks: Uint8Array[] = []
+          let size = 0
+          for await (const chunk of connected!.export(root, abort.signal, bundleLimits)) {
+            size += chunk.byteLength
+            if (size > bundleLimits.bytes) throw new Error('Imported bundle exceeds build limit')
+            chunks.push(chunk)
+          }
+          return Buffer.concat(chunks)
+        }} : {}),
+      }, external, abort.signal) : await buildAssembly(args[0]!)
       await writeBundle(args[1]!, [bytes], abort.signal)
       result = {root: importBundle(bytes).root, file: args[1]}
     } else if (command === 'pack') {

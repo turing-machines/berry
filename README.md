@@ -200,7 +200,7 @@ prints a readiness JSON containing its URL. In another terminal:
 export BERRY_MACHINE_URL=http://127.0.0.1:8080
 npm run cli -- info
 npm run cli -- targets
-npm run cli -- build examples/echo/composition.yaml /tmp/echo-v1.bundle
+npm run cli -- build examples/echo/berry.yaml /tmp/echo-v1.bundle
 npm run cli -- admit /tmp/echo-v1.bundle
 npm run cli -- prepare <content-root> --permissions '[]'
 npm run cli -- invoke <prepared-root> echo --request-id echo-v1-1 --input '{"name":"Ada"}'
@@ -217,6 +217,28 @@ through this workflow and native composition authoring.
 The same machine operations serve external clients and its own development
 composition. CLI execution and observation never reopen the server's database.
 The graph, grants, journal and scheduler retain one owner.
+
+Native authoring starts with a YAML manifest beside the source files. The minimal
+application is `entry: echo`, where `echo` is a declared frontmatter name, not a
+filename. Optional `exports`, `imports`, `resources`, `interfaces` and `package`
+describe its public surface and retained content. Source scope is the manifest
+directory; Tool requirements are derived against the connected machine's catalog
+(or `build --catalog @targets.json` offline). No `main.md` convention is required.
+
+Host assemblies choose resources and default installations separately:
+
+```yaml
+installations:
+  assistant: ../bundles/assistant/berry.yaml
+  agent-builder: ../bundles/agent-builder/berry.yaml
+entry: assistant
+startup: true
+```
+
+This is the shipped desktop selection. Both applications are installed on a fresh
+machine; only its declared startup is opened. Host startup never overwrites an
+existing selection, including a removal. Replacing source files does not update
+an accepted installation: build, prepare and explicitly select the new revision.
 
 | Operation | Effect |
 | --- | --- |

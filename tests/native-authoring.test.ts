@@ -13,7 +13,7 @@ import {composeRoutines} from '../composition/native.ts'
 import {ModelCatalog} from '../machine/models/catalog.ts'
 import {JavaScript} from '../adapters/code/javascript.ts'
 import {setup, limits} from './helpers.ts'
-import {loadSources} from '../composition/load.ts'
+import {SourceCapture} from '../composition/build.ts'
 import {parseSource} from '../native/parse.ts'
 import {toolNames, nextNames} from '../native/links.ts'
 
@@ -46,10 +46,10 @@ test('complete authoring examples compile together and every classifier schema m
   assert.ok(composition.routines.some(routine => routine.definition.name === 'choose_guidance' && routine.next === 'load'))
 })
 
-test('every builder author receives the language reference before making a model decision', () => {
-  const sources = [...loadSources('bundles/agent-builder'), ...loadSources('bundles/environment.md')]
+test('every builder author receives the language reference before making a model decision', async () => {
+  const sources = [...await new SourceCapture().sources('bundles/agent-builder'), {path: 'environment.md', content: readFileSync('bundles/environment/environment.md', 'utf8')}]
   // These guides reference the ordinary UI selector, supplied by the host bundle.
-  sources.push(...loadSources('bundles/gen-ui.md'), ...loadSources('bundles/ui'))
+  sources.push(...(await new SourceCapture().sources('bundles/ui')))
   const definitions = sources.filter(item => item.path.endsWith('.md')).map(item => parseSource(item.content, []))
   const names = new Set(definitions.map(item => item.definition.name))
   const requirements = [...new Set(definitions.flatMap(item => [...toolNames(item), ...nextNames('next' in item ? item.next : undefined)]))].filter(name => !names.has(name) && name !== 'load')

@@ -2,6 +2,4 @@ package:
   name: example/greeting
   version: 1.0.0
   description: A portable greeting release.
-routines:
-  - ../echo/echo.md
 entry: echo

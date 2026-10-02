@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync} from 'node:fs'
+import {mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync} from 'node:fs'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {cli, machineClient} from './fixtures/cli.ts'
@@ -24,7 +24,7 @@ test('external author iterates uninstalled revisions through one running machine
   assert.deepEqual(first.machine.executions, [])
   assert.equal((await first.run('targets')).some((item: {id: string}) => item.id === 'word-count'), true)
   const manifest = join(directory, 'composition.yaml'), source = join(directory, 'echo.md')
-  writeFileSync(manifest, 'routines:\n  - echo.md\nentry: echo\n')
+  writeFileSync(manifest, 'entry: echo\n')
   const original = readFileSync('examples/echo/echo.md', 'utf8')
   writeFileSync(source, original)
   const bundle = join(directory, 'first.bundle')
@@ -85,9 +85,21 @@ test('external author iterates uninstalled revisions through one running machine
   writeFileSync(invalid, '[]')
   await assert.rejects(reopened.run('admit', invalid))
   const before = reopened.machine.revision
-  const raw = buildFile(manifest)
+  const raw = await buildFile(manifest)
   await assert.rejects(reopened.api.admit(Buffer.from(new TextDecoder().decode(raw) + '\n'), signal))
   assert.equal(reopened.machine.revision, before)
+  const consumer = join(directory, 'consumer')
+  const selectionsBeforeImport = await reopened.run('installations')
+  mkdirSync(consumer)
+  writeFileSync(join(consumer, 'entry.md'), '---\nname: consumer\ndescription: Call an admitted library.\nlanguage: javascript\ninput: {type: object}\ntools: [greet]\n---\nexport default (input, tools) => tools.greet(input)')
+  writeFileSync(join(consumer, 'berry.yaml'), stringify({entry: 'consumer', imports: [{name: 'greet', root: built.root, export: 'echo'}]}))
+  const imported = await reopened.run('build', join(consumer, 'berry.yaml'), join(directory, 'consumer.bundle'))
+  const admitted = await reopened.run('admit', join(directory, 'consumer.bundle'))
+  assert.equal(admitted.root, imported.root)
+  const recipient = await reopened.run('prepare', imported.root, '--permissions', '[]')
+  const result = await reopened.run('invoke', recipient.root, 'consumer', '--request-id', 'import', '--input', '{"name":"Ada"}')
+  assert.deepEqual((await reopened.run('wait', result.executionId)).outcome.content, {message: 'Hello, Ada!'})
+  assert.deepEqual(await reopened.run('installations'), selectionsBeforeImport, 'Connected compilation reads content without changing membership')
   const duplicate = await cli(['build', manifest, bundle], {}, false)
   assert.match(duplicate, /EEXIST/)
   assert.ok(existsSync(bundle))
@@ -99,7 +111,7 @@ test('a content-only UI bundle is built, prepared and mounted through owner HTTP
   const host = await machineClient(t, join(directory, 'state.sqlite'))
   const manifest = join(directory, 'composition.yaml'), bundle = join(directory, 'ui.bundle')
   writeFileSync(join(directory, 'index.html'), '<!doctype html><html><head><title>Packaged UI</title></head><body><h1>Independent interface</h1></body></html>')
-  writeFileSync(manifest, stringify({entry: null, resources: [{uri: 'file:///index.html', mimeType: 'text/html', path: 'index.html'}],
+  writeFileSync(manifest, stringify({resources: [{uri: 'file:///index.html', mimeType: 'text/html', path: 'index.html'}],
     interfaces: [{name: 'example', title: 'Packaged UI', fallback: 'Independent interface', format: 'html', index: 'file:///index.html', actions: []}]}))
   await host.run('build', manifest, bundle)
   const content = await host.run('admit', bundle)

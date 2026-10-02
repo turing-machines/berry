@@ -29,7 +29,8 @@ its grant. Use the receiving Tool definitions and native authoring reference;
 never infer a host API from an example name. A source declares its full logical
 name in frontmatter; use its final segment as the filename. For example,
 patterns/react.md declares name: patterns.react. Directories do not assign names.
-Composition manifests identify entry, exports and requirements separately.
+Composition manifests identify entry and public exports. Tool requirements are
+derived from the connected definitions against the supplied machine catalog.
 The repository compiles all these examples and checks their classifier mappings.
 Compilation establishes syntax and links, not live task quality.
 

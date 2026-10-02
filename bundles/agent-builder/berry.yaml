@@ -1,0 +1,8 @@
+entry: agent_builder
+imports:
+  - name: environment
+    manifest: ../environment/berry.yaml
+    export: environment
+  - name: gen_ui
+    manifest: ../ui/berry.yaml
+    export: gen_ui

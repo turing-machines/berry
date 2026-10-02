@@ -26,12 +26,12 @@ try {
     ...(process.env.ANTHROPIC_API_KEY ? { anthropic: process.env.ANTHROPIC_API_KEY } : {}),
   }
   const bytes = bundlePath ? readFileSync(bundlePath)
-    : buildAssembly(declaration ?? fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url)))
+    : await buildAssembly(declaration ?? fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url)))
   const { machine, assembly } = await openAssembly(state, bytes, installed.bind, keys, fetch, installed.code, installed.environment, installed.files)
   let executionId: string | undefined
   try {
     executionId = (await startAssembly(machine, assembly, Date.now()))
-    host = new Host(machine, { entry: assembly.entry, exports: assembly.exports, limits: assembly.limits, token,
+    host = new Host(machine, { entry: assembly.entry, limits: assembly.limits, token,
       ...(process.env.BERRY_CLIENT_ORIGIN === undefined ? {} : { clientOrigin: process.env.BERRY_CLIENT_ORIGIN }),
       ...(executionId === undefined ? {} : { executionId }) }, new SystemClock(), installed.resources)
   } catch (error) {

@@ -8,7 +8,7 @@ const allowance = (now: number) => ({calls:8,steps:24,concurrency:1,deadline:now
 
 test('instance input deduplicates through terminal successors, rejects changed bytes and never selects a child or renewed deadline', async t => {
   const f = await instanceUIFixture();t.after(f.close)
-  const id = await f.agents.start(f.entry.target,undefined,'input'), limits = allowance(f.clock.now())
+  const id = await f.start('input'), limits = allowance(f.clock.now())
   const receipt = await f.machine.sendInstance(id,{id:'once',content:'load'},limits)
   await f.machine.cancel(id)
   const second = await f.machine.sendInstance(id,{id:'next',content:'load'},limits)
@@ -28,7 +28,7 @@ test('instance input deduplicates through terminal successors, rejects changed b
 test('input delivery recovers across continuation and port append acknowledgement gaps using the same recorded deadline', async t => {
   for (const offset of [0,1]) for (const after of [false,true]) {
     const store = new FaultStore(), f = await instanceUIFixture(store);t.after(f.close)
-    const id = await f.agents.start(f.entry.target,undefined,'input'), limits = allowance(f.clock.now())
+    const id = await f.start('input'), limits = allowance(f.clock.now())
     await f.machine.cancel(id)
     store.failAt = f.machine.revision+offset;store.after=after
     await assert.rejects(f.machine.sendInstance(id,{id:'once',content:'load'},limits),/failure|acknowledgement/)

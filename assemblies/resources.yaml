@@ -1,8 +1,9 @@
-routines: [../bundles/resources/main.md]
-resources:
-  - uri: file:///table.json
-    mimeType: application/json
-    path: ../bundles/resources/table.json
 entry: resource_report
 permissions: []
-limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}
+limits:
+  calls: 4
+  steps: 8
+  concurrency: 1
+  timeout: 10000
+installations:
+  resource_report: ../bundles/resources/berry.yaml

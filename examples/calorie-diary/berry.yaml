@@ -1,11 +1,6 @@
-routines:
-  - agent
 entry: calorie_tracker
 exports:
   - diary
-requirements:
-  - get_state
-  - set_state
 resources:
   - uri: file:///index.html
     mimeType: text/html

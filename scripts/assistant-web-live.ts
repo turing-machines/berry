@@ -28,7 +28,7 @@ writeFileSync(join(directory, 'goal.txt'), goal)
 const installed = await components({workspace, state, environment: {PATH: process.env.PATH ?? '', LANG: 'C.UTF-8'}})
 const requests: {model: string; maxOutputTokens: number; status: number}[] = []
 let budgetError = ''
-const opened = await openAssembly(state, buildAssembly('assemblies/assistant.yaml'), installed.bind,
+const opened = await openAssembly(state, await buildAssembly('assemblies/assistant.yaml'), installed.bind,
   {openrouter: process.env.OPENROUTER_API_KEY}, async (url, init) => {
     if (requests.length >= 64) {
       budgetError = 'Evaluation provider request budget exhausted (64); this is not a provider HTTP error'
@@ -44,7 +44,7 @@ const opened = await openAssembly(state, buildAssembly('assemblies/assistant.yam
 const {machine} = opened
 const assembly = {...opened.assembly, limits: {calls: 192, steps: 512, concurrency: 2, timeout: 600000}}
 const id = (await startAssembly(machine, assembly, Date.now()))!
-const host = new Host(machine, {entry: assembly.entry, exports: assembly.exports, limits: assembly.limits,
+const host = new Host(machine, {entry: assembly.entry, limits: assembly.limits,
   token: randomBytes(32).toString('hex'), executionId: id}, new SystemClock(), installed.resources)
 const browser = await chromium.launch({headless: true, channel: 'chromium'})
 const page = await browser.newPage(), errors: string[] = [], responses: {url: string; status: number}[] = []

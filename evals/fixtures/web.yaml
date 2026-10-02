@@ -2,8 +2,6 @@ components:
   - web_search
   - web_fetch
   - web_preview
-routines:
-  - web.md
 entry: web
 permissions:
   - web_search
@@ -14,3 +12,5 @@ limits:
   steps: 32
   concurrency: 2
   timeout: 120000
+installations:
+  web: web/berry.yaml

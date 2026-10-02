@@ -6,10 +6,11 @@ import * as ts from 'typescript/unstable/ast'
 const root = process.cwd()
 const roots = ['machine', 'server', 'adapters', 'native', 'bundles', 'composition', 'utils', 'clients/cli', 'bench/terminal-bench/src']
 const graph = new Map<string, string[]>()
-const nativeIntegrations = new Set(['composition/assembly.ts', 'composition/build.ts', 'composition/load.ts',
+const nativeIntegrations = new Set(['composition/build.ts',
   'composition/native.ts', 'composition/development.ts', 'composition/package.ts'])
 const languageIndependent = ['composition/context.ts', 'composition/ui-host.ts', 'composition/ui-actions.ts',
-  'composition/ui-responses.ts', 'composition/hosting.ts', 'composition/instance.ts']
+  'composition/ui-responses.ts', 'composition/hosting.ts', 'composition/instance.ts',
+  'composition/compose.ts', 'composition/communication.ts', 'composition/service-connections.ts']
 
 function files(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap(entry => entry.isDirectory()

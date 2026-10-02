@@ -1,3 +1,4 @@
+import {buildFixture} from './fixtures/build.ts'
 import { developmentAccess } from '../composition/development.ts'
 import { after, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
@@ -7,7 +8,7 @@ import { join } from 'node:path'
 import { stringify } from 'yaml'
 import { JavaScript } from '../adapters/code/javascript.ts'
 import { compose } from '../composition/compose.ts'
-import { buildAssembly, loadBundle, checkAssembly } from '../composition/assembly.ts'
+import { buildAssembly, openAssembly, checkAssembly } from '../composition/assembly.ts'
 import { ModelCatalog } from '../machine/models/catalog.ts'
 import { address, type Json } from '../machine/memory/value.ts'
 import { reference } from '../machine/memory/memory.ts'
@@ -39,6 +40,8 @@ function delegate(name: string, target: string): Source {
 const library = (suffix = '') => buildComposition([delegate('check', 'private'), code('private', echo(suffix))], null, ['check'])
 const agent = (name: string, bundle: Uint8Array, exported = 'check') => buildComposition([delegate(name, 'validate')], name, [], [],
   [{ name: 'validate', bundle, export: exported }])
+
+const builds = buildFixture()
 
 test('two agents reuse one installed library identity; revisions, reopening and portable exchange retain exact dependencies', async t => {
   const path = join(directory(t), 'state.sqlite'), options = { load: compositionLoader(catalog, [], javascript) }
@@ -142,7 +145,7 @@ test('development build imports an accepted installation without copying its gra
   const machine = await compose(join(directory(t), 'state.sqlite'), [], 2, { load: compositionLoader(catalog, [], javascript) })
   try {
     const root = await machine.prepare(library(' installed'), [])
-    const tools = developmentTools(developmentAccess(machine), [], { calls: 12, steps: 20, concurrency: 2, timeout: 20000 }, new SystemClock())
+    const tools = developmentTools(developmentAccess(machine), [], { calls: 12, steps: 20, concurrency: 2, timeout: 20000 }, new SystemClock(), undefined, builds.files)
     async function execute(name: string, args: Json) {
       const binding = tools.find(binding => binding.id === name)!
       assert.ok('tool' in binding)
@@ -150,8 +153,8 @@ test('development build imports an accepted installation without copying its gra
       assert.equal(result.isError, false, JSON.stringify(result.content))
       return result.content as Record<string, Json>
     }
-    const built = await execute('build_agent', { sources: [delegate('agent', 'validate')], entry: 'agent',
-      imports: [{ name: 'validate', root, export: 'check' }] })
+    const built = await execute('build_agent', builds.capture({ sources: [delegate('agent', 'validate')], entry: 'agent',
+      imports: [{ name: 'validate', root, export: 'check' }] }))
     const installed = await execute('prepare_agent', { root: built.root! })
     const started = await execute('start_agent', { root: installed.root!, entry: 'agent', input: 'Development' })
     assert.deepEqual(await machine.run(started.executionId as string), { status: 'completed', content: 'Development installed' })
@@ -164,14 +167,13 @@ test('startup loads the same imported code closure after all original source and
   const path = directory(t)
   writeFileSync(join(path, 'library.bundle'), library(' startup'))
   writeFileSync(join(path, 'main.md'), delegate('main', 'validate').content)
-  writeFileSync(join(path, 'machine.yaml'), stringify({ routines: ['main.md'], entry: 'main', permissions: [],
-    imports: [{ name: 'validate', bundle: 'library.bundle', export: 'check' }],
+  writeFileSync(join(path, 'berry.yaml'), stringify({entry: 'main', imports: [{name: 'validate', bundle: 'library.bundle', export: 'check'}]}))
+  writeFileSync(join(path, 'machine.yaml'), stringify({ installations: {main: 'berry.yaml'}, entry: 'main', permissions: [],
     limits: { calls: 12, steps: 20, concurrency: 2, timeout: 20000 } }))
-  const bytes = buildAssembly(join(path, 'machine.yaml'))
+  const bytes = await buildAssembly(join(path, 'machine.yaml'))
   for (const name of ['main.md', 'library.bundle', 'machine.yaml']) rmSync(join(path, name))
-  assert.throws(() => loadBundle(bytes, [], {}, async () => { throw new Error('Unexpected network') }), /runtime is unavailable/)
-  const assembly = loadBundle(bytes, [], {}, async () => { throw new Error('Unexpected network') }, javascript)
-  const machine = await compose(join(path, 'state.sqlite'), assembly.bindings, 2, { load: assembly.load })
+  await assert.rejects(() => openAssembly(join(path, 'refused.sqlite'), bytes, [], {}, async () => { throw new Error('Unexpected network') }), /runtime is unavailable/)
+  const {machine, assembly} = await openAssembly(join(path, 'state.sqlite'), bytes, [], {}, async () => { throw new Error('Unexpected network') }, javascript)
   try {
     checkAssembly(machine, assembly)
     const id = await machine.start(assembly.entry!.target, 'Loaded', assembly.entry!.permissions, budget())

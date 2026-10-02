@@ -10,9 +10,9 @@ import { token } from './server-bindings.ts'
 
 export async function machineClient(t: TestContext, state: string, source = 'assemblies/machine.yaml', network: typeof fetch = fetch, keys: Record<string, string> = {}) {
   const installed = await components()
-  const {machine, assembly} = await openAssembly(state, buildAssembly(source), installed.bind, keys, network, installed.code)
+  const {machine, assembly} = await openAssembly(state, await buildAssembly(source), installed.bind, keys, network, installed.code)
   const executionId = await startAssembly(machine, assembly, Date.now())
-  const host = new Host(machine, {entry: assembly.entry, exports: assembly.exports, limits: assembly.limits, token,
+  const host = new Host(machine, {entry: assembly.entry, limits: assembly.limits, token,
     ...(executionId ? {executionId} : {})}, new SystemClock(), installed.resources)
   const url = await host.listen()
   const close = async () => { try { await host.close() } finally { await installed.close() } }

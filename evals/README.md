@@ -26,6 +26,14 @@ request retry, independent input and reopening SQLite history. `resident` checks
 ten isolated contexts, repeated port delivery and reopening while waiting.
 These scenarios require no model credentials and do not grade model quality.
 
+`preinstalled` is a Windows product witness for a fresh packaged machine. It opens
+Agent Builder through Agents, removes its installation, reopens the desktop and
+checks that both opened instances survive while only Assistant remains installed.
+No message is sent and no inference is allowed. The local setup form still needs
+a value: use `OPENROUTER_API_KEY=fixture-no-inference` for this scenario and pass a
+completed `--desktop` distribution. State, credentials and windows remain inside
+the evaluator's isolated profile.
+
 `evals/scenarios/startup-stress.ts` measures reopening and resetting isolated
 SQLite histories. Input fields are `records` (up to 100000), `perExecution`
 (one long execution or distributed records), and optional `payloadBytes`

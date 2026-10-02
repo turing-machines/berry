@@ -218,7 +218,7 @@ test('CLI and in-machine authoring produce the same release and execute it on a 
   const source = code('echo', 'export default function(input) {return input}')
   const manifest = join(directory, 'composition.yaml'), bundle = join(directory, 'echo.bundle')
   writeFileSync(join(directory, source.path), source.content)
-  writeFileSync(manifest, stringify({routines: [source.path], entry: 'echo', package: metadata}))
+  writeFileSync(manifest, stringify({entry: 'echo', package: metadata}))
   const built = await cli(['build', manifest, bundle])
   const host = await machineClient(t, join(directory, 'receiver.sqlite'))
   const admitted = await host.run('admit', bundle)
@@ -226,13 +226,14 @@ test('CLI and in-machine authoring produce the same release and execute it on a 
   const tools = developmentTools(developmentAccess(host.machine), [], {calls: 16, steps: 50, concurrency: 2, timeout: 20000}, new SystemClock(), [], {
     version: 'witness', maxBytes: bundleLimits.bytes,
     async read(path) {return {content: readFileSync(join(directory, path)), version: 'file-version'}},
+    async list() {return [{name: source.path, type: 'file'}]},
   })
   async function execute(name: string, input: Json) {
     const binding = tools.find(tool => tool.id === name)!
     assert.ok('tool' in binding)
     return binding.tool.execute(input, {id: name, signal: signal()})
   }
-  assert.deepEqual(await execute('build_agent', {sources: [source], entry: 'echo', package: metadata}), {isError: false, content: admitted})
+  assert.deepEqual(await execute('build_agent', {manifest: 'composition.yaml'}), {isError: false, content: admitted})
   assert.deepEqual(await execute('import_package', {path: 'echo.bundle', format: 'bundle'}), {isError: false, content: admitted})
   const skillFile = join(directory, 'sample.skill')
   writeFileSync(skillFile, archive([{name: 'sample/SKILL.md', content: skill()}]))
@@ -244,5 +245,5 @@ test('CLI and in-machine authoring produce the same release and execute it on a 
   const invoked = await host.run('invoke', prepared.root, 'echo', '--request-id', 'package-test', '--input', '"READY"')
   assert.deepEqual((await host.run('wait', invoked.executionId)).outcome, {status: 'completed', content: 'READY'})
   assert.deepEqual(host.machine.selections, [])
-  assert.deepEqual(readFileSync(bundle), Buffer.from(buildFile(manifest)))
+  assert.deepEqual(readFileSync(bundle), Buffer.from(await buildFile(manifest)))
 })

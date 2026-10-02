@@ -80,7 +80,7 @@ test('production compaction uses catalog output allowance and resumes with a rec
   assert.deepEqual(allowances, [8192, 8192, 8192, 8192, 8192])
   const reopened = await compose(join(config.logs, 'machine.sqlite'), [], 1)
   try {
-    assert.equal(reopened.executions.find(execution => execution.target.id === 'compaction')?.outcome?.status, 'completed')
+    assert.equal(reopened.executions.find(execution => execution.target.definition.name === 'compaction')?.outcome?.status, 'completed')
   } finally { await reopened.close() }
 })
 

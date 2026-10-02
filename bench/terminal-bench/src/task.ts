@@ -44,7 +44,7 @@ export async function runTask(config: Configuration, keys: Readonly<{ openrouter
     const declaration = parseYaml(readFileSync(resolve(root, 'assemblies/workspace.yaml'), 'utf8'), 'Invalid workspace assembly') as Record<string, unknown>
     const previous = declaration.models as { connections: string[] }
     declaration.models = { catalog: resolve(root, 'assemblies/models.yaml'), connections: [config.connection] }
-    declaration.routines = (declaration.routines as string[]).map(path => resolve(root, 'assemblies', path))
+    declaration.installations = Object.fromEntries(Object.entries(declaration.installations as Record<string, string>).map(([id, path]) => [id, resolve(root, 'assemblies', path)]))
     declaration.permissions = [...(declaration.permissions as string[]).filter(id => !previous.connections.includes(id)), config.connection]
     declaration.limits = { calls: config.calls, steps: config.steps, concurrency: 2, timeout: Math.max(1, config.deadline - Date.now()) }
     const assemblyPath = resolve(config.logs, 'assembly.yaml')
@@ -66,7 +66,7 @@ export async function runTask(config: Configuration, keys: Readonly<{ openrouter
       // A Request-created dependent signal can detach when its owner is GC'd.
       return send(input, init)
     }
-    const opened = await openAssembly(state, buildAssembly(assemblyPath), bindings, keys, observedFetch)
+    const opened = await openAssembly(state, await buildAssembly(assemblyPath), bindings, keys, observedFetch)
     machine = opened.machine
     const { assembly } = opened
     const { descriptor } = assembly.catalog.resolve({ select: { operation: 'generation' } },

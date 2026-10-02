@@ -43,13 +43,13 @@ try {
     installed = await components({ workspace, state, environment, browser: { headless: false, cdpEndpoint: boot.browserEndpoint },
       ...(boot.credentials.serper ? {web: {serperKey: boot.credentials.serper}} : {}) })
     progress('assembly')
-    const bytes = buildAssembly(fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url)))
+    const bytes = await buildAssembly(fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url)))
     progress('history')
     const { machine, assembly } = await openAssembly(state, bytes, installed.bind, boot.credentials, fetch, installed.code, installed.environment, installed.files)
     try {
       progress('restoring')
       const executionId = await startAssembly(machine, assembly, Date.now(), true)
-      host = new Host(machine, { entry: assembly.entry, exports: assembly.exports, limits: assembly.limits, token, clientOrigin: origin,
+      host = new Host(machine, { entry: assembly.entry, limits: assembly.limits, token, clientOrigin: origin,
         ...(executionId ? { executionId } : {}) }, new SystemClock(), installed.resources,
       () => reset.request(machine.id, machine.generation))
     } catch (error) { await machine.close(); throw error }

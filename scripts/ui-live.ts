@@ -19,7 +19,7 @@ mkdirSync(workspace)
 const installed=await components({workspace,state,environment:{PATH:process.env.PATH??'',LANG:'C.UTF-8'}})
 const requests:{model:string;status:number}[]=[]
 let dispatched=0
-const opened=await openAssembly(state,buildAssembly('assemblies/assistant.yaml'),installed.bind,
+const opened=await openAssembly(state,await buildAssembly('assemblies/assistant.yaml'),installed.bind,
   {openrouter:process.env.OPENROUTER_API_KEY},async(url,init)=>{
     if(++dispatched>16)throw new Error('UI evaluation inference budget exhausted')
     const body=JSON.parse(String(init?.body))
@@ -33,7 +33,7 @@ const assembly={...opened.assembly,limits:{calls:64,steps:256,concurrency:2,time
 const id=(await startAssembly(machine,assembly,Date.now()))!
 const {serveAssets}=await import(new URL('../clients/desktop/assets.mjs',import.meta.url).href)
 const assets=await serveAssets(resolve('clients/app/dist'),0),token=randomBytes(32).toString('hex')
-const host=new Host(machine,{token,entry:assembly.entry,exports:assembly.exports,executionId:id,
+const host=new Host(machine,{token,entry:assembly.entry,executionId:id,
   clientOrigin:assets.url,limits:assembly.limits},new SystemClock(),installed.resources)
 const browser=await chromium.launch({headless:true,channel:'chromium'})
 const page=await browser.newPage({viewport:{width:1100,height:1000}}),errors:string[]=[]

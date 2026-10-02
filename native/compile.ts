@@ -90,8 +90,9 @@ export class Compiler {
     }
     const source = (name: string): SourceDefinition => {
       const found = this.#sources.get(name)
-      if (!found) throw new Error(`Reference requires a source definition: ${name}`)
-      return found.definition
+      const definition = found?.definition ?? imports.get(name)?.source
+      if (!definition) throw new Error(`Reference requires a source definition: ${name}`)
+      return definition
     }
     const expanded = new Map<string, readonly Part[]>()
     const expand = (name: string, stack: readonly string[]): readonly Part[] => {
@@ -107,6 +108,9 @@ export class Compiler {
       }
       const definition = source(name)
       if ('code' in definition) throw new Error('JavaScript source cannot be included as instructions')
+      // Imported instructions are already compiled. Retain their closure through
+      // the import; never reinterpret their expanded text as new source syntax.
+      if (imports.has(name)) return [definition.instructions]
       const lines = definition.instructions.split('\n')
       for (const [index, line] of lines.entries()) {
         if (index) append('\n')
@@ -158,7 +162,7 @@ export class Compiler {
       const definition = source(name), parts = 'code' in definition ? [] : expand(name, [])
       const link = (id: string, location: string): string => {
         try { return resolve(id, name) }
-        catch (error) { throw new Error(`${(error as Error).message}. ${location} must name a supplied routine/import or a declared external requirement. For a machine Tool, declare ${JSON.stringify(id)} in composition requirements; requirements do not grant permissions.`) }
+        catch (error) { throw new Error(`${(error as Error).message}. ${location} must name a supplied definition/import or a Tool in the build catalog. Check the declared name, import the dependency, or provide its published Tool contract to the build. Building never grants permissions.`) }
       }
       const contentNames = new Set(parts.flatMap(part => typeof part === 'string' ? [] : [part.name]))
       for (const reference of this.#sources.get(name)!.references) {
@@ -201,14 +205,17 @@ export class Compiler {
     }
     let resolvedEntry: string | null
     try { resolvedEntry = entry === null ? null : resolve(entry) }
-    catch (error) { throw new Error(`Assembly entry: ${error instanceof Error ? error.message : 'Invalid source reference'}`) }
-    if (resolvedEntry !== null && this.#sources.has(resolvedEntry)) {
-      if (!isRoutine(source(resolvedEntry))) throw new Error('Assembly entry requires a callable routine')
+    catch (error) { throw new Error(`Composition entry: ${error instanceof Error ? error.message : 'Invalid source reference'}`) }
+    if (resolvedEntry !== null) {
+      if (!this.#sources.has(resolvedEntry) || !isRoutine(source(resolvedEntry))) throw new Error('Composition entry requires a callable local definition; call imported routines through that entry')
       selected.add(resolvedEntry)
     }
     const exposed = exports.map(name => resolve(name))
     if (new Set(exposed).size !== exposed.length) throw new Error('Duplicate source exports')
-    for (const name of exposed) { source(name); selected.add(name) }
+    for (const name of exposed) {
+      if (!this.#sources.has(name)) throw new Error('Composition exports require local definitions: ' + name)
+      source(name); selected.add(name)
+    }
     // Iteration observes newly selected dependencies; call cycles need no recursive hashes.
     for (const name of selected) {
       const definition = compile(name)

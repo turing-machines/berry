@@ -1,0 +1,2 @@
+# Independently runnable design-pattern selector over the application's sources.
+entry: choose_pattern

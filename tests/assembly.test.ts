@@ -2,10 +2,10 @@ import { after, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { stringify } from 'yaml'
-import { loadAssembly, checkAssembly, startAssembly } from '../composition/assembly.ts'
+import { buildAssembly, openAssembly, checkAssembly, startAssembly } from '../composition/assembly.ts'
 import { components } from '../composition/components.ts'
 import { compose } from '../composition/compose.ts'
 import type { Binding } from '../machine/control/step.ts'
@@ -14,6 +14,7 @@ import { Control } from '../machine/control/control.ts'
 import { Bindings } from '../machine/control/bindings.ts'
 import { Machine } from '../machine/machine.ts'
 import { FileStore } from '../adapters/stores/file.ts'
+import { MemoryStore } from '../adapters/stores/memory.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 
 const noNetwork: typeof fetch = async () => { throw new Error('Unexpected network request') }
@@ -27,8 +28,17 @@ function fixture(t: TestContext) {
   t.after(() => rmSync(directory, { recursive: true, force: true }))
   const path = join(directory, 'machine.yaml'), state = join(directory, 'state.sqlite')
   const write = (data: unknown) => writeFileSync(path, stringify(data))
-  const load = (installed = installedBase.bindings) => loadAssembly(path, installed, {}, noNetwork)
-  return { directory, path, state, write, load }
+  const open = async (installed = installedBase.bindings, keys = {}, storage: string | MemoryStore = new MemoryStore()) => {
+    const result = await openAssembly(storage, await buildAssembly(path), installed, keys, noNetwork, installedBase.code)
+    t.after(() => result.machine.close())
+    return result
+  }
+  const load = async (installed = installedBase.bindings) => {
+    const {machine, assembly} = await open(installed)
+    await machine.close()
+    return assembly
+  }
+  return { directory, path, state, write, load, open }
 }
 async function records(path: string) {
   const db = new DatabaseSync(path, { readOnly: true })
@@ -39,7 +49,7 @@ async function records(path: string) {
 test('two declarations use the same machine with different entries, permissions and resource limits', async t => {
   const f = fixture(t)
   f.write(base)
-  const first = f.load()
+  const first = await f.load()
   const machine = await compose(f.state, first.bindings, first.limits.concurrency)
   checkAssembly(machine, first)
   const id = await machine.start(first.entry!.target, 'One two three', first.entry!.permissions,
@@ -51,7 +61,7 @@ test('two declarations use the same machine with different entries, permissions 
   const echo: Binding = { id: 'echo', version: '1', definition: { name: 'echo', description: 'Return the supplied input' },
     step: ({ input }) => ({ state: null, consume: [], calls: [], result: { status: 'completed', content: input ?? 'No input' } }) }
   f.write({ components: ['echo'], entry: 'echo', permissions: [], limits: { calls: 0, steps: 1, concurrency: 1, timeout: 5000 } })
-  const second = f.load([...installedBase.bindings, echo])
+  const second = await f.load([...installedBase.bindings, echo])
   const reopened = await compose(f.state, second.bindings, second.limits.concurrency)
   t.after(async () => await reopened.close())
   checkAssembly(reopened, second)
@@ -69,22 +79,20 @@ test('assembly reopen retains bound content and resource readers without grantin
   const f=fixture(t)
   writeFileSync(join(f.directory,'main.md'),'---\nname: main\ndescription: Read owned content when needed.\nlanguage: javascript\ntools: [load, read_resource]\n---\nexport default function(input) { return input }')
   writeFileSync(join(f.directory,'data.json'),'{}')
-  f.write({components:['word-count'],routines:['main.md'],entry:'main',permissions:[],limits:base.limits,
-    resources:[{uri:'file:///data.json',mimeType:'application/json',path:'data.json'}]})
-  const load=()=>loadAssembly(f.path,installedBase.bindings,{},noNetwork,installedBase.code)
-  const assembly=load()
+  writeFileSync(join(f.directory, 'berry.yaml'), stringify({entry:'main', resources:[{uri:'file:///data.json',mimeType:'application/json',path:'data.json'}]}))
+  f.write({components:['word-count'],installations:{main:'berry.yaml'},entry:'main',permissions:[],limits:base.limits})
+  const {machine: first, assembly} = await f.open(installedBase.bindings, {}, f.state)
   for(const name of ['load','read_resource']){
-    const reader=assembly.bindings.find(binding=>('tool' in binding?binding.tool.definition:binding.definition).name===name)!
+    const reader=first.targets.find(target=>target.definition.name===name)!
     assert.ok(reader)
     assert.ok(assembly.entry!.permissions.includes(reader.id))
-    assert.ok(assembly.permissions.includes(reader.id))
+    assert.ok(!assembly.permissions.includes(reader.id), 'Host grants do not duplicate prepared internal capabilities')
   }
   assert.ok(!assembly.permissions.includes('word-count'))
-  const first=await compose(f.state,assembly.bindings,1)
   const id=await first.start(assembly.entry!.target,'Retained work',assembly.entry!.permissions,
     {calls:4,steps:8,concurrency:1,deadline:Date.now()+30000})
   await first.close()
-  const restored=load(),second=await compose(f.state,restored.bindings,1);t.after(()=>second.close())
+  const {machine: second, assembly: restored} = await f.open(installedBase.bindings, {}, f.state)
   checkAssembly(second,restored)
   assert.deepEqual(await second.run(id),{status:'completed',content:'Retained work'})
 })
@@ -108,15 +116,15 @@ test('invalid assembly declarations fail before creating a history file', async 
     { ...base, startup: true },
     { ...base, models: { catalog: 'unused', connections: [] } },
   ]
-  for (const [index, data] of cases.entries()) await t.test(`invalid declaration ${index + 1}`, () => {
+  for (const [index, data] of cases.entries()) await t.test(`invalid declaration ${index + 1}`, async () => {
     f.write(data)
-    assert.throws(() => f.load())
+    await assert.rejects(() => f.load())
     assert.equal(existsSync(f.state), false)
   })
   writeFileSync(f.path, stringify(base) + 'entry: text-report\n')
-  assert.throws(() => f.load(), /Invalid assembly YAML/)
+  await assert.rejects(() => f.load(), /Invalid assembly YAML/)
   writeFileSync(f.path, stringify(base).replace('permissions:\n  - word-count', 'permissions: &grant [word-count]') + 'routines: *grant\n')
-  assert.throws(() => f.load(), /alias/i)
+  await assert.rejects(() => f.load(), /alias/i)
 })
 
 test('startup reuses recorded unfinished work without renewing limits and creates a new execution after termination', async t => {
@@ -125,7 +133,7 @@ test('startup reuses recorded unfinished work without renewing limits and create
     port: { input: true, output: false, limits: { messages: 2, bytes: 1024, pending: 1 } },
     step: () => ({ state: 'waiting', consume: [], calls: [], wait: true }) }
   f.write({ components: ['startup'], entry: 'startup', startup: true, permissions: [], limits: base.limits })
-  const assembly = f.load([startup])
+  const assembly = await f.load([startup])
   const machine = await compose(f.state, assembly.bindings, 2)
   const now = Date.now(), id = (await startAssembly(machine, assembly, now))!
   const original = machine.inspect(id), revision = machine.revision
@@ -146,64 +154,66 @@ test('startup reuses recorded unfinished work without renewing limits and create
   assert.equal(reopened.inspect(next).limits.deadline, now + 3 + assembly.limits.timeout)
 })
 
-test('assembly paths are relative to their file; selected connections retain ports and do not expand with credentials', t => {
+test('assembly paths are relative to their file; selected connections retain ports and do not expand with credentials', async t => {
   const f = fixture(t)
   writeFileSync(join(f.directory, 'models.yaml'), readFileSync('assemblies/models.yaml', 'utf8'))
   writeFileSync(join(f.directory, 'report.md'), readFileSync('bundles/text/report.md', 'utf8'))
+  writeFileSync(join(f.directory, 'berry.yaml'), 'entry: language-report\n')
   const data = { models: { catalog: 'models.yaml', connections: ['openrouter-haiku-stream'] }, components: ['word-count'],
-    routines: ['report.md'], entry: 'language-report', permissions: ['word-count', 'openrouter-haiku-stream'], limits: base.limits }
+    installations: {'language-report': 'berry.yaml'}, entry: 'language-report', permissions: ['word-count', 'openrouter-haiku-stream'], limits: base.limits }
   f.write(data)
-  const assembly = loadAssembly(f.path, installedBase.bindings, { openrouter: 'fixture', anthropic: 'unselected' }, noNetwork)
-  assert.deepEqual(assembly.bindings.map(binding => binding.id), ['word-count', 'openrouter-haiku-stream', 'language-report'])
+  const {assembly, machine} = await f.open(installedBase.bindings, {openrouter: 'fixture', anthropic: 'unselected'})
+  assert.ok(machine.targets.some(target => target.definition.name === 'language-report'))
   const generation = assembly.bindings.find(binding => binding.id === 'openrouter-haiku-stream')!
   assert.deepEqual(generation.port, { input: false, output: true, limits: { messages: 8192, bytes: 8388608, pending: 1 } })
   assert.deepEqual(assembly.entry!.permissions, ['openrouter-haiku-stream', 'word-count'])
-  assert.throws(() => f.load(), /no credentials/)
+  await assert.rejects(() => f.load(), /no credentials/)
   f.write({ ...data, components: ['word-count', 'text-report'], entry: 'text-report',
-    exports: ['language-report'],
-    permissions: [...data.permissions, 'text-report', 'language-report'] })
-  const mixed = loadAssembly(f.path, installedBase.bindings, { openrouter: 'fixture' }, noNetwork)
+    permissions: [...data.permissions, 'text-report'] })
+  const {assembly: mixed, machine: mixedMachine} = await f.open(installedBase.bindings, {openrouter: 'fixture'})
   assert.equal(mixed.entry!.target, 'text-report')
   assert.ok(mixed.entry!.permissions.includes('text-report'))
-  assert.ok(mixed.bindings.some(binding => binding.id === 'language-report'))
+  assert.ok(mixedMachine.targets.some(target => target.definition.name === 'language-report'))
   f.write({ ...data, models: { catalog: 'models.yaml', connections: ['missing'] } })
-  assert.throws(() => f.load(), /Unknown or duplicate selected/)
+  await assert.rejects(() => f.load(), /Unknown or duplicate selected/)
   f.write({ ...data, permissions: ['openrouter-haiku-stream'] })
-  assert.throws(() => loadAssembly(f.path, installedBase.bindings, { openrouter: 'fixture' }, noNetwork), /not granted/)
+  await assert.rejects(() => f.open(installedBase.bindings, {openrouter: 'fixture'}), /not granted/)
   f.write({ ...data, entry: 'missing' })
-  assert.throws(() => loadAssembly(f.path, installedBase.bindings, { openrouter: 'fixture' }, noNetwork), /entry/)
-  f.write({ ...data, routines: ['report.md', resolve('bundles/text/report.md')] })
-  assert.throws(() => loadAssembly(f.path, installedBase.bindings, { openrouter: 'fixture' }, noNetwork), /Duplicate routine/)
+  await assert.rejects(() => f.open(installedBase.bindings, {openrouter: 'fixture'}), /entry/)
+  writeFileSync(join(f.directory, 'duplicate.md'), readFileSync('bundles/text/report.md'))
+  f.write(data)
+  await assert.rejects(() => f.open(installedBase.bindings, {openrouter: 'fixture'}), /Duplicate routine/)
+  rmSync(join(f.directory, 'duplicate.md'))
   f.write({ ...data, models: { catalog: 'models.yaml', connections: ['openrouter-jev'] }, permissions: ['word-count', 'openrouter-jev'] })
-  assert.throws(() => loadAssembly(f.path, installedBase.bindings, { openrouter: 'fixture' }, noNetwork), /No configured model/)
+  await assert.rejects(() => f.open(installedBase.bindings, {openrouter: 'fixture'}), /No configured model/)
   assert.equal(existsSync(f.state), false)
 })
 
 test('changed active targets and revoked grants refuse continuation without rewriting history', async t => {
   const f = fixture(t)
   f.write(base)
-  const assembly = f.load()
+  const assembly = await f.load()
   const machine = await compose(f.state, assembly.bindings, assembly.limits.concurrency)
   const id = await machine.start(assembly.entry!.target, 'Preserved argument', assembly.entry!.permissions,
     { calls: 4, steps: 8, concurrency: 2, deadline: Date.now() + 60_000 })
   const original = machine.inspect(id)
   await machine.close()
   const before = await records(f.state)
-  const changed = f.load(installedBase.bindings.map(binding => binding.id === 'text-report' ? { ...binding, version: '2' } : binding))
+  const changed = await f.load(installedBase.bindings.map(binding => binding.id === 'text-report' ? { ...binding, version: '2' } : binding))
   const incompatible = await compose(f.state, changed.bindings, changed.limits.concurrency)
   assert.throws(() => checkAssembly(incompatible, changed), /Active binding.*changed/)
   await incompatible.close()
   assert.deepEqual(await records(f.state), before)
 
   f.write({ ...base, permissions: [] })
-  const revoked = f.load()
+  const revoked = await f.load()
   const denied = await compose(f.state, revoked.bindings, revoked.limits.concurrency)
   assert.throws(() => checkAssembly(denied, revoked), /permission is no longer granted/)
   await denied.close()
   assert.deepEqual(await records(f.state), before)
 
   f.write({ ...base, limits: { calls: 1, steps: 1, concurrency: 1, timeout: 1 } })
-  const restored = f.load()
+  const restored = await f.load()
   const continued = await compose(f.state, restored.bindings, restored.limits.concurrency)
   t.after(async () => await continued.close())
   checkAssembly(continued, restored)
@@ -215,10 +225,10 @@ test('changed active targets and revoked grants refuse continuation without rewr
 test('startup refuses an assembly that does not match the configured machine before admitting content', async t => {
   const f = fixture(t)
   f.write(base)
-  const original = f.load()
+  const original = await f.load()
   const machine = await compose(f.state, original.bindings, original.limits.concurrency)
   t.after(async () => await machine.close())
-  const changed = f.load(installedBase.bindings.map(binding => binding.id === 'text-report' ? { ...binding, version: '2' } : binding))
+  const changed = await f.load(installedBase.bindings.map(binding => binding.id === 'text-report' ? { ...binding, version: '2' } : binding))
   const revision = machine.revision
   await assert.rejects(async () => await startAssembly(machine, changed, Date.now()), /Assembly binding.*changed/)
   assert.equal(machine.revision, revision)
@@ -231,7 +241,7 @@ test('startup follows its own continuation when another instance of the same exp
     port: { input: true, output: true, limits: { messages: 8, bytes: 8192, pending: 4 } },
     step: () => ({ state: null, consume: [], calls: [], wait: true }), resume: ({ state }) => state }
   f.write({ components: ['chat'], entry: 'chat', startup: true, permissions: [], limits: base.limits })
-  const assembly = f.load([chat]), machine = await compose(f.state, assembly.bindings, 1)
+  const assembly = await f.load([chat]), machine = await compose(f.state, assembly.bindings, 1)
   t.after(() => machine.close())
   const initial = (await startAssembly(machine, assembly, Date.now()))!
   await machine.cancel(initial)
@@ -245,15 +255,13 @@ test('startup follows its own continuation when another instance of the same exp
   assert.notEqual(retained, newer)
 })
 
-test('desktop conversation replacement retires startup and exported work without renewing it', async t => {
+test('desktop host Step replacement retires startup work without renewing it', async t => {
   const f = fixture(t)
   const chat: Binding = { id: 'chat', version: '1', definition: { name: 'chat', description: 'Conversation' },
     port: { input: true, output: true, limits: { messages: 8, bytes: 8192, pending: 4 } },
     step: () => ({ state: 'retained', consume: [], calls: [], wait: true }), resume: ({ state }) => state }
-  const other: Binding = { ...chat, id: 'other', definition: { name: 'other', description: 'Another conversation' } }
-  const exports = [{ name: 'other', target: 'other', permissions: [], conversation: true as const }]
-  f.write({ components: ['chat', 'other'], entry: 'chat', startup: true, permissions: [], limits: base.limits })
-  const original = { ...f.load([chat, other]), exports }
+  f.write({ components: ['chat'], entry: 'chat', startup: true, permissions: [], limits: base.limits })
+  const original = await f.load([chat])
   const first = await compose(f.state, original.bindings, 1)
   const id = (await startAssembly(first, original, Date.now()))!
   const drive = first.run(id)
@@ -261,10 +269,8 @@ test('desktop conversation replacement retires startup and exported work without
   await drive
   // Continue once to leave an active, waiting tip under the previous binding.
   const active = await first.resume(id, { calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 60000 })
-  const exported = await first.start('other', undefined, [],
-    { calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 60000 }, 'conversation:other')
   await first.close()
-  const updated = { ...f.load([{ ...chat, version: '2' }, { ...other, version: '2' }]), exports }
+  const updated = await f.load([{ ...chat, version: '2' }])
   const machine = await compose(f.state, updated.bindings, 1)
   t.after(async () => await machine.close())
   await assert.rejects(async () => await startAssembly(machine, updated, Date.now()), /Active binding/)
@@ -273,8 +279,6 @@ test('desktop conversation replacement retires startup and exported work without
   assert.equal(machine.executions.length, count)
   assert.equal(machine.inspect(active).outcome?.status, 'cancelled')
   assert.equal(machine.inspect(active).target.version, '1')
-  assert.equal(machine.inspect(exported).outcome?.status, 'cancelled')
-  assert.equal(machine.inspect(exported).target.version, '1')
   const next = await machine.resume(active, { calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 60000 }, [])
   assert.equal(machine.inspect(next).target.version, '2')
   assert.equal((await machine.value(machine.inspect(next).state!)), 'retained')
@@ -294,7 +298,7 @@ test('preflight compares outstanding Tool targets and their ports before recover
       return { isError: false, content: 1 }
     } },
   })
-  const assembly = f.load(installed)
+  const assembly = await f.load(installed)
   const control = (await Control.open((await History.open(new FileStore(f.state), () => 'assembly-test')), new Bindings(assembly.bindings), new SystemClock(), 2))
   const id = await control.start(assembly.entry!.target, 'Input', assembly.entry!.permissions,
     { calls: 4, steps: 8, concurrency: 2, deadline: Date.now() + 60_000 })
@@ -303,7 +307,7 @@ test('preflight compares outstanding Tool targets and their ports before recover
   assert.equal(control.view(id).calls[0]!.outcome, null)
   await control.close()
   const before = await records(f.state)
-  const changed = f.load(installed.map(binding => binding.id === 'word-count' ? { ...binding, port: {
+  const changed = await f.load(installed.map(binding => binding.id === 'word-count' ? { ...binding, port: {
     input: false, output: true, limits: { messages: 9, bytes: 10000, pending: 1 },
   } } : binding))
   const reopened = await compose(f.state, changed.bindings, 2)
@@ -321,7 +325,7 @@ test('selected code ports remain usable through the public machine API', async t
       ? { state: 'done', consume: [], calls: [], consumeMessages: messages.map(message => message.id), result: { status: 'completed', content: messages[0]!.content } }
       : { state: 'waiting', consume: [], calls: [], wait: true, updates: [{ kind: 'message', content: 'Which format?' }] } }
   f.write({ components: ['ask'], entry: 'ask', permissions: [], limits: base.limits })
-  const assembly = f.load([binding])
+  const assembly = await f.load([binding])
   const control = (await Control.open((await History.open(new FileStore(f.state), () => 'port-test')), new Bindings(assembly.bindings), new SystemClock(), 2))
   const machine = new Machine(control)
   t.after(async () => await machine.close())

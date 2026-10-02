@@ -9,7 +9,7 @@ import { SystemClock } from '../adapters/clock/system.ts'
 import { FileStore } from '../adapters/stores/file.ts'
 import { WordCount } from '../bundles/text/word-count.ts'
 import { models, parseModelCatalog } from '../composition/models.ts'
-import { loadSources } from '../composition/load.ts'
+import { SourceCapture } from '../composition/build.ts'
 import { Control } from '../machine/control/control.ts'
 import { Bindings } from '../machine/control/bindings.ts'
 import { Machine } from '../machine/machine.ts'
@@ -344,7 +344,7 @@ for (const descriptor of selected) {
     return { outcome: result.outcome, usage: result.usage, path: result.path }
   })
   await check(descriptor, 'directory-composition', async () => {
-    const sources = loadSources('bundles/support').map(source => parseRoutine(source.content)).map(source => !('model' in source) || source.model.select?.operation === 'classification' ? source : {
+    const sources = (await new SourceCapture().sources('bundles/support')).map(source => parseRoutine(source.content)).map(source => !('model' in source) || source.model.select?.operation === 'classification' ? source : {
       ...source, model: { provider: descriptor.provider, id: descriptor.id, max_output_tokens: 512,
         ...(descriptor.settings.properties?.effort ? { effort: 'low' } : {}) },
     })

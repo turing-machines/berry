@@ -6,7 +6,7 @@ import {join} from 'node:path'
 import {createServer} from 'node:net'
 import {compose} from '../composition/compose.ts'
 import {compositionLoader} from '../composition/native.ts'
-import {loadSources} from '../composition/load.ts'
+import {SourceCapture} from '../composition/build.ts'
 import {Hosting} from '../composition/hosting.ts'
 import {UIHost} from '../composition/ui-host.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
@@ -86,7 +86,7 @@ test('discovery and external catalogs do not reinterpret program files or redire
   const main = source('main', 'tools: [helper]\n'), helper = source('library.helper')
   await writeFile(join(path, main.path), main.content)
   await writeFile(join(path, helper.path), helper.content)
-  const found = loadSources(path), compiler = new Compiler(found)
+  const found = (await new SourceCapture().sources(path)), compiler = new Compiler(found)
   assert.equal(found.some(file => file.path === 'README.md'), false)
   const before = compiler.compile('main', [], []), after = compiler.compile('main', [], ['helper', 'main'])
   assert.deepEqual(after.routines, before.routines)

@@ -8,13 +8,15 @@ import { Surfaces } from '../machine/ui/surfaces.ts'
 
 test('instance discovery includes shared associated interfaces without inventing instance attachment', async t => {
   const f=await instanceUIFixture();t.after(f.close)
+  const selected = await f.ui.offers()
   const {scope,...shared}=f.offer
   assert.equal(scope,'instance')
   const root=await f.machine.prepare(buildComposition(f.sources,'notebook',['save','read_notes'],
     ['get_instance_context','get_state','set_state'],[],f.resources,[{...shared,actions:[]},
       {name:'unrelated',title:'Unrelated',fallback:'Standalone content',format:'html',index:'file:///index.html',actions:[]}]),f.grants)
   const id=await f.machine.invoke(root,'notebook',undefined,{calls:32,steps:96,concurrency:2,deadline:Date.now()+60000})
-  assert.deepEqual(await f.ui.offers(),[],'No installation is needed for instance discovery')
+  assert.deepEqual(await f.ui.offers(),selected,'Instance discovery must not change selected membership')
+  assert.equal(selected.some(offer => offer.root === root), false)
   const offers=await f.ui.instanceOffers(id)
   assert.equal(offers.length,1);assert.equal(offers[0]!.root,root)
   assert.equal('instanceId' in offers[0]!,false);assert.equal('scope' in offers[0]!,false)
@@ -26,7 +28,7 @@ test('instance discovery includes shared associated interfaces without inventing
 
 test('two instances share conversation/UI handlers while keeping explicit data keys and exact attachment distinct', async t => {
   const f = await instanceUIFixture(); t.after(f.close)
-  const a = await f.agents.start(f.entry.target, undefined, 'a'), b = await f.agents.start(f.entry.target, undefined, 'b')
+  const a = await f.start('a'), b = await f.start('b')
   const count = f.machine.executions.length
   const aOffers = await f.ui.instanceOffers(a), bOffers = await f.ui.instanceOffers(b)
   assert.equal(aOffers[0]!.instanceId, a); assert.equal(bOffers[0]!.instanceId, b)
@@ -52,7 +54,7 @@ test('two instances share conversation/UI handlers while keeping explicit data k
 
 test('attachment survives selection replacement/restart without switching handlers or requiring selected membership', async t => {
   const f = await instanceUIFixture(); t.after(f.close)
-  const id = await f.agents.start(f.entry.target, undefined, 'old')
+  const id = await f.start('old')
   const source = await f.ui.launch(f.root, 'notes', 'launcher', undefined, id)
   const initial = await f.ui.surfaces.resolve(source)
   const selection = await f.machine.selectInstallation('notebook', 0, f.root)
@@ -80,7 +82,7 @@ test('missing/wrong instance, continuation/child identity and mutable attachment
   assert.ok(omittedEntry)
   assert.throws(() => buildComposition([], null, [], [], [], f.resources, [missingEntry]), /Invalid/)
   await assert.rejects(f.ui.launch(f.root, 'notes', 'missing'), /instance scope/)
-  const a = await f.agents.start(f.entry.target, undefined, 'a'), b = await f.agents.start(f.entry.target, undefined, 'b')
+  const a = await f.start('a'), b = await f.start('b')
   const source = await f.ui.launch(f.root, 'notes', 'one', undefined, a), publication = await f.ui.surfaces.resolve(source)
   await assert.rejects(f.ui.surfaces.publish(publication.owner, 'move', {...publication, instanceId: b}, source), /cannot change/)
   await f.chat(a, 'load', 'first')
@@ -102,7 +104,7 @@ test('missing/wrong instance, continuation/child identity and mutable attachment
 
 test('context joins the accepted interaction before execution acknowledgement and never trusts page-authored instance fields', async t => {
   const f = await instanceUIFixture(); t.after(f.close)
-  const id = await f.agents.start(f.entry.target, undefined, 'one'), source = await f.ui.launch(f.root, 'notes', 'launcher', undefined, id)
+  const id = await f.start('one'), source = await f.ui.launch(f.root, 'notes', 'launcher', undefined, id)
   await assert.rejects(f.ui.surfaces.accept(source, 'save', {note: 'forged', instanceId: 'other'}, 'forged'), /additional|property|properties|input/i)
   const surfaces = new Surfaces(f.machine.state!, f.clock, async interaction => {
     const executionId = await f.machine.start(interaction.target, interaction.input, interaction.permissions, interaction.limits, interaction.id)

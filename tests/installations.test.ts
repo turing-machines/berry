@@ -1,3 +1,4 @@
+import {buildFixture} from './fixtures/build.ts'
 import { developmentAccess } from '../composition/development.ts'
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -23,13 +24,15 @@ import { compositionLoader } from '../composition/native.ts'
 import { developmentTools, developmentNames } from '../composition/development.ts'
 import { FaultStore, TestClock, limits } from './helpers.ts'
 import { JavaScript } from '../adapters/code/javascript.ts'
-import { checkAssembly, loadAssembly } from '../composition/assembly.ts'
+import { checkAssembly, buildAssembly, openAssembly } from '../composition/assembly.ts'
 import { writeFileSync } from 'node:fs'
 import { tool, program, flush } from './helpers.ts'
 import type { ToolResult } from '../machine/control/tool.ts'
 import {Endpoint} from '../machine/endpoint.ts'
 
 const javascript = new JavaScript()
+
+const builds = buildFixture()
 
 test('an accepted module with an unsupported entry profile is unavailable without blocking machine reopening',async()=>{
   const memory=new Memory()
@@ -111,7 +114,7 @@ tools: [private_child]
 ---
 export default async function(input, tools) { return tools['private_child'](input) }`}], 'agent'))
   const allowance = {calls: 4, steps: 8, concurrency: 1, timeout: 10000}
-  const tools = developmentTools(developmentAccess(machine), ['model'], allowance, clock)
+  const tools = developmentTools(developmentAccess(machine), ['model'], allowance, clock, undefined, builds.files)
   const execute = (name: string, args: Json) => {
     const binding = tools.find(item => item.id === name)!
     assert.ok('tool' in binding)
@@ -162,7 +165,7 @@ export default async function(input, tools) { return tools['private_child'](inpu
   assert.equal(guessed.isError, true)
   assert.match(JSON.stringify(guessed.content), /Unknown execution.*calls\[\]\.childId.*opaque/)
   assert.equal(machine.revision, beforeGuess)
-  const denied = developmentTools(developmentAccess(machine), [], allowance, clock).find(item => item.id === 'inspect_agent')!
+  const denied = developmentTools(developmentAccess(machine), [], allowance, clock, undefined, builds.files).find(item => item.id === 'inspect_agent')!
   assert.ok('tool' in denied)
   const deniedLookup = await denied.tool.execute({target: composition}, {id: 'denied', signal: new AbortController().signal})
   assert.equal(deniedLookup.isError, true)
@@ -207,7 +210,7 @@ tools: [echo]
 export default async function(input, tools) { return tools['echo'](input) }`}
   const root = await machine.prepare(buildComposition([source, wrapper], 'entry'), [])
   const allowance = {calls: 8, steps: 16, concurrency: 1, timeout: 10000}
-  const tools = developmentTools(developmentAccess(machine), [], allowance, clock)
+  const tools = developmentTools(developmentAccess(machine), [], allowance, clock, undefined, builds.files)
   const inspect = tools.find(binding => binding.id === 'inspect_agent')!
   assert.ok('tool' in inspect)
   const read = (target: string, evidence = false) => inspect.tool.execute({target, evidence}, {id:'read', signal:new AbortController().signal})
@@ -259,7 +262,7 @@ export default function(input) { return 'Healthy' }
     assert.equal(reopened.installations.find(item => item.root === old)!.available, false)
     assert.equal(reopened.installations.find(item => item.root === healthy)!.available, true)
     const prepare = developmentTools(developmentAccess(reopened), ['model'],
-      {calls: 4, steps: 6, concurrency: 1, timeout: 60000}, new TestClock()).find(binding => binding.id === 'prepare_agent')!
+      {calls: 4, steps: 6, concurrency: 1, timeout: 60000}, new TestClock(), undefined, builds.files).find(binding => binding.id === 'prepare_agent')!
     assert.ok('tool' in prepare)
     const refused = await prepare.tool.execute({root: old}, {id: 'unavailable-prepare', signal: new AbortController().signal})
     assert.equal(refused.isError, true, 'preparation cannot present an unavailable retained binding as ready')
@@ -273,7 +276,9 @@ export default function(input) { return 'Healthy' }
     const echo = { id: 'echo', version: '1', definition: { name: 'echo', description: 'Startup' },
       step: () => ({ state: null, consume: [], calls: [], result: { status: 'completed' as const, content: 'Startup' } }) }
     await reopened.close()
-    const assembly = loadAssembly(yaml, [echo], {}, fetch, javascript)
+    const fixture = await openAssembly(new MemoryStore(), await buildAssembly(yaml), [echo], {}, fetch, javascript)
+    const assembly = fixture.assembly
+    await fixture.machine.close()
     const host = await compose(path, [...catalog.bindings, ...assembly.bindings], 1,
       { load: compositionLoader(catalog, scenario === 'revoked' ? [] : ['model'], javascript) })
     t.after(() => host.close())
@@ -509,9 +514,9 @@ test('an agent builds, starts and opens uninstalled work through ordinary calls,
   const work = source('created', 'Created agent result.')
   const m = model(input => {
     if (input.instructions === work.content.split('---\n').at(-1)) return answer('Created agent result.')
-    if (!input.turns.length) return call('build_agent', {
+    if (!input.turns.length) return call('build_agent', builds.capture({
       sources: [{ ...work, content: work.content.replace('description: Installation witness\n', '') }], entry: 'created',
-    })
+    }))
     const last = input.turns.findLast(turn => turn.results.length)!
     const received = input.notifications?.at(-1)?.outcome ?? last.results[0]!.outcome
     if(received.status === 'accepted') return answer('Waiting for accepted work')
@@ -520,7 +525,7 @@ test('an agent builds, starts and opens uninstalled work through ordinary calls,
     if (name === 'build_agent') {
       if (received.status === 'failed') {
         assert.match(String(result.error), /created.md: Tool description is required and must be a string/)
-        return call('build_agent', { sources: [work], entry: 'created' })
+        return call('build_agent', builds.capture({ sources: [work], entry: 'created' }))
       }
       return call('start_agent', { root: result.root!, entry: 'created', input: 'Test it.', open: true })
     }
@@ -530,7 +535,7 @@ test('an agent builds, starts and opens uninstalled work through ordinary calls,
   const path = join(directory(), 'state.sqlite'), clock = new TestClock()
   clock.wait = async () => { assert.fail('Inspection must release the sole scheduler slot for queued work') }
   const options = { load: compositionLoader(m.catalog, ['model', ...developmentNames]) }
-  const tools = (machine: Machine) => developmentTools(developmentAccess(machine), ['model'], { calls: 4, steps: 6, concurrency: 1, timeout: 60000 }, clock)
+  const tools = (machine: Machine) => developmentTools(developmentAccess(machine), ['model'], { calls: 4, steps: 6, concurrency: 1, timeout: 60000 }, clock, undefined, builds.files)
   const bindings = (machine: Machine) => [...m.catalog.bindings, ...tools(machine)]
   const machine = await compose(path, bindings, 1, options)
   t.after(() => machine.close())
@@ -599,7 +604,7 @@ test('inspection waits for dispatched IO, returns its trace, and aborts without 
     { load: compositionLoader(m.catalog, ['model']), clock })
   t.after(() => machine.close())
   const root = await machine.prepare(buildComposition([source()], 'agent'), ['model'])
-  const tools = developmentTools(developmentAccess(machine), ['model'], { calls: 4, steps: 6, concurrency: 1, timeout: 60000 }, clock)
+  const tools = developmentTools(developmentAccess(machine), ['model'], { calls: 4, steps: 6, concurrency: 1, timeout: 60000 }, clock, undefined, builds.files)
   const execute = (name: string, args: Json, signal = new AbortController().signal) => {
     const binding = tools.find(binding => binding.id === name)!
     assert.ok('tool' in binding)
@@ -654,14 +659,14 @@ output: {type: integer}
 export default function(input) { return input*2 }
 `},
   ]
-  const tools = developmentTools(developmentAccess(machine), [], {calls:8,steps:16,concurrency:2,timeout:60000}, clock)
+  const tools = developmentTools(developmentAccess(machine), [], {calls:8,steps:16,concurrency:2,timeout:60000}, clock, undefined, builds.files)
   let sequence = 0
   const execute = (name: string, args: Json) => {
     const binding = tools.find(binding => binding.id === name)!
     assert.ok('tool' in binding)
     return binding.tool.execute(args, {id:`typed-start-${++sequence}`,signal:new AbortController().signal})
   }
-  const invalid = await execute('build_agent', {sources:[{...sources[0]!,content:sources[0]!.content.replace('Forward a typed argument.', 'Forward: a typed argument.')}], entry:'main'})
+  const invalid = await execute('build_agent', builds.capture({sources:[{...sources[0]!,content:sources[0]!.content.replace('Forward a typed argument.', 'Forward: a typed argument.')}], entry:'main'}))
   assert.equal(invalid.isError, true)
   assert.match(JSON.stringify(invalid.content), /main.md: Invalid native source YAML:.*line 2, column/)
   const root = await machine.prepare(buildComposition(sources, 'main'), [])
@@ -701,7 +706,7 @@ export default async function(input, tools) { await Promise.all([tools.first(),t
   const clock = new TestClock()
   clock.time = Date.now()
   clock.wait = async () => { assert.fail('Queued sibling needs the observation slot') }
-  const tools = developmentTools(developmentAccess(machine), ['model'], { calls: 8, steps: 16, concurrency: 2, timeout: 60000 }, clock)
+  const tools = developmentTools(developmentAccess(machine), ['model'], { calls: 8, steps: 16, concurrency: 2, timeout: 60000 }, clock, undefined, builds.files)
   const execute = async (name: string, args: Json) => {
     const binding = tools.find(binding => binding.id === name)!
     assert.ok('tool' in binding)

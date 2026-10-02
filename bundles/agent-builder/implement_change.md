@@ -145,7 +145,8 @@ Use the current granted guide references supplied here when loading instructions
 planning notes do not authenticate a retyped address. Follow a selected overview's
 actual references instead of asking the selector the same question again.
 Do not spend this stage browsing and polishing the whole application.
-Keep source files in the workspace and capture exact files with build_agent.
+Keep source files and a bundle manifest in the workspace. Call build_agent with
+the manifest path; it captures the reachable sources and declared resource files.
 Retain authored process/UI files as resources. Prepare once for exact service
 recipients; start_agent already accepts a build root when no separate binding
 is needed. An unchanged build root does not require rebuilding or new metadata.
