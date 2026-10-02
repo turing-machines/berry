@@ -65,7 +65,7 @@ export async function runDevelopment(t: TestContext, overrides: Overrides = {}, 
       name: call.target!.definition.name, status: call.outcome?.status ?? 'running', args: call.args, outcome: call.outcome}))}
   }
   t.after(async () => {await control.close(); await code.close()})
-  const execution = await control.start('advance_development', {goal, carry: {}, problems: [], rounds: 0}, grants,
+  const execution = await control.start('advance_development', {goal, context: [], previous: {}, carry: {}, problems: [], rounds: 0}, grants,
     {...limits, calls: 1000, steps: 3000})
   const outcome = await control.run(execution)
   return {outcome, calls, control, execution, result: outcome.content as any}

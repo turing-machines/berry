@@ -18,6 +18,7 @@ import { SystemClock } from '../adapters/clock/system.ts'
 import { JavaScript } from '../adapters/code/javascript.ts'
 import { Hosting } from './hosting.ts'
 import { UIHost } from './ui-host.ts'
+import {instanceTools} from './instance.ts'
 import { Communication, type ConfiguredExecutions } from './communication.ts'
 import {htmlRenderer, a2uiRenderer, mcpAppRenderer, jsonRenderer, type UIRenderer} from './ui-renderers.ts'
 import { existsSync, realpathSync } from 'node:fs'
@@ -66,7 +67,7 @@ export async function components(options?: Readonly<{ workspace: string; environ
       hosting = new Hosting(machine, new SystemClock(), workspace, options?.environment, grants)
       ui = new UIHost(machine, new SystemClock(), renderers)
       communication = new Communication(machine, new SystemClock(), grants ?? [], configured)
-      return [...bindings, ...hosting.bindings, ...ui.bindings, ...communication.bindings, ...stateTools(machine.state!, 'user'),
+      return [...bindings, ...hosting.bindings, ...ui.bindings, ...instanceTools(machine, ui.instanceScope), ...communication.bindings, ...stateTools(machine.state!, 'user'),
       contextTool({ atCall: machine.queries.atCall.bind(machine.queries), value: machine.value.bind(machine) }), ...(workspace ? directoryTools(workspace, Object.freeze({
       admit: machine.admit.bind(machine), export: machine.export.bind(machine),
     })) : [])]

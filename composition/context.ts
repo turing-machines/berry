@@ -5,6 +5,7 @@ import { validateInput } from '../machine/control/tool-definition.ts'
 import { ModelRoutine } from '../native/model.ts'
 import type {Tool} from '../machine/control/tool.ts'
 import {contextPage} from '../machine/context/projection.ts'
+import {ExecutionData, ExecutionDataError} from './execution-data.ts'
 
 type ContextAccess = Readonly<{
   atCall: Machine['queries']['atCall']
@@ -14,15 +15,29 @@ type ContextAccess = Readonly<{
 // A granted child can read the native context that invoked it. The call receipt
 // selects the owner and revision; no model-supplied ID can widen this scope.
 export function contextTool(access: ContextAccess): Binding {
+  const data = new ExecutionData(access)
   const definition = immutable({ name: 'get_context',
-    description: 'Read the native model context that invoked this routine, frozen at its call. With result, page the exact original content of one retained terminal tool result using turn/call identities and a UTF-8 byte offset. Otherwise return original input, messages, completed exchanges and the calling response. No arbitrary conversation or history lookup.',
-    input: { type: 'object' as const, properties: {result: {type: 'object' as const, properties: {
+    description: 'Read recorded execution data under this call. With select, resolve 1-128 distinct singular JSONPath expressions over this execution input/calls or parent.input/calls, recursively. Each parent is frozen at its child admission; calls require an exact array index and expose id/name/status/input/outcome and output only on success. Returns selected values and source identities, not private Step state or arbitrary histories. Without select, read the native model context that invoked this routine; with result, page an exact retained Tool result from that frozen context. select and result are mutually exclusive.',
+    input: { type: 'object' as const, properties: {select: {type: 'array' as const, items: {type: 'string' as const}, description: 'Exact singular JSONPath selections, for example $.parent.input.goal or $.calls[0].output. This is a recorded read, not an instruction to invoke work. A missing value or pending output fails explicitly.'}, result: {type: 'object' as const, properties: {
       turn: {type: 'string' as const, description: 'Exact retained turn ID from this caller context; not a new execution or another conversation.'}, call: {type: 'string' as const, description: 'Exact terminal Tool result ID within that turn. Copy the pair together from the context or derived observation metadata.'},
       offset: {type: 'integer' as const, minimum: 0, description: 'UTF-8 byte offset, default 0. Continue with the returned next offset; this is not a line number or an instruction to rerun the Tool.'}, limit: {type: 'integer' as const, minimum: 4, maximum: 4096, description: 'Maximum UTF-8 bytes for this page, default 2048. Inspect completeness and continue paging before claiming facts about omitted content.'},
     }, required: ['turn', 'call'], additionalProperties: false}}, additionalProperties: false }, output: { type: 'object' as const } })
   const execute: Tool['execute'] = async (args, call) => {
     call.signal.throwIfAborted()
     validateInput(definition, args)
+    const selection = (args as {select?: string[]; result?: unknown}).select
+    if (selection) {
+      if (Object.hasOwn(args!, 'result')) return {isError: true, content: 'Context select and result are mutually exclusive'}
+      try {
+        const content = await data.select(call.id, selection)
+        call.signal.throwIfAborted()
+        return {isError: false, content}
+      } catch (error) {
+        call.signal.throwIfAborted()
+        if (error instanceof ExecutionDataError) return {isError: true, content: error.message}
+        throw error
+      }
+    }
     const invocation = await access.atCall(call.id)
     if (!invocation.parentCallId) return { isError: true, content: 'Context requires a routine invoked by a native model caller. This invocation has no such parent context. Use the explicit routine input and granted readers; do not invent a conversation or repeatedly request an unavailable parent.' }
     const caller = await access.atCall(invocation.parentCallId)

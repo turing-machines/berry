@@ -1,3 +1,4 @@
+import {instanceTools} from '../composition/instance.ts'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {compose} from '../composition/compose.ts'
@@ -31,7 +32,7 @@ async function fixture(store=new MemoryStore(),capabilityVersion='1',configureAc
     }}
   const capability:Binding={id:'echo',version:capabilityVersion,tool:{definition:{name:'echo',description:'An explicitly versioned capability',input:{},output:{}},
     execute:async input=>({isError:false,content:input as Json})}}
-  const machine=await compose(store,m=>{ui=new UIHost(m,clock,[htmlRenderer,a2uiRenderer,mcpAppRenderer]);return[producer,capability,...ui.bindings.filter(binding=>configureActions||binding.id!=='ui_action')]},2)
+  const machine=await compose(store,m=>{ui=new UIHost(m,clock,[htmlRenderer,a2uiRenderer,mcpAppRenderer]);return[producer,capability,...ui.bindings.filter(binding=>configureActions||binding.id!=='ui_action'),...instanceTools(m,ui.instanceScope)]},2)
   const publish=async(input:Json=config,permissions=grants)=>{
     const id=await machine.start('producer',input,permissions,limits())
     return{id,outcome:await machine.run(id)}

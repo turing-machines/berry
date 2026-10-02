@@ -31,6 +31,14 @@ the operation, phase, exact identity, expected constraint, observed status, limi
 and continuation cursor. Keep structured evidence beside that explanation.
 Do not print credentials or entire unrelated payloads into diagnostic prose.
 
+Use runtime JSONPath templates when a child needs exact shared caller data that
+must not be rewritten into generated arguments. Select only the needed fields,
+label them as task data and separate each block from surrounding instructions
+with blank lines. For example, surround `$.parent.input.goal` with double braces
+in the child body. New data can travel through next.input or existing versioned
+instance State. A reader dependency still requires a grant. This does not compress data,
+make absent fields optional or allow skipping complete acceptance evidence.
+
 Describe whether a call was refused before dispatch, accepted and pending,
 completed, or left with an uncertain effect. A failed observer cannot undo an
 earlier action. Give the smallest useful repair while preserving original input,
@@ -40,6 +48,7 @@ Evaluate contrasting cases and recovery behavior on the selected model; more
 detailed wording alone is not proof of more reliable decisions.
 
 [[native_examples]]
+
 [[model_composition]]
 
 For independent declared calls, this checked join retains both results in their

@@ -1,4 +1,5 @@
 import {simplePlan} from './agent-builder.ts'
+import {encode} from '../../machine/memory/value.ts'
 import {modelCalls} from './model-calls.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync } from 'node:fs'
@@ -46,6 +47,14 @@ export async function agentBuilderFixture(path: string, bytes = buildAssembly('a
       if (pending.size) return answer('Waiting for accepted work.')
       const last = messages.at(-1)!
       const text = messages.findLast(message => message.role === 'user')!.content as string
+      const selected = (name: string, key: string) => {
+        const execution = opened.machine.executions.findLast(item => item.target.definition.name === name)!
+        const read = opened.machine.inspect(execution.id).calls.find(call => call.target?.definition.name === 'get_context')!
+        const value = (read.outcome!.content as any).values['$.parent.input.' + key]
+        const instructions = request.messages.find(message => message.role === 'system').content
+        assert.ok(instructions.includes(typeof value === 'string' ? value : encode(value)), 'Selected data must reach the actual model input')
+        return value
+      }
       if (request.tools?.some(tool => tool.function.name === 'develop')) {
         if (last.role !== 'tool') {
           return call('develop', {}, 'Checking the requested agent.')
@@ -70,7 +79,7 @@ export async function agentBuilderFixture(path: string, bytes = buildAssembly('a
         const observed = JSON.parse(last.content)
         assert.equal(observed.error, undefined, JSON.stringify(observed))
         if (observed.waitingInput && observed.output?.type === 'response.completed') {
-          assert.equal(observed.output.response.content, scope.goal.includes('Revise') ? 'second: TRIAL' : 'first: TRIAL')
+          assert.equal(observed.output.response.content, selected('verify_requirement', 'goal').includes('Revise') ? 'second: TRIAL' : 'first: TRIAL')
           return answer(JSON.stringify({summary: 'Observed the expected notebook response.', tests: [observed.executionId], limitations: []}))
         }
         return call('inspect_agent', {target: observed.executionId})
@@ -79,7 +88,7 @@ export async function agentBuilderFixture(path: string, bytes = buildAssembly('a
         assert.ok(request.tools?.some(tool => tool.function.name === 'format_note'))
         return last.role === 'tool' ? answer(last.content) : call('format_note', { input: text })
       }
-      const revision = text.includes('Revise') ? 'second' : 'first'
+      const revision = selected('implement_change', 'goal').includes('Revise') ? 'second' : 'first'
       if (last.role === 'user') {
         assert.ok(request.tools?.some(tool => tool.function.name === 'write_stdin'), 'The builder must be able to continue its process sessions')
         return call('exec', {command: process.execPath, args: ['-e',
@@ -121,9 +130,7 @@ export default function(input) { return '${revision}: ' + input.toUpperCase() }`
       }
       if (previous === 'build_agent') return call('prepare_agent', { root: result.root })
       if (previous === 'prepare_agent') {
-        const builder = opened.machine.executions.findLast(execution => execution.target.definition.name === 'implement_change')!
-        const input = await opened.machine.value(builder.input!) as any
-        const prior = input.previous?.artifacts?.[0]?.root
+        const prior = selected('implement_change', 'previous').artifacts?.[0]?.root
         const selection = opened.machine.selections.find(item => item.root === prior)
         return answer(JSON.stringify({decision: 'ready', summary: 'Prepared notebook ' + revision + ' revision.',
           artifacts: [{component: 'worker', root: result.root, sources: ['notebook', 'format_note'], resources: []}],

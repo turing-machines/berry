@@ -4,6 +4,7 @@ import {schemaTypes, schemaKeywords} from '../machine/control/tool-definition.ts
 import {modelSelectionFields, modelOperations, modelInteractions} from '../machine/models/catalog.ts'
 import {portFields, portLimitFields} from '../machine/ports/port.ts'
 import {compactionFields} from '../machine/context/compaction.ts'
+import {instructionTemplateContract} from './template.ts'
 
 // This reference describes the source language, not Control or a builder role.
 // Field inventories are the same ones used by admission. The receiving native
@@ -107,8 +108,10 @@ or next.input. A literal {$ref: name} is ordinary data, not this language operat
 Double-brace source names include instructions at build time; double-square source
 names retain a readable dependency address. load reads a granted retained address;
 loading never invokes a routine or widens permissions. env.* placeholders are
-rendered at preparation, separately from compiler references. Runtime input/output
-are not template variables. Editing a source does not alter accepted preparations.
+rendered at preparation, separately from compiler references. Editing a source
+does not alter accepted preparations.
+
+${instructionTemplateContract}
 
 Code execution
 Export default function(input, tools, context), optionally async. Return the actual

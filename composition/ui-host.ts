@@ -1,5 +1,6 @@
 import {bindInterfaceActions} from './ui-actions.ts'
-import { stateTools } from '../machine/state.ts'
+import type {InstanceScope} from './instance.ts'
+import type {ExecutionView} from '../machine/control/execution.ts'
 import type { Machine } from '../machine/machine.ts'
 import {targetOf,type Binding} from '../machine/control/step.ts'
 import type { Clock } from '../machine/control/clock.ts'
@@ -31,8 +32,6 @@ const show: ToolDefinition = {name:'show_ui', description:'Display a UI document
 const outputPort = {input:false,output:true,limits:{messages:1,bytes:65536,pending:1}}
 const unpublish: ToolDefinition = {name: 'unpublish_ui', description: 'Unpublish an owned UI revision. New actions are refused; accepted work and exact historical content remain.',
   input: sourceSchema, output: {type: 'object'}}
-const instanceContext: ToolDefinition = {name: 'get_instance_context', description: 'Read the stable root instance identity of this accepted call. For attached UI actions, returns their explicitly bound instance and source. This is naming/provenance, not a grant to another conversation, files or state. Standalone UI actions have no attached instance.',
-  input: {type: 'object', properties: {}, additionalProperties: false}, output: {type: 'object'}}
 const sendInstance: ToolDefinition = {name: 'send_instance_input', description: 'Deliver content to this explicitly bound instance input port. Attached UI actions require publisher access.input: instance. Returns an input receipt, not the agent answer. Resumes the same retained chain when supported; never routes to the selected chat.',
   input: {type: 'object', properties: {content: {}}, required: ['content'], additionalProperties: false}, output: {type: 'object'}}
 const update: ToolDefinition = {name: 'update_ui', description: 'Replace only the document/title/fallback of the exact UI revision that admitted this action, when its publisher explicitly delegated document access. Preserves recipients, grants, attachment and remaining action allowance. Stale revisions are refused.',
@@ -49,6 +48,7 @@ const mountLeaseMs = 90000
 export class UIHost {
   readonly surfaces: Surfaces
   readonly bindings: readonly Binding[]
+  readonly instanceScope: InstanceScope
   readonly resource: Resource
   readonly #machine: Machine
   readonly #mounts = new Map<string, Mount>()
@@ -79,13 +79,21 @@ export class UIHost {
       return this.#actions.start(interaction,publication.actions.find(action=>action.name===interaction.action)!)
     })
     this.#inputs = new UIInputs(machine, this.surfaces, this.#actions, clock)
-    const instanceState = stateTools(machine.state, 'instance').map(binding => {
-      if (!('tool' in binding)) throw new Error('State binding must be a Tool')
-      const definition = binding.tool.definition
-      return {...definition, name: definition.name.replace('_state', '_instance_state'),
-        description: definition.description.replace('shared persistent state', 'persistent state isolated to this call’s stable instance') + ' No namespace or instance ID is accepted from input. An attached UI action requires explicit access.state: instance.'}
-    })
-    this.bindings = [showWithCatalogs, unpublish, instanceContext, update, sendInstance, ...instanceState].map<Binding>(definition => ({id: definition.name,
+    // Preserve accepted binding identities while the implementation owner moves.
+    this.instanceScope = Object.freeze({version: 'ui-publication-v1', resolve: async (root, access) => {
+      try {
+        const context = await this.#actionContext(root)
+        if (!context) return undefined
+        if (!context.publication.instanceId) throw new UIRefusal('This UI action has no attached instance')
+        const action = context.publication.actions.find(action => action.name === context.interaction.action)
+        if (access === 'state' && action?.access?.state !== 'instance') throw new UIRefusal('This action has no instance state authority')
+        return {instanceId: context.publication.instanceId, source: context.interaction.source}
+      } catch (error) {
+        if (error instanceof UIRefusal) return {error: error.message}
+        throw error
+      }
+    }})
+    this.bindings = [showWithCatalogs, unpublish, update, sendInstance].map<Binding>(definition => ({id: definition.name,
       version: address({implementation: 'ui-publication-v1', definition}), ...(definition.name === show.name ? {port:outputPort} : {}), tool: {definition, ...(definition.name===show.name ? {content:catalogContent} : {}), execute: async (input, call) => {
         validateInput(definition, input)
         call.signal.throwIfAborted()
@@ -101,10 +109,9 @@ export class UIHost {
             await call.port.emit({id:call.id,kind:'message',content:{presentation:[source]}})
             return {isError:false,content:source}
           }
-          if (definition.name === instanceContext.name || definition.name.endsWith('_instance_state') || definition.name === update.name || definition.name === sendInstance.name) {
+          if (definition.name === update.name || definition.name === sendInstance.name) {
             const root = machine.inspect(owner)
-            const context = root.requestId?.startsWith('ui:') ? await this.surfaces.context(root.requestId) : undefined
-            if (root.requestId?.startsWith('ui:') && (!context || context.interaction.target !== root.target.id)) throw new UIRefusal('UI action context is unavailable')
+            const context = await this.#actionContext(root)
             const action = context?.publication.actions.find(action => action.name === context.interaction.action)
             if (definition.name === update.name) {
               const args = input as DocumentInput & {source?: SurfaceReference; title: string; fallback: string}
@@ -120,17 +127,10 @@ export class UIHost {
             }
             const instanceId = context ? context.publication.instanceId : owner
             if (!instanceId) throw new UIRefusal('This UI action has no attached instance')
-            if (definition.name === sendInstance.name) {
-              if (context && action?.access?.input !== 'instance') throw new UIRefusal('This action has no instance input authority')
-              const receipt = await machine.sendInstance(instanceId, {id: `ui-input:${address(call.id).slice(7)}`, content: (input as {content: Json}).content},
-                context?.interaction.limits ?? root.limits, call.signal)
-              return {isError: false, content: receipt}
-            }
-            if (definition.name === instanceContext.name) return {isError: false, content: {instanceId, ...(context ? {source: context.interaction.source} : {})}}
-            if (context && action?.access?.state !== 'instance') throw new UIRefusal('This action has no instance state authority')
-            const binding = stateTools(machine.state!, `instance:${address(instanceId).slice(7)}`).find(item => item.id === definition.name.replace('_instance_state', '_state'))!
-            if (!('tool' in binding)) throw new Error('State binding must be a Tool')
-            return binding.tool.execute(input, call)
+            if (context && action?.access?.input !== 'instance') throw new UIRefusal('This action has no instance input authority')
+            const receipt = await machine.sendInstance(instanceId, {id: `ui-input:${address(call.id).slice(7)}`, content: (input as {content: Json}).content},
+              context?.interaction.limits ?? root.limits, call.signal)
+            return {isError: false, content: receipt}
           }
           let result: Publication
           if (definition.name === unpublish.name) {
@@ -247,6 +247,13 @@ export class UIHost {
       },
       subscribe: async function* (signal) { while (!signal.aborted) { yield await this.read(signal); await clock.wait(1000, signal) } },
     }
+  }
+
+  async #actionContext(root: ExecutionView) {
+    if (!root.requestId?.startsWith('ui:')) return undefined
+    const context = await this.surfaces.context(root.requestId)
+    if (!context || context.interaction.target !== root.target.id) throw new UIRefusal('UI action context is unavailable')
+    return context
   }
 
   async #declared(root: string) {

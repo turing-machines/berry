@@ -1,3 +1,4 @@
+import {instanceTools} from '../../composition/instance.ts'
 import {compose} from '../../composition/compose.ts'
 import {UIHost} from '../../composition/ui-host.ts'
 import {MemoryStore} from '../../adapters/stores/memory.ts'
@@ -20,7 +21,7 @@ export async function inputFixture(store=new MemoryStore()) {
       const text=`Continued: ${value.inputResponse.status==='declined' ? 'declined' : [...value.inputResponse.labels,value.inputResponse.text].filter(Boolean).join(' · ')}`
       return{state,consume:[],consumeMessages:messages.map(item=>item.id),calls:[],updates:[{kind:'message',content:{type:'response.completed',response:{id:messages[0]!.id,content:text}}}],result:{status:'completed',content:value as Json}}
     }}
-  const machine=await compose(store,m=>{ui=new UIHost(m,clock);return[agent,...ui.bindings]},2)
+  const machine=await compose(store,m=>{ui=new UIHost(m,clock);return[agent,...ui.bindings,...instanceTools(m,ui.instanceScope)]},2)
   const ask=async(input:Json=question)=>{
     const id=await machine.start('agent',input,['request_user_input'],limits())
     const result=await machine.run(id)

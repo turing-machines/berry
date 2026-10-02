@@ -72,10 +72,12 @@ test('shipped Agent Builder creates, tests and revises mixed agents through shar
   assert.equal(client.snapshot().executionId, developerExecution)
   await send('Revise the notebook prefix.', 'All internal candidate requirements were verified. Selected 1 revision(s). Caller-owned external checks, if explicitly assigned in the original request, are not certified by this result.')
   const revisionWork = fixture.machine.executions.findLast(execution => execution.target.definition.name === 'plan_development')!
-  const revisionInput = await fixture.machine.value(revisionWork.input!) as {goal: string; previous: {artifacts: {root: string}[]}}
-  assert.equal(revisionInput.goal, 'Revise the notebook prefix.')
+  const revisionInput = await fixture.machine.value(revisionWork.input!) as object
+  assert.equal(Object.hasOwn(revisionInput, 'goal'), false)
+  const inherited = fixture.machine.inspect(revisionWork.id).calls.find(call => call.target?.definition.name === 'get_context')!.outcome!.content as any
+  assert.equal(inherited.values['$.parent.input.goal'], 'Revise the notebook prefix.')
   const priorRoot = fixture.machine.installations[0]!.root
-  assert.equal(revisionInput.previous.artifacts[0]!.root, priorRoot)
+  assert.equal(inherited.values['$.parent.input.previous'].artifacts[0]!.root, priorRoot)
   const reviews = fixture.machine.executions.filter(execution => execution.target.definition.name === 'review_requirement')
   const inspected = await Promise.all(reviews.map(async review => await fixture.machine.value(review.input!)))
   assert.ok(inspected.some(input => JSON.stringify(input).includes('first:')))

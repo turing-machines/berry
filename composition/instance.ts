@@ -1,0 +1,51 @@
+import type {Machine} from '../machine/machine.ts'
+import type {Binding} from '../machine/control/step.ts'
+import type {ExecutionView} from '../machine/control/execution.ts'
+import {validateInput, type ToolDefinition} from '../machine/control/tool-definition.ts'
+import {address, type Json} from '../machine/memory/value.ts'
+import {stateTools} from '../machine/state.ts'
+
+// A trusted adapter may bind an accepted action to another explicit instance.
+// Its version pins that authority policy; Tool arguments never select a scope.
+export type InstanceScope = Readonly<{
+  version: string
+  resolve: (root: ExecutionView, access: 'context' | 'state') => Promise<
+    Readonly<{instanceId: string; source?: Json}> | Readonly<{error: string}> | undefined>
+}>
+
+const context: ToolDefinition = {name: 'get_instance_context', description: 'Read the stable root instance identity of this accepted call. For attached UI actions, returns their explicitly bound instance and source. This is naming/provenance, not a grant to another conversation, files or state. Standalone UI actions have no attached instance.',
+  input: {type: 'object', properties: {}, additionalProperties: false}, output: {type: 'object'}}
+
+export function instanceTools(machine: Machine, scope?: InstanceScope): readonly Binding[] {
+  const state = machine.state
+  if (!state) throw new Error('Instance access requires persistent state')
+  if (scope && !scope.version.trim()) throw new Error('Instance scope requires an authority policy version')
+  const resolve = scope?.resolve.bind(scope)
+  const definitions = stateTools(state, 'instance').map(binding => {
+    if (!('tool' in binding)) throw new Error('State binding must be a Tool')
+    const definition = binding.tool.definition
+    return {...definition, name: definition.name.replace('_state', '_instance_state'),
+      description: definition.description.replace('shared persistent state', 'persistent state isolated to this call’s stable instance') + ' No namespace or instance ID is accepted from input. An attached UI action requires explicit access.state: instance.'}
+  })
+  return [context, ...definitions].map(definition => {
+    const tool: Extract<Binding, {tool: unknown}>['tool'] = {definition, async execute(input, call) {
+      validateInput(definition, input)
+      call.signal.throwIfAborted()
+      const accepted = await machine.queries.atCall(call.id), caller = machine.inspect(accepted.id)
+      const receipt = caller.calls.find(item => item.id === call.id)
+      if (!receipt?.dispatched || receipt.outcome || caller.outcome || receipt.target?.id !== definition.name)
+        return {isError: true, content: {error: 'Instance access requires an active admitted call'}}
+      const root = machine.inspect(machine.queries.first(caller.rootId))
+      const resolved = await resolve?.(root, definition.name === context.name ? 'context' : 'state') ?? {instanceId: root.id}
+      call.signal.throwIfAborted()
+      if ('error' in resolved) return {isError: true, content: {error: resolved.error}}
+      if (definition.name === context.name) return {isError: false, content: resolved}
+      const binding = stateTools(state, `instance:${address(resolved.instanceId).slice(7)}`)
+        .find(item => item.id === definition.name.replace('_instance_state', '_state'))!
+      if (!('tool' in binding)) throw new Error('State binding must be a Tool')
+      return binding.tool.execute(input, call)
+    }}
+    return {id: definition.name, version: address({implementation: scope?.version ?? 'instance-v1', definition}),
+      tool: {...tool, ...(definition.name === 'set_instance_state' ? {} : {recover: tool.execute})}}
+  })
+}

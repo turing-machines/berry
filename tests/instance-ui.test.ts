@@ -1,3 +1,4 @@
+import {instanceTools} from '../composition/instance.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { instanceUIFixture } from './fixtures/instance-ui.ts'
@@ -117,7 +118,7 @@ test('context joins the accepted interaction before execution acknowledgement an
   assert.deepEqual((await f.machine.state!.get('user', `notes:${id}`)).value, ['before acknowledgement'])
   const publication = await f.ui.surfaces.resolve(source)
   assert.notEqual(publication.owner, recovered.executionId, 'Context association does not transfer publication ownership')
-  const tool = f.ui.bindings.find(item => item.id === 'get_instance_context')!
+  const tool = instanceTools(f.machine, f.ui.instanceScope).find(item => item.id === 'get_instance_context')!
   assert.ok('tool' in tool)
   await assert.rejects(tool.tool.execute({}, {id: 'page-authored-call', signal: new AbortController().signal}), /Unknown|call/i)
 })

@@ -1,3 +1,4 @@
+import {instanceTools} from '../../composition/instance.ts'
 import {modelCalls} from './model-calls.ts'
 import { readFileSync } from 'node:fs'
 import { models } from '../../composition/models.ts'
@@ -35,7 +36,7 @@ export async function instanceUIFixture(store: Store = new MemoryStore()) {
   let ui!: UIHost
   const machine = await compose(store, machine => {
     ui = new UIHost(machine, clock)
-    return [...catalog.bindings, ...ui.bindings, ...stateTools(machine.state!, 'user'),
+    return [...catalog.bindings, ...ui.bindings,...instanceTools(machine,ui.instanceScope), ...stateTools(machine.state!, 'user'),
       ...developmentTools(developmentAccess(machine),grants,{calls:32,steps:96,concurrency:2,timeout:180000},clock)]
   }, 2, {load: compositionLoader(catalog, grants, code)})
   const sources = [{path: 'notebook.md', content: `---

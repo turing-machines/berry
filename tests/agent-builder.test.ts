@@ -515,7 +515,7 @@ test('a contradictory derived obligation replans without rebuilding the retained
       const plan = simplePlan()
       if (++plans === 1) plan.requirements[1]!.procedure = 'Observe an internal exception after the public schema already rejected input.'
       else {
-        assert.equal(input.goal, 'Create an uppercase worker.')
+        assert.equal(Object.hasOwn(input, 'goal'), false, 'The stage selects the original goal from its caller')
         assert.equal(input.artifacts[0].root, 'prepared:one')
         assert.equal(input.feedback[0].assessment.reason, 'invalid_obligation')
       }

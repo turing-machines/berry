@@ -4,6 +4,7 @@ import {instanceUIFixture} from './fixtures/instance-ui.ts'
 import {buildComposition} from '../native/build.ts'
 import {address} from '../machine/memory/value.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
+import {instanceTools} from '../composition/instance.ts'
 
 const limits = {calls:16, steps:48, concurrency:1, timeout:30000}
 const handler = (name: string, tool: string) => ({path:`${name}.md`, content:`---
@@ -15,6 +16,19 @@ output: {type: object}
 tools: [${tool}]
 ---
 export default async function(input, tools) { return tools['${tool}'](input) }`})
+
+test('UI supplies attachment authority but does not own instance bindings or change their accepted identities', async t => {
+  const f = await instanceUIFixture(); t.after(f.close)
+  const versions = {
+    get_instance_context: 'sha256:2088552943ccea8bef30b388043439264b6033a3cbfefd7d0d10f9e3e231ca00',
+    get_instance_state: 'sha256:bfc551a11d36ed235dc49c9c406949f51cf667f99ed40c346d00a4b34e1f963f',
+    set_instance_state: 'sha256:effd227777269bbe886c398798d7a129a87b074ef6a4d6873fe03fc049362a31',
+  }
+  assert.equal(f.ui.bindings.some(binding => Object.hasOwn(versions, binding.id)), false)
+  assert.deepEqual(Object.fromEntries(instanceTools(f.machine, f.ui.instanceScope).map(binding => [binding.id, binding.version])), versions)
+  const own = instanceTools(f.machine)
+  assert.ok(own.every(binding => binding.version !== versions[binding.id as keyof typeof versions]), 'Removing attachment authority must not silently rebind accepted UI calls to their own action root')
+})
 
 test('private state is shared with the bound conversation, isolated from other instances, and not selected by input', async t => {
   const f = await instanceUIFixture(); t.after(f.close)

@@ -14,6 +14,18 @@ specific computation; it is not required to organize these model compositions.
 
 ## Classical programming expressed through models
 
+Shared invocation data can be selected deterministically instead of being copied
+by the model into each child argument. In draft/review bodies, put
+`$.parent.input.goal` inside double braces to select their caller's exact goal.
+The children still declare their own input contracts for the changing draft
+or editing request.
+Caller data is frozen at child admission, not a live view into its future work.
+For a plan produced during work, pass it through next.input and select it in the
+following position or publish it with set_instance_state and select
+`$.state.plan.value` inside double braces. Readers are granted dependencies;
+their results are recorded before inference. No automatic ancestor-context
+copying takes place.
+
 For reusable design patterns, invoke choose_pattern when offered, with the problem
 or method name. Otherwise use load on the catalog: [[patterns.composition_patterns]].
 It covers planning, tool loops,

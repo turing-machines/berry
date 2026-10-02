@@ -1,3 +1,4 @@
+import {instanceTools} from '../../composition/instance.ts'
 import {compose} from '../../composition/compose.ts'
 import {UIHost} from '../../composition/ui-host.ts'
 import {jsonRenderer} from '../../composition/ui-renderers.ts'
@@ -35,7 +36,7 @@ export async function uiResponseFixture(options:{text?:string;paused?:boolean;st
     }}
   const catalog=new ModelCatalog([{descriptor,generation}]),grants=['model','show_ui','set_state']
   let ui!:UIHost
-  const machine=await compose(new MemoryStore(),machine=>{ui=new UIHost(machine,clock,[jsonRenderer]);return [...catalog.bindings,...ui.bindings,...stateTools(machine.state!,'user')]},2,
+  const machine=await compose(new MemoryStore(),machine=>{ui=new UIHost(machine,clock,[jsonRenderer]);return [...catalog.bindings,...ui.bindings,...instanceTools(machine,ui.instanceScope),...stateTools(machine.state!,'user')]},2,
     {load:compositionLoader(catalog,grants)})
   const source=(name:string)=>({path:name+'.md',content:`---
 name: ${name}

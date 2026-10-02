@@ -26,6 +26,13 @@ request retry, independent input and reopening SQLite history. `resident` checks
 ten isolated contexts, repeated port delivery and reopening while waiting.
 These scenarios require no model credentials and do not grade model quality.
 
+`evals/scenarios/runtime-templates.ts` checks five independent live Luna/Jev
+compositions selecting caller inputs, completed plan outputs and instance State
+before inference, then reopens their retained results. It uses the ordinary API
+and isolated assembly. `evals/scenarios/agent-builder.ts` exercises creation and
+revision through the shipped builder; `model-feedback.ts` independently checks
+its Jev decisions. These API witnesses do not establish desktop task quality.
+
 Example conversation input:
 
 ```json

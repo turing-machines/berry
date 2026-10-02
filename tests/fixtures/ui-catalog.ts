@@ -1,3 +1,4 @@
+import {instanceTools} from '../../composition/instance.ts'
 import {compose} from '../../composition/compose.ts'
 import {UIHost} from '../../composition/ui-host.ts'
 import {htmlRenderer,jsonRenderer,type UIRenderer} from '../../composition/ui-renderers.ts'
@@ -32,7 +33,7 @@ export async function uiCatalogFixture(store=new MemoryStore(),renderers:readonl
       if(result.outcome.status!=='completed')return{state,calls:[],consume:[result.id],result:result.outcome}
       return{state,calls:[],consume:[result.id],result:{status:'completed',content:result.outcome.content}}
     }}
-  const machine=await compose(store,m=>{ui=new UIHost(m,clock,renderers);return[publisher,{...publisher,id:'second',definition:{...publisher.definition,name:'second'}},...ui.bindings,...stateTools(m.state!,'user')]},2)
+  const machine=await compose(store,m=>{ui=new UIHost(m,clock,renderers);return[publisher,{...publisher,id:'second',definition:{...publisher.definition,name:'second'}},...ui.bindings,...instanceTools(m,ui.instanceScope),...stateTools(m.state!,'user')]},2)
   const entry={target:'publisher',permissions:['show_ui','set_state'],conversation:true as const}
   const publish=async(config:Json=configuration,target='publisher')=>{
     const executionId=await machine.start(target,config,entry.permissions,{calls:8,steps:24,concurrency:1,deadline:clock.now()+30000})

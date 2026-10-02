@@ -20,14 +20,16 @@ catalog guide from the exact load address in show_ui's Tool description.
 ONE selected guide contains the document grammar and all component schemas.
 Use its json-render inline response format for ordinary conversation components;
 the completed response itself carries the UI. Never assume a catalog or version.
-The general component guide is [[ui.catalogs]]. For the A2UI wire profile use
-[[ui.a2ui]].
+The general component guide is [[ui.catalogs]]. For the A2UI wire profile, use [[ui.a2ui]].
+
 A component action and an answer to a pending question have different meanings.
 A declarative form action invokes its explicitly bound handler; it does not
 implicitly answer a question or send a message to the currently selected chat.
 
 For a custom visualization or interface requiring authored HTML/JS:
+
 [[ui.html]]
+
 Use this when the requested interaction needs custom rendering or behavior.
 Ordinary clarification, answer choices and quick replies use the input controls
 above. Never write files, build an agent or start a service to ask a question.

@@ -2,17 +2,22 @@ models:
   catalog: ../../assemblies/models.yaml
   connections:
     - openrouter-jev
-components: []
+components:
+  - get_context
 routines:
   - model-feedback.md
+  - review_probe.md
   - ../../bundles/assistant/choice.md
   - ../../bundles/task/check.md
   - ../../bundles/agent-builder/review_requirement.md
+  - ../../bundles/agent-builder/development_context.md
   - ../../bundles/gen-ui.md
   - ../../bundles/ui
 entry: feedback_probe
 permissions:
   - feedback_probe
+  - review_probe
+  - get_context
   - route_choice
   - task_check
   - review_requirement

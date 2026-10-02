@@ -13,6 +13,7 @@ function files(directory: string): string[] {
 }
 
 function allowed(from: string, to: string): boolean {
+  if (from === 'composition/instance.ts' && (to.startsWith('composition/ui-') || to.startsWith('machine/ui/') || to.startsWith('server/'))) return false
   if (to.startsWith('evals/')) return false
   if (to.startsWith('berry/') || to.startsWith('../')) return false
   if (from.startsWith('clients/shared/')) return to.startsWith('clients/shared/') || ['eventsource-parser', 'machine/machine.ts', 'machine/agents.ts', 'machine/memory/value.ts'].includes(to)
@@ -23,7 +24,7 @@ function allowed(from: string, to: string): boolean {
     || from === 'utils/json-path.ts' && to === 'jsonpath-rfc9535/parser'
   if (to.startsWith('utils/')) return ['utils/object.ts', 'utils/string.ts', 'utils/template.ts', 'utils/media-type.ts', 'utils/base64.ts', 'utils/error.ts'].includes(to)
     || to === 'utils/yaml.ts' && (from.startsWith('native/') || from.startsWith('composition/'))
-    || to === 'utils/json-path.ts' && from.startsWith('native/')
+    || to === 'utils/json-path.ts' && (from.startsWith('native/') || from === 'composition/execution-data.ts')
   if (from.startsWith('clients/app/')) {
     if (to.startsWith('clients/app/') || to.startsWith('clients/shared/')) return true
     if (['machine/machine.ts', 'machine/agents.ts', 'machine/services.ts', 'machine/memory/value.ts', 'machine/ports/content.ts', 'machine/ui/content.ts', 'machine/ui/input.ts'].includes(to)) return true

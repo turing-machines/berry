@@ -73,8 +73,7 @@ export default async function(input, tools, context) {
   }
   try {
     if (!state.plan) {
-      const {value: plan} = await stage('plan_development', {goal: input.goal, context: input.context ?? [],
-        previous: input.previous ?? {}, feedback: state.feedback,
+      const {value: plan} = await stage('plan_development', {feedback: state.feedback,
         artifacts: state.artifacts, services: state.services, selections: state.selections,
         observations: state.observations ?? [], proposal: state.proposal})
       try { validatePlan(plan) }
@@ -82,7 +81,7 @@ export default async function(input, tools, context) {
         state.feedback = [{plan, problems: [error.message]}]
         return progress(input, state, 'Plan needs correction.', false, [error.message])
       }
-      const assessment = await review({phase: 'plan', goal: input.goal, context: input.context ?? [],
+      const assessment = await review({phase: 'plan',
         requirement: 'The plan covers the exact request with complete, executable obligations and useful bounded changes. The verifier operates candidate services, files and browser Tools; it cannot restart its owning machine. External verification belongs to its caller only when explicitly assigned in the original request.', plan})
       if (assessment.decision !== 'accepted') {
         state.feedback = [{plan, assessment}]
@@ -105,8 +104,8 @@ export default async function(input, tools, context) {
     }
     const change = state.plan.changes[state.change]
     if (state.action === 'implement') {
-      const {value: proposal, receipt} = await stage('implement_change', {goal: input.goal, context: input.context ?? [], plan: state.plan,
-        change, previous: input.previous ?? {}, artifacts: state.artifacts, services: state.services,
+      const {value: proposal, receipt} = await stage('implement_change', {change,
+        artifacts: state.artifacts, services: state.services,
         selections: state.selections, feedback: state.feedback, proposal: state.proposal})
       state.proposal = proposal
       state.implementation = receipt
@@ -156,7 +155,10 @@ export default async function(input, tools, context) {
     }
     const identity = subject(input, state, requirement)
     const roots = await candidate(tools, state.plan, state)
-    const evidence = {phase: requirement.kind, ...identity,
+    // Acceptance keeps the complete subject. Stage prompts select the shared
+    // request from this recorded invocation instead of duplicating arguments.
+    const {goal, context: priorContext, previous: priorResult, ...scopedIdentity} = identity
+    const evidence = {phase: requirement.kind, ...scopedIdentity,
       material: material(state.plan, state.artifacts, roots, requirement),
       acceptance: state.checks.filter(check => {
         const obligation = state.plan.requirements.find(item => item.id === check.id)

@@ -1,0 +1,122 @@
+import { parseTemplate, renderTemplate, type TemplatePart } from '../utils/template.ts'
+import { SingularPath } from '../utils/json-path.ts'
+import { encode, type Json } from '../machine/memory/value.ts'
+import { bundleLimits } from '../machine/memory/bundle.ts'
+import type { CallRequest } from '../machine/control/step.ts'
+
+export const instructionTemplateContract = `Runtime instruction templates
+Write {{ $.input.goal }} in a model instruction body to select invocation data.
+The expression is the same singular RFC 9535 JSONPath profile as next: names and
+indices only, including quoted names and negative indices. Double braces are
+Berry syntax, not a claim of Mustache/Jinja compatibility. Leave blank lines
+around block substitutions so inserted text remains separate from instructions.
+Available roots:
+- $.input: this active invocation/next position's argument, exactly as validated.
+- $.parent.input: the immediate caller's active input, frozen at child admission.
+  Repeat parent for ancestors. A root invocation has no parent. A next transition
+  does not add a caller level. Parents expose input and calls, not private Step state.
+- $.parent.calls[0].output: a successfully completed call's exact output at that
+  caller snapshot. calls uses recorded order within the active next position.
+  Calls also expose id, name, status, input and terminal outcome. There is no
+  lookup by Tool name; names can repeat. Pending/failed calls have no output.
+- $.calls[0].output: own earlier recorded calls at the preparation read. This
+  includes internal model/read calls; it is not an index of only offered Tools.
+  The current reading call and later admissions are excluded. Prefer explicit
+  arguments or a named State record when internal call positions are unsuitable.
+- $.state.plan.value and $.state.plan.version: a versioned instance State key.
+  Use bracket notation for keys containing punctuation. The reader's existing
+  instance authority applies; a path cannot choose another instance or namespace.
+  Store related values under one key when they need one consistent version;
+  separate keys are separate reads. Missing keys fail; stored null is valid data.
+Only referenced values enter instructions. Strings remain exact text; other JSON
+values use canonical JSON, without description-based rewriting or HTML escaping.
+Substitution is single-pass: inserted text cannot expand more tags, source includes
+or references. Escape an authored example with a backslash before its opening
+braces. User messages, Tool results, loaded content and code bodies are not templates.
+Caller/call paths derive a get_context dependency; state derives get_instance_state.
+The receiver must provide and grant those exact external readers. The compiler
+records dependencies; it does not grant them or offer them to the model. No extra
+scope, reads or variable declaration is needed. Every read is an ordinary recorded
+Call before inference and consumes the existing budgets. Missing data refuses
+before inference, never becomes an empty string or a guessed value.
+Input/caller-only templates are fixed for this invocation. Own calls/State are
+read again before each new generation decision, not during an accepted retry,
+configuration or compaction. A changed rendered prefix uses public completed
+exchanges; opaque historical continuations stay retained. All selected data still
+counts toward ordinary model capacity; templates do not bypass context admission.
+There is no own $.output before completion. A successor reads its predecessor's
+output through $.input. Data created during work can be published through existing
+versioned State writes or carried in next.input; no new global mutable store exists.
+`
+
+// Templates declare reads, not authority. Their dependencies are ordinary
+// granted readers; rendering never discovers a host, namespace or execution.
+export class InstructionTemplate {
+  readonly parts: readonly TemplatePart[]
+  readonly paths: ReadonlyMap<string, SingularPath>
+  readonly dependencies: readonly string[]
+  readonly reads: readonly CallRequest[]
+  readonly dynamic: boolean
+
+  constructor(text: string) {
+    this.parts = parseTemplate(text, ['env', '$'], bundleLimits.bytes)
+    const paths = new Map<string, SingularPath>(), context: string[] = [], keys = new Set<string>()
+    for (const part of this.parts) if (typeof part !== 'string' && part.key.startsWith('$')) {
+      const path = new SingularPath(part.key)
+      paths.set(part.key, path)
+      const first = path.keys[0]
+      if (first === 'input') continue
+      if (first === 'state') {
+        if (typeof path.keys[1] !== 'string' || !path.keys[1].length)
+          throw new Error('State templates require an explicit key, for example $.state.plan.value; no namespace or instance selector is allowed')
+        keys.add(path.keys[1])
+      } else {
+        let depth = 0
+        while (path.keys[depth] === 'parent') depth++
+        if (depth > 128 || !['input', 'calls'].includes(String(path.keys[depth]))
+          || path.keys[depth] === 'calls' && typeof path.keys[depth + 1] !== 'number')
+          throw new Error('Runtime templates select $.input, $.calls[index], $.parent.input (including nested parents), or $.state.key.value/version. No own output exists before completion.')
+        context.push(part.key)
+      }
+    }
+    if (paths.size > 128) throw new Error('Runtime templates exceed 128 distinct selections')
+    this.paths = paths
+    this.reads = Object.freeze([
+      ...(context.length ? [{target: 'get_context', args: {select: [...new Set(context)]}}] : []),
+      ...[...keys].map(key => ({target: 'get_instance_state', args: {key}})),
+    ])
+    this.dependencies = Object.freeze([...new Set(this.reads.map(read => read.target))])
+    this.dynamic = [...paths.values()].some(path => ['calls', 'state'].includes(String(path.keys[0])))
+  }
+
+  bind(environment: ReadonlyMap<string, string>): readonly TemplatePart[] {
+    return Object.freeze(this.parts.map(part => {
+      if (typeof part === 'string' || !part.key.startsWith('env.')) return part
+      const value = environment.get(part.key.slice(4))
+      if (value === undefined) throw new Error(`Missing string template value: ${part.key.slice(4)} at offset ${part.offset}`)
+      return value
+    }))
+  }
+
+  render(parts: readonly TemplatePart[], input: Json | undefined, results: readonly Json[]): string {
+    const values = new Map<string, string>()
+    for (const [expression, path] of this.paths) {
+      let value: unknown
+      if (path.keys[0] === 'input') value = path.select(input, 1)
+      else if (path.keys[0] === 'state') {
+        const index = this.reads.findIndex(read => read.target === 'get_instance_state' && (read.args as {key: string}).key === path.keys[1])
+        const result = results[index] as {version?: unknown; value?: Json} | undefined
+        if (!result || !Number.isSafeInteger(result.version) || (result.version as number) < 0 || !Object.hasOwn(result, 'value'))
+          throw new Error('State reader did not return a versioned value')
+        if (result.version === 0) throw new Error('Runtime template state key is not set: ' + expression)
+        value = path.select(result, 2)
+      } else {
+        const result = results[this.reads.findIndex(read => read.target === 'get_context')] as {values?: Record<string, Json>} | undefined
+        if (result?.values && Object.hasOwn(result.values, expression)) value = result.values[expression]
+      }
+      if (value === undefined) throw new Error('Runtime template value is unavailable: ' + expression)
+      values.set(expression, typeof value === 'string' ? value : encode(value as Json))
+    }
+    return renderTemplate(parts, values, bundleLimits.bytes)
+  }
+}

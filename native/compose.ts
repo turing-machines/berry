@@ -16,10 +16,11 @@ import type { Content } from '../machine/content.ts'
 import type { Dependency } from './content.ts'
 import { UnavailableBinding } from '../machine/control/bindings.ts'
 import { modelRetryPolicy, generationFeedbackPolicy } from './retry.ts'
-import { parseTemplate, renderTemplate } from '../utils/template.ts'
+import { renderTemplate } from '../utils/template.ts'
 import { bundleLimits } from '../machine/memory/bundle.ts'
 import {GenerationConfiguration} from '../machine/models/configuration.ts'
 import {nativeFormat} from './format.ts'
+import {InstructionTemplate} from './template.ts'
 
 export type BoundRoutine = Readonly<{ binding: Binding; permissions: readonly string[] }>
 export type ImportedBinding = BoundRoutine & Readonly<{ source?: RoutineDefinition }>
@@ -42,6 +43,7 @@ export function composeRoutines(management: ContextManagement, definitions: read
     targets.set(name, immutable(targetOf(imported.binding)))
   }
   const sources = [...definitions].map(immutable).sort((a, b) => compare(a.definition.name, b.definition.name))
+  const templates = new Map(sources.flatMap(source => 'model' in source ? [[source.definition.name, new InstructionTemplate(source.instructions)] as const] : []))
   const names = new Set(sources.map(source => source.definition.name))
   if (names.size !== sources.length || [...names].some(name => targets.has(name))) throw new Error('Duplicate routine or external binding ID')
   const policies = new Map(context)
@@ -70,6 +72,7 @@ export function composeRoutines(management: ContextManagement, definitions: read
     return [...dependencies]
   }
   const dependencies = (source: RoutineDefinition) => [...new Set([...toolNames(source), ...nextNames(source.next), ...readable(source),
+    ...(templates.get(source.definition.name)?.dependencies ?? []),
     ...('configure' in source && source.configure ? [source.configure.routine] : []),
     ...('compaction' in source && source.compaction?.summary ? [source.compaction.summary] : [])])]
   for (const [name, policy] of policies) {
@@ -95,7 +98,8 @@ export function composeRoutines(management: ContextManagement, definitions: read
         const short = id.split('.').at(-1)!
         try { if (resolveName(short, new Set(toolNames(source)), source.definition.name) === id) tools.add(short) } catch { /* Ambiguous names stay qualified. */ }
       }
-      return { source,
+      return { source, model: undefined, configuration: undefined, environment: undefined,
+        instructions: undefined, template: undefined, templateParts: undefined,
         compiled: code.compile(source.code, {tools: [...tools], ...(source.next ? {continuation: true} : {}), ...(source.port ? {port: source.port} : {}),
         ...(source.module === undefined ? {} : {module: source.module, modules: source.modules})}) }
     }
@@ -117,22 +121,27 @@ export function composeRoutines(management: ContextManagement, definitions: read
         throw new Error('Classification requires an output schema without generation tools, ports or context policy')
       }
     }
-    const parts = parseTemplate(source.instructions, 'env', bundleLimits.bytes)
-    if (!snapshot.has('machine.models') && parts.some(part => typeof part !== 'string' && part.key === 'machine.models')) {
+    const template = templates.get(source.definition.name)!, parts = template.parts
+    for (const id of template.dependencies) if (names.has(id) || imports.has(id) || targets.get(id)?.kind !== 'tool')
+      throw new UnavailableBinding('Runtime template requires its granted external reader: ' + id)
+    if (!snapshot.has('machine.models') && parts.some(part => typeof part !== 'string' && part.key === 'env.machine.models')) {
       snapshot.set('machine.models', encode(catalog.describe(grants)))
     }
-    if (!snapshot.has('native.format') && parts.some(part => typeof part !== 'string' && part.key === 'native.format')) snapshot.set('native.format', nativeFormat())
-    if (!snapshot.has('machine.tools') && parts.some(part => typeof part !== 'string' && part.key === 'machine.tools')) {
+    if (!snapshot.has('native.format') && parts.some(part => typeof part !== 'string' && part.key === 'env.native.format')) snapshot.set('native.format', nativeFormat())
+    if (!snapshot.has('machine.tools') && parts.some(part => typeof part !== 'string' && part.key === 'env.machine.tools')) {
       snapshot.set('machine.tools', encode(bindings.filter(binding => grants.has(binding.id)).map(binding => {
         const target = targetOf(binding)
         return {id: target.id, definition: target.definition, ...(target.port ? {port: target.port} : {})}
       })))
     }
-    let instructions: string
-    try { instructions = renderTemplate(parts, snapshot, bundleLimits.bytes) }
+    let instructions: string, templateParts: ReturnType<InstructionTemplate['bind']>
+    try {
+      templateParts = template.bind(snapshot)
+      instructions = renderTemplate(templateParts, new Map([...template.paths.keys()].map(path => [path, '{{ ' + path + ' }}'])), bundleLimits.bytes)
+    }
     catch (error) { throw new UnavailableBinding(`${source.definition.name}: ${error instanceof Error ? error.message : 'Invalid environment'}`) }
-    const used = Object.fromEntries(parts.flatMap(part => typeof part === 'string' ? [] : [[part.key, snapshot.get(part.key)!]]))
-    return { source, model, instructions, environment: used, configuration }
+    const used = Object.fromEntries(parts.flatMap(part => typeof part === 'string' || !part.key.startsWith('env.') ? [] : [[part.key.slice(4), snapshot.get(part.key.slice(4))!]]))
+    return { source, model, instructions, environment: used, configuration, ...(template.paths.size ? {template, templateParts} : {}) }
   })
   const byName = new Map(nodes.map(node => [node.source.definition.name, node]))
   const required = new Map<string, readonly string[]>()
@@ -169,7 +178,8 @@ export function composeRoutines(management: ContextManagement, definitions: read
     retry: modelRetryPolicy,
     feedback: generationFeedbackPolicy,
     ...(content ? { content: content.reader.root } : {}),
-    routines: nodes.map(({ source, model, environment, configuration }) => ({ source, ...(model ? { model: model.descriptor, settings: model.settings } : { runtime: code!.version }),
+    routines: nodes.map(({ source, model, environment, configuration, template }) => ({ source, ...(model ? { model: model.descriptor, settings: model.settings } : { runtime: code!.version }),
+      ...(template ? {templates: 'singular-jsonpath'} : {}),
       ...(configuration ? {configuration: configuration.snapshot} : {}),
       ...(environment && Object.keys(environment).length ? { environment } : {}),
       permissions: required.get(source.definition.name)!,
@@ -241,7 +251,7 @@ export function composeRoutines(management: ContextManagement, definitions: read
     return {target: adapter?.id ?? target.id, args: route.args,
       permissions: granted(adapter ? source.definition.name : route.name)}
   }
-  const routines = nodes.map(({ source, model, compiled, instructions, configuration }) => {
+  const routines = nodes.map(({ source, model, compiled, instructions, configuration, template, templateParts }) => {
     if ('code' in source && compiled) return Object.freeze({ permissions: granted(source.definition.name), binding: Object.freeze({
       id: identity(source.definition.name), version, definition: source.definition,
       ...(source.port ? { port: source.port } : {}),
@@ -266,7 +276,8 @@ export function composeRoutines(management: ContextManagement, definitions: read
       ? { target: targets.get(source.compaction.summary)!, permissions: granted(source.compaction.summary) } : undefined,
     identity(source.definition.name), presentation, source.next ? transfer(source) : undefined,
     configuration && source.configure ? {policy: configuration, dependency: {target: targets.get(source.configure.routine)!,
-      permissions: granted(source.configure.routine)}} : undefined)
+      permissions: granted(source.configure.routine)}} : undefined,
+    template ? {definition: template, parts: templateParts!, readers: template.reads.map(read => ({target: targets.get(read.target)!, permissions: []}))} : undefined)
   })
   return Object.freeze({ routines: Object.freeze(routines), bindings: Object.freeze([...routines.map(routine => routine.binding), ...operations.values()]), interfaces, readers })
 }

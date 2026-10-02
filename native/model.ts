@@ -18,14 +18,17 @@ import { contentTools, contentMessages, retainContent, type ContentBindings, typ
 import { modelRetry, generationFeedbackPolicy } from './retry.ts'
 import type { Retry } from '../machine/models/error.ts'
 import { ModelConstraintError } from '../machine/models/constraints.ts'
+import type { InstructionTemplate } from './template.ts'
+import type { TemplatePart } from '../utils/template.ts'
 
-type State = Readonly<{ phase: 'configuration' | 'generation' | 'tools' | 'summary' | 'compaction' | 'waiting'; context: ContextState;
+type State = Readonly<{ phase: 'template' | 'configuration' | 'generation' | 'tools' | 'summary' | 'compaction' | 'waiting'; context: ContextState;
   pending: Omit<ContextTurn, 'results'> | null; composition: Json; summaryUntil: number | null; messages: readonly Message[];
   configuration?: Json; configurationTools?: readonly string[]; toolChoice?: ToolChoice;
   contextChanged?: true; retry?: Retry; feedback?: number; budget?: StepInput['budget']; observation?: GenerationObservation;
   callModes?: Readonly<Record<string, 'sync' | 'async'>>;
   outstanding?: readonly string[]; notifications?: readonly CallNotification[]; queued?: readonly CallNotification[];
   repairs?: number;
+  instructions?: string; rendered?: true;
   compaction?: Readonly<{part: number; offset: number; length?: number; summary: string; calls?: readonly string[]; feedback?: number}> }>
 
 
@@ -87,12 +90,15 @@ export class ModelRoutine {
   readonly #configuration: Readonly<{policy: GenerationConfiguration; dependency: Dependency}> | undefined
   readonly #classification: ClassificationOutput | undefined
   readonly #management: ContextManagement
+  readonly #template: Readonly<{definition: InstructionTemplate; parts: readonly TemplatePart[]; readers: readonly Dependency[]}> | undefined
 
   constructor(management: ContextManagement, source: ModelRoutineDefinition, model: ModelConnection & { settings: Readonly<Record<string, Json>> },
     composition: Json, tools: readonly Dependency[], permissions: readonly string[], context?: ContextPolicy, summary?: Dependency,
     id = source.definition.name, content?: ContentBindings, transfer?: (input: Json | undefined, output: Json) => Step['next'],
-    configuration?: Readonly<{policy: GenerationConfiguration; dependency: Dependency}>) {
+    configuration?: Readonly<{policy: GenerationConfiguration; dependency: Dependency}>,
+    template?: Readonly<{definition: InstructionTemplate; parts: readonly TemplatePart[]; readers: readonly Dependency[]}>) {
     this.#management = immutable(management)
+    this.#template = template
     this.#source = immutable(source)
     this.#content = content
     this.#transfer = transfer
@@ -156,11 +162,15 @@ export class ModelRoutine {
       // Check compilation before admitting an updated continuation, without IO.
       context = new Context({ turns: context.turns, selection: context.selection, inheritedCalls: context.inheritedCalls }).portable()
       try {
+        // Runtime dependencies are read by the resumed execution, under its
+        // accepted grants. This preflight cannot render them or perform IO.
+        if (!this.#template) {
         this.#model.generation.prepare(context.compile({ instructions: this.#source.instructions,
           ...(input === undefined ? {} : { input }), messages: interrupted,
           callModes: Object.fromEntries([...this.#offered(context)].map(([name, dependency]) => [name, dependency.async ? 'async' as const : 'sync' as const])),
           tools: [...this.#offered(context)].map(([name, dependency]) => ({ ...dependency.target.definition, name })),
         }), this.#model.settings, true)
+        }
       } catch (error) {
         // Transfer validates replay representation. Capacity repair requires
         // recorded calls and therefore belongs to the next execution step.
@@ -170,6 +180,8 @@ export class ModelRoutine {
     }
     return { phase: 'waiting', composition: this.#composition, pending: null, summaryUntil: null,
       messages: interrupted, context: context.state,
+      ...(saved?.instructions === undefined ? {} : {instructions: saved.instructions}),
+      ...(!changed && saved?.rendered ? {rendered: true} : {}),
       queued: [...(saved?.pending ? [] : saved?.notifications ?? []), ...(saved?.queued ?? []),
         ...[...calls, ...background].filter(call => saved?.outstanding?.includes(call.id) && call.outcome).map(call => ({id: call.id, outcome: call.outcome!}))],
       ...(saved?.contextChanged || changed || address(context.references) !== address(saved?.context.references ?? []) ? { contextChanged: true } : {}) }
@@ -204,7 +216,25 @@ export class ModelRoutine {
     state = next
     const before = new Context(state.context)
     const context = this.#context ? before.select(this.#context.select(before)) : before
+    if (this.#template && (!state.rendered || this.#template.definition.dynamic)) {
+      if (this.#template.readers.length) return this.#readTemplate({...state, context: context.state}, consume, messages)
+      state = this.#renderTemplate(state, input, [])
+    }
     return this.#generate(state, consume, input, context, messages, runtime)
+  }
+
+  #readTemplate(state: State, consume: readonly string[], messages: readonly Message[]): Step {
+    const template = this.#template!
+    return {state: {...state, phase: 'template', messages: [...state.messages, ...messages]}, consume,
+      ...(messages.length ? {consumeMessages: messages.map(message => message.id)} : {}),
+      calls: template.definition.reads.map((read, index) => ({...read, target: template.readers[index]!.target.id, permissions: []}))}
+  }
+
+  #renderTemplate(state: State, input: Json | undefined, values: readonly Json[]): State {
+    const template = this.#template!
+    const instructions = template.definition.render(template.parts, input, values)
+    return {...state, instructions, rendered: true,
+      ...(state.instructions !== undefined && state.instructions !== instructions ? {contextChanged: true} : {})}
   }
 
   #compact(state: State, consume: readonly string[], input: Json | undefined, context: Context, end: number, retry?: Retry): Step {
@@ -213,7 +243,7 @@ export class ModelRoutine {
     if (repairs > this.#management.compaction.max_attempts || end <= context.selection.start)
       throw new ModelConstraintError({error: {type: 'context_repair_exhausted', attempts: state.repairs ?? 0,
         message: 'Context repair made no admissible request within its allowance. Original input and completed work remain retained; no smaller admissible continuation was established. Preserve the candidate and call receipts. A caller must resolve the capacity limitation before further dependent work; do not repeat effects or silently replace the original input with a shorter goal.'}})
-    const evidence = summaryInput(context, end, this.#source.instructions, input)
+    const evidence = summaryInput(context, end, state.instructions ?? this.#source.instructions, input)
     if (this.#summary) return {state: {...state, phase: 'summary', summaryUntil: end, repairs}, consume,
       calls: [{target: this.#summary.target.id, permissions: this.#summary.permissions, args: evidence}]}
     if (!('generation' in model)) throw new Error('Compaction requires generation')
@@ -265,7 +295,7 @@ export class ModelRoutine {
       ...(at !== undefined && previousAt !== undefined && at >= previousAt ? {previous_cycle_ms: at - previousAt} : {}),
     })
     const callModes = retry ? state.callModes : Object.fromEntries([...offered].map(([name, dependency]) => [name, dependency.async ? 'async' as const : 'sync' as const]))
-    let prepared = context.compile({ instructions: this.#source.instructions, ...(input === undefined ? {} : { input }),
+    let prepared = context.compile({ instructions: state.instructions ?? this.#source.instructions, ...(input === undefined ? {} : { input }),
       ...(notifications.length ? {notifications} : {}),
       ...(observed === undefined ? {} : { budget: observed }),
       ...(observation === undefined ? {} : { observation }),
@@ -328,10 +358,19 @@ export class ModelRoutine {
         args, permissions: [] }] }
   }
 
-  #step({ state, input, calls, results: localResults, messages, budget, observation, background = [], notifications = [] }: StepInput): Step {
+  #step({ state, input, calls, results: localResults, messages, budget, observation, background = [], notifications = [] }: StepInput, rendered?: string): Step {
     const results = [...localResults, ...notifications]
     const runtime = {budget, ...(observation === undefined ? {} : {observation})}
     if ('classification' in this.#model) {
+      if ((state as State | null)?.phase === 'template') {
+        const reads = calls.slice(-this.#template!.readers.length)
+        if (reads.some(call => !call.outcome)) return {state, consume: [], calls: []}
+        const failed = reads.find(call => call.outcome!.status !== 'completed')
+        if (failed) return {state, consume: results.map(item => item.id), calls: [], result: failed.outcome!}
+        const prepared = this.#renderTemplate(state as State, input, reads.map(call => call.outcome!.content))
+        return this.#step({state: null, input, calls, results: localResults, messages, budget, background, notifications,
+          ...(observation === undefined ? {} : {observation})}, prepared.instructions!)
+      }
       const source = this.#source
       const model = this.#model.classification
       const plan = this.#classification!
@@ -342,11 +381,16 @@ export class ModelRoutine {
       type Batch = {questions: Questions; retry?: Retry}
       type Pending = {composition: Json; batches: readonly Batch[]; answers: Record<string, Answer>; evidence: Json}
       if (state === null) {
-        const evidence = {instructions: source.instructions, ...(input === undefined ? {} : {input}), ...(notifications.length ? {events: notifications} : {})}
+        if (this.#template && rendered === undefined) {
+          if (this.#template.readers.length) return this.#readTemplate({phase: 'waiting', composition: this.#composition,
+            pending: null, summaryUntil: null, messages: [], context: {turns: [], selection: {start: 0}}}, [], [])
+          rendered = this.#template.definition.render(this.#template.parts, input, [])
+        }
+        const evidence = {instructions: rendered ?? source.instructions, ...(input === undefined ? {} : {input}), ...(notifications.length ? {events: notifications} : {})}
         const batches = classificationRequests(model, {
           state: evidence, questions: plan.questions,
         }, this.#model.settings)
-        return {state: {composition: this.#composition, batches: batches.map(({questions}) => ({questions})), answers: {}, evidence}, consume: notifications.map(item => item.id),
+        return {state: {composition: this.#composition, batches: batches.map(({questions}) => ({questions})), answers: {}, evidence}, consume: results.map(item => item.id),
           calls: batches.map(batch => ({target: this.#model.descriptor.connection, args: batch.args, permissions: []}))}
       }
       const saved = state as Pending
@@ -407,6 +451,14 @@ export class ModelRoutine {
       state = saved
     }
     const consume = results.map(result => result.id)
+    if (saved.phase === 'template') {
+      const reads = calls.slice(-this.#template!.readers.length)
+      if (reads.some(call => !call.outcome)) return {state: saved, consume, calls: []}
+      const failed = reads.find(call => call.outcome!.status !== 'completed')
+      if (failed) return {state: saved, consume, calls: [], result: failed.outcome!}
+      saved = this.#renderTemplate(saved, input, reads.map(call => call.outcome!.content))
+      return this.#generate(saved, consume, input, new Context(saved.context), messages, runtime)
+    }
     if (saved.phase === 'waiting') {
       if (!messages.length && !saved.queued?.length) throw new Error('Waiting routine requires input or call results')
       return this.#request(saved, consume, input, messages, runtime)
@@ -444,7 +496,7 @@ export class ModelRoutine {
             new Context(saved.context), saved.summaryUntil!)
         return finish({status: 'failed', content: 'Context compaction did not produce a complete summary'})
       }
-      const fragments = this.#capacity(saved).fragments(summaryInput(new Context(saved.context), saved.summaryUntil!, this.#source.instructions, input))
+      const fragments = this.#capacity(saved).fragments(summaryInput(new Context(saved.context), saved.summaryUntil!, saved.instructions ?? this.#source.instructions, input))
       const cursor = saved.compaction!
       const fragment = fragments[cursor.part]!
       const offset = cursor.offset + cursor.length!

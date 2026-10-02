@@ -1,0 +1,186 @@
+import {test, type TestContext} from 'node:test'
+import assert from 'node:assert/strict'
+import {mkdtempSync, readFileSync, rmSync} from 'node:fs'
+import {join} from 'node:path'
+import {tmpdir} from 'node:os'
+import {InstructionTemplate} from '../native/template.ts'
+import {buildComposition} from '../native/build.ts'
+import {compositionLoader} from '../composition/native.ts'
+import {compose} from '../composition/compose.ts'
+import {contextTool} from '../composition/context.ts'
+import {instanceTools} from '../composition/instance.ts'
+import {models} from '../composition/models.ts'
+import {JavaScript} from '../adapters/code/javascript.ts'
+import type {Source} from '../native/compile.ts'
+import type {Json} from '../machine/memory/value.ts'
+import {nativeClassification} from './fixtures/classification.ts'
+
+const budget = () => ({calls: 128, steps: 256, concurrency: 4, deadline: Date.now() + 30000})
+const model = (name: string, body: string, fields = ''): Source => ({path: name + '.md', content:
+  `---\nname: ${name}\ndescription: Runtime template witness.\nmodel:\n  select:\n    operation: generation\n    interaction: request\n${fields}---\n${body}`})
+const code = (name: string, tools: string[], body: string, fields = ''): Source => ({path: name + '.md', content:
+  `---\nname: ${name}\ndescription: Recorded coordinator.\nlanguage: javascript\ntools: ${JSON.stringify(tools)}\n${fields}---\n${body}`})
+const answer = (content = 'done') => Response.json({choices: [{finish_reason: 'stop', message: {role: 'assistant', content}}]})
+const invoke = (name: string, args: Json) => Response.json({choices: [{finish_reason: 'tool_calls', message: {role: 'assistant', content: '',
+  reasoning_details: [{type: 'reasoning.encrypted', data: 'opaque-original-prefix', format: 'provider-specific'}],
+  tool_calls: [{id: 'wire-call', type: 'function', function: {name, arguments: JSON.stringify(args)}}]}}]})
+const system = (body: any) => body.messages.find((message: any) => message.role === 'system').content as string
+
+async function fixture(t: TestContext, respond: (body: any, signal: AbortSignal) => Response | Promise<Response> = () => answer()) {
+  const directory = mkdtempSync(join(tmpdir(), 'berry-runtime-templates-')), runtime = new JavaScript(), requests: any[] = []
+  const grants = ['openrouter-deepseek-v4.1-flash', 'openrouter-jev', 'get_context', 'get_instance_state', 'set_instance_state']
+  const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'), {openrouter: 'fixture'}, async (_url, init) => {
+    const body = JSON.parse(String(init?.body)); requests.push(body)
+    return respond(body, init!.signal!)
+  })
+  const open = (file = 'history.sqlite', bundle?: Uint8Array) => compose(join(directory, file), machine => [...catalog.bindings,
+    contextTool({atCall: id => machine.queries.atCall(id), value: ref => machine.value(ref)}), ...instanceTools(machine)], 4,
+    {load: compositionLoader(catalog, grants, runtime, new Map([['fixture.literal', '{{ $.parent.input.secret }}']])),
+      ...(bundle ? {bundle} : {})})
+  let machine = await open()
+  t.after(async () => {await machine.close(); await runtime.close(); rmSync(directory, {recursive: true, force: true})})
+  return {get machine() {return machine}, requests, grants,
+    async prepare(sources: Source[], entry: string, permissions = grants) {
+      return machine.prepare(buildComposition(sources, entry, [], ['set_instance_state']), permissions)
+    },
+    async run(root: string, entry: string, input?: Json) {
+      const id = await machine.invoke(root, entry, input, budget())
+      return {id, outcome: await machine.run(id)}
+    },
+    async reopen() {await machine.close(); machine = await open()},
+    async restore(bundle: Uint8Array) {await machine.close(); machine = await open('restored.sqlite', bundle)},
+  }
+}
+
+test('runtime paths are singular, selective and single-pass across environment, input and escaped examples', () => {
+  const template = new InstructionTemplate('A={{ $.input["a}}b"][0] }} B={{ $.input.obj }} C={{env.example}} D=\\{{ $.parent.input.no }}')
+  assert.equal(template.render(template.bind(new Map([['example', '{{ $.input.no }}']])), {'a}}b': ['{{env.no}}'], obj: {z: null, a: 1}}, []),
+    'A={{env.no}} B={"a":1,"z":null} C={{ $.input.no }} D={{ $.parent.input.no }}')
+  assert.deepEqual(template.dependencies, [])
+  for (const path of ['$.output', '$.secret', '$.parent.state.secret', '$.input.*', '$.calls', '$.state', '$.input[?@.x]'])
+    assert.throws(() => new InstructionTemplate('{{ ' + path + ' }}'))
+  assert.throws(() => template.render(template.bind(new Map([['example', 'x']])), {}, []), /unavailable/)
+})
+
+test('concurrent children read exact caller inputs and completed outputs without copying them into arguments', async t => {
+  const f = await fixture(t)
+  const root = await f.prepare([
+    code('root', ['make_plan', 'child'], 'export default async (input, tools) => { await tools.make_plan(input.goal); return Promise.all([tools.child("A"), tools.child("B")]) }'),
+    code('make_plan', [], 'export default input => ({goal: input, steps: ["draft", "review"]})'),
+    model('child', 'TASK={{ $.input }}\nGOAL={{ $.parent.input.goal }}\nPLAN={{ $.parent.calls[0].output }}\nENV={{env.fixture.literal}}'),
+  ], 'root')
+  const result = await f.run(root, 'root', {goal: 'Exact goal', secret: 'do-not-disclose'})
+  assert.equal(result.outcome.status, 'completed', JSON.stringify(result.outcome))
+  assert.equal(f.requests.length, 2)
+  for (const request of f.requests) {
+    assert.match(system(request), /GOAL=Exact goal\nPLAN={"goal":"Exact goal","steps":\["draft","review"\]}/)
+    assert.match(system(request), /ENV={{ \$.parent.input.secret }}/)
+    assert.doesNotMatch(JSON.stringify(request), /do-not-disclose/)
+    assert.ok(!request.tools?.some((tool: any) => tool.function.name === 'get_context'), 'Internal reads are not offered to the model')
+  }
+  const children = f.machine.executions.filter(item => item.target.definition.name === 'child')
+  assert.equal(children.length, 2)
+  for (const child of children) {
+    const read = f.machine.inspect(child.id).calls[0]!
+    assert.equal(read.target?.definition.name, 'get_context')
+    assert.deepEqual((read.outcome!.content as any).values['$.parent.calls[0].output'], {goal: 'Exact goal', steps: ['draft', 'review']})
+    assert.equal((read.outcome!.content as any).sources['$.parent.input.goal'].executionId, result.id)
+  }
+  const before = children.map(child => f.machine.inspect(child.id))
+  await f.reopen()
+  assert.deepEqual(children.map(child => f.machine.inspect(child.id)), before)
+  assert.deepEqual(await f.machine.run(result.id), result.outcome)
+  assert.equal(f.requests.length, 2, 'Recovery does not render or infer completed work again')
+  const reader = contextTool({atCall: id => f.machine.queries.atCall(id), value: ref => f.machine.value(ref)})
+  assert.ok('tool' in reader)
+  const future = await reader.tool.execute({select: ['$.parent.calls[-1].output']},
+    {id: before[0]!.calls[0]!.id, signal: new AbortController().signal})
+  assert.equal(future.isError, true, 'Later child completion cannot change the frozen caller snapshot')
+  assert.match(String(future.content), /pending call has no output/)
+})
+
+test('next changes the active input; nested caller selection and classifier rendering use the same reader', async t => {
+  const f = await fixture(t, body => body.questions ? Response.json(nativeClassification) : answer())
+  const classifier = readFileSync('bundles/text/classify.md', 'utf8') + '\nORIGINAL={{ $.parent.parent.input.goal }}\nTRANSFER={{ $.parent.input }}'
+  const root = await f.prepare([
+    code('root', ['bridge'], 'export default (input, tools) => tools.bridge("old input")'),
+    code('bridge', [], 'export default () => "new input"', 'next: transferred\n'),
+    code('transferred', ['classify-text'], 'export default (input, tools) => tools["classify-text"]("Billing problem")'),
+    {path: 'classify.md', content: classifier},
+  ], 'root')
+  const result = await f.run(root, 'root', {goal: 'Do not rewrite this goal'})
+  assert.equal(result.outcome.status, 'completed', JSON.stringify(result.outcome))
+  assert.match(f.requests[0].state.instructions, /ORIGINAL=Do not rewrite this goal\nTRANSFER=new input/)
+  assert.equal(f.requests[0].state.input, 'Billing problem')
+})
+
+test('missing values, nonexistent state and denied readers refuse before inference', async t => {
+  const f = await fixture(t)
+  for (const path of ['$.input.missing', '$.parent.input.goal', '$.state.absent.value']) {
+    const root = await f.prepare([model('main', '{{ ' + path + ' }}')], 'main')
+    const result = await f.run(root, 'main', {})
+    assert.equal(result.outcome.status, 'failed', JSON.stringify(result.outcome))
+    assert.match(JSON.stringify(result.outcome), /unavailable|not set|caller depth/)
+  }
+  await assert.rejects(f.prepare([model('main', '{{ $.parent.input }}')], 'main', ['openrouter-deepseek-v4.1-flash']), /granted/)
+  assert.equal(f.requests.length, 0)
+})
+
+test('versioned state changes only the next decision; API retries retain the complete prepared request', async t => {
+  let step = 0
+  const f = await fixture(t, body => {
+    step++
+    if (step === 1) return Response.json({error: {message: 'busy'}}, {status: 503, headers: {'retry-after': '0'}})
+    if (step === 2) return invoke('set_instance_state', {key: 'plan', version: Number(/VERSION=(\d+)/.exec(system(body))![1]), value: {steps: ['changed']}})
+    return answer()
+  })
+  const root = await f.prepare([
+    code('root', ['set_instance_state', 'worker'], 'export default async (input, tools) => { await tools.set_instance_state({key:"plan",version:0,value:{steps:["initial"]}}); return tools.worker("Proceed") }'),
+    model('worker', 'PLAN={{ $.state.plan.value }} VERSION={{ $.state.plan.version }}', 'tools:\n  - set_instance_state\n'),
+  ], 'root')
+  const result = await f.run(root, 'root', {})
+  assert.equal(result.outcome.status, 'completed', JSON.stringify(result.outcome))
+  assert.equal(f.requests.length, 3)
+  assert.deepEqual(f.requests[0], f.requests[1], 'No state read or rerender inside an accepted retry')
+  assert.match(system(f.requests[0]), /PLAN={"steps":\["initial"\]} VERSION=\d+/)
+  assert.match(system(f.requests[2]), /PLAN={"steps":\["changed"\]} VERSION=\d+/)
+  assert.doesNotMatch(JSON.stringify(f.requests[2]), /opaque-original-prefix/)
+  assert.notEqual(/VERSION=(\d+)/.exec(system(f.requests[0]))![1], /VERSION=(\d+)/.exec(system(f.requests[2]))![1])
+  const worker = f.machine.executions.find(item => item.target.definition.name === 'worker')!
+  assert.equal(f.machine.inspect(worker.id).calls.filter(call => call.target?.definition.name === 'get_instance_state').length, 2)
+  const saved = await f.machine.value(f.machine.inspect(worker.id).state!) as any
+  assert.equal(saved.context.turns[0].response.continuation.reasoning_details[0].data, 'opaque-original-prefix', 'Original opaque evidence remains retained')
+  const next = await f.run(root, 'root', {})
+  assert.equal(next.outcome.status, 'completed', 'Another root owns a distinct state namespace')
+  assert.match(system(f.requests.at(-1)), /PLAN={"steps":\["initial"\]}/)
+})
+
+test('restoration of interrupted inference reuses the recorded read and rendered request', async t => {
+  const started = Promise.withResolvers<void>()
+  let first = true
+  const f = await fixture(t, (_body, signal) => {
+    if (!first) return answer()
+    first = false
+    started.resolve()
+    return new Promise<Response>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), {once: true}))
+  })
+  const root = await f.prepare([
+    code('root', ['child'], 'export default (input, tools) => tools.child("Continue")'),
+    model('child', 'Keep this exact goal:\n\n{{ $.parent.input.goal }}'),
+  ], 'root')
+  const id = await f.machine.invoke(root, 'root', {goal: 'Original retained goal'}, budget())
+  const running = f.machine.run(id)
+  await started.promise
+  const bundle = await f.machine.export()
+  const request = f.requests[0]
+  await f.machine.cancel(id)
+  await running
+  await f.restore(bundle)
+  const restored = await f.machine.run(id)
+  assert.equal(restored.status, 'completed', JSON.stringify(restored))
+  assert.equal(f.requests.length, 2)
+  assert.deepEqual(f.requests[1], request)
+  const child = f.machine.executions.find(item => item.target.definition.name === 'child')!
+  assert.equal(f.machine.inspect(child.id).calls.filter(call => call.target?.definition.name === 'get_context').length, 1,
+    'An interrupted inference does not re-read caller data or create another child')
+})

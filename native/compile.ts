@@ -9,6 +9,7 @@ import { bundleLimits } from '../machine/memory/bundle.ts'
 import { parseSource, readInstructions, readModelRoutine, readCodeRoutine, moduleImports } from './parse.ts'
 import { isRoutine, type SourceDefinition } from './definition.ts'
 import { moduleName } from './code.ts'
+import { InstructionTemplate } from './template.ts'
 
 export type Source = Readonly<{ path: string; content: string }>
 export type CompiledSource = Readonly<{ source: SourceDefinition; references: readonly Reference[] }>
@@ -118,7 +119,7 @@ export class Compiler {
         }
         if (marker) { fence = { character: marker[1]![0]!, length: marker[1]!.length }; append(line); continue }
         const include = /^ {0,3}\{\{\s*([^{}\r\n]+?)\s*\}\}[ \t]*\r?$/.exec(line)
-        if (include && !include[1]!.startsWith('env.')) {
+        if (include && !include[1]!.startsWith('env.') && !include[1]!.startsWith('$')) {
           const target = resolve(include[1]!, name)
           for (const part of expand(target, [...stack, name])) append(part)
           continue
@@ -211,6 +212,15 @@ export class Compiler {
     // Iteration observes newly selected dependencies; call cycles need no recursive hashes.
     for (const name of selected) {
       const definition = compile(name)
+      // Included instructions may add runtime dependencies. They are reads,
+      // never model-offered Tools or permission grants.
+      if ('model' in definition) {
+        const text = expand(name, []).filter((part): part is string => typeof part === 'string').join('')
+        for (const dependency of new InstructionTemplate(text).dependencies) {
+          if (names.has(dependency) || imports.has(dependency)) throw new Error('Runtime template reader requires an external Tool: ' + dependency)
+          requirements.add(dependency)
+        }
+      }
       for (const dependency of [...toolNames(definition), ...nextNames('next' in definition ? definition.next : undefined),
         ...('configure' in definition && definition.configure ? [definition.configure.routine] : []),
         ...('compaction' in definition && definition.compaction?.summary ? [definition.compaction.summary] : [])]) {

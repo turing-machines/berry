@@ -8,8 +8,7 @@ import { validateDefinition, type ToolDefinition } from '../machine/control/tool
 import { validateSelection, type ModelSelection } from '../machine/models/catalog.ts'
 import { readCompactionOptions } from '../machine/context/compaction.ts'
 import { validatePort, type PortDefinition } from '../machine/ports/port.ts'
-import { parseTemplate } from '../utils/template.ts'
-import { bundleLimits } from '../machine/memory/bundle.ts'
+import { InstructionTemplate } from './template.ts'
 import {UnavailableBinding} from '../machine/control/bindings.ts'
 import { sourceFields, isRoutine, type RoutineDefinition, type ModelRoutineDefinition, type CodeRoutineDefinition, type Instructions, type SourceDefinition } from './definition.ts'
 
@@ -121,7 +120,7 @@ export function readInstructions(value: Json): Instructions {
     || typeof data.instructions !== 'string' || !data.instructions.trim()) throw new Error('Invalid reusable instructions')
   validateDefinition(data.definition)
   validateName(data.definition.name)
-  parseTemplate(data.instructions, 'env', bundleLimits.bytes)
+  new InstructionTemplate(data.instructions)
   if (data.tools !== undefined) validateTools(data.tools)
   return data
 }
@@ -139,7 +138,7 @@ export function readModelRoutine(value: Json): ModelRoutineDefinition {
   validateTools(tools)
   if (next !== undefined) validateNext(next)
   if (typeof instructions !== 'string' || !instructions.trim()) throw new Error('Routine instructions are empty')
-  parseTemplate(instructions, 'env', bundleLimits.bytes)
+  new InstructionTemplate(instructions)
   const classification = model.select?.operation === 'classification'
   if (configure !== undefined && (!isObject(configure) || !hasKeys(configure, ['routine', 'fields'])
     || typeof configure.routine !== 'string' || !configure.routine.trim() || !Array.isArray(configure.fields) || !configure.fields.length

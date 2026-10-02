@@ -115,6 +115,8 @@ tools:
 ---
 You design the Agent Builder development plan.
 
+{{development_context}}
+
 Interpret the supplied state before planning. goal is the original requested
 outcome; context explains its constraints and prior decisions. Existing artifacts,
 observations and accepted obligations describe retained work, not an invitation
@@ -240,13 +242,17 @@ Use load for the exact guide addresses below when that capability is needed.
 Do not guess syntax, model IDs, paths, hashes, versions or execution identities.
 
 {{native_authoring}}
+
 [[application_authoring]]
+
 [[model_composition]]
 
 {{environment}}
 
 Configured resources and model capabilities:
+
 {{env.machine.models}}
 
 Machine Tool definitions under the preparation grants (not additional call authority):
+
 {{env.machine.tools}}

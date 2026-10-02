@@ -10,6 +10,7 @@ import { isRoutine, type RoutineDefinition, type SourceDefinition } from './defi
 import { buildResources, readResources, type Resource, type ResourceContent } from '../machine/resources.ts'
 import { readInterfaces, type InterfaceOffer } from './interfaces.ts'
 import {packageContent} from '../machine/package.ts'
+import {InstructionTemplate} from './template.ts'
 
 export type CompositionImport = Readonly<{ name: string; composition: Reference; export: string }>
 export type BuildImport = Readonly<{ name: string; bundle: Uint8Array; export: string }>
@@ -132,6 +133,7 @@ export function readComposition(read: (ref: string) => Json, root: string): Comp
     for (const id of [...toolNames(compiled.source), ...nextNames('next' in compiled.source ? compiled.source.next : undefined), ...('compaction' in compiled.source && compiled.source.compaction?.summary ? [compiled.source.compaction.summary] : [])]) {
       if (!names.has(id) && !imported.has(id)) required.add(id)
     }
+    if ('model' in compiled.source) for (const id of new InstructionTemplate(compiled.source.instructions).dependencies) required.add(id)
     pending.push(...compiled.references)
   }
   const guidance = new Set([...sources.values()].filter(value => !isRoutine(value.source)).map(value => value.source.definition.name))

@@ -1,3 +1,4 @@
+import {instanceTools} from '../../composition/instance.ts'
 import { compose } from '../../composition/compose.ts'
 import type {UIRenderer} from '../../composition/ui-renderers.ts'
 import { UIHost } from '../../composition/ui-host.ts'
@@ -66,7 +67,7 @@ export async function presentationFixture(store: Store = new MemoryStore(), rend
     }}
   const machine = await compose(store, machine => {
     ui = new UIHost(machine, clock, renderers)
-    return [publisher, ...ui.bindings, ...stateTools(machine.state!, 'user')]
+    return [publisher, ...ui.bindings,...instanceTools(machine,ui.instanceScope), ...stateTools(machine.state!, 'user')]
   }, 2, {load: compositionLoader(new ModelCatalog([]), ['get_state', 'set_state', 'show_ui', 'unpublish_ui', 'get_instance_context'], code)})
   const sources = [{path: 'save.md', content: `---
 name: save

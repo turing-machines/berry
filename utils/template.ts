@@ -1,18 +1,30 @@
 export type TemplatePart = string | Readonly<{ key: string; offset: number }>
 
 // Namespace selection belongs to the caller. Unrelated braces remain text.
-export function parseTemplate(text: string, namespace: string, maxBytes: number): readonly TemplatePart[] {
+export function parseTemplate(text: string, namespace: string | readonly string[], maxBytes: number): readonly TemplatePart[] {
   checkLimit(maxBytes)
-  if (!/^[A-Za-z_][\w-]*$/.test(namespace)) throw new Error('Invalid template namespace')
+  const names = typeof namespace === 'string' ? [namespace] : namespace
+  if (!names.length || names.some(name => name !== '$' && !/^[A-Za-z_][\w-]*$/.test(name))
+    || new Set(names).size !== names.length) throw new Error('Invalid template namespace')
   if (bytes(text) > maxBytes) throw new Error('Template input byte limit exceeded')
   const parts: TemplatePart[] = []
-  const marker = new RegExp(`\\{\\{\\s*${namespace}\\.`, 'g')
+  const marker = new RegExp(`\\{\\{\\s*(?:${names.map(name => name === '$' ? '\\$' : name + '\\.').join('|')})`, 'g')
   let start = 0
   for (let match; (match = marker.exec(text));) {
     const offset = match.index
     let slashes = 0
     for (let index = offset - 1; index >= 0 && text[index] === '\\'; index--) slashes++
-    const end = text.indexOf('}}', marker.lastIndex)
+    const path = text.slice(offset + 2, marker.lastIndex).trimStart().startsWith('$')
+    let end = marker.lastIndex, quote = ''
+    for (; end < text.length; end++) {
+      const char = text[end]!
+      if (quote) {
+        if (char === '\\') end++
+        else if (char === quote) quote = ''
+      } else if (path && (char === '"' || char === "'")) quote = char
+      else if (text.startsWith('}}', end)) break
+    }
+    if (end >= text.length) end = -1
     if (slashes % 2) {
       const through = end < 0 ? text.length : end + 2
       parts.push(text.slice(start, offset - 1), text.slice(offset, through))
@@ -20,11 +32,12 @@ export function parseTemplate(text: string, namespace: string, maxBytes: number)
       continue
     }
     const body = end < 0 ? '' : text.slice(offset + 2, end).trim()
-    const key = body.slice(namespace.length + 1)
-    if (end < 0 || !body.startsWith(namespace + '.') || !/^[A-Za-z_][\w-]*(?:\.[A-Za-z_][\w-]*)*$/.test(key)) {
+    const selected = names.find(name => name === '$' ? body.startsWith('$') : body.startsWith(name + '.'))
+    const key = selected === '$' ? body : body.slice((selected?.length ?? 0) + 1)
+    if (end < 0 || !selected || selected !== '$' && !/^[A-Za-z_][\w-]*(?:\.[A-Za-z_][\w-]*)*$/.test(key)) {
       throw new Error(`Invalid template reference at offset ${offset}`)
     }
-    parts.push(text.slice(start, offset), Object.freeze({ key, offset }))
+    parts.push(text.slice(start, offset), Object.freeze({ key: typeof namespace === 'string' ? key : body, offset }))
     start = marker.lastIndex = end + 2
   }
   parts.push(text.slice(start))

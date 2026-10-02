@@ -97,6 +97,33 @@ source instructions, while `{{env.*}}` renders explicitly bound environment
 values. These are separate mechanisms. Read the relevant shipped example before
 using async calls, dynamic loading, or multi-step code.
 
+Model instruction bodies can select runtime data with singular JSONPath tags:
+`{{ $.input.goal }}`, `{{ $.parent.input.goal }}` or
+`{{ $.parent.calls[0].output }}`. The immediate caller snapshot is frozen at
+child admission; repeated `parent` follows ancestors and `next` adds no parent
+level. Only selected values are inserted. Strings remain text; structured values
+use canonical JSON. Leave blank lines before and after block substitutions.
+There are no new `scope` or `reads` declarations. Native compilation derives the
+ordinary `get_context` reader requirement; the receiving assembly must provide
+and grant it. It is not automatically offered as a model Tool. A routine requiring
+a caller cannot be invoked as a root without that caller; missing values fail
+before inference. Internal call indices count all recorded Calls, including model
+and preparation reads. Prefer caller input for stable application data.
+
+`{{ $.state.plan.value }}` and `{{ $.state.plan.version }}` use the granted
+`get_instance_state` reader. Existing `set_instance_state` remains the versioned
+write operation. Own call and State selections refresh before each new model
+decision; exact retries retain their prior read and prepared input. Parent-only
+templates stay fixed for the invocation. Related values requiring one snapshot
+belong in one State record. No key/parent means an explicit failure, not an empty
+substitution. `$.output` does not exist during inference; after `next`, use
+`$.input` for the preceding output. All selected content counts toward capacity.
+Insertion is single-pass and never evaluates code or templates found in values.
+Escape literal authored examples as `\{{ $.input.goal }}`; the backslash is
+removed. Only authored model instructions are rendered, not historical messages,
+Tool outcomes, loaded content or JavaScript bodies. The complete authoritative
+reference is `env.native.format`, including reader boundaries and timing.
+
 Routine Tools expose their declared business arguments directly. Do not wrap
 arguments in `input`/`with` or pass configuration as a second code argument.
 For optional internal request preparation, a generation routine may declare:

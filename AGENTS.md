@@ -92,6 +92,34 @@ rationale, primary evidence, and decision criteria.
 
 ## Current development decision: a fresh implementation
 
+Runtime instruction data (2026-10-02): authored model bodies support singular
+RFC 9535 paths inside Berry double-brace tags. input is the active argument;
+parent traverses caller inputs/calls frozen at child admission; calls refers to
+recorded positions, never fuzzy Tool names. Native preparation derives granted
+get_context/get_instance_state reads and records them before inference. Control
+and History retain their existing owners and know no template syntax. Input and
+parent-only text is fixed per invocation; own calls/State refresh only for new
+model decisions. Exact retries retain prepared inputs; changed prefixes use
+public-exchange replay. No scope/reads declarations, global mutable store, private
+Step-state exposure, recursive expansion or silent missing-value fallback exists.
+Use existing versioned State for published data created during work. Templates
+never reduce required classifier evidence or bypass capacity. Agent Builder
+stages select the original goal/context/previous report from their coordinator;
+implementation also selects its accepted plan. Exact acceptance subjects retain
+all shared data. Keep blank lines around block placeholders. See native/format.ts,
+native/template.ts and tests/runtime-templates.test.ts for the executable contract.
+
+Instance State ownership (2026-10-02): `composition/instance.ts` owns the granted
+instance identity/read/write Tools independently of UIHost. They authenticate the
+active call and resolve its stable root continuation, then reuse State's namespace
+and CAS mechanisms. UIHost supplies only a versioned attachment resolver with
+its publication/action authority checks. It registers no instance Tools. Existing
+UI binding identities, namespaces and source provenance remain unchanged; the
+headless own-instance policy is distinct so removing UI authority cannot silently
+redirect accepted actions. No new store, dynamic scope API or automatic model
+context inheritance was added. Headless nested access, independent roots, SQLite
+restart/continuation and UI refusals are covered by controlled tests.
+
 Buffered inference and builder failures (2026-10-02): ordinary routed Luna stream
 defaults allow 120 seconds to first data and between meaningful chunks. An exact
 body replay completed after a 45-second model-data gap; heartbeats alone still do

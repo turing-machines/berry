@@ -20,9 +20,10 @@ input:
 tools:
   - route_choice
   - task_check
-  - review_requirement
+  - review_probe
   - gen_ui
 ---
 export default async function(input, tools) {
+  if (input.target === 'review_requirement') return tools.review_probe({context: [], previous: {}, ...input.value})
   return tools[input.target](input.value)
 }

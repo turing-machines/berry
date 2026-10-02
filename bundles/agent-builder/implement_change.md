@@ -106,6 +106,13 @@ tools:
   - choose_pattern
 ---
 You implement exactly the supplied change in the accepted development plan.
+
+{{development_context}}
+
+Accepted plan, selected from this coordinator position:
+
+{{ $.parent.input.carry.plan }}
+
 Use choose_pattern when implementing a named pattern or resolving a composition
 design question. Read its helper contracts and verification boundaries before
 adapting an example. Preserve the accepted plan and the original requirements.
@@ -168,15 +175,19 @@ Use load for the exact guide addresses below when that capability is needed.
 Do not guess syntax, model IDs, paths, hashes, versions or execution identities.
 
 {{native_authoring}}
+
 [[application_authoring]]
+
 [[model_composition]]
 
 {{environment}}
 
 Configured resources and model capabilities:
+
 {{env.machine.models}}
 
 Machine Tool definitions under the preparation grants (not additional call authority):
+
 {{env.machine.tools}}
 
 Before returning, compare the candidate report with the accepted plan. Every

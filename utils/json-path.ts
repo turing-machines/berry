@@ -5,6 +5,8 @@ import parse from 'jsonpath-rfc9535/parser'
 export class SingularPath {
   readonly #keys: readonly (string | number)[]
 
+  get keys(): readonly (string | number)[] { return this.#keys }
+
   constructor(expression: unknown) {
     if (typeof expression !== 'string' || !expression.startsWith('$')) {
       throw new Error('Expected an absolute JSONPath beginning with $, for example $.output.decision')
@@ -28,8 +30,8 @@ export class SingularPath {
   }
 
   // Absence is undefined; an existing null value is returned unchanged.
-  select(value: unknown): unknown {
-    for (const key of this.#keys) {
+  select(value: unknown, offset = 0): unknown {
+    for (const key of this.#keys.slice(offset)) {
       if (typeof key === 'number') {
         if (!Array.isArray(value)) return undefined
         const index = key < 0 ? value.length + key : key
