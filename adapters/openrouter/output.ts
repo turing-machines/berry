@@ -1,11 +1,13 @@
 import {encode, type Json} from '../../machine/memory/value.ts'
 import {validateValue, type Schema} from '../../machine/control/tool-definition.ts'
+import {outputGrammar as anthropicOutput} from '../anthropic/output.ts'
 
 // A response grammar is a provider transport constraint, not the routine's
 // output contract. Never make optional fields required or replace exclusive
 // alternatives with anyOf. The original schema remains in instructions and
 // final-value validation, including when no exact strict grammar is available.
 export function outputGrammar(schema: Schema, model: string): Json | undefined {
+  if (model.startsWith('anthropic/')) return anthropicOutput(schema)
   if (!model.startsWith('openai/')) return schema as Json
   let properties = 0, enums = 0, characters = 0
   const lower = (source: Schema, depth: number): Record<string, Json> | undefined => {

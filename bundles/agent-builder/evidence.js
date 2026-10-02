@@ -124,14 +124,16 @@ export async function observations(tools, artifacts, requirement, verifier, repo
 
 export async function previousObservations(tools, state, requirement) {
   const retained = []
+  const scope = componentScope(state.plan, requirement.components)
+  const roots = new Set(state.artifacts.filter(item => scope.includes(item.component)).map(item => item.root))
   for (const record of state.observations ?? []) {
-    if (record.subject.requirement.kind !== requirement.kind
-      || !record.subject.requirement.components.some(id => requirement.components.includes(id))
-      || record.subject.artifacts.some(artifact => !state.artifacts.some(current => JSON.stringify(current) === JSON.stringify(artifact)))
+    // Evidence belongs to exact candidates, not a planner's component labels or
+    // review kind. Reusing it does not transfer an old acceptance decision.
+    if (!record.subject.artifacts.length || record.subject.artifacts.some(artifact => !roots.has(artifact.root))
       || JSON.stringify(record.subject.services) !== JSON.stringify(state.services)) continue
     // The coordinator owns these child executions. Verifiers receive the exact
     // observations instead of attempting unauthorized sibling inspection.
-    retained.push(await observations(tools, state.artifacts, record.subject.requirement,
+    retained.push(await observations(tools, record.subject.artifacts, record.subject.requirement,
       record.verifier, record.report, retained))
   }
   return retained

@@ -50,13 +50,19 @@ is never silently truncated to obtain acceptance.
 `ready` requires the assigned candidates. `replan` retains completed work while
 correcting an impossible derived stage; `blocked` identifies a required unavailable
 capability. An unchanged invalid candidate mapping returns to planning after its
-failed correction, independently of changes in report prose. Empty placeholder
+failed correction, including a nonconsecutive A/B/A cycle and changes in report
+prose or ownership ordering. Empty placeholder
 content cannot stand in for missing declared dependencies. An identity-only
 assembly references its actual prepared composition and available dependencies.
 The next implementing worker receives the previous worker's receipt and summary,
 including current revision/source paths. These hints locate retained work; exact
 prepared bytes and observations remain authoritative. A replacement service or
 directory name cannot stand in for repairing unchanged rejected source.
+Component IDs belong to the current accepted plan. Renaming, splitting or merging
+them never requires preserving retired labels or rebuilding unchanged bytes.
+An explicit replan/blocked decision can leave an invalid report: its receipt and
+proposal remain retained without replacing the last validated candidate. Report
+validation cannot prevent the request to repair the plan that made it impossible.
 
 The verifier is a separate generator with observation and execution tools. It
 receives one obligation and records the real candidate journey. Its granted
@@ -84,9 +90,13 @@ Live availability is checked again before delivery. Preparation pins immutable
 resources and grants; mutable process files and external state still require
 explicit snapshot/version discipline in the authored application.
 
-Each review also receives prior accepted obligations sharing its component
-scope, with their exact subjects and recorded call receipts. Only checks still
-valid for the current candidate are included. A delivery-readiness obligation
+Each review also receives prior accepted obligations contained in its component
+scope, with their full requirements and recorded call receipts. Their component
+IDs select exact shared components/artifacts already present in the request;
+goal/context, selections and the applicable services are shared too. Only checks
+whose full subjects still match the current candidate are included. No source
+or evidence is summarized: duplicate identity records are factored out and full
+original checks remain in History. A delivery-readiness obligation
 can use those results without repeating successful runtime experiments; it does
 not stand in for the later installation receipt.
 

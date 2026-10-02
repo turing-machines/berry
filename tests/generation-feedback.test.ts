@@ -11,7 +11,7 @@ import {setup, limits, tool, flush} from './helpers.ts'
 const declarations = readFileSync('assemblies/models.yaml', 'utf8')
 
 test('generation feedback recovers reasoning exhaustion, empty output and invalid JSON without replaying effects under either SDK', async t => {
-  for (const provider of ['openrouter', 'anthropic']) for (const failure of ['length', 'empty', 'schema']) {
+  for (const provider of ['openrouter', 'anthropic']) for (const failure of ['length', 'empty', 'schema', 'cardinality']) {
     const requests: any[] = []
     let effects = 0
     const effect = tool(async () => {effects++; return {isError: false, content: 'Durably saved once'}}, 'effect')
@@ -19,7 +19,8 @@ test('generation feedback recovers reasoning exhaustion, empty output and invali
       const body = JSON.parse(String(init?.body))
       requests.push(body)
       const first = requests.length === 1, broken = requests.length === 2
-      const text = broken ? failure === 'schema' ? '{"done":"wrong"}' : '' : '{"done":true}'
+      const text = failure === 'cardinality' ? JSON.stringify({items: Array.from({length: broken ? 9 : 8}, (_, i) => i)})
+        : broken ? failure === 'schema' ? '{"done":"wrong"}' : '' : '{"done":true}'
       if (requests.length === 3) {
         assert.match(JSON.stringify(body.messages), /guidance/)
         assert.match(JSON.stringify(body.messages), /Routine: main; model connection:/)
@@ -28,6 +29,7 @@ test('generation feedback recovers reasoning exhaustion, empty output and invali
         assert.match(JSON.stringify(body.messages), /Durably saved once/)
         assert.equal(JSON.stringify(body.messages).includes('Unfinished private reasoning'), false)
         assert.equal(body.max_tokens, requests[0].max_tokens)
+        if (failure === 'cardinality') assert.match(JSON.stringify(body.messages), /array length >= 8 and <= 8; received 9/)
       }
       return Response.json(provider === 'openrouter' ? {
         choices: [{finish_reason: first ? 'tool_calls' : broken && failure === 'length' ? 'length' : 'stop', message: {
@@ -45,19 +47,23 @@ test('generation feedback recovers reasoning exhaustion, empty output and invali
     // Both providers exercise the same Tool arguments and output contract.
     assert.ok('tool' in effect)
     const binding = {...effect, tool: {...effect.tool, definition: {...effect.tool.definition, input: {type: 'object' as const}}}}
-    const source = parseRoutine('---\nname: main\ndescription: Correct received output\nmodel: {select: {operation: generation}}\ntools: [effect]\noutput: {type: object, properties: {done: {type: boolean}}, required: [done], additionalProperties: false}\n---\nSave once, then report completion.')
+    const output = failure === 'cardinality'
+      ? '{type: object, properties: {items: {type: array, minItems: 8, maxItems: 8, items: {type: integer}}}, required: [items], additionalProperties: false}'
+      : '{type: object, properties: {done: {type: boolean}}, required: [done], additionalProperties: false}'
+    const source = parseRoutine('---\nname: main\ndescription: Correct received output\nmodel: {select: {operation: generation}}\ntools: [effect]\noutput: ' + output + '\n---\nSave once, then report completion.')
     const [routine] = composeRoutines([source], catalog, [binding], [...catalog.bindings.map(item => item.id), 'effect']).routines
     const f = await setup([...catalog.bindings, binding, routine!.binding])
     t.after(() => f.control.close())
     const id = await f.control.start('main', 'Work', routine!.permissions, limits)
-    assert.deepEqual(await f.control.run(id), {status: 'completed', content: {done: true}}, `${provider}/${failure}`)
+    assert.deepEqual(await f.control.run(id), {status: 'completed', content: failure === 'cardinality'
+      ? {items: Array.from({length: 8}, (_, i) => i)} : {done: true}}, `${provider}/${failure}`)
     assert.equal(requests.length, 3)
     assert.equal(effects, 1)
     const inference = f.control.view(id).calls.filter(call => call.target?.definition.name === 'generate')
     assert.equal(inference.length, 3)
     const response = readGeneration(inference[1]!.outcome!.content)
     assert.equal(response.status, failure === 'length' ? 'incomplete' : 'completed')
-    if (failure === 'schema') assert.match(response.error!, /schema/)
+    if (failure === 'schema' || failure === 'cardinality') assert.match(response.error!, /schema/)
   }
 })
 

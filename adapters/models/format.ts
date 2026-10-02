@@ -51,6 +51,10 @@ export function outputSchema(schema: Schema): Schema {
   return schema.type === 'object' ? schema : { type: 'object', properties: { result: schema }, required: ['result'], additionalProperties: false }
 }
 
+export function outputInstructions(instructions: string, schema?: Schema): string {
+  return schema === undefined ? instructions : `${instructions}\n\nFinal response format: return only JSON matching this schema, without Markdown or commentary. This format applies to the final answer; use offered tools normally when needed.\n${encode(schema)}`
+}
+
 export function outputText(text: string, schema: Schema): string {
   try {
     // A sole fenced JSON document is an unambiguous presentation wrapper.

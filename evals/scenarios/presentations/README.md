@@ -8,6 +8,8 @@ The [manual machine trace audit](manual-trace.md) records independent user testi
 the strict-schema failure and repairs to file editing and preparation discovery.
 The [main-branch flow audit](main-flow-audit.md) records the Luna desktop trial's
 discovery-only planning dead end and the candidate/dependency flow corrections.
+The [component-flow audit](component-flow-audit.md) records the interrupted Opus
+trial's repeated invalid reports, source regrouping and generic repairs.
 
 Research checked on 2026-10-01. These are documented product capabilities,
 not independent measurements of the vendors' reliability or internal designs.
@@ -133,3 +135,20 @@ adapter, composition, client, provider, or evaluator; do not turn a selector
 mistake in this journey into a machine fix. Preserve the failed experiment,
 apply the smallest generic repair with an independent regression witness, and
 run a new immutable trial.
+
+For the 2026-10-02 model change, generation uses DeepSeek V4.1 Flash and
+classification remains Jev. Pin a separate completed desktop distribution's
+`resources/runtime/host/assemblies/assistant.yaml` to
+`openrouter-deepseek-v4.1-flash`, `openrouter-deepseek-v4.1-flash-stream`, and
+`openrouter-jev` in both selected connections and model grants. Preserve its
+other components, permissions and preinstalled agents. Update the build manifest
+to identify these exact bytes before passing that distribution to `--desktop`.
+The ordinary assistant's Luna preference remains unchanged. Changing only
+`assemblies/agent-builder.yaml` does not change the desktop's startup assembly.
+
+The separate live model-capabilities witness passed all four request/stream
+connections for DeepSeek V4.1 Flash and GPT-6 Sol, including pixels, a native
+Tool call and its result: `/tmp/berry-eval-ngw3f1/trials/001`. Its first fixture
+attempt omitted model grants and refused before inference; that failed trial
+is retained at `/tmp/berry-eval-5LP5RB/trials/001`. These are compatibility checks,
+not a passed presentation-editor product evaluation.

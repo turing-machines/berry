@@ -93,7 +93,7 @@ export default async function(input, tools, context) {
       state.completed = []
       state.observation = null
       state.feedback = []
-      state.reportFailure = null
+      state.reportFailures = []
       // Correcting a derived obligation does not discard an existing candidate.
       // Verify it directly when its complete component mapping still fits.
       if (plan.components.every(item => state.artifacts.some(artifact => artifact.component === item.id))) {
@@ -114,15 +114,32 @@ export default async function(input, tools, context) {
         await candidate(tools, state.plan, proposal)
         if (proposal.decision === 'ready' && change.components.some(id => !proposal.artifacts.some(item => item.component === id)))
           throw new Error(`The change omitted a component candidate. Change=${change.id}; missing components=${JSON.stringify(change.components.filter(id => !proposal.artifacts.some(item => item.component === id)))}. Report the exact retained prepared root and content scope for each missing component.`)
-        for (const previous of state.artifacts) if (!proposal.artifacts.some(item => item.component === previous.component))
+        // Component labels belong to the accepted plan. Replanning may rename,
+        // split or merge them; candidate() checks complete retained ownership.
+        for (const previous of state.artifacts) if (state.plan.components.some(item => item.id === previous.component)
+          && !proposal.artifacts.some(item => item.component === previous.component))
           throw new Error(`A completed component was omitted from the candidate mapping. Component=${previous.component}; retained root=${previous.root}. Preserve this component in the complete candidate report, using its unchanged root unless this change actually replaces it.`)
       } catch (error) {
+        // A request to correct an impossible plan must not itself require a
+        // valid candidate under that plan. Keep the proposal and its receipt;
+        // an invalid report never replaces the last validated candidate.
+        if ((!error.outcome || error.outcome.status === 'failed') && ['replan', 'blocked'].includes(proposal.decision)) {
+          const problem = error.outcome ?? {message: error.message}
+          if (proposal.decision === 'replan') return replan({change, proposal, receipt, problems: [problem]},
+            'Implementation requested planning repair; its report and completed work remain retained.')
+          return stop('Implementation blocked: ' + proposal.summary + '. Candidate report remains unvalidated: ' + JSON.stringify(problem))
+        }
         if (error.outcome) throw error
-        const failure = JSON.stringify({change, artifacts: proposal.artifacts, services: proposal.services,
-          selections: proposal.selections, error: error.message})
-        if (state.reportFailure === failure) return replan({change, proposal, receipt: state.implementation.receipt,
-          problems: [error.message]}, 'The same candidate-report defect remains; correct the plan before further implementation.')
-        state.reportFailure = failure
+        // Ownership and service membership are sets. Reordering them or changing
+        // report prose is not progress, including an A -> B -> A repair cycle.
+        const failure = JSON.stringify({change: change.id, artifacts: proposal.artifacts.map(item => ({
+          component: item.component, root: item.root, sources: [...item.sources].sort(), resources: [...item.resources].sort(),
+        })).sort((a, b) => a.component.localeCompare(b.component)), services: [...proposal.services].sort(),
+          selections: proposal.selections.map(({id, version, root}) => ({id, version, root})).sort((a, b) => a.id.localeCompare(b.id)),
+          error: error.message})
+        if (state.reportFailures?.includes(failure)) return replan({change, proposal, receipt: state.implementation.receipt,
+          problems: [error.message]}, 'A previously rejected candidate mapping has returned; correct the plan before further implementation.')
+        state.reportFailures = [...state.reportFailures ?? [], failure]
         state.feedback = ['Correct candidate identities or missing retained content without rebuilding working artifacts: ' + error.message]
         return progress(input, state, 'Candidate report needs correction.', false, state.feedback)
       }
@@ -130,7 +147,7 @@ export default async function(input, tools, context) {
       state.services = proposal.services
       state.selections = proposal.selections
       state.proposal = null
-      state.reportFailure = null
+      state.reportFailures = []
       state.observation = null
       if (proposal.decision === 'replan') return replan({change, proposal, receipt: state.implementation.receipt},
         'Implementation identified an invalid stage; retain completed work and correct the plan.')
@@ -162,18 +179,19 @@ export default async function(input, tools, context) {
     // Acceptance keeps the complete subject. Stage prompts select the shared
     // request from this recorded invocation instead of duplicating arguments.
     const {goal, context: priorContext, previous: priorResult, ...scopedIdentity} = identity
+    const scope = componentScope(state.plan, requirement.components)
     const evidence = {phase: requirement.kind, ...scopedIdentity,
       change: state.plan.changes.find(item => item.requirements.includes(requirement.id)),
       material: material(state.plan, state.artifacts, roots, requirement),
       acceptance: state.checks.filter(check => {
         const obligation = state.plan.requirements.find(item => item.id === check.id)
-        return obligation && obligation.components.some(id => componentScope(state.plan, requirement.components).includes(id))
+        return obligation && componentScope(state.plan, obligation.components).every(id => scope.includes(id))
           && accepted(input, state, obligation)
       }).map(check => ({id: check.id, decision: check.decision, reason: check.reason ?? null, receipt: check.receipt,
-        // The shared goal/context/previous data is already present exactly once
-        // in this request. Keep the complete scoped obligation and identities.
-        subject: {requirement: check.subject.requirement, components: check.subject.components,
-          artifacts: check.subject.artifacts, services: check.subject.services, selections: check.subject.selections}}))}
+        // accepted() compared the full subject against the current candidate.
+        // Refer to the exact shared identities instead of copying them into
+        // every verdict. The complete original check stays in state/History.
+        subject: {requirement: check.subject.requirement, components: check.subject.components.map(item => item.id)}}))}
     const support = evidence.acceptance.map(item => item.receipt.callId).sort()
     const prior = reviewed(input, state, requirement)
     if (requirement.kind === 'source' && prior?.decision === 'revise')

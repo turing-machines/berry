@@ -30,6 +30,26 @@ test('numeric bounds reject unsupported types, inverted limits and out-of-range 
     { type: 'number', maximum: Infinity }]) assert.throws(() => validateSchema(bad as Schema))
 })
 
+test('array bounds validate inputs and outputs without coercing, dropping or padding items', () => {
+  const schema: Schema = {type: 'array', items: {type: 'integer'}, minItems: 2, maxItems: 2}
+  validateSchema(schema)
+  const definition = {name: 'pair', description: 'An exact pair', input: schema, output: schema}
+  validateInput(definition, [1, 2])
+  validateOutput(definition, [1, 2])
+  for (const value of [[], [1], [1, 2, 3]]) {
+    const original = [...value]
+    assert.throws(() => validateInput(definition, value), /array length >= 2 and <= 2; received/)
+    assert.throws(() => validateOutput(definition, value), /array length >= 2 and <= 2; received/)
+    assert.deepEqual(value, original)
+  }
+  validateValue([], {type: 'array', items: {}, maxItems: 0})
+  validateValue([1, 2, 3], {type: 'array', items: {}, minItems: 2})
+  for (const bounds of [{minItems: -1}, {maxItems: 1.5}, {minItems: 2, maxItems: 1}, {maxItems: Infinity}])
+    assert.throws(() => validateSchema({type: 'array', items: {}, ...bounds}), /Invalid array bounds/)
+  assert.throws(() => validateSchema({type: 'object', minItems: 1}), /Unsupported schema keyword/)
+  assert.throws(() => validateValue([1, '2'], schema), /\$\[1\]: expected integer/)
+})
+
 test('omitted schemas accept JSON, but never non-recordable values or an absent result', () => {
   const definition = {name: 'identity', description: 'Preserve values'}
   for (const value of [null, '', false, 0, [], {nested: [true, null, 42]}]) {

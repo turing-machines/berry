@@ -9,9 +9,10 @@ import type { ToolResult } from '../../machine/control/tool.ts'
 import type { Generation, GenerationInput, GenerationResult } from '../../machine/models/generation.ts'
 import {readToolChoice, supportsToolChoice} from '../../machine/models/tool-choice.ts'
 import type { GenerationDescriptor } from '../../machine/models/catalog.ts'
-import { toolSchema, toolCall, outputSchema, outputText, toolContent, budgetMessage, callNotification, portMessage } from '../models/format.ts'
+import { toolSchema, toolCall, outputSchema, outputInstructions, outputText, toolContent, budgetMessage, callNotification, portMessage } from '../models/format.ts'
 import { userContent } from './content.ts'
 import {anthropicDialect} from './dialect.ts'
+import {outputGrammar} from './output.ts'
 import {plainDialect, type Dialect} from '../models/dialect.ts'
 import type { Clock } from '../../machine/control/clock.ts'
 import type { Retry } from '../../machine/models/error.ts'
@@ -60,6 +61,9 @@ export class AnthropicGeneration implements Generation {
       throw new Error(`Anthropic Messages does not support the requested tool_choice ${typeof toolChoice === 'string' ? toolChoice : toolChoice.type}; tool definitions cannot be removed`)
     }
     const content = (value: Json) => userContent(value, this.#descriptor.input_modalities)
+    const schema = input.output === undefined ? undefined : outputSchema(input.output)
+    const wireSchema = schema && outputGrammar(schema)
+    const instructions = outputInstructions(input.instructions, wireSchema === undefined ? schema : undefined)
     const messages: Json[] = []
     if (input.input !== undefined) messages.push({ role: 'user', content: content(presentInput(input.input,input.inputSchema)) })
     if (input.summary !== undefined) messages.push({ role: 'user', content: `Context summary (derived from earlier completed exchanges):\n${input.summary}` })
@@ -88,11 +92,11 @@ export class AnthropicGeneration implements Generation {
     // This protocol requires an initial user turn even without invocation input.
     // Use the authored instructions, never invent an invocation.
     const instructionsOnly = (messages[0] as { role?: string } | undefined)?.role !== 'user'
-    if (instructionsOnly) messages.unshift({ role: 'user', content: input.instructions })
+    if (instructionsOnly) messages.unshift({ role: 'user', content: instructions })
     const output_config: Record<string, Json> = {}
     if (settings.effort !== undefined) output_config.effort = settings.effort
-    if (input.output) output_config.format = { type: 'json_schema', schema: outputSchema(input.output) }
-    const body = { model: this.#descriptor.id, ...(instructionsOnly ? {} : { system: input.instructions }), messages, max_tokens: max,
+    if (wireSchema) output_config.format = { type: 'json_schema', schema: wireSchema }
+    const body = { model: this.#descriptor.id, ...(instructionsOnly ? {} : { system: instructions }), messages, max_tokens: max,
       ...(settings.temperature === undefined ? {} : { temperature: settings.temperature }),
       ...(Object.keys(output_config).length ? { output_config } : {}),
       ...(toolChoice === 'none' && input.tools.length ? {tool_choice: {type: 'none'}} : {}),

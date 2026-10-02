@@ -39,15 +39,21 @@ An omitted input permits no argument or any JSON value; input: {} requires a JSO
 argument. A declared type validates exactly: no coercion, defaults or extra-field
 removal. Object properties are optional unless listed in required. additionalProperties
 is boolean and permits extras when omitted. Array items is mandatory and is one
-schema. Integers must be safe integers. Numeric bounds are inclusive. enum is
+schema; optional minItems/maxItems are inclusive nonnegative safe integer length
+bounds. Equal bounds require an exact item count. Integers must be safe integers.
+Numeric bounds are inclusive. enum is
 nonempty with distinct JSON values. oneOf requires exactly one matching branch.
 const can be any JSON value. Type-specific keywords require the explicit type.
 Schema nesting is limited to 64 levels. description is an annotation, not validation.
-Unsupported examples: default, minLength, maxLength, pattern, format, minItems,
-maxItems, uniqueItems, anyOf, allOf, $schema, $defs, schema $ref, boolean schemas,
+Unsupported examples: default, minLength, maxLength, pattern, format,
+uniqueItems, anyOf, allOf, $schema, $defs, schema $ref, boolean schemas,
 type arrays and schema-valued additionalProperties. Do not emit them. Implement
 necessary normalization/defaults/extra constraints explicitly in a code routine;
 keep the original user requirement and test the observable boundary.
+Declare known model-result constraints in output so the shared native feedback
+can correct invalid results before returning them. For dynamic or semantic
+constraints outside this profile, compose explicit validation and bounded model
+correction before publishing effects; a downstream throw alone provides no repair.
 
 Models
 Use either model.select or model.provider plus model.id, never both.

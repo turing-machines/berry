@@ -49,13 +49,16 @@ test('supported schema keywords retain Draft 2020-12 meaning across typed bounda
   const schemas:Schema[]=[{}, {type:'null'}, {type:'boolean'}, {type:'string'},
     {type:'number',minimum:-1,maximum:2}, {type:'integer',minimum:0},
     {type:'array',items:{oneOf:[{type:'string'},{type:'integer'}]}},
+    {type:'array',items:{},minItems:1,maxItems:2},
+    {type:'array',items:{type:'integer'},minItems:2,maxItems:2},
+    {type:'array',items:{},maxItems:0},
     {type:'object',properties:{x:{enum:[1,null]},y:{const:'yes'}},required:['x'],additionalProperties:false},
     {type:'object',required:['unlisted']},
     {type:'object',properties:{x:{type:'integer'}}},
     {oneOf:[{type:'number'},{type:'integer'}]},
     {const:{nested:[true,null,3]}},
   ]
-  const values=[null,true,false,'yes',1,1.5,2,3,-2,'01',[],[1,'a'],[null],{},
+  const values=[null,true,false,'yes',1,1.5,2,3,-2,'01',[],[1,'a'],[null],[1,2],[1,2,3],{},
     {x:null},{x:1,y:'yes'},{x:1,y:'no'},{x:2},{unlisted:true},{x:1,extra:false},{nested:[true,null,3]}]
   for(const schema of schemas){
     validateSchema(schema)

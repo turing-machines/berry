@@ -73,6 +73,10 @@ only; do not clean away test evidence or the only running candidate. Report its
 exact service ID and URL. Starting a routine does not start its process or attach
 an HTTP interface. A JSON manifest packaged as a resource is inert data unless
 some declared executable path actually consumes it.
+Service desired state controls recovery: stop_service records desired: stopped,
+so restore:true does not restart that stopped service. Retained stopped records
+are history, not competing running applications. Do not recreate or revoke an
+old record solely because its historical restoration policy remains visible.
 
 ## Complete process bridge example
 

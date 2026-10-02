@@ -11,6 +11,8 @@ export type Schema = Readonly<{
   required?: readonly string[]
   additionalProperties?: boolean
   items?: Schema
+  minItems?: number
+  maxItems?: number
   minimum?: number
   maximum?: number
 }>
@@ -33,7 +35,7 @@ export const definitionFields = Object.freeze(['name', 'title', 'description', '
 export const schemaTypes = Object.freeze(['string', 'number', 'integer', 'boolean', 'null', 'array', 'object'] as const)
 export function schemaKeywords(type?: Schema['type']): readonly string[] {
   return ['type', 'description', 'const', 'enum', 'oneOf', ...(type === 'object'
-    ? ['properties', 'required', 'additionalProperties'] : type === 'array' ? ['items']
+    ? ['properties', 'required', 'additionalProperties'] : type === 'array' ? ['items', 'minItems', 'maxItems']
       : type === 'number' || type === 'integer' ? ['minimum', 'maximum'] : [])]
 }
 
@@ -72,6 +74,9 @@ export function validateSchema(schema: Schema, path = '$', depth = 0): void {
     || (schema.minimum !== undefined && schema.maximum !== undefined && schema.minimum > schema.maximum)) throw new Error(`${path}: Invalid numeric bounds`)
   if (schema.type === 'array') {
     if (!schema.items) throw new Error(`${path}: Array schema requires items`)
+    if ([schema.minItems, schema.maxItems].some(bound => bound !== undefined && (!Number.isSafeInteger(bound) || bound < 0))
+      || (schema.minItems !== undefined && schema.maxItems !== undefined && schema.minItems > schema.maxItems))
+      throw new Error(`${path}: Invalid array bounds; minItems and maxItems must be nonnegative safe integers with minItems <= maxItems`)
     validateSchema(schema.items, `${path}.items`, depth + 1)
   }
   if (schema.type === 'object') {
@@ -109,7 +114,14 @@ export function validateValue(value: unknown, schema: Schema, path = '$'): void 
     throw new Error(`${path}: expected ${[schema.minimum === undefined ? '' : `>= ${schema.minimum}`,
       schema.maximum === undefined ? '' : `<= ${schema.maximum}`].filter(Boolean).join(' and ')}; received ${value}${schema.description ? `. ${schema.description}` : ''}`)
   }
-  if (schema.type === 'array') (value as readonly unknown[]).forEach((item, i) => validateValue(item, schema.items!, `${path}[${i}]`))
+  if (schema.type === 'array') {
+    const array = value as readonly unknown[]
+    if (schema.minItems !== undefined && array.length < schema.minItems
+      || schema.maxItems !== undefined && array.length > schema.maxItems)
+      throw new Error(`${path}: expected array length ${[schema.minItems === undefined ? '' : `>= ${schema.minItems}`,
+        schema.maxItems === undefined ? '' : `<= ${schema.maxItems}`].filter(Boolean).join(' and ')}; received ${array.length}${schema.description ? `. ${schema.description}` : ''}`)
+    array.forEach((item, i) => validateValue(item, schema.items!, `${path}[${i}]`))
+  }
   if (schema.type === 'object') {
     const object = value as Record<string, unknown>
     for (const key of schema.required ?? []) if (!Object.hasOwn(object, key)) {

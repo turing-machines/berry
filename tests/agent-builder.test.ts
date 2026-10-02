@@ -595,7 +595,13 @@ test('delivery review receives the prior accepted obligations on the exact curre
   const run = await runDevelopment(t, {plan_development: () => plan, review_requirement: input => {
     if (input.requirement?.id === 'delivery') {
       assert.deepEqual(input.acceptance.map((item: any) => item.id), ['source', 'behavior'])
-      assert.ok(input.acceptance.every((item: any) => item.receipt.callId && item.subject.artifacts[0].root === input.artifacts[0].root))
+      for (const item of input.acceptance) {
+        assert.ok(item.receipt.callId)
+        assert.deepEqual(item.subject.components, ['worker'])
+        assert.deepEqual(item.subject.requirement, plan.requirements.find(requirement => requirement.id === item.id))
+        assert.equal(input.artifacts.find((artifact: any) => item.subject.components.includes(artifact.component)).root, 'prepared:one')
+        assert.equal(Object.hasOwn(item.subject, 'artifacts'), false, 'Exact shared identities are presented once')
+      }
     }
     return {decision: 'accepted'}
   }})

@@ -92,6 +92,36 @@ rationale, primary evidence, and decision criteria.
 
 ## Current development decision: a fresh implementation
 
+Evaluation model choice (2026-10-02): the user replaced expensive Opus evaluation
+generation with DeepSeek V4.1 Flash, retaining Jev classification and image input.
+The focused Agent Builder assembly selects its request/stream connections. Full
+desktop trials must pin the same generation catalog in an isolated distribution;
+changing only the focused assembly does not change desktop startup. The ordinary
+assistant default remains Luna. GPT-6 Sol (not 6.1) is also available through
+OpenRouter request/stream catalog entries, with dated prompt-length pricing and
+auto/none Tool choice; no unmeasured allowed_tools capability is implied.
+
+Content refusal and output grammar repair (2026-10-02): History owns the
+distinction between a rejected incomplete content closure and uncertain storage
+IO. Control must not close the machine for the former. Tool results with missing
+references use existing unknown/validate_result diagnostics, without replaying
+effects. Anthropic output grammars admit only exactly supported constraints;
+unsupported schemas remain complete in instructions and local final validation,
+including array counts. Direct and OpenRouter routes share that profile. Never
+erase constraints or rewrite accepted prepared wire bodies to obtain admission.
+
+Builder component repair (2026-10-02): accepted plans may rename, split or merge
+component labels while reusing exact retained roots and complete source/resource
+ownership. Report validation cannot block an explicit replan/blocked exit; keep
+its unvalidated proposal/receipt without replacing validated candidates. Repeated
+invalid mappings, including A/B/A, return to planning under existing budgets.
+Observations follow exact scoped roots/services, not a review kind or component
+label; reuse never transfers acceptance. Review inputs share current identity
+records while retaining full requirements and original evidence. Static array
+cardinality uses the common Schema minItems/maxItems constraints and existing
+generation-output correction. No app-specific retry or evidence truncation is
+introduced. See evals/scenarios/presentations/component-flow-audit.md.
+
 Assembly audit (2026-10-02): host binding construction contains only configured
 resources. Installations alone binds application content after reopening History;
 existing selections and removal tombstones prevent changed defaults from binding.

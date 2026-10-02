@@ -14,7 +14,7 @@ import type { Port } from '../../machine/ports/port.ts'
 import { streamCompletion, StreamError } from './stream.ts'
 import { transportError } from '../models/transport.ts'
 import { errorDiagnostic } from '../../utils/error.ts'
-import { toolSchema, toolCall, outputSchema, outputText, toolContent, budgetMessage, callNotification, portMessage } from '../models/format.ts'
+import { toolSchema, toolCall, outputSchema, outputInstructions, outputText, toolContent, budgetMessage, callNotification, portMessage } from '../models/format.ts'
 import { userContent } from './content.ts'
 import { replayContinuation } from './continuation.ts'
 import { readRetry, waitForRetry } from '../models/retry.ts'
@@ -75,7 +75,7 @@ export class OpenRouterGeneration implements Generation {
     // (and change serving-route eligibility). Keep final validation locally;
     // Constrain the wire only for tool-free text requests. Independent media
     // and schema capabilities do not establish their combined serving route.
-    const instructions = schema === undefined ? input.instructions : `${input.instructions}\n\nFinal response format: return only JSON matching this schema, without Markdown or commentary. This format applies to the final answer; use offered tools normally when needed.\n${encode(schema)}`
+    const instructions = outputInstructions(input.instructions, schema)
     const messages: Json[] = [{ role: 'system', content: instructions }]
     if (input.input !== undefined) messages.push({ role: 'user', content: content(presentInput(input.input,input.inputSchema)) })
     if (input.summary !== undefined) messages.push({ role: 'user', content: `Context summary (derived from earlier completed exchanges):\n${input.summary}` })

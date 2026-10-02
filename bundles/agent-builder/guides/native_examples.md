@@ -16,6 +16,12 @@ examples; use the receiving model catalog and actual workload.
 A finite generator accepts an object and returns structured output. output,
 not model.select.structured_output, selects that capability. Deliberately leave
 out unsupported schema annotations such as default and string length keywords.
+For a known array count, declare minItems and maxItems in the generating routine's
+output schema, with equal values for an exact count. Invalid model results then
+use the machine's existing bounded correction before returning to a caller.
+Do not merely mention the count in description and throw later in a consumer.
+Dynamic or semantic constraints require explicit validation and a bounded
+correction composition before committing changes; never silently truncate data.
 
 ```markdown
 ---
@@ -135,6 +141,8 @@ tools:
   - compose_note
 output:
   type: array
+  minItems: 2
+  maxItems: 2
   items:
     type: object
 ---

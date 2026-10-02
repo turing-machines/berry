@@ -36,6 +36,19 @@ async function fixture(t: TestContext, store?: FaultStore, clientOrigin?: string
   return { machine, server, history, url, request, start }
 }
 
+test('unresolved nested input references refuse admission without closing the host or consuming the request identity', async t => {
+  const w = await fixture(t)
+  const revision = w.history.revision
+  const refused = await w.request('/executions', {requestId: 'repairable', input: {nested: [{$ref: 'sha256:' + 'a'.repeat(64)}]}})
+  assert.equal(refused.status, 409)
+  assert.match(JSON.stringify(await refused.json()), /Unresolved content reference/)
+  assert.equal(w.history.revision, revision)
+  assert.equal(w.machine.executions.length, 0)
+  assert.equal((await w.request('/machine')).status, 200)
+  const started = await w.start('repairable')
+  assert.equal(w.machine.inspect(started.id).outcome, null)
+})
+
 test('bundle capacity refusal remains a complete HTTP error rather than a truncated success', async t => {
   const {request, history} = await fixture(t)
   await history.commit(history.revision, [{type: 'export-test'}], ['payload'.repeat(1000)])

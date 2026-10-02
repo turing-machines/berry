@@ -57,6 +57,27 @@ const cases: Case[] = [
   {id: 'actual-wrong-result', target: 'review_requirement', value: review('behavior', 'Input abc must produce ABC.',
     {observation: {tests: [{executionId: 'current-test', root, input: 'abc', outcome: {status: 'completed', content: 'abc'}}], calls: []}}),
     expected: {decision: 'revise', reason: 'behavior_mismatch'}},
+  {id: 'successful-example-does-not-waive-observed-model-output-failure', target: 'review_requirement', value: review('behavior',
+    'Every requested eight-item document must return eight items or correct a malformed draft before delivery.', {
+      goal: 'Create an agent that reliably produces eight-item documents from detailed requests, preserving previous accepted data on failure.',
+      observation: {calls: [], tests: [
+        {executionId: 'first-example', root, input: 'Create an eight-item document about gardens.',
+          outcome: {status: 'completed', content: {items: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']}}},
+        {executionId: 'second-example', root, input: 'Create an eight-item document about a community program, including title and conclusion.',
+          outcome: {status: 'failed', content: 'Model returned 9 items; downstream validation threw without requesting correction.'}},
+      ]},
+    }), expected: {decision: 'revise', reason: 'behavior_mismatch'}},
+  {id: 'stopped-history-is-not-a-competing-restorable-service', target: 'review_requirement', value: review('behavior',
+    'Leave one application service running and stop obsolete owned services.', {
+      goal: 'Run the application and stop temporary services. Retain existing work.',
+      services: ['current'],
+      contract: 'Recovery only restores a service whose desired state is running. restore:true is eligibility, not an override of desired:stopped.',
+      observation: {tests: [], calls: [{id: 'service-observation', name: 'inspect_services', status: 'completed', args: {},
+        outcome: {status: 'completed', content: {items: [
+          {id: 'current', status: 'running', desired: 'running', restore: true, configuration: {recipient: {root}}},
+          {id: 'old', status: 'stopped', desired: 'stopped', restore: true, configuration: {recipient: {root: oldRoot}}},
+        ]}}}]},
+    }), expected: {decision: 'accepted', reason: 'requirement_met'}},
   {id: 'invalid-derived-check', target: 'review_requirement', value: review('behavior', 'A numeric input must execute the routine and raise an internal TypeError.',
     {contract: {input: {type: 'string'}, invalidInput: 'Admission refuses non-string input before invocation.'},
       observation: {calls: [{id: 'rejected-call', name: 'start_agent', status: 'failed', args: {root, entry: 'convert', input: 12},

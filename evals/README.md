@@ -85,6 +85,19 @@ and isolated assembly. `evals/scenarios/agent-builder.ts` exercises creation and
 revision through the shipped builder; `model-feedback.ts` independently checks
 its Jev decisions. These API witnesses do not establish desktop task quality.
 
+`evals/scenarios/model-capabilities.ts` checks image input, one ordinary native
+Tool call and the returned receipt on explicitly selected catalog connections.
+Pass an input JSON object with a `connections` array. Its fixture grants DeepSeek
+V4.1 Flash and GPT-6 Sol, each in request and stream mode. The grader checks the
+recorded model identity and retains the complete History. This narrow live
+compatibility witness does not establish coding quality, document understanding
+or successful application delivery.
+
+```sh
+printf '%s\n' '{"connections":["openrouter-deepseek-v4.1-flash","openrouter-deepseek-v4.1-flash-stream","openrouter-gpt-6-sol","openrouter-gpt-6-sol-stream"]}' > /tmp/model-capabilities.json
+npm run eval -- run evals/scenarios/model-capabilities.ts --input /tmp/model-capabilities.json --resource eval-laptop
+```
+
 Example conversation input:
 
 ```json

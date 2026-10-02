@@ -1,0 +1,19 @@
+models:
+  catalog: ../../assemblies/models.yaml
+  connections:
+    - openrouter-deepseek-v4.1-flash
+    - openrouter-deepseek-v4.1-flash-stream
+    - openrouter-gpt-6-sol
+    - openrouter-gpt-6-sol-stream
+components: []
+entry: null
+permissions:
+  - openrouter-deepseek-v4.1-flash
+  - openrouter-deepseek-v4.1-flash-stream
+  - openrouter-gpt-6-sol
+  - openrouter-gpt-6-sol-stream
+limits:
+  calls: 16
+  steps: 64
+  concurrency: 2
+  timeout: 240000

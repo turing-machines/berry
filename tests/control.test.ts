@@ -9,7 +9,7 @@ test('Control records synchronous exceptions, rejected promises and invalid resu
   const cause = Object.assign(new Error('Response body stopped arriving'), { code: 'UND_ERR_BODY_TIMEOUT', headers: { authorization: 'not-recordable' } })
   const exception = new TypeError('Stream terminated', { cause })
   exception.stack = 'not-recordable-stack'
-  for (const mode of ['sync', 'async', 'schema', 'shape', 'json'] as const) await t.test(mode, async t => {
+  for (const mode of ['sync', 'async', 'schema', 'shape', 'json', 'reference', 'error-reference'] as const) await t.test(mode, async t => {
     let effects = 0
     const effect = tool(() => {
       effects++
@@ -17,10 +17,12 @@ test('Control records synchronous exceptions, rejected promises and invalid resu
       if (mode === 'async') return Promise.reject(exception)
       if (mode === 'schema') return Promise.resolve({ isError: false, content: 42 })
       if (mode === 'shape') return Promise.resolve(null as unknown as ToolResult)
+      if (mode === 'reference' || mode === 'error-reference') return Promise.resolve({isError: mode === 'error-reference', content: {nested: {$ref: address('absent')}}})
       return Promise.resolve({ isError: false, content: undefined } as unknown as ToolResult)
     })
     assert.ok('tool' in effect)
-    const echo = {...effect, tool: {...effect.tool, definition: {...effect.tool.definition, output: {type: 'string' as const}}}}
+    const echo = {...effect, tool: {...effect.tool, definition: {...effect.tool.definition,
+      output: {type: mode === 'reference' || mode === 'error-reference' ? 'object' as const : 'string' as const}}}}
     const received: unknown[] = []
     const bindings = [program(({ state, results }) => state === null
       ? { state: 'waiting', consume: [], calls: [{ target: 'echo' }] }
@@ -40,7 +42,9 @@ test('Control records synchronous exceptions, rejected promises and invalid resu
       assert.equal(content.error.cause.message, 'Stream terminated')
       assert.equal(content.error.cause.cause!.code, 'UND_ERR_BODY_TIMEOUT')
       assert.equal(content.error.cause.cause!.message, 'Response body stopped arriving')
-    } else assert.match(content.error.cause.message, mode === 'schema' ? /Output of echo/ : mode === 'shape' ? /Invalid tool result/ : /undefined/)
+    } else assert.match(content.error.cause.message, mode === 'schema' ? /Output of echo/ : mode === 'shape' ? /Invalid tool result/
+      : mode === 'reference' || mode === 'error-reference' ? /Unresolved content reference/ : /undefined/)
+    assert.equal(first.control.available, true)
     const records = await Array.fromAsync(first.store.read())
     assert.equal(JSON.stringify(records).includes('not-recordable'), false)
     await first.control.close()
@@ -50,6 +54,18 @@ test('Control records synchronous exceptions, rejected promises and invalid resu
     assert.deepEqual(restored.control.view(id).calls[0]!.outcome, outcome)
     assert.equal(effects, 1)
   })
+})
+
+test('an unretainable program proposal fails its execution while unrelated work and History remain usable', async t => {
+  const f = await setup([program(() => ({state: {nested: {$ref: address('absent')}}, calls: [], consume: []}), 'broken'),
+    program(() => ({state: null, calls: [], consume: [], result: {status: 'completed', content: ['ready']}}))])
+  t.after(() => f.control.close())
+  const broken = await f.control.start('broken', undefined, [], limits)
+  const unaffected = await f.control.start('main', undefined, [], limits)
+  assert.equal((await f.control.run(broken)).status, 'failed')
+  assert.equal(f.control.available, true)
+  assert.deepEqual(await f.control.run(unaffected), {status: 'completed', content: ['ready']})
+  assert.equal(JSON.stringify(await Array.fromAsync(f.store.read())).includes(address('absent')), false)
 })
 
 test('step budgets observe shared admitted work and elapsed time across children and restart', async t => {

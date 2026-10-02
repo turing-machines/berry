@@ -1,8 +1,8 @@
 models:
   catalog: models.yaml
   connections:
-    - openrouter-opus-5.5
-    - openrouter-opus-5.5-stream
+    - openrouter-deepseek-v4.1-flash
+    - openrouter-deepseek-v4.1-flash-stream
     - openrouter-jev
 components:
   - web_search
@@ -95,8 +95,8 @@ permissions:
   - browser_network_requests
   - browser_network_request
   - get_context
-  - openrouter-opus-5.5
-  - openrouter-opus-5.5-stream
+  - openrouter-deepseek-v4.1-flash
+  - openrouter-deepseek-v4.1-flash-stream
   - openrouter-jev
   - word-count
   - build_agent

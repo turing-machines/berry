@@ -126,6 +126,17 @@ listed defects instead of designing a new product or repeating discovery.
 Explain that defect through the corrected plan, without silently
 expanding scope. Missing observations call for an observation procedure, whereas
 an incompatible component contract calls for a coherent design correction.
+Component IDs organize the current plan; they are not permanent identities of
+the work. A capacity repair may rename, split or merge components, preserving
+all their retained source/resource bytes and exact prepared roots. Remove retired
+labels instead of adding empty components solely to satisfy a previous report.
+Keep unaffected requirements and component contracts unchanged so their exact
+acceptance remains reusable. Reuse complete observations from the same candidate
+even if the corrected obligation has a different kind or component grouping.
+An already observed concrete failure can justify a focused diagnostic obligation
+using its complete input and outcome, while the original end-to-end obligation
+remains pending. This can make the defect decidable before repeating the whole
+journey. It cannot certify the product or discard contradictory observations.
 
 Planning responsibilities: Do not implement files, start
 services or mutate application data. Inspect existing artifacts for revisions.
@@ -174,6 +185,9 @@ or reuses real prepared components and has nonempty acceptance requirements.
 Put the complete minimal end-to-end path in the first change. Later
 changes add coherent capabilities. A simple routine needs one component/change.
 Do not use a change that means "implement and debug the entire complex product".
+Derive dependencies from the first working path, not all future features. If an
+optional exporter or editor is not needed by that path, connect it in its later
+change rather than pulling the entire product into the first implementation.
 Specify how the candidate will be observed before asking for its implementation.
 These procedures run after the change produces its candidate. Source obligations
 assess retained source/contracts; directory or runtime inspections are not source

@@ -23,7 +23,7 @@ output:
       description: What this bounded change made ready, which feedback it addressed, and any material limitation. Include the exact current source/revision paths and data directory needed to continue this candidate; these are authoring hints, not acceptance evidence. Do not claim independent acceptance or installation.
     artifacts:
       type: array
-      description: Complete current candidate mapping, including unchanged components. Every root is copied from a real prepared receipt and every source name or resource URI identifies retained content within that root.
+      description: Complete candidate mapping under the current accepted plan, including unchanged active components. A renamed, split or merged component replaces retired labels while preserving retained content. Every root is copied from a real prepared receipt and every source name or resource URI identifies retained content within that root.
       items:
         type: object
         properties:
@@ -145,9 +145,18 @@ Use the current granted guide references supplied here when loading instructions
 planning notes do not authenticate a retyped address. Follow a selected overview's
 actual references instead of asking the selector the same question again.
 Do not spend this stage browsing and polishing the whole application.
+Do not implement later planned features just because their design is known.
+Reach the assigned public path, report its real candidate and let independent
+observation run before expanding it. Use an existing suitable dependency when
+available; justify new low-level format/protocol code with an actual constraint.
 Keep source files and a bundle manifest in the workspace. Call build_agent with
 the manifest path; it captures the reachable sources and declared resource files.
-Retain authored process/UI files as resources. Prepare once for exact service
+Retain authored process/UI files as resources. Copy resource URIs from the
+declared manifest and prepared inspection; a directory snapshot hash plus a
+filename is not a resource URI. An imported program root is retained data, not
+itself a prepared agent for inspect_agent. Package reviewable program files in
+the manifest from the start, alongside any program closure used for execution;
+verify they describe the same exact bytes. Prepare once for exact service
 recipients; start_agent already accepts a build root when no separate binding
 is needed. An unchanged build root does not require rebuilding or new metadata.
 artifacts maps component IDs to prepared roots and the exact source definition
@@ -158,7 +167,12 @@ use through dependsOn instead of duplicating content ownership. A component that
 only identifies the assembled application has empty sources/resources and names
 the actual application's prepared root; its already available dependencies own
 the implementation. An empty composition is not an assembly of missing components.
-Correcting ownership never requires a build.
+Correcting ownership never requires a build. After accepted replanning, use only
+the current plan's component IDs. A split, merge or rename replaces retired IDs;
+preserving work means preserving its actual content and effects, not obsolete
+labels. Reassign complete retained scopes without inventing empty components to
+keep an old name alive. If the plan and report rules conflict, return replan with
+the exact conflict and best retained mapping, even when that mapping is invalid.
 New roots are candidates, not installed applications. Return proposed selections;
 only the coordinator may apply them after all requirements pass. Preserve existing
 selection IDs/versions for updates. Use an empty list for verification-only work.
@@ -200,7 +214,7 @@ Machine Tool definitions under the preparation grants (not additional call autho
 {{env.machine.tools}}
 
 Before returning, compare the candidate report with the accepted plan. Every
-component previously available must still be represented, and the changed
+component still declared in that plan must remain represented, and the changed
 component must identify its exact prepared content. If feedback concerns only a
 wrong identifier, missing ownership entry or stale report, repair that field
 using retained receipts. Change source bytes only when the evidence identifies

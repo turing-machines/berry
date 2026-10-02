@@ -4,6 +4,7 @@ import { History, contentRoot, type Transaction } from '../history/history.ts'
 import { stateChange } from '../history/state.ts'
 import { address, immutable, type Json } from '../memory/value.ts'
 import { Retained } from '../memory/retained.ts'
+import { prepareValues } from '../memory/memory.ts'
 import type { Call, Outcome } from './call.ts'
 import type { Clock } from './clock.ts'
 import { eventJson, readEvent, validateReconciliation, type Event } from './events.ts'
@@ -643,6 +644,10 @@ export class Control {
       const copy = immutable(result)
       if (!hasKeys(copy, ['content', 'isError']) || typeof copy.isError !== 'boolean') throw new Error('Invalid tool result')
       if (!copy.isError) validateOutput(binding.target.definition, copy.content)
+      // A returned value must have a complete retained closure before it can
+      // count as a valid observation. Use Memory's admission law, including
+      // for error results, so a broken reference is an uncertain Tool outcome.
+      prepareValues([copy.content], ref => this.#history.has(ref))
       observed = true
       return { status: copy.isError ? 'failed' as const : 'completed' as const, content: copy.content }
     }).catch((error): Outcome => ({ status: 'unknown', content: { error: {
@@ -813,8 +818,12 @@ export class Control {
     const projections = await this.#prepare(frozen, read, exists)
     try { await transaction.commit(expected, frozen.map(eventJson), payloads) }
     catch (error) {
-      this.#fault = error
-      this.#subscriptions.close(new Error('Control stopped after a storage failure; reopen to reconcile', { cause: error }))
+      // History distinguishes refusal before append from uncertain storage IO.
+      // Invalid content cannot stop unrelated work or poison later admission.
+      if (!this.#history.available) {
+        this.#fault = error
+        this.#subscriptions.close(new Error('Control stopped after a storage failure; reopen to reconcile', { cause: error }))
+      }
       throw error
     }
     this.#publish(frozen, projections)
