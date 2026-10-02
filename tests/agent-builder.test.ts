@@ -189,6 +189,12 @@ test('scoped review retains full declared sources and independently checks integ
     assert.equal(call.input.material[0].sources[0].code, large + call.input.requirement.id)
   }
   assert.equal(run.calls.filter(call => call.name === 'review_requirement' && call.input.phase === 'integration').length, 1)
+  const integration = run.calls.find(call => call.name === 'review_requirement' && call.input.phase === 'integration')!.input
+  assert.equal(integration.material.length, 1, 'One prepared contract is shared by both component scopes')
+  assert.equal(integration.material[0].root, 'prepared:pair')
+  assert.deepEqual(integration.material[0].composition, retained('prepared:pair').composition)
+  assert.deepEqual(integration.components, plan.components, 'All contracts and dependencies remain exact')
+  assert.deepEqual(integration.artifacts.map((item: any) => item.component), ['left', 'right'])
 })
 
 test('a visual requirement cannot pass on DOM and a worker claim without a screenshot', async t => {

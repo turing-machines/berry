@@ -201,14 +201,13 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
       let caller: Awaited<ReturnType<DevelopmentAccess['atCall']>> | undefined
       try { caller = await machine.atCall(call.id) } catch { /* A direct host invocation may have no recorded caller. */ }
       if (caller?.calls.some(item => item.childId === execution.id)) {
-        // Current artifacts and reported tests are inspected separately. Keep
-        // work identities/statuses, but avoid copying every authoring revision
-        // and nested inspection into the coordinator again.
-        const view = await machine.observe(execution.id, {signal: call.signal, details: {exclude: [
-          'generate', 'classify', 'build_agent', 'prepare_agent', 'inspect_agent',
-          'write_file', 'edit_file', 'read_text_file', 'create_directory', 'list_directory',
-        ]}, ...(args.after === undefined ? {} : {after: args.after as number})})
-        return present(view)
+        // Ownership permits the same complete Tool evidence as an authorized
+        // invocation. A file read or nested inspection can be the observation
+        // itself; its name is not a reason to hide its arguments and result.
+        const view = await machine.observe(execution.id, {signal: call.signal,
+          details: {exclude: ['generate', 'classify']},
+          ...(args.after === undefined ? {} : {after: args.after as number})})
+        return args.evidence !== false ? present(view) : view
       }
       if (!installed) throw new Error('Execution is not an owned child or an invocation of a prepared export. Inspection did not start or change work. Use a prepared root or the exact executionId from an authorized start receipt. Your current execution, parent and sibling IDs in feedback are provenance, not inspection authority; use the supplied report and your recorded Tool results instead.')
       authorized(installed.root)

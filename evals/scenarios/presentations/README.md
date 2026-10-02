@@ -121,6 +121,10 @@ it does not mistake ZIP entry order for slide order.
 
 ## Run and diagnose
 
+The [DeepSeek flow audit](deepseek-flow-audit.md) records the complete failed
+trial, its coordinator/evidence defects, mixed-edit Undo failure and regression
+boundaries. Historical product results remain failed after the repairs.
+
 ```sh
 taskset -c 0-3 npm run eval -- run evals/scenarios/presentations.ts \
   --desktop clients/desktop/release/win-unpacked \

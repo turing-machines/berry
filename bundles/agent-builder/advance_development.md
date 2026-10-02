@@ -20,7 +20,7 @@ next:
     complete: null
     blocked: null
 ---
-import {validatePlan, componentScope, subject, reviewed, accepted, progress} from './plan.js'
+import {validatePlan, componentScope, componentIdentity, implemented, subject, reviewed, accepted, progress} from './plan.js'
 import {candidate, material, observations, previousObservations, inspect} from './evidence.js'
 
 export default async function(input, tools, context) {
@@ -96,7 +96,7 @@ export default async function(input, tools, context) {
       state.reportFailures = []
       // Correcting a derived obligation does not discard an existing candidate.
       // Verify it directly when its complete component mapping still fits.
-      if (plan.components.every(item => state.artifacts.some(artifact => artifact.component === item.id))) {
+      if (componentScope(plan, plan.changes[0].components).every(id => state.artifacts.some(artifact => artifact.component === id))) {
         try { await candidate(tools, plan, state); state.action = 'verify' }
         catch (error) { if (error.outcome) throw error }
       }
@@ -152,6 +152,10 @@ export default async function(input, tools, context) {
       if (proposal.decision === 'replan') return replan({change, proposal, receipt: state.implementation.receipt},
         'Implementation identified an invalid stage; retain completed work and correct the plan.')
       if (proposal.decision === 'blocked') return stop('Implementation blocked: ' + proposal.summary)
+      // A ready implementation and its independent acceptance are different
+      // facts. Review replanning cannot erase the former and repeat its work.
+      state.implementations = [...(state.implementations ?? []).filter(item => item.id !== change.id),
+        {id: change.id, receipt, subject: componentIdentity(state, change.components)}]
       state.action = 'verify'
       state.feedback = []
       const unchanged = state.plan.requirements.find(item => item.kind === 'source'
@@ -166,7 +170,7 @@ export default async function(input, tools, context) {
       const next = state.plan.changes.findIndex(item => !state.completed.includes(item.id))
       if (next >= 0) {
         state.change = next
-        state.action = 'implement'
+        state.action = implemented(state, state.plan.changes[next]) ? 'verify' : 'implement'
         return progress(input, state, 'Change accepted; the next planned change is pending.')
       }
       requirement = state.plan.requirements.find(item => !accepted(input, state, item))
@@ -206,14 +210,33 @@ export default async function(input, tools, context) {
       if (!receipt.executionId) throw new Error('Verification must be an independently recorded routine execution')
       try {
         state.observation = await observations(tools, state.artifacts, requirement, receipt.executionId, report, previous)
-        state.observations = [...state.observations ?? [], {subject: identity, verifier: receipt.executionId, report}]
       }
       catch (error) {
         if (error.outcome) throw error
         state.observation = {...error.observation, verifier: receipt.executionId, observerReport: report, problems: [error.message]}
         state.feedback = [error.message]
-        if (!report.limitations.length) return progress(input, state, 'Additional observation is required.', false, state.feedback)
       }
+      // Even a malformed report has an independently recorded observation.
+      // Retain it for report repair; do not make its effects disappear.
+      state.observations = [...state.observations ?? [], {subject: identity, verifier: receipt.executionId, report}]
+      if (report.services !== undefined) {
+        // Lifecycle observations may replace a disposable service without
+        // changing candidate bytes. Validate its new live identity before
+        // applying the report; former runtime acceptance is then stale.
+        try { await candidate(tools, state.plan, {...state, services: report.services}) }
+        catch (error) {
+          if (error.outcome) throw error
+          return stop('The observation changed service membership but its replacement report is invalid: ' + error.message
+            + '. Its original report and recorded calls remain retained; recover the exact live service before continuing.')
+        }
+        state.services = report.services
+        identity.services = state.services
+        evidence.services = state.services
+        evidence.acceptance = evidence.acceptance.filter(check => accepted(input, state,
+          state.plan.requirements.find(item => item.id === check.id)))
+      }
+      if (state.observation.problems?.length && !report.limitations.length)
+        return progress(input, state, 'Additional observation is required.', false, state.feedback)
       evidence.observation = state.observation
     }
     const assessment = await review(evidence)

@@ -23,11 +23,12 @@ output:
         decision: revise
         reason: missing_requirement
       description: |
-        Revise because of a missing requirement: the proposed plan omits or contradicts an
+        Revise because of a missing requirement, only in phase plan: the proposed plan omits or contradicts an
         explicit user outcome, a preservation constraint or an integration check necessary to
         establish connected behavior. There is a concrete coverage defect to repair. Do not use
         this when a valid candidate simply lacks an observation, or when the allegedly missing
-        requirement was invented by the plan rather than requested by the user.
+        requirement was invented by the plan rather than requested by the user. A candidate
+        missing a required capability is behavior_mismatch, not a plan coverage defect.
     - const:
         decision: revise
         reason: contract_mismatch
@@ -102,6 +103,9 @@ Those IDs select the exact shared components/artifacts in this request; the
 original goal/context, selections and (except for source checks) services are
 shared too. The coordinator includes only verdicts matching that whole current
 subject. A receipt identifies the original full review, not a new success claim.
+Runtime material contains one exact composition contract per prepared root;
+components/artifacts carry the full contracts, dependencies and ownership scopes.
+Several components sharing one root do not require duplicate material entries.
 
 {{development_context}}
 
@@ -145,6 +149,13 @@ to correct its kind or scope instead of demanding unobservable source evidence.
 For behavior/integration, match inputs, actual results, before/after values and
 expected effects. A successful Tool call, build, click or HTTP response is not
 proof of the requested effect. An observed nonzero process exit is not success.
+A repaired checker proves only what its current assertions actually cover.
+Comparing one line of a multi-line result cannot establish complete preservation;
+request the missing comparison instead of accepting its success status.
+An editing contract applies to every declared producer of the same document.
+If manual and model changes coexist, a history that records only manual changes
+cannot satisfy general undo/redo: Undo must reverse the latest accepted change
+while preserving earlier edits. Require the actual before/after comparison.
 Inspection can establish retained identity or state without a new invocation.
 A call status alone never establishes its unobserved contents or effects; use
 the supplied material and actual results to judge the specific requirement.
@@ -168,4 +179,10 @@ that calls another routine. A test procedure's suggested inspection flags are
 not product requirements; complete equivalent observations remain valid. Needing
 a fresh document does not justify requiring an empty shared database after prior
 completed tests. Preserve the actual first-open evidence instead of erasing data.
+Distinguish a new isolated test on the current candidate from replaying an old
+effect. A changed revision or unrecorded observation can require fresh test data.
+An extra planner restriction forbidding that test is an invalid_obligation, not
+a missing machine capability. Never replay pending or uncertain effects. A live
+browser network log can be cleared by navigation; original captured calls remain
+evidence. Without retained evidence, do not claim the unobserved request passed.
 Do not accept the whole product from local checks. Integration remains separate.

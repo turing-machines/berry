@@ -241,6 +241,24 @@ tests. Use a new independent record or the retained first-open observation; neve
 erase data or repeat completed effects to recreate a vanished initial condition.
 Keep unchanged obligation descriptions, procedures and component contracts
 unchanged during replanning so their exact earlier acceptance remains valid.
+Do not copy retired prepared roots, service IDs or file versions into change
+descriptions. Current artifacts/services carry those identities; discovery may
+describe their provenance. A reused stage is not permission to implement a later
+stage before its independent checks. Capacity repair changes the review scope,
+not the assigned implementation or the candidate bytes.
+Distinguish duplicate effects from new test inputs. Reusing a completed observation
+on its exact revision needs no repeated action. A changed candidate, lost transient
+observation or a new required behavior may need a fresh isolated test record.
+That test is new work, not a retry of the old mutation. Do not forbid it through a
+derived "never create again" rule or require a vanished browser network log.
+Retain the old evidence and failures; capture fresh input/action/result correlation
+on the current candidate when necessary. Navigation can clear live network logs;
+already recorded Tool results remain evidence after the page changes.
+For stateful applications, check compositions of operations, not only each button
+in isolation. When edits have multiple producers (human, model, import or background
+work), preservation, save and undo/redo obligations apply across those producers.
+Use distinctive before/after values and verify the exact affected and unaffected
+records. A successful manual-only history test cannot establish undo of model edits.
 Do not prescribe browser element references or arbitrary observation parameters.
 Describe failure checks at the public boundary: schema admission can reject input before code
 runs, so a defensive internal exception is not necessarily observable.

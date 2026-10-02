@@ -49,6 +49,8 @@ components:
   - word-count
   - build_agent
   - import_package
+  - import_directory
+  - export_directory
   - prepare_agent
   - install_agent
   - start_agent
@@ -101,6 +103,8 @@ permissions:
   - word-count
   - build_agent
   - import_package
+  - import_directory
+  - export_directory
   - prepare_agent
   - install_agent
   - start_agent

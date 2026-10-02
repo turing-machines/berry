@@ -57,6 +57,14 @@ test('both shipping assemblies retain the selector and its content closure', asy
       const source = composition.routines.find(item => item.definition.name === name)!
       assert.ok(toolNames(source).includes('choose_pattern'), name)
     }
+    for (const [name, required] of Object.entries({implement_change: ['import_directory', 'export_directory'],
+      verify_requirement: ['start_service', 'stop_service']})) {
+      const source = composition.routines.find(item => item.definition.name === name)!
+      for (const tool of required) {
+        assert.ok(toolNames(source).includes(tool), `${path}: ${name} must offer ${tool} to perform its assigned work`)
+        assert.ok(assembly.permissions.includes(tool), `${path}: ${tool} must be granted, not merely described`)
+      }
+    }
     assert.equal([...composition.sources.values()].filter(item => item.source.definition.name === 'patterns.composition_patterns').length, 1)
   }
 })

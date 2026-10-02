@@ -43,6 +43,19 @@ Keep large media in durable files and bounded records, not an ever-growing
 base64 array in one State value. localStorage alone does not establish
 machine-owned persistence across clients.
 
+For editable data, use one application mutation boundary for human input, model
+results, imports and background updates. Each accepted change identifies the
+record and revision it read, preserves unrelated fields and commits the new data
+and any required undo history together. An asynchronous result cannot silently
+overwrite newer edits or a different selected record. Keep the last accepted
+document on failure. Undo/redo, when required, follows accepted changes from every
+producer, not just input-field events; replay uses the same save/version rules.
+Do not move the history cursor or publish "Saved" before the write succeeds.
+Observe a mixed human -> model -> undo -> redo sequence with exact before/after
+values. Test record switching while a save is queued when concurrent editing is
+part of the contract. These are application responsibilities over ordinary storage
+and process operations, not additional machine execution types.
+
 Show progress and errors in empty, loading and populated states. Use accessible
 labels and revalidate assets or use immutable URLs during iteration.
 Verify edits with before/after data, undo with restored values, and exports

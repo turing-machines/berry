@@ -45,6 +45,7 @@ export async function candidate(tools, plan, result) {
   if (new Set(result.selections.map(item => item.id)).size !== result.selections.length
     || result.selections.some(item => !roots[item.root])) throw new Error(`Selections must identify distinct entries and current candidates. Current prepared roots: ${JSON.stringify(Object.keys(roots))}. Use each selection ID once and copy a candidate prepared root; propose selection only after acceptance.`)
   const services = await tools.inspect_services({})
+  if (new Set(result.services).size !== result.services.length) throw new Error('Candidate services must contain distinct exact service IDs. Report each live candidate service once.')
   for (const id of result.services) {
     const service = services.items.find(item => item.id === id)
     const root = service?.configuration?.recipient?.root?.$ref ?? service?.configuration?.root?.$ref
@@ -57,6 +58,14 @@ export async function candidate(tools, plan, result) {
 
 export function material(plan, artifacts, roots, requirement) {
   const selected = artifacts.filter(item => requirement.components.includes(item.component))
+  // Components and ownership already identify these exact roots in the review
+  // subject. Runtime checks need each prepared contract once, even when several
+  // component scopes share it. Sources remain whole for source obligations.
+  if (requirement.kind !== 'source') return [...new Set(selected.map(item => item.root))].map(root => ({
+    root, composition: roots[root].composition, permissions: roots[root].permissions,
+    inspect: {target: root},
+    contentAccess: 'inspect_agent returns this prepared artifact and its retained sources/resources. Internal content hashes are not load capabilities.',
+  }))
   return selected.map(item => {
     const retained = roots[item.root]
     const {sources, resources, ...identity} = retained
@@ -65,12 +74,8 @@ export function material(plan, artifacts, roots, requirement) {
       dependencies: artifacts.filter(artifact => artifact.component !== item.component
         && componentScope(plan, [item.component]).includes(artifact.component)),
       composition: identity.composition,
-      ...(requirement.kind === 'source' ? {
-        sources: sources.filter(source => item.sources.includes(source.definition.name)),
-        resources: resources.filter(resource => item.resources.includes(resource.uri)),
-      } : {entry: identity.composition.entry, permissions: identity.permissions,
-        inspect: {target: item.root},
-        contentAccess: 'inspect_agent returns this prepared artifact and its retained sources/resources. Internal content hashes are not load capabilities.'})}
+      sources: sources.filter(source => item.sources.includes(source.definition.name)),
+      resources: resources.filter(resource => item.resources.includes(resource.uri))}
   })
 }
 
@@ -101,9 +106,11 @@ export async function observations(tools, artifacts, requirement, verifier, repo
     for (const id of report.evidence ?? []) {
       if (used.has(id)) throw new Error('Repeated observation reference: ' + id)
       used.add(id)
-      const prior = previous.find(item => item.calls?.some(call => call.id === id))
+      const prior = [observation, ...previous].find(item => item.calls?.some(call => call.id === id))
       const call = prior?.calls.find(call => call.id === id)
-      if (!call) throw new Error('Observation reference is outside the supplied exact candidate evidence: ' + id)
+      if (!call) throw new Error('Observation reference is outside the supplied exact candidate evidence: ' + id
+        + '. evidence accepts whole Tool call IDs from calls[].id, not verifier execution IDs or stage receipts. Available calls: '
+        + JSON.stringify([...new Map([observation, ...previous].flatMap(item => item.calls ?? []).map(call => [call.id, {id: call.id, name: call.name}])).values()]))
       for (const retained of [call, ...prior.calls.filter(item => ['failed', 'unknown', 'cancelled', 'deadline'].includes(item.status))])
         if (!calls.some(item => item.id === retained.id)) calls.push(retained)
     }
@@ -133,8 +140,15 @@ export async function previousObservations(tools, state, requirement) {
       || JSON.stringify(record.subject.services) !== JSON.stringify(state.services)) continue
     // The coordinator owns these child executions. Verifiers receive the exact
     // observations instead of attempting unauthorized sibling inspection.
-    retained.push(await observations(tools, record.subject.artifacts, record.subject.requirement,
-      record.verifier, record.report, retained))
+    try {
+      retained.push(await observations(tools, record.subject.artifacts, record.subject.requirement,
+        record.verifier, record.report, retained))
+    } catch (error) {
+      if (!error.observation || error.outcome) throw error
+      // Invalid report references cannot erase the actual observed calls or
+      // valid tests already read. Keep the diagnostic beside that evidence.
+      retained.push({...error.observation, problems: [error.message]})
+    }
   }
   return retained
 }

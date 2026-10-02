@@ -24,7 +24,12 @@ output:
         type: string
     evidence:
       type: array
-      description: Optional exact call IDs from previousObservations that prove this obligation. Reuses whole recorded arguments/results without repeating effects. Related failures remain included. Do not put execution IDs here.
+      description: Optional exact Tool call IDs from previousObservations or your own recorded work that prove this obligation. Reuses whole recorded arguments/results without repeating effects. Copy calls[].id, never the enclosing verifier executionId or its stage receipt. Related failures remain included.
+      items:
+        type: string
+    services:
+      type: array
+      description: Optional complete current candidate service IDs when this check replaced a candidate service during an authorized lifecycle test. Copy exact start_service receipts; preserve other candidate services and leave replacements running. Omit when unchanged. Temporary probes do not belong here.
       items:
         type: string
     limitations:
@@ -47,6 +52,8 @@ tools:
   - inspect_agent
   - list_executions
   - inspect_services
+  - start_service
+  - stop_service
   - list_directory
   - read_text_file
   - read_media_file
@@ -73,6 +80,19 @@ actual interface. Use only separate test records; preserve user data.
 Execute the stated procedure and observe actual results. Compare before/after
 values for edits, undo/redo and preservation. Inspect actual exported contents,
 not a button state. Completed transport is not application success.
+When a check fails, distinguish a product defect from a defective checker. A
+checker repair must preserve the original semantic assertion: compare decoded
+complete values instead of reducing a document comparison to its first line,
+one field or a success status. Retain the failed observation and corrected check.
+For an assigned service lifecycle check, retain its exact launch configuration,
+prepared recipient and data path before stopping it. Restart only the owned
+candidate with that configuration, verify its actual data and readiness, and
+report the complete current services array. A stopped service ID cannot identify
+its replacement. Stop temporary probes; leave the candidate service available.
+Exercise mixed operation sequences when the same data can be changed by different
+actors. Check that Undo reverses the latest accepted edit, including a model edit,
+and Redo reapplies that same edit without altering earlier human work. Preserve
+the exact before/after records, not only UI labels or successful request statuses.
 For a UI requirement, open the exact candidate URL/interface and use the same
 path a user uses. UI -> process -> native routine must be observed when required;
 a direct backend probe does not replace that path. Inspect console/network errors
@@ -95,6 +115,11 @@ Never put service IDs, URLs, call IDs or invented identities in that list.
 Each item is only the exact ID, with no explanatory text. Put findings in summary.
 When feedback concerns a report identity, correct the report using earlier
 receipts and observations; do not repeat already completed effects.
+The coordinator retains calls even from a malformed report. Copy a Tool's exact
+calls[].id from the supplied observation, not its enclosing verifier or review
+receipt. Cite only evidence needed for this obligation; avoid reciting every
+root, service configuration and unrelated caveat already supplied in the input.
+Report concrete observed values once and explain their relation to the criterion.
 The previousObservation and previousObservations contain earlier inspected tests
 and findings for this exact candidate. Reuse their artifact execution IDs and
 cite the needed whole observation call IDs in evidence. When these establish the
@@ -103,6 +128,13 @@ model or repeat a completed browser action. Preserve the actual before/after
 values and the relevant interaction sequence. Never select only a successful
 call while ignoring its contradictory or missing context. Related failed calls
 are retained by the coordinator. References outside supplied evidence are refused.
+This reuse rule applies to the same candidate and complete evidence. It does not
+forbid a new isolated test on a changed revision or when the required observation
+was never retained. Use a fresh record/request identity; do not replay a pending
+or uncertain mutation. If a plan forbids the only valid test without a user reason,
+identify the invalid procedure instead of claiming that the machine lacks the
+capability. Capture request/response evidence before navigating away; a cleared
+live network log is not the loss of already recorded Tool results.
 Reviewer/verifier call receipts describe
 internal work, not artifact tests; do not inspect a sibling review as a test.
 Start input is actual JSON, never JSON text unless the intended argument is a

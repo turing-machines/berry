@@ -92,6 +92,20 @@ rationale, primary evidence, and decision criteria.
 
 ## Current development decision: a fresh implementation
 
+Builder trajectory repair (2026-10-02): review replanning checks available current
+change dependencies, not unbuilt future components. Completed implementation
+subjects and independent acceptance are distinct; unchanged ready stages must
+not rerun after review repair. Owned-child inspection retains full non-inference
+Tool evidence, using the same media projection and evidence flag as prepared
+invocations. Invalid observer citations retain actual calls for correction.
+Runtime review material describes each prepared root once; source review stays
+complete. Verifiers can test owned service lifecycle and report validated live
+replacement identities, invalidating stale runtime acceptance. Mixed human/model
+document edits share application history and preservation semantics. A fresh
+isolated test on a changed revision is not a replay of an uncertain effect;
+checker repairs must retain full semantic assertions. See the tracked
+[DeepSeek audit](evals/scenarios/presentations/deepseek-flow-audit.md).
+
 Evaluation model choice (2026-10-02): the user replaced expensive Opus evaluation
 generation with DeepSeek V4.1 Flash, retaining Jev classification and image input.
 The focused Agent Builder assembly selects its request/stream connections. Full

@@ -73,36 +73,48 @@ test('an owner observes only its own child subtree, with paginated actual Tool e
   assert.match(JSON.stringify(rejected.content), /provenance, not inspection authority/)
 })
 
-test('a bounded code coordinator inspects media work without copying binary data and authoring revisions', async t => {
+test('child inspection preserves full authoring evidence and shares the invocation media projection', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'berry-media-inspection-'))
   const runtime = new JavaScript()
   const raw = Buffer.alloc(800000, 7).toString('base64')
+  const revision = 'source revision'.repeat(30000)
   const definition = (name: string) => ({name, description: 'Media inspection witness', input: {}, output: {}})
   const bindings: Binding[] = [
     {id: 'read_media_file', version: '1', tool: {definition: definition('read_media_file'), execute: async () => ({isError: false,
       content: {parts: [{text: 'Actual test photograph'}, {mediaType: 'image/jpeg', raw}]}})}},
     {id: 'write_file', version: '1', tool: {definition: definition('write_file'), execute: async () => ({isError: false, content: 'written'})}},
+    {id: 'read_text_file', version: '1', tool: {definition: definition('read_text_file'), execute: async () => ({isError: false, content: {text: revision, version: 'exact-revision'}})}},
     {id: 'browser_snapshot', version: '1', tool: {definition: definition('browser_snapshot'), execute: async () => ({isError: false,
       content: {parts: [{text: '### Snapshot\nDiary saved; 95 kcal'}]}})}},
     {id: 'builder', version: '1', definition: definition('builder'), step: ({state, results, calls}) => state === null
-      ? {state: true, consume: [], calls: [{target: 'read_media_file', args: null}, {target: 'write_file', args: 'source revision'.repeat(30000)}, {target: 'browser_snapshot', args: null}]}
+      ? {state: true, consume: [], calls: [{target: 'read_media_file', args: null}, {target: 'write_file', args: revision}, {target: 'browser_snapshot', args: null}, {target: 'read_text_file', args: {path: 'record.json'}}]}
       : {state, consume: results.map(result => result.id), calls: [],
         ...(calls.every(call => call.outcome) ? {result: {status: 'completed', content: 'built'}} : {})}},
     {id: 'coordinator', version: runtime.version, definition: definition('coordinator'), step: runtime.compile(`
-      export default async function(input, tools, context) { const call = tools.builder(null); await call; return tools.inspect_agent({target: (await context.receipt(call)).executionId}) }`, {tools:['builder','inspect_agent']})},
+      export default async function(input, tools, context) { const call = tools.builder(null); await call; return tools.inspect_agent({target: (await context.receipt(call)).executionId, evidence: input}) }`, {tools:['builder','inspect_agent']})},
   ]
   const machine = await compose(join(directory, 'machine.sqlite'), machine => [...bindings,
     ...developmentTools(developmentAccess(machine), [], {calls: 32, steps: 64, concurrency: 4, timeout: 30000}, new SystemClock())], 4)
   t.after(async () => {await machine.close(); await runtime.close(); rmSync(directory, {recursive: true, force: true})})
-  const id = await machine.start('coordinator', null, ['builder', 'read_media_file', 'write_file', 'browser_snapshot', 'inspect_agent'],
+  const grants = ['builder', 'read_media_file', 'read_text_file', 'write_file', 'browser_snapshot', 'inspect_agent']
+  const id = await machine.start('coordinator', true, grants,
     {calls: 32, steps: 64, concurrency: 4, deadline: Date.now() + 30000})
   const result = await machine.run(id)
   assert.equal(result.status, 'completed', JSON.stringify(result.content))
-  assert.ok(JSON.stringify(result.content).length < 6000)
+  assert.ok(JSON.stringify(result.content).length < revision.length * 2 + 6000)
   assert.match(JSON.stringify(result.content), /800000/)
   assert.match(JSON.stringify(result.content), /not a recognition result/)
   assert.match(JSON.stringify(result.content), /Diary saved; 95 kcal/)
-  assert.equal(JSON.stringify(result.content).includes('source revisionsource revision'), false)
+  const calls = (result.content as any).calls
+  assert.equal(calls.find((call: any) => call.name === 'write_file').args, revision)
+  const read = calls.find((call: any) => call.name === 'read_text_file')
+  assert.deepEqual(read.args, {path: 'record.json'})
+  assert.deepEqual(read.outcome, {status: 'completed', content: {text: revision, version: 'exact-revision'}})
   const child = machine.inspect(machine.inspect(id).calls[0]!.childId!)
   assert.equal((child.calls[0]!.outcome!.content as {parts: {raw?: string}[]}).parts[1]!.raw, raw)
+  const exactId = await machine.start('coordinator', false, grants,
+    {calls: 32, steps: 64, concurrency: 4, deadline: Date.now() + 30000})
+  const exact = await machine.run(exactId)
+  assert.equal(exact.status, 'completed', JSON.stringify(exact.content).slice(0,300))
+  assert.equal((exact.content as any).calls[0].outcome.content.parts[1].raw, raw, 'evidence:false has the same meaning for a child and a prepared invocation')
 })

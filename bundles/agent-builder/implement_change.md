@@ -93,6 +93,8 @@ tools:
   - set_instance_state
   - build_agent
   - import_package
+  - import_directory
+  - export_directory
   - prepare_agent
   - start_agent
   - serve
@@ -179,6 +181,9 @@ selection IDs/versions for updates. Use an empty list for verification-only work
 services lists only exact IDs of continuing candidate services. Reconnect them
 to the prepared revision being reported; stop owned obsolete probes. Never stop
 unrelated services or clear user records. Use separate test data.
+If a local checker is defective, repair its decoding or comparison while retaining
+the original semantic assertions and failed results. Do not make a failing check
+pass by comparing only a prefix or subset of the required document contents.
 Leave the current candidate service running when the next checks require its
 HTTP UI or process connection. The verifier must be able to exercise that exact
 candidate; do not stop its only server as cleanup. A corrected source review

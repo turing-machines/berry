@@ -72,11 +72,20 @@ export function componentScope(plan, selected) {
   return [...scope]
 }
 
+export function componentIdentity(state, selected) {
+  const scope = componentScope(state.plan, selected)
+  return {components: state.plan.components.filter(item => scope.includes(item.id)),
+    artifacts: state.artifacts.filter(item => scope.includes(item.component))}
+}
+
+export function implemented(state, change) {
+  const current = componentIdentity(state, change.components)
+  return state.implementations?.some(item => item.id === change.id && equal(item.subject, current)) ?? false
+}
+
 export function subject(input, state, requirement) {
-  const scope = componentScope(state.plan, requirement.components)
   return {goal: input.goal, context: input.context ?? [], previous: input.previous ?? {}, requirement,
-    components: state.plan.components.filter(item => scope.includes(item.id)),
-    artifacts: state.artifacts.filter(item => scope.includes(item.component)),
+    ...componentIdentity(state, requirement.components),
     // Exact preparation pins models, settings, dependency closures and grants.
     services: requirement.kind === 'source' ? [] : state.services, selections: state.selections}
 }

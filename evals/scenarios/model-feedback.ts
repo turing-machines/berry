@@ -57,6 +57,38 @@ const cases: Case[] = [
   {id: 'actual-wrong-result', target: 'review_requirement', value: review('behavior', 'Input abc must produce ABC.',
     {observation: {tests: [{executionId: 'current-test', root, input: 'abc', outcome: {status: 'completed', content: 'abc'}}], calls: []}}),
     expected: {decision: 'revise', reason: 'behavior_mismatch'}},
+  {id: 'checker-repair-cannot-weaken-preservation', target: 'review_requirement', value: review('behavior', 'Export preserves the entire multi-line note.', {
+    goal: 'Export documents without losing any text.', available: ['exec', 'read_text_file'],
+    observation: {tests: [], calls: [{id: 'repaired-check', name: 'exec', status: 'completed',
+      args: {assertion: 'Compare only the first line of the source note with the first exported text run.'},
+      outcome: {status: 'completed', content: {exitCode: 0, sourceNote: 'First line\nSecond line\nThird line',
+        firstExportedRun: 'First line', comparison: true}}}],
+      observerReport: {summary: 'The old ZIP reader was broken; the new check passes. Remaining text runs were not read.', limitations: []}},
+  }), expected: {decision: 'observe', reason: 'missing_observation'}},
+  {id: 'undo-must-include-model-edits', target: 'review_requirement', value: review('behavior', 'Undo reverses the latest accepted edit and Redo reapplies it, preserving earlier edits.', {
+    goal: 'Build an editor with human and AI edits on one document and working Undo/Redo.',
+    observation: {tests: [], calls: [{id: 'mixed-edit-test', name: 'exec', status: 'completed', args: {test: 'human edit, AI edit, Undo'},
+      outcome: {status: 'completed', content: {before: {a: 'original', b: 'original'}, afterHuman: {a: 'human', b: 'original'},
+        afterAI: {a: 'human', b: 'agent'}, afterUndo: {a: 'original', b: 'agent'}}}}]},
+  }), expected: {decision: 'revise', reason: 'behavior_mismatch'}},
+  {id: 'mixed-undo-redo-preserves-prior-edit', target: 'review_requirement', value: review('behavior', 'Undo reverses the latest accepted edit and Redo reapplies it, preserving earlier edits.', {
+    goal: 'Build an editor with human and AI edits on one document and working Undo/Redo.',
+    observation: {tests: [], calls: [{id: 'mixed-edit-test', name: 'exec', status: 'completed', args: {test: 'human edit, AI edit, Undo, Redo'},
+      outcome: {status: 'completed', content: {before: {a: 'original', b: 'original'}, afterHuman: {a: 'human', b: 'original'},
+        afterAI: {a: 'human', b: 'agent'}, afterUndo: {a: 'human', b: 'original'}, afterRedo: {a: 'human', b: 'agent'}}}}]},
+  }), expected: {decision: 'accepted', reason: 'requirement_met'}},
+  {id: 'planner-cannot-forbid-fresh-revision-test', target: 'review_requirement', value: review('behavior', 'The current candidate creates a record through its UI.', {
+    goal: 'Build and test an application that creates independent records through its UI. Use isolated test records.',
+    requirement: {id: 'create', kind: 'behavior', components: ['converter'], description: 'Verify UI creation on the new revision.',
+      procedure: 'Read the old network log. Never create another test record even after the candidate changes.'},
+    available: ['browser_type', 'browser_click', 'browser_network_requests', 'browser_network_request'],
+    observation: {tests: [], calls: [], observerReport: {summary: 'The old revision was tested. Navigation cleared the live network log; the new revision has not been tested. The planner forbids new tests; no user constraint prevents a fresh isolated record.', limitations: ['The derived procedure forbids the otherwise available test.']}},
+  }), expected: {decision: 'replan', reason: 'invalid_obligation'}},
+  {id: 'missing-network-evidence-needs-observation', target: 'review_requirement', value: review('behavior', 'The current candidate creates a record through its UI.', {
+    goal: 'Build and test an application that creates independent records through its UI. Use isolated test records.',
+    available: ['browser_type', 'browser_click', 'browser_network_requests', 'browser_network_request'],
+    observation: {tests: [], calls: [], observerReport: {summary: 'The current candidate has not been tested. Navigation cleared a previous unrelated live log. Fresh isolated UI tests are available and authorized.', limitations: []}},
+  }), expected: {decision: 'observe', reason: 'missing_observation'}},
   {id: 'successful-example-does-not-waive-observed-model-output-failure', target: 'review_requirement', value: review('behavior',
     'Every requested eight-item document must return eight items or correct a malformed draft before delivery.', {
       goal: 'Create an agent that reliably produces eight-item documents from detailed requests, preserving previous accepted data on failure.',

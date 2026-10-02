@@ -2,6 +2,164 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {runDevelopment, simplePlan, simpleCandidate, retained} from './fixtures/agent-builder.ts'
 
+test('review replanning retains completed later implementations only while their contracts and candidates match', async t => {
+  for (const changed of [false, true]) await t.test(changed ? 'changed contract' : 'unchanged contract', async t => {
+    let plans = 0, refused = false
+    const implementations: string[] = []
+    const run = await runDevelopment(t, {
+      plan_development: () => {
+        const plan = simplePlan()
+        plans++
+        for (const id of ['second', 'third']) {
+          plan.components.push({id, contract: id + (changed && plans > 1 && id === 'second' ? ' revised contract' : ' library'), dependsOn: []})
+          plan.requirements.push({id: id + '-source', kind: 'source', description: 'Complete library.',
+            procedure: 'Read the complete source.' + (plans > 1 && id === 'second' ? ' Check its retained contract independently.' : ''), components: [id]})
+          plan.changes.push({id: id + '-change', description: 'Implement ' + id, components: [id], requirements: [id + '-source'], dependsOn: ['create']})
+        }
+        return plan
+      },
+      implement_change: input => {
+        implementations.push(input.change.id)
+        assert.ok(implementations.length <= 4, 'Review repair cannot repeatedly run a completed implementation')
+        if (input.change.id === 'create') return simpleCandidate()
+        const id = input.change.components[0]
+        return {...simpleCandidate(), artifacts: [...input.artifacts.filter((item: any) => item.component !== id),
+          {component: id, root: 'prepared:' + id, sources: [id], resources: []}]}
+      },
+      inspect_agent: input => input.target === 'prepared:second' || input.target === 'prepared:third'
+        ? {...retained(input.target), sources: [{definition: {name: input.target.slice(9)}, instructions: 'Complete library.'}]}
+        : input.target.startsWith('prepared:') ? retained(input.target)
+        : {executionId: input.target, root: 'prepared:one', calls: [], outcome: {status: 'completed', content: 'HELLO'}},
+      review_requirement: input => {
+        if (input.requirement?.id === 'second-source' && !refused) {
+          refused = true
+          return {isError: true, content: {error: {type: 'context_length_exceeded'}}}
+        }
+        return {decision: 'accepted'}
+      },
+    })
+    assert.equal(run.result.transition, 'complete', JSON.stringify(run.result))
+    assert.equal(plans, 2)
+    assert.deepEqual(implementations, ['create', 'second-change', ...(changed ? ['second-change'] : []), 'third-change'])
+  })
+})
+
+test('capacity repair resumes an available stage while a later component is still unbuilt', async t => {
+  let plans = 0, implementations = 0, refused = false
+  const run = await runDevelopment(t, {
+    plan_development: () => {
+      const plan = simplePlan()
+      if (++plans > 1) plan.requirements[1]!.procedure = 'Check the complete retained uppercase outcome.'
+      plan.components.push({id: 'later', contract: 'Independent library.', dependsOn: []})
+      plan.requirements.push({id: 'later-source', kind: 'source', description: 'Complete library.', procedure: 'Read the library.', components: ['later']})
+      plan.changes.push({id: 'later-change', description: 'Add the library.', components: ['later'], requirements: ['later-source'], dependsOn: ['create']})
+      return plan
+    },
+    implement_change: input => {
+      implementations++
+      if (implementations === 1) return simpleCandidate()
+      assert.equal(input.change.id, 'later-change', 'A missing future component cannot send an available earlier stage back to implementation')
+      return {...simpleCandidate(), artifacts: [...simpleCandidate().artifacts,
+        {component: 'later', root: 'prepared:library', sources: ['notes'], resources: []}]}
+    },
+    inspect_agent: input => input.target === 'prepared:library' ? {...retained(input.target), sources: [{definition: {name: 'notes'}, instructions: 'Whole library.'}]}
+      : input.target.startsWith('prepared:') ? retained(input.target)
+      : {executionId: input.target, root: 'prepared:one', calls: [], outcome: {status: 'completed', content: 'HELLO'}},
+    review_requirement: input => {
+      if (input.phase === 'behavior' && !refused) {
+        refused = true
+        return {isError: true, content: {error: {type: 'context_length_exceeded'}}}
+      }
+      return {decision: 'accepted'}
+    },
+  })
+  assert.equal(run.result.transition, 'complete', JSON.stringify(run.result))
+  assert.equal(plans, 2)
+  assert.equal(implementations, 2, 'Only the initial worker and the later library are implemented')
+})
+
+test('an invalid observation citation retains its actual calls for correction without repeating the effect', async t => {
+  let observations = 0, first: string | undefined
+  const effect = {id: 'actual-write', name: 'write_file', status: 'completed', args: {path: 'record', value: 7},
+    outcome: {status: 'completed', content: {version: 'original-version'}}}
+  const run = await runDevelopment(t, {
+    observe_requirement: input => {
+      if (++observations === 1) return {summary: 'Write completed; mistaken evidence identity.', tests: [], evidence: ['wrong-execution-id'], limitations: []}
+      assert.deepEqual(input.previousObservations[0].calls, [effect])
+      assert.match(input.previousObservations[0].problems[0], /calls\[\]\.id/)
+      return {summary: 'Corrected citation of the same completed write.', tests: [], evidence: [effect.id], limitations: []}
+    },
+    inspect_agent: input => {
+      if (input.target.startsWith('prepared:')) return retained(input.target)
+      first ??= input.target
+      return {executionId: input.target, calls: input.target === first ? [effect] : [], more: false}
+    },
+  })
+  assert.equal(run.result.transition, 'complete', JSON.stringify(run.result))
+  assert.equal(observations, 2)
+  assert.equal(run.result.carry.observations.length, 2, 'Both reports retain their observed work')
+  const reviews = run.calls.filter(call => call.name === 'review_requirement' && call.input.phase === 'behavior')
+  assert.equal(reviews.length, 1)
+  assert.deepEqual(reviews[0]!.input.observation.calls, [effect])
+  assert.equal(run.calls.filter(call => call.name === 'implement_change').length, 1)
+})
+
+test('a verifier may cite a known call from its own recorded work without duplicating it', async t => {
+  const exact = {id: 'current-read', name: 'read_text_file', status: 'completed', args: {path: 'record'},
+    outcome: {status: 'completed', content: {text: 'HELLO'}}}
+  const run = await runDevelopment(t, {
+    observe_requirement: () => ({summary: 'Observed the exact file.', tests: [], evidence: [exact.id], limitations: []}),
+    inspect_agent: input => input.target.startsWith('prepared:') ? retained(input.target)
+      : {executionId: input.target, calls: [exact], more: false},
+  })
+  assert.equal(run.result.transition, 'complete', JSON.stringify(run.result))
+  const review = run.calls.find(call => call.name === 'review_requirement' && call.input.phase === 'behavior')!
+  assert.deepEqual(review.input.observation.calls, [exact])
+})
+
+test('a lifecycle observation replaces a stopped service identity without repeating implementation', async t => {
+  let restarted = false, observations = 0
+  const run = await runDevelopment(t, {
+    implement_change: () => ({...simpleCandidate(), services: ['service:before']}),
+    inspect_services: () => ({items: [{id: restarted ? 'service:after' : 'service:before', status: 'running', desired: 'running',
+      configuration: {recipient: {root: {$ref: 'prepared:one'}}}}]}),
+    observe_requirement: input => {
+      assert.deepEqual(input.services, ['service:before'])
+      assert.equal(++observations, 1, 'A completed lifecycle check must not restart its replacement again')
+      restarted = true
+      return {summary: 'Stopped the original, started its replacement and checked persisted state.', tests: ['run:prepared:one'],
+        services: ['service:after'], limitations: []}
+    },
+    review_requirement: input => {
+      if (input.phase === 'behavior') assert.deepEqual(input.services, ['service:after'])
+      return {decision: 'accepted'}
+    },
+  })
+  assert.equal(run.result.transition, 'complete', JSON.stringify(run.result))
+  assert.deepEqual(run.result.report.services, ['service:after'])
+  assert.deepEqual(run.result.carry.observations[0].subject.services, ['service:after'])
+  assert.equal(run.calls.filter(call => call.name === 'implement_change').length, 1)
+})
+
+test('an invalid lifecycle replacement retains its report without certifying another prepared revision', async t => {
+  let restarted = false
+  const run = await runDevelopment(t, {
+    implement_change: () => ({...simpleCandidate(), services: ['service:before']}),
+    inspect_services: () => ({items: [{id: restarted ? 'service:wrong' : 'service:before', status: 'running', desired: 'running',
+      configuration: {recipient: {root: {$ref: restarted ? 'prepared:other' : 'prepared:one'}}}}]}),
+    observe_requirement: () => {
+      restarted = true
+      return {summary: 'Restarted a service.', tests: ['run:prepared:one'], services: ['service:wrong'], limitations: []}
+    },
+  })
+  assert.equal(run.result.transition, 'blocked', JSON.stringify(run.result))
+  assert.deepEqual(run.result.carry.observations[0].report.services, ['service:wrong'])
+  assert.deepEqual(run.result.report.services, ['service:before'])
+  assert.match(run.result.problems[0], /replacement report is invalid/)
+  assert.equal(run.calls.filter(call => call.name === 'review_requirement' && call.input.phase === 'behavior').length, 0)
+  assert.equal(run.calls.filter(call => call.name === 'implement_change').length, 1)
+})
+
 test('capacity replanning can replace a component with complete module scopes on the same retained root', async t => {
   let plans = 0, reports = 0
   const resources = ['markup', 'style', 'script'].map(uri => ({uri, text: 'Complete ' + uri + ' module.'}))
@@ -128,7 +286,7 @@ test('replanning cannot silently omit retained content or a still-active compone
     review_requirement: input => ({decision: input.phase === 'behavior' && reports === 1 ? 'revise' : 'accepted'}),
   })
   assert.equal(run.result.transition, 'complete', JSON.stringify(run.result))
-  assert.equal(reports, 5)
+  assert.equal(reports, 4, 'The corrected mapping retains the earlier ready implementation without an extra report')
   assert.equal(run.result.report.artifacts.length, 2)
 })
 

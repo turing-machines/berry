@@ -124,6 +124,7 @@ export default async function run(session: DesktopSession, input: {goal: string}
       await expect(frame.getByRole('textbox', {name: 'Slide title', exact: true})).toHaveValue('Ready after restart', {timeout: remaining()})
       await download('resumed')
     })
+    report.stage = 'validation'
     validatePresentationDocuments(report.documents)
     report.status = 'passed'; report.stage = 'complete'
   } catch (error) {
