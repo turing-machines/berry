@@ -79,15 +79,13 @@ test('an allowance ends at a checkpoint: the final call answers without tools an
 test('a classifier position with no call left ends at the checkpoint instead of an invalid transition', async t => {
   const f = await fixture(t, body => {
     assert.ok(!('questions' in body), 'The classifier never reached the model')
-    assert.equal(body.tool_choice, 'none')
     return answer(JSON.stringify({report: 'done'}))
   }, ['openrouter-deepseek-v4.1-flash', 'openrouter-jev'])
   const sources = [
     source('coordinator', 'language: javascript\ntools:\n  - work:\n      limits:\n        calls: 1\n        steps: 12\n        concurrency: 1\n        timeout: 20000',
       'export default async (input, t) => { try { return await t.work(input) } catch (error) { return {caught: error.message ?? String(error)} } }'),
-    source('work', 'model:\n  select:\n    operation: generation\n    interaction: request\ntools: [count]\noutput:\n  type: object\n  properties:\n    report:\n      type: string\n  required: [report]\n  additionalProperties: false\nnext:\n  to: decide\n  input:\n    report: $.output', 'Work, then report.'),
+    source('work', 'model:\n  select:\n    operation: generation\n    interaction: request\noutput:\n  type: object\n  properties:\n    report:\n      type: string\n  required: [report]\n  additionalProperties: false\nnext:\n  to: decide\n  input:\n    report: $.output', 'Report.'),
     source('decide', 'model:\n  select:\n    operation: classification\ninput:\n  type: object\n  properties:\n    report:\n      type: object\n  required: [report]\n  additionalProperties: false\noutput:\n  type: object\n  properties:\n    decision:\n      type: string\n      enum: [accept, revise]\n  required: [decision]\n  additionalProperties: false', 'Decide whether the report is complete.'),
-    source('count', 'language: javascript\ninput:\n  type: object\n  properties:\n    n:\n      type: integer\n  required: [n]\n  additionalProperties: false', 'export default (input) => ({counted: input.n})'),
   ]
   const root = await f.machine.prepare(buildComposition(sources, 'coordinator'), f.grants)
   const id = await f.machine.invoke(root, 'coordinator', 'go', budget())
@@ -185,4 +183,29 @@ test('a position keeps a call for a transfer to a Tool and checkpoints before de
   assert.deepEqual(outcome, {status: 'completed', content: {status: 'failed', content: {reason: 'Call allowance exhausted before inference', position: 'decide', input: {n: 1}}}}, JSON.stringify(outcome))
   assert.equal(f.requests.length, 0)
   assert.equal(counted, 0)
+})
+
+// With one call left a position that offers tools could only answer blind. A
+// live observer did exactly that, reporting every requirement unobserved, and
+// the decision had to send the same candidate back. The position checkpoints
+// before its first inference instead; a position without tools still answers.
+test('a tool-using position with one call left checkpoints before its first inference; one without tools answers', async t => {
+  const f = await fixture(t, body => {
+    assert.ok(!body.tools?.length, 'The tool-using position never asked the model')
+    return answer('Answered without tools.')
+  })
+  const sources = [
+    source('coordinator', 'language: javascript\ntools:\n  - work:\n      limits:\n        calls: 1\n        steps: 12\n        concurrency: 1\n        timeout: 20000\n  - plain:\n      limits:\n        calls: 1\n        steps: 12\n        concurrency: 1\n        timeout: 20000',
+      'export default async (input, t) => { const out = {}; for (const name of ["work", "plain"]) { try { out[name] = await t[name](input) } catch (error) { out[name] = error.outcome } } return out }'),
+    source('work', 'model:\n  select:\n    operation: generation\n    interaction: request\ntools: [count]', 'Count, then report.'),
+    source('plain', 'model:\n  select:\n    operation: generation\n    interaction: request', 'Answer.'),
+    source('count', 'language: javascript\ninput:\n  type: object\n  properties:\n    n:\n      type: integer\n  required: [n]\n  additionalProperties: false', 'export default (input) => ({counted: input.n})'),
+  ]
+  const root = await f.machine.prepare(buildComposition(sources, 'coordinator'), f.grants)
+  const id = await f.machine.invoke(root, 'coordinator', 'go', budget())
+  const outcome = await f.machine.run(id)
+  assert.deepEqual(outcome, {status: 'completed', content: {
+    work: {status: 'failed', content: {reason: 'Call allowance exhausted before inference', position: 'work', input: 'go'}},
+    plain: 'Answered without tools.'}}, JSON.stringify(outcome))
+  assert.equal(f.requests.length, 1)
 })

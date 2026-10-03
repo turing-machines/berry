@@ -313,7 +313,12 @@ export class ModelRoutine {
     const before = state.context.selection
     const { contextChanged, retry: previousRetry, ...current } = state
     const changed = !!contextChanged || address(context.selection) !== address(before)
-    if (remaining !== undefined && remaining <= 0) {
+    // A working position that offers tools does not begin on its last call:
+    // that call could only answer without observing anything, as a live
+    // observer did with one call left, reporting every requirement unobserved.
+    // A conversation answers a question without tools, so it may.
+    const opening = context.turns.length === 0 && !context.selection.start && !this.#source.conversation
+    if (remaining !== undefined && (remaining <= 0 || remaining <= 1 && opening && tools.length > 0)) {
       const exhausted = {...current, context: context.state, messages: [...state.messages, ...messages]}
       if (state.outstanding?.length) return {state: {...exhausted, phase: 'waiting'}, consume, calls: [], wait: true}
       return {state: exhausted, consume, calls: [], result: this.#checkpoint(input)}

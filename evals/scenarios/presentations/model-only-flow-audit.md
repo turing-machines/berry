@@ -281,6 +281,23 @@ became refused calls beside the real ones, which ran. The development grade
 first failed because the journey graded the first `develop` call alone; it now
 follows continuations, and the regraded trial passes all three grades.
 
+## Twelfth trial: the exact title
+
+`/tmp/berry-eval-ishJNb` (2,844 seconds, 715 calls, 339 generations, 95%
+cached) delivered through three rounds and one checkpoint: the first chain ran
+develop, verify, evaluate (observe), verify, evaluate (revise), develop and a
+third verify that began with one call left, could observe nothing and reported
+27 unobserved rows; the classifier kept its reserved call and checkpointed, and
+the continuation ran evaluate, verify, evaluate and the installation. The
+development grade passed. The evaluator's own journey then failed its last
+edit: asked "to exactly: Ready after restart. Keep every other field…", the
+delivered slide agent wrote "Ready after restart." with the sentence's period,
+after honoring "A better launch plan" the same way earlier. Repairs: a working
+position that offers tools no longer begins on its last call; the application
+guide makes an exact user value a code responsibility extracted before any
+inference; the observer phrases exact-value requests as sentences that continue
+after the value and compares character for character.
+
 ## System repairs
 
 | Evidence | Repair |

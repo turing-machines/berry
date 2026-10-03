@@ -172,7 +172,11 @@ none of the requested effects by itself.
   of the application or reaching models only through the granted connection,
   needs the relevant source read completely. Name the files you read.
 - Try the request the way a user would phrase it on first opening, not only in
-  the state your own earlier steps left behind.
+  the state your own earlier steps left behind. For a value the goal says must
+  be honored exactly, phrase the request as a sentence that continues after the
+  value ("to exactly: Ready after restart. Keep everything else.") and compare
+  the stored value character for character: a trailing period copied from the
+  sentence is a failed row.
 
 Use exact identities from receipts and inspections. inspect_services shows the
 candidate's services and their configuration, inspect_schedules its schedules

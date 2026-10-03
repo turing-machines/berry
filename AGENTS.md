@@ -433,7 +433,11 @@ an output port (`input: false`), and `evaluate` and `conclude` declare the
 same port as the generators, so every position is a valid start of the chain.
 A position whose `next` may name a Tool keeps one call for that transfer:
 `evaluate` decided "accepted" with its last call and the chain failed at
-`install_agent`. Long-work evaluation scales the builder's connection
+`install_agent`. A working position that offers tools does not begin on its
+last call: an observer did and reported every requirement unobserved. An exact
+user value is a code responsibility of the authored application, extracted
+before any inference; a delivered slide agent copied a sentence's period into
+an exact title. Long-work evaluation scales the builder's connection
 allowances in a generated copy of the bundle (`evals/scenarios/agent-builder/checkpoints.ts`)
 and keeps the host limits, which also bound every public invocation of the
 delivered workflow: lowering them cut a delivered workflow off at 64 calls.
