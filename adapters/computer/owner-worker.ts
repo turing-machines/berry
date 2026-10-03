@@ -36,7 +36,9 @@ process.once('message', async (message: OwnerStart) => {
       finished, ...(failure ? {failure} : {}), ...(cleanupFailure ? {cleanupFailure} : {})}
   }
   let latest: OwnerJournal = await snapshot()
-  const persist = () => recording = recording.then(async () => {
+  // One failed write must not refuse every later one: the next persist writes
+  // the then-current journal, so a missed update is repaired by its successor.
+  const persist = () => recording = recording.catch(() => {}).then(async () => {
     try {latest = await snapshot()}
     catch (error) {failure = error instanceof Error ? error.message : 'Process observation failed'; latest = {...latest, finished, failure, ...(cleanupFailure ? {cleanupFailure} : {})}}
     const encoded = JSON.stringify(latest)
@@ -57,7 +59,9 @@ process.once('message', async (message: OwnerStart) => {
         const input = JSON.parse(Buffer.concat(chunks).toString('utf8'))
         const signal = AbortSignal.timeout(32000)
         let value: unknown
-        if (input.action === 'status') {await persist(); value = latest}
+        // The live owner answers from what it observes; its journal is the
+        // record for when it is gone and may briefly be behind.
+        if (input.action === 'status') {await persist().catch(() => {}); value = latest}
         else {
           if (!subject) throw new Refusal('Subject has not started')
           if (input.action === 'read') value = await subject.read(input.after)
@@ -97,7 +101,12 @@ process.once('message', async (message: OwnerStart) => {
     interval = setInterval(() => {
       if (pending) return
       pending = true
-      void persist().catch(() => {void subject?.stop().catch(() => {})}).finally(() => {pending = false})
+      // A journal that stays unwritable past the write's own bound ends the
+      // subject, and the final journal says why when it can be written.
+      void persist().catch(error => {
+        failure ??= 'Process journal could not be written: ' + ((error as NodeJS.ErrnoException)?.code ?? (error instanceof Error ? error.message : 'unknown failure'))
+        void subject?.stop().catch(() => {})
+      }).finally(() => {pending = false})
     }, 250)
     await subject.done
   } catch (error) {

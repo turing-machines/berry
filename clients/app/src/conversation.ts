@@ -499,10 +499,12 @@ export class Conversation {
         // fragments wait for their completion rather than typing as the assistant.
         const response = completed(record.content)
         if (response) {
-          const line = typeof response.content === 'string' ? response.content : JSON.stringify(response.content)
+          // A progress line is one line of an account: surrounding whitespace is not part of it.
+          const line = typeof response.content === 'string' ? response.content.trim() : JSON.stringify(response.content)
           const last = messages.at(-1)
           // A line repeated verbatim, as a retried response restates its opening, is shown once.
-          if (last?.role === 'progress') { if (last.content.at(-1) !== line) messages[messages.length - 1] = { ...last, content: [...last.content, line] } }
+          if (!line) { /* nothing to show */ }
+          else if (last?.role === 'progress') { if (last.content.at(-1) !== line) messages[messages.length - 1] = { ...last, content: [...last.content, line] } }
           else messages.push({ id: record.id, role: 'progress', content: [line] })
         }
       } else if (record.kind === 'message') {

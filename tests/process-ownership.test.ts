@@ -2,11 +2,12 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {fork} from 'node:child_process'
 import {once} from 'node:events'
-import {mkdtemp, mkdir, readFile, rm, writeFile} from 'node:fs/promises'
+import {mkdtemp, mkdir, readFile, rename, rm, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join, resolve} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import {Computer} from '../adapters/computer/computer.ts'
+import {ownerWrite} from '../adapters/computer/owner.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {SecretVault} from '../adapters/secrets/vault.ts'
 import {terminalView} from '../composition/terminal.ts'
@@ -135,4 +136,50 @@ test('unattached command owners retain the eight-process admission bound across 
   const admitted = await computer.own('command:extra', launch)
   await admitted.done
   assert.equal((await admitted.read()).stdout, 'ADMITTED')
+})
+
+// A live desktop trial ended a healthy service as "unknown": the owner's
+// journal replace was refused with EPERM while another process held the file,
+// which Windows does even for a reader, and the stranded `journal.json.next`
+// held the update. The replace waits for such a handle within a bound; any
+// other failure is not retried.
+test('a journal replace waits out a held file within its bound and reports other failures at once', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-owner-write-')), path = join(directory, 'journal.json')
+  t.after(() => rm(directory, {recursive: true, force: true}))
+  const denied = (code: string) => Object.assign(new Error(code), {code})
+  let attempts = 0
+  const waits: number[] = []
+  const pause = async (milliseconds: number) => {waits.push(milliseconds)}
+  await ownerWrite(path, {revision: 1}, async (from, to) => {if (++attempts <= 3) throw denied('EPERM'); await rename(from, to)}, pause)
+  assert.deepEqual(waits, [5, 10, 20])
+  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), {revision: 1})
+  attempts = 0; waits.length = 0
+  await assert.rejects(ownerWrite(path, {revision: 2}, async () => {attempts++; throw denied('EBUSY')}, pause), /EBUSY/)
+  assert.deepEqual({attempts, waited: waits.reduce((sum, value) => sum + value, 0)}, {attempts: 9, waited: 1275})
+  attempts = 0
+  await assert.rejects(ownerWrite(path, {revision: 3}, async () => {attempts++; throw denied('ENOSPC')}, async () => assert.fail('Another failure is not waited on')), /ENOSPC/)
+  assert.equal(attempts, 1)
+  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), {revision: 1}, 'A refused replace leaves the previous journal')
+})
+
+// A service's IO connection acknowledges output while its start receipt reads
+// the same process. The read used the backend's copy of the cursor, which lags
+// an acknowledgement in flight, and the owner refused it; start receipts then
+// came back without `ready`. A read without a cursor is at the owner's own.
+test('an owned process is read at its current cursor while its output is being acknowledged', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-owner-cursor-')), owners = join(directory, 'owners')
+  const computer = new Computer(environment, clock, undefined, undefined, owners)
+  const handle = await computer.own('cursor-witness', {command: process.execPath, args: ['-e', `let n = 0; setInterval(() => process.stdout.write('line ' + (n++) + '\\n'), 10)`], cwd: directory, timeout: 20000, bytes: 65536})
+  t.after(async () => {await handle.stop().catch(() => {}); await handle.done.catch(() => {}); await rm(directory, {recursive: true, force: true})})
+  await handle.ready
+  let cursor = handle.cursor, acknowledged = 0
+  const signal = AbortSignal.timeout(15000)
+  while (acknowledged < 20) {
+    const page = await handle.observe(cursor, 1000, signal)
+    if (page.cursor === cursor) continue
+    // The acknowledgement and the independent read are in flight together.
+    const [, current] = await Promise.all([handle.discard(page.cursor), handle.read()])
+    assert.equal(current.state, 'running')
+    cursor = page.cursor; acknowledged++
+  }
 })

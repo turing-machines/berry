@@ -57,6 +57,7 @@ components:
   - import_directory
   - export_directory
   - prepare_agent
+  - check_installation
   - install_agent
   - start_agent
   - inspect_agent
@@ -119,6 +120,7 @@ permissions:
   - import_directory
   - export_directory
   - prepare_agent
+  - check_installation
   - install_agent
   - start_agent
   - inspect_agent

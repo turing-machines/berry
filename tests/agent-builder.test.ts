@@ -52,6 +52,8 @@ test('Agent Builder is a generator, observer and classifier loop whose only code
   assert.equal(source('agent_builder').next, undefined)
   // Installation is reachable only as the accepted branch of the classifier.
   for (const name of ['agent_builder', 'develop', 'verify', 'evaluate', 'conclude', 'continue_development', 'resume', 'handoff']) assert.ok(!tools(name).includes('install_agent'), name)
+  // The builder settles its selection, and the observer validates it, by the rules of installation with no effect.
+  for (const name of ['develop', 'verify']) assert.ok(tools(name).includes('check_installation'), name)
   // Continuation code can reach every position, because a checkpoint names the one to continue at.
   const positions = ['develop', 'verify', 'evaluate', 'conclude']
   assert.deepEqual(tools('continue_development'), ['get_state', 'set_state', ...positions])

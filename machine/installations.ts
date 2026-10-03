@@ -186,17 +186,38 @@ export class Installations {
     return isObject(value) && value.implementation === 'package-v1' ? readPackage(value) : undefined
   }
 
+  // What a selection would select, by the rules that admit it. `select` and
+  // `check` share them, so a checked selection is refused for the same reasons
+  // an installation would be.
+  async #target(id: string, root: string | null): Promise<Readonly<{root: string | null; preparation?: string}>> {
+    const target = root !== null && this.#installed.has(root) ? this.#selectedPreparation(root) : {root}
+    if (target.root !== null) reference(target.root)
+    const packaged = target.root === null ? undefined : await this.#package(target.root)
+    if (target.root !== null && !('preparation' in target)) await this.#refuseRunnableContent(target.root, packaged)
+    const current = this.#selections.get(id)
+    if (target.root !== null && current?.root) {
+      const previous = await this.#package(current.root)
+      if (previous && packaged?.name !== previous.name) throw new Error('An installed package update must retain its distribution name; use a separate selection for another package')
+    }
+    return target
+  }
+
+  // Validates a selection without changing membership. A builder that may not
+  // install had no act for "install the agent" and spent a dozen turns on
+  // substitute calls; a proposed selection with a stale version or a content
+  // root otherwise fails only after it was accepted.
+  async check(id: string, version: number, root: string): Promise<InstallationSelection> {
+    const target = await this.#target(id, root)
+    const current = (await this.#state.get('selected.installations', id)).version
+    if (current !== version) throw new Error(`Selection ${JSON.stringify(id)} is at version ${current}, not ${version}; `
+      + (current === 0 ? 'it does not exist yet, so a new selection uses version 0.' : 'an update names the current version.'))
+    return immutable({id, version, ...target}) as InstallationSelection
+  }
+
   select(id: string, version: number, root: string | null): Promise<InstallationSelection> {
     return this.#history.transaction(async transaction => {
-      const target = root !== null && this.#installed.has(root) ? this.#selectedPreparation(root) : {root}
-      if (target.root !== null) reference(target.root)
-      const packaged = target.root === null ? undefined : await this.#package(target.root)
-      if (target.root !== null && !('preparation' in target)) await this.#refuseRunnableContent(target.root, packaged)
+      const target = await this.#target(id, root)
       const current = this.#selections.get(id)
-      if (target.root !== null && current?.root) {
-        const previous = await this.#package(current.root)
-        if (previous && packaged?.name !== previous.name) throw new Error('An installed package update must retain its distribution name; use a separate selection for another package')
-      }
       if (current?.version === version && current.root === target.root && current.preparation === ('preparation' in target ? target.preparation : undefined)) return current
       const value = target.root === null ? null : {content: reference(target.root),
         ...('preparation' in target ? {preparation: reference(target.preparation)} : {})}

@@ -483,6 +483,31 @@ allowances in a generated copy of the bundle (`evals/scenarios/agent-builder/che
 and keeps the host limits, which also bound every public invocation of the
 delivered workflow: lowering them cut a delivered workflow off at 64 calls.
 
+Interrupted-trial repair (2026-10-03): a WSL restart ended a presentation trial
+after 28 minutes; its retained Windows profile was read instead of discarded.
+A builder that may not install had no act for "install the finished agent" and
+spent twelve turns on substitute calls: the route constrains calls to offered
+names, so the intent never surfaced as a refusal. `check_installation`
+validates a selection by the rules of `install_agent` and changes nothing
+(`Installations.check` shares `#target` with `select`); `develop` settles its
+selection with it and `verify` validates the proposal with it. No model is
+offered `install_agent`; do not add a coded step for this. `inspect_agent`
+lists a retained directory root with file sizes and SHA-256 digests: an
+observer asked for a service's program root to compare it with the workspace
+and was refused. An export-target prefix is refused with the prepared root.
+`env.host.runtime` is `node` when the configured PATH resolves that name to
+the host's own executable, otherwise the absolute path: an observer mangled a
+150-character path. Process owners: Windows refuses to replace a file another
+process holds open, even for reading (reproduced: 5,531 EPERM against 488
+replaces under two readers), which ended a healthy service as "unknown" with
+a stranded `journal.json.next`. `ownerWrite` waits for the handle within about
+1.3 seconds, a failed journal write no longer refuses every later one, a live
+owner answers status from what it observes, and a journal that stays
+unwritable ends the subject with the reason. A read without a cursor is at the
+owner's current cursor; the backend's copy lags an acknowledgement in flight,
+which is why start receipts came back without `ready`. The conversation shows
+no call ID, hash or allowance term, and the client trims progress lines.
+
 Strict model JSON (2026-10-02): `adapters/models/json-text.ts` refuses
 model-authored JSON that repeats a member name inside one object, for final
 answers, OpenRouter Tool arguments and JSON-encoded Tool values. The platform

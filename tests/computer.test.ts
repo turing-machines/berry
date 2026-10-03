@@ -1,7 +1,7 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, symlink } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { delimiter, dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { Processes } from '../adapters/computer/processes.ts'
 import { processTools } from '../adapters/computer/tools.ts'
@@ -11,7 +11,7 @@ import { MemoryStore } from '../adapters/stores/memory.ts'
 import type { Json } from '../machine/memory/value.ts'
 import type { Binding } from '../machine/control/step.ts'
 import { setup } from './helpers.ts'
-import { readFileSync } from 'node:fs'
+import { readFileSync, realpathSync } from 'node:fs'
 import { models } from '../composition/models.ts'
 import { composeRoutines } from '../composition/native.ts'
 import { parseRoutine } from '../native/parse.ts'
@@ -262,4 +262,28 @@ test('long process lifetimes automatically yield a bounded observation without c
   const end = await f.observe(page.session_id, {terminate: true, after: ready.cursor})
   assert.equal(end.state, 'exited')
   assert.equal(end.timedOut, false)
+})
+
+// An observer had to copy the packaged runtime's absolute path, with its
+// 64-character content hash, into every command and once dropped ten characters
+// of it. The host's runtime is named `node` whenever the configured PATH
+// resolves that name to this very executable; a PATH that hides or shadows it
+// keeps the absolute path, which is then the only true name.
+test('the host runtime is named node when the configured PATH resolves it to this executable', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-runtime-name-')), workspace = new Workspace(root)
+  t.after(() => rm(root, {recursive: true, force: true}))
+  const own = dirname(realpathSync(process.execPath)), base = process.env.SystemRoot ? {SystemRoot: process.env.SystemRoot} : {}
+  const named = new Processes(workspace, {...base, PATH: own}, clock)
+  assert.equal(named.runtime, 'node')
+  const [exec] = processTools(named)
+  assert.match(exec!.definition.description, /Node runtime: "node"\./)
+  const result = await exec!.execute({command: 'node', args: ['-p', 'process.execPath']}, {id: 'runtime-name', signal})
+  assert.equal(realpathSync((result.content as Observation).stdout.trim()), realpathSync(process.execPath), 'The short name runs this executable')
+  // Hidden: no node on the configured PATH. Shadowed: another file named node comes first.
+  assert.equal(new Processes(workspace, {...base, PATH: root}, clock).runtime, process.execPath)
+  const shadow = join(root, 'shadow')
+  await mkdir(shadow)
+  await writeFile(join(shadow, process.platform === 'win32' ? 'node.exe' : 'node'), '')
+  assert.equal(new Processes(workspace, {...base, PATH: shadow + delimiter + own}, clock).runtime, process.execPath)
+  await named.close()
 })

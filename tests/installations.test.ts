@@ -2,6 +2,8 @@ import {buildFixture} from './fixtures/build.ts'
 import { developmentAccess } from '../composition/development.ts'
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
+import { buildDirectory } from '../adapters/workspace/directory.ts'
+import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -591,6 +593,27 @@ test('an agent builds, starts and opens uninstalled work through ordinary calls,
   assert.equal(content.isError, true)
   assert.match(JSON.stringify(content.content), /runnable composition with entry \\"created\\"; selecting content installs no launcher\. Install its accepted preparation instead: sha256:[0-9a-f]{64}\./)
   assert.equal(reopened.selections.some(item => item.id === 'created-content'), false, 'a refused selection records nothing')
+  // A position that may not install settles its selection with the same rules and no effect. A builder
+  // with no such act spent a dozen turns on substitute calls while intending install_agent.
+  const check = tools(reopened).find(binding => binding.id === 'check_installation')!
+  assert.ok('tool' in check)
+  const checking = (args: Record<string, Json>, id: string) => check.tool.execute(args, {id, signal: new AbortController().signal})
+  const selectedBefore = JSON.stringify(reopened.selections)
+  const fresh = await checking({id: 'second', version: 0, root: created.root}, 'check-new')
+  assert.equal(fresh.isError, false, JSON.stringify(fresh.content))
+  assert.deepEqual(fresh.content, {id: 'second', version: 0, root: created.installation.composition.$ref, preparation: created.root, launcher: 'created', installed: false})
+  const current = (installed.content as {version: number}).version
+  assert.equal((await checking({id: 'created', version: current, root: created.root}, 'check-update')).isError, false)
+  const stale = await checking({id: 'created', version: 0, root: created.root}, 'check-stale')
+  assert.equal(stale.isError, true)
+  assert.ok(JSON.stringify(stale.content).includes(`is at version ${current}, not 0; an update names the current version`), JSON.stringify(stale.content))
+  const premature = await checking({id: 'second', version: 3, root: created.root}, 'check-premature')
+  assert.ok(JSON.stringify(premature.content).includes('is at version 0, not 3; it does not exist yet'), JSON.stringify(premature.content))
+  const runnable = await checking({id: 'second', version: 0, root: created.installation.composition.$ref}, 'check-content')
+  assert.equal(runnable.isError, true)
+  assert.match(JSON.stringify(runnable.content), /selecting content installs no launcher\. Install its accepted preparation instead: sha256:[0-9a-f]{64}\./)
+  assert.equal(JSON.stringify(reopened.selections), selectedBefore, 'Checking selects nothing')
+  assert.equal(reopenedAgents.list().filter(agent => agent.name === 'created').length, 1)
   assert.equal(reopenedAgents.list().filter(agent => agent.name === 'created').length, 1)
   // An address that is no composition root is refused with the kinds that are, before any effect.
   const restart = tools(reopened).find(binding => binding.id === 'start_agent')!
@@ -617,6 +640,24 @@ test('an agent builds, starts and opens uninstalled work through ordinary calls,
   const absent = await inspect.tool.execute({target: 'sha256:' + 'f'.repeat(64)}, {id: 'inspect-absent', signal: new AbortController().signal})
   assert.equal(absent.isError, true)
   assert.match(JSON.stringify(absent.content), /not a retained composition root/)
+  // A service's program root is a retained directory: an observer asked for it to compare what runs with the
+  // workspace files and was refused. Its files are listed with sizes and digests; nothing is prepared.
+  const program = await reopened.admit(buildDirectory({type: 'directory', children: [
+    {name: 'public', value: {type: 'directory', children: [{name: 'app.js', value: {type: 'file', blob: Buffer.from('render()').toString('base64'), executable: false}}]}},
+    {name: 'server.mjs', value: {type: 'file', blob: Buffer.from('listen(4180)').toString('base64'), executable: false}}]}))
+  const listed = await inspect.tool.execute({target: program}, {id: 'inspect-directory', signal: new AbortController().signal})
+  assert.equal(listed.isError, false, JSON.stringify(listed.content))
+  const listing = listed.content as {directoryRoot: string; files: {path: string; bytes: number; sha256: string}[]; notice: string}
+  assert.deepEqual({root: listing.directoryRoot, files: listing.files}, {root: program, files: [
+    {path: 'public/app.js', bytes: 8, sha256: createHash('sha256').update('render()').digest('hex')},
+    {path: 'server.mjs', bytes: 12, sha256: createHash('sha256').update('listen(4180)').digest('hex')}]})
+  assert.match(listing.notice, /retained directory snapshot/)
+  assert.equal(reopened.installations.length, 2, 'Inspection prepared nothing')
+  // An observer once inspected the routine-graph prefix of an export target; the refusal names the prepared root.
+  const graph = created.installation.exports[0]!.target.split('/')[0]!
+  const prefix = await inspect.tool.execute({target: graph}, {id: 'inspect-prefix', signal: new AbortController().signal})
+  assert.equal(prefix.isError, true)
+  assert.ok(JSON.stringify(prefix.content).includes(`inspect the prepared root instead: ${created.root}`), JSON.stringify(prefix.content))
   // An explicit grant list without the routine's model connection says what the list did and how to repair it.
   const reprepare = tools(reopened).find(binding => binding.id === 'prepare_agent')!
   assert.ok('tool' in reprepare)

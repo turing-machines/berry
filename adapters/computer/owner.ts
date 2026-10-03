@@ -23,10 +23,22 @@ export async function ownerRead<T>(path: string): Promise<T> {
   if (!info.isFile() || info.isSymbolicLink() || info.size > 8 * 1024 * 1024) throw new Error('Invalid process owner record')
   return JSON.parse(await readFile(path, 'utf8')) as T
 }
-export async function ownerWrite(path: string, value: unknown) {
+// Windows refuses to replace a file while another process holds it open, even
+// for reading: the backend reading a journal, or a scanner, made an owner's
+// replace fail with EPERM, which ended a healthy service as an unknown one.
+// The refusal lasts as long as that handle, so the replace waits for it within
+// a bound of about 1.3 seconds; any other failure is reported at once.
+export async function ownerWrite(path: string, value: unknown, replace: (from: string, to: string) => Promise<void> = rename,
+  wait: (milliseconds: number) => Promise<void> = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds))) {
   const staging = path + '.next'
   await writeFile(staging, JSON.stringify(value), {mode: 0o600})
-  await rename(staging, path)
+  for (let delay = 5; ; delay *= 2) {
+    try {return await replace(staging, path)}
+    catch (error) {
+      if (delay > 640 || !['EPERM', 'EACCES', 'EBUSY'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
+      await wait(delay)
+    }
+  }
 }
 
 // OS ownership is outside the backend process. The private bearer identity
@@ -209,7 +221,10 @@ class OwnedProcess implements ProcessHandle {
       if (cursor === this.#pages.at(-1)?.value.cursor) return {...this.#observation, stdout: '', stderr: '', cursor, more: false}
       throw new Refusal('This retained journal has no page at that cursor; use its original page cursors')
     }
-    return await this.#request({action: 'read', after: after ?? this.#offset}) as ProcessObservation
+    // A read without a cursor is at the owner's current one. The copy kept
+    // here lags an acknowledgement in flight, and the owner refuses a cursor
+    // behind the output it has already released.
+    return await this.#request({action: 'read', after}) as ProcessObservation
   }
   async observe(after: number, milliseconds: number, signal: AbortSignal) {
     if (this.#finished) return this.read(after)

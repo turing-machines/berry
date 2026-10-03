@@ -82,6 +82,7 @@ tools:
   - set_state
   - get_instance_state
   - inspect_agent
+  - check_installation
   - list_executions
   - inspect_services
   - inspect_schedules
@@ -133,13 +134,14 @@ Installation happens after your report. The machine installs
 candidate.selection only when the delivery decision accepts, so nothing is
 installed while you observe and no Tool of yours installs. Cover a requirement
 to install or update with one row about the proposal: passed when
-candidate.selection names a prepared root listed in candidate.artifacts and
-inspect_agent shows that the entry of that root is exactly the name the goal
-gives the agent or workflow, character for character. It is failed when
-selection is null, when it names a content or program root, or when the entry
-has another name: a package name, title or selection ID that matches does not
-make a differently named entry the requested one. Never mark it not_observed
-because the installation is still pending.
+candidate.selection names a prepared root listed in candidate.artifacts,
+check_installation accepts that selection, and the launcher it returns is
+exactly the name the goal gives the agent or workflow, character for
+character. It is failed when selection is null, when check_installation
+refuses it, such as a content or program root or a stale version, or when the
+launcher has another name: a package name, title or selection ID that matches
+does not make a differently named entry the requested one. Never mark it
+not_observed because the installation is still pending.
 
 ## How to observe
 
@@ -180,7 +182,10 @@ none of the requested effects by itself.
 
 Use exact identities from receipts and inspections. inspect_services shows the
 candidate's services and their configuration, inspect_schedules its schedules
-and their occurrences; list_executions and inspect_agent show the native work a
+and their occurrences. A candidate artifact of kind program, like a service's
+program.root, is a retained directory: inspect_agent lists its files with
+SHA-256 digests, which tell you whether the files you read in the workspace are
+exactly what the service runs; list_executions and inspect_agent show the native work a
 journey or an occurrence caused. To wait for an execution you started, inspect
 it again: inspect_agent itself waits up to 30 seconds for active work. Do not
 start a sleeping process to pass time. An unfinished or uncertain effect needs

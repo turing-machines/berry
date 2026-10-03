@@ -14,8 +14,10 @@ import { MediaType } from '../utils/media-type.ts'
 import { packageMetadataSchema, readPackageMetadata } from '../machine/package.ts'
 import { decodePackage, packageFormats } from './package.ts'
 import { buildManifest, type BuildInput } from './build.ts'
+import { createHash } from 'node:crypto'
+import { readDirectory, type Directory } from '../adapters/workspace/directory.ts'
 
-export const developmentNames = Object.freeze(['build_agent', 'import_package', 'prepare_agent', 'start_agent', 'inspect_agent', 'install_agent'])
+export const developmentNames = Object.freeze(['build_agent', 'import_package', 'prepare_agent', 'start_agent', 'inspect_agent', 'check_installation', 'install_agent'])
 
 // Optional scoped file input. Compilation still receives only captured content;
 // paths never become executable imports or authority in the resulting bundle.
@@ -25,7 +27,7 @@ export type BuildFiles = BuildInput & Readonly<{
   read(path: string, signal: AbortSignal): Promise<Readonly<{content: Uint8Array; version: string}>>
 }>
 
-export type DevelopmentAccess = Readonly<Pick<Machine, 'installations' | 'selections' | 'selectInstallation' | 'admit' | 'prepare' | 'export' | 'invoke' | 'inspect'> & {
+export type DevelopmentAccess = Readonly<Pick<Machine, 'installations' | 'selections' | 'selectInstallation' | 'checkInstallation' | 'admit' | 'prepare' | 'export' | 'invoke' | 'inspect'> & {
   observe: Machine['queries']['observe']
   atCall: Machine['queries']['atCall']
 }>
@@ -149,6 +151,17 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
         : machine.installations.find(item => item.root === selection.preparation)?.entry ?? null
       return {...selection, launcher}
     }),
+    binding('check_installation', 'Check a selection by the rules of install_agent without changing anything: the root must be retained, a runnable composition is selected by its prepared root, a package update keeps its distribution name, and version must be the current version of that selection ID (0 for a new one). Returns the selection as it would be recorded, with preparation when the root is an accepted prepared root and launcher: the entry Agents would list, or null. A refusal says what to use instead. Nothing is installed, selected or started; use it to settle a selection that another step will install.', {
+      id: {type: 'string', description: 'Stable local selection ID, as for install_agent.'},
+      version: {type: 'integer', minimum: 0, description: 'Expected current version of that selection; 0 for a selection that does not exist yet.'},
+      root: {type: 'string', description: 'Retained content/package root or exact accepted prepared root, copied unchanged from its receipt.'},
+    }, ['id', 'version', 'root'], async args => {
+      if (machine.installations.some(item => item.root === args.root)) authorized(args.root as string)
+      const selection = await machine.checkInstallation(args.id as string, args.version as number, args.root as string)
+      const launcher = selection.preparation === undefined ? null
+        : machine.installations.find(item => item.root === selection.preparation)?.entry ?? null
+      return {...selection, launcher, installed: false}
+    }),
     binding('start_agent', 'Start an export from a built composition or exact prepared root as separate bounded work. Resource binding is recorded before execution; no installation in Agents is required or created. Returns the prepared root and execution receipt immediately. Inspect that executionId for its result; admission does not mean the application has finished or passed verification. Do not start another invocation merely to wait for this one. Set open:true to expose this instance in the sidebar; it remains independently inspectable after completion.', {
       root: { type: 'string' }, entry: { type: 'string' }, permissions: permissionSchema,
       open: {type: 'boolean', description: 'Open this instance in the shared UI, independently of installation. Defaults to false for execution-only calls. Conversation support comes from the export; finite work is inspectable in Activity.'},
@@ -161,7 +174,7 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
       return { root, compositionRoot: authorized(root).composition.$ref, ...packageInfo(root), executionId, ...(args.open === true ? {instanceId: executionId} : {}) }
     }),
     binding('inspect_agent', 'Inspect an installation for retained sources/resources, a started execution for recorded tests, or your own child execution for its recorded work. Execution inspection waits up to 30 seconds for active IO and releases its slot for queued work. Reading never restarts work. Preserve the inspected identity across pages and follow cursor while more is true. A receipt, partial evidence page or implementation summary alone cannot certify the candidate; compare actual outcomes against the specific requirement.', {
-      target: { type: 'string', description: 'Copy an exact prepared root, executionId from start_agent/endpoint receipt, or calls[].childId from an inspection. A content/build/package root lists its already accepted preparations, or shows its retained sources when none exists, without preparing or starting anything. IDs are opaque: never reconstruct them. Descendants of an authorized invocation and your own direct children are inspectable. Your current routine, its parent and sibling workers are not child-inspection targets; their IDs in execution feedback identify provenance, not inspection grants. Use supplied reports and your own Tool results. Prepared artifact grants must remain within the development grant.' },
+      target: { type: 'string', description: 'Copy an exact prepared root, executionId from start_agent/endpoint receipt, or calls[].childId from an inspection. A content/build/package root lists its already accepted preparations, or shows its retained sources when none exists, without preparing or starting anything. IDs are opaque: never reconstruct them. Descendants of an authorized invocation and your own direct children are inspectable. Your current routine, its parent and sibling workers are not child-inspection targets; their IDs in execution feedback identify provenance, not inspection grants. Use supplied reports and your own Tool results. Prepared artifact grants must remain within the development grant. A retained directory root, as import_directory returns and a service program names, lists its files with sizes and SHA-256 digests.' },
       after: { type: 'integer', minimum: 0, description: 'Continue the bounded call or preparation listing from a previous cursor when more is true.' },
       evidence: {type: 'boolean', description: 'For semantic review, describe encoded binary data in recorded execution outputs and call results by identity instead of copying the bytes. Full results remain in History. Includes inspected invocation inputs and call arguments as observations; originals remain unchanged in History. Does not summarize prose or alter artifact sources. Default true; use false only when exact recorded bytes are needed.'},
     }, ['target'], async (args, call) => {
@@ -195,9 +208,36 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
           // A build root that nobody prepared is still readable composition content:
           // an observer without authoring Tools reads the candidate's sources here.
           // Reading binds nothing and grants nothing.
-          const retained = await machine.export(target).then(bytes => importBundle(bytes)).catch(() => undefined)
+          const bytes = await machine.export(target).catch(() => undefined)
+          const retained = bytes ? (() => { try { return importBundle(bytes) } catch { return undefined } })() : undefined
           const source = retained ? (() => { try { return readComposition(ref => retained.memory.get(ref), retained.root) } catch { return undefined } })() : undefined
-          if (!source) throw new Error('No authorized preparation matches this exact address, and it is not a retained composition root. If it is a build root, prepare_agent or start_agent can bind it. If you intended a prepared root, copy it unchanged from the receipt. Inspection never prepares content or selects a similar address.')
+          // A service's program root is a retained directory. An observer asked
+          // for it to compare what runs with the files it had read, and was
+          // refused; its files are listed with their digests instead.
+          const snapshot = bytes && !source ? (() => { try { return readDirectory(bytes).directory } catch { return undefined } })() : undefined
+          if (snapshot) {
+            const files: {path: string; bytes: number; sha256: string}[] = []
+            const walk = (directory: Directory, prefix: string) => {
+              for (const child of directory.children) {
+                if (child.value.type === 'directory') { walk(child.value, prefix + child.name + '/'); continue }
+                const data = Buffer.from(child.value.blob, 'base64')
+                files.push({path: prefix + child.name, bytes: data.length, sha256: createHash('sha256').update(data).digest('hex')})
+              }
+            }
+            walk(snapshot, '')
+            return {directoryRoot: target, files,
+              notice: 'This root is a retained directory snapshot, as import_directory returns and a service program names. Each file is listed with its size and SHA-256 digest; compare them with the workspace files. Nothing is bound, installed or started.'}
+          }
+          if (!source) {
+            // An observer copied the routine-graph prefix of an export target or
+            // permission (`sha256:…/name`) as if it were a root; name the roots.
+            const owners = machine.installations.filter(item => item.installation.exports.some(entry => entry.target.startsWith(target + '/'))
+              && item.installation.permissions.every(id => grants.includes(id)))
+            throw new Error('No authorized preparation matches this exact address, and it is not a retained composition root. '
+              + (owners.length ? `It is the routine graph of export targets such as ${owners[0]!.installation.exports[0]!.target}; inspect the prepared root instead: ${owners.map(item => item.root).join(', ')}. `
+                : 'If it is a build root, prepare_agent or start_agent can bind it. If you intended a prepared root, copy it unchanged from the receipt. ')
+              + 'Inspection never prepares content or selects a similar address.')
+          }
           return {contentRoot: target, preparations: [], cursor: 0, more: false, composition: source.definition,
             sources: [...source.sources].map(([address, value]) => ({address, ...value.source})),
             notice: 'This content root has no accepted preparation. Its sources are shown as retained; nothing is bound, installed or started.'}
@@ -250,6 +290,7 @@ export function developmentAccess(machine: Machine): DevelopmentAccess {
     get installations() { return machine.installations },
     get selections() { return machine.selections },
     selectInstallation: machine.selectInstallation.bind(machine),
+    checkInstallation: machine.checkInstallation.bind(machine),
     admit: machine.admit.bind(machine), prepare: machine.prepare.bind(machine),
     export: machine.export.bind(machine), invoke: machine.invoke.bind(machine),
     inspect: machine.inspect.bind(machine), observe: machine.queries.observe, atCall: machine.queries.atCall,

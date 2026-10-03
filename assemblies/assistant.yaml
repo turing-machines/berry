@@ -83,6 +83,7 @@ components:
   - build_agent
   - import_package
   - prepare_agent
+  - check_installation
   - install_agent
   - start_agent
   - inspect_agent
@@ -168,6 +169,7 @@ permissions:
   - build_agent
   - import_package
   - prepare_agent
+  - check_installation
   - install_agent
   - start_agent
   - inspect_agent

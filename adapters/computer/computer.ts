@@ -1,3 +1,5 @@
+import {realpathSync} from 'node:fs'
+import {delimiter, join} from 'node:path'
 import type {Clock} from '../../machine/control/clock.ts'
 import {address} from '../../machine/memory/value.ts'
 import {Process, type Launch, type ProcessHandle} from './process.ts'
@@ -6,6 +8,22 @@ import {SecretVault, validateEnvironment, type Environment} from '../secrets/vau
 import {Refusal} from '../workspace/workspace.ts'
 import {DockerSandbox} from './sandbox.ts'
 import {ProcessOwners} from './owner.ts'
+
+// The name a launched command uses for this host's Node executable. `node` is
+// that name whenever the configured PATH resolves it to this very executable,
+// which the desktop host arranges; otherwise only the absolute path is true.
+// A model that had to copy a 150-character path with a content hash into
+// every command once dropped ten of its characters.
+function runtimeName(environment: Readonly<Record<string, string>>): string {
+  const path = Object.entries(environment).find(([key]) => key.toUpperCase() === 'PATH')?.[1] ?? ''
+  const real = (file: string) => { try { return realpathSync(file) } catch { return undefined } }
+  const own = real(process.execPath)
+  for (const directory of path.split(delimiter)) {
+    const found = directory ? real(join(directory, process.platform === 'win32' ? 'node.exe' : 'node')) : undefined
+    if (found !== undefined) return own !== undefined && (process.platform === 'win32' ? found.toLowerCase() === own.toLowerCase() : found === own) ? 'node' : process.execPath
+  }
+  return process.execPath
+}
 
 // One host launch boundary shared by finite commands and owned services.
 // Resource custody is configured by the host, never inferred from a caller ID.
@@ -18,17 +36,19 @@ export class Computer {
   readonly #owners: ProcessOwners | undefined
   readonly #owned = new Map<string, Promise<ProcessHandle>>()
   readonly #reservations = new Map<string, () => void>()
+  readonly #runtime: string
   constructor(environment: Readonly<Record<string, string>>, clock: Clock, secrets?: SecretVault, sandbox?: DockerSandbox, directory?: string) {
     this.#environment = Object.freeze({...environment})
     this.#clock = clock
     this.#secrets = secrets
     this.#sandbox = sandbox
+    this.#runtime = sandbox ? 'node' : runtimeName(environment)
     this.version = address({implementation: 'computer-v2', environment, secrets: secrets?.version ?? null, sandbox: sandbox?.version ?? null})
     if (directory) this.#owners = new ProcessOwners(directory, {version: this.version, environment,
       ...(secrets ? {secrets: secrets.directory} : {}), ...(sandbox ? {sandbox: sandbox.ownerConfiguration} : {})}, clock)
   }
   get platform() {return this.#sandbox ? 'linux' : process.platform}
-  get runtime() {return this.#sandbox ? 'node' : process.execPath}
+  get runtime() {return this.#runtime}
   get sandboxed() {return this.#sandbox !== undefined}
   get durable() {return this.#owners !== undefined}
   get description() {return this.#sandbox?.description ?? 'Execution uses the host account and is not an OS sandbox.'}

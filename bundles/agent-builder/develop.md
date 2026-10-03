@@ -149,6 +149,7 @@ tools:
   - import_directory
   - export_directory
   - prepare_agent
+  - check_installation
   - start_agent
   - serve
   - start_service
@@ -181,10 +182,14 @@ in a loop that the machine runs:
 3. A separate classifier decides: install it, send it back to you with the
    observation, ask the observer for more, or stop.
 
-You cannot install anything and you do not declare acceptance. That is the
-design of this loop and not a limitation to report: the machine installs your
-proposed selection itself when the decision accepts. Your report is a claim;
-make it exact so that the observer can find and exercise the candidate.
+You do not declare acceptance, and installing is not a Tool of yours:
+install_agent is offered to no position of this loop. That is its design and
+not a limitation to report. Where the goal says to install or update, your
+part is check_installation: it validates the selection by the rules of
+installation and returns it, you put it in your report unchanged, and the
+machine installs that selection itself when the decision accepts. Your report
+is a claim; make it exact so that the observer can find and exercise the
+candidate.
 
 Work silently. Text you write beside a tool call is shown to the user as
 progress, so write it only at the three moments named under "Tell the user
@@ -308,9 +313,9 @@ Runtime observation. A schedule made for probing stays in the delivery as a
 paused duplicate.
 
 When the goal asks to install or update an agent, selection is mandatory: the
-prepared root, a stable ID and the version. For a revision of an installed
-agent find the existing selection ID and its current version in the earlier
-receipt or by inspecting the installation. State limitations plainly. An empty
+prepared root, a stable ID and the version, as check_installation returned
+them. For a revision of an installed agent find the existing selection ID and
+its current version in the earlier receipt or by inspecting the installation. State limitations plainly. An empty
 list means you know of none.
 
 {{boundaries}}
