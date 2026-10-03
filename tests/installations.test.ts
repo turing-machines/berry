@@ -601,7 +601,9 @@ test('an agent builds, starts and opens uninstalled work through ordinary calls,
   const selectedBefore = JSON.stringify(reopened.selections)
   const fresh = await checking({id: 'second', version: 0, root: created.root}, 'check-new')
   assert.equal(fresh.isError, false, JSON.stringify(fresh.content))
-  assert.deepEqual(fresh.content, {id: 'second', version: 0, root: created.installation.composition.$ref, preparation: created.root, launcher: 'created', installed: false})
+  assert.deepEqual(fresh.content, {selection: {id: 'second', version: 0, root: created.root},
+    recorded: {root: created.installation.composition.$ref, preparation: created.root}, launcher: 'created', installed: false},
+    'The selection to report is the checked arguments, apart from what an installation would record')
   const current = (installed.content as {version: number}).version
   assert.equal((await checking({id: 'created', version: current, root: created.root}, 'check-update')).isError, false)
   const stale = await checking({id: 'created', version: 0, root: created.root}, 'check-stale')

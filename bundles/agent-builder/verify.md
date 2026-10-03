@@ -135,9 +135,9 @@ candidate.selection only when the delivery decision accepts, so nothing is
 installed while you observe and no Tool of yours installs. Cover a requirement
 to install or update with one row about the proposal: passed when
 candidate.selection names a prepared root listed in candidate.artifacts,
-check_installation accepts that selection, and the launcher it returns is
-exactly the name the goal gives the agent or workflow, character for
-character. It is failed when selection is null, when check_installation
+check_installation accepts that selection unchanged, and the launcher it
+returns is exactly the name the goal gives the agent or workflow, character
+for character. It is failed when selection is null, when check_installation
 refuses it, such as a content or program root or a stale version, or when the
 launcher has another name: a package name, title or selection ID that matches
 does not make a differently named entry the requested one. Never mark it
@@ -214,7 +214,9 @@ the delivery service once as a first-time user. Records that neither the user
 nor the goal put there, such as a builder's sample, are a failed row: the
 delivery is not in its initial state. So are leftovers in the workspace: probe
 directories, directories named after ports, loose scripts or a second copy of
-the program outside the deliverable's own directory.
+the program outside the deliverable's own directory. browser/ at the workspace
+root is not one of them: the browser Tools keep their downloads, saved
+screenshots and console logs there.
 
 For a lifecycle requirement capture the owned service's configuration, stop it,
 start the same configuration, and compare the retained data. Leave the

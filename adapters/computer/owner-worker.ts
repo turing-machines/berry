@@ -8,7 +8,7 @@ import {SecretVault} from '../secrets/vault.ts'
 import {SystemClock} from '../clock/system.ts'
 import {Refusal} from '../workspace/workspace.ts'
 import {ownerRead, ownerWrite, type OwnerIdentity, type OwnerJournal, type OwnerStart} from './owner.ts'
-import type {ProcessHandle} from './process.ts'
+import type {ProcessHandle, ProcessObservation} from './process.ts'
 
 // This executable owns one OS resource. Losing the machine backend's IPC does
 // not stop that resource. Only authenticated commands or its own limits do.
@@ -19,12 +19,23 @@ process.once('message', async (message: OwnerStart) => {
   const identity = await ownerRead<OwnerIdentity>(join(directory, 'owner.json'))
   let subject: ProcessHandle | undefined, failure: string | undefined, cleanupFailure: string | undefined
   let finished = false, active = 0, recording: Promise<void> = Promise.resolve(), previous = ''
+  // A cursor given to a reader stays readable after the process ends: the
+  // journal keeps a page boundary at each one. A command read up to cursor 7
+  // while it ran was refused at 7 once it had exited, because the retained
+  // pages were cut by size alone. The most recent 128 are kept.
+  const cuts = new Set<number>()
+  const given = (value: ProcessObservation) => {
+    cuts.delete(value.cursor); cuts.add(value.cursor)
+    if (cuts.size > 128) cuts.delete(cuts.values().next().value!)
+    return value
+  }
   const snapshot = async (): Promise<OwnerJournal> => {
     const pages: OwnerJournal['pages'] = []
     if (subject) {
       let after = subject.cursor
+      const bounds = [...cuts].sort((left, right) => left - right)
       for (;;) {
-        const value = await subject.read(after)
+        const value = await subject.read(after, bounds.find(cursor => cursor > after))
         pages.push({after, value})
         if (!value.more) break
         if (value.cursor <= after || pages.length > 256) throw new Error('Process journal cursor did not advance')
@@ -64,8 +75,8 @@ process.once('message', async (message: OwnerStart) => {
         if (input.action === 'status') {await persist().catch(() => {}); value = latest}
         else {
           if (!subject) throw new Refusal('Subject has not started')
-          if (input.action === 'read') value = await subject.read(input.after)
-          else if (input.action === 'observe') value = await subject.observe(input.after, Math.max(0, Math.min(30000, input.milliseconds)), signal)
+          if (input.action === 'read') value = given(await subject.read(input.after))
+          else if (input.action === 'observe') value = given(await subject.observe(input.after, Math.max(0, Math.min(30000, input.milliseconds)), signal))
           else if (input.action === 'write') {await subject.write(input.chars, input.end, signal); value = {written: true}}
           else if (input.action === 'discard') {await subject.discard(input.after); await persist(); value = {acknowledged: true}}
           else if (input.action === 'resize' && subject.resize) {await subject.resize(input.cols, input.rows); value = {resized: true}}

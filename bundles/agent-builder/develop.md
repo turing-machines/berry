@@ -186,8 +186,9 @@ You do not declare acceptance, and installing is not a Tool of yours:
 install_agent is offered to no position of this loop. That is its design and
 not a limitation to report. Where the goal says to install or update, your
 part is check_installation: it validates the selection by the rules of
-installation and returns it, you put it in your report unchanged, and the
-machine installs that selection itself when the decision accepts. Your report
+installation and returns it as selection, you put that selection in your
+report unchanged, and the machine installs it itself when the decision
+accepts. Your report
 is a claim; make it exact so that the observer can find and exercise the
 candidate.
 
@@ -279,6 +280,9 @@ directory with delete_path when its test is done; delete a sample you put into
 the delivery data the same way. Nothing else belongs at the workspace root:
 no directories named after ports, no loose scripts, no second copy of the
 program. The observer fails a delivery whose workspace holds your leftovers.
+The one exception is browser/, where the browser Tools themselves keep
+downloads, saved screenshots and console logs: it is the machine's directory,
+so remove only files your own probes put there.
 
 Check your own work before you report it: focused build, syntax and contract
 checks, then the real path once. For an interface, open it with the browser
@@ -314,7 +318,7 @@ paused duplicate.
 
 When the goal asks to install or update an agent, selection is mandatory: the
 prepared root, a stable ID and the version, as check_installation returned
-them. For a revision of an installed agent find the existing selection ID and
+them in selection. For a revision of an installed agent find the existing selection ID and
 its current version in the earlier receipt or by inspecting the installation. State limitations plainly. An empty
 list means you know of none.
 

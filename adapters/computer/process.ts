@@ -16,7 +16,9 @@ export interface ProcessHandle {
   readonly finished: boolean
   readonly cleanupFailure: Error | undefined
   readonly cursor: number
-  read(after?: number): ProcessObservation | Promise<ProcessObservation>
+  // `until` ends the page at that cursor, so a retained record can keep a page
+  // boundary at every cursor a reader was given.
+  read(after?: number, until?: number): ProcessObservation | Promise<ProcessObservation>
   observe(after: number, milliseconds: number, signal: AbortSignal): Promise<ProcessObservation>
   discard(after: number): void | Promise<void>
   write(chars: string, end: boolean, signal: AbortSignal): Promise<void>
@@ -140,12 +142,12 @@ export class Process {
   get cleanupFailure(): Error | undefined { return this.#cleanupFailure }
   get cursor(): number { return this.#offset }
 
-  read(after = this.#offset) {
+  read(after = this.#offset, until = Infinity) {
     if (!Number.isSafeInteger(after) || after < this.#offset || after > this.#offset + this.#fragments.length) throw new Refusal('Invalid process output cursor')
     if (this.#finished && this.#failure) throw this.#failure
     const output = { stdout: '', stderr: '' }
     let cursor = after, bytes = 0
-    while (cursor < this.#offset + this.#fragments.length) {
+    while (cursor < this.#offset + this.#fragments.length && cursor < until) {
       const fragment = this.#fragments[cursor - this.#offset]!, size = Buffer.byteLength(fragment.text)
       if (bytes + size > 65536) break
       output[fragment.stream] += fragment.text

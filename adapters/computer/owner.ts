@@ -219,7 +219,7 @@ class OwnedProcess implements ProcessHandle {
       const cursor = after ?? this.#offset, page = this.#pages.find(page => page.after === cursor)
       if (page) return page.value
       if (cursor === this.#pages.at(-1)?.value.cursor) return {...this.#observation, stdout: '', stderr: '', cursor, more: false}
-      throw new Refusal('This retained journal has no page at that cursor; use its original page cursors')
+      throw new Refusal(`This retained journal has no page at cursor ${cursor}. Its pages start at ${this.#pages.slice(0, 32).map(page => page.after).join(', ')}${this.#pages.length > 32 ? ', ...' : ''} and its output ends at ${this.#pages.at(-1)!.value.cursor}; use a cursor an earlier observation returned`)
     }
     // A read without a cursor is at the owner's current one. The copy kept
     // here lags an acknowledgement in flight, and the owner refuses a cursor

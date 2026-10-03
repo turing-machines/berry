@@ -505,8 +505,13 @@ a stranded `journal.json.next`. `ownerWrite` waits for the handle within about
 owner answers status from what it observes, and a journal that stays
 unwritable ends the subject with the reason. A read without a cursor is at the
 owner's current cursor; the backend's copy lags an acknowledgement in flight,
-which is why start receipts came back without `ready`. The conversation shows
-no call ID, hash or allowance term, and the client trims progress lines.
+which is why start receipts came back without `ready`. A cursor given to a
+reader stays readable after the process ends: the owner's journal keeps a page
+boundary at each one (`read(after, until)`), where pages cut by size alone
+refused a command's own earlier cursor. `check_installation` returns the
+checked arguments as `selection`, apart from what an installation would record,
+whose `root` is the content root. The conversation shows no call ID, hash or
+allowance term, and the client trims progress lines.
 
 Strict model JSON (2026-10-02): `adapters/models/json-text.ts` refuses
 model-authored JSON that repeats a member name inside one object, for final

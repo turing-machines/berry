@@ -151,16 +151,20 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
         : machine.installations.find(item => item.root === selection.preparation)?.entry ?? null
       return {...selection, launcher}
     }),
-    binding('check_installation', 'Check a selection by the rules of install_agent without changing anything: the root must be retained, a runnable composition is selected by its prepared root, a package update keeps its distribution name, and version must be the current version of that selection ID (0 for a new one). Returns the selection as it would be recorded, with preparation when the root is an accepted prepared root and launcher: the entry Agents would list, or null. A refusal says what to use instead. Nothing is installed, selected or started; use it to settle a selection that another step will install.', {
+    binding('check_installation', 'Check a selection by the rules of install_agent without changing anything: the root must be retained, a runnable composition is selected by its prepared root, a package update keeps its distribution name, and version must be the current version of that selection ID (0 for a new one). Returns selection: the checked {id, version, root} exactly as given, which is what an installation takes; recorded: the content root and, for an accepted prepared root, the preparation it would pin; and launcher: the entry Agents would list, or null. A refusal says what to use instead. Nothing is installed, selected or started; use it to settle a selection that another step will install.', {
       id: {type: 'string', description: 'Stable local selection ID, as for install_agent.'},
       version: {type: 'integer', minimum: 0, description: 'Expected current version of that selection; 0 for a selection that does not exist yet.'},
       root: {type: 'string', description: 'Retained content/package root or exact accepted prepared root, copied unchanged from its receipt.'},
     }, ['id', 'version', 'root'], async args => {
       if (machine.installations.some(item => item.root === args.root)) authorized(args.root as string)
-      const selection = await machine.checkInstallation(args.id as string, args.version as number, args.root as string)
-      const launcher = selection.preparation === undefined ? null
-        : machine.installations.find(item => item.root === selection.preparation)?.entry ?? null
-      return {...selection, launcher, installed: false}
+      const checked = await machine.checkInstallation(args.id as string, args.version as number, args.root as string)
+      const launcher = checked.preparation === undefined ? null
+        : machine.installations.find(item => item.root === checked.preparation)?.entry ?? null
+      // The receipt of an installation names the content root as root. A
+      // selection to report is the checked arguments, so they are returned
+      // apart from what would be recorded and cannot be confused with it.
+      return {selection: {id: args.id as string, version: args.version as number, root: args.root as string},
+        recorded: {root: checked.root, ...(checked.preparation === undefined ? {} : {preparation: checked.preparation})}, launcher, installed: false}
     }),
     binding('start_agent', 'Start an export from a built composition or exact prepared root as separate bounded work. Resource binding is recorded before execution; no installation in Agents is required or created. Returns the prepared root and execution receipt immediately. Inspect that executionId for its result; admission does not mean the application has finished or passed verification. Do not start another invocation merely to wait for this one. Set open:true to expose this instance in the sidebar; it remains independently inspectable after completion.', {
       root: { type: 'string' }, entry: { type: 'string' }, permissions: permissionSchema,

@@ -183,3 +183,29 @@ test('an owned process is read at its current cursor while its output is being a
     cursor = page.cursor; acknowledged++
   }
 })
+
+// A builder read a command's output up to a cursor while it ran and was
+// refused at that cursor once the command had exited: the retained journal
+// was cut by size alone. A cursor a reader was given stays a page boundary.
+test('a cursor given while a command ran stays readable after it exited', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-owner-cuts-')), owners = join(directory, 'owners')
+  t.after(() => rm(directory, {recursive: true, force: true}))
+  const computer = new Computer(environment, clock, undefined, undefined, owners)
+  const program = `process.stdout.write('first\\n'); setTimeout(() => {process.stdout.write('second\\n'); setTimeout(() => process.stdout.write('third\\n'), 200)}, 600)`
+  const handle = await computer.own('cut-witness', {command: process.execPath, args: ['-e', program], cwd: directory, timeout: 10000, bytes: 65536})
+  await handle.ready
+  const early = await until(() => handle.read(), page => page.stdout.includes('first'))
+  assert.equal(early.stdout.includes('third'), false, 'The observation was taken while the command ran')
+  await handle.done
+  let cursor = early.cursor, text = early.stdout
+  for (;;) {
+    const page = await handle.read(cursor)
+    assert.equal(page.state, 'exited')
+    text += page.stdout
+    if (!page.more) {cursor = page.cursor; break}
+    cursor = page.cursor
+  }
+  assert.equal(text, 'first\nsecond\nthird\n', 'Reading on from the given cursor returns exactly the rest')
+  assert.deepEqual({stdout: (await handle.read(cursor)).stdout, more: (await handle.read(cursor)).more}, {stdout: '', more: false})
+  await assert.rejects(Promise.resolve().then(() => handle.read(cursor + 1000)), new RegExp(`no page at cursor ${cursor + 1000}\\. Its pages start at [0-9, ]+ and its output ends at ${cursor}`))
+})
