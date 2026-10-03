@@ -1,5 +1,6 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
+import {payloadBytes} from '../adapters/openrouter/stream.ts'
 import { createServer, type ServerResponse } from 'node:http'
 import { readFileSync } from 'node:fs'
 import { parse, stringify } from 'yaml'
@@ -511,4 +512,18 @@ test('output exhaustion gives bounded feedback without executing a truncated wri
   assert.equal(c.requests.length, 3, 'Two corrective attempts share the original execution allowance')
   assert.deepEqual(readGeneration(c.control.view(c.id).calls[0]!.outcome!.content).incomplete_details, {reason: 'max_output_tokens'})
   assert.ok((await c.control.read(c.id)).records.some(record => record.content === 'Writing the stylesheet.'))
+})
+
+// A live build's 21,000-token response was refused as exceeding the stream's
+// byte allowance at 83,921 characters of output: the count included transport
+// framing, which a route sending one token per frame multiplied a hundredfold.
+// The allowance bounds the model's output, in either reasoning representation.
+test('the stream byte allowance counts model output, not transport framing', () => {
+  const frame = (delta: Json) => ({id: 'gen-1', provider: 'Fireworks', model: 'deepseek/deepseek-v4.1-flash', object: 'chat.completion.chunk',
+    created: 1791034391, choices: [{index: 0, delta, finish_reason: null, logprobs: null}], usage: null}) as Record<string, Json>
+  assert.equal(payloadBytes(frame({role: 'assistant'})), 0)
+  assert.equal(payloadBytes(frame({content: 'héllo'})), 6)
+  assert.equal(payloadBytes(frame({reasoning: 'think', reasoning_details: [{type: 'reasoning.text', text: 'think', index: 0}]})), 10)
+  assert.equal(payloadBytes(frame({tool_calls: [{index: 0, function: {arguments: '{"n":1}'}}], refusal: 'no'})), 9)
+  assert.ok(Buffer.byteLength(JSON.stringify(frame({content: 'a'}))) > 100, 'The framing a single token travels in')
 })

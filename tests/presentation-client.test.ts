@@ -60,6 +60,11 @@ test('ten independent views share work, keep separate drafts and navigate during
   assert.equal(first.snapshot().pending?.content, 'Pending at original target')
   await first.send()
   assert.equal(first.snapshot().pending, undefined)
+  // The delivered input is still being answered; the machine commits that work
+  // on its own clock. Opening with another machine ID must add nothing, so the
+  // revision is compared once the instance waits for input again.
+  for (let attempt = 0; attempt < 200 && !fixture.machine.inspect(execution).waitingInput; attempt++) await delay(50)
+  assert.ok(fixture.machine.inspect(execution).waitingInput, 'The instance answered and waits for input')
   const revision = fixture.machine.revision
   await assert.rejects(openDestination(api, {...target, machineId: 'different'}, signal), /another machine/)
   assert.equal(fixture.machine.revision, revision)

@@ -584,12 +584,14 @@ test('an agent builds, starts and opens uninstalled work through ordinary calls,
   assert.equal((installed.content as {launcher: string | null}).launcher, 'created', 'a prepared root reports the launcher entry Agents lists')
   assert.equal(reopenedAgents.list().filter(agent => agent.name === 'created').length, 1)
   assert.equal((await reopenedAgents.instances()).items.length, 1, 'installation starts no new work')
-  // The same composition selected by its content root is data-only: no preparation is pinned and no launcher appears.
+  // The same composition selected by its content root would be data-only, listing no launcher although it
+  // declares an entry: a builder once did that with a preparation's composition root. The selection is refused
+  // and names the accepted preparation to install instead; nothing is selected.
   const content = await install.tool.execute({id: 'created-content', version: 0, root: created.installation.composition.$ref}, {id: 'publish-content', signal: new AbortController().signal})
-  assert.equal(content.isError, false)
-  assert.deepEqual({preparation: (content.content as {preparation?: string}).preparation, launcher: (content.content as {launcher: string | null}).launcher},
-    {preparation: undefined, launcher: null})
-  assert.equal(reopenedAgents.list().filter(agent => agent.name === 'created').length, 1, 'a content-only selection adds no launcher')
+  assert.equal(content.isError, true)
+  assert.match(JSON.stringify(content.content), /runnable composition with entry \\"created\\"; selecting content installs no launcher\. Install its accepted preparation instead: sha256:[0-9a-f]{64}\./)
+  assert.equal(reopened.selections.some(item => item.id === 'created-content'), false, 'a refused selection records nothing')
+  assert.equal(reopenedAgents.list().filter(agent => agent.name === 'created').length, 1)
   // An address that is no composition root is refused with the kinds that are, before any effect.
   const restart = tools(reopened).find(binding => binding.id === 'start_agent')!
   assert.ok('tool' in restart)

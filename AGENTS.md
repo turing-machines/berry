@@ -441,7 +441,11 @@ slide agent copied a sentence's period into an exact title. The budget message
 itself names the moment to wrap up (ten calls left: start nothing new, close
 and clean up, answer), so the positions' closing rules follow a machine signal
 rather than a count of their own. The client shows a progress line repeated
-verbatim once. Long-work evaluation scales the builder's connection
+verbatim once. The stream byte allowance counts the model's output, not
+transport framing: a route sending one token per frame refused a 21,000-token
+response at 84,000 characters. Selecting a runnable composition's content root
+is refused with the preparation to select instead: a builder installed a
+preparation's `compositionRoot` and delivered a selection with no launcher. Long-work evaluation scales the builder's connection
 allowances in a generated copy of the bundle (`evals/scenarios/agent-builder/checkpoints.ts`)
 and keeps the host limits, which also bound every public invocation of the
 delivered workflow: lowering them cut a delivered workflow off at 64 calls.

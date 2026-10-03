@@ -23,6 +23,27 @@ export class StreamError extends Error {
 // The SDK owns HTTP, SSE and cancellation. Its high-level snapshot overwrites
 // OpenRouter reasoning deltas and auto-parses unfinished structured output.
 // Accumulate the gateway's fields here, then use the ordinary result validator.
+// UTF-8 bytes of the model output carried by one chunk: text, reasoning in
+// either representation, refusals and tool-call arguments.
+export function payloadBytes(chunk: Record<string, Json>): number {
+  const encoder = new TextEncoder()
+  let total = 0
+  for (const choice of Array.isArray(chunk.choices) ? chunk.choices : []) {
+    const delta = (choice as Record<string, Json>)?.delta as Record<string, Json> | undefined
+    if (!delta || typeof delta !== 'object') continue
+    for (const field of ['content', 'reasoning', 'refusal']) if (typeof delta[field] === 'string') total += encoder.encode(delta[field] as string).length
+    for (const item of Array.isArray(delta.reasoning_details) ? delta.reasoning_details : []) {
+      const detail = item as Record<string, Json> | null
+      if (detail && typeof detail === 'object') for (const field of ['text', 'summary', 'data', 'signature']) if (typeof detail[field] === 'string') total += encoder.encode(detail[field] as string).length
+    }
+    for (const item of Array.isArray(delta.tool_calls) ? delta.tool_calls : []) {
+      const fn = ((item as Record<string, Json>)?.function ?? null) as Record<string, Json> | null
+      if (fn && typeof fn.arguments === 'string') total += encoder.encode(fn.arguments).length
+    }
+  }
+  return total
+}
+
 export async function streamCompletion(stream: AsyncIterable<unknown> & Readonly<{ controller: AbortController }>,
   call: Readonly<{ id: string; signal: AbortSignal; port: Port }>, clock: Clock, byteLimit: number, decoder: TextDecoder, timeout: StreamTimeout): Promise<Record<string, Json>> {
   let failure: unknown
@@ -63,7 +84,11 @@ export async function streamCompletion(stream: AsyncIterable<unknown> & Readonly
       lastChunk = clock.now()
       call.signal.throwIfAborted()
       const chunk = value as unknown as Record<string, Json>
-      bytes += new TextEncoder().encode(encode(chunk)).length
+      // The allowance bounds what the stream accumulates: the model's output.
+      // Transport framing is discarded with each chunk; counting it refused a
+      // 21,000-token response at one token per frame, long before its text
+      // approached the limit.
+      bytes += payloadBytes(chunk)
       if (bytes > byteLimit) throw new Error('Model stream exceeds its declared byte allowance')
       for (const field of ['id', 'model', 'provider', 'usage', 'openrouter_metadata']) if (chunk[field] != null) {
         if (field === 'id' && result.id !== undefined && result.id !== chunk.id) throw new Error('Generation identity changed during stream')

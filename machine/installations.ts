@@ -167,6 +167,20 @@ export class Installations {
     return {root: prepared.installation.package?.$ref ?? prepared.installation.composition.$ref, preparation: root}
   }
 
+  // A composition that declares an entry is runnable; selected as content it
+  // would list no launcher, which a builder once did by naming a preparation's
+  // composition root instead of the preparation. Content-only selection is
+  // for libraries and data, which declare no entry.
+  async #refuseRunnableContent(root: string, packaged: PackageDefinition | undefined): Promise<void> {
+    const content = packaged?.content.$ref ?? root
+    const value = await this.#history.value(content).catch(() => undefined)
+    if (!isObject(value) || value.implementation !== 'composition-v1' || typeof value.entry !== 'string') return
+    const prepared = [...this.#installed].filter(([, item]) => item.installation.composition.$ref === content).map(([id]) => id)
+    throw new Error(`Root ${root} is the composition content of a runnable composition with entry "${value.entry}"; selecting content installs no launcher. `
+      + (prepared.length ? `Install its accepted preparation instead: ${prepared.join(', ')}.` : 'Prepare it first and install the prepared root from that receipt.')
+      + ' A content-only library declares entry: null.')
+  }
+
   async #package(root: string): Promise<PackageDefinition | undefined> {
     const value = await this.#history.value(root)
     return isObject(value) && value.implementation === 'package-v1' ? readPackage(value) : undefined
@@ -177,6 +191,7 @@ export class Installations {
       const target = root !== null && this.#installed.has(root) ? this.#selectedPreparation(root) : {root}
       if (target.root !== null) reference(target.root)
       const packaged = target.root === null ? undefined : await this.#package(target.root)
+      if (target.root !== null && !('preparation' in target)) await this.#refuseRunnableContent(target.root, packaged)
       const current = this.#selections.get(id)
       if (target.root !== null && current?.root) {
         const previous = await this.#package(current.root)
