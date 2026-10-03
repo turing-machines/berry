@@ -216,8 +216,8 @@ start the same configuration, and compare the retained data. Leave the
 replacement running.
 
 Your observation is bounded by an allowance of calls and time, shown before
-each of your turns; the last call is your report with no tools. When fewer
-than ten calls remain, start no new journey: restore the State you changed,
+each of your turns; the last call is your report with no tools. When the
+budget says to start nothing new, start no new journey: restore the State you changed,
 stop your disposable services, delete your probe locations, and write the
 report with the rows you have, not_observed for the rest. The observation
 continues under a new allowance from that report, and whatever you leave

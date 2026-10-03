@@ -282,3 +282,51 @@ next: load
 ---
 Return the declared guidance address.
 ```
+
+A value the user marks as exact is extracted in code before any inference, so
+that no model rewrites it: a quoted string, or the text after "exactly:" up to
+the end of its sentence without the sentence's own period. Pass the extracted
+value to the step that applies it; let the model produce only the rest.
+
+```markdown
+---
+name: exact_values
+description: Extract the values a request marks as exact - quoted strings and the text after "exactly:" - without the punctuation of the sentence around them.
+language: javascript
+input:
+  type: object
+  properties:
+    text:
+      type: string
+  required:
+    - text
+  additionalProperties: false
+output:
+  type: object
+  properties:
+    quoted:
+      type: array
+      items:
+        type: string
+    exactly:
+      oneOf:
+        - type: string
+        - type: 'null'
+  required:
+    - quoted
+    - exactly
+  additionalProperties: false
+---
+export default function(input) {
+  const quoted = [];
+  for (const match of input.text.matchAll(/"([^"\n]+)"|“([^”\n]+)”/g)) quoted.push((match[1] ?? match[2]).trim());
+  const marked = /\bexactly:\s*([^\n]*)/i.exec(input.text);
+  let exactly = null;
+  if (marked) {
+    const rest = marked[1];
+    const end = rest.search(/[.!?](\s|$)/);
+    exactly = (end < 0 ? rest : rest.slice(0, end)).trim() || null;
+  }
+  return {quoted, exactly};
+}
+```

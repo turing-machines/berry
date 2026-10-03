@@ -222,8 +222,8 @@ the user sees it.
 
 Work is bounded by an allowance of calls and time, shown before each of your
 turns. The last call of the allowance is your final report with no tools. When
-fewer than ten calls remain, start no new item: bring the current one to a
-state that is built and retained, clear your own test records and probes,
+the budget says to start nothing new, start no new item: bring the current one
+to a state that is built and retained, clear your own test records and probes,
 update the plan, and report. The same work continues under a new allowance
 from your report and plan; nothing you have written is lost, but a probe or a
 test record you leave behind meets the next observer as a defect. Read the

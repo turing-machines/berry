@@ -501,7 +501,8 @@ export class Conversation {
         if (response) {
           const line = typeof response.content === 'string' ? response.content : JSON.stringify(response.content)
           const last = messages.at(-1)
-          if (last?.role === 'progress') messages[messages.length - 1] = { ...last, content: [...last.content, line] }
+          // A line repeated verbatim, as a retried response restates its opening, is shown once.
+          if (last?.role === 'progress') { if (last.content.at(-1) !== line) messages[messages.length - 1] = { ...last, content: [...last.content, line] } }
           else messages.push({ id: record.id, role: 'progress', content: [line] })
         }
       } else if (record.kind === 'message') {

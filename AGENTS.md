@@ -436,8 +436,12 @@ A position whose `next` may name a Tool keeps one call for that transfer:
 `install_agent`. A working position that offers tools does not begin on its
 last call: an observer did and reported every requirement unobserved. An exact
 user value is a code responsibility of the authored application, extracted
-before any inference; a delivered slide agent copied a sentence's period into
-an exact title. Long-work evaluation scales the builder's connection
+before any inference with the checked `exact_values` example; a delivered
+slide agent copied a sentence's period into an exact title. The budget message
+itself names the moment to wrap up (ten calls left: start nothing new, close
+and clean up, answer), so the positions' closing rules follow a machine signal
+rather than a count of their own. The client shows a progress line repeated
+verbatim once. Long-work evaluation scales the builder's connection
 allowances in a generated copy of the bundle (`evals/scenarios/agent-builder/checkpoints.ts`)
 and keeps the host limits, which also bound every public invocation of the
 delivered workflow: lowering them cut a delivered workflow off at 64 calls.

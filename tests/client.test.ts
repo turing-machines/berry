@@ -414,6 +414,7 @@ test('lines of connected work group into one progress message beside the assista
       { kind: 'message' as const, content: 'fragment of a line' },
       { kind: 'message' as const, content: { type: 'response.completed', response: { id: 'w1', content: 'Checking the workspace.' } } },
       { kind: 'message' as const, content: { type: 'response.completed', response: { id: 'w2', content: 'Building the candidate.' } } },
+      { kind: 'message' as const, content: { type: 'response.completed', response: { id: 'w3', content: 'Building the candidate.' } } },
     ] }) }
   const program: Binding = { ...chat, step: ({ state, messages, calls, results }) => {
     if (messages.length) return { state: 'working', consume: [], calls: [{ target: 'worker', output: true }], consumeMessages: messages.map(message => message.id) }
@@ -427,7 +428,7 @@ test('lines of connected work group into one progress message beside the assista
   await client.edit({ text: 'Build it', attachments: [] }); await client.send()
   await until(() => client.snapshot().messages.length === 3)
   const [, progress, answer] = client.snapshot().messages
-  assert.deepEqual({ role: progress!.role, content: progress!.content }, { role: 'progress', content: ['Checking the workspace.', 'Building the candidate.'] })
+  assert.deepEqual({ role: progress!.role, content: progress!.content }, { role: 'progress', content: ['Checking the workspace.', 'Building the candidate.'] }, 'A verbatim repeat is shown once')
   assert.deepEqual({ role: answer!.role, content: answer!.content }, { role: 'assistant', content: 'Complete answer' })
   assert.equal(client.snapshot().preview, '')
   // Replay after reconnect groups the same lines again, once.

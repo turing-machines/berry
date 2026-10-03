@@ -57,11 +57,12 @@ part of the contract. These are application responsibilities over ordinary stora
 and process operations, not additional machine execution types.
 
 A value the user marks as exact never passes through a model. Extract it in
-code before any inference: a quoted string, or the text after "exactly:" up to
-the end of its sentence without the sentence's final period, and apply that
-string verbatim; let the model produce only the rest. A delivered application
-honored "to exactly: A better launch plan." once and then wrote "Ready after
-restart." with the period, failing an explicit exactness requirement.
+code before any inference with the checked `exact_values` example of
+`native_examples`: a quoted string, or the text after "exactly:" up to the end
+of its sentence without the sentence's final period, applied verbatim; let the
+model produce only the rest. A delivered application honored "to exactly: A
+better launch plan." once and then wrote "Ready after restart." with the
+period, failing an explicit exactness requirement.
 
 Show progress and errors in empty, loading and populated states. Use accessible
 labels and revalidate assets or use immutable URLs during iteration. Keep the

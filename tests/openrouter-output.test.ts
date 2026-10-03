@@ -99,7 +99,7 @@ test('the per-turn budget message carries only what changes; the rules are state
   const observation = {model: {connection: 'c', context_tokens: 1000, max_output_tokens: 100}, context: {completed_turns: 1, has_summary: false, omitted_turns: 0},
     execution: {at: 10, execution: 'e', root: 'e', step: 3, resources: [{call: 'e/call/1/0', tool: 'start_service', value: {status: 'running'}}], omitted_resources: 0}}
   const first = budgetMessage({calls: 5, steps: 9, time_ms: 1000}, observation, {write: 'sync', worker: 'async'})
-  assert.match(first, /^Execution budget remaining before this model call: \{"calls":5,"steps":9,"time_ms":1000\}\. Async connections: worker\./)
+  assert.match(first, /^Execution budget remaining before this model call: \{"calls":5,"steps":9,"time_ms":1000\}\. Fewer than 11 calls remain: start nothing new;[^\n]* Async connections: worker\./)
   assert.ok(first.includes('"status":"running"'), 'A first observation is complete')
   assert.ok(!first.includes('iteration target') && !first.includes('write'), 'Rules and sync modes are not repeated per turn')
   // The same resources on the next turn are named, not repeated; a change is shown in full again.
@@ -110,6 +110,11 @@ test('the per-turn budget message carries only what changes; the rules are state
   assert.ok(budgetMessage({calls: 3, steps: 7, time_ms: 800}, changed, undefined, next).includes('"status":"stopped"'))
   assert.match(budgetMessage({calls: 1, steps: 7, time_ms: 800}), /final call of the allowance: no tools are offered; return the final answer now/)
   assert.ok(!budgetMessage({calls: 2, steps: 7, time_ms: 800}).includes('final call'))
+  // The budget names the moment to wrap up; the final-call notice replaces it on the last call.
+  assert.match(budgetMessage({calls: 10, steps: 7, time_ms: 800}), /Fewer than 11 calls remain: start nothing new/)
+  assert.match(budgetMessage({calls: 2, steps: 7, time_ms: 800}), /start nothing new/)
+  assert.ok(!budgetMessage({calls: 11, steps: 7, time_ms: 800}).includes('start nothing new'))
+  assert.ok(!budgetMessage({calls: 1, steps: 7, time_ms: 800}).includes('start nothing new'))
   // The rules travel with the first budget message of a context; instructions stay the authored text.
   assert.equal(outputInstructions('Do the task.'), 'Do the task.')
   assert.ok(budgetMessage({calls: 5, steps: 9, time_ms: 1000}, undefined, undefined, undefined, true).startsWith(budgetGuidance()))

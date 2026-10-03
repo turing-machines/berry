@@ -37,7 +37,7 @@ test('the authoring reference shares admitted field inventories and describes kn
 })
 
 test('complete authoring examples compile together and every classifier schema maps without inference', () => {
-  assert.equal(examples.length, 10)
+  assert.equal(examples.length, 11)
   const {memory, root} = importBundle(buildComposition(examples, 'note_assistant', examples.map(item => item.path.slice(0, -3))))
   const composition = readComposition(ref => memory.get(ref), root)
   for (const routine of composition.routines) if ('model' in routine && routine.model.select?.operation === 'classification') {
@@ -79,4 +79,18 @@ test('documented normalization and parallel calls execute with actual JSON and p
   assert.equal((await invoke('prepare_note', {request: ' '})).status, 'failed')
   assert.deepEqual((await invoke('compare_notes', {first: 'one', second: 'two'})).content, [{text: 'one'}, {text: 'two'}])
   assert.deepEqual(inputs, [{request: 'Write a welcome note.'}, {request: 'one'}, {request: 'two'}])
+})
+
+// The exact-value example is the code an application copies so that a value the
+// user marks as exact never passes through a model. A delivered slide agent once
+// copied a sentence's period into an exact title.
+test('the exact-value example keeps quoted and marked values without the sentence punctuation around them', async () => {
+  const example = examples.find(item => item.path === 'exact_values.md')!
+  const body = example.content.slice(example.content.indexOf('\n---\n', 4) + 5)
+  const {default: extract} = await import('data:text/javascript,' + encodeURIComponent(body)) as {default: (input: {text: string}) => {quoted: string[]; exactly: string | null}}
+  assert.deepEqual(extract({text: 'Change only the selected slide title to exactly: Ready after restart. Keep every other field unchanged.'}), {quoted: [], exactly: 'Ready after restart'})
+  assert.deepEqual(extract({text: 'Set the title to exactly: A better launch plan.'}), {quoted: [], exactly: 'A better launch plan'})
+  assert.deepEqual(extract({text: 'Rename it to "Night Hours Open The Doors" and keep the notes.'}), {quoted: ['Night Hours Open The Doors'], exactly: null})
+  assert.deepEqual(extract({text: 'Use exactly: Version 2.0 of the plan! Then stop.'}), {quoted: [], exactly: 'Version 2.0 of the plan'})
+  assert.deepEqual(extract({text: 'Make it shorter.'}), {quoted: [], exactly: null})
 })
