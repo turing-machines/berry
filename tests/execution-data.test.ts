@@ -19,6 +19,14 @@ test('selecting the input of a caller started without one names the conversation
   assert.equal(own.values['$.input.goal'], 'Build it')
   await assert.rejects(data.select('root/call/4/0', ['$.parent.input']), /started without an invocation input, as a conversation is\. Omit select/)
   await assert.rejects(data.select('root/call/4/0', ['$.input.absent']), /unavailable at \$\.input\.absent; select an existing input/)
+  // A builder asked for its own input and its caller's in one read, twice in two trials, and lost both.
+  // What exists is returned; what does not is named with its reason; nothing resolved is still a refusal.
+  const both = await data.select('root/call/4/0', ['$.input.goal', '$.parent.input']) as {values: Record<string, unknown>; unavailable?: Record<string, string>}
+  assert.deepEqual(both.values, own.values)
+  assert.match(both.unavailable!['$.parent.input']!, /started without an invocation input, as a conversation is/)
+  assert.equal((own as {unavailable?: unknown}).unavailable, undefined, 'A complete read names nothing unavailable')
+  await assert.rejects(data.select('root/call/4/0', ['$.parent.input', '$.input.absent']), /as a conversation is.*unavailable at \$\.input\.absent/)
+  await assert.rejects(data.select('root/call/4/0', ['$.input.goal', '$']), /selects \$\.input or \$\.calls\[index\]/, 'An invalid selection still refuses the request')
 })
 
 // Code continuing a checkpoint knows the call's ID from the caller's notification,

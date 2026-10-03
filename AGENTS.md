@@ -511,7 +511,14 @@ boundary at each one (`read(after, until)`), where pages cut by size alone
 refused a command's own earlier cursor. `check_installation` returns the
 checked arguments as `selection`, apart from what an installation would record,
 whose `root` is the content root. The conversation shows no call ID, hash or
-allowance term, and the client trims progress lines.
+allowance term, and the client trims progress lines. A `get_context` selection
+of several paths returns what exists and names the rest under `unavailable`
+with reasons; it fails only when nothing resolves, and an invalid path still
+refuses the request: a builder asked for `$.input` and `$.parent.input` in one
+read in two consecutive trials and lost both. Runtime templates stay strict.
+Builder and observer try each member of a rule the goal states over a set it
+enumerates: a delivered intake rejected an invoice without its number after
+only a missing tax line had been tried.
 
 Strict model JSON (2026-10-02): `adapters/models/json-text.ts` refuses
 model-authored JSON that repeats a member name inside one object, for final

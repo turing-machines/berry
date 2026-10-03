@@ -111,8 +111,10 @@ export class InstructionTemplate {
         if (result.version === 0) throw new Error('Runtime template state key is not set: ' + expression)
         value = path.select(result, 2)
       } else {
-        const result = results[this.reads.findIndex(read => read.target === 'get_context')] as {values?: Record<string, Json>} | undefined
+        const result = results[this.reads.findIndex(read => read.target === 'get_context')] as {values?: Record<string, Json>; unavailable?: Record<string, string>} | undefined
         if (result?.values && Object.hasOwn(result.values, expression)) value = result.values[expression]
+        // The reader names what it could not resolve; a template has no use for a partial read.
+        else if (result?.unavailable && Object.hasOwn(result.unavailable, expression)) throw new Error('Runtime template value is unavailable: ' + result.unavailable[expression])
       }
       if (value === undefined) throw new Error('Runtime template value is unavailable: ' + expression)
       values.set(expression, typeof value === 'string' ? value : encode(value as Json))

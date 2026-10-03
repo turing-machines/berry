@@ -8,6 +8,9 @@ export type ExecutionDataAccess = Readonly<{
 }>
 
 export class ExecutionDataError extends Error {}
+// The request was valid and the data is not there: one such selection among
+// several is reported beside the others instead of refusing all of them.
+class Unavailable extends ExecutionDataError {}
 
 // A recorded call selects every owner. Traversal never accepts an execution ID,
 // reads private Step state, or follows siblings into their local conversations.
@@ -29,7 +32,8 @@ export class ExecutionData {
     }
     const values: Record<string, Json> = Object.create(null)
     const sources: Record<string, Json> = Object.create(null)
-    for (const expression of expressions) {
+    const unavailable: Record<string, string> = Object.create(null)
+    for (const expression of expressions) try {
       let path: SingularPath
       try { path = new SingularPath(expression) }
       catch { throw new ExecutionDataError('Execution data requires a supported singular JSONPath: ' + expression) }
@@ -44,7 +48,7 @@ export class ExecutionData {
         reference = owner.position ? owner.position.input : owner.input
         // A conversation is started without an invocation value and reads its
         // port; its context is the whole read, not a selectable input.
-        if (reference === null) throw new ExecutionDataError('Execution data is unavailable at ' + expression
+        if (reference === null) throw new Unavailable('Execution data is unavailable at ' + expression
           + ': that execution was started without an invocation input, as a conversation is. Omit select to read its complete context, or select $.calls[index] for one recorded call.')
         source = await this.#access.value(reference)
       } else {
@@ -76,12 +80,20 @@ export class ExecutionData {
         }
       }
       const selected = path.select(source, offset)
-      if (selected === undefined) throw new ExecutionDataError('Execution data is unavailable at ' + expression + '; select an existing input or recorded result. A pending call has no output.')
+      if (selected === undefined) throw new Unavailable('Execution data is unavailable at ' + expression + '; select an existing input or recorded result. A pending call has no output.')
       values[expression] = selected as Json
       const target = owner.position?.target ?? owner.target
       sources[expression] = {executionId: owner.id, target: {id: target.id, version: target.version},
         atCall: depth ? (await frame(depth - 1)).parentCallId! : callId, ...(reference ? {value: reference} : {})}
+    } catch (error) {
+      if (!(error instanceof Unavailable)) throw error
+      unavailable[expression] = error.message
     }
-    return immutable({values, sources})
+    // A reader that asked for its own input and its caller's lost both when
+    // the caller was a conversation. What exists is returned; what does not is
+    // named with its reason. Nothing resolved is still a refusal.
+    const missing = Object.keys(unavailable)
+    if (missing.length === expressions.length) throw new ExecutionDataError(missing.map(expression => unavailable[expression]).join(' '))
+    return immutable({values, sources, ...(missing.length ? {unavailable} : {})})
   }
 }

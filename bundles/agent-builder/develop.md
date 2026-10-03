@@ -293,8 +293,13 @@ not write a browser automation of your own. For every file format the candidate
 writes, run one produced file through a strict parser of that format; a format
 you generate by hand is wrong until a real parser accepts it. For a workflow,
 start its prepared entry with start_agent on inputs that reach every branch,
-including the boundary values of each exact rule the goal states. The
-independent observer still repeats the journeys, so check once and move on.
+including the boundary values of each exact rule the goal states. A rule the
+goal states over a set it enumerates, such as every required field or each
+category, holds only when each member was tried: one input per member, built
+so that only that member differs. A delivered intake sent an invoice without
+its number to the rejected documents although a missing tax line was handled.
+The independent observer still repeats the journeys, so check once and move
+on.
 
 Leave the delivery services running and stop services you started only for
 probing. The user must first meet the candidate in its initial state: run

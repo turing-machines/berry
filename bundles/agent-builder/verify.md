@@ -173,6 +173,11 @@ none of the requested effects by itself.
 - A requirement that no journey can establish, such as keeping credentials out
   of the application or reaching models only through the granted connection,
   needs the relevant source read completely. Name the files you read.
+- A requirement over a set the goal enumerates, such as every required field,
+  each category or each named control, is observed member by member: one
+  member proves only itself. Build one input per member so that only that
+  member differs, name the members you exercised in the evidence, and mark the
+  row not_observed while one remains untried.
 - Try the request the way a user would phrase it on first opening, not only in
   the state your own earlier steps left behind. For a value the goal says must
   be honored exactly, phrase the request as a sentence that continues after the

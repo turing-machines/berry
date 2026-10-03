@@ -298,6 +298,51 @@ guide makes an exact user value a code responsibility extracted before any
 inference; the observer phrases exact-value requests as sentences that continue
 after the value and compares character for character.
 
+## Thirteenth to fifteenth trials: the stream allowance, an interrupted run, a pass
+
+`/tmp/berry-eval-X2wzpb` failed in 116 seconds: the builder's first response
+was refused as exceeding the stream's byte allowance at 83,921 characters of
+output, because the adapter charged every serialized frame of a route that
+sends one token per frame. The allowance now counts model output.
+
+`/tmp/berry-eval-aVhXGz` was interrupted after 28 minutes by a restart of the
+WSL virtual machine, whose cause was not established; its `/tmp` evidence was
+lost. The isolated Windows profile survived and its history was read from a
+copy (602 calls). What it showed:
+
+| Evidence | Repair |
+| --- | --- |
+| The builder decided "now the mandatory install" and spent twelve generations on substitute calls (`get_instance_state` with invented keys, `load` of its own routine graph): the route constrains calls to offered names, so its intent to call the unoffered `install_agent` never surfaced as a refusal. | `check_installation` validates a selection by the rules of installation and changes nothing; `develop` settles its selection with it and `verify` validates the proposal with it. |
+| An observer's disposable service ended as `unknown`, "Original process owner is unavailable". Its owner directory held a stranded `journal.json.next` newer than `journal.json`: Windows refused the replace while another process had the journal open. Reproduced with the packaged runtime: 5,531 EPERM against 488 replaces under two readers. One failed write then refused every later one and the owner stopped its subject. | The replace waits for the handle within about 1.3 seconds; a failed write is repaired by the next; a live owner answers status from what it observes. |
+| Eight of thirteen `start_service` receipts had no `ready`: the receipt's read used the backend's copy of the output cursor while the service connection's acknowledgement was in flight, and the owner refused the stale cursor. | A read without a cursor is at the owner's own cursor. |
+| An observer copied the 150-character path of the packaged `node.exe`, with its 64-character hash, into 35 commands and dropped ten characters once. | `env.host.runtime` is `node` when the configured PATH resolves that name to the host's executable. |
+| Builder and observer asked `inspect_agent` for a service's program root to compare it with the workspace and were refused. | A retained directory root is listed with file sizes and SHA-256 digests. |
+| The conversation showed call IDs. | Its instructions keep identifiers and machine terms out of what it tells the user. |
+
+`/tmp/berry-eval-FddDTK` on the build with these repairs passed in 2,493
+seconds: 851 calls, 364 generations, 32.9 million input tokens of which 93%
+were cached. The first observation had 27 rows with one failed (a failure
+state not shown after a reload), the decision was revise, the first allowance
+ended at a checkpoint during the repair, the continuation finished it, the
+second observation had 35 rows with 34 passed and the caller-owned restart
+unobserved, and the decision accepted with probability 0.6. Every one of the
+start receipts carried `ready: true`, no service became unknown, the builder
+checked its selection once per round and the observer validated it. The same
+trace showed a command's own earlier cursor refused after the command exited
+(three calls): the owner's journal now keeps a page boundary at every cursor a
+reader was given.
+
+`/tmp/berry-eval-q7BLpz` on the build with that repair passed in 2,677 seconds:
+764 calls, 333 generations, 28.4 million input tokens with 94% cached. The
+chain ran develop, verify, evaluate (revise), develop, verify and reached its
+allowance at the classifier; the continuation ran evaluate (observe), verify,
+evaluate (accepted, probability 0.58) and the installation of the checked
+selection. All 13 start receipts carried `ready: true` and all 7 `write_stdin`
+reads completed. In both passing trials the builder's first call selected
+`$.input` and `$.parent.input` together and lost both because its caller is a
+conversation; a selection of several paths now returns what exists and names
+the rest. Two consecutive passes are not a reliability figure.
+
 ## System repairs
 
 | Evidence | Repair |
