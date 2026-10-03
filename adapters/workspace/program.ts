@@ -34,6 +34,6 @@ export async function materializeProgram(bytes: Uint8Array, entry: string, execu
   const close = () => closing ??= (async () => { await workspace.close(); await rm(path, {recursive: true, force: true, maxRetries: 3, retryDelay: 100}) })()
   try {
     await workspace.restore('content', bytes, signal)
-    return {entry: await workspace.path('content/' + entry), close}
+    return {entry: await workspace.path('content/' + entry), directory: await workspace.directory('content'), close}
   } catch (error) { await close(); throw error }
 }

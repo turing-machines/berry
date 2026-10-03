@@ -7,6 +7,8 @@ import { buildAssembly, openAssembly, startAssembly } from './assembly.ts'
 import { Host } from './host.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { Reset } from './reset.ts'
+import {usageResource} from './usage.ts'
+import {hostConfiguration} from './host-configuration.ts'
 
 const [directory, origin] = process.argv.slice(2)
 if (!directory || !origin || !process.send) throw new Error('Desktop host requires a parent IPC channel')
@@ -40,17 +42,17 @@ try {
     await reset.complete()
     mkdirSync(workspace, { recursive: true })
     progress('components')
-    installed = await components({ workspace, state, environment, browser: { headless: false, cdpEndpoint: boot.browserEndpoint },
+    installed = await components({ workspace, state, environment, ...hostConfiguration(process.env), browser: { headless: false, cdpEndpoint: boot.browserEndpoint },
       ...(boot.credentials.serper ? {web: {serperKey: boot.credentials.serper}} : {}) })
     progress('assembly')
     const bytes = await buildAssembly(fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url)))
     progress('history')
-    const { machine, assembly } = await openAssembly(state, bytes, installed.bind, boot.credentials, fetch, installed.code, installed.environment, installed.files)
+    const { machine, assembly } = await openAssembly(state, bytes, installed.bind, boot.credentials, fetch, installed.code, installed.environment, installed.files, process.env.BERRY_BUDGET_USD)
     try {
       progress('restoring')
       const executionId = await startAssembly(machine, assembly, Date.now(), true)
       host = new Host(machine, { entry: assembly.entry, limits: assembly.limits, token, clientOrigin: origin,
-        ...(executionId ? { executionId } : {}) }, new SystemClock(), installed.resources,
+        ...(executionId ? { executionId } : {}) }, new SystemClock(), [...installed.resources, usageResource(assembly.usage)],
       () => reset.request(machine.id, machine.generation))
     } catch (error) { await machine.close(); throw error }
     progress('services')

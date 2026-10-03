@@ -311,6 +311,26 @@ owner before resuming restored work. Bindings and external resource recovery
 remain host requirements. SQLite may retain a `-journal` companion; preserve it.
 No command rewrites or resets retained history to accept an incompatible binding.
 
+For a combined backup, stop the machine and every process writing its workspace,
+then run `npm run cli -- checkpoint <state-file> <workspace> <archive>`. The
+existing SQLite exclusive lock refuses a running owner. A single canonical
+bundle retains History (including State and installations) and the complete
+workspace directory, with binary files, executable flags and empty directories.
+Other filesystem writers are the operator's responsibility: capture is not an
+OS filesystem snapshot. Links and special files are refused. Host checkpoint
+limits are 512 MiB encoded, one million graph values, 100,000 directory entries,
+64 levels, 16 MiB per file and 256 MiB of file bytes; exceeding any limit refuses
+the whole capture, never silently skips files.
+
+`npm run cli -- restore-checkpoint <archive> <absent-directory>` validates both
+closures before creating the destination. A successful receipt also appears as
+`checkpoint.json`, beside `machine.sqlite` and `workspace/`. A crash may leave an
+incomplete directory without that receipt; restore again into another absent
+directory. Stop the old owner before opening the restored machine. Credentials,
+browser profiles, live processes and external services are not portable history
+or workspace data and must be provisioned separately. Tool grants and existing
+binding compatibility checks still apply.
+
 Native model state retains `head` and `base` references into completed exchanges.
 Ordinary inference reads only the selected interval `(base, head]`; automatic
 compaction advances `base` and retains a derived summary with its source and call
@@ -350,6 +370,113 @@ settings and selection preference. An assembly selects exact connection IDs;
 additional environment keys do not expand the selection. Requests are billable.
 Execution limits bound calls, steps, concurrency and time; settings bound output.
 Those limits do not establish a monetary spending cap.
+
+Every host assembly records model usage in the machine's existing State. Read
+it with `npm run cli -- resource usage`. USD amounts are estimates from each
+accepted connection's dated catalog rates, including cache buckets and prompt
+tiers; they are not provider invoices. Missing usage or pricing remains unknown.
+Set `BERRY_BUDGET_USD=5` on the host to stop new model dispatches at that estimate
+or after an unknown charge. Requests already in flight can exceed this threshold.
+The ledger survives restart and history restoration; it starts at its reported
+`since` revision and does not retroactively price older history. Removing the
+threshold permits work despite unknown charges; it does not erase accounting.
+
+Agent credentials have separate encrypted custody at `<state-file>.secrets/`.
+`npm run cli -- secret-set <state-file> <name>` reads a private JSON document
+from stdin with `value`, exact destination strings in `uses`, and optional
+nonsecret `hint`. Do not put credentials in command arguments, prompts or
+workspace files. `secrets <state-file>` lists metadata; `secret-remove
+<state-file> <name>` revokes future use. The granted `list_secrets` Tool also
+returns metadata only. `exec` and `start_service` accept, for example,
+`environment: [{name: "API_TOKEN", secret: "ACCOUNT_TOKEN"}]`; the owner must
+have granted that secret the exact destination `process`. Ordinary literal
+environment values use `value` instead of `secret`.
+
+Values are resolved immediately before launch and exact matches are filtered
+across output chunks before Tool or port recording. This prevents accidental
+echoes, not deliberate encoding or exfiltration by an authorized program. Only
+trusted programs should receive credentials. AES-256-GCM protects the vault
+with a separate local key; both files must remain together and private (POSIX
+0600 inside a 0700 directory, or a private Windows profile ACL). This does not
+protect against an attacker who can read that key under the host account.
+Checkpoints exclude custody, which the owner backs up and provisions separately.
+
+Set `BERRY_HOST_CONFIG` to the absolute path of a host-owned YAML file to configure optional sandbox
+and MCP capabilities. The server and desktop use the same composition path:
+
+```yaml
+sandbox:
+  image: sha256:<installed-linux-image-id>
+  memoryMB: 512
+  cpus: 1
+  pids: 64
+  temporaryMB: 64
+  fileMB: 64
+  processes: 4
+mcp:
+  - id: example
+    transport: http
+    url: https://example.com/mcp
+    tools: [search]
+    headers:
+      - name: Authorization
+        secret: EXAMPLE_AUTH
+  - id: local
+    transport: stdio
+    command: node
+    args: [mcp-server.mjs]
+    tools: [lookup]
+```
+
+Omit `sandbox` for ordinary host execution. Enabling it requires an installed,
+immutable Linux image and a local Docker endpoint with quota enforcement; no
+image is downloaded and a failed sandbox never falls back to host execution.
+`exec`, `start_service` and stdio MCP share the same Computer launch owner.
+Inside a container the existing workspace is mounted at `/workspace`, captured
+service programs at read-only `/program`, the image is read-only, network is
+disabled and HTTP ports are not published. Processes run as the host UID/GID on
+Linux or 1000:1000 with Docker Desktop. The configured image supplies programs
+and libraries, including Node when needed. Standard file Tools still access the
+same host workspace; `cwd` accepts ordinary workspace paths and direct absolute
+workspace arguments are translated. Code strings are never rewritten.
+
+Limits cover each container's CPU, RAM without swap, PIDs, temporary filesystem
+and individual file size, plus the shared count of running containers. They do
+not cap aggregate workspace disk use. Browser, web and configured HTTP MCP
+capabilities retain their own boundaries; sandboxing a process does not confine
+all host adapters. Container creation is acknowledged before execution starts;
+normal completion, cancellation and orderly shutdown remove its exact owned
+container. Crash recovery and reattachment of external processes remain separate
+work; an interrupted host must not infer that a sandboxed effect did not occur.
+
+The granted `mcp` Tool lists configured servers (`action: servers`), discovers a
+server's complete Tool catalog (`action: list, server: example`), and calls a
+permitted name using that exact returned `catalog` and JSON object text in
+`arguments`. For example: `action: call, server: example, catalog: <receipt>,
+tool: search, arguments: '{"query":"example"}'`. Discovery and results use the
+existing content envelope, with complete JSON in `parts[0].text`; third-party
+`$ref` values never create machine graph edges. Binary protocol content is
+retained in that JSON, not automatically interpreted as a media observation.
+`action: disconnect` closes the session. An empty `tools` list permits discovery
+only; `tools: ["*"]` explicitly permits all advertised names. Endpoint discovery
+never expands the assembly's grants. Server descriptions and annotations remain
+untrusted data.
+
+MCP uses the official SDK for stdio framing and Streamable HTTP. It validates
+original JSON Schema 2020-12 or explicit draft-07 contracts independently of
+Berry's smaller Schema, refuses unsupported constraints, checks pagination and
+catalog changes, and retains invalid output with its diagnostic. Each operation
+is bounded to 60 seconds, each catalog to 128 Tools/32 pages/1 MiB, stdio messages
+to 1 MiB, and HTTP response streams to 4 MiB. No uncertain call is automatically
+replayed. Sampling, elicitation, roots, task execution, resource subscriptions,
+legacy SSE transport and remote UI authority are not enabled by this finite
+Tool client. See the [MCP Tool contract](https://modelcontextprotocol.io/specification/2025-11-25/server/tools).
+
+HTTP credential grants use the exact canonical destination, for example
+`mcp:https://example.com/mcp`; store the complete header value (including `Bearer`
+when required). It is resolved afresh for each request. Redirects are refused.
+Stdio credentials use the same `environment` entries and `process` destination
+as commands and services. Never put raw credentials in the host YAML file.
 
 The support composition calls classification and generation routines with typed
 inputs. Classification's declared output schema maps to Jev questions; full

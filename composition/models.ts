@@ -7,7 +7,7 @@ import { minimaxDialect } from '../adapters/minimax/dialect.ts'
 import { deepseekDialect } from '../adapters/deepseek/dialect.ts'
 import { anthropicDialect } from '../adapters/anthropic/dialect.ts'
 import { plainDialect } from '../adapters/models/dialect.ts'
-import { ModelCatalog, readModelDescriptor, type ModelConnection, type ModelDescriptor } from '../machine/models/catalog.ts'
+import { ModelCatalog, readModelDescriptor, type ModelConnection, type ModelDescriptor, type ModelAccounting } from '../machine/models/catalog.ts'
 import { immutable, type Json } from '../machine/memory/value.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import {generationSettings} from '../adapters/openrouter/settings.ts'
@@ -43,7 +43,7 @@ export function readModelCatalog(value: unknown, selected?: readonly string[]): 
     preference: (preference as string[]).filter(id => !selected || selected.includes(id)) })
 }
 
-export function connectModels(data: CatalogDeclaration, keys: Keys, send: typeof fetch, required = false): ModelCatalog {
+export function connectModels(data: CatalogDeclaration, keys: Keys, send: typeof fetch, required = false, accounting?: ModelAccounting): ModelCatalog {
   const connections: ModelConnection[] = []
   for (const descriptor of data.models) {
     if (descriptor.provider === 'anthropic' && descriptor.operation === 'generation') {
@@ -60,7 +60,7 @@ export function connectModels(data: CatalogDeclaration, keys: Keys, send: typeof
   if (required) for (const descriptor of data.models) {
     if (!available.has(descriptor.connection)) throw new Error(`Selected model connection has no credentials: ${descriptor.connection}`)
   }
-  return new ModelCatalog(connections, data.preference.filter(id => available.has(id)))
+  return new ModelCatalog(connections, data.preference.filter(id => available.has(id)), accounting)
 }
 
 export function models(source: string, keys: Keys, send: typeof fetch, selected?: readonly string[]): ModelCatalog {

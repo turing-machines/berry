@@ -24,6 +24,7 @@ import { SystemClock } from '../adapters/clock/system.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import type { Store } from '../machine/history/store.ts'
 import type {ConfiguredExecutions} from './communication.ts'
+import {Usage} from '../machine/usage.ts'
 
 type Declaration = Readonly<{
   models?: Readonly<{ catalog: string; connections: readonly string[] }>
@@ -38,6 +39,7 @@ type Declaration = Readonly<{
 export type Assembly = Readonly<{
   bundle: Uint8Array
   catalog: ModelCatalog
+  usage: Usage
   load: CompositionLoader
   bindings: readonly Binding[]
   entry: Readonly<{ target: string; permissions: readonly string[]; conversation?: true }> | undefined
@@ -119,14 +121,9 @@ function readAssembly(bytes: Uint8Array) {
 // Machine-bound capabilities receive the actual owner before native binding or
 // installation recovery. No placeholder Tool can enter an accepted composition.
 export async function openAssembly(path: string | Store, bytes: Uint8Array, installed: readonly Binding[] | ((machine: Machine, grants: readonly string[], configured: ConfiguredExecutions) => readonly Binding[]), keys: Parameters<typeof models>[1], send: typeof fetch, runtime?: CodeRuntime,
-  environment: ReadonlyMap<string, string> = new Map(), files?: BuildFiles) {
+  environment: ReadonlyMap<string, string> = new Map(), files?: BuildFiles, budgetUSD?: string) {
   const content = readAssembly(bytes), { data, memory } = content
   const snapshot = new Map(environment)
-  if (typeof installed !== 'function' && !data.components.some(id => developmentNames.includes(id))) {
-    const assembly = bindAssembly(bytes, content, installed, keys, send, runtime, snapshot)
-    const machine = await compose(path, assembly.bindings, data.limits.concurrency, { load: assembly.load })
-    return { machine, assembly: await initializeAssembly(machine, assembly) }
-  }
   let assembly!: Assembly
   const bind = (machine: Machine) => {
     // Only host Steps need a configured entry. Prepared applications are
@@ -139,7 +136,8 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
     const permissions = data.permissions.filter(id => external.has(id) && !developmentNames.includes(id))
     const tools = data.components.some(id => developmentNames.includes(id))
       ? developmentTools(developmentAccess(machine), permissions, data.limits, new SystemClock(), permissions, files) : []
-    assembly = bindAssembly(bytes, content, [...supplied, ...tools], keys, send, runtime, snapshot)
+    const usage = new Usage(machine.state!, machine.revision, budgetUSD)
+    assembly = bindAssembly(bytes, content, [...supplied, ...tools], usage, keys, send, runtime, snapshot)
     return assembly.bindings
   }
   const load: CompositionLoader = (...args) => assembly.load(...args)
@@ -155,6 +153,7 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
 }
 
 function bindAssembly(bytes: Uint8Array, { memory, data }: ReturnType<typeof readAssembly>, installed: readonly Binding[],
+  usage: Usage,
   keys: Parameters<typeof models>[1], send: typeof fetch, runtime?: CodeRuntime,
   environment: ReadonlyMap<string, string> = new Map()): Assembly {
 
@@ -165,7 +164,7 @@ function bindAssembly(bytes: Uint8Array, { memory, data }: ReturnType<typeof rea
     if (!binding) throw new Error(`Component is not installed: ${id}`)
     return binding
   })
-  const catalog = data.models ? connectModels(readModelCatalog(memory.get(data.models.$ref)), keys, send, true) : new ModelCatalog([])
+  const catalog = data.models ? connectModels(readModelCatalog(memory.get(data.models.$ref)), keys, send, true, usage) : new ModelCatalog([])
   // Content is prepared under the same scoped loader used by ordinary installs.
   // Host entry selection does not change a bundle's declared launcher or flow.
   const steps = new Set(code.filter(binding => !('tool' in binding)).map(binding => binding.id))
@@ -177,7 +176,7 @@ function bindAssembly(bytes: Uint8Array, { memory, data }: ReturnType<typeof rea
   const entry = data.entry === null || selected ? undefined : configured.get(data.entry)?.target
   if (data.entry !== null && !selected && entry?.kind !== 'step') throw new Error('Assembly entry must name an installation or configured step')
   if (data.startup && entry) validateInput(entry.definition, undefined)
-  return Object.freeze({ bundle: bytes.slice(), catalog,
+  return Object.freeze({ bundle: bytes.slice(), catalog, usage,
     load, grants, bindings: Object.freeze(configured.implementations),
     installations: Object.entries(data.installations).map(([id, ref]) => ({id, bundle: exportBundle(memory, ref.$ref)})),
     ...(selected ? {entrySelection: data.entry!} : {}),

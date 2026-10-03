@@ -9,6 +9,7 @@ import type { Classification } from './classification.ts'
 import { validatePort, type PortDefinition } from '../ports/port.ts'
 import {supportsToolChoice, type ToolChoiceMode} from './tool-choice.ts'
 import {readRequest, requestSchema} from './request.ts'
+import type {Tool} from '../control/tool.ts'
 
 type Descriptor = Readonly<{
   connection: string
@@ -56,6 +57,9 @@ export type ModelSelection = Readonly<{
 export type GenerationConnection = Readonly<{ descriptor: GenerationDescriptor; generation: Generation }>
 export type ClassificationConnection = Readonly<{ descriptor: ClassificationDescriptor; classification: Classification }>
 export type ModelConnection = GenerationConnection | ClassificationConnection
+export interface ModelAccounting {
+  bind(descriptor: ModelDescriptor, operation: Tool): Tool
+}
 type Needs = Readonly<{ operation: 'generation'; tools: boolean; structured_output: boolean; tool_choice?: ToolChoiceMode }> | Readonly<{ operation: 'classification' }>
   | Readonly<{operation?: ModelDescriptor['operation']; tools: boolean; structured_output: boolean; tool_choice?: ToolChoiceMode}>
 
@@ -63,7 +67,7 @@ export class ModelCatalog {
   readonly #connections: readonly ModelConnection[]
   readonly #preference: readonly string[]
 
-  constructor(connections: readonly ModelConnection[], preference: readonly string[] = []) {
+  constructor(connections: readonly ModelConnection[], preference: readonly string[] = [], accounting?: ModelAccounting) {
     const ids = new Set<string>()
     this.#connections = connections.map(connection => {
       const d = readModelDescriptor(connection.descriptor)
@@ -72,10 +76,11 @@ export class ModelCatalog {
         || (d.operation === 'classification') !== ('classification' in connection)) throw new Error('Model operation binding mismatch')
       ids.add(d.connection)
       const operation = 'generation' in connection ? connection.generation : connection.classification
+      const metered = accounting?.bind(d, operation) ?? operation
       const configured = Object.freeze({ definition: immutable(operation.definition),
         ...(operation.admission === undefined ? {} : {admission: immutable(operation.admission)}),
-        prepare: operation.prepare.bind(operation), execute: operation.execute.bind(operation),
-        ...(operation.recover ? {recover: operation.recover.bind(operation)} : {}) })
+        prepare: operation.prepare.bind(operation), execute: metered.execute.bind(metered),
+        ...(metered.recover ? {recover: metered.recover.bind(metered)} : {}) })
       return Object.freeze({ descriptor: d, ...('generation' in connection
         ? { generation: configured } : { classification: configured }) }) as ModelConnection
     })

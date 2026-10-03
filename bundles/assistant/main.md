@@ -52,6 +52,8 @@ tools:
   - write_file
   - edit_file
   - exec
+  - list_secrets
+  - mcp
   - write_stdin
   - browser_navigate
   - browser_navigate_back

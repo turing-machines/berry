@@ -16,6 +16,8 @@ import {readResources} from '../machine/resources.ts'
 import {htmlFiles} from '../server/files.ts'
 import { Refusal, type Workspace } from '../adapters/workspace/workspace.ts'
 import { Process } from '../adapters/computer/process.ts'
+import {Computer} from '../adapters/computer/computer.ts'
+import {validateEnvironment, type Environment} from '../adapters/secrets/vault.ts'
 import { commandProperties } from '../adapters/computer/tools.ts'
 import {directoryBundleLimits} from '../adapters/workspace/directory.ts'
 import {materializeProgram, programEntry} from '../adapters/workspace/program.ts'
@@ -48,8 +50,9 @@ export class Hosting {
   readonly resource: Resource
   readonly scheduleResource: Resource
 
-  constructor(machine: Machine, clock: Clock, workspace?: Workspace, environment: Readonly<Record<string, string>> = {}, grants?: readonly string[], instanceScope?: InstanceScope) {
+  constructor(machine: Machine, clock: Clock, workspace?: Workspace, environment: Readonly<Record<string, string>> = {}, grants?: readonly string[], instanceScope?: InstanceScope, computer = new Computer(environment, clock)) {
     if (!machine.state) throw new Error('Hosting requires persistent state')
+    const processDefinition = {...native, description: native.description.replace('This is trusted host code, not a sandbox.', computer.description)}
     const installed = (root: string) => {
       const found = machine.installations.find(item => item.root === root)
       if (!found?.available) throw new Error(found?.reason ?? 'Unknown site installation')
@@ -110,11 +113,13 @@ export class Hosting {
       const decoded = {...configuration, ...(isObject(recipient) && isReference(recipient.root!) ? {recipient: {...recipient, root: recipient.root.$ref}} : {}),
         ...(isObject(program) && isReference(program.root!) ? {program: {...program, root: program.root.$ref}} : {})}
       validateInput(native, decoded)
-      return decoded as {command?: string; args?: string[]; cwd?: string; url?: string; recipient?: Recipient; program?: {root: string; entry: string}}
+      return decoded as {command?: string; args?: string[]; cwd?: string; environment?: Environment; url?: string; recipient?: Recipient; program?: {root: string; entry: string}}
     }
-    if (workspace) drivers.push({ name: 'process', version: address({implementation: 'process-service-v1', workspace: workspace.version, environment, grants: grants ?? null, bytes: processIOBytes, inputBytes: processIOBytes, diagnostics: 1024, io: true, definition: native}), recoverable: false,
+    if (workspace) drivers.push({ name: 'process', version: address({implementation: 'process-service-v1', workspace: workspace.version, computer: computer.version, grants: grants ?? null, bytes: processIOBytes, inputBytes: processIOBytes, diagnostics: 1024, io: true, definition: native}), recoverable: false,
       validate: async configuration => {
         const args = processConfiguration(configuration)
+        validateEnvironment(args.environment ?? [])
+        if (args.url && computer.sandboxed) throw new Refusal('This sandbox publishes no HTTP ports. Use a stdio service or the retained-content serve Tool; no process was started.')
         if (args.recipient) {
           this.connections.validate(args.recipient)
         }
@@ -139,9 +144,10 @@ export class Hosting {
         const program = args.program ? await materializeProgram(await machine.export(args.program.root, directoryBundleLimits), args.program.entry, args.command === undefined, signal) : undefined
         let diagnostics = ''
         let process: Process
-        try { process = new Process({command: args.command ?? program!.entry,
-          args: [...(program && args.command ? [program.entry] : []), ...(args.args ?? [])], cwd, timeout: null, bytes: processIOBytes, inputBytes: processIOBytes}, environment, clock,
-          async fragment => { if (fragment.stream === 'stderr') diagnostics = (diagnostics + fragment.text).slice(-1024) })
+        try { process = await computer.start({command: args.command ?? program!.entry,
+          args: [...(program && args.command ? [program.entry] : []), ...(args.args ?? [])], cwd, timeout: null, bytes: processIOBytes, inputBytes: processIOBytes,
+          ...(program ? {program: program.directory} : {})}, args.environment,
+          async fragment => { if (fragment.stream === 'stderr') diagnostics = (diagnostics + fragment.text).slice(-1024) }, signal)
         } catch (error) { await program?.close(); throw error }
         try {
           await process.ready
@@ -244,7 +250,7 @@ export class Hosting {
     }
     const stop = control('stop_service', 'Revoke a service and stop its locally owned resource. Data and history are retained. An unknown resource remains explicitly unconfirmed.', {id: {type: 'string'}}, ['id'], async input => this.services.stop(input.id as string))
     const pause = control('pause_schedule', 'Pause future schedule occurrences. Accepted executions continue under their original limits.', {id: {type: 'string'}}, ['id'], async input => this.schedules.pause(input.id as string))
-    this.bindings = [start(web, 'http'), ...(workspace ? [start(native, 'process')] : []),
+    this.bindings = [start(web, 'http'), ...(workspace ? [start(processDefinition, 'process')] : []),
       control(connectName, `Connect a live service to machine IO. One consumer per service. With recipient, ${processProtocol} A resident execution retains its own state, while a prepared export starts fresh bounded work per message. This channel outlives the creating call/execution but ends at its original deadline, service stop or host shutdown; its request count is capped by the creating execution call allowance. Without recipient, deliver {service,connection,output} pages and {service,connection,closed:true,error?} to the caller input port for an authored protocol, ending with that execution. Returns a connection for explicitly recorded write_service calls. Listening holds no Tool slot and performs no inference. Frames and writes are limited to ${processIOBytes} UTF-8 bytes including the newline. Read pages are independent of message size. Connections are never silently restored.`,
         {id: {type: 'string'}, recipient: recipientSchema}, ['id'],
         (input, call) => this.connections.connect(input.id as string, call.id, call.signal, input.recipient as Recipient | undefined)),

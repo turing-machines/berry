@@ -9,6 +9,10 @@ import { stateTools } from '../machine/state.ts'
 import { contextTool } from './context.ts'
 import {workspaceBuildInput} from './build.ts'
 import { Processes } from '../adapters/computer/processes.ts'
+import {Computer} from '../adapters/computer/computer.ts'
+import {DockerSandbox, type SandboxConfiguration} from '../adapters/computer/sandbox.ts'
+import {MCP, type MCPConfiguration} from '../adapters/mcp/client.ts'
+import {stateSecrets} from './secrets.ts'
 import { processTools, commandPort } from '../adapters/computer/tools.ts'
 import { Browser } from '../adapters/browser/browser.ts'
 import {PublicHttp} from '../adapters/web/http.ts'
@@ -26,6 +30,8 @@ import { dirname, basename, resolve, relative, sep } from 'node:path'
 
 // Installed host code. An assembly selects these IDs; it cannot import code.
 export async function components(options?: Readonly<{ workspace: string; environment: Readonly<Record<string, string>>; state: string;
+  sandbox?: SandboxConfiguration; dockerEnvironment?: Readonly<Record<string, string>>;
+  mcp?: readonly MCPConfiguration[];
   web?: Readonly<{serperKey?: string}>;
   browser?: Readonly<{ headless: boolean; executablePath?: string; cdpEndpoint?: string }> }>,
   renderers:readonly UIRenderer[]=[htmlRenderer,a2uiRenderer,mcpAppRenderer,jsonRenderer]) {
@@ -34,6 +40,8 @@ export async function components(options?: Readonly<{ workspace: string; environ
     { id: 'text-report', version: '1', definition, step: report },
   ]
   let workspace: Workspace | undefined, processes: Processes | undefined, browser: Browser | undefined
+  let computer: Computer | undefined
+  let mcp: MCP | undefined
   if (options) {
     workspace = new Workspace(options.workspace)
     // Resolve the existing prefix too: a symlink must not place history in the workspace.
@@ -44,7 +52,13 @@ export async function components(options?: Readonly<{ workspace: string; environ
     if (!state || state !== '..' && !state.startsWith(`..${sep}`)) {
       throw new Error('Machine state must be outside the workspace')
     }
-    processes = new Processes(workspace, options.environment, new SystemClock())
+    const secrets = stateSecrets(physical(resolve(options.state)))
+    const sandbox = options.sandbox ? await DockerSandbox.open(options.sandbox, workspace.root, options.dockerEnvironment ?? options.environment) : undefined
+    computer = new Computer(options.environment, new SystemClock(), secrets, sandbox)
+    mcp = new MCP(options.mcp ?? [], computer, workspace, secrets, fetch)
+    bindings.push({id: 'mcp', version: mcp.version, tool: mcp.tool})
+    bindings.push({id: 'list_secrets', version: secrets.version, tool: secrets.tool})
+    processes = new Processes(workspace, options.environment, new SystemClock(), computer)
     bindings.push(...fileTools(workspace).map(tool => ({ id: tool.definition.name, version: workspace!.version, tool })),
       ...processTools(processes).map(tool => ({ id: tool.definition.name, version: processes!.version, tool,
         ...(tool.definition.name === 'exec' ? { port: commandPort } : {}) })))
@@ -54,7 +68,7 @@ export async function components(options?: Readonly<{ workspace: string; environ
         ...(options.browser?.cdpEndpoint ? { cdpEndpoint: options.browser.cdpEndpoint } : {}),
         ...(options.browser?.executablePath ? { executablePath: options.browser.executablePath } : {}) })
       bindings.push(...browser.tools.map(tool => ({ id: tool.definition.name, version: browser!.version, tool })))
-    } catch (error) { await processes.close(); await workspace.close(); throw error }
+    } catch (error) { await mcp.close(); await processes.close(); await workspace.close(); throw error }
   }
   const code = new JavaScript()
   const web = new PublicHttp()
@@ -65,7 +79,7 @@ export async function components(options?: Readonly<{ workspace: string; environ
   return { bindings: bindings as readonly Binding[],
     bind: (machine: Machine, grants?: readonly string[], configured?: ConfiguredExecutions): readonly Binding[] => {
       ui = new UIHost(machine, new SystemClock(), renderers)
-      hosting = new Hosting(machine, new SystemClock(), workspace, options?.environment, grants, ui.instanceScope)
+      hosting = new Hosting(machine, new SystemClock(), workspace, options?.environment, grants, ui.instanceScope, computer)
       communication = new Communication(machine, new SystemClock(), grants ?? [], configured)
       return [...bindings, ...hosting.bindings, ...ui.bindings, ...instanceTools(machine, ui.instanceScope), ...communication.bindings, ...stateTools(machine.state!, 'user'),
       contextTool({ atCall: machine.queries.atCall.bind(machine.queries), value: machine.value.bind(machine), describeState: machine.describeState.bind(machine) }), ...(workspace ? directoryTools(workspace, Object.freeze({
@@ -78,7 +92,7 @@ export async function components(options?: Readonly<{ workspace: string; environ
     ] : []),
     get resources() { return [...(browser ? [browser.view] : []), ...(communication ? [communication.resource] : []), ...(hosting ? [hosting.resource, hosting.scheduleResource] : []), ...(ui ? [ui.resource] : [])] }, async close(): Promise<void> {
     try { await communication?.observations.close() } finally { try { await ui?.close() } finally { try { await hosting?.schedules.close() } finally { try { await hosting?.resource.close?.() } finally { try { await code.close() } finally {
-      try { await browser?.close() } finally { try { await processes?.close() } finally { await workspace?.close() } }
+      try { await browser?.close() } finally { try { await mcp?.close() } finally { try { await processes?.close() } finally { await workspace?.close() } } }
     } } } } }
   } }
 }

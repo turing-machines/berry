@@ -5,7 +5,7 @@ import type { Clock } from '../../machine/control/clock.ts'
 import { Refusal } from '../workspace/workspace.ts'
 
 type Fragment = Readonly<{ stream: 'stdout' | 'stderr'; text: string }>
-export type Launch = Readonly<{ command: string; args?: readonly string[]; cwd: string; timeout: number | null; bytes: number; inputBytes?: number }>
+export type Launch = Readonly<{ command: string; args?: readonly string[]; cwd: string; timeout: number | null; bytes: number; inputBytes?: number; program?: string }>
 
 // A live host handle and bounded observations. Accepted calls remain in History.
 export class Process {
@@ -21,6 +21,7 @@ export class Process {
   readonly #closure: Promise<void>
   readonly #failed: Promise<never>
   readonly #reject: (error: Error) => void
+  readonly #cleanup: (() => Promise<void>) | undefined
   #stop: Promise<void> | undefined
   #writes: Promise<unknown> = Promise.resolve()
   #closed = false
@@ -34,8 +35,9 @@ export class Process {
   #bytes = 0
 
   constructor(launch: Launch, environment: Readonly<Record<string, string>>, clock: Clock,
-    emit?: (fragment: Fragment) => Promise<void>) {
+    emit?: (fragment: Fragment) => Promise<void>, filter?: () => {write(text: string): string; end(): string}, cleanup?: () => Promise<void>) {
     this.#clock = clock
+    this.#cleanup = cleanup
     this.#environment = environment
     this.#inputBytes = launch.inputBytes ?? 65536
     this.#child = spawn(launch.command, launch.args ?? [], { cwd: launch.cwd, env: environment,
@@ -59,6 +61,7 @@ export class Process {
     this.#child.once('exit', () => { void this.stop().catch(() => {}) })
     const streams = (['stdout', 'stderr'] as const).map(async stream => {
       const decoder = new StringDecoder('utf8')
+      const guard = filter?.()
       const publish = async (text: string) => {
         if (!text || this.#truncated) return
         if (this.#fragments.length >= 8192) { this.#truncated = true; void this.stop().catch(() => {}); return }
@@ -78,9 +81,13 @@ export class Process {
       try {
         for await (const value of this.#child[stream]) {
           const data = value as Buffer
-          for (let start = 0; start < data.length && !this.#truncated; start += 4096) await publish(decoder.write(data.subarray(start, start + 4096)))
+          for (let start = 0; start < data.length && !this.#truncated; start += 4096) {
+            const text = decoder.write(data.subarray(start, start + 4096))
+            await publish(guard ? guard.write(text) : text)
+          }
         }
-        await publish(decoder.end())
+        const tail = decoder.end()
+        await publish(guard ? guard.write(tail) + guard.end() : tail)
       } catch (error) {
         this.#failure ??= error instanceof Error ? error : new Error('Process output failed')
         void this.stop().catch(() => {})
@@ -184,6 +191,7 @@ export class Process {
   stop(): Promise<void> {
     if (this.#stop) return this.#stop
     this.#stop = (async () => {
+      try {
       const child = this.#child
       if (process.platform === 'win32') {
         if (child.pid && child.exitCode === null && child.signalCode === null) {
@@ -212,6 +220,7 @@ export class Process {
           await Promise.race([this.#closure, this.#clock.wait(1000, lifetime.signal).then(() => { throw new Error('Process closure not observed') })])
         } finally { lifetime.abort() }
       }
+      } finally {await this.#cleanup?.()}
     })()
     void this.#stop.catch(error => {
       this.#failure = error instanceof Error ? error : new Error('Process cleanup failed')

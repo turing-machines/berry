@@ -2,7 +2,7 @@ import {app, BrowserWindow, dialog, Menu, Tray, nativeImage, ipcMain, safeStorag
 import {join} from 'node:path'
 import {readFile, writeFile, rename, mkdir} from 'node:fs/promises'
 import {serveAssets} from './assets.mjs'
-import {DesktopMachine} from './machine.mjs'
+import {DesktopMachine, backendEnvironmentKeys} from './machine.mjs'
 import {Resident} from './resident.mjs'
 import {BrowserHost} from './browser.mjs'
 import {Presentations} from './presentations.mjs'
@@ -70,7 +70,8 @@ else {
       },
       disposed: view => browser.detach(view.window), failed: error => console.error('Presentation state:', error.message)})
     await presentations.restore()
-    const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP', 'PATHEXT', 'LANG', 'LC_ALL', 'BERRY_SERVER_PORT'].flatMap(key => process.env[key] ? [[key, process.env[key]]] : []))
+    const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP', 'PATHEXT', 'LANG', 'LC_ALL', ...backendEnvironmentKeys]
+      .flatMap(key => process.env[key] ? [[key, process.env[key]]] : []))
     machine = new DesktopMachine({directory: join(directory, 'machine'), origin: assets.url,
       runtime: join(process.resourcesPath, 'runtime'), environment, browserEndpoint, changed: () => {
         resident?.refresh(); presentations.broadcast('machine:status', machine.startup)

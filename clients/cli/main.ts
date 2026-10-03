@@ -9,12 +9,19 @@ import { bundleLimits, importBundle, validateBundleLimits } from '../../machine/
 import type { Json } from '../../machine/memory/value.ts'
 import { writeBundle } from './export.ts'
 import {acquirePackage, type PackageInput} from '../../composition/package.ts'
+import {captureCheckpoint, restoreCheckpoint, checkpointLimits} from '../../composition/checkpoint.ts'
+import {stateSecrets} from '../../composition/secrets.ts'
 
 const usage = `Usage: cli <command> [arguments]
   build <berry.yaml> <bundle>              Compile native content locally
   build-assembly <assembly.yaml> <bundle>  Compile machine configuration locally
   pack <file-or-https-url> <bundle>        Capture content into a portable package
   restore <archive> <empty-state>          Restore offline into empty storage
+  checkpoint <state> <workspace> <archive> Capture a stopped machine and workspace
+  restore-checkpoint <archive> <directory> Restore into an absent directory
+  secrets <state-file>                    List credential metadata locally
+  secret-set <state-file> <name>           Read {value,uses,hint?} privately from stdin
+  secret-remove <state-file> <name>        Remove a stored credential
   info | targets | preparations | installations | instances | unresolved
   admit <file-or-https-url>                Retain content without execution
   prepare <root> --permissions <JSON>      Bind exact resources and grants
@@ -54,11 +61,11 @@ try {
       args.splice(index, 2)
     }
     const command = args.shift() ?? ''
-    const arity: Record<string, readonly number[]> = {build: [2], 'build-assembly': [2], pack: [2], restore: [2], info: [0], targets: [0],
+    const arity: Record<string, readonly number[]> = {build: [2], 'build-assembly': [2], pack: [2], restore: [2], checkpoint: [3], 'restore-checkpoint': [2], secrets: [1], 'secret-set': [2], 'secret-remove': [2], info: [0], targets: [0],
       preparations: [0], installations: [0], instances: [0], unresolved: [0], admit: [1], prepare: [1], invoke: [2], start: [0],
       inspect: [1], calls: [1], wait: [1], read: [1], send: [1], resource: [1], value: [1], resume: [1], cancel: [1], select: [3], reconcile: [2], export: [1, 2]}
     if (!arity[command]?.includes(args.length)) throw new Error(usage)
-    const offline = ['build', 'build-assembly', 'pack', 'restore'].includes(command)
+    const offline = ['build', 'build-assembly', 'pack', 'restore', 'checkpoint', 'restore-checkpoint', 'secrets', 'secret-set', 'secret-remove'].includes(command)
     const allowed = [...(!offline || command === 'build' ? ['--url'] : []),
       ...(command === 'build' ? ['--catalog'] : []),
       ...(['pack', 'admit'].includes(command) ? ['--format', '--package', '--integrity'] : []),
@@ -117,6 +124,32 @@ try {
       const bytes = await acquire()
       await writeBundle(args[1]!, [bytes], abort.signal)
       result = {root: importBundle(bytes).root, file: args[1]}
+    } else if (['secrets', 'secret-set', 'secret-remove'].includes(command)) {
+      const vault = stateSecrets(args[0]!)
+      if (command === 'secrets') result = await vault.list()
+      else if (command === 'secret-remove') {await vault.remove(args[1]!); result = {name: args[1], removed: true}}
+      else {
+        if (process.stdin.isTTY) throw new Error('Supply a private JSON document through stdin; credential values must not be command-line arguments')
+        const chunks: Buffer[] = []; let size = 0
+        for await (const chunk of process.stdin) {
+          const bytes = Buffer.from(chunk)
+          if ((size += bytes.length) > 65536) throw new Error('Secret input exceeds 64 KiB')
+          chunks.push(bytes)
+        }
+        let entry: {value: string; uses: string[]; hint?: string}
+        try {entry = JSON.parse(Buffer.concat(chunks).toString('utf8')) as typeof entry}
+        catch {throw new Error('Secret input must be a valid JSON document')}
+        if (!entry || typeof entry !== 'object' || Object.keys(entry).some(key => !['value', 'uses', 'hint'].includes(key))) throw new Error('Secret input accepts value, uses and optional hint only')
+        await vault.set(args[1]!, entry.value, entry.uses, entry.hint)
+        result = {name: args[1], stored: true}
+      }
+    } else if (command === 'checkpoint') {
+      const bytes = await captureCheckpoint(args[0]!, args[1]!, abort.signal)
+      await writeBundle(args[2]!, [bytes], abort.signal)
+      result = {file: args[2], root: importBundle(bytes, checkpointLimits).root}
+    } else if (command === 'restore-checkpoint') {
+      if (statSync(args[0]!).size > checkpointLimits.bytes) throw new Error('Checkpoint byte limit exceeded')
+      result = await restoreCheckpoint(readFileSync(args[0]!), args[1]!, abort.signal)
     } else if (command === 'restore') {
       if (statSync(args[0]!).size > allowance.bytes) throw new Error('Bundle byte limit exceeded')
       const machine = await compose(args[1]!, [], 1, {bundle: readFileSync(args[0]!), bundleLimits: allowance})

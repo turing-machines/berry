@@ -4,9 +4,11 @@ import type { Tool, ToolResult } from '../../machine/control/tool.ts'
 import { digest, encode } from '../../machine/memory/value.ts'
 import { Workspace, Refusal } from '../workspace/workspace.ts'
 import { Process } from './process.ts'
+import {Computer} from './computer.ts'
+import type {Environment} from '../secrets/vault.ts'
 
 type Invocation = Parameters<Tool['execute']>[1]
-export type Command = Readonly<{ command: string; args?: readonly string[]; cwd?: string; timeout?: number; yield_time_ms?: number }>
+export type Command = Readonly<{ command: string; args?: readonly string[]; cwd?: string; environment?: Environment; timeout?: number; yield_time_ms?: number }>
 export type Input = Readonly<{ session_id: string; chars?: string; end?: boolean; terminate?: boolean; after?: number; yield_time_ms?: number }>
 type Session = Readonly<{ process: Process; cwd: string; deadline: number }>
 
@@ -14,22 +16,24 @@ type Session = Readonly<{ process: Process; cwd: string; deadline: number }>
 export class Processes {
   static readonly maxWait = 30000
   readonly version: string
-  readonly platform = process.platform
-  readonly runtime = process.execPath
+  get platform() {return this.#computer.platform}
+  get runtime() {return this.#computer.runtime}
+  get description() {return this.#computer.description}
   readonly #workspace: Workspace
-  readonly #environment: Readonly<Record<string, string>>
+  readonly #computer: Computer
   readonly #clock: Clock
   readonly #sessions = new Map<string, Session>()
   readonly #live = new Set<Process>()
   readonly #operations = new Map<AbortController, Promise<ToolResult>>()
   readonly #failures: Error[] = []
   #closed = false
+  #starting = 0
 
-  constructor(workspace: Workspace, environment: Readonly<Record<string, string>>, clock: Clock) {
+  constructor(workspace: Workspace, environment: Readonly<Record<string, string>>, clock: Clock, computer = new Computer(environment, clock)) {
     this.#workspace = workspace
-    this.#environment = Object.freeze({ ...environment })
+    this.#computer = computer
     this.#clock = clock
-    this.version = digest(encode({ implementation: 2, platform: this.platform, runtime: this.runtime, workspace: workspace.version, environment,
+    this.version = digest(encode({ implementation: 2, platform: this.platform, runtime: this.runtime, workspace: workspace.version, computer: computer.version,
       timeout: 900000, finiteTimeout: 30000, maxWait: Processes.maxWait, bytes: 1048576, finiteBytes: 65536, capacity: 8, retained: 32, grace: 100, cleanup: 1000 }))
   }
 
@@ -43,15 +47,17 @@ export class Processes {
       const cwd = await this.#workspace.directory(args.cwd ?? '.')
       signal.throwIfAborted()
       if (this.#closed) throw new Refusal('Computer is closed')
-      if (this.#live.size >= 8) throw new Refusal('Computer process capacity reached')
+      if (this.#live.size + this.#starting >= 8) throw new Refusal('Computer process capacity reached')
       let sequence = 0
       const deadline = this.#clock.now() + timeout
-      const process = new Process({ command: args.command, ...(args.args ? { args: args.args } : {}), cwd, timeout,
-        bytes: yielded ? 1048576 : 65536 }, this.#environment, this.#clock,
+      this.#starting++
+      let process: Process
+      try {process = await this.#computer.start({ command: args.command, ...(args.args ? { args: args.args } : {}), cwd, timeout,
+        bytes: yielded ? 1048576 : 65536 }, args.environment,
       yielded ? undefined : async fragment => {
         signal.throwIfAborted()
         await call.port?.emit({ id: `${call.id}:${++sequence}`, kind: 'message', content: fragment })
-      })
+      }, signal)} finally {this.#starting--}
       this.#live.add(process)
       const settled = () => { this.#live.delete(process); if (process.cleanupFailure) this.#failures.push(process.cleanupFailure) }
       void process.done.then(settled, settled)

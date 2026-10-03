@@ -31,6 +31,8 @@ components:
   - write_file
   - edit_file
   - exec
+  - list_secrets
+  - mcp
   - write_stdin
   - inspect_services
   - stop_service
@@ -86,6 +88,8 @@ permissions:
   - write_file
   - edit_file
   - exec
+  - list_secrets
+  - mcp
   - write_stdin
   - inspect_services
   - stop_service

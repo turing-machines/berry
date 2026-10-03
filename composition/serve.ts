@@ -4,6 +4,8 @@ import { Host } from './host.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { fileURLToPath } from 'node:url'
 import { readFileSync } from 'node:fs'
+import {usageResource} from './usage.ts'
+import {hostConfiguration} from './host-configuration.ts'
 
 const args = process.argv.slice(2)
 const bundleIndex = args.indexOf('--bundle')
@@ -17,7 +19,7 @@ try {
   const token = process.env.BERRY_SERVER_TOKEN
   if (!token) throw new Error('BERRY_SERVER_TOKEN is required')
   const port = Number(process.env.BERRY_SERVER_PORT ?? '8080')
-  installed = await components({ workspace: workspace ?? process.cwd(), state,
+  installed = await components({ workspace: workspace ?? process.cwd(), state, ...hostConfiguration(process.env),
     ...(process.env.SERPER_API_KEY ? {web: {serperKey: process.env.SERPER_API_KEY}} : {}),
     environment: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8',
       ...Object.fromEntries(['SystemRoot', 'TEMP', 'TMP', 'PATHEXT'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : [])) } })
@@ -27,13 +29,13 @@ try {
   }
   const bytes = bundlePath ? readFileSync(bundlePath)
     : await buildAssembly(declaration ?? fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url)))
-  const { machine, assembly } = await openAssembly(state, bytes, installed.bind, keys, fetch, installed.code, installed.environment, installed.files)
+  const { machine, assembly } = await openAssembly(state, bytes, installed.bind, keys, fetch, installed.code, installed.environment, installed.files, process.env.BERRY_BUDGET_USD)
   let executionId: string | undefined
   try {
     executionId = (await startAssembly(machine, assembly, Date.now()))
     host = new Host(machine, { entry: assembly.entry, limits: assembly.limits, token,
       ...(process.env.BERRY_CLIENT_ORIGIN === undefined ? {} : { clientOrigin: process.env.BERRY_CLIENT_ORIGIN }),
-      ...(executionId === undefined ? {} : { executionId }) }, new SystemClock(), installed.resources)
+      ...(executionId === undefined ? {} : { executionId }) }, new SystemClock(), [...installed.resources, usageResource(assembly.usage)])
   } catch (error) {
     await machine.close()
     throw error

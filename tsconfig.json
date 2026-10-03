@@ -4,6 +4,7 @@
     "lib": ["ES2024", "DOM", "ESNext.Array"],
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
+    "paths": {"@modelcontextprotocol/sdk/client/streamableHttp.js": ["./adapters/mcp/sdk.d.ts"]},
     "allowImportingTsExtensions": true,
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true,

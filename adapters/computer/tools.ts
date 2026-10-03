@@ -2,6 +2,7 @@ import type { Tool } from '../../machine/control/tool.ts'
 import { validateInput, type Schema } from '../../machine/control/tool-definition.ts'
 import { Processes, type Command, type Input } from './processes.ts'
 import { workspacePath } from '../workspace/workspace.ts'
+import {environmentSchema} from '../secrets/vault.ts'
 
 export const commandPort = { input: false, output: true, limits: { messages: 4096, bytes: 1048576, pending: 1 } }
 
@@ -9,6 +10,7 @@ const waitSchema: Schema = { type: 'integer', minimum: 0, maximum: Number.MAX_SA
   description: `Maximum requested wait for this response in milliseconds, not the process lifetime. The host returns within ${Processes.maxWait} ms even when a larger wait is requested. Omit for the default wait. A running result is normal: continue observing the returned session_id and cursor without resending chars or restarting the command.` }
 
 export const commandProperties: Readonly<Record<string, Schema>> = {
+  environment: environmentSchema,
   command: {type: 'string', description: 'One executable name or path. Put flags and operands in args. No implicit shell; explicitly select an installed shell for shell syntax.'},
   args: {type: 'array', items: {type: 'string'}, description: 'Arguments after the executable; never include the command again. For command="node", use ["script.js"] or ["-e", "JavaScript"]. For command="bash", ["-lc", "..."] explicitly runs shell syntax.'},
   cwd: {...workspacePath, description: workspacePath.description + ' Omit cwd or pass an empty string to use the root.'},
@@ -18,7 +20,7 @@ export function processTools(processes: Processes): readonly Tool[] {
   const exec: Tool = {
     definition: {
       name: 'exec',
-      description: `Run an executable with an argument array in the workspace. Host platform: ${processes.platform}. Available Node runtime: ${JSON.stringify(processes.runtime)}. Use that executable directly with args:["-e","JavaScript"] or a script path; no shell or separately installed runtime is required. cwd defaults to the workspace root; it may be relative to that root or absolute within it. No implicit shell. Without yield_time_ms, stdin closes; commands with timeout above 30000 return a session_id after at most 1000 ms. Explicit yield_time_ms also creates a session and keeps stdin open and runs until exit, termination, its fixed timeout, output limit or host shutdown. Sessions share this computer. Inspect exitCode to judge success.`,
+      description: `Run an executable with an argument array in the workspace. Execution platform: ${processes.platform}. Node runtime: ${JSON.stringify(processes.runtime)}. Use that executable with args:["-e","JavaScript"] or a script path; the configured environment must supply it. ${processes.description} cwd defaults to the workspace root; it may be relative to that root or absolute within it. No implicit shell. Without yield_time_ms, stdin closes; commands with timeout above 30000 return a session_id after at most 1000 ms. Explicit yield_time_ms also creates a session and keeps stdin open and runs until exit, termination, its fixed timeout, output limit or host shutdown. Sessions share this computer. Inspect exitCode to judge success.`,
       input: { type: 'object', properties: {
         ...commandProperties,
         timeout: { type: 'integer', minimum: 1, maximum: 900000, description: 'Fixed process lifetime in milliseconds. Values above 30000 return a session_id automatically; use write_stdin to observe completion.' },

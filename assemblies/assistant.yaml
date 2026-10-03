@@ -60,6 +60,8 @@ components:
   - write_file
   - edit_file
   - exec
+  - list_secrets
+  - mcp
   - write_stdin
   - browser_navigate
   - browser_navigate_back
@@ -141,6 +143,8 @@ permissions:
   - write_file
   - edit_file
   - exec
+  - list_secrets
+  - mcp
   - write_stdin
   - browser_navigate
   - browser_navigate_back

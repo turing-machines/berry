@@ -63,6 +63,7 @@ function allowed(from: string, to: string): boolean {
     || from.startsWith('adapters/code/') && to === 'quickjs-emscripten'
     || from.startsWith('adapters/browser/') && (['@playwright/mcp', 'playwright-core'].includes(to) || to.startsWith('@modelcontextprotocol/sdk/'))
     || from.startsWith('adapters/mcp-app/') && to === '@modelcontextprotocol/sdk/types.js'
+    || from.startsWith('adapters/mcp/') && (to.startsWith('@modelcontextprotocol/sdk/') || ['ajv', 'ajv/dist/2020.js', 'ajv-formats/dist/formats.js'].includes(to))
     || from.startsWith('adapters/ag-ui/') && to === '@ag-ui/core/schemas'
     || (from.startsWith('adapters/a2ui/') || from.startsWith('adapters/json-render/')) && ['ajv/dist/2020.js', 'ajv-formats/dist/formats.js'].includes(to)
     || from.startsWith('adapters/anthropic/') && to === '@anthropic-ai/sdk'

@@ -174,6 +174,35 @@ test('desktop startup reports a missing runtime dependency instead of hiding its
   assert.equal(machine.status, 'Failed')
 })
 
+test('desktop forwards host capability configuration without persisting it as the program environment', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'berry-desktop-config-'))
+  const runtime = join(directory, 'runtime'), profile = join(directory, 'profile')
+  const bin = join(runtime, 'node', ...(process.platform === 'win32' ? [] : ['bin']))
+  mkdirSync(join(runtime, 'host/composition'), {recursive: true})
+  mkdirSync(join(bin, '..'), {recursive: true})
+  symlinkSync(join(process.execPath, '..'), bin, 'junction')
+  writeFileSync(join(runtime, 'host/composition/desktop-host.ts'), `
+    import {writeFileSync} from 'node:fs'
+    import {join} from 'node:path'
+    process.on('message', message => {
+      if (message.type === 'stop') process.exit(0)
+      if (message.type === 'boot') {
+        const keys = ['BERRY_HOST_CONFIG', 'BERRY_BUDGET_USD', 'DOCKER_CONTEXT', 'UNGRANTED_VARIABLE']
+        writeFileSync(join(process.argv[2], 'observed.json'), JSON.stringify(Object.fromEntries(keys.map(key => [key, process.env[key] ?? null]))))
+        process.send({type:'ready',connection:{url:'http://127.0.0.1:1',token:'x'.repeat(32),machineId:'fixture',pid:process.pid}})
+      }
+    })
+  `)
+  const {DesktopMachine} = await import(new URL('../clients/desktop/machine.mjs', import.meta.url).href)
+  const environment = {BERRY_HOST_CONFIG: join(directory, 'host.yaml'), BERRY_BUDGET_USD: '5', DOCKER_CONTEXT: 'fixture', UNGRANTED_VARIABLE: 'excluded'}
+  const machine = new DesktopMachine({directory: profile, runtime, origin: 'http://127.0.0.1:1', environment,
+    credentials: async () => ({openrouter: 'unused'})})
+  t.after(async () => {await machine.stop(); rmSync(directory, {recursive: true, force: true})})
+  await machine.ensure()
+  assert.deepEqual(JSON.parse(readFileSync(join(profile, 'observed.json'), 'utf8')), {...environment, UNGRANTED_VARIABLE: null})
+  assert.deepEqual(JSON.parse(readFileSync(join(profile, 'host.json'), 'utf8')), {})
+})
+
 test('desktop awaits backend readiness past the old deadline, shares startup and exposes actual phases', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'berry-desktop-readiness-'))
   const runtime = join(directory, 'runtime'), profile = join(directory, 'profile')

@@ -1,0 +1,101 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {History} from '../machine/history/history.ts'
+import {State} from '../machine/history/state.ts'
+import {MemoryStore} from '../adapters/stores/memory.ts'
+import {Usage} from '../machine/usage.ts'
+import {modelCost, addUSD, atLeastUSD} from '../machine/models/cost.ts'
+import {ModelCatalog} from '../machine/models/catalog.ts'
+import {parseModelCatalog} from '../composition/models.ts'
+import type {Tool} from '../machine/control/tool.ts'
+
+const catalog = parseModelCatalog(readFileSync(new URL('../assemblies/models.yaml', import.meta.url), 'utf8'))
+const descriptor = catalog.models.find(d => d.connection === 'openrouter-gpt-6-luna')!
+const call = (id: string) => ({id, signal: new AbortController().signal})
+const response = {isError: false, content: {usage: {prompt_tokens: 1000000, completion_tokens: 0}}}
+const operation: Tool = {definition: {name: 'generate', description: 'Usage fixture'}, execute: async () => response}
+
+test('catalog costs preserve decimal precision, cache buckets, prompt tiers and unknown evidence', () => {
+  assert.equal(addUSD('0.00000000000001', '100.20'), '100.20000000000001')
+  assert.equal(addUSD('0.0', '0'), '0')
+  assert.ok(atLeastUSD('0.300', addUSD('0.1', '0.2')))
+  assert.throws(() => addUSD('NaN', '0'))
+  assert.throws(() => addUSD('-1', '0'))
+  assert.equal(modelCost(descriptor, {prompt_tokens: 100, completion_tokens: 0}).usd, '0.00001')
+  assert.equal(modelCost(descriptor, response.content.usage).usd, '0.2')
+  const priced = {...descriptor, pricing: [
+    {quantity: 'input_tokens', unit: 'million_tokens', currency: 'USD', amount: '2'},
+    {quantity: 'output_tokens', unit: 'million_tokens', currency: 'USD', amount: '5'},
+    {quantity: 'input_cache_read', unit: 'million_tokens', currency: 'USD', amount: '0.2'},
+    {quantity: 'input_cache_write', unit: 'million_tokens', currency: 'USD', amount: '2.5'},
+  ]}
+  const chat = modelCost(priced, {prompt_tokens: 1000000, completion_tokens: 100000,
+    prompt_tokens_details: {cached_tokens: 500000, cache_write_tokens: 100000}})
+  const messages = modelCost(priced, {input_tokens: 400000, output_tokens: 100000,
+    cache_read_input_tokens: 500000, cache_creation_input_tokens: 100000})
+  assert.equal(chat.usd, '1.65')
+  assert.deepEqual(chat, messages)
+  for (const usage of [null, {}, {prompt_tokens: 10}, {prompt_tokens: 1, completion_tokens: -1},
+    {prompt_tokens: 1, completion_tokens: 0, prompt_tokens_details: {cached_tokens: 2}}])
+    assert.equal(modelCost(descriptor, usage).usd, null)
+  assert.equal(modelCost({...descriptor, pricing: null}, response.content.usage).usd, null)
+})
+
+test('one catalog boundary meters generation and classification and retains totals across export and reopen', async t => {
+  const history = await History.open(new MemoryStore(), () => 'usage'), state = new State(history)
+  t.after(() => history.close())
+  const usage = new Usage(state, history.revision, '0.2')
+  assert.equal(descriptor.operation, 'generation')
+  if (descriptor.operation !== 'generation') throw new Error('Fixture requires generation')
+  const classification = catalog.models.find(d => d.operation === 'classification')!
+  if (classification.operation !== 'classification') throw new Error('Fixture requires classification')
+  let dispatches = 0
+  const fixture = {...operation, prepare: () => null, execute: async () => { dispatches++; return response }}
+  const bound = new ModelCatalog([{descriptor, generation: fixture}, {descriptor: classification, classification: fixture}], [], usage)
+  const generation = bound.resolve({provider: descriptor.provider, id: descriptor.id}, {operation: 'generation', tools: false, structured_output: false})
+  assert.equal((await generation.generation.execute(null, call('one'))).isError, false)
+  const classify = bound.resolve({provider: classification.provider, id: classification.id}, {operation: 'classification'})
+  assert.equal((await classify.classification.execute(null, call('two'))).isError, true)
+  assert.equal(dispatches, 1)
+  const before = await usage.read()
+  assert.equal((before as {usd: string}).usd, '0.2')
+  const restored = await History.open(new MemoryStore(), () => 'unused', {bundle: await history.export()})
+  t.after(() => restored.close())
+  const reopened = new Usage(new State(restored), restored.revision, '0.2')
+  assert.deepEqual(await reopened.read(), before)
+  assert.equal((await reopened.bind(descriptor, fixture).execute(null, call('three'))).isError, true)
+  assert.equal(dispatches, 1)
+})
+
+test('parallel dispatches settle once; unknown effects stop a configured threshold without replay', async t => {
+  const history = await History.open(new MemoryStore(), () => 'concurrent-usage')
+  t.after(() => history.close())
+  const state = new State(history), usage = new Usage(state, history.revision, '1')
+  const gate = Promise.withResolvers<void>(), entered = Promise.withResolvers<void>()
+  let dispatches = 0
+  const bound = usage.bind(descriptor, {...operation, execute: async () => {
+    if (++dispatches === 2) entered.resolve()
+    await gate.promise
+    return response
+  }})
+  const first = bound.execute(null, call('first')), second = bound.execute(null, call('second'))
+  await entered.promise
+  assert.equal((await usage.read() as {pending: number}).pending, 2)
+  gate.resolve()
+  await Promise.all([first, second])
+  const report = await usage.read() as {usd: string; completed: number; unknown: number; pending: number}
+  assert.equal(report.usd, '0.4')
+  assert.equal(report.completed, 2)
+  assert.equal(report.unknown, 0)
+  assert.equal(report.pending, 0)
+  assert.equal((await bound.execute(null, call('first'))).isError, true)
+  assert.equal(dispatches, 2)
+  const lost = usage.bind(descriptor, {...operation, execute: async () => {throw new Error('Transport lost after dispatch')}})
+  await assert.rejects(lost.execute(null, call('lost')), /Transport lost/)
+  assert.equal((await usage.read() as {unknown: number}).unknown, 1)
+  assert.equal((await bound.execute(null, call('after-loss'))).isError, true)
+  assert.equal(dispatches, 2)
+  const reopen = new Usage(new State(history), history.revision, '1')
+  assert.equal((await reopen.read() as {unknown: number}).unknown, 1)
+})

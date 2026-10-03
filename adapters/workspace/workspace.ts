@@ -4,7 +4,7 @@ import { lstat, open, opendir, mkdtemp, mkdir, link, rename, rm } from 'node:fs/
 import { createHash } from 'node:crypto'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { digest, encode } from '../../machine/memory/value.ts'
-import { buildDirectory, readDirectory, directoryName, DirectoryBudget, type Directory } from './directory.ts'
+import { buildDirectory, readDirectory, directoryName, DirectoryBudget, directoryAllowance, type Directory, type DirectoryAllowance } from './directory.ts'
 import type { Schema } from '../../machine/control/tool-definition.ts'
 
 export const workspacePath: Schema = {type: 'string', description: 'Path relative to the workspace root, or an absolute path inside it. Use "." for the root. A relative name such as "workspace" names a child directory, not the root.'}
@@ -78,14 +78,14 @@ export class Workspace {
     return { path, entries, truncated }
   }
 
-  async bytes(path: string, signal: AbortSignal) {
+  async bytes(path: string, signal: AbortSignal, maxBytes = this.maxBytes) {
     const target = await this.path(path)
     signal.throwIfAborted()
     const handle = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     try {
       const before = await handle.stat()
-      if (!before.isFile() || before.size > this.maxBytes) throw new Refusal('Expected a regular file of at most 1 MiB')
-      const buffer = Buffer.alloc(this.maxBytes + 1)
+      if (!before.isFile() || before.size > maxBytes) throw new Refusal(`Expected a regular file of at most ${maxBytes / 1048576} MiB (${maxBytes} bytes)`)
+      const buffer = Buffer.alloc(Math.min(maxBytes + 1, before.size + 1))
       let bytes = 0
       while (bytes < buffer.length) {
         signal.throwIfAborted()
@@ -94,7 +94,7 @@ export class Workspace {
         bytes += read.bytesRead
       }
       const after = await handle.stat(), current = await lstat(target)
-      if (bytes > this.maxBytes) throw new Refusal('File exceeds 1 MiB')
+      if (bytes > maxBytes) throw new Refusal(`File exceeds ${maxBytes / 1048576} MiB (${maxBytes} bytes)`)
       if (before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs
         || current.dev !== after.dev || current.ino !== after.ino) throw new Refusal('File changed during read')
       const content = buffer.subarray(0, bytes)
@@ -210,9 +210,10 @@ export class Workspace {
     })
   }
 
-  capture(path: string, signal: AbortSignal): Promise<Uint8Array> {
+  capture(path: string, signal: AbortSignal, allowance: DirectoryAllowance = directoryAllowance): Promise<Uint8Array> {
     return this.#serialize(async () => {
-      const budget = new DirectoryBudget()
+      const {bundle: _, ...limits} = allowance
+      const budget = new DirectoryBudget(limits)
       const capture = async (path: string, depth: number): Promise<Directory> => {
         signal.throwIfAborted()
         const target = await this.directory(path), before = await lstat(target)
@@ -229,7 +230,7 @@ export class Workspace {
           const child = join(path, name), stat = await lstat(await this.path(child))
           if (stat.isDirectory()) children.push({ name, value: await capture(child, depth + 1) })
           else {
-            const file = await this.bytes(child, signal)
+            const file = await this.bytes(child, signal, limits.fileBytes)
             budget.file(file.bytes)
             children.push({ name, value: { type: 'file', blob: file.content.toString('base64'), executable: Boolean(file.mode & 0o111) } })
           }
@@ -242,14 +243,14 @@ export class Workspace {
       }
       const tree = await capture(path, 0)
       signal.throwIfAborted()
-      return buildDirectory(tree)
+      return buildDirectory(tree, allowance)
     })
   }
 
-  restore(path: string, bundle: Uint8Array, signal: AbortSignal) {
+  restore(path: string, bundle: Uint8Array, signal: AbortSignal, allowance: DirectoryAllowance = directoryAllowance) {
     signal.throwIfAborted()
     // Validate the entire graph and expansion allowance before creating anything.
-    const { directory, root, ...totals } = readDirectory(bundle)
+    const { directory, root, ...totals } = readDirectory(bundle, allowance)
     return this.#serialize(async () => {
       const absent = async () => {
         const target = await this.path(path, true)
