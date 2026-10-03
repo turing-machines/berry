@@ -3,7 +3,7 @@ import { delimiter, dirname, join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { components } from './components.ts'
-import { buildAssembly, openAssembly, startAssembly } from './assembly.ts'
+import { assemblyComponents, buildAssembly, openAssembly, startAssembly } from './assembly.ts'
 import { Host } from './host.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { Reset } from './reset.ts'
@@ -41,18 +41,18 @@ try {
   do {
     await reset.complete()
     mkdirSync(workspace, { recursive: true })
+    const bytes = await buildAssembly(fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url)))
     progress('components')
     installed = await components({ workspace, state, environment, ...hostConfiguration(process.env), browser: { headless: false, cdpEndpoint: boot.browserEndpoint },
-      ...(boot.credentials.serper ? {web: {serperKey: boot.credentials.serper}} : {}) })
+      ...(boot.credentials.serper ? {web: {serperKey: boot.credentials.serper}} : {}) }, undefined, assemblyComponents(bytes))
     progress('assembly')
-    const bytes = await buildAssembly(fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url)))
     progress('history')
     const { machine, assembly } = await openAssembly(state, bytes, installed.bind, boot.credentials, fetch, installed.code, installed.environment, installed.files, process.env.BERRY_BUDGET_USD)
     try {
       progress('restoring')
       const executionId = await startAssembly(machine, assembly, Date.now(), true)
       host = new Host(machine, { entry: assembly.entry, limits: assembly.limits, token, clientOrigin: origin,
-        ...(executionId ? { executionId } : {}) }, new SystemClock(), [...installed.resources, usageResource(assembly.usage)],
+        ...(executionId ? { executionId } : {}) }, new SystemClock(), [...installed.resources(machine), usageResource(assembly.usage)],
       () => reset.request(machine.id, machine.generation))
     } catch (error) { await machine.close(); throw error }
     progress('services')

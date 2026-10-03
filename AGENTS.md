@@ -92,6 +92,24 @@ rationale, primary evidence, and decision criteria.
 
 ## Current development decision: a fresh implementation
 
+Component assembly (2026-10-03): a component is a runtime implementation; an
+extension is an independently installable distribution supplying components and
+possibly content. The built-in browser is a component, not an installed extension.
+`composition/component.ts` owns selected dependency construction and reverse
+cleanup. Host owners and per-Machine binding owners have separate scopes;
+preflight releases its own scope, and `resources(machine)` requires the exact
+owner. Shared host surfaces are borrowed and closed by their component. Factories
+remain trusted host code, not a sandbox or a dynamic package installer. Model
+providers contribute pure normalization and connection construction; generation
+and classification remain the supported operation contracts. `access` in host
+configuration creates opt-in named MCP/mail connection views, selected and granted
+through ordinary assemblies. Adding an unrelated account preserves a view's
+identity; replacing its configuration does not redirect accepted work. Scoped
+mail also checks the caller's own recipient grants before provider access.
+Aggregate bindings retain their original contracts. See [Assembly](docs/ASSEMBLY.md)
+and `tests/components.test.ts`; no new extension installation, media job runtime,
+live component replacement or schedule delegation policy is implied.
+
 Legacy capabilities 6–7 completion (2026-10-03): an optional sandbox.workspaceMB
 binds the shared workspace to a separately provisioned bounded ext4 filesystem
 on Linux. The OS enforces bytes and inodes for all writers; directory scans and

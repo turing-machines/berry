@@ -25,6 +25,9 @@ import { MemoryStore } from '../adapters/stores/memory.ts'
 import type { Store } from '../machine/history/store.ts'
 import type {ConfiguredExecutions} from './communication.ts'
 import {Usage} from '../machine/usage.ts'
+import type {MachineBindingFactory} from './component-bindings.ts'
+import type {ModelProvider} from './model-provider.ts'
+import {modelProviders} from './model-providers.ts'
 
 type Declaration = Readonly<{
   models?: Readonly<{ catalog: string; connections: readonly string[] }>
@@ -78,7 +81,7 @@ function validateConfiguration(data: Pick<Declaration, 'entry' | 'startup' | 'pe
     throw new Error('Assembly installation and component names collide: ' + id)
 }
 
-export async function buildAssembly(path: string): Promise<Uint8Array> {
+export async function buildAssembly(path: string, providers: readonly ModelProvider[] = modelProviders): Promise<Uint8Array> {
   const data = immutable(parseYaml(readFileSync(path, 'utf8'), 'Invalid assembly YAML')) as Declaration
   if (!isObject(data)
     || Object.keys(data).some(key => !['models', 'components', 'installations', 'entry', 'startup', 'permissions', 'limits'].includes(key))
@@ -92,7 +95,7 @@ export async function buildAssembly(path: string): Promise<Uint8Array> {
 
   const memory = new Memory()
   const relative = (file: string) => resolve(dirname(path), file)
-  const catalog = data.models ? parseModelCatalog(readFileSync(relative(data.models.catalog), 'utf8'), data.models.connections) : undefined
+  const catalog = data.models ? parseModelCatalog(readFileSync(relative(data.models.catalog), 'utf8'), data.models.connections, providers) : undefined
   const installations: Record<string, Reference> = Object.create(null)
   for (const [id, manifest] of Object.entries(data.installations ?? {})) {
     const content = importBundle(await buildFile(relative(manifest), data.components ?? []))
@@ -118,26 +121,33 @@ function readAssembly(bytes: Uint8Array) {
   return { memory, data }
 }
 
+// Host construction uses the retained declaration before activating facilities.
+// These names select contributions; they do not grant execution authority.
+export function assemblyComponents(bytes: Uint8Array): readonly string[] {
+  return Object.freeze([...readAssembly(bytes).data.components])
+}
+
 // Machine-bound capabilities receive the actual owner before native binding or
 // installation recovery. No placeholder Tool can enter an accepted composition.
-export async function openAssembly(path: string | Store, bytes: Uint8Array, installed: readonly Binding[] | ((machine: Machine, grants: readonly string[], configured: ConfiguredExecutions) => readonly Binding[]), keys: Parameters<typeof models>[1], send: typeof fetch, runtime?: CodeRuntime,
+export async function openAssembly(path: string | Store, bytes: Uint8Array, installed: readonly Binding[] | MachineBindingFactory, keys: Parameters<typeof models>[1], send: typeof fetch, runtime?: CodeRuntime,
   environment: ReadonlyMap<string, string> = new Map(), files?: BuildFiles, budgetUSD?: string) {
   const content = readAssembly(bytes), { data, memory } = content
   const snapshot = new Map(environment)
+  const providers = typeof installed === 'function' ? installed.providers ?? modelProviders : modelProviders
   let assembly!: Assembly
-  const bind = (machine: Machine) => {
+  const bind = async (machine: Machine) => {
     // Only host Steps need a configured entry. Prepared applications are
     // discovered through selections by the ordinary communication owner.
     const configured: ConfiguredExecutions = {version: address({entry: data.entry, permissions: data.permissions}),
       entries: () => assembly?.entrySelection === undefined && assembly?.entry ? [{name: data.entry!, ...assembly.entry}] : []}
-    const supplied = typeof installed === 'function' ? installed(machine, data.permissions, configured) : installed
+    const supplied = typeof installed === 'function' ? await installed(machine, data.permissions, configured) : installed
     const external = new Set([...supplied.filter(binding => 'tool' in binding).map(binding => binding.id),
-      ...(data.models ? readModelCatalog(memory.get(data.models.$ref)).models.map(model => model.connection) : [])])
+      ...(data.models ? readModelCatalog(memory.get(data.models.$ref), undefined, providers).models.map(model => model.connection) : [])])
     const permissions = data.permissions.filter(id => external.has(id) && !developmentNames.includes(id))
     const tools = data.components.some(id => developmentNames.includes(id))
       ? developmentTools(developmentAccess(machine), permissions, data.limits, new SystemClock(), permissions, files) : []
     const usage = new Usage(machine.state!, machine.revision, budgetUSD)
-    assembly = bindAssembly(bytes, content, [...supplied, ...tools], usage, keys, send, runtime, snapshot)
+    assembly = bindAssembly(bytes, content, [...supplied, ...tools], usage, keys, send, runtime, snapshot, providers)
     return assembly.bindings
   }
   const load: CompositionLoader = (...args) => assembly.load(...args)
@@ -145,17 +155,31 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
   const options = {load}
   // Factories only assemble bindings. Validate their actual contracts using an
   // in-memory Machine before opening user storage; then bind the real owner.
-  const candidate = await compose(new MemoryStore(), bind, data.limits.concurrency, options)
-  await candidate.close()
-  const machine = await compose(path, bind, data.limits.concurrency, options)
-  assembly = await initializeAssembly(machine, assembly)
-  return { machine, assembly }
+  const release = (machine: Machine) => typeof installed === 'function' ? installed.release?.(machine) : undefined
+  const open = async (storage: string | Store) => {
+    let owner: Machine | undefined
+    try {return await compose(storage, machine => {owner = machine; return bind(machine)}, data.limits.concurrency, options)}
+    catch (error) {
+      if (owner) try {await release(owner)} catch (cleanup) {throw new AggregateError([error, cleanup], 'Assembly binding and cleanup failed')}
+      throw error
+    }
+  }
+  const candidate = await open(new MemoryStore())
+  try {await release(candidate)} finally {await candidate.close()}
+  const machine = await open(path)
+  try {
+    assembly = await initializeAssembly(machine, assembly)
+    return { machine, assembly }
+  } catch (error) {
+    try {await release(machine)} catch (cleanup) {throw new AggregateError([error, cleanup], 'Assembly initialization and cleanup failed')}
+    throw error
+  }
 }
 
 function bindAssembly(bytes: Uint8Array, { memory, data }: ReturnType<typeof readAssembly>, installed: readonly Binding[],
   usage: Usage,
   keys: Parameters<typeof models>[1], send: typeof fetch, runtime?: CodeRuntime,
-  environment: ReadonlyMap<string, string> = new Map()): Assembly {
+  environment: ReadonlyMap<string, string> = new Map(), providers: readonly ModelProvider[] = modelProviders): Assembly {
 
   const supplied = new Map(installed.map(binding => [binding.id, binding]))
   if (supplied.size !== installed.length) throw new Error('Duplicate installed component ID')
@@ -164,7 +188,7 @@ function bindAssembly(bytes: Uint8Array, { memory, data }: ReturnType<typeof rea
     if (!binding) throw new Error(`Component is not installed: ${id}`)
     return binding
   })
-  const catalog = data.models ? connectModels(readModelCatalog(memory.get(data.models.$ref)), keys, send, true, usage) : new ModelCatalog([])
+  const catalog = data.models ? connectModels(readModelCatalog(memory.get(data.models.$ref), undefined, providers), keys, send, true, usage, providers) : new ModelCatalog([])
   // Content is prepared under the same scoped loader used by ordinary installs.
   // Host entry selection does not change a bundle's declared launcher or flow.
   const steps = new Set(code.filter(binding => !('tool' in binding)).map(binding => binding.id))

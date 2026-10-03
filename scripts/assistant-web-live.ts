@@ -45,7 +45,7 @@ const {machine} = opened
 const assembly = {...opened.assembly, limits: {calls: 192, steps: 512, concurrency: 2, timeout: 600000}}
 const id = (await startAssembly(machine, assembly, Date.now()))!
 const host = new Host(machine, {entry: assembly.entry, limits: assembly.limits,
-  token: randomBytes(32).toString('hex'), executionId: id}, new SystemClock(), installed.resources)
+  token: randomBytes(32).toString('hex'), executionId: id}, new SystemClock(), installed.resources(machine))
 const browser = await chromium.launch({headless: true, channel: 'chromium'})
 const page = await browser.newPage(), errors: string[] = [], responses: {url: string; status: number}[] = []
 page.on('pageerror', error => errors.push(error.message))
@@ -72,7 +72,7 @@ try {
   assert.ok(calls.some(call => call.target?.id === 'browser_click' && call.outcome?.status === 'completed'), 'The assistant must check the interaction itself')
   assert.ok(calls.some(call => call.target?.id === 'browser_navigate' && call.outcome?.status === 'completed'))
   assert.equal(calls.some(call => (call.outcome?.content as {status?: string})?.status === 'incomplete'), false)
-  const service = installed.resources.find(resource => resource.name === 'services')!
+  const service = installed.resources(machine).find(resource => resource.name === 'services')!
   const services = await service.read(new AbortController().signal) as {items: {status: string; observation: {url?: string}}[]}
   assert.ok(services.items.some(item => item.status === 'running' && item.observation.url && new URL(item.observation.url).href === url), 'The service must remain available after the assistant answer')
   await page.goto(url)

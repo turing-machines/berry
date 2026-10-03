@@ -13,9 +13,9 @@ import { validateDefinition, validateInput, type Schema, type ToolDefinition } f
 import type { Tool, ToolResult } from '../../machine/control/tool.ts'
 import type { Part } from '../../machine/ports/content.ts'
 
-const names = ['browser_navigate', 'browser_navigate_back', 'browser_snapshot', 'browser_click', 'browser_type',
+export const browserNames = Object.freeze(['browser_navigate', 'browser_navigate_back', 'browser_snapshot', 'browser_click', 'browser_type',
   'browser_press_key', 'browser_select_option', 'browser_file_upload', 'browser_tabs', 'browser_close', 'browser_handle_dialog', 'browser_take_screenshot',
-  'browser_console_messages', 'browser_network_requests', 'browser_network_request']
+  'browser_console_messages', 'browser_network_requests', 'browser_network_request'])
 
 type Configuration = Readonly<{ workspace: string; profile: string; headless: boolean;
   environment: Readonly<Record<string, string>>; executablePath?: string; cdpEndpoint?: string }>
@@ -73,7 +73,7 @@ export class Browser {
       await server.connect(serverTransport)
       await client.connect(clientTransport)
       const listed = await client.listTools({}, { timeout: 5000 })
-      const definitions = names.map(name => {
+      const definitions = browserNames.map(name => {
         const tool = listed.tools.find(tool => tool.name === name)
         if (!tool) throw new Error(`Required browser tool is unavailable: ${name}`)
         const definition = immutable({ name, description: (tool.description ?? name)

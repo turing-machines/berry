@@ -7,6 +7,7 @@ import {Ajv} from 'ajv'
 import {fullFormats} from 'ajv-formats/dist/formats.js'
 import {address, immutable, type Json} from '../../machine/memory/value.ts'
 import type {Tool, ToolResult} from '../../machine/control/tool.ts'
+import type {Binding} from '../../machine/control/step.ts'
 import {validateInput} from '../../machine/control/tool-definition.ts'
 import {isObject} from '../../utils/object.ts'
 import {SecretVault, SecretGuard} from '../secrets/vault.ts'
@@ -49,6 +50,30 @@ export class MCP {
   #queued = 0
   #closed = false
   readonly #lifetime = new AbortController()
+
+  scope(id: string, servers: readonly string[]): Binding {
+    const held = Object.freeze([...servers])
+    if (!id || !held.length || new Set(held).size !== held.length) throw new Error('MCP scope requires distinct configured server IDs')
+    const configurations = held.map(name => {
+      const connection = this.#connections.get(name)
+      if (!connection || connection.dynamic) throw new Error('MCP scope requires a configured connection: ' + name)
+      return connection.configuration
+    })
+    const definition = {...this.tool.definition, name: id,
+      description: 'Use only these host-granted MCP connections: ' + held.join(', ') + '. Start with servers, then list a server and copy its exact catalog into call. Discovery preserves original schemas; arguments is complete JSON text. A replaced connection or changed catalog requires new discovery. Connection management is reserved to the host. A lost reply leaves uncertain effects; do not repeat the call merely to obtain a result.',
+      input: {...this.tool.definition.input!, properties: {...Object.fromEntries(Object.entries(this.tool.definition.input!.properties!).filter(([name]) => name !== 'configuration')),
+        action: {type: 'string' as const, enum: ['servers', 'list', 'call']}}}}
+    return {id, version: address({implementation: 'mcp-scope-v1', definition, configurations, computer: this.#computer.version, secrets: this.#secrets.version}),
+      tool: {definition, execute: async (args, call) => {
+        validateInput(definition, args)
+        const input = args as Input
+        if (input.action !== 'servers' && !held.includes(input.server ?? '')) return this.#refuse('Connection is outside this MCP capability; use action:servers for its admitted server IDs. Nothing was dispatched.')
+        const result = await this.tool.execute(args, call)
+        if (input.action !== 'servers' || result.isError) return result
+        const content = result.content as {servers: {id: string}[]}
+        return {isError: false, content: {connect: null, servers: content.servers.filter(server => held.includes(server.id))}}
+      }}}
+  }
 
   constructor(options: MCPOptions, computer: Computer, workspace: Workspace, secrets: SecretVault, send: typeof fetch) {
     options = mcpPolicy(options)

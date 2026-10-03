@@ -1,7 +1,7 @@
 import {randomBytes} from 'node:crypto'
 import {join, isAbsolute, relative} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
-import {buildAssembly, openAssembly, startAssembly} from '../../composition/assembly.ts'
+import {assemblyComponents, buildAssembly, openAssembly, startAssembly} from '../../composition/assembly.ts'
 import {components} from '../../composition/components.ts'
 import {Host} from '../../composition/host.ts'
 import {SystemClock} from '../../adapters/clock/system.ts'
@@ -36,7 +36,7 @@ export class MachineDriver {
   async #open() {
     const state = join(this.#context.directory, 'machine.sqlite')
     this.#components = await components({workspace: this.#context.workspace, state, environment: {PATH: process.env.PATH ?? ''},
-      ...(process.env.SERPER_API_KEY ? {web: {serperKey: process.env.SERPER_API_KEY}} : {})})
+      ...(process.env.SERPER_API_KEY ? {web: {serperKey: process.env.SERPER_API_KEY}} : {})}, undefined, assemblyComponents(this.#bytes))
     const keys = {...(process.env.OPENROUTER_API_KEY ? {openrouter: process.env.OPENROUTER_API_KEY} : {}),
       ...(process.env.ANTHROPIC_API_KEY ? {anthropic: process.env.ANTHROPIC_API_KEY} : {})}
     const resource = this.#components
@@ -45,7 +45,7 @@ export class MachineDriver {
       const executionId = await startAssembly(machine, assembly, Date.now())
       const token = randomBytes(32).toString('hex')
       this.#host = new Host(machine, {entry: assembly.entry, limits: assembly.limits, token,
-        ...(executionId ? {executionId} : {})}, new SystemClock(), resource.resources)
+        ...(executionId ? {executionId} : {})}, new SystemClock(), resource.resources(machine))
       this.#api = new Api({url: await this.#host.listen(), token}, fetch, 'poll')
       await this.#context.evidence.json(`machine/open-${++this.#sequence}`, await this.api.info(this.#context.signal))
     } catch (error) { await machine.close(); throw error }

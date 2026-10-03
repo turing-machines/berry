@@ -1,0 +1,272 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {mkdtemp, mkdir, readFile, writeFile, rm} from 'node:fs/promises'
+import {join} from 'node:path'
+import {tmpdir} from 'node:os'
+import {stringify} from 'yaml'
+import {component, ComponentScope, type Component} from '../composition/component.ts'
+import {components} from '../composition/components.ts'
+import {assemblyComponents, buildAssembly, openAssembly} from '../composition/assembly.ts'
+import {MemoryStore} from '../adapters/stores/memory.ts'
+import type {Binding} from '../machine/control/step.ts'
+import {targetOf} from '../machine/control/step.ts'
+import {parseModelCatalog} from '../composition/models.ts'
+import type {ModelProvider} from '../composition/model-provider.ts'
+import {buildComposition} from '../native/build.ts'
+import type {Json} from '../machine/memory/value.ts'
+
+test('selected component dependencies open once and close in reverse order without activating unrelated code', async () => {
+  const events: string[] = []
+  const shared = component('shared', [], () => {events.push('shared'); return {value: 7, close: async () => {events.push('close shared')}}})
+  const first = component('first', [shared], ([value]) => {events.push('first'); return {value: value + 1, close: async () => {events.push('close first')}}})
+  const second = component('second', [shared], ([value]) => {events.push('second'); return {value, close: async () => {events.push('close second')}}})
+  const unrelated = component('unrelated', [], () => {throw new Error('Unselected component was activated')})
+  const scope = new ComponentScope([first, second])
+  await Promise.all([scope.open(), scope.open()])
+  assert.equal(scope.get(first), 8)
+  assert.throws(() => scope.get(unrelated), /unavailable/)
+  await Promise.all([scope.close(), scope.close()])
+  assert.deepEqual(events, ['shared', 'first', 'second', 'close second', 'close first', 'close shared'])
+  await assert.rejects(scope.open(), /closing/)
+})
+
+test('component graph conflicts fail before effects and failed construction never retries an uncertain cleanup', async () => {
+  let effects = 0, closes = 0
+  const first = component('same', [], () => {effects++; return {value: 1}})
+  const second = component('same', [], () => {effects++; return {value: 2}})
+  assert.throws(() => new ComponentScope([first, second]), /Duplicate/)
+  const dependencies: Component<unknown>[] = []
+  const cycle: Component<unknown> = {id: 'cycle', dependencies, create: () => {effects++; return {value: 0}}}
+  dependencies.push(cycle)
+  assert.throws(() => new ComponentScope([cycle]), /Cyclic/)
+  assert.equal(effects, 0)
+  const owned = component('owned', [], () => ({value: 1, close: async () => {closes++; throw new Error('Stop acknowledgement lost')}}))
+  const failed = component('failed', [owned], () => {effects++; throw new Error('Initialization failed')})
+  const scope = new ComponentScope([failed])
+  await assert.rejects(scope.open(), /construction and cleanup/)
+  await assert.rejects(scope.open(), /construction and cleanup/)
+  await assert.rejects(scope.close(), /unconfirmed/)
+  assert.equal(effects, 1)
+  assert.equal(closes, 1)
+  assert.equal(scope.inspect().find(item => item.id === 'owned')!.status, 'unknown')
+})
+
+test('closing during initialization awaits and closes the exact returned resource without starting later dependents', async () => {
+  const entered = Promise.withResolvers<void>(), returned = Promise.withResolvers<void>()
+  let closed = 0, later = 0, signal: AbortSignal | undefined
+  const pending = component('pending', [], async (_, lifetime) => {
+    signal = lifetime; entered.resolve(); await returned.promise
+    return {value: 'original', close: async () => {closed++}}
+  })
+  const next = component('next', [pending], () => {later++; return {value: null}})
+  const scope = new ComponentScope([next]), opening = assert.rejects(scope.open(), /abort/i)
+  await entered.promise
+  const closing = scope.close()
+  assert.equal(signal!.aborted, true)
+  returned.resolve()
+  await Promise.all([opening, closing])
+  assert.equal(closed, 1)
+  assert.equal(later, 0)
+})
+
+test('a validated component graph retains its factories and dependency edges until shutdown', async () => {
+  const dependency = component('original', [], () => ({value: 7}))
+  const dependencies: Component<unknown>[] = [dependency]
+  const recipe = {id: 'consumer', dependencies, create: (values: readonly unknown[]) => ({value: values[0]})}
+  const scope = new ComponentScope([recipe])
+  recipe.id = 'changed'
+  recipe.create = () => {throw new Error('Changed factory ran')}
+  dependencies.length = 0
+  await scope.open()
+  assert.equal(scope.get(recipe), 7)
+  assert.deepEqual(scope.inspect().map(({id, dependencies}) => ({id, dependencies})), [
+    {id: 'original', dependencies: []}, {id: 'consumer', dependencies: ['original']},
+  ])
+  await scope.close()
+})
+
+test('a selected host omits browser activation and releases the preflight owner independently', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-components-')), workspace = join(directory, 'workspace')
+  await mkdir(workspace)
+  const path = join(directory, 'assembly.yaml')
+  await writeFile(path, stringify({components: ['word-count', 'text-report'], entry: 'text-report', permissions: ['word-count'], limits: {calls: 4, steps: 8, concurrency: 2, timeout: 10000}}))
+  const bytes = await buildAssembly(path)
+  const host = await components({workspace, state: join(directory, 'state.sqlite'), environment: {}, browser: {headless: true, cdpEndpoint: 'http://127.0.0.1:1'}}, undefined, assemblyComponents(bytes))
+  t.after(async () => {await host.close(); await rm(directory, {recursive: true, force: true})})
+  assert.ok(!host.inspect().host.some(item => item.id === 'browser'))
+  const {machine, assembly} = await openAssembly(new MemoryStore(), bytes, host.bind, {}, async () => {throw new Error('Unexpected network')}, host.code, host.environment, host.files)
+  t.after(() => machine.close())
+  assert.equal(host.inspect().machines.length, 1, 'The validation owner was released')
+  assert.equal(host.inspect().machines[0]!.machine, machine.id)
+  const id = await machine.start(assembly.entry!.target, 'One two three', assembly.entry!.permissions, {calls: 4, steps: 8, concurrency: 2, deadline: Date.now() + 10000})
+  assert.deepEqual(await machine.run(id), {status: 'completed', content: 'Words: 3'})
+})
+
+const probe: Binding = {id: 'probe', version: '1', definition: {name: 'probe', description: 'Exercise an admitted capability', input: {type: 'object'}},
+  step: ({input, calls, results}) => {
+    if (!calls.length) {
+      const request = input as {target: string; args: Record<string, Json>}
+      return {state: null, consume: [], calls: [{target: request.target, args: request.args}]}
+    }
+    return {state: null, consume: results.map(item => item.id), calls: [], result: results[0]!.outcome}
+  },
+}
+
+test('separately granted connection views retain identity when another account is added and cannot use it', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-connection-scope-')), workspace = join(directory, 'workspace')
+  await mkdir(workspace)
+  t.after(() => rm(directory, {recursive: true, force: true}))
+  const declaration = join(directory, 'assembly.yaml')
+  await writeFile(declaration, stringify({components: ['probe', 'mail.personal', 'mcp.docs', 'word-count'], entry: null, permissions: ['mail.personal', 'mcp.docs', 'word-count'], limits: {calls: 8, steps: 16, concurrency: 2, timeout: 10000}}))
+  const bytes = await buildAssembly(declaration)
+  const registration = {targets: ['probe'], component: component('probe', [], () => ({value: {bindings: [probe]}}))}
+  const open = async (extra: boolean) => {
+    const host = await components({workspace, state: join(directory, 'state.sqlite'), environment: {},
+      mail: [{id: 'personal', provider: 'resend', address: 'personal@example.com', secret: 'PERSONAL'},
+        ...(extra ? [{id: 'other', provider: 'resend' as const, address: 'other@example.com', secret: 'OTHER'}] : [])],
+      mcp: {servers: [{id: 'docs', transport: 'http', url: 'https://docs.example.com/mcp', tools: ['read']},
+        ...(extra ? [{id: 'other', transport: 'http' as const, url: 'https://other.example.com/mcp', tools: ['write']}] : [])]},
+      access: {'mail.personal': {component: 'mail', connections: ['personal']}, 'mcp.docs': {component: 'mcp', connections: ['docs']}},
+    }, undefined, assemblyComponents(bytes), [registration])
+    const {machine} = await openAssembly(new MemoryStore(), bytes, host.bind, {}, async () => {throw new Error('Unexpected network')}, host.code)
+    t.after(async () => {await host.close(); await machine.close()})
+    return machine
+  }
+  const first = await open(false), second = await open(true)
+  for (const id of ['mail.personal', 'mcp.docs']) assert.deepEqual(first.targets.find(target => target.id === id), second.targets.find(target => target.id === id))
+  const run = async (target: string, args: Record<string, Json>) => {
+    const id = await second.start('probe', {target, args}, ['mail.personal', 'mcp.docs'], {calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 10000})
+    return second.run(id)
+  }
+  assert.deepEqual(await run('mail.personal', {action: 'addresses'}), {status: 'completed', content: {mailboxes: [{id: 'personal', address: 'personal@example.com'}]}})
+  assert.match(JSON.stringify(await run('mail.personal', {action: 'read', mailbox: 'other'})), /outside this mail capability/)
+  const servers = await run('mcp.docs', {action: 'servers'})
+  assert.ok(!JSON.stringify(servers).includes('other'))
+  assert.match(JSON.stringify(await run('mcp.docs', {action: 'list', server: 'other'})), /outside this MCP capability/)
+  const receiver = await second.prepare(buildComposition([{path: 'count.md', content: '---\nname: count\ndescription: Count an admitted input\nlanguage: javascript\ntools: [word-count]\n---\nexport default (input, tools) => tools["word-count"](input)'}], 'count', [], ['word-count']), ['word-count'])
+  assert.match(JSON.stringify(await run('mail.personal', {action: 'receive', mailbox: 'personal', recipient: {root: receiver, entry: 'count',
+    limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}})), /Recipient exceeds caller resource grants: word-count/)
+  assert.ok(!second.targets.some(target => ['mail', 'mcp'].includes(target.id)), 'Aggregate administrative capabilities were not granted or selected')
+  assert.deepEqual(second.targets.find(target => target.id === 'probe'), targetOf(probe))
+})
+
+test('two machines share host construction and retain separate bound resources and release lifetimes', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-bound-component-'))
+  t.after(() => rm(directory, {recursive: true, force: true}))
+  const declaration = join(directory, 'assembly.yaml'), closed: string[] = []
+  await writeFile(declaration, stringify({components: ['probe'], entry: null, permissions: [], limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
+  const bytes = await buildAssembly(declaration)
+  let sharedOpens = 0, sharedCloses = 0
+  const host = await components(undefined, undefined, assemblyComponents(bytes), [{targets: [], component: component('shared-surface', [], () => ({value: {
+    resources: [{name: 'shared', open: async () => {sharedOpens++}, close: async () => {sharedCloses++},
+      read: async () => 'shared', send: async () => null, subscribe: async function* () {yield 'shared'}}],
+  }, close: async () => {sharedCloses++}}))}, {targets: ['probe'],
+    component: component('bound-probe', [], () => ({value: {bind: ({machine}) => ({value: {bindings: [probe], resources: [{name: 'owner',
+      read: async () => machine.id, send: async () => null, subscribe: async function* () {yield machine.id},
+    }]}, close: async () => {closed.push(machine.id)}})}})),
+  }])
+  t.after(() => host.close())
+  const open = () => openAssembly(new MemoryStore(), bytes, host.bind, {}, async () => {throw new Error('Unexpected network')}, host.code)
+  const first = (await open()).machine, second = (await open()).machine
+  t.after(async () => {await first.close(); await second.close()})
+  assert.equal(closed.length, 2, 'Each preflight releases its own owner')
+  const signal = new AbortController().signal
+  const resource = (machine: typeof first, name: string) => host.resources(machine).find(item => item.name === name)!
+  await Promise.all([resource(first, 'shared').open!(), resource(second, 'shared').open!()])
+  assert.equal(sharedOpens, 1)
+  await resource(first, 'shared').close?.()
+  assert.equal(await resource(first, 'owner').read(signal), first.id)
+  assert.equal(await resource(second, 'owner').read(signal), second.id)
+  await host.bind.release!(first)
+  assert.throws(() => host.resources(first), /unavailable/)
+  assert.equal(sharedCloses, 0, 'Releasing one machine does not dispose the host surface')
+  assert.equal(await resource(second, 'owner').read(signal), second.id)
+  await host.close()
+  await host.bind.release!(second)
+  assert.equal(closed.filter(id => id === first.id).length, 1)
+  assert.equal(closed.filter(id => id === second.id).length, 1)
+  assert.equal(sharedCloses, 1)
+})
+
+test('two accepted agents reuse a scoped mailbox across reopening and refuse replacement instead of redirecting old work', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-scoped-agents-')), workspace = join(directory, 'workspace')
+  await mkdir(workspace)
+  const declaration = join(directory, 'assembly.yaml')
+  await writeFile(declaration, stringify({components: ['mail.personal'], entry: null, permissions: ['mail.personal'],
+    limits: {calls: 8, steps: 16, concurrency: 1, timeout: 10000}}))
+  const bytes = await buildAssembly(declaration)
+  let store = new MemoryStore()
+  const open = async (extra: boolean, replaced = false) => {
+    const host = await components({workspace, state: join(directory, 'state.sqlite'), environment: {},
+      mail: [{id: 'personal', provider: 'resend', address: replaced ? 'replacement@example.com' : 'personal@example.com', secret: 'PERSONAL'},
+        ...(extra ? [{id: 'other', provider: 'resend' as const, address: 'other@example.com', secret: 'OTHER'}] : [])],
+      access: {'mail.personal': {component: 'mail', connections: ['personal']}},
+    }, undefined, assemblyComponents(bytes))
+    try {
+      const {machine} = await openAssembly(store, bytes, host.bind, {}, async () => {throw new Error('Unexpected network')}, host.code)
+      return {host, machine}
+    } catch (error) {await host.close(); throw error}
+  }
+  let owner = await open(false)
+  const close = async () => {
+    const records = await Array.fromAsync(store.read())
+    await owner.host.close(); await owner.machine.close()
+    store = new MemoryStore(records)
+  }
+  t.after(async () => {await owner.host.close(); await owner.machine.close(); await rm(directory, {recursive: true, force: true})})
+  const roots: string[] = []
+  for (const name of ['inbox_assistant', 'correspondence_reviewer']) {
+    const bundle = buildComposition([{path: name + '.md', content: `---\nname: ${name}\ndescription: Use the admitted mailbox\nlanguage: javascript\ntools: [mail.personal]\n---\nexport default (input, tools) => tools["mail.personal"](input)`}], name, [], ['mail.personal'])
+    const root = await owner.machine.prepare(bundle, ['mail.personal'])
+    await owner.machine.selectInstallation(name, 0, root)
+    roots.push(root)
+  }
+  const invoke = async (index: number) => {
+    const installation = owner.machine.installations.find(item => item.root === roots[index])!
+    const id = await owner.machine.invoke(roots[index]!, installation.entry!, {action: 'addresses'},
+      {calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 10000})
+    const result = await owner.machine.run(id)
+    assert.match(JSON.stringify(result), /personal@example.com/)
+    assert.doesNotMatch(JSON.stringify(result), /other@example.com|replacement@example.com/)
+    return id
+  }
+  const completed = await invoke(0), identity = owner.machine.id
+  await close()
+  owner = await open(true)
+  assert.equal(owner.machine.id, identity)
+  assert.ok(roots.every(root => owner.machine.installations.find(item => item.root === root)?.available))
+  await invoke(0); await invoke(1)
+  assert.equal(owner.machine.selections.length, 2)
+  await close()
+  owner = await open(true, true)
+  assert.ok(roots.every(root => owner.machine.installations.find(item => item.root === root)?.available === false))
+  assert.deepEqual(owner.machine.selections.map(item => item.preparation), roots)
+  assert.match(JSON.stringify(owner.machine.inspect(completed).outcome), /personal@example.com/)
+  await assert.rejects(async () => owner.machine.invoke(roots[0]!, 'inbox_assistant', {action: 'addresses'},
+    {calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 10000}), /unavailable|changed/i)
+})
+
+test('a contributed model provider builds and binds without adding a branch to the assembly or catalog', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-model-provider-'))
+  t.after(() => rm(directory, {recursive: true, force: true}))
+  const original = parseModelCatalog(await readFile(new URL('../assemblies/models.yaml', import.meta.url), 'utf8')).models.find(model => model.operation === 'generation')!
+  const descriptor = {...original, connection: 'local-model', provider: 'local-fixture'}
+  const provider: ModelProvider = {id: 'local-fixture', connect(descriptor, credential) {
+    assert.equal(credential, undefined, 'Local providers need no artificial credential')
+    if (descriptor.operation !== 'generation') throw new Error('Unsupported operation')
+    return {descriptor, generation: {definition: {name: 'generate', description: 'Controlled local generation'}, prepare: () => null,
+      execute: async () => ({isError: false, content: 'Local reply'})}}
+  }}
+  const host = await components(undefined, undefined, [], [{targets: [], component: component('local-provider', [], () => ({value: {providers: [provider]}}))}])
+  t.after(() => host.close())
+  const catalog = {models: [descriptor], preference: ['local-model']}
+  await writeFile(join(directory, 'models.yaml'), stringify(catalog))
+  await writeFile(join(directory, 'assembly.yaml'), stringify({models: {catalog: 'models.yaml', connections: ['local-model']},
+    entry: null, permissions: ['local-model'], limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
+  const bytes = await buildAssembly(join(directory, 'assembly.yaml'), host.providers)
+  const {machine, assembly} = await openAssembly(new MemoryStore(), bytes, host.bind, {}, async () => {throw new Error('Unexpected network')}, host.code)
+  t.after(() => machine.close())
+  assert.ok(machine.targets.some(target => target.id === 'local-model'))
+  const selected = assembly.catalog.resolve({provider: 'local-fixture', id: descriptor.id}, {operation: 'generation', tools: false, structured_output: false})
+  assert.equal((await selected.generation.execute(null, {id: 'fixture', signal: new AbortController().signal})).content, 'Local reply')
+})

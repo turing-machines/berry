@@ -21,10 +21,37 @@ const definition: ToolDefinition = {name: 'mail', description: 'Use host-configu
   }, required: ['action'], additionalProperties: false}, output: {type: 'object'}}
 type Input = Letter & {action: string; mailbox?: string; id?: string; recipient?: Recipient; after?: string}
 
+// Scoped views share the original mailbox owner and its admission queue. Their
+// identity depends only on the selected mailboxes, never on unrelated accounts.
+export function scopedMailBinding(machine: Machine, clock: Clock, owner: Extract<Binding, {tool: unknown}>, mailboxes: readonly ResendMail[], id: string, connections: readonly string[]): Binding {
+  const held = Object.freeze([...connections]), boxes = new Map(mailboxes.map(box => [box.configuration.id, box]))
+  const recipients = new RecipientAccess(machine, clock)
+  if (!id || !held.length || new Set(held).size !== held.length || held.some(name => !boxes.has(name))) throw new Error('Mail scope requires distinct configured mailbox IDs')
+  const scoped = {...definition, name: id, description: definition.description + ' This capability is limited to these mailbox IDs: ' + held.join(', ') + '. A receive recipient must fit the calling execution\'s own resource grants; this view grants no wider delegation authority.'}
+  return {id, version: address({implementation: 'mail-scope-v1', definition: scoped, mailboxes: held.map(name => boxes.get(name)!.version)}), tool: {definition: scoped,
+    execute: async (value, call) => {
+      validateInput(scoped, value)
+      const input = value as Input
+      if (input.action !== 'addresses' && !held.includes(input.mailbox ?? '')) return {isError: true, content: {error: 'Mailbox is outside this mail capability; use action:addresses for its admitted mailbox IDs. Nothing was dispatched.'}}
+      if (input.action === 'receive' && input.recipient) {
+        try {await recipients.authorize(input.recipient, call.id)}
+        catch (error) {
+          call.signal.throwIfAborted()
+          return {isError: true, content: {error: (error instanceof Error ? error.message : 'Mail recipient is unavailable') + '. Recipient refused before provider access or input admission.'}}
+        }
+      }
+      const result = await owner.tool.execute(value, call)
+      if (input.action !== 'addresses' || result.isError) return result
+      const content = result.content as {mailboxes: {id: string; address: string}[]}
+      return {isError: false, content: {mailboxes: content.mailboxes.filter(box => held.includes(box.id))}}
+    },
+  }}
+}
+
 // A cursor acknowledges Endpoint admission, not model processing or an external
 // business effect. State retains that cursor and the exact pending input, so an
 // uncertain admission never causes another fetch to replace the original bytes.
-export function mailBinding(machine: Machine, clock: Clock, mailboxes: readonly ResendMail[], grants?: readonly string[]): Binding {
+export function mailBinding(machine: Machine, clock: Clock, mailboxes: readonly ResendMail[], grants?: readonly string[]): Extract<Binding, {tool: unknown}> {
   const boxes = new Map(mailboxes.map(box => [box.configuration.id, box]))
   if (boxes.size !== mailboxes.length || boxes.size > 16) throw new Error('Configure at most 16 unique mailboxes')
   let tail: Promise<unknown> = Promise.resolve(), queued = 0

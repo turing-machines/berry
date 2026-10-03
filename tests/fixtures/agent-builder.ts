@@ -129,7 +129,7 @@ export async function builderMachine(t: TestContext, script: Script, options: Re
   }
   const installs = () => machine.executions.flatMap(execution => machine.inspect(execution.id).calls)
     .filter(call => call.target?.definition.name === 'install_agent')
-  const schedules = host.resources.find(resource => resource.name === 'schedules')!
+  const schedules = host.resources(machine).find(resource => resource.name === 'schedules')!
   return {machine, conversation, ask, sample, seen, installs, schedules}
 }
 
