@@ -225,6 +225,46 @@ with "Shared call allowance exhausted" as intended.
 Two passes in a row on two slightly different builder revisions are evidence
 that the loop can deliver this application. They are not a reliability figure.
 
+## Seventh and eighth trials: the long-horizon build
+
+`/tmp/berry-eval-JDcHLr` ran the desktop build that gave each `develop` call
+its own allowance, retained content presentations with their turns and
+forwarded the builder's output to the conversation. It ended in error after
+555 seconds. The build itself was healthy: the agent had generated a deck, a
+strict parser had accepted the export, and the UI→process→agent revision was
+verified. Then a `load` call turned the retained turns into a portable replay,
+and a browser screenshot inside one recorded result became nested media in that
+replay's JSON, which the model content envelope refuses: "Native media at
+$.results[0].outcome.content.parts[2] is outside the model content envelope".
+The position failed, the chain with it. The portable replay now lifts the
+media of recorded results behind the exchange text in recorded order
+(`adapters/models/replay.ts`, `tests/model-continuation.test.ts`).
+
+The same trial showed what the forwarded output looked like to a reader: 357
+records reached the conversation in nine minutes, 302 of them usage progress
+from the builder's model calls, and two of the published lines were leaked
+DeepSeek DSML markup (`｜DSML｜ parameter name="id" string="true">slide-studio`).
+
+`/tmp/berry-eval-nkdwXt` repeated the scenario on the rebuilt desktop and
+passed both grades: 1,307 seconds, 391 calls, two failed (a classifier the
+builder authored with a free string output, refused at preparation with its
+reason and repaired; one lost connection, retried), 173 generations, 15.2
+million prompt tokens with 97% served from cache, one compaction at the
+160,000-token cap. The transcript still carried three kinds of text that are
+not for the user: two more DSML fragments; the observer's complete 17,000-
+character JSON report, published because a rejected attempt at a structured
+answer (one row with an undeclared field) was consolidated like streamed
+prose; and 35 commentary lines, 27 of them from the observer at nearly every
+action. One response spent its whole 32,768-token output budget on reasoning
+and produced nothing; the retry restated the plan the builder had already
+announced. Repairs: a DeepSeek dialect refuses leaked DSML as an invalid
+representation; a position with a structured output streams no model text and
+never publishes its final value or a rejected attempt at one; forwarded
+records carry their origin and the client groups a connected child's lines
+into one progress account; both working positions are told to work silently
+except at named moments; the builder's output budget is 65,536 and the
+observer's 32,768.
+
 ## System repairs
 
 | Evidence | Repair |

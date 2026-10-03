@@ -1,9 +1,17 @@
+import type { ChildLimits } from '../machine/control/limits.ts'
 import {isObject} from '../utils/object.ts'
 import type {Json} from '../machine/memory/value.ts'
 import {evaluate, choose, validateValue, validatePath, type ValueExpression} from './values.ts'
 
-export type Connection = Readonly<{async?: true; output?: true}>
-export const connectionFields = Object.freeze(['async', 'output'])
+export type Connection = Readonly<{async?: true; output?: true; limits?: ChildLimits}>
+export const connectionFields = Object.freeze(['async', 'output', 'limits'])
+const limitFields = Object.freeze(['calls', 'steps', 'concurrency', 'timeout'])
+// A connection may give the child an allowance of its own; the machine bounds
+// it by the caller's limits at admission. Here only the shape is checked.
+const validConnectionOption = (key: string, value: unknown): boolean => key === 'limits'
+  ? isObject(value) && limitFields.every(field => Number.isSafeInteger(value[field]) && (value[field] as number) >= (field === 'calls' ? 0 : 1))
+    && Object.keys(value).every(field => limitFields.includes(field))
+  : value === true
 export const nextFields = Object.freeze(['to', 'select', 'cases', 'input', 'output'])
 export type ToolLink = string | Readonly<Record<string, 'async' | Connection>>
 export type Next = string | Readonly<{
@@ -29,7 +37,7 @@ export function validateTools(tools: unknown): asserts tools is readonly ToolLin
     if (!isObject(link) || Object.keys(link).length !== 1 || !Object.keys(link)[0]?.trim()) throw new Error('A tool connection requires one target name')
     const options = Object.values(link)[0]
     if (options === 'async') continue
-    if (!isObject(options) || !Object.keys(options).length || Object.entries(options).some(([key, value]) => !connectionFields.includes(key) || value !== true)) throw new Error('Tool connection options are async:true and output:true')
+    if (!isObject(options) || !Object.keys(options).length || Object.entries(options).some(([key, value]) => !connectionFields.includes(key) || !validConnectionOption(key, value))) throw new Error('Tool connection options are async:true and output:true')
   }
   if (new Set(toolNames({tools})).size !== tools.length) throw new Error('Tools require distinct target names')
 }

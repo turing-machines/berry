@@ -1,6 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {builderMachine, candidate, observation} from './fixtures/agent-builder.ts'
+import type {Json} from '../machine/memory/value.ts'
 
 const goal = 'Create and install delivered_sample. It returns the supplied text. Preserve this exact request.'
 
@@ -13,7 +14,7 @@ test('an accepted decision installs the exact proposed selection and the convers
   })
   root = await run.sample()
   const outcome = await run.ask(goal)
-  assert.equal(outcome.status, 'completed')
+  assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
   const receipt = outcome.content as {id: string; launcher: string; preparation: string; version: number}
   assert.deepEqual({id: receipt.id, launcher: receipt.launcher, preparation: receipt.preparation}, {id: 'sample', launcher: 'delivered_sample', preparation: root})
   const installs = run.installs()
@@ -89,14 +90,122 @@ test('blocked and complete decisions end with a report and install nothing', asy
 test('a malformed candidate report is corrected by the builder before any observation', async t => {
   let root = ''
   const run = await builderMachine(t, {
-    // The first answer omits the mandatory selection field; the output schema refuses it.
-    develop: (_round, text) => text.includes('selection') && text.includes('Candidate retained.')
-      ? {answer: candidate({id: 'sample', version: 0, root})} : {answer: {summary: 'Candidate retained.', artifacts: [], services: [], schedules: [], limitations: []}},
-    verify: () => ({answer: observation('passed', 'Input abc returned abc.')}),
+    // A line of commentary beside a Tool call, then an answer that omits the
+    // mandatory selection field; the output schema refuses it.
+    develop: (_round, text) => text.includes('MALFORMED-ATTEMPT')
+      ? {answer: candidate({id: 'sample', version: 0, root})}
+      : text.includes('"role":"tool"') ? {answer: {summary: 'MALFORMED-ATTEMPT', artifacts: [], services: [], schedules: [], plan: [], limitations: []}}
+      : {call: 'list_directory', args: {}, say: 'Checking the workspace first.'},
+    verify: () => ({answer: observation('passed', 'Input abc returned abc. OBSERVED-ROW')}),
     evaluate: ['accepted'],
   })
   root = await run.sample()
   const outcome = await run.ask(goal)
   assert.equal(outcome.status, 'completed')
   assert.equal(run.seen.filter(item => item.role === 'verify').length, 1, 'Only a valid candidate reaches the observer')
+  // The conversation's port carries the builder's commentary as complete messages,
+  // never a position's structured report or a rejected attempt at one.
+  const port = run.machine.inspect(run.conversation).ports[run.conversation]!
+  const contents = await Promise.all(port.records.filter(record => record.direction === 'output' && record.kind === 'message').map(record => run.machine.value(record.content)))
+  const completed = contents.flatMap(content => (content as any)?.type === 'response.completed' ? [(content as any).response.content] : [])
+  assert.ok(completed.includes('Checking the workspace first.'), JSON.stringify(completed))
+  const text = JSON.stringify(contents)
+  assert.ok(!text.includes('MALFORMED-ATTEMPT') && !text.includes('OBSERVED-ROW') && !text.includes('"coverage"'), 'Structured values stay off the conversation port: ' + text.slice(0, 400))
+})
+
+test('a spent allowance ends at a checkpoint and the conversation continues at that position under a new one', async t => {
+  let root = ''
+  const run = await builderMachine(t, {
+    // The builder lists the workspace until its allowance is nearly spent, then reports under the
+    // final tool-free call. The observer has no call left: the chain checkpoints at verify, and the
+    // continuation runs verify itself, with the exact input, never the builder again.
+    develop: (round, _text, request) => {
+      assert.equal(round, 1, 'The builder is not run again for a checkpoint at the observer')
+      return request.tool_choice === 'none' ? {answer: candidate({id: 'sample', version: 0, root})} : {call: 'list_directory', args: {path: '.'}}
+    },
+    verify: () => ({answer: observation('passed', 'Started the prepared candidate with abc and read abc.')}),
+    evaluate: ['accepted'],
+  }, {calls: 9})
+  root = await run.sample()
+  const outcome = await run.ask(goal)
+  assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
+  assert.equal((outcome.content as {launcher: string}).launcher, 'delivered_sample')
+  const conversation = run.machine.inspect(run.conversation)
+  const develops = conversation.calls.filter(call => call.target?.definition.name === 'develop')
+  const resumes = conversation.calls.filter(call => call.target?.definition.name === 'resume')
+  assert.equal(develops.length, 1)
+  assert.equal(resumes.length, 1, 'The conversation continued once, through resume')
+  const first = run.machine.inspect(develops[0]!.childId!)
+  assert.equal(first.limits.calls, 9, 'The child allowance is the declared one, clamped to the caller')
+  assert.equal(first.outcome!.status, 'failed')
+  const checkpoint = first.outcome!.content as {reason: string; position: string; input: {goal: string; candidate: {plan: unknown[]}}}
+  assert.equal(checkpoint.reason, 'Call allowance exhausted before inference')
+  assert.equal(checkpoint.position, 'verify', 'The observer had no call left and returned its input')
+  assert.equal(checkpoint.input.goal, goal)
+  assert.ok(Array.isArray(checkpoint.input.candidate.plan))
+  assert.deepEqual(await run.machine.value(resumes[0]!.args!), {call: develops[0]!.id}, 'The conversation passes only the call ID')
+  const resumed = run.machine.inspect(resumes[0]!.childId!)
+  const continued = resumed.calls.find(call => call.target?.definition.name === 'verify')!
+  assert.deepEqual(await run.machine.value(continued.args!), checkpoint.input, 'The code continues the named position with the exact checkpoint input')
+  const chain = run.machine.inspect(continued.childId!)
+  assert.equal(chain.limits.calls, 9)
+  assert.equal(chain.target.definition.name, 'verify', 'The continued chain starts at the observer')
+  assert.equal(chain.position?.target.definition.name, 'install_agent', 'and ends with the accepted installation')
+  assert.deepEqual(resumes[0]!.outcome, {status: 'completed', content: {status: 'completed', result: outcome.content}})
+  assert.equal(run.installs().length, 1)
+})
+
+test('handoff records the exact checkpoint and schedules continue_development, whose occurrence continues at that position', async t => {
+  let root = ''
+  const run = await builderMachine(t, {
+    develop: (round, _text, request) => {
+      assert.equal(round, 1, 'The builder is not run again for a checkpoint at the observer')
+      return request.tool_choice === 'none' ? {answer: candidate({id: 'sample', version: 0, root})} : {call: 'list_directory', args: {path: '.'}}
+    },
+    verify: () => ({answer: observation('passed', 'Started the prepared candidate with abc and read abc.')}),
+    evaluate: ['accepted'],
+  }, {calls: 21, handoff: true})
+  root = await run.sample()
+  await run.ask(goal)
+  const conversation = run.machine.inspect(run.conversation)
+  const call = conversation.calls.find(item => item.target?.definition.name === 'develop')!
+  assert.equal(call.outcome!.status, 'failed')
+  const checkpoint = call.outcome!.content as {reason: string; position: string; input: {goal: string; candidate: Json}}
+  assert.equal(checkpoint.reason, 'Call allowance exhausted before inference')
+  assert.equal(run.installs().length, 0, 'Nothing was installed at the checkpoint')
+  // The conversation handed the checkpoint over by the call's ID; the code read it exactly.
+  const handoff = conversation.calls.find(item => item.target?.definition.name === 'handoff')!
+  const {at} = await run.machine.value(handoff.args!) as {at: number}
+  assert.equal(handoff.outcome!.status, 'completed', JSON.stringify(handoff.outcome))
+  const handed = handoff.outcome!.content as {key: string; schedule: {id: string; configuration: Record<string, Json>}; checkpoint: {position: string; input: Json}}
+  assert.equal(handed.key, 'development:sample')
+  assert.deepEqual(handed.checkpoint, {position: 'verify', input: checkpoint.input})
+  assert.deepEqual({name: handed.schedule.configuration.name, entry: handed.schedule.configuration.entry, input: handed.schedule.configuration.input, start: handed.schedule.configuration.start},
+    {name: 'development:sample', entry: 'continue_development', input: {key: 'development:sample'}, start: at})
+  const record = await run.machine.state!.get('user', handed.key)
+  assert.deepEqual(record.value, {goal, status: 'checkpoint', checkpoint: {position: 'verify', input: checkpoint.input}, history: [{at, event: 'handoff', call: call.id}]})
+  // The schedule exists and is paused here so that the test drives the one occurrence itself.
+  const signal = new AbortController().signal
+  const schedules = await run.schedules.read(signal) as {items: {id: string; status: string; configuration: {name: string}}[]}
+  const schedule = schedules.items.find(item => item.configuration.name === handed.key)!
+  assert.equal(schedule.status, 'active')
+  await run.schedules.send({id: schedule.id}, signal)
+  // One occurrence, as the schedule would run it: it continues at verify, delivers, and records the result.
+  const preparation = run.machine.selections.find(item => item.id === 'agent_builder')!.preparation!
+  const occurrence = await run.machine.invoke(preparation, 'continue_development', {key: handed.key}, {calls: 64, steps: 192, concurrency: 2, deadline: Date.now() + 120000})
+  const outcome = await run.machine.run(occurrence)
+  assert.deepEqual(outcome, {status: 'completed', content: {status: 'delivered', detail: 'The chain completed; the result is in the work record.'}})
+  const delivered = await run.machine.state!.get('user', handed.key)
+  const value = delivered.value as {status: string; result: {launcher: string}; history: unknown[]}
+  assert.equal(value.status, 'delivered')
+  assert.equal(value.result.launcher, 'delivered_sample')
+  assert.deepEqual(value.history.at(-1), {event: 'completed', position: 'verify'})
+  assert.equal(run.installs().length, 1, 'The scheduled occurrence delivered the retained candidate')
+  const continued = run.machine.inspect(occurrence).calls.filter(item => item.target?.definition.name === 'verify')
+  assert.equal(continued.length, 1)
+  assert.deepEqual(await run.machine.value(continued[0]!.args!), checkpoint.input)
+  assert.equal(run.machine.inspect(continued[0]!.childId!).limits.calls, 64, 'The position runs under its own allowance, clamped to the occurrence')
+  // A second occurrence finds the delivered record and does nothing.
+  const idle = await run.machine.run(await run.machine.invoke(preparation, 'continue_development', {key: handed.key}, {calls: 8, steps: 24, concurrency: 1, deadline: Date.now() + 60000}))
+  assert.deepEqual(idle, {status: 'completed', content: {status: 'idle', detail: 'The work record is delivered; nothing to continue.'}})
 })

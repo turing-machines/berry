@@ -28,6 +28,37 @@ test('a builder position reads the exact original conversation through the ordin
   await assert.rejects(reader.tool.execute({target: 'another-execution'}, {id: read.id, signal: new AbortController().signal}), /unexpected target/)
 })
 
+// A continuation is code between the conversation and the position it re-invokes.
+// The position still reads the conversation that started the work: the reader
+// walks through code callers to the nearest public model context.
+test('a position continued through resume reads the original conversation through the code caller', async t => {
+  let root = ''
+  const run = await builderMachine(t, {
+    // Round one spends its allowance listing; its final, tool-free call answers with no report, and
+    // the correction that would follow has no call left: the checkpoint is the builder's own input.
+    develop: (round, text, request) => {
+      if (round === 1) return request.tool_choice === 'none' ? {answer: 'The report is not ready.'} : {call: 'list_directory', args: {path: '.'}}
+      return text.includes('"role":"tool"') ? {answer: candidate({id: 'sample', version: 0, root})} : {call: 'get_context'}
+    },
+    verify: () => ({answer: observation('passed', 'Observed.')}),
+    evaluate: ['accepted'],
+  }, {calls: 8})
+  root = await run.sample()
+  const outcome = await run.ask(goal)
+  assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
+  const conversation = run.machine.inspect(run.conversation)
+  const develop = conversation.calls.find(call => call.target?.definition.name === 'develop')!
+  assert.deepEqual((develop.outcome!.content as {position: string; input: unknown}).position, 'develop', 'The builder ran out before a valid report')
+  const resume = conversation.calls.find(call => call.target?.definition.name === 'resume')!
+  const continued = run.machine.inspect(resume.childId!).calls.find(call => call.target?.definition.name === 'develop')!
+  const read = run.machine.inspect(continued.childId!).calls.find(call => call.target?.definition.name === 'get_context')!
+  const context = read.outcome!.content as {messages: {content: unknown}[]; callId: string; calls: {id: string}[]}
+  assert.equal(read.outcome!.status, 'completed', JSON.stringify(read.outcome))
+  assert.deepEqual(context.messages.map(message => message.content), [goal], 'The continued position reads the conversation, not the code that re-invoked it')
+  assert.equal(context.callId, resume.id, 'The read names the conversation call that led here')
+  assert.ok(context.calls.some(call => call.id === develop.id) && context.calls.some(call => call.id === resume.id))
+})
+
 test('every position of the development loop belongs to the one invocation the conversation started', async t => {
   const run = await builderMachine(t, {
     develop: () => ({answer: candidate(null)}),

@@ -46,3 +46,21 @@ test('code uses the same transfer and inherited completion contract as model rou
   release({isError:false,content:'DONE'})
   assert.deepEqual(await control.run(id),{status:'completed',content:'DONE'})
 })
+
+test('a connection with limits gives each child invocation its own allowance; a malformed option is refused at parse',async t=>{
+  const echo=tool(async()=>({isError:false,content:'ok'}),'echo')
+  const source=(name:string,header:string,body:string)=>parseRoutine(`---\nname: ${name}\ndescription: Code flow\nlanguage: javascript\n${header}\n---\n${body}`)
+  // The child spends two calls of its own allowance of four; the parent's allowance of five pays one call per child.
+  const routines=composeRoutines([
+    source('parent','tools:\n  - worker:\n      limits:\n        calls: 4\n        steps: 8\n        concurrency: 1\n        timeout: 5000','export default async (input,t) => [await t.worker(input), await t.worker(input)]'),
+    source('worker','tools: [echo]','export default async (input,t) => { await t.echo(input); await t.echo(input); return input }'),
+  ],new ModelCatalog([]),[echo],['echo','worker'],new Map(),false,new Map(),evaluator).routines
+  const {control}=await setup([echo,...routines.map(r=>r.binding)]);t.after(()=>control.close())
+  const id=await control.start('parent','x',routines.find(r=>r.binding.id==='parent')!.permissions,{...limits,calls:5})
+  assert.deepEqual(await control.run(id),{status:'completed',content:['x','x']})
+  const children=control.view(id).calls.map(call=>control.view(call.childId!))
+  assert.equal(children.length,2)
+  for(const child of children){assert.equal(child.allowance,child.id);assert.equal(child.limits.calls,4);assert.equal(child.calls.length,2)}
+  assert.throws(()=>source('bad','tools:\n  - worker:\n      limits:\n        calls: 4','export default () => 1'),/Tool connection option/)
+  assert.throws(()=>source('bad','tools:\n  - worker:\n      limits:\n        calls: -1\n        steps: 8\n        concurrency: 1\n        timeout: 5000','export default () => 1'),/Tool connection option/)
+})

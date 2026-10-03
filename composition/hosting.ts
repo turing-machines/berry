@@ -29,7 +29,7 @@ const web: ToolDefinition = { name: 'serve', description: 'Serve packaged HTML, 
   input: {type: 'object', properties: {name: {type: 'string'}, root: {type: 'string', description: 'Accepted sha256: installation root containing the site resources, not a workspace path. Use start_service for a workspace server.'},
     index: {type: 'string', description: 'Exact packaged HTML URI, e.g. file:///index.html.'}, scope: instancePresentation, restore: {type: 'boolean', description: 'Restore serving after host restart; defaults to true.'}}, required: ['name', 'root', 'index'], additionalProperties: false}, output: {type: 'object'} }
 const native: ToolDefinition = { name: 'start_service', description: 'Start an independently owned native process in the workspace. It outlives this call and ends on stop, output limit or host shutdown. This is trusted host code, not a sandbox. Failed or uncertain launches are not retried. restore permits a fresh start after confirmed orderly shutdown, never after an uncertain crash. Preserve the returned service ID and inspect_services observations; do not launch another process to poll status. A running process is not proof of HTTP readiness, successful rendering or completion of its task.',
-  input: {type: 'object', properties: {name: {type: 'string'}, ...commandProperties, restore: {type: 'boolean'}, url: {type: 'string', description: 'Optional HTTP interface served by this process: http://127.0.0.1:<port>/. Availability is established by the application, not by successful spawn.'},
+  input: {type: 'object', properties: {name: {type: 'string'}, ...commandProperties, restore: {type: 'boolean'}, url: {type: 'string', description: 'Optional HTTP interface served by this process: http://127.0.0.1:<port>/. The start waits up to 30 seconds for this URL to answer and reports ready: true or false in the receipt and in inspections; a spawned process is not a listening server.'},
     scope: instancePresentation,
     program: {type: 'object', description: 'Optional exact retained directory bundle. Materializes private program files for this service; cwd remains the separate mutable workspace. With command, invokes that interpreter with the captured entry as its first argument. Without command, directly executes an executable entry. No dependency download or installation scripts.', properties: {
       root: {type: 'string', description: 'Exact retained directory root, including a content import captured by this composition.'},
@@ -119,7 +119,14 @@ export class Hosting {
           this.connections.validate(args.recipient)
         }
         if ((!args.command && !args.program) || args.command !== undefined && (!args.command || args.command.includes('\0')) || args.args?.some(arg => arg.includes('\0'))) throw new Error('Supply a command or a captured program; process arguments must not contain NUL bytes')
-        if (args.program) programEntry(await machine.export(args.program.root, directoryBundleLimits), args.program.entry, args.command === undefined)
+        if (args.program) {
+          // A root that is not a retained directory snapshot names nothing to materialize.
+          const bytes = await machine.export(args.program.root, directoryBundleLimits).catch(error => {
+            if (error instanceof Error && error.message.startsWith('Unknown value')) throw new Error(`No retained directory at ${args.program!.root}. program.root is the root returned by import_directory for the program's files; a composition root, a prepared root or a workspace path does not identify one. Nothing was started.`)
+            throw error
+          })
+          programEntry(bytes, args.program.entry, args.command === undefined)
+        }
         if (args.url) {
           const url = new URL(args.url)
           if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !url.port || url.username || url.password) throw new Error('Service UI must use a loopback HTTP URL')
@@ -138,10 +145,26 @@ export class Hosting {
         } catch (error) { await program?.close(); throw error }
         try {
           await process.ready
-          const handle: ServiceHandle = {read: () => {
+          // A declared HTTP interface is probed before the start receipt is returned:
+          // a spawned process is not a listening server, and a model that opened
+          // the URL at once met a refused connection. Readiness is reported, never
+          // assumed, and a slow application still starts with ready:false.
+          const probe = async (ms: number) => {
+            try { await fetch(args.url!, {signal: AbortSignal.any([signal, AbortSignal.timeout(ms)])}); return true } catch { return false }
+          }
+          let ready: boolean | undefined
+          if (args.url) {
+            ready = false
+            const deadline = clock.now() + 30000
+            while (!process.finished && !ready && clock.now() < deadline) {
+              ready = await probe(2000)
+              if (!ready) await clock.wait(250, signal)
+            }
+          }
+          const handle: ServiceHandle = {read: async () => {
             const {stdout, stderr, cursor: _, more: __, ...observation} = process.read()
             return {...observation, stdout: stdout.slice(0, 1024), stderr: diagnostics,
-              ...(args.url && !process.finished ? {url: args.url} : {})}
+              ...(args.url ? {url: args.url, ready: process.finished ? false : (ready ||= await probe(1000))} : {})}
           }, io: {
             bytes: processIOBytes,
             read: async (signal, cursor = process.cursor) => {
@@ -202,7 +225,10 @@ export class Hosting {
           return {isError: true, content: {error: error instanceof Error ? error.message : 'Invalid service configuration'}}
         }
         const record = await this.services.start(configuration.name, driver, retained, configuration.restore ?? driver === 'http', call.id, call.signal, instanceId)
-        return {isError: record.status !== 'running', content: record}
+        // The readiness of a declared HTTP interface is part of the receipt.
+        const live = record.status === 'running' ? await this.services.read(record.id).catch(() => undefined) : undefined
+        const ready = isObject(live) && typeof live.ready === 'boolean' ? {ready: live.ready} : {}
+        return {isError: record.status !== 'running', content: {...record, ...ready}}
       }},
     })
     const control = (name: string, description: string, properties: Record<string, Schema>, required: string[], operation: (input: Record<string, Json>, call: {id: string; signal: AbortSignal}) => Promise<Json>) => {

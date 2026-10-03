@@ -31,6 +31,13 @@ input:
     - observation
     - decision
   additionalProperties: false
+port:
+  input: false
+  output: true
+  limits:
+    messages: 1024
+    bytes: 4194304
+    pending: 16
 output:
   type: object
   properties:

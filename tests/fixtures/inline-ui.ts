@@ -22,7 +22,7 @@ export async function inlineUIFixture() {
   const catalog=models(readFileSync('assemblies/models.yaml','utf8'),{openrouter:'controlled'},async(_url,init)=>{
     requests++
     const request=JSON.parse(String(init!.body)), interpreted=modelCalls(request.messages)
-    const last=interpreted.messages.filter((m:any)=>!(m.role==='user' && String(m.content).startsWith('Execution budget remaining'))).at(-1)
+    const last=interpreted.messages.filter((m:any)=>!(m.role==='user' && String(m.content).startsWith('Execution budget'))).at(-1)
     let message
     if(interpreted.pending.size) message={role:'assistant',content:'Preparing your form.'}
     else if(last.role==='tool') message={role:'assistant',content:'The form is ready here. Your notes are stored in the machine.'}

@@ -13,7 +13,10 @@ export type Draft = Readonly<{ text: string; attachments: readonly Part[] }>
 type Pending = Readonly<{ id: string; content: Json }>
 type Saved = Readonly<{ executionId?: string | undefined; draft: Draft; pending?: Pending | undefined }>
 export type ResponseSource=Readonly<{executionId:string;recordId:string}>
+// A progress message groups the lines that connected work reported through the
+// conversation's port: the builder's commentary, not the assistant's answer.
 export type MessageView = Readonly<{ id: string; role: 'user' | 'assistant'; content: Json; source?:ResponseSource }>
+  | Readonly<{ id: string; role: 'progress'; content: readonly string[] }>
 export type Snapshot = Readonly<{
   status: 'connecting' | 'connected' | 'offline' | 'closed'
   machineId?: string | undefined
@@ -489,6 +492,17 @@ export class Conversation {
         if (this.#saved.pending?.id === record.id) {
           this.#saved = { ...this.#saved, pending: undefined }
           void this.#save().catch(error => this.#publish({ error: errorText(error) }))
+        }
+      } else if (record.kind === 'message' && record.source !== undefined && record.source.execution !== executionId) {
+        // Words of a connected child, forwarded through this conversation's port.
+        // Its completed lines join one running progress group; its streamed
+        // fragments wait for their completion rather than typing as the assistant.
+        const response = completed(record.content)
+        if (response) {
+          const line = typeof response.content === 'string' ? response.content : JSON.stringify(response.content)
+          const last = messages.at(-1)
+          if (last?.role === 'progress') messages[messages.length - 1] = { ...last, content: [...last.content, line] }
+          else messages.push({ id: record.id, role: 'progress', content: [line] })
         }
       } else if (record.kind === 'message') {
         const response = completed(record.content)

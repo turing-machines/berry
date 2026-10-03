@@ -149,6 +149,13 @@ export class Services {
       ...(this.#fault ? {status: 'unknown', reason: 'Service storage is unavailable'} : record.reason ? {reason: record.reason} : {})})
   }
 
+  // The live observation of one service, read from its handle; undefined when nothing runs.
+  async read(id: string): Promise<Json | undefined> {
+    await this.open()
+    const live = this.#live.get(id)
+    return live ? await live.handle.read() : undefined
+  }
+
   async list(): Promise<readonly Json[]> {
     await this.open()
     return Promise.all(this.#records.map(async record => {

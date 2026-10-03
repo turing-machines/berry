@@ -125,6 +125,7 @@ test('host context policy is immutable, replaceable and rejects unbounded or mal
   for (const invalid of [null, {}, {...contextPolicy, configuration: {max_bytes: 0}},
     {...contextPolicy, compaction: {...contextPolicy.compaction, input_fraction: '0.6'}},
     {...contextPolicy, compaction: {...contextPolicy.compaction, max_attempts: 0}},
+    {...contextPolicy, compaction: {...contextPolicy.compaction, max_input_tokens: 512}},
     {...contextPolicy, compaction: {...contextPolicy.compaction, instructions: null}}])
     assert.throws(() => contextManagement(invalid as any), /Invalid context management policy/)
 })

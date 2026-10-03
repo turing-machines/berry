@@ -46,7 +46,7 @@ export async function agentBuilderFixture(path: string, bytes?: Uint8Array) {
       assert.equal(request.model, 'openai/gpt-6-luna')
       requests.push(request)
       assert.ok(requests.length <= 100, 'Controlled journey exceeded its inference allowance')
-      const {messages, pending} = modelCalls(request.messages.filter(message => !(typeof message.content === 'string' && message.content.startsWith('Execution budget remaining'))))
+      const {messages, pending} = modelCalls(request.messages.filter(message => !(typeof message.content === 'string' && message.content.startsWith('Execution budget'))))
       if (pending.size) return answer('Waiting for accepted work.')
       const last = messages.at(-1)!
       const text = messages.findLast(message => message.role === 'user')!.content as string
@@ -136,7 +136,7 @@ export default function(input) { return '${revision}: ' + input.toUpperCase() }`
         // A revision keeps the existing selection: its ID and current version come from the machine.
         const selection = opened.machine.selections.find(item => item.id === 'notebook')
         return answer(JSON.stringify({summary: 'Prepared notebook ' + revision + ' revision.',
-          artifacts: [{root: result.root, kind: 'prepared'}], services: [], schedules: [], limitations: [],
+          artifacts: [{root: result.root, kind: 'prepared'}], services: [], schedules: [], plan: [{item: 'Notebook formats a note.', status: 'done'}], limitations: [],
           selection: {id: 'notebook', version: selection?.version ?? 0, root: result.root}}))
       }
       throw new Error('Unexpected controlled builder step: ' + previousTool)

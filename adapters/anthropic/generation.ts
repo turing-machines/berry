@@ -6,7 +6,7 @@ import { immutable, encode, type Json } from '../../machine/memory/value.ts'
 import { normalizeUsage } from '../models/usage.ts'
 import { validateValue, type ToolDefinition, type Schema } from '../../machine/control/tool-definition.ts'
 import type { ToolResult } from '../../machine/control/tool.ts'
-import type { Generation, GenerationInput, GenerationResult } from '../../machine/models/generation.ts'
+import type { Generation, GenerationInput, GenerationResult, GenerationObservation} from '../../machine/models/generation.ts'
 import {readToolChoice, supportsToolChoice} from '../../machine/models/tool-choice.ts'
 import type { GenerationDescriptor } from '../../machine/models/catalog.ts'
 import { toolSchema, toolCall, outputSchema, outputInstructions, outputText, toolContent, budgetMessage, callNotification, portMessage } from '../models/format.ts'
@@ -67,10 +67,13 @@ export class AnthropicGeneration implements Generation {
     const messages: Json[] = []
     if (input.input !== undefined) messages.push({ role: 'user', content: content(presentInput(input.input,input.inputSchema)) })
     if (input.summary !== undefined) messages.push({ role: 'user', content: `Context summary (derived from earlier completed exchanges):\n${input.summary}` })
+    let previous: GenerationObservation | undefined, budgeted = false
     for (const turn of input.turns) {
       for (const notification of turn.notifications ?? []) messages.push({role: 'user', content: content(callNotification(notification))})
       for (const message of turn.messages ?? []) messages.push({ role: 'user', content: content(portMessage(message)) })
-      if (turn.budget) messages.push({ role: 'user', content: budgetMessage(turn.budget, turn.observation, turn.callModes) })
+      if (turn.budget) messages.push({ role: 'user', content: budgetMessage(turn.budget, turn.observation, turn.callModes, previous, !budgeted) })
+      budgeted ||= turn.budget !== undefined
+      previous = turn.observation
       if (turn.replay === 'portable') {
         messages.push({role: 'user', content: content(portableExchange(turn))})
         continue
@@ -88,7 +91,7 @@ export class AnthropicGeneration implements Generation {
     }
     for (const notification of input.notifications ?? []) messages.push({role: 'user', content: content(callNotification(notification))})
     for (const message of input.messages ?? []) messages.push({ role: 'user', content: content(portMessage(message)) })
-    if (input.budget) messages.push({ role: 'user', content: budgetMessage(input.budget, input.observation, input.callModes) })
+    if (input.budget) messages.push({ role: 'user', content: budgetMessage(input.budget, input.observation, input.callModes, previous, !budgeted) })
     // This protocol requires an initial user turn even without invocation input.
     // Use the authored instructions, never invent an invocation.
     const instructionsOnly = (messages[0] as { role?: string } | undefined)?.role !== 'user'

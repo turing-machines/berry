@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
-import {scenario} from '../../scenario.ts'
+import {scenario, type TrialContext} from '../../scenario.ts'
 import {MachineDriver} from '../../drivers/machine.ts'
 import {trajectory} from '../../graders/trajectory.ts'
-import {deliver, openBuilder} from '../agent-builder/deliver.ts'
+import {deliver, openBuilder, type Delivery} from '../agent-builder/deliver.ts'
 import {invokeWorkflow, sorted, writeFiles} from './support.ts'
 
 const goal = `Create and install a workflow agent named invoice_intake.
@@ -78,14 +78,17 @@ const files = (kind: string) => sorted(documents.filter(item => item[3] === kind
 const simple = (text: unknown) => String(text).toLowerCase().replace(/[^a-z0-9]/g, '')
 const names = (value: unknown) => sorted((Array.isArray(value) ? value : []).map(item => typeof item === 'string' ? item : String((item as {file?: unknown})?.file)))
 
-export default scenario({
-  id: 'workflow-invoice-intake', version: '1', boundary: 'api', modelMode: 'live',
-  timeoutMs: 2400000, evidenceBytes: 536870912,
-  description: 'The builder delivers an invoice intake workflow; fourteen unseen documents are booked, held, rejected or recognized as duplicates, and booking survives a second run and a restart.',
-  async run(context) {
-    const driver = await MachineDriver.open(context, 'assemblies/agent-builder.yaml')
-    await writeFiles(context, samples)
+// The journey shared with the long-horizon scenarios: the same goal and the same
+// unseen documents under a different assembly or a different continuation.
+export const invoiceGoal = goal
+export async function invoiceSamples(context: TrialContext) { await writeFiles(context, samples) }
+export async function invoiceJourney(context: TrialContext, assembly: string) {
+    const driver = await MachineDriver.open(context, assembly)
+    await invoiceSamples(context)
     const delivered = await deliver(context, driver, await openBuilder(context, driver), 'create', goal, 'invoice_intake')
+    return invoiceAcceptance(context, driver, delivered)
+}
+export async function invoiceAcceptance<T extends Delivery>(context: TrialContext, driver: MachineDriver, delivered: T): Promise<T> {
     await writeFiles(context, Object.fromEntries(documents.map(([file, content, layout]) => ['incoming/' + file, typeof content === 'string' ? content : render(content, layout)])))
     const first = (await invokeWorkflow(context, driver, delivered.root, 'invoice_intake', {folder: 'incoming'}, 'first')).value as Record<string, unknown>
     assert.deepEqual(names(first.rejected), files('rejected'), 'rejected documents')
@@ -111,7 +114,14 @@ export default scenario({
       assert.deepEqual(names(repeat.rejected), files('rejected'), `${request}: rejected documents`)
     }
     await context.evidence.json('acceptance', {passed: true, delivered})
-  },
+    return delivered
+}
+
+export default scenario({
+  id: 'workflow-invoice-intake', version: '1', boundary: 'api', modelMode: 'live',
+  timeoutMs: 2400000, evidenceBytes: 536870912,
+  description: 'The builder delivers an invoice intake workflow; fourteen unseen documents are booked, held, rejected or recognized as duplicates, and booking survives a second run and a restart.',
+  async run(context) { await invoiceJourney(context, 'assemblies/agent-builder.yaml') },
   graders: [trajectory, {id: 'workflow-delivery', version: '1', required: true, async assess(evidence) {
     const result = await evidence.json<{passed: boolean}>('acceptance')
     return {status: result.passed ? 'pass' : 'fail', explanation: 'The delivered workflow classified, extracted, checked and booked unseen documents exactly, and remembered its bookings across a second run and a restart.',

@@ -95,12 +95,13 @@ async function until(condition: () => boolean, timeout = 2000) {
   assert.fail('Client did not reach the expected state')
 }
 
-async function fixture(t: TestContext, request: typeof fetch = fetch, program: Binding = chat) {
+async function fixture(t: TestContext, request: typeof fetch = fetch, program: Binding = chat, connected: readonly Binding[] = []) {
   const clock = new SystemClock()
   const history = await History.open(new MemoryStore(), () => 'client-machine')
-  const machine = new Machine((await Control.open(history, new Bindings([program]), clock, 2)))
-  const id = await machine.start('chat', undefined, [], { calls: 4, steps: 32, concurrency: 2, deadline: clock.now() + 60_000 })
-  const server = new Host(machine, { token, executionId: id, entry: { target: 'chat', permissions: [], conversation: true },
+  const machine = new Machine((await Control.open(history, new Bindings([program, ...connected]), clock, 2)))
+  const permissions = connected.map(binding => binding.id)
+  const id = await machine.start('chat', undefined, permissions, { calls: 4, steps: 32, concurrency: 2, deadline: clock.now() + 60_000 })
+  const server = new Host(machine, { token, executionId: id, entry: { target: 'chat', permissions, conversation: true },
     limits: { calls: 4, steps: 32, concurrency: 2, timeout: 60_000 } }, clock)
   const url = await server.listen()
   const values = new Map<string, string>()
@@ -399,6 +400,41 @@ test('a completed structured response consolidates its streamed fragments into o
   await until(()=>client.snapshot().messages.length===2)
   assert.equal(client.snapshot().preview,'')
   assert.deepEqual(client.snapshot().messages[1]!.content,content)
+  await client.cancel()
+})
+
+// The builder's lines reach the user through the conversation's port as the
+// words of a connected child. They group into one running progress account;
+// the assistant's own answer remains a message, and a child's streamed
+// fragment never types as the assistant.
+test('lines of connected work group into one progress message beside the assistant answer', async t => {
+  const worker: Binding = { id: 'worker', version: '1', definition: { name: 'worker', description: 'Connected work' },
+    port: { input: false, output: true, limits: { messages: 64, bytes: 100_000, pending: 8 } },
+    step: () => ({ state: null, consume: [], calls: [], result: { status: 'completed', content: 'done' }, updates: [
+      { kind: 'message' as const, content: 'fragment of a line' },
+      { kind: 'message' as const, content: { type: 'response.completed', response: { id: 'w1', content: 'Checking the workspace.' } } },
+      { kind: 'message' as const, content: { type: 'response.completed', response: { id: 'w2', content: 'Building the candidate.' } } },
+    ] }) }
+  const program: Binding = { ...chat, step: ({ state, messages, calls, results }) => {
+    if (messages.length) return { state: 'working', consume: [], calls: [{ target: 'worker', output: true }], consumeMessages: messages.map(message => message.id) }
+    if (state !== 'working') return { state: null, consume: [], calls: [], wait: true }
+    if (calls.some(call => !call.outcome)) return { state, consume: [], calls: [] }
+    return { state: null, consume: results.map(result => result.id), calls: [], wait: true,
+      updates: [{ kind: 'message' as const, content: { type: 'response.completed', response: { id: 'answer', content: 'Complete answer' } } }] }
+  } }
+  const f = await fixture(t, fetch, program, [worker]), client = f.create()
+  await client.connect()
+  await client.edit({ text: 'Build it', attachments: [] }); await client.send()
+  await until(() => client.snapshot().messages.length === 3)
+  const [, progress, answer] = client.snapshot().messages
+  assert.deepEqual({ role: progress!.role, content: progress!.content }, { role: 'progress', content: ['Checking the workspace.', 'Building the candidate.'] })
+  assert.deepEqual({ role: answer!.role, content: answer!.content }, { role: 'assistant', content: 'Complete answer' })
+  assert.equal(client.snapshot().preview, '')
+  // Replay after reconnect groups the same lines again, once.
+  const again = f.create()
+  await again.connect()
+  await until(() => again.snapshot().messages.length === 3)
+  assert.deepEqual(again.snapshot().messages.map(message => message.role), ['user', 'progress', 'assistant'])
   await client.cancel()
 })
 

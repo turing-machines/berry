@@ -87,7 +87,12 @@ width can be well under 1100 CSS pixels beside the client's own navigation. Keep
 the primary panes of a multi-pane application usable side by side at about 900
 CSS pixels, and collapse to a single column only below that. A layout whose
 editor and chat fall far below the fold in the embedded view does not satisfy a
-request to work with them beside each other.
+request to work with them beside each other. Panes must never overlap at any
+width: lay them out with grid or flex, give every pane `min-width: 0` and its
+own scrolling, and position nothing absolutely over a neighbouring pane. A
+control that another element covers cannot be clicked, even when it looks
+enabled; a disabled field lying over the Send button failed an otherwise
+working application at the embedded width.
 
 The app must be operable at the current stage of development. Leave its exact
 candidate service running for independent verification. Stop obsolete services

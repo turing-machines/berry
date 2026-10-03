@@ -6,7 +6,7 @@ import type { PortRecord } from '../ports/port.ts'
 
 export type Event = Readonly<{ executionId: string; at: number }> & (
   | Readonly<{ type: 'execution.started'; target: Target; input: string | null; parentCallId: string | null;
-      rootId: string; permissions: readonly string[]; limits: Limits; requestId?: string; previousExecutionId?: string }>
+      rootId: string; permissions: readonly string[]; limits: Limits; allowance?: string; requestId?: string; previousExecutionId?: string }>
   | Readonly<{ type: 'execution.stepped'; state: string; consume: readonly string[]; calls: readonly Call[];
       consumeMessages?: readonly string[]; wait?: boolean; again?: boolean }>
   | Readonly<{ type: 'port.message'; portId: string; message: PortRecord }>
@@ -32,7 +32,7 @@ export async function readEvent(value: Json, read: (ref: string) => Promise<Json
     throw new Error('Invalid execution event envelope')
   }
   const fields: Record<Event['type'], readonly string[]> = {
-    'execution.started': ['target', 'input', 'parentCallId', 'rootId', 'permissions', 'limits', ...('requestId' in event ? ['requestId'] : []), ...('previousExecutionId' in event ? ['previousExecutionId'] : [])],
+    'execution.started': ['target', 'input', 'parentCallId', 'rootId', 'permissions', 'limits', ...('allowance' in event ? ['allowance'] : []), ...('requestId' in event ? ['requestId'] : []), ...('previousExecutionId' in event ? ['previousExecutionId'] : [])],
     'execution.stepped': ['state', 'consume', 'calls', ...('consumeMessages' in event ? ['consumeMessages'] : []), ...('wait' in event ? ['wait'] : []), ...('again' in event ? ['again'] : [])],
     'port.message': ['portId', 'message'],
     'port.consumed': ['portId', 'messages'],

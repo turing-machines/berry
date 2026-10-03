@@ -3,7 +3,7 @@ import { ScrollView, Text, View } from 'react-native'
 import type { Api, Observation } from '../../../shared/api.ts'
 import { useTheme } from '../theme.tsx'
 import { Button } from './button.tsx'
-import { activityRows, activityUsage, activityWait } from '../activity.ts'
+import { activityRows, activityUsage, activityWait, outcomeText } from '../activity.ts'
 import { useAutoScroll } from '../scroll.ts'
 
 // The journal owns call identities and parentage. This view only observes;
@@ -46,7 +46,7 @@ export function Activity({api, executionId, close}: {api: Api; executionId: stri
       {!!error && <Text accessibilityRole="alert" style={{color: color.danger}}>{error}</Text>}
       {outcome && <View style={{gap: 6}}>
         <Text style={{color: failed ? color.danger : color.muted, fontSize: 13}}>{outcome.status}</Text>
-        {(failed || outcome.status === 'completed') && <Text selectable style={{color: color.secondary, fontSize: 12}}>{typeof outcome.content === 'string' ? outcome.content : JSON.stringify(outcome.content)}</Text>}
+        {(failed || outcome.status === 'completed') && <Text selectable style={{color: color.secondary, fontSize: 12}}>{outcomeText(outcome.content)}</Text>}
       </View>}
       {rows.map(({call, depth}) => {
         const usage = activityUsage(call, Date.now())
@@ -63,7 +63,7 @@ export function Activity({api, executionId, close}: {api: Api; executionId: stri
           {!usage && call.status === 'running' && ['generate', 'classify'].includes(call.name ?? '')
             && <Text style={{color: color.muted, fontSize: 11}}>{activityWait(call, Date.now()) ?? 'Waiting for provider data…'}</Text>}
           {call.outcome && call.outcome.status !== 'completed' && call.outcome.status !== 'cancelled'
-            && <Text selectable numberOfLines={8} style={{color: color.danger, fontSize: 12}}>{typeof call.outcome.content === 'string' ? call.outcome.content : JSON.stringify(call.outcome.content)}</Text>}
+            && <Text selectable numberOfLines={8} style={{color: color.danger, fontSize: 12}}>{outcomeText(call.outcome.content)}</Text>}
         </View>
       </View>})}
       {!rows.length && !outcome && <Text style={{color: color.muted}}>{executionId && !view ? 'Loading activity…' : 'No activity yet.'}</Text>}

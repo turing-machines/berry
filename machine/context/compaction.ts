@@ -59,7 +59,7 @@ export class Compaction {
 
   constructor(contextLength: number, outputTokens: number, policy: CompactionPolicy) {
     const available = Math.max(1, contextLength - outputTokens)
-    this.options = Object.freeze({max_tokens: Math.max(1, Math.floor(available * policy.input_fraction)),
+    this.options = Object.freeze({max_tokens: Math.max(1, Math.min(Math.floor(available * policy.input_fraction), policy.max_input_tokens ?? Infinity)),
       keep_turns: policy.keep_turns})
     this.#bytes = available
   }

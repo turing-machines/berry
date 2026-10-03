@@ -20,7 +20,7 @@ export default async function(input, tools) { return tools['${tool}'](input) }`}
 test('UI supplies attachment authority but does not own instance bindings or change their accepted identities', async t => {
   const f = await instanceUIFixture(); t.after(f.close)
   const versions = {
-    get_instance_context: 'sha256:2088552943ccea8bef30b388043439264b6033a3cbfefd7d0d10f9e3e231ca00',
+    get_instance_context: 'sha256:580753b31effddf566dca298ab930122308ba66fa987d221aef5b4f3aec9b03c',
     get_instance_state: 'sha256:bfc551a11d36ed235dc49c9c406949f51cf667f99ed40c346d00a4b34e1f963f',
     set_instance_state: 'sha256:effd227777269bbe886c398798d7a129a87b074ef6a4d6873fe03fc049362a31',
   }

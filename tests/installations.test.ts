@@ -167,8 +167,10 @@ export default async function(input, tools) { return tools['private_child'](inpu
   assert.equal(machine.revision, beforeGuess)
   const denied = developmentTools(developmentAccess(machine), [], allowance, clock, undefined, builds.files).find(item => item.id === 'inspect_agent')!
   assert.ok('tool' in denied)
+  // Retained sources are readable content; the preparations outside the grant stay undisclosed.
   const deniedLookup = await denied.tool.execute({target: composition}, {id: 'denied', signal: new AbortController().signal})
-  assert.equal(deniedLookup.isError, true)
+  assert.equal(deniedLookup.isError, false)
+  assert.deepEqual((deniedLookup.content as {preparations: unknown[]}).preparations, [])
   assert.ok(!JSON.stringify(deniedLookup.content).includes(receipt.root), 'Preparation discovery retains the same grant boundary')
   const refusal = await denied.tool.execute({target: accepted.executionId}, {id: 'denied', signal: new AbortController().signal})
   assert.equal(refusal.isError, true)
@@ -598,6 +600,21 @@ test('an agent builds, starts and opens uninstalled work through ordinary calls,
   const missing = await restart.tool.execute({root: created.root, entry: 'internal_step'}, {id: 'start-missing-entry', signal: new AbortController().signal})
   assert.equal(missing.isError, true)
   assert.match(JSON.stringify(missing.content), /Unknown installed export: \\"internal_step\\"\. Public exports of this prepared root: created\. A routine that is not exported/)
+  // A build root that nobody prepared is readable composition content: its sources are shown, nothing is bound.
+  const inspect = tools(reopened).find(binding => binding.id === 'inspect_agent')!
+  assert.ok('tool' in inspect)
+  const unprepared = await reopened.admit(buildComposition([source('unprepared', 'Never prepared.')], 'unprepared'))
+  const shown = await inspect.tool.execute({target: unprepared}, {id: 'inspect-content', signal: new AbortController().signal})
+  assert.equal(shown.isError, false, JSON.stringify(shown.content))
+  const result = shown.content as {contentRoot: string; preparations: unknown[]; sources: {address: string; definition: {name: string}}[]; notice: string}
+  assert.equal(result.contentRoot, unprepared)
+  assert.deepEqual(result.preparations, [])
+  assert.deepEqual(result.sources.map(item => item.definition.name), ['unprepared'])
+  assert.match(result.notice, /no accepted preparation/)
+  assert.equal(reopened.installations.length, 2, 'Inspection prepared nothing')
+  const absent = await inspect.tool.execute({target: 'sha256:' + 'f'.repeat(64)}, {id: 'inspect-absent', signal: new AbortController().signal})
+  assert.equal(absent.isError, true)
+  assert.match(JSON.stringify(absent.content), /not a retained composition root/)
   // An explicit grant list without the routine's model connection says what the list did and how to repair it.
   const reprepare = tools(reopened).find(binding => binding.id === 'prepare_agent')!
   assert.ok('tool' in reprepare)

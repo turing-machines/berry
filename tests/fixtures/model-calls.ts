@@ -12,7 +12,7 @@ export function modelCalls(messages: readonly any[]) {
     if (message.role === 'user' && value?.type === 'call.completed') {
       pending.delete(value.callId)
       const content=value.outcome.status==='completed'?value.outcome.content:value.outcome
-      return {role:'tool',tool_call_id:ids.get(value.callId),content:typeof content==='string'?content:JSON.stringify(content)}
+      return {role:'tool',tool_call_id:ids.get(value.callId),callId:value.callId,content:typeof content==='string'?content:JSON.stringify(content)}
     }
     return message
   })

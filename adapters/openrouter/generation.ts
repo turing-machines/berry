@@ -5,7 +5,7 @@ import { immutable, encode, type Json } from '../../machine/memory/value.ts'
 import { normalizeUsage } from '../models/usage.ts'
 import { validateValue, type ToolDefinition, type Schema } from '../../machine/control/tool-definition.ts'
 import type { ToolResult } from '../../machine/control/tool.ts'
-import type { Generation, GenerationInput, GenerationResult } from '../../machine/models/generation.ts'
+import type { Generation, GenerationInput, GenerationResult, GenerationObservation} from '../../machine/models/generation.ts'
 import {readToolChoice, supportsToolChoice, type ToolChoice} from '../../machine/models/tool-choice.ts'
 import {isObject} from '../../utils/object.ts'
 import type { GenerationDescriptor } from '../../machine/models/catalog.ts'
@@ -14,7 +14,7 @@ import type { Port } from '../../machine/ports/port.ts'
 import { streamCompletion, StreamError } from './stream.ts'
 import { transportError } from '../models/transport.ts'
 import { errorDiagnostic } from '../../utils/error.ts'
-import { toolSchema, toolCall, outputSchema, outputInstructions, outputText, toolContent, budgetMessage, callNotification, portMessage } from '../models/format.ts'
+import { toolSchema, toolCall, markupCall, outputSchema, outputInstructions, outputText, toolContent, budgetMessage, callNotification, portMessage } from '../models/format.ts'
 import { modelJson } from '../models/json-text.ts'
 import { userContent } from './content.ts'
 import { replayContinuation } from './continuation.ts'
@@ -80,10 +80,13 @@ export class OpenRouterGeneration implements Generation {
     const messages: Json[] = [{ role: 'system', content: instructions }]
     if (input.input !== undefined) messages.push({ role: 'user', content: content(presentInput(input.input,input.inputSchema)) })
     if (input.summary !== undefined) messages.push({ role: 'user', content: `Context summary (derived from earlier completed exchanges):\n${input.summary}` })
+    let previous: GenerationObservation | undefined, budgeted = false
     for (const turn of input.turns) {
       for (const notification of turn.notifications ?? []) messages.push({role: 'user', content: content(callNotification(notification))})
       for (const message of turn.messages ?? []) messages.push({ role: 'user', content: content(portMessage(message)) })
-      if (turn.budget) messages.push({ role: 'user', content: budgetMessage(turn.budget, turn.observation, turn.callModes) })
+      if (turn.budget) messages.push({ role: 'user', content: budgetMessage(turn.budget, turn.observation, turn.callModes, previous, !budgeted) })
+      budgeted ||= turn.budget !== undefined
+      previous = turn.observation
       if (turn.replay === 'portable') {
         messages.push({role: 'user', content: content(portableExchange(turn))})
         continue
@@ -106,7 +109,7 @@ export class OpenRouterGeneration implements Generation {
     }
     for (const notification of input.notifications ?? []) messages.push({role: 'user', content: content(callNotification(notification))})
     for (const message of input.messages ?? []) messages.push({ role: 'user', content: content(portMessage(message)) })
-    if (input.budget) messages.push({ role: 'user', content: budgetMessage(input.budget, input.observation, input.callModes) })
+    if (input.budget) messages.push({ role: 'user', content: budgetMessage(input.budget, input.observation, input.callModes, previous, !budgeted) })
     const streaming = this.#descriptor.interaction === 'stream'
     const files = messages.some(value => {
       const message = value as Record<string, Json>
@@ -241,12 +244,16 @@ export class OpenRouterGeneration implements Generation {
     if (typeof rawText !== 'string') throw new Error('Unsupported model content')
     if (!request.body.stream) { decoder.write(rawText); decoder.finish() }
     let text = decoder.value
-    const status: GenerationResult['status'] = message.refusal || choice.finish_reason === 'content_filter' ? 'refused' : decoder.error ? 'incomplete'
+    // Leaked markup is a proposal the route left unparsed: a refused call beside
+    // any calls it did parse, never a representation failure to regenerate.
+    const markup = message.refusal || choice.finish_reason === 'content_filter' ? undefined : decoder.markup
+    const status: GenerationResult['status'] = message.refusal || choice.finish_reason === 'content_filter' ? 'refused' : markup ? 'tool_calls' : decoder.error ? 'incomplete'
       : choice.finish_reason === 'stop' ? 'completed' : choice.finish_reason === 'tool_calls' ? 'tool_calls' : 'incomplete'
     const calls: GenerationResult['calls'][number][] = []
     if (status === 'tool_calls') {
-      if (!Array.isArray(message.tool_calls)) throw new Error('Malformed tool calls')
-      for (const value of message.tool_calls) {
+      if (!Array.isArray(message.tool_calls) && !markup) throw new Error('Malformed tool calls')
+      if (markup) calls.push(markupCall(markup, request.tools))
+      for (const value of Array.isArray(message.tool_calls) ? message.tool_calls : []) {
         const native = value as Record<string, Json>
         const fn = native?.function as Record<string, Json>
         if (!native || native.type !== 'function' || typeof native.id !== 'string' || !fn || typeof fn.name !== 'string' || typeof fn.arguments !== 'string') {
@@ -264,6 +271,7 @@ export class OpenRouterGeneration implements Generation {
     // feedback. An unknown finish reason remains incomplete without retry.
     let outputError = status === 'incomplete' && ['stop', 'tool_calls'].includes(choice.finish_reason)
       ? decoder.error : undefined
+    const representation = markup ? undefined : decoder.error
     if (status === 'completed' && request.output) {
       try { text = outputText(text, request.output) }
       catch (error) { outputError = (error as Error).message }
@@ -273,7 +281,7 @@ export class OpenRouterGeneration implements Generation {
       usage: normalizeUsage(body.usage ?? null, ['prompt_tokens', 'completion_tokens']),
       metadata: { id: body.id ?? null, model: body.model ?? null, provider: body.provider ?? null, finish_reason: choice.finish_reason,
         ...(body.openrouter_metadata == null ? {} : {routing: body.openrouter_metadata}),
-        ...(decoder.error ? { error: decoder.error } : {}) },
+        ...(representation ? { error: representation } : {}) },
       ...(status === 'incomplete' && choice.finish_reason === 'length' ? { incomplete_details: { reason: 'max_output_tokens' } } : {}) } }
   }
 

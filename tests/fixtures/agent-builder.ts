@@ -13,12 +13,13 @@ import {modelCalls} from './model-calls.ts'
 import type {Json} from '../../machine/memory/value.ts'
 
 export type Role = 'agent_builder' | 'develop' | 'verify' | 'conclude'
-type Reply = Readonly<{call: string; args?: Json}> | Readonly<{answer: Json}>
+type Reply = Readonly<{call: string; args?: Json; say?: string}> | Readonly<{answer: Json}>
 export type Script = Readonly<{
   // One reply per model request of a worker position. The request's own text is supplied for assertions.
-  develop: (round: number, text: string) => Reply
-  verify: (round: number, text: string) => Reply
+  develop: (round: number, text: string, request: any) => Reply
+  verify: (round: number, text: string, request: any) => Reply
   conclude?: (text: string) => Reply
+  // The scheduled continuation, when a test invokes it.
   // The delivery classifier's decisions, in order.
   evaluate: readonly string[]
 }>
@@ -28,7 +29,7 @@ let assembly: Promise<Uint8Array> | undefined
 // The shipped focused assembly, real Tools and real native connections; only
 // inference is scripted. This proves the composition's mechanics, never the
 // quality of a model's decisions.
-export async function builderMachine(t: TestContext, script: Script) {
+export async function builderMachine(t: TestContext, script: Script, options: Readonly<{calls?: number; handoff?: boolean}> = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'berry-builder-flow-')), path = join(directory, 'machine.sqlite')
   const workspace = join(directory, 'workspace')
   mkdirSync(workspace, {recursive: true})
@@ -56,24 +57,32 @@ export async function builderMachine(t: TestContext, script: Script) {
       assert.ok(!names.includes('install_agent'), 'No model is offered installation: ' + role)
       // Runtime observations accompany every request; the script reads the exchange itself.
       const {messages, pending} = modelCalls(request.messages.filter((message: any) =>
-        !(typeof message.content === 'string' && message.content.startsWith('Execution budget remaining'))))
+        !(typeof message.content === 'string' && message.content.startsWith('Execution budget'))))
       const text = JSON.stringify(messages)
       seen.push({role, text})
       assert.ok(seen.length < 120, 'Controlled provider did not converge')
       let reply: Reply
       if (role === 'agent_builder') {
         const last = messages.at(-1)!
-        reply = pending.size ? {answer: 'Working.'} : last.role === 'tool' ? {answer: last.content}
+        // A checkpoint result names a position and carries its input; the conversation continues it by the call's ID alone.
+        const result = last.role === 'tool' ? (() => { try { return JSON.parse(last.content) } catch { return undefined } })() : undefined
+        const checkpoint = result?.status === 'failed' && String(result.content?.reason ?? '').startsWith('Call allowance exhausted') && result.content.position
+          || result?.status === 'deadline' && result.content?.position || result?.status === 'checkpoint' && result.checkpoint?.position
+        reply = pending.size ? {answer: 'Working.'}
+          : checkpoint
+            ? (assert.ok(typeof last.callId === 'string', 'The notification names the call'),
+              options.handoff ? {call: 'handoff', args: {call: last.callId, name: 'sample', at: Date.now()}} : {call: 'resume', args: {call: last.callId}})
+          : last.role === 'tool' ? {answer: last.content}
           : {call: 'develop', args: {goal: messages.findLast((message: any) => message.role === 'user')!.content}}
       } else if (role === 'conclude') reply = (script.conclude ?? (() => { throw new Error('Unexpected conclude request') }))(text)
       else {
         // A position's first request has no assistant turn yet; count rounds by those first requests.
         if (!messages.some((message: any) => message.role === 'assistant')) rounds[role]++
-        reply = script[role](rounds[role], text)
+        reply = script[role](rounds[role], text, request)
       }
       const message = 'answer' in reply
         ? {role: 'assistant', content: typeof reply.answer === 'string' ? reply.answer : JSON.stringify(reply.answer)}
-        : {role: 'assistant', content: null, tool_calls: [{index: 0, id: 'call-' + seen.length, type: 'function',
+        : {role: 'assistant', content: reply.say ?? null, tool_calls: [{index: 0, id: 'call-' + seen.length, type: 'function',
           function: {name: reply.call, arguments: JSON.stringify(reply.args ?? {})}}]}
       const finish_reason = 'answer' in reply ? 'stop' : 'tool_calls', usage = {prompt_tokens: 100, completion_tokens: 10}
       if (!request.stream) return Response.json({choices: [{finish_reason, message}], usage})
@@ -89,16 +98,22 @@ export async function builderMachine(t: TestContext, script: Script) {
   // Open the installed builder the way Agents does: one conversation instance of its selected preparation.
   const {timeout, ...budget} = opened.assembly.limits
   const conversation = await machine.invoke(machine.selections.find(item => item.id === 'agent_builder')!.preparation!, 'agent_builder',
-    undefined, {...budget, deadline: Date.now() + timeout})
+    undefined, {...budget, ...(options.calls === undefined ? {} : {calls: options.calls}), deadline: Date.now() + timeout})
   let inputs = 0
   const ask = async (goal: string) => {
-    const calls = () => machine.inspect(conversation).calls.filter(item => item.target?.definition.name === 'develop')
+    const calls = () => machine.inspect(conversation).calls.filter(item => ['develop', 'resume', 'handoff'].includes(item.target?.definition.name ?? ''))
     const before = calls().length, deadline = Date.now() + 60000
     await machine.send(conversation, {id: 'input-' + ++inputs, content: goal})
     for (;;) {
-      const view = machine.inspect(conversation), call = calls()[before]
-      // Finished development, its notification consumed and the conversation waiting again.
-      if (call?.outcome && view.waitingInput && view.calls.every(item => item.outcome) && view.calls.at(-1) !== call) return call.outcome
+      const view = machine.inspect(conversation), call = calls()[before], last = calls().at(-1)
+      // Finished development, its completion consumed and the conversation idle again. A checkpoint
+      // may have been continued through resume; the last continuation's result is the development's.
+      if (call?.outcome && last?.outcome && view.status === 'idle' && view.calls.indexOf(last) < view.calls.length - 1) {
+        const content = last.outcome.content as {status?: string; result?: Json; checkpoint?: Json; outcome?: Json}
+        if (last.target?.definition.name !== 'resume' || last.outcome.status !== 'completed') return last.outcome
+        return content.status === 'completed' ? {status: 'completed' as const, content: content.result!} : content.status === 'failed' ? content.outcome as typeof last.outcome
+          : {status: 'failed' as const, content: {reason: 'Call allowance exhausted before inference', ...(content.checkpoint as object)}}
+      }
       assert.equal(view.outcome, null, 'The builder conversation terminated: ' + JSON.stringify(view.outcome))
       assert.ok(Date.now() < deadline, 'The controlled development did not finish: ' + seen.map(item => item.role).join(','))
       await delay(10)
@@ -114,12 +129,13 @@ export async function builderMachine(t: TestContext, script: Script) {
   }
   const installs = () => machine.executions.flatMap(execution => machine.inspect(execution.id).calls)
     .filter(call => call.target?.definition.name === 'install_agent')
-  return {machine, conversation, ask, sample, seen, installs}
+  const schedules = host.resources.find(resource => resource.name === 'schedules')!
+  return {machine, conversation, ask, sample, seen, installs, schedules}
 }
 
 const root = 'sha256:' + 'c'.repeat(64)
 export const candidate = (selection: Json = {id: 'sample', version: 0, root}): Json => ({summary: 'Candidate retained.',
   artifacts: [{root: selection && typeof selection === 'object' && 'root' in selection ? selection.root : root, kind: 'prepared'}],
-  services: [], schedules: [], selection, limitations: []})
+  services: [], schedules: [], selection, plan: [{item: 'The requested routine answers.', status: 'done', note: 'checked'}], limitations: []})
 export const observation = (status: 'passed' | 'failed' | 'not_observed', evidence: string): Json => ({summary: evidence,
   coverage: [{requirement: 'Returns the supplied text.', status, evidence}], limitations: []})

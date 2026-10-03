@@ -2,12 +2,12 @@ import type { Json } from '../memory/value.ts'
 import type { Call, Outcome, Target } from './call.ts'
 import type { Tool } from './tool.ts'
 import type { ToolDefinition } from './tool-definition.ts'
-import type { Budget } from './limits.ts'
+import type { Budget, ChildLimits } from './limits.ts'
 import type { Message, PortDefinition, Update } from '../ports/port.ts'
 import type { ExecutionObservation } from './observation.ts'
 import type {ContentReader, ContentWriter} from '../memory/retained.ts'
 
-export type CallRequest = Readonly<{ target: string; args?: Json; permissions?: readonly string[]; output?: boolean; async?: boolean }>
+export type CallRequest = Readonly<{ target: string; args?: Json; permissions?: readonly string[]; output?: boolean; async?: boolean; limits?: ChildLimits }>
 export type StepInput = Readonly<{
   memory?: ContentWriter
   state: Json

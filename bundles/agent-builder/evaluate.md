@@ -22,36 +22,48 @@ input:
     - candidate
     - observation
   additionalProperties: false
+port:
+  input: false
+  output: true
+  limits:
+    messages: 1024
+    bytes: 4194304
+    pending: 16
 output:
   type: string
   description: |
     Decide the next step for this candidate from the goal and the independent
     observation. Read the goal as a list of explicit requirements and check each
-    against the coverage rows. Installation has deliberately not happened yet:
-    the machine performs it immediately after accepted, so a missing or outdated
-    installed entry is the expected state and never a reason to refuse. A check
-    the goal assigns to the caller after delivery stays external.
+    against the coverage rows. The candidate's plan lists the goal's
+    capabilities as done, open or blocked; an open item that the goal requires
+    is work that remains, whatever the rows say. Installation has deliberately
+    not happened yet: the machine performs it immediately after accepted, so a
+    missing or outdated installed entry is the expected state and never a
+    reason to refuse. A check the goal assigns to the caller after delivery
+    stays external.
   oneOf:
     - const: accepted
       description: |
         Accepted for installation: every explicit requirement of the goal has a row marked
-        passed with an actual observation of this candidate, no row is failed, the goal asks to
-        install or update an agent, and candidate.selection proposes that installation. Rows that
-        are not_observed only because the goal assigns them to the caller after delivery do not
-        prevent this. Ordinary limits of finite testing and optional improvements do not either.
-        The machine installs candidate.selection immediately after this decision.
+        passed with an actual observation of this candidate, no row is failed, no item of the
+        plan that the goal requires is open, the goal asks to install or update an agent, and
+        candidate.selection proposes that installation. Rows that are not_observed only because
+        the goal assigns them to the caller after delivery do not prevent this. Ordinary limits
+        of finite testing and optional improvements do not either. The machine installs
+        candidate.selection immediately after this decision.
     - const: complete
       description: |
         Complete without installation: every explicit requirement of the goal has a row marked
-        passed with an actual observation and no row is failed, and the goal does not ask to
-        install or update anything, so candidate.selection is null. Choose accepted instead when
-        the goal asks for installation.
+        passed with an actual observation, no row is failed, no item of the plan that the goal
+        requires is open, and the goal does not ask to install or update anything, so
+        candidate.selection is null. Choose accepted instead when the goal asks for installation.
     - const: revise
       description: |
         Revise: the builder must change the candidate. At least one row is failed, or the
-        observation describes a defect that contradicts an explicit requirement, or the goal asks
-        for installation and candidate.selection is null. The candidate returns to the builder
-        with this observation. Missing evidence alone is observe, not revise.
+        observation describes a defect that contradicts an explicit requirement, or the plan has
+        an open item that the goal requires, or the goal asks for installation and
+        candidate.selection is null. The candidate returns to the builder with this observation
+        and continues its plan. Missing evidence alone is observe, not revise.
     - const: observe
       description: |
         Observe: the candidate may be correct but the evidence is incomplete. An explicit
@@ -63,9 +75,10 @@ output:
     - const: blocked
       description: |
         Blocked: an explicit requirement can be neither satisfied nor observed with the Tools
-        and resources offered in this environment, and the observation says so. Nothing is
-        installed and the work is retained. Use observe when the check can still be performed
-        and revise when the builder can still repair the candidate.
+        and resources offered in this environment, and the observation says so, or the plan
+        marks a capability the goal requires as blocked with a reason the observation confirms.
+        Nothing is installed and the work is retained. Use observe when the check can still be
+        performed and revise when the builder can still repair the candidate.
 next:
   select: $.output
   cases:

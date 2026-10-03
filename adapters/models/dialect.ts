@@ -6,6 +6,10 @@ export type ToolCodec = Readonly<{ schema: Schema; decode(value: Json): Json }>
 export interface TextDecoder {
   readonly value: string
   readonly error: string | undefined
+  // Set when the refused text was the model's own tool-call markup: a call the
+  // serving route left unparsed. The adapter presents it as a refused call so
+  // that the model reads a result instead of regenerating the same response.
+  readonly markup?: Readonly<{name: string | null}> | undefined
   write(fragment: string): string
   finish(): string
 }

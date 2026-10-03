@@ -25,7 +25,7 @@ export async function instanceUIFixture(store: Store = new MemoryStore()) {
   const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'), {openrouter: 'fixture'}, async (_url, init) => {
     const request = JSON.parse(init!.body as string)
     requests.push(request)
-    const {messages,pending} = modelCalls(request.messages.filter((message: any) => !(typeof message.content === 'string' && message.content.startsWith('Execution budget remaining'))))
+    const {messages,pending} = modelCalls(request.messages.filter((message: any) => !(typeof message.content === 'string' && message.content.startsWith('Execution budget'))))
     if(pending.size) return Response.json({choices:[{finish_reason:'stop',message:{role:'assistant',content:'Waiting for notes.'}}]})
     const last = messages.at(-1), text = String(messages.findLast((message: any) => message.role === 'user')?.content)
     if (messages.some((message: any) => message.role === 'system' && String(message.content).includes('Serve an explicitly attached interface.'))) {

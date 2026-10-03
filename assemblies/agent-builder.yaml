@@ -24,6 +24,7 @@ components:
   - start_service
   - connect_service
   - create_directory
+  - delete_path
   - list_directory
   - read_text_file
   - read_media_file
@@ -78,6 +79,7 @@ permissions:
   - start_service
   - connect_service
   - create_directory
+  - delete_path
   - list_directory
   - read_text_file
   - read_media_file

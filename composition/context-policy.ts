@@ -5,6 +5,9 @@ import {contextManagement} from '../machine/context/policy.ts'
 export const contextPolicy = contextManagement({
   compaction: {
     input_fraction: 0.6,
+    // A long task on a million-token model reached 423,000 tokens in one
+    // position without a single compaction; every later decision paid for it.
+    max_input_tokens: 160000,
     keep_turns: 2,
     max_output_tokens: 8192,
     max_attempts: 8,

@@ -1,4 +1,8 @@
 entry: agent_builder
+exports:
+  - continue_development
+  - resume
+  - handoff
 imports:
   - name: environment
     manifest: ../environment/berry.yaml

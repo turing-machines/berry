@@ -362,6 +362,82 @@ the `exec` Tool itself, which still runs host processes with the user's rights
 on a real machine and in Windows desktop trials. Do not describe `exec` as
 confined.
 
+Long-horizon work (2026-10-03): the user ran a product-sized goal overnight on
+the personal machine and demanded a product that works for hours, days, weeks
+and months. The trace: 1,024 calls in 78 minutes, six revise rounds, the shared
+allowance exhausted, the conversation itself failed, nothing delivered though
+six candidates existed, 68.7 million input tokens with 39% cached, a 423,000
+token prompt without compaction. Repairs, all generic: a call request may
+carry `limits`, making the child the allowance of its own subtree (clamped to
+the caller's, recorded as `allowance` on `execution.started`); a native model
+position ends an allowance at a checkpoint (final call without tools, then a
+structured refusal with its input) and the builder conversation continues the
+same candidate under a new allowance; the candidate report carries a `plan`
+backlog; builder and observer publish progress lines through forwarded output
+ports and a transfer publishes only text; presentations of loaded content are
+retained with their turn so request prefixes stay cacheable; the per-turn budget
+message is compact and names an unchanged observation; the host compaction
+policy caps input at 160,000 tokens; `start_service` probes a declared URL and
+reports `ready`; `inspect_agent` shows the sources of an unprepared content
+root; `develop` has the complete browser Tool set; the workspace has a recorded
+`delete_path` and the builder lays the workspace out by deliverable
+(`<name>/program`, `<name>/data`, `<name>/probe-<n>`, deleted after use) while
+the observer fails leftovers; a portable replay lifts recorded media behind
+the exchange text instead of failing preparation; `get_instance_context` reports the
+prepared root of the instance's installation; and the builder exports
+`continue_development`, a scheduled occurrence that continues the work record
+kept in shared State so that development runs unattended for days. Do not
+restore a shared allowance for the builder's loop or an ephemeral per-request
+presentation. See [Tools](docs/TOOLS.md), [Context](docs/CONTEXT.md) and the
+builder README.
+
+Continuation at the position (2026-10-03): a live long-horizon trial restarted
+`develop` at every checkpoint and never let `verify` finish, and a chain whose
+observer transferred to the classifier with no call left failed as an invalid
+transition. Now a checkpoint is one contract for every program: a native
+generation or classification position that cannot infer ends `failed` with
+`reason`, `position` and its exact `input`, and a deadline ends each program
+of the closed tree with `{reason, position, input}` as its `deadline` outcome
+(Control, not the routine). The builder's continuation is deterministic code
+in `bundles/agent-builder`: `resume({call})` and `handoff({call, name, at})`
+read the exact checkpoint of the named conversation call through
+`get_context` (`$.parent.calls` lists call identities; an index then selects
+the recorded result) and `continue_development({key})` reads the State work
+record; each invokes the named position with the exact input under its own
+allowance. No model copies a candidate, an observation or a goal; the
+conversation passes only a call ID. A schedule occurrence may now run for up
+to a day. Only a routine whose final answer is text streams to its output
+port; a structured position publishes its commentary when a response with
+calls completes and never its final value or a rejected attempt at it. A
+forwarded port record names its origin in `source`, and the client groups a
+connected child's lines into one progress account instead of a bubble each.
+DeepSeek responses whose text is leaked DSML markup are refused as text
+(`adapters/deepseek/dialect.ts`, primary source: the published encoding
+file); every leak so far was the model calling the unoffered `install_agent`,
+which the serving route left unparsed. Regenerating such a response ended two
+positions after three identical leaks, so the adapter now presents the leak
+as a refused call (`markupCall`) beside the calls the route did parse: the
+model reads the refusal as a Tool result and continues, and no correction
+attempt is spent.
+A batch larger than the remaining allowance runs what fits and refuses the
+rest in the model's turn instead of ending the position as an invalid
+transition; exhausted corrections end a position with its position and input
+beside the reason, which `resume` may continue and a schedule never does.
+Reasoning exhaustion at 32,768 output tokens was observed once; builder and
+observer budgets are 65,536 and 32,768. The `get_context` whole read walks
+through code callers to the nearest model context, so a position continued
+by `resume` still reads the conversation. A chain continued from `evaluate`
+whose decision went back to `develop` failed as "Transfer requires compatible
+invocation ports": the invocation had no port. A classifier may now declare
+an output port (`input: false`), and `evaluate` and `conclude` declare the
+same port as the generators, so every position is a valid start of the chain.
+A position whose `next` may name a Tool keeps one call for that transfer:
+`evaluate` decided "accepted" with its last call and the chain failed at
+`install_agent`. Long-work evaluation scales the builder's connection
+allowances in a generated copy of the bundle (`evals/scenarios/agent-builder/checkpoints.ts`)
+and keeps the host limits, which also bound every public invocation of the
+delivered workflow: lowering them cut a delivered workflow off at 64 calls.
+
 Strict model JSON (2026-10-02): `adapters/models/json-text.ts` refuses
 model-authored JSON that repeats a member name inside one object, for final
 answers, OpenRouter Tool arguments and JSON-encoded Tool values. The platform
@@ -1653,10 +1729,10 @@ Changes to their allowed dependencies belong in `scripts/arch-check.ts`.
 | `machine/ports/subscriptions.ts` | Transient observer wakeups and cleanup; no payload queue or durable cursor. |
 | `server/` | Local authenticated HTTP access to the public Machine API, SSE transport and listener lifecycle. |
 | `server/site.ts` | Ordinary HTTP site delivery on a separate loopback origin, with scoped native-call receipts and no owner credential. |
-| `adapters/` | SQLite/memory storage, system clock, model SDK connections, versioned workspace files, bounded native commands and Playwright MCP browser tools. |
+| `adapters/` | SQLite/memory storage, system clock, model SDK connections and their dialects (MiniMax, DeepSeek, Anthropic), versioned workspace files, bounded native commands and Playwright MCP browser tools. |
 | `adapters/stores/` | Asynchronous Store implementations; FileStore owns a bounded worker connection and the worker exclusively owns SQLite. |
 | `adapters/computer/` | Host-owned bounded process sessions, finite command execution, stdin and cursor-based observations; native process cleanup without a second execution journal. |
-| `adapters/workspace/` | Shared workspace paths, versioned text mutations, bounded file/media reads and directory capture/restoration over common bundles. Snapshot Tools receive narrow machine content access. |
+| `adapters/workspace/` | Shared workspace paths, versioned text mutations, recorded deletion, bounded file/media reads and directory capture/restoration over common bundles. Snapshot Tools receive narrow machine content access. |
 | `adapters/code/` | Bounded QuickJS guest execution and worker transport behind the injected code runtime contract. |
 | `native/` | Native language definitions, parsing, compilation, linking, composition loading and model/code execution over public machine contracts; no live Machine access or host Tools. |
 | `native/content.ts` | Native content presentation and permitted interface projection over addressed reads and Context references. |
@@ -1671,7 +1747,7 @@ Changes to their allowed dependencies belong in `scripts/arch-check.ts`.
 | `bundles/workspace/` | Native project inspection, editing and verification routine. |
 | `bundles/compaction/` | A plain text summary routine used by declared compaction policies. |
 | `bundles/loading/` | A model routine read by address and reused through its permitted code interface. |
-| `bundles/agent-builder/` | Development conversation and a native develop -> verify -> evaluate loop whose accepted decision installs the candidate. |
+| `bundles/agent-builder/` | Development conversation, a native develop -> verify -> evaluate loop whose accepted decision installs the candidate, and the deterministic continuation code (`resume`, `handoff`, `continue_development`) that carries checkpoints to the position they name. |
 | `bundles/agent-builder-old/` | The previous coordinator-based builder, retained for comparison; not selected by any assembly. |
 | `bundles/authoring/` | Shared authoring knowledge: native format guide, application and composition guides, pattern catalog and `choose_pattern`. |
 | `bundles/resources/` | Portable JavaScript report using a packaged JSON table through `read_resource`; selected by `assemblies/resources.yaml`. |

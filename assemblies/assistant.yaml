@@ -53,6 +53,7 @@ components:
   - import_directory
   - export_directory
   - create_directory
+  - delete_path
   - list_directory
   - read_text_file
   - read_media_file
@@ -133,6 +134,7 @@ permissions:
   - import_directory
   - export_directory
   - create_directory
+  - delete_path
   - list_directory
   - read_text_file
   - read_media_file

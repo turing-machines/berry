@@ -1,7 +1,9 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {readFileSync, readdirSync} from 'node:fs'
-import {basename, join} from 'node:path'
+import {mkdtempSync, readFileSync, readdirSync, rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {checkpointSources, scaleAllowances} from '../evals/scenarios/agent-builder/checkpoints.ts'
+import {basename, join, resolve} from 'node:path'
 import {parse} from 'yaml'
 import {parseSource} from '../native/parse.ts'
 import {isRoutine} from '../native/definition.ts'
@@ -15,13 +17,22 @@ const source = (name: string) => {
 }
 const tools = (name: string) => source(name).tools.map(item => typeof item === 'string' ? item : Object.keys(item)[0]!)
 
-test('Agent Builder is a generator, observer and classifier loop without JavaScript routines or a coordinating model', async () => {
+test('Agent Builder is a generator, observer and classifier loop whose only code moves checkpoints exactly', async () => {
   const files = readdirSync('bundles/agent-builder')
-  // Five routines and one shared instructions source.
-  assert.deepEqual(files.filter(file => file.endsWith('.md')).sort(), ['agent_builder.md', 'boundaries.md', 'conclude.md', 'develop.md', 'evaluate.md', 'verify.md'])
+  // Five loop routines, one shared instructions source, and three continuation
+  // routines with their shared module: the loop decides, the code only carries
+  // a checkpoint to the position it names without any model copying it.
+  assert.deepEqual(files.sort(), ['agent_builder.md', 'berry.yaml', 'boundaries.md', 'conclude.md', 'continuation.mjs', 'continue_development.md', 'develop.md', 'evaluate.md', 'handoff.md', 'resume.md', 'verify.md'])
+  const continuation = ['continue_development', 'handoff', 'resume']
   for (const file of files) {
-    assert.ok(!file.endsWith('.js'), 'Builder has no executable JavaScript helper: ' + file)
-    if (file.endsWith('.md') && file !== 'boundaries.md') assert.ok(!('language' in source(basename(file, '.md'))), file)
+    if (!file.endsWith('.md') || file === 'boundaries.md') continue
+    const name = basename(file, '.md')
+    assert.equal('language' in source(name), continuation.includes(name), file)
+  }
+  for (const name of continuation) {
+    const body = readFileSync(`bundles/agent-builder/${name}.md`, 'utf8')
+    assert.ok(body.includes("from './continuation.mjs'"), name + ' shares the checkpoint contract')
+    assert.ok(!('model' in source(name)), name + ' calls no model of its own')
   }
   assert.ok(!isRoutine(parseSource(readFileSync('bundles/agent-builder/boundaries.md', 'utf8'), [])), 'The boundaries are instructions, not a routine')
   // Both working positions carry the same boundary text; neither restates it.
@@ -40,7 +51,20 @@ test('Agent Builder is a generator, observer and classifier loop without JavaScr
   assert.equal(source('conclude').next, undefined)
   assert.equal(source('agent_builder').next, undefined)
   // Installation is reachable only as the accepted branch of the classifier.
-  for (const name of ['agent_builder', 'develop', 'verify', 'evaluate', 'conclude']) assert.ok(!tools(name).includes('install_agent'), name)
+  for (const name of ['agent_builder', 'develop', 'verify', 'evaluate', 'conclude', 'continue_development', 'resume', 'handoff']) assert.ok(!tools(name).includes('install_agent'), name)
+  // Continuation code can reach every position, because a checkpoint names the one to continue at.
+  const positions = ['develop', 'verify', 'evaluate', 'conclude']
+  assert.deepEqual(tools('continue_development'), ['get_state', 'set_state', ...positions])
+  assert.deepEqual(tools('resume'), ['get_context', ...positions])
+  assert.deepEqual(tools('handoff'), ['get_context', 'get_state', 'set_state', 'get_instance_context', 'inspect_schedules', 'create_schedule'])
+  for (const name of continuation) assert.equal(source(name).next, undefined)
+  assert.deepEqual(parse(readFileSync('bundles/agent-builder/berry.yaml', 'utf8')).exports, ['continue_development', 'resume', 'handoff'])
+  // Every position connection of the continuation code gives the position its own allowance.
+  for (const name of ['resume', 'continue_development']) for (const tool of source(name).tools as any[]) {
+    if (typeof tool === 'string') continue
+    const [position, options] = Object.entries(tool)[0] as [string, any]
+    assert.ok(positions.includes(position) && options.limits?.calls === 512, `${name} connects ${position} with its own allowance`)
+  }
   assert.deepEqual(tools('evaluate'), [])
   assert.deepEqual(tools('conclude'), [])
   // The observer's independence rests on what it cannot do: it has no means to author or prepare.
@@ -77,4 +101,26 @@ test('authoring guide source names and basenames remain aligned', () => {
   }
   visit('bundles/authoring')
   visit('bundles/agent-builder')
+})
+
+// Long-work evaluation scales only the builder's connection allowances; the host
+// limits stay the shipped ones, because they also bound every public invocation
+// of the delivered workflow.
+test('the checkpoint evaluation sources are the shipped builder with scaled connection allowances', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'berry-checkpoints-'))
+  const {assembly, bundle} = checkpointSources(64, directory)
+  const shipped = parse(readFileSync('assemblies/agent-builder.yaml', 'utf8')), generated = parse(readFileSync(assembly, 'utf8'))
+  assert.deepEqual({...generated, models: {...generated.models, catalog: shipped.models.catalog}, installations: shipped.installations}, shipped)
+  assert.equal(generated.installations.agent_builder, './agent-builder-64/berry.yaml')
+  for (const file of readdirSync('bundles/agent-builder')) {
+    const original = readFileSync(join('bundles/agent-builder', file), 'utf8'), copy = readFileSync(join(bundle, file), 'utf8')
+    if (file === 'berry.yaml') { assert.equal(copy.replaceAll(`manifest: ${resolve('bundles')}/`, 'manifest: ../'), original); continue }
+    assert.equal(scaleAllowances(original, 64), copy)
+    assert.equal(copy.replace(/\b(calls|steps): \d+\b/g, 'N'), original.replace(/\b(calls|steps): \d+\b/g, 'N'), file + ' differs beyond its allowances')
+  }
+  assert.match(readFileSync(join(bundle, 'agent_builder.md'), 'utf8'), /calls: 64\n\s+steps: 192/)
+  assert.match(readFileSync(join(bundle, 'resume.md'), 'utf8'), /calls: 64\n\s+steps: 192/)
+  assert.doesNotMatch(readFileSync(join(bundle, 'agent_builder.md'), 'utf8'), /calls: 512/)
+  await buildAssembly(assembly)
+  rmSync(directory, {recursive: true, force: true})
 })

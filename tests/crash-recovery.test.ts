@@ -23,8 +23,12 @@ test('SIGKILL during nested native streaming restores SQLite work, queued input 
       chunk({role: 'assistant', tool_calls: [{index: 0, id: 'effect-1', type: 'function', function: {name: 'effect', arguments: '{}'}}]})
       chunk({}, 'tool_calls')
     } else if (requests.length === 2) {
+      // The first position hands over; the chain advances to the reviewer.
+      chunk({role: 'assistant', content: 'Handed over.'})
+      chunk({}, 'stop')
+    } else if (requests.length === 3) {
       chunk({role: 'assistant', content: 'Already visible.'})
-      return // The test kills the worker before a terminal model response.
+      return // The test kills the worker before a terminal model response of the second position.
     } else {
       chunk({role: 'assistant', content: 'READY'})
       chunk({}, 'stop')
@@ -49,7 +53,7 @@ test('SIGKILL during nested native streaming restores SQLite work, queued input 
   }
   const first = start('start'), checkpoint = await first.message
   assert.equal(checkpoint.type, 'checkpoint')
-  assert.equal(requests.length, 2)
+  assert.equal(requests.length, 3)
   first.child.kill('SIGKILL')
   assert.deepEqual(await first.exited, [null, 'SIGKILL'])
   const second = start('resume', checkpoint.id), restored = await second.message
@@ -65,10 +69,15 @@ test('SIGKILL during nested native streaming restores SQLite work, queued input 
   assert.deepEqual(restored.view.outcome.content.messages, [{id: 'follow-up', content: 'Keep this queued input'}])
   assert.equal(restored.view.records.filter((r: any) => r.content === 'Already visible.').length, 1)
   assert.equal(calls.filter((c: any) => c.recoveries === 1).length, 1)
-  assert.equal(requests.length, 3, 'Only the interrupted inference is retried')
-  assert.deepEqual(requests[2], requests[1], 'The retry preserves the accepted context and prepared provider body')
+  assert.equal(requests.length, 4, 'Only the interrupted inference is retried')
+  assert.deepEqual(requests[3], requests[2], 'The retry preserves the accepted context and prepared provider body')
+  // The chain resumed in its second position under the child's own allowance, with its counters rebuilt.
+  assert.deepEqual({allowance: restored.child.allowance, calls: restored.child.limits.calls, position: restored.child.position},
+    {allowance: restored.child.id, calls: 8, position: 'reviewer'})
+  // The interrupted reviewer inference is settled and a fresh one admitted under the same allowance.
+  assert.deepEqual(restored.child.calls, ['generate', 'effect', 'generate', 'generate', 'generate'])
   const third = start('resume', checkpoint.id), replay = await third.message
   assert.deepEqual(await third.exited, [0, null])
   assert.deepEqual(replay, restored, 'Reopening completed work cannot generate new effects or rewrite state')
-  assert.equal(requests.length, 3)
+  assert.equal(requests.length, 4)
 })

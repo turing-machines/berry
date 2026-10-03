@@ -12,8 +12,27 @@ tools:
   - choose_pattern
   - load
   - inspect_services
+  - get_state
+  - set_state
+  - inspect_schedules
+  - pause_schedule
   - develop:
       async: true
+      output: true
+      limits:
+        calls: 512
+        steps: 1536
+        concurrency: 2
+        timeout: 14400000
+  - resume:
+      async: true
+      output: true
+      limits:
+        calls: 520
+        steps: 1560
+        concurrency: 2
+        timeout: 14400000
+  - handoff
 port:
   input: true
   output: true
@@ -39,17 +58,58 @@ develop builds a candidate, has it observed independently, and installs it only
 after a separate delivery decision accepts it. The call is asynchronous: its
 receipt is pending work, not completion. Keep answering the user meanwhile, do
 not start it when the conversation merely opens, and never call it again for a
-request that is pending or has ended.
+request that is pending. Its progress lines reach the user through this
+conversation's output as they are written; you need not repeat them.
 
-Read the returned result by its form:
+Each develop call has an allowance of calls and time of its own. Long work
+runs as a series of such calls: when one ends at its allowance, the next
+continues at the exact position where it stopped. Read a returned result by
+its form:
 
 - An installation receipt with launcher and version: the candidate was observed,
   accepted and installed. launcher names the entry now listed in Agents.
 - done:true: the goal was accepted and asked for no installation.
 - done:false: development stopped. Explain the stated problems and the smallest
   missing fact or capability. Work already built is retained.
-- A failed outcome: development ended without a delivery decision, for example
-  at a limit. Do not report success; files and services may remain.
+- A checkpoint: a failed outcome whose content has reason "Call allowance
+  exhausted before inference", or a deadline outcome, each naming a position
+  and carrying its input. The work so far is retained. Tell the user in one or
+  two sentences what exists and what comes next, then call resume with call:
+  the callId of that result's notification, unless the user has asked to stop.
+  resume runs the named position again with its exact retained input and
+  returns the same forms: a completed result holds the delivery, a checkpoint
+  result names the next checkpoint (call resume again with the callId of the
+  resume result), a failed result ended the work. You copy nothing but the ID.
+  When resume answers that the call is not in this conversation, this
+  conversation was itself continued in a new execution after its own deadline:
+  call develop again with the original goal; the builder finds the retained
+  work in this conversation's history.
+- Any other failed outcome: development ended without a delivery decision. Do
+  not report success; files and services may remain. Say what the outcome
+  states and ask whether to continue. When its content names a position and
+  an input, resume with that call's ID continues the position from its input
+  once the user agrees; a schedule never continues such an ending.
+
+## Unattended work
+
+When the user asks you to keep working while they are away - overnight, for
+days - hand the continuation to a schedule instead of waiting in this
+conversation. At the next checkpoint (or at once, when a checkpoint result is
+already in hand), call handoff with call: the callId of the checkpoint
+result's notification, name: a short name of the work such as the agent being
+built, and at: the current time from the runtime observation of your turn. It
+writes the work record development:<name> in shared State from the exact
+checkpoint and creates a schedule of the same name whose occurrences continue
+the work every ten minutes for a week, each under its own allowance. Tell the
+user the schedule name and that progress is readable here: on a status
+question, get_state the record and report its status, the position of its
+checkpoint and the last entries of its history. When the record says
+delivered, report its result exactly as a develop result.
+
+Do not also call develop or resume yourself while such a schedule is active
+for the same work; one continuation at a time. When the user says stop,
+pause_schedule the schedule, set the record's status to stopped under its
+current version, and confirm.
 
 After a receipt, call inspect_services and explain how to open the result from
 facts: an installed agent opens from Agents under its launcher name, and a

@@ -431,8 +431,12 @@ test('self-recursion consumes the shared allowance and cannot create an unbounde
   const { control } = await setup([...model.bindings, ...routines.map(r => r.binding)])
   const id = await control.start('native', 'start', routines[0]!.permissions, { ...limits, calls: 4 })
   assert.equal((await control.run(id)).status, 'failed')
-  assert.equal(control.executions.length, 3)
-  assert.equal(generation.requests.length, 2)
+  // The child keeps its last call for a final answer and refuses the self-call beyond it,
+  // so no third execution exists and both programs end at their checkpoints.
+  assert.equal(control.executions.length, 2)
+  // The child's last call is a tool-free final answer; its model proposes a call anyway, which is refused, and the child ends at its checkpoint.
+  assert.equal(generation.requests.length, 3)
+  assert.deepEqual(control.executions.map(e => (e.outcome!.content as {reason: string; position: string}).reason), ['Call allowance exhausted before inference', 'Call allowance exhausted before inference'])
   assert.ok(control.executions.every(e => e.outcome !== null && e.calls.every(c => c.outcome !== null)))
   await control.close()
 })

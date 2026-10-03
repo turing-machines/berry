@@ -10,7 +10,7 @@ import type { Clock } from './clock.ts'
 import { eventJson, readEvent, validateReconciliation, type Event } from './events.ts'
 import { Execution, type ExecutionView } from './execution.ts'
 import { Executions } from './executions.ts'
-import { validateLimits, type Limits } from './limits.ts'
+import { childLimits, validateLimits, type Limits } from './limits.ts'
 import { type Step } from './step.ts'
 import { Bindings } from './bindings.ts'
 import { executionObservation } from './observation.ts'
@@ -338,8 +338,8 @@ export class Control {
               // Recovery reuses the old reservation but must respect the current
               // host's IO capacity, even when it is smaller after a restart.
               if (this.#inFlight.size >= this.#capacity
-                || [...this.#inFlight.keys()].filter(id => this.view(this.#executions.owner(id)!).rootId === execution.view.rootId).length >= execution.view.limits.concurrency) continue
-              if (this.#usage.get(execution.view.rootId)!.calls >= execution.view.limits.calls) {
+                || [...this.#inFlight.keys()].filter(id => this.view(this.#executions.owner(id)!).allowance === execution.view.allowance).length >= execution.view.limits.concurrency) continue
+              if (this.#usage.get(execution.view.allowance)!.calls >= execution.view.limits.calls) {
                 await this.#settle(transaction, call.id, {status: 'unknown', content: 'Call recovery requires remaining shared call allowance'}, false)
               } else await this.#dispatch(transaction, execution.view, call, call.args === null ? undefined : await this.value(call.args), true)
             } else await this.#settle(transaction, call.id, { status: 'unknown', content: 'Dispatch was recorded but no result was committed' }, false)
@@ -364,7 +364,7 @@ export class Control {
           const execution = this.#execution(id).view
           const call = execution.calls.find(value => value.id === planned.id)!
           if (execution.outcome || call.outcome || call.dispatched || execution.limits.deadline <= this.#clock.now()) return true
-          if (this.#occupied() >= this.#capacity || this.#occupied(execution.rootId) >= execution.limits.concurrency) return false
+          if (this.#occupied() >= this.#capacity || this.#occupied(execution.allowance) >= execution.limits.concurrency) return false
           await this.#dispatch(transaction, execution, call, args)
           if (this.#active.delete(id)) this.#active.add(id)
           return true
@@ -448,7 +448,7 @@ export class Control {
       await this.#finishTree(transaction, execution.id, failure('Recorded program binding is unavailable or changed'))
       return
     }
-    const usage = this.#usage.get(execution.rootId)!
+    const usage = this.#usage.get(execution.allowance)!
     if (usage.steps >= execution.limits.steps) {
       await this.#finishTree(transaction, execution.id, failure('Shared step allowance exhausted'))
       return
@@ -521,12 +521,13 @@ export class Control {
       }
       for (const request of step.calls) {
         if (!request || typeof request.target !== 'string'
-          || Object.keys(request).some(key => !['target', 'args', 'permissions', 'output', 'async'].includes(key))
+          || Object.keys(request).some(key => !['target', 'args', 'permissions', 'output', 'async', 'limits'].includes(key))
           || request.output !== undefined && typeof request.output !== 'boolean'
           || request.async !== undefined && typeof request.async !== 'boolean'
           || (request.permissions !== undefined && (!Array.isArray(request.permissions)
             || request.permissions.some((id: unknown) => typeof id !== 'string')))) throw new Error('Invalid call request')
       }
+      for (const request of step.calls) if (request.limits !== undefined) childLimits(request.limits, execution.limits, this.#clock.now())
       if (usage.calls + step.calls.length > execution.limits.calls) throw new Error('Shared call allowance exhausted')
       if (step.next && (!step.result || step.result.status !== 'completed')) throw new Error('Transfer requires a successful local result')
       if (step.result) {
@@ -585,8 +586,11 @@ export class Control {
       calls.push(call)
       if (request.args !== undefined) values.push(request.args)
       if (rejection) followups.push({ type: 'call.completed', executionId: execution.id, callId: id, at, outcome: failure(rejection), observed: false })
+      // A child with limits of its own becomes the allowance of its subtree; any other child shares the caller's.
       if (childId && target) followups.push({ type: 'execution.started', executionId: childId, at, target,
-        input: call.args, rootId: execution.rootId, parentCallId: id, permissions: grants, limits: execution.limits })
+        input: call.args, rootId: execution.rootId, parentCallId: id, permissions: grants,
+        ...(request.limits === undefined ? { limits: execution.limits, allowance: execution.allowance }
+          : { limits: childLimits(request.limits, execution.limits, at), allowance: childId }) })
     }
     const events: Event[] = [{ type: 'execution.stepped', executionId: execution.id, at, state: address(step.state), consume: step.consume, calls,
       ...(step.consumeMessages === undefined ? {} : { consumeMessages: step.consumeMessages }),
@@ -599,7 +603,7 @@ export class Control {
       events.push({type: 'execution.advanced', executionId: execution.id, at, target: next,
         input: step.next.args === undefined ? null : address(step.next.args), permissions: step.next.permissions ?? permissions,
         offset: execution.calls.length, outcome: step.result!})
-    } else if (step.result) this.#terminationEvents(execution, step.result, events, at)
+    } else if (step.result) await this.#terminationEvents(execution, step.result, events, at)
     try { await this.#commit(transaction, events, values, expected) }
     catch (error) {
       if (this.#fault !== null) throw error
@@ -784,18 +788,31 @@ export class Control {
   async #finishTree(transaction: Transaction, id: string, outcome: Outcome): Promise<void> {
     const events: Event[] = []
     const at = this.#clock.now()
-    this.#terminationEvents(this.view(id), outcome, events, at)
+    await this.#terminationEvents(this.view(id), outcome, events, at)
     await this.#commit(transaction, events)
     for (const event of events) if (event.type === 'call.completed') this.#inFlight.get(event.callId)?.abort()
   }
 
-  #terminationEvents(execution: ExecutionView, outcome: Outcome, events: Event[], at: number): void {
+  // A deadline closes the whole tree, yet each program in it ends with its own
+  // checkpoint: the position it was at and that position's exact input, so
+  // that a caller can continue the same work under another allowance. Open
+  // Tool calls keep the plain outcome; their effects are uncertain, not resumable.
+  async #terminationEvents(execution: ExecutionView, outcome: Outcome, events: Event[], at: number): Promise<void> {
     for (const call of execution.calls) {
       if (call.outcome) continue
-      if (call.childId) this.#terminationEvents(this.view(call.childId), outcome, events, at)
+      if (call.childId) await this.#terminationEvents(this.view(call.childId), outcome, events, at)
       else events.push({type: 'call.completed', executionId: execution.id, callId: call.id, at, outcome, observed: false})
     }
-    this.#completionEvents(execution, outcome, events, at)
+    this.#completionEvents(execution, await this.#checkpoint(execution, outcome), events, at)
+  }
+
+  async #checkpoint(execution: ExecutionView, outcome: Outcome): Promise<Outcome> {
+    if (outcome.status !== 'deadline' || typeof outcome.content !== 'string') return outcome
+    const target = execution.position?.target ?? execution.target
+    if (target.kind !== 'step') return outcome
+    const input = execution.position ? execution.position.input : execution.input
+    return {status: 'deadline', content: immutable({reason: outcome.content, position: target.definition.name,
+      ...(input === null ? {} : {input: await this.#history.value(input)})})}
   }
 
   #completionEvents(execution: ExecutionView, outcome: Outcome, events: Event[], at: number): void {
@@ -831,6 +848,9 @@ export class Control {
 
   // Forward only explicitly connected output. Source and destinations commit
   // together; no observer, background relay or independently writable cursor.
+  // A forwarded copy names its origin: the execution that published the record
+  // and the call it came through, so that a reader can tell its own model's
+  // words from a connected child's without decoding record identities.
   #forward(events: readonly Event[]): readonly Event[] {
     const expanded: Event[] = []
     const sequences = new Map<string, number>()
@@ -848,7 +868,8 @@ export class Control {
         if (!call.output) break
         const port = owner.ports[owner.id]!
         const message: PortRecord = { ...source.message, id: `${source.portId}/output/${source.message.sequence}`,
-          sequence: (sequences.get(owner.id) ?? port.records.length) + 1 }
+          sequence: (sequences.get(owner.id) ?? port.records.length) + 1,
+          source: source.message.source ?? { execution: source.executionId, instance: execution.rootId, call: callId } }
         // Full quota validation follows in #prepare, before any append.
         sequences.set(owner.id, message.sequence)
         source = { type: 'port.message', executionId: owner.id, portId: owner.id, at: event.at, message }
@@ -904,15 +925,15 @@ export class Control {
     for (const event of events) {
       if (event.type === 'execution.started') {
         this.#active.add(event.executionId)
-        if (event.rootId === event.executionId) this.#usage.set(event.rootId, { calls: 0, steps: 0 })
+        if ((event.allowance ?? event.rootId) === event.executionId) this.#usage.set(event.executionId, { calls: 0, steps: 0 })
       } else if (event.type === 'execution.stepped') {
-        const usage = this.#usage.get(this.view(event.executionId).rootId)!
+        const usage = this.#usage.get(this.view(event.executionId).allowance)!
         usage.steps++
         usage.calls += event.calls.length
       } else if (event.type === 'execution.completed') {
         this.#active.delete(event.executionId)
         this.#computing.delete(event.executionId)
-      } else if (event.type === 'call.recovering') this.#usage.get(this.view(event.executionId).rootId)!.calls++
+      } else if (event.type === 'call.recovering') this.#usage.get(this.view(event.executionId).allowance)!.calls++
       else if (event.type === 'call.dispatched') this.#unresolved.add(event.callId)
       else if (event.type === 'call.reconciled' || event.type === 'call.observed' || (event.type === 'call.completed' && event.observed)) this.#unresolved.delete(event.callId)
     }
@@ -922,9 +943,9 @@ export class Control {
     this.#subscriptions.notify('machine')
   }
 
-  #occupied(rootId?: string): number {
+  #occupied(allowance?: string): number {
     const ids = new Set([...this.#inFlight.keys(), ...this.#unresolved])
-    return rootId === undefined ? ids.size : [...ids].filter(id => this.view(this.#executions.owner(id)!).rootId === rootId).length
+    return allowance === undefined ? ids.size : [...ids].filter(id => this.view(this.#executions.owner(id)!).allowance === allowance).length
   }
 
   #execution(id: string): Execution {

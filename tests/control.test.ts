@@ -4,6 +4,7 @@ import { MemoryStore } from '../adapters/stores/memory.ts'
 import { address } from '../machine/memory/value.ts'
 import type { ToolResult } from '../machine/control/tool.ts'
 import { batch, FaultStore, flush, limits, program, setup, TestClock, tool } from './helpers.ts'
+import { childLimits } from '../machine/control/limits.ts'
 
 test('Control records synchronous exceptions, rejected promises and invalid results without replaying effects', async t => {
   const cause = Object.assign(new Error('Response body stopped arriving'), { code: 'UND_ERR_BODY_TIMEOUT', headers: { authorization: 'not-recordable' } })
@@ -266,6 +267,31 @@ test('deadline is enforced even when a late result arrives before the next sched
   await control.close()
 })
 
+// A deadline closes the tree, but a program's own outcome names the position it
+// was at and carries that position's exact input: the caller can continue the
+// same work under a new allowance without any model copying it. The open Tool
+// call keeps the plain outcome: its effect is uncertain, not resumable.
+test('a deadline ends each program at a checkpoint with its position and exact input', async () => {
+  let finish!: (result: ToolResult) => void
+  const { control, clock } = await setup([program(batch), program(({state}) => state === null
+    ? {state: 'started', consume: [], calls: [{target: 'main', args: {task: 'inner'}}]}
+    : {state, consume: [], calls: []}, 'outer'), tool(() => new Promise(resolve => { finish = resolve }))], undefined, undefined, 1)
+  const id = await control.start('outer', {task: 'outer'}, ['main', 'echo'], limits)
+  for (let pass = 0; pass < 8 && !finish; pass++) { await control.pump(); await flush() }
+  clock.time = limits.deadline
+  finish({ isError: false, content: 'too late' })
+  await flush()
+  for (let pass = 0; pass < 8 && !control.view(id).outcome; pass++) { await control.pump(); await flush() }
+  const outer = control.view(id), inner = control.view(outer.calls[0]!.childId!)
+  // The inner tree and the outer program are closed by different passes; each names its own cause.
+  const checkpoint = (outcome: unknown) => { const {content, ...rest} = outcome as {status: string; content: {reason: string}}; return {...rest, content: {...content, reason: content.reason.replace(/ (before|during) .*$/, '')}} }
+  assert.deepEqual(checkpoint(outer.outcome), {status: 'deadline', content: {reason: 'Execution deadline reached', position: 'outer', input: {task: 'outer'}}})
+  assert.deepEqual(checkpoint(inner.outcome), {status: 'deadline', content: {reason: 'Execution deadline reached', position: 'main', input: {task: 'inner'}}})
+  assert.deepEqual(outer.calls[0]!.outcome, inner.outcome, 'The caller reads the child checkpoint as its call outcome')
+  assert.deepEqual(inner.calls[0]!.outcome, {status: 'deadline', content: (inner.outcome!.content as {reason: string}).reason})
+  await control.close()
+})
+
 test('a deadline reached during durable dispatch recording prevents the actual effect', async () => {
   const clock = new TestClock()
   class SlowStore extends MemoryStore {
@@ -359,6 +385,54 @@ test('siblings share reservations, child grants narrow, and parent cancellation 
   assert.equal(broaden.control.view(denied).calls[0]!.outcome!.status, 'failed')
   assert.equal(broaden.control.executions.length, 1)
   await broaden.control.close()
+})
+
+test('a child with limits of its own has its own allowance, bounded by the caller and closed alone', async t => {
+  // The parent spends one call on each child; children spend from their own allowance.
+  const observed: Record<string, { calls: number; steps: number }[]> = {parent: [], child: []}
+  const bindings = [program(({ state, results, budget }) => {
+    observed.parent!.push({calls: budget.calls, steps: budget.steps})
+    return state === null
+      ? { state: 'waiting', consume: [], calls: [{ target: 'child', permissions: ['echo'], limits: {calls: 3, steps: 6, concurrency: 1, timeout: 5000} },
+        { target: 'child', permissions: ['echo'], limits: {calls: 1, steps: 6, concurrency: 1, timeout: 5000} }] }
+      : { state: 'done', consume: results.map(r => r.id), calls: [], result: { status: 'completed', content: results.map(r => r.outcome.status).toSorted() } }
+  }), program(({ state, results, budget }) => {
+    observed.child!.push({calls: budget.calls, steps: budget.steps})
+    // Two echo calls, then done: the second child has an allowance of one and fails on its own.
+    return state === null ? { state: 'waiting', consume: [], calls: [{ target: 'echo' }, { target: 'echo' }] }
+      : { state: 'done', consume: results.map(r => r.id), calls: [], result: { status: 'completed', content: ['ok'] } }
+  }, 'child'), tool(async () => ({ isError: false, content: 'ok' }))]
+  const first = await setup(bindings)
+  const id = await first.control.start('main', undefined, ['child', 'echo'], { ...limits, calls: 5 })
+  await first.control.pump()
+  const records = await Array.fromAsync(first.store.read())
+  await first.control.close()
+  // Accounting is rebuilt from the recorded allowance of each execution.
+  const restored = await setup(bindings, new MemoryStore(records))
+  t.after(() => restored.control.close())
+  const outcome = await restored.control.run(id)
+  assert.deepEqual(outcome, { status: 'completed', content: ['completed', 'failed'] }, 'Results arrive in settlement order; the statuses are sorted')
+  const view = restored.control.view(id)
+  assert.deepEqual(observed.parent!.map(b => b.calls), [5, 3], 'The parent paid one call per child and nothing for their work')
+  assert.deepEqual(observed.child![0], {calls: 3, steps: 6}, 'The first child observes its own allowance')
+  const children = view.calls.map(call => restored.control.view(call.childId!))
+  assert.equal(children[0]!.allowance, children[0]!.id)
+  assert.equal(children[0]!.limits.calls, 3)
+  assert.ok(children[0]!.limits.deadline <= view.limits.deadline, 'A child deadline never exceeds the caller deadline')
+  assert.match(String(children[1]!.outcome!.content), /Shared call allowance exhausted/)
+  assert.equal(children[1]!.outcome!.status, 'failed')
+  assert.equal(view.outcome!.status, 'completed', 'A child allowance ends only its own subtree')
+  // Declared limits are maxima: a child never receives more than its caller has.
+  const greedy = await setup([program(({state, results}) => state === null
+    ? { state: 'waiting', consume: [], calls: [{ target: 'child', permissions: ['echo'], limits: {calls: 21, steps: 999, concurrency: 9, timeout: 5000} }] }
+    : { state: 'done', consume: results.map(r => r.id), calls: [], result: { status: 'completed', content: [] } }), ...bindings.slice(1)])
+  t.after(() => greedy.control.close())
+  const clamped = await greedy.control.start('main', undefined, ['child', 'echo'], limits)
+  await greedy.control.pump()
+  const grandchild = greedy.control.view(greedy.control.view(clamped).calls[0]!.childId!)
+  assert.deepEqual({calls: grandchild.limits.calls, steps: grandchild.limits.steps, concurrency: grandchild.limits.concurrency}, {calls: 20, steps: 20, concurrency: 4})
+  assert.throws(() => childLimits({calls: 1, steps: 1, concurrency: 1, timeout: 0}, limits, 0), /Invalid child timeout limit/)
+  assert.throws(() => childLimits({calls: 1, steps: 1, concurrency: 1, timeout: 5, extra: 1} as never, limits, 0), /Invalid child limits/)
 })
 
 test('recovery refuses a changed binding', async () => {

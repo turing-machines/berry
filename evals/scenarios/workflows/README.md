@@ -22,6 +22,19 @@ authors, repairs or attaches a missing component.
 | `contact-cleaning.ts` | 80 CSV rows from a fixed sequence, 9 of them invalid | Classify free-text countries, normalize names, e-mail, phone and dates in code, write accepted and rejected files. |
 | `feed-digest.ts` | 9 items arriving in three batches, the last after reopening the machine | Run on a 15-second schedule, write one digest per batch with each item once, stay idle without inference. |
 
+Two scenarios run the invoice goal as long work under the shipped builder
+assembly over a copy of the shipped bundle whose connection allowances are
+scaled to 64 calls per position (`../agent-builder/checkpoints.ts`, generated
+into the trial's own directory from the snapshot's sources). The host limits stay
+the shipped ones: they also bound every public invocation of the delivered
+workflow, and lowering them cut a delivered workflow off at 64 calls on
+fourteen documents (`/tmp/berry-eval-C5MWGa`).
+
+| Scenario | What the delivered workflow must do |
+| --- | --- |
+| `long-horizon.ts` | The conversation continues through at least one checkpoint by calling `resume` with the call's ID; the code continues the chain at the recorded position with its exact input, and the installed workflow passes the invoice acceptance. |
+| `unattended.ts` | The user leaves; the conversation calls `handoff`, which records the exact checkpoint in State and creates a schedule of `continue_development`. The scenario drives the occurrences back to back, each continuing the recorded position under its own allowance, until delivery; then the invoice acceptance. |
+
 ## Exact and tolerated checks
 
 Deterministic parts are compared exactly: arithmetic, duplicates, order numbers,
@@ -115,6 +128,15 @@ A third digest trial on the builder with the schedule and verdict rules,
 `create_schedule` call. On the same revision the create-and-revise scenario
 (`/tmp/berry-eval-hwUYlS`, 181 s) and the three-route smoke
 (`/tmp/berry-eval-pGohtr`, 128 s, no failed call) passed.
+
+Long work, 2026-10-03, under the checkpoint assembly (64 calls per invocation):
+
+| Scenario | Trial | Result | What it showed |
+| --- | --- | --- | --- |
+| long-horizon | `/tmp/berry-eval-Qo9daL` | error after 922 s, 680 calls | Every checkpoint fell in `verify`; the conversation restarted `develop`, which spent ~40 calls re-inspecting, and `verify` never finished. On the fifth round the observer's final answer transferred to the classifier with no call left and the chain failed as an invalid transition. |
+| long-horizon | `/tmp/berry-eval-jxiXpW` | pass in 343 s, 350 calls, 2 checkpoints | `develop` checkpointed in `verify`; the conversation called `resume` with the call ID; the code continued at `verify`, which checkpointed in `evaluate`; a second `resume` continued at `evaluate`, which accepted and installed. The installed workflow passed the acceptance on unseen documents. The conversation passed only call IDs. |
+| unattended | `/tmp/berry-eval-VkxceR` | error after 15 s | The conversation's first `create_schedule` named a four-hour occurrence timeout; the schedule Tool allowed one hour. Occurrences may now run up to a day; `handoff` writes the schedule in code. |
+| unattended | `/tmp/berry-eval-wxNCkt`, `9kDO33`, `fzvCqS`, `onMnqF` | scenario errors | `handoff` recorded the exact checkpoint and created the schedule each time, and the machine's own first occurrence continued at the recorded position; in `fzvCqS` that occurrence delivered the workflow by itself. The scenario failed on its own assumptions: a schedule root is a reference, the conversation may keep a sentence addressed to itself out of the goal, one occurrence may suffice, and a `develop` call may legitimately end before its checkpoint. In `onMnqF` the first `develop` ended after three refused responses in a row, each the model calling the unoffered `install_agent` as DSML text; the conversation started a second `develop`, which reached the checkpoint. |
 
 These passes are not a reliability figure. The builder revisions differ, each
 scenario ran two or three times and the inputs are fixed.

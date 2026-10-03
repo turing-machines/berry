@@ -11,6 +11,9 @@ export type ExecutionView = Readonly<{
   id: string
   target: Target
   rootId: string
+  // The execution whose limits and counters bound this one: the root, or the
+  // nearest ancestor that was given an allowance of its own, or itself.
+  allowance: string
   parentCallId: string | null
   input: string | null
   state: string | null
@@ -47,7 +50,7 @@ export class Execution {
     if (replay) this.#replay = new Map()
     if (start.target.port) validatePort(start.target.port)
     this.#view = this.#snapshot('type' in start ? {
-      id: start.executionId, target: start.target, rootId: start.rootId, parentCallId: start.parentCallId,
+      id: start.executionId, target: start.target, rootId: start.rootId, allowance: start.allowance ?? start.rootId, parentCallId: start.parentCallId,
       input: start.input, state: null, permissions: start.permissions, limits: start.limits,
       calls: [], inbox: [], steps: 0, outcome: null,
       ports: start.target.port ? { [start.executionId]: emptyPort() } : {}, waitingInput: false,

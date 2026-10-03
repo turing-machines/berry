@@ -404,8 +404,9 @@ npm run cli -- start --request-id project-1 --input '"Inspect the project, fix t
 npm run cli -- wait <execution-id> --timeout 180000
 ```
 
-This assembly provides `create_directory`, `list_directory`, `read_text_file`,
-`read_media_file`, `write_file`, `edit_file`, `exec` and `write_stdin`. Text reads
+This assembly provides `create_directory`, `delete_path`, `list_directory`,
+`read_text_file`, `read_media_file`, `write_file`, `edit_file`, `exec` and
+`write_stdin`. Text reads
 return whole-file versions; mutations refuse stale versions. Media reads return
 native content parts. Finite commands close stdin and allow at most 30 seconds
 and 64 KiB of output. Their stdout/stderr fragments use the common call port.

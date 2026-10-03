@@ -85,9 +85,20 @@ Avoid the mistakes that most often fail a first build:
 - A plain value that contains a colon followed by a space is read as a mapping.
   Quote the whole value or write it as a block scalar after `|` or `>`.
 - Model settings such as max_output_tokens and effort belong inside `model`,
-  beside `select`, never at the top level of the frontmatter.
+  beside `select`, never at the top level of the frontmatter. Schema keywords
+  such as `additionalProperties`, `required` and `properties` belong inside
+  `input` or `output`; at the top level they are unknown fields and fail the
+  build.
 - A source without `model` and without `language` is non-callable instructions
   and accepts no input, output or next.
+- A runtime template path inside double-brace tags, such as $.input.correction,
+  must resolve on every invocation; a missing value fails the position before
+  inference. Make such a field required, or have the calling code always pass
+  it.
+- A classification output holds judgments only: each property is an enum, a
+  const, a oneOf of constants, a boolean or a described probability from 0 to
+  1, inside a closed required object. A free string such as a title belongs to
+  a generation routine; preparation refuses a classifier that declares one.
 
 In a code routine a failed Tool call rejects and is recorded as a failed call
 that the user sees in Activity. Do not probe with a call you expect to fail.

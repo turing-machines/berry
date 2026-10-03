@@ -118,8 +118,8 @@ export function composeRoutines(management: ContextManagement, definitions: read
       ? new GenerationConfiguration(catalog, source.model, model, source.configure.fields, grants) : undefined
     if ('classification' in model) {
       if (policies.has(source.definition.name)) throw new Error('Generation context policy cannot be used for classification')
-      if (source.tools.length || source.port || source.conversation || source.compaction || source.definition.output === undefined) {
-        throw new Error('Classification requires an output schema without generation tools, ports or context policy')
+      if (source.tools.length || source.port?.input || source.conversation || source.compaction || source.definition.output === undefined) {
+        throw new Error('Classification requires an output schema without generation tools, an input port or context policy')
       }
     }
     const template = templates.get(source.definition.name)!, parts = template.parts
@@ -278,7 +278,8 @@ export function composeRoutines(management: ContextManagement, definitions: read
     identity(source.definition.name), presentation, source.next ? transfer(source) : undefined,
     configuration && source.configure ? {policy: configuration, dependency: {target: targets.get(source.configure.routine)!,
       permissions: granted(source.configure.routine)}} : undefined,
-    template ? {definition: template, parts: templateParts!, readers: template.reads.map(read => ({target: targets.get(read.target)!, permissions: []}))} : undefined)
+    template ? {definition: template, parts: templateParts!, readers: template.reads.map(read => ({target: targets.get(read.target)!, permissions: []}))} : undefined,
+    source.next && nextNames(source.next).some(name => targets.get(name)!.kind === 'tool') ? 1 : 0)
   })
   return Object.freeze({ routines: Object.freeze(routines), bindings: Object.freeze([...routines.map(routine => routine.binding), ...operations.values()]), interfaces, readers })
 }

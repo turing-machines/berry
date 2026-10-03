@@ -504,7 +504,9 @@ test('output exhaustion gives bounded feedback without executing a truncated wri
     c.end(retry.response)
   }
   const outcome = await running
-  assert.deepEqual(outcome, {status: 'failed', content: `Model reached its output token limit (${body.max_tokens}). No tool calls from the incomplete response were executed.`})
+  // Exhausted corrections end the position with its position and exact input beside the reason: a reader may continue it deliberately.
+  assert.deepEqual(outcome, {status: 'failed', content: {reason: `Model reached its output token limit (${body.max_tokens}). No tool calls from the incomplete response were executed.`,
+    position: 'stream-test', input: 'Hello'}})
   assert.equal(writes, 0)
   assert.equal(c.requests.length, 3, 'Two corrective attempts share the original execution allowance')
   assert.deepEqual(readGeneration(c.control.view(c.id).calls[0]!.outcome!.content).incomplete_details, {reason: 'max_output_tokens'})

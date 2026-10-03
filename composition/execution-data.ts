@@ -42,7 +42,11 @@ export class ExecutionData {
       let source: Json | undefined, offset = depth + 1, reference: string | null = null
       if (keys[depth] === 'input') {
         reference = owner.position ? owner.position.input : owner.input
-        source = reference === null ? undefined : await this.#access.value(reference)
+        // A conversation is started without an invocation value and reads its
+        // port; its context is the whole read, not a selectable input.
+        if (reference === null) throw new ExecutionDataError('Execution data is unavailable at ' + expression
+          + ': that execution was started without an invocation input, as a conversation is. Omit select to read its complete context, or select $.calls[index] for one recorded call.')
+        source = await this.#access.value(reference)
       } else {
         // Own reads see earlier calls, excluding this reader and later members
         // of its admission batch. Parent frames retain their exact child receipt.
@@ -50,9 +54,14 @@ export class ExecutionData {
         if (boundary < 0) throw new Error('Execution data reader receipt is absent')
         const calls = owner.calls.slice(owner.position?.offset ?? 0, boundary)
         const index = keys[offset]
-        if (typeof index !== 'number') throw new ExecutionDataError('Execution call selection requires an explicit array index, such as $.calls[0] or $.calls[-1] for one recorded call. Omit select to read the whole context, including the list of calls.')
-        const call = calls[index < 0 ? calls.length + index : index]
-        offset++
+        const identity = (call: typeof calls[number]) => ({id: call.id, name: call.target?.definition.name ?? null,
+          status: call.outcome?.status ?? (call.dispatched || call.childId ? 'running' : 'accepted')})
+        // The bare list carries identities only: code finds the index of an
+        // exact call ID here, then selects that call's recorded result.
+        if (index === undefined) source = calls.map(identity)
+        else if (typeof index !== 'number') throw new ExecutionDataError('Execution call selection requires an explicit array index, such as $.calls[0] or $.calls[-1] for one recorded call, or the bare $.calls for the identities of every recorded call. Omit select to read the whole context.')
+        const call = typeof index === 'number' ? calls[index < 0 ? calls.length + index : index] : undefined
+        if (typeof index === 'number') offset++
         if (call) {
           const field = keys[offset]
           if (field === 'input') {
@@ -60,8 +69,7 @@ export class ExecutionData {
             source = reference === null ? undefined : await this.#access.value(reference)
             offset++
           } else {
-            source = {id: call.id, name: call.target?.definition.name ?? null,
-              status: call.outcome?.status ?? (call.dispatched || call.childId ? 'running' : 'accepted'),
+            source = {...identity(call),
               ...(call.outcome ? {outcome: call.outcome} : {}),
               ...(call.outcome?.status === 'completed' ? {output: call.outcome.content} : {})}
           }

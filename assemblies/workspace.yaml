@@ -4,6 +4,7 @@ models:
     - openrouter-haiku
 components:
   - create_directory
+  - delete_path
   - list_directory
   - read_text_file
   - read_media_file
@@ -15,6 +16,7 @@ entry: workspace-task
 permissions:
   - openrouter-haiku
   - create_directory
+  - delete_path
   - list_directory
   - read_text_file
   - read_media_file

@@ -13,7 +13,7 @@ export const scheduleDefinition: ToolDefinition = {
     until: {type: 'integer', minimum: 1, description: 'Exclusive end of admission, as Unix time in milliseconds.'},
     maxRuns: {type: 'integer', minimum: 1, maximum: 1000, description: 'Maximum admitted occurrences, including invocations whose later work fails. This does not guarantee successful results or replay skipped times.'}, missed: {enum: ['skip', 'latest'], description: 'skip discards due occurrences when at least one full interval has been missed; latest may admit only the latest due occurrence within its original window and deadline. Neither replays every missed occurrence. An unfinished prior invocation prevents overlapping work.'},
     limits: {type: 'object', properties: {calls: {type: 'integer', minimum: 0, maximum: 1024}, steps: {type: 'integer', minimum: 1, maximum: 3072},
-      concurrency: {type: 'integer', minimum: 1, maximum: 8}, timeout: {type: 'integer', minimum: 1, maximum: 3600000, description: 'Milliseconds from the occurrence time to its execution deadline.'}}, required: ['calls', 'steps', 'concurrency', 'timeout'], additionalProperties: false},
+      concurrency: {type: 'integer', minimum: 1, maximum: 8}, timeout: {type: 'integer', minimum: 1, maximum: 86400000, description: 'Milliseconds from the occurrence time to its execution deadline, at most one day. An occurrence is bounded work; a longer task continues from checkpoints across occurrences.'}}, required: ['calls', 'steps', 'concurrency', 'timeout'], additionalProperties: false},
   }, required: ['name', 'root', 'entry', 'start', 'interval', 'until', 'maxRuns', 'missed', 'limits'], additionalProperties: false}, output: {type: 'object'},
 }
 export type ScheduleConfiguration = Readonly<{

@@ -42,3 +42,15 @@ export function activityUsage(call: Observation['calls'][number], now: number) {
       : estimated ? 'Partial estimate; final usage unavailable' : undefined,
   }
 }
+
+// A checkpoint names where bounded work stopped and keeps the exact input for
+// its continuation; the input itself is evidence for Activity readers, not a
+// headline. Other content is shown as recorded.
+export function outcomeText(content: unknown): string {
+  if (typeof content === 'string') return content
+  if (content && typeof content === 'object' && !Array.isArray(content)) {
+    const {reason, position} = content as {reason?: unknown; position?: unknown}
+    if (typeof reason === 'string' && typeof position === 'string') return `${reason} at ${position}${'input' in content ? '; the input is retained for continuation' : ''}`
+  }
+  return JSON.stringify(content)
+}

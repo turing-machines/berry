@@ -5,7 +5,7 @@ model:
   select:
     operation: generation
     interaction: stream
-  max_output_tokens: 32768
+  max_output_tokens: 65536
 input:
   type: object
   properties:
@@ -14,13 +14,20 @@ input:
       description: The user's complete request, word for word. It is the only definition of what must be delivered.
     candidate:
       type: object
-      description: Your previous candidate report. Present only in a repair round.
+      description: Your previous candidate report, with its plan. Present in a repair round and when work continues after a checkpoint.
     observation:
       type: object
       description: The independent observation of that candidate. Its coverage rows marked failed are the defects to repair. Present only in a repair round.
   required:
     - goal
   additionalProperties: false
+port:
+  input: false
+  output: true
+  limits:
+    messages: 1024
+    bytes: 4194304
+    pending: 16
 output:
   type: object
   properties:
@@ -77,6 +84,29 @@ output:
             - root
           additionalProperties: false
         - type: 'null'
+    plan:
+      type: array
+      description: The backlog of this goal - one item per capability the goal requires - with the status of each. It is carried from round to round and across checkpoints; it is the measure of progress and the agenda of the next round.
+      items:
+        type: object
+        properties:
+          item:
+            type: string
+            description: One capability or requirement, concrete enough to observe.
+          status:
+            type: string
+            enum:
+              - done
+              - open
+              - blocked
+            description: done when it is built and checked by you in this or an earlier round; open when it remains to be built; blocked when it cannot be built with the available means, with the reason in note.
+          note:
+            type: string
+            description: Where it lives, what was checked, or why it is blocked.
+        required:
+          - item
+          - status
+        additionalProperties: false
     limitations:
       type: array
       description: What this candidate does not do or what you could not check. State them honestly; an omitted limitation is a false claim.
@@ -88,6 +118,7 @@ output:
     - services
     - schedules
     - selection
+    - plan
     - limitations
   additionalProperties: false
 tools:
@@ -108,6 +139,7 @@ tools:
   - read_text_file
   - read_media_file
   - create_directory
+  - delete_path
   - write_file
   - edit_file
   - exec
@@ -130,6 +162,9 @@ tools:
   - browser_click
   - browser_type
   - browser_press_key
+  - browser_select_option
+  - browser_file_upload
+  - browser_handle_dialog
   - browser_take_screenshot
   - browser_console_messages
 next:
@@ -151,6 +186,10 @@ design of this loop and not a limitation to report: the machine installs your
 proposed selection itself when the decision accepts. Your report is a claim;
 make it exact so that the observer can find and exercise the candidate.
 
+Work silently. Text you write beside a tool call is shown to the user as
+progress, so write it only at the three moments named under "Tell the user
+what you are doing"; a tool call needs no preface.
+
 ## Understand the request
 
 input.goal is the whole request. Every explicit capability, constraint and
@@ -165,7 +204,28 @@ to revise; they do not replace the goal.
 In a repair round input.observation lists what the observer found. Repair every
 row marked failed, preserving what already passed. When no row is failed, the
 defect that sent the candidate back is described in the observation's summary
-or limitations: repair that, or state in your summary why nothing can change. Read the current sources
+or limitations: repair that, or state in your summary why nothing can change.
+
+## Plan the work and keep the plan
+
+Your report carries a plan: the backlog of the goal, one item per capability
+it requires, each done, open or blocked. In the first round write the plan
+before building: read the goal as a product and list what a user of it needs,
+concretely enough that the observer can check each item. A goal that names a
+whole product, such as a copy of an existing application, gets a plan of its
+real capabilities, not a single line. In every later round start from the plan
+you received in input.candidate: mark what you built and checked done, add
+what the observation taught, and work the open items in order of what the
+user needs first. Never drop an item because it is hard; mark it blocked with
+the reason. The plan is the measure of progress: the decision reads it, and
+the user sees it.
+
+Work is bounded by an allowance of calls and time, shown before each of your
+turns. The last call of the allowance is your final report with no tools. When
+the budget gets low, stop starting new items: bring the current one to a state
+that is built and retained, update the plan, and report. The same work
+continues under a new allowance from your report and plan; nothing you have
+written is lost. Read the current sources
 before changing them; do not rebuild from scratch and do not weaken a check to
 make it pass.
 
@@ -185,15 +245,34 @@ comes out. For a graphical application read application_authoring before
 writing it. A deterministic rule belongs in code; a judgment about meaning
 belongs in a classifier; do not ask a generator to compute what code can.
 
+## Tell the user what you are doing
+
+Your output port reaches the user's conversation, where your lines appear as
+one running account of the work. Write one line of plain prose before the
+first tool call of a round: which items of the plan this round builds. Write
+one more line only when a finding changes the course of the round, and one
+before the last tool calls: what was built and what the observer will check.
+Nothing else: the user sees every call in Activity, so a line before each call
+is noise, and a line that repeats what you already told, including after a
+retry of your own response, is noise. The report is not published; these lines
+are.
+
 ## Build the real thing
 
 Write sources in the workspace, then make them exact and retained: author a
 manifest, build_agent, prepare_agent, and for a process capture its program
 directory with import_directory and start it with start_service. Copy every
 identity from its receipt; never reconstruct a root, version or service ID.
-Keep three places apart: program source, mutable application data, and your own
-probe scripts. Make the port and data location service arguments, so that an
-observer can run a disposable copy without touching the delivery data.
+
+Lay the workspace out by deliverable, under one directory named after it:
+<name>/program for sources, <name>/data for the delivery's mutable data, and
+<name>/probe-<n> for each disposable location you use to test. Make the port
+and data location service arguments, so that a probe and an observer can run a
+disposable copy without touching the delivery data. Delete every probe
+directory with delete_path when its test is done; delete a sample you put into
+the delivery data the same way. Nothing else belongs at the workspace root:
+no directories named after ports, no loose scripts, no second copy of the
+program. The observer fails a delivery whose workspace holds your leftovers.
 
 Check your own work before you report it: focused build, syntax and contract
 checks, then the real path once. For an interface, open it with the browser

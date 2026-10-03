@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {outputGrammar} from '../adapters/openrouter/output.ts'
 import {requestError} from '../adapters/openrouter/error.ts'
-import {outputText, toolCall} from '../adapters/models/format.ts'
+import {budgetGuidance, budgetMessage, outputInstructions, outputText, toolCall} from '../adapters/models/format.ts'
 import {modelJson} from '../adapters/models/json-text.ts'
 import {models} from '../composition/models.ts'
 import {validateValue, type Schema} from '../machine/control/tool-definition.ts'
@@ -93,4 +93,26 @@ test('model-authored JSON that repeats a member name is refused with its place i
   const refused = toolCall('call-1', 'write', [{name: 'write', description: 'Write.', input: {type: 'object'}}], () => modelJson('{"path":"a","path":"b"}'))
   assert.match(refused.error ?? '', /Tool was not executed: Object at \$ repeats the member "path"/)
   assert.equal(refused.args, undefined)
+})
+
+test('the per-turn budget message carries only what changes; the rules are stated once in the instructions', () => {
+  const observation = {model: {connection: 'c', context_tokens: 1000, max_output_tokens: 100}, context: {completed_turns: 1, has_summary: false, omitted_turns: 0},
+    execution: {at: 10, execution: 'e', root: 'e', step: 3, resources: [{call: 'e/call/1/0', tool: 'start_service', value: {status: 'running'}}], omitted_resources: 0}}
+  const first = budgetMessage({calls: 5, steps: 9, time_ms: 1000}, observation, {write: 'sync', worker: 'async'})
+  assert.match(first, /^Execution budget remaining before this model call: \{"calls":5,"steps":9,"time_ms":1000\}\. Async connections: worker\./)
+  assert.ok(first.includes('"status":"running"'), 'A first observation is complete')
+  assert.ok(!first.includes('iteration target') && !first.includes('write'), 'Rules and sync modes are not repeated per turn')
+  // The same resources on the next turn are named, not repeated; a change is shown in full again.
+  const next = {...observation, execution: {...observation.execution, at: 20, step: 4}}
+  const second = budgetMessage({calls: 4, steps: 8, time_ms: 900}, next, {write: 'sync', worker: 'async'}, observation)
+  assert.ok(second.includes('"resources":"unchanged since the previous turn: 1 records"') && !second.includes('"status":"running"'), second)
+  const changed = {...next, execution: {...next.execution, resources: [{...next.execution.resources[0]!, value: {status: 'stopped'}}]}}
+  assert.ok(budgetMessage({calls: 3, steps: 7, time_ms: 800}, changed, undefined, next).includes('"status":"stopped"'))
+  assert.match(budgetMessage({calls: 1, steps: 7, time_ms: 800}), /final call of the allowance: no tools are offered; return the final answer now/)
+  assert.ok(!budgetMessage({calls: 2, steps: 7, time_ms: 800}).includes('final call'))
+  // The rules travel with the first budget message of a context; instructions stay the authored text.
+  assert.equal(outputInstructions('Do the task.'), 'Do the task.')
+  assert.ok(budgetMessage({calls: 5, steps: 9, time_ms: 1000}, undefined, undefined, undefined, true).startsWith(budgetGuidance()))
+  assert.ok(!budgetMessage({calls: 5, steps: 9, time_ms: 1000}).includes('Execution budget: each turn'))
+  assert.match(budgetGuidance(), /When one call remains, that call is the final answer/)
 })

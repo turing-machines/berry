@@ -8,6 +8,7 @@ import {setup,limits} from './helpers.ts'
 import {replayContinuation} from '../adapters/openrouter/continuation.ts'
 import type {GenerationTurn} from '../machine/models/generation.ts'
 import {portableExchange} from '../adapters/models/replay.ts'
+import type {Json} from '../machine/memory/value.ts'
 
 // The first proposal never reaches the tool. Its next representation must pass
 // a provider JSON check so the ordinary native feedback loop can correct it.
@@ -60,4 +61,14 @@ test('explicit portable replay preserves public exchanges across providers witho
     assert.throws(() => model.generation.prepare({instructions: 'Continue.', tools: [], turns: [native]}, model.settings), /continuation/)
   }
   assert.equal(JSON.stringify(turn), original)
+  // A recorded screenshot cannot stay nested in the transcript: its media is lifted behind the exchange text.
+  const image = {mediaType: 'image/png', raw: Buffer.from('png-bytes').toString('base64')}
+  const pictured: GenerationTurn = {...turn, results: [{id: 'call-1', outcome: {status: 'completed', content: {parts: [{text: 'Page state'}, image]}}}]}
+  const lifted = portableExchange(pictured) as {parts: Json[]}
+  assert.deepEqual(lifted.parts.length, 2)
+  assert.deepEqual(lifted.parts[1], image)
+  assert.match(String((lifted.parts[0] as {text: string}).text), /"attached_media":1/)
+  const model = catalog.resolve({provider: 'openrouter', id: 'deepseek/deepseek-v4.1-flash'}, {operation: 'generation', tools: false, structured_output: false})
+  const request = JSON.stringify(model.generation.prepare({instructions: 'Continue.', input: 'task', tools: [], turns: [pictured]}, model.settings, true))
+  assert.ok(request.includes('image_url') && request.includes('attached_media') && !request.includes('"raw"'), 'The image travels as model media, not as nested JSON')
 })

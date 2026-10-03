@@ -174,7 +174,10 @@ export function readModelRoutine(value: Json): ModelRoutineDefinition {
   if (window && classification) throw new Error('Generation compaction options cannot be used for classification')
   if (port !== undefined) {
     validatePort(port as PortDefinition)
-    if (classification) throw new Error('Native routine ports require generation')
+    // A classifier never waits for input, but its output port makes it a
+    // position compatible with the generators of its chain, so that a chain
+    // continued from the classifier can still transfer to a publishing position.
+    if (classification && (port as PortDefinition).input) throw new Error('A classification routine cannot declare an input port; declare input: false and an output port when the chain needs one')
   }
   validateConnections(raw)
   if (conversation !== undefined && (conversation !== true || classification || !(port as PortDefinition | undefined)?.input

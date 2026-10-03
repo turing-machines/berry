@@ -13,7 +13,7 @@ export type InstanceScope = Readonly<{
     Readonly<{instanceId: string; source?: Json}> | Readonly<{error: string}> | undefined>
 }>
 
-const context: ToolDefinition = {name: 'get_instance_context', description: 'Read the stable root instance identity of this accepted call. For attached UI actions, returns their explicitly bound instance and source. This is naming/provenance, not a grant to another conversation, files or state. Standalone UI actions have no attached instance.',
+const context: ToolDefinition = {name: 'get_instance_context', description: 'Read the stable root instance identity of this accepted call and, when the instance runs an installed export, the prepared root of that installation as preparation. For attached UI actions, returns their explicitly bound instance and source. This is naming/provenance, not a grant to another conversation, files or state. Standalone UI actions have no attached instance.',
   input: {type: 'object', properties: {}, additionalProperties: false}, output: {type: 'object'}}
 
 export async function resolveInstance(machine: Machine, callId: string, target: string, access: 'context' | 'state', scope?: InstanceScope) {
@@ -22,7 +22,13 @@ export async function resolveInstance(machine: Machine, callId: string, target: 
   if (!receipt?.dispatched || receipt.outcome || caller.outcome || receipt.target?.id !== target)
     return {error: 'Instance access requires an active admitted call'} as const
   const root = machine.inspect(machine.queries.first(caller.rootId))
-  return await scope?.resolve(root, access) ?? {instanceId: root.id}
+  const resolved = await scope?.resolve(root, access) ?? {instanceId: root.id}
+  if (access !== 'context' || 'error' in resolved) return resolved
+  // Provenance includes the prepared root whose export this instance runs, so a
+  // routine can name its own composition to a schedule or another start; naming
+  // a root grants nothing.
+  const preparation = machine.installations.find(item => item.installation.exports.some(entry => entry.target === root.target.id))?.root
+  return preparation === undefined ? resolved : {...resolved, preparation}
 }
 
 export function instanceTools(machine: Machine, scope?: InstanceScope): readonly Binding[] {

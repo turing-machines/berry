@@ -37,17 +37,37 @@ port:
     messages: 128
     bytes: 65536
     pending: 1
+next: reviewer
 ---
-Record the effect exactly once, then return READY.
-`)], catalog, [effect], ['effect', 'openrouter-deepseek-v4.1-flash-stream']).routines[0]!
+Record the effect exactly once, then hand the task over.
+`), parseRoutine(`---
+name: reviewer
+description: Finish the handed-over task.
+model:
+  select:
+    operation: generation
+    interaction: stream
+port:
+  input: false
+  output: true
+  limits:
+    messages: 128
+    bytes: 65536
+    pending: 1
+---
+Return READY.
+`)], catalog, [effect], ['effect', 'reviewer', 'openrouter-deepseek-v4.1-flash-stream']).routines
+  // The child is a two-position chain with an allowance of its own; the kill lands in its second position.
+  const worker = child.find(item => item.binding.id === 'worker')!
   const root: Binding = {id: 'main', version: '1', port, definition: {name: 'main', description: 'Retained parent'},
     step: ({state, results, messages}) => state === null
-      ? {state: {accepted: true}, consume: [], calls: [{target: child.binding.id, args: 'Complete the durable task', output: true}]}
+      ? {state: {accepted: true}, consume: [], calls: [{target: worker.binding.id, args: 'Complete the durable task', output: true,
+        limits: {calls: 8, steps: 24, concurrency: 1, timeout: 60000}}]}
       : {state, consume: results.map(r => r.id), consumeMessages: messages.map(m => m.id), calls: [],
         result: {status: 'completed', content: {child: results[0]!.outcome, messages}}}}
-  return [...catalog.bindings, effect, child.binding, root]
+  return [...catalog.bindings, effect, ...child.map(item => item.binding), root]
 }, 2)
-const permissions = ['worker', 'effect', 'openrouter-deepseek-v4.1-flash-stream']
+const permissions = ['worker', 'reviewer', 'effect', 'openrouter-deepseek-v4.1-flash-stream']
 const allowance = {calls: 32, steps: 64, concurrency: 2, timeout: 60000}
 const id = mode === 'start'
   ? await machine.start('main', 'Original input', permissions, {...allowance, deadline: clock.now() + allowance.timeout}) : previous!
@@ -69,8 +89,11 @@ try {
       if (Date.now() > until) throw new Error('Automatic recovery did not complete')
       await delay(5)
     }
+    const nested = machine.executions.find(e => e.parentCallId !== null)!
     process.send!({type: 'result', machineId: machine.id, executions: machine.executions,
-      view: await machine.read(id), effects: await machine.state!.get('test', 'effects'), unresolved: machine.unresolvedCalls.length})
+      view: await machine.read(id), effects: await machine.state!.get('test', 'effects'), unresolved: machine.unresolvedCalls.length,
+      child: {id: nested.id, allowance: nested.allowance, limits: nested.limits, position: nested.position?.target.definition.name ?? null,
+        calls: nested.calls.map(c => c.target?.definition.name)}})
   }
 } finally {
   await host.close()

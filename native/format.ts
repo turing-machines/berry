@@ -82,11 +82,15 @@ refuses. A generation summary is not a substitute for source-review evidence.
 
 Calls and continuations
 Tools are an array of distinct target names or singleton mappings from a name to
-options (${connectionFields.join(', ')}), each enabled only by true. The accepted
-short form name: async means async:true; prefer expanded mappings. Plain names
-wait for the full called next chain. Async returns an admission receipt and later
-a correlated outcome. output:true forwards emitted output through the caller port;
-it requires port.output. A Tool name grants no additional authority by itself.
+options (${connectionFields.join(', ')}); async and output are enabled only by true.
+The accepted short form name: async means async:true; prefer expanded mappings.
+Plain names wait for the full called next chain. Async returns an admission
+receipt and later a correlated outcome. output:true forwards emitted output
+through the caller port; it requires port.output. limits: {calls, steps,
+concurrency, timeout} gives each invocation of that child an allowance of its
+own instead of a share of the caller's; the machine bounds every value by the
+caller's limits and the timeout by the caller's remaining time, in milliseconds.
+A Tool name grants no additional authority by itself.
 next is a target name or an object with fields: ${nextFields.join(', ')}.
 Use to, or select with nonempty cases, never both. cases maps string labels to
 names or null. Null ends that chain with the local output. Default successor input

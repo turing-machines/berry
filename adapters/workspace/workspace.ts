@@ -131,6 +131,37 @@ export class Workspace {
     return { path }
   }
 
+  deletePath(path: string, signal: AbortSignal) {
+    return this.#serialize(() => this.#deletePath(path, signal))
+  }
+
+  // Deletion is an ordinary recorded workspace operation, so that cleaning up
+  // probe directories and sample records does not go through a host process.
+  // The root itself, links and special files are refused like everywhere else.
+  async #deletePath(path: string, signal: AbortSignal) {
+    signal.throwIfAborted()
+    const target = await this.path(path), rel = relative(this.root, target)
+    if (!rel) throw new Refusal('The workspace root cannot be deleted')
+    const stat = await lstat(target)
+    const kind = stat.isDirectory() ? 'directory' as const : 'file' as const
+    let entries = 0
+    if (kind === 'directory') {
+      // Count what goes, and refuse a tree with links or special files inside.
+      const pending = [target]
+      while (pending.length) {
+        const directory = pending.pop()!
+        for await (const entry of await opendir(directory)) {
+          signal.throwIfAborted()
+          if (entry.isSymbolicLink() || !(entry.isDirectory() || entry.isFile())) throw new Refusal('Links and special files are not supported')
+          entries++
+          if (entry.isDirectory()) pending.push(join(directory, entry.name))
+        }
+      }
+    }
+    await rm(target, { recursive: true, force: false })
+    return { path, kind, ...(kind === 'directory' ? { entries } : {}) }
+  }
+
   async window(path: string, offset: number, limit: number, signal: AbortSignal) {
     const { content, version, bytes } = await this.read(path, signal)
     const lines = content.match(/[^\n]*\n|[^\n]+$/g) ?? []

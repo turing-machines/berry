@@ -42,7 +42,8 @@ the work, the classifier decides, and the connections carry exact data:
 
 ## Positions
 
-`develop` has the authoring, schedule and browser Tools. It decides the design,
+`develop` has the authoring, schedule and complete browser Tools, including
+file upload and dialog handling. It decides the design,
 writes and builds the candidate, looks once at its own rendered interface, and
 returns exact identities: roots with their kind
 (`prepared`, `content`, `program`), running services, active schedules, the proposed `selection`
@@ -70,6 +71,62 @@ installation is the expected state before acceptance and a check that the goal
 assigns to the caller after delivery stays external.
 
 `conclude` writes the report of an ending that installs nothing.
+
+## Long work
+
+The conversation gives every `develop` call an allowance of its own,
+`develop: {async: true, output: true, limits: {calls: 512, steps: 1536,
+concurrency: 2, timeout: 14400000}}`, clamped to the host's limits. The loop
+inside that call ends at a checkpoint when the allowance is spent: the last
+call of a position is a final answer without tools, and the next position
+(generation or classification) returns `{reason: "Call allowance exhausted
+before inference", position, input}` with the exact input it received. A
+deadline ends the chain the same way, with a `deadline` outcome carrying the
+position and its input. The conversation reports what exists and what remains,
+then calls `resume({call})` with the ID of that result's notification. The
+code routine reads the recorded checkpoint through `get_context`, invokes the
+named position with the exact input under a fresh allowance, and returns the
+delivery, the next checkpoint or the ending outcome; the conversation copies
+nothing but the ID. A goal that takes days runs as a series of such bounded
+invocations, each continuing at the position where the previous one stopped;
+the user can stop or redirect between them, and nothing written is lost. A
+live trial that restarted `develop` at every checkpoint never let `verify`
+finish; continuing at the position is what converges.
+
+For unattended work the conversation calls `handoff({call, name, at})`. The
+code routine reads the same checkpoint, writes the work record to shared State
+under `development:<name>` ({goal, status, checkpoint: {position, input},
+history}), reads the conversation's prepared root through
+`get_instance_context`, and creates a schedule of the same name that runs the
+exported `continue_development` every ten minutes with `{key}` for a week,
+each occurrence under its own allowance of four hours. Each occurrence reads
+the record, invokes the recorded position once with the recorded input under
+an allowance that ends before the occurrence's own, and writes the result
+back: the next checkpoint, a delivery, or an ended work. Overlapping
+occurrences are skipped by the machine; a stopped or delivered record is left
+alone; the conversation answers status questions from the record and pauses
+the schedule on request. All three continuation routines are JavaScript that
+decides nothing: they share `continuation.mjs`, which recognizes a checkpoint
+by its form and classifies the chain's end by its form.
+`tests/agent-builder-flow.test.ts` drives a checkpoint through `resume`, and
+a `handoff` through one occurrence to an installed delivery.
+
+The candidate report carries a `plan`: the backlog of the goal, one item per
+capability, each done, open or blocked. The builder writes it before building,
+updates it every round and works the open items in the order a user needs
+them; the observer fails an item marked done that it cannot observe and a plan
+that omits a capability the goal plainly requires; the classifier treats an
+open required item as work that remains. The plan is the measure of progress
+across rounds, checkpoints and days.
+
+The builder and the observer have output ports, forwarded to the conversation.
+They write one line of plain prose before their first tool call of a round,
+one when a finding changes the course, and one before the last; the user sees
+progress as it happens. A position with a structured output streams no model
+text: its commentary is published when a response with calls completes, and
+neither its report nor a rejected attempt at one reaches the port. Forwarded
+records name their origin, and the client shows a connected child's lines as
+one progress account rather than a message each.
 
 ## Guarantees and limits
 

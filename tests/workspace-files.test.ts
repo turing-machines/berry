@@ -283,6 +283,22 @@ test('host composition requires workspace separation from storage and pins physi
   assert.equal(first.bindings.find(b => b.id === 'read_text_file')!.version, second.bindings.find(b => b.id === 'read_text_file')!.version)
 })
 
+test('deletion is a recorded workspace operation bounded like every other', async t => {
+  const f = await fixture(t)
+  assert.equal((await f.call('create_directory', { path: 'probe-1/nested' })).isError, false)
+  await writeFile(join(f.root, 'probe-1/nested/a.txt'), 'a')
+  await writeFile(join(f.root, 'probe-1/b.txt'), 'b')
+  await writeFile(join(f.root, 'keep.txt'), 'keep')
+  const removed = await f.call('delete_path', { path: 'probe-1' })
+  assert.deepEqual(removed, { isError: false, content: { path: 'probe-1', kind: 'directory', entries: 3 } })
+  assert.equal((await f.call('list_directory', {})).content && JSON.stringify((await f.call('list_directory', {})).content).includes('probe-1'), false)
+  assert.deepEqual(await f.call('delete_path', { path: 'keep.txt' }), { isError: false, content: { path: 'keep.txt', kind: 'file' } })
+  // The root, a missing path, a path outside and a link are refused without effect.
+  await symlink(join(f.root, 'elsewhere'), join(f.root, 'link'), 'junction')
+  for (const path of ['.', '', 'missing', '../escape', 'link']) assert.equal((await f.call('delete_path', { path })).isError, true, path)
+  assert.match(String((await f.call('delete_path', { path: '.' })).content), /root cannot be deleted/)
+})
+
 test('directory creation and media reads share workspace boundaries and preserve exact bytes', async t => {
   const f = await fixture(t)
   assert.equal((await f.call('create_directory', { path: 'project/assets' })).isError, false)

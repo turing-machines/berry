@@ -1,3 +1,4 @@
+import type { ChildLimits } from '../machine/control/limits.ts'
 import type { Content } from '../machine/content.ts'
 import { address, type Json } from '../machine/memory/value.ts'
 import { reference, type Reference } from '../machine/memory/memory.ts'
@@ -6,7 +7,7 @@ import { Context, type ContextTurn } from '../machine/context/context.ts'
 import type {GenerationInput} from '../machine/models/generation.ts'
 import {isObject} from '../utils/object.ts'
 
-export type Dependency = Readonly<{ target: Target; permissions: readonly string[]; name?: string; async?: boolean; output?: boolean }>
+export type Dependency = Readonly<{ target: Target; permissions: readonly string[]; name?: string; async?: boolean; output?: boolean; limits?: ChildLimits }>
 export type ContentBindings = Readonly<{ content: Content; interfaces: ReadonlyMap<string, readonly Dependency[]>; readers: ReadonlySet<string> }>
 
 // Names are provider-facing labels, never binding identity or authority.
@@ -24,7 +25,7 @@ export function contentTools(refs: readonly Reference[], bindings: ContentBindin
   return [...tools.values()]
 }
 
-export function contentMessages(refs: readonly Reference[], input: GenerationInput, bindings: ContentBindings, permissions: readonly string[]) {
+export function contentMessages(refs: readonly Reference[], input: GenerationInput, bindings: ContentBindings, permissions: readonly string[], sequence = 0) {
   // Original exchanges remain exact. A held value needs another presentation
   // only after its complete copy leaves the selected window (including an
   // explicitly derived observation). Inspect the compiled view, not old turns
@@ -33,14 +34,20 @@ export function contentMessages(refs: readonly Reference[], input: GenerationInp
     ...input.turns.flatMap(turn => [...turn.results, ...(turn.notifications ?? [])]),
     ...(input.notifications ?? []),
   ].filter(result => result.outcome.status === 'completed').map(result => result.outcome.content)
-  copies.push(...input.turns.flatMap(turn => turn.messages ?? []).map(message => message.content),
-    ...(input.messages ?? []).map(message => message.content))
+  const messages = [...input.turns.flatMap(turn => turn.messages ?? []), ...(input.messages ?? [])].map(message => message.content)
+  copies.push(...messages)
+  // A presentation is itself retained with the turn that received it, so later
+  // requests replay it in place instead of appending it anew: an ephemeral
+  // message after every turn made each request differ from the previous one and
+  // defeated the provider's prefix cache for the rest of a long position.
+  const presented = new Set(messages.flatMap(content => isObject(content) && typeof content.address === 'string' && 'tools' in content ? [content.address] : []))
   return refs.flatMap(ref => {
+    if (presented.has(ref.$ref)) return []
     const value = bindings.content.get(ref.$ref)
     const present = copies.some(copy => isObject(copy) && 'address' in copy && 'value' in copy
       && copy.address === ref.$ref && copy.value !== undefined && address(copy.value as Json) === ref.$ref)
     const tools = contentTools([ref], bindings, permissions).map(dependency => ({ ...dependency.target.definition, name: dependency.name! }))
-    return [{id: `content:${ref.$ref}`, content: {address: ref.$ref,
+    return [{id: `content:${ref.$ref}:${sequence}`, content: {address: ref.$ref,
       ...(present ? {notice: 'The complete value is already present in the selected history. These are its currently granted callable interfaces.'} : {value}), tools}}]
   })
 }

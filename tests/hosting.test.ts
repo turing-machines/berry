@@ -207,6 +207,32 @@ test('a native service owns a real process beyond its initiating call and joins 
   assert.equal((await f.hosting.services.list() as any[])[0].observation, undefined)
 })
 
+test('a declared service URL is probed before the receipt and its readiness is reported, not assumed', async t => {
+  const f = await fixture(t, new MemoryStore(), true)
+  const port = 18000 + Math.floor(Math.random() * 20000)
+  // The server starts listening 700 milliseconds after the process is spawned.
+  const started = Date.now()
+  const result = await f.call('start_service', {name: 'Late listener', command: process.execPath, url: `http://127.0.0.1:${port}/`,
+    args: ['-e', `setTimeout(() => require('http').createServer((_, res) => res.end('ok')).listen(${port}, '127.0.0.1'), 700); setInterval(() => {}, 1000)`]})
+  assert.equal(result.isError, false, JSON.stringify(result.content))
+  assert.equal((result.content as {ready: boolean}).ready, true, 'The receipt reports a listening interface')
+  assert.ok(Date.now() - started >= 600, 'The start waited for the listener instead of returning at spawn')
+  const item = (await f.hosting.services.list() as any[]).find(item => item.id === (result.content as {id: string}).id)
+  assert.deepEqual({url: item.observation.url, ready: item.observation.ready}, {url: `http://127.0.0.1:${port}/`, ready: true})
+  await f.hosting.services.stop(item.id)
+  // A process that never listens and exits is reported without a listening interface.
+  const gone = await f.call('start_service', {name: 'No listener', command: process.execPath, url: `http://127.0.0.1:${port + 1}/`, args: ['-e', 'setTimeout(() => process.exit(0), 100)']})
+  assert.equal((gone.content as {ready?: boolean}).ready, false)
+})
+
+test('a program root that is no retained directory is refused with the root it needs', async t => {
+  const f = await fixture(t, new MemoryStore(), true)
+  const refused = await f.call('start_service', {name: 'Wrong root', program: {root: 'sha256:' + 'a'.repeat(64), entry: 'server.mjs'}})
+  assert.equal(refused.isError, true)
+  assert.match(JSON.stringify(refused.content), /No retained directory at sha256:a+\. program\.root is the root returned by import_directory.*Nothing was started/)
+  assert.equal((await f.hosting.services.list()).length, 0)
+})
+
 test('a naturally completed service is not relaunched by a later orderly restart', async t => {
   const f = await fixture(t, new MemoryStore(), true)
   const result = await f.call('start_service', {name: 'Finite resident', command: process.execPath, args: ['-e', 'process.stdout.write("DONE")'], restore: true})

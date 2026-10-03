@@ -58,6 +58,9 @@ export class ModelRoutine {
   readonly binding: Binding
   readonly permissions: readonly string[]
   readonly #transfer: ((input: Json | undefined, output: Json) => Step['next']) | undefined
+  // A transfer to a Tool is itself a call: the position keeps one call for it,
+  // so that a decision never lands where its consequence cannot be admitted.
+  readonly #reserve: number
   readonly #content: ContentBindings | undefined
   readonly #source: ModelRoutineDefinition
   readonly #model: ModelConnection & { settings: Readonly<Record<string, Json>> }
@@ -74,9 +77,12 @@ export class ModelRoutine {
     composition: Json, tools: readonly Dependency[], permissions: readonly string[], context?: ContextPolicy, summary?: Dependency,
     id = source.definition.name, content?: ContentBindings, transfer?: (input: Json | undefined, output: Json) => Step['next'],
     configuration?: Readonly<{policy: GenerationConfiguration; dependency: Dependency}>,
-    template?: Readonly<{definition: InstructionTemplate; parts: readonly TemplatePart[]; readers: readonly Dependency[]}>) {
+    template?: Readonly<{definition: InstructionTemplate; parts: readonly TemplatePart[]; readers: readonly Dependency[]}>,
+    reserve = 0) {
     this.#management = immutable(management)
     this.#template = template
+    if (!Number.isSafeInteger(reserve) || reserve < 0) throw new Error('Invalid transfer call reserve')
+    this.#reserve = reserve
     this.#source = immutable(source)
     this.#content = content
     this.#transfer = transfer
@@ -298,10 +304,20 @@ export class ModelRoutine {
     const selected = this.#selection(state), model = selected.model
     const offered = this.#offered(context)
     const tools = [...offered].map(([name, dependency]) => ({...dependency.target.definition, name}))
-    const toolChoice = retry ? state.toolChoice ?? 'auto' : readToolChoice({type: 'allowed_tools', tools: selected.tools}, tools)
+    // The last call of an allowance must be the final answer: with one call left
+    // no Tool result could be read, and with none left there is no inference. A
+    // position that cannot infer ends with its exact input, so that the caller
+    // can continue the same work under another allowance.
+    const remaining = retry ? undefined : runtime.budget?.calls === undefined ? undefined : runtime.budget.calls - this.#reserve
+    const toolChoice = retry ? state.toolChoice ?? 'auto' : remaining === 1 ? 'none' : readToolChoice({type: 'allowed_tools', tools: selected.tools}, tools)
     const before = state.context.selection
     const { contextChanged, retry: previousRetry, ...current } = state
     const changed = !!contextChanged || address(context.selection) !== address(before)
+    if (remaining !== undefined && remaining <= 0) {
+      const exhausted = {...current, context: context.state, messages: [...state.messages, ...messages]}
+      if (state.outstanding?.length) return {state: {...exhausted, phase: 'waiting'}, consume, calls: [], wait: true}
+      return {state: exhausted, consume, calls: [], result: this.#checkpoint(input)}
+    }
     // Completed public exchanges survive a changed prefix or model resource.
     // Once chosen, that representation is retained alongside the exact opaque
     // originals. New turns can again use native continuation under this prefix.
@@ -332,9 +348,17 @@ export class ModelRoutine {
       ...(callModes === undefined ? {} : {callModes}),
       tools, ...(toolChoice === 'auto' ? {} : {toolChoice}),
       ...(source.definition.output === undefined || !this.#transfer && state.outstanding?.length ? {} : { output: source.definition.output }) })
-    if (this.#content && context.references.length) prepared = {...prepared,
-      messages: [...contentMessages(context.references, prepared, this.#content, this.permissions), ...retained]}
+    // Presentations of loaded content describe the final window. They join the
+    // step's messages only once that window is settled, and are retained with
+    // its turn; a presentation computed for a wider window must not survive its
+    // compaction as a claim about what the model can still see.
+    const present = (view: typeof prepared) => {
+      if (!this.#content || !context.references.length) return view
+      const presented = contentMessages(context.references, view, this.#content, this.permissions, context.offset + context.turns.length)
+      return presented.length ? {...view, messages: [...presented, ...retained]} : view
+    }
     if (this.#configuration && state.configuration === undefined) {
+      prepared = present(prepared)
       const dependency = this.#configuration.dependency
       // The policy is an ordinary child call. Its accepted decision and the
       // subsequent prepared inference survive restart under the same budget.
@@ -357,6 +381,8 @@ export class ModelRoutine {
         return {...next, ...(messages.length ? {consumeMessages: messages.map(message => message.id)} : {})}
       }
     }
+    prepared = present(prepared)
+    const final = prepared.messages ?? retained
     let args: Json
     try { args = model.generation.prepare({ ...prepared, ...(source.definition.input ? {inputSchema: source.definition.input} : {}), ...(retry ? { retry } : {}) }, model.settings, changed) }
     catch (error) {
@@ -376,15 +402,30 @@ export class ModelRoutine {
       return { state, consume, calls: [], result: { status: 'failed',
         content: `Model input preparation failed: ${error instanceof Error ? error.message : 'Invalid input'}` } }
     }
-    return { state: { ...current, phase: 'generation', summaryUntil: null, messages: retained, context: context.state, toolChoice,
+    return { state: { ...current, phase: 'generation', summaryUntil: null, messages: final, context: context.state, toolChoice,
       ...(callModes === undefined ? {} : {callModes}),
       notifications, queued: retry ? state.queued ?? [] : [],
       ...(observed === undefined ? {} : { budget: observed }),
       ...(observation === undefined ? {} : { observation }), ...(retry ? { retry } : {}) }, consume,
       ...(messages.length ? { consumeMessages: messages.map(message => message.id) } : {}),
       calls: [{ target: model.descriptor.connection,
-        ...(source.port?.output && model.descriptor.interaction === 'stream' ? { output: true } : {}),
+        ...(this.#streams(model) ? { output: true } : {}),
         args, permissions: [] }] }
+  }
+
+  // Only a routine whose final answer is text for a reader streams that text to
+  // its output port. A structured final value is data for the next position or
+  // caller; streaming it, or publishing a rejected attempt at it, would present
+  // a report as prose. Commentary beside tool calls is published once complete.
+  #streams(model: ModelConnection): boolean {
+    return !!this.#source.port?.output && model.descriptor.interaction === 'stream' && this.#source.definition.output === undefined
+  }
+
+  // A position that cannot infer ends with its exact input, so that the caller
+  // can continue the same work at this position under another allowance.
+  #checkpoint(input: Json | undefined): Outcome {
+    return {status: 'failed', content: {reason: 'Call allowance exhausted before inference',
+      position: this.#source.definition.name, ...(input === undefined ? {} : {input})}}
   }
 
   #step({ state, input, calls, results: localResults, messages, budget, observation, background = [], notifications = [] }: StepInput, rendered?: string): Step {
@@ -419,6 +460,9 @@ export class ModelRoutine {
         const batches = classificationRequests(model, {
           state: evidence, questions: plan.questions,
         }, this.#model.settings)
+        // Every batch of one classification is admitted together: with fewer
+        // calls left than batches there is no inference, only the checkpoint.
+        if (budget.calls < batches.length + this.#reserve) return {state, consume: results.map(item => item.id), calls: [], result: this.#checkpoint(input)}
         return {state: {composition: this.#composition, batches: batches.map(({questions}) => ({questions})), answers: {}, evidence}, consume: results.map(item => item.id),
           calls: batches.map(batch => ({target: this.#model.descriptor.connection, args: batch.args, permissions: []}))}
       }
@@ -443,8 +487,11 @@ export class ModelRoutine {
         try { Object.assign(answers, readClassification(received.outcome!.content, batch.questions).answers) }
         catch { return {state, consume, calls: [], result: {status: 'failed', content: 'Classification does not satisfy the routine output contract'}} }
       }
-      if (retries.length) return {state: {composition: this.#composition, batches: retries.map(({questions, retry}) => ({questions, retry: retry!})), answers, evidence: saved.evidence}, consume,
-        calls: retries.map(batch => ({target: this.#model.descriptor.connection, args: batch.args, permissions: []}))}
+      if (retries.length) {
+        if (budget.calls < retries.length + this.#reserve) return {state, consume, calls: [], result: this.#checkpoint(input)}
+        return {state: {composition: this.#composition, batches: retries.map(({questions, retry}) => ({questions, retry: retry!})), answers, evidence: saved.evidence}, consume,
+          calls: retries.map(batch => ({target: this.#model.descriptor.connection, args: batch.args, permissions: []}))}
+      }
       const value = plan.decode(answers)
       const next = this.#transfer?.(input, value)
       return {state, consume, calls: [], result: {status: 'completed', content: value}, ...(next ? {next} : {})}
@@ -565,8 +612,10 @@ export class ModelRoutine {
         ...(saved.callModes === undefined ? {} : {callModes: saved.callModes}),
         ...(saved.messages.length ? {messages: saved.messages} : {})}
       const correct = (reason: string, guidance: string): Step => {
+        // Exhausted corrections end the position, but with its position and
+        // exact input: a reader may continue it deliberately, as a checkpoint.
         if ((saved.feedback ?? 0) >= generationFeedbackPolicy.max_retries)
-          return finish({status: 'failed', content: reason})
+          return finish({status: 'failed', content: {reason, position: this.#source.definition.name, ...(input === undefined ? {} : {input})}})
         // This is feedback about a received generation, not external input or
         // replay of a tool. Incomplete native continuation never enters Context.
         const feedback: Message = {id: `feedback:${received.id}`, content: {
@@ -578,7 +627,7 @@ export class ModelRoutine {
         const next = this.#request({...saved, feedback: (saved.feedback ?? 0) + 1,
           notifications: [], queued: [...(saved.notifications ?? []), ...(saved.queued ?? [])],
           messages: [...saved.messages, feedback]}, consume, input, messages, runtime)
-        return {...next, ...(this.#source.port?.output && model.descriptor.interaction === 'stream' && response.text.trim() ? {updates: [{kind: 'message',
+        return {...next, ...(this.#streams(model) && response.text.trim() ? {updates: [{kind: 'message',
           content: {type: 'response.completed', response: {id: received.id, content: response.text}}}]} : {})}
       }
       if (response.status !== 'tool_calls') {
@@ -586,7 +635,7 @@ export class ModelRoutine {
           `Model reached its output token limit (${model.settings.max_output_tokens}). No tool calls from the incomplete response were executed.`,
           'Continue from the recorded results of earlier tools. Keep reasoning brief and issue the next small complete tool call or the required final answer. Do not repeat completed actions. Split large work into smaller calls; do not regenerate the whole solution in reasoning.')
         if (response.status === 'incomplete' && response.error) return correct(response.error,
-          'The received response had an invalid representation. No tool calls from that response were executed. Use the offered tool-call interface for actions, or return the required final answer. Do not print tool-call markup as text. Continue from recorded results without repeating completed actions.')
+          'The received response had an invalid representation. No tool calls from that response were executed. Use the offered tool-call interface for actions, or return the required final answer. Do not print tool-call markup as text; markup for a tool that is not offered cannot run in any form, because that tool does not exist for this routine: proceed without it, or state the limitation in your final answer. Continue from recorded results without repeating completed actions.')
         if (response.status !== 'completed') return finish({status: 'failed', content: `Generation ${response.status}`})
         if (!response.text.trim()) return correct('Model returned an empty answer without tool calls.',
           'Continue the pending task from the recorded tool results. Return a visible answer or issue the next required tool call. Do not repeat completed actions.')
@@ -605,9 +654,12 @@ export class ModelRoutine {
         if (next) {
           // Results that arrived after this decision was prepared belong to the
           // next position. Leave them in the invocation inbox, not in lost state.
+          // A transferred value is data for the next position. Only text is
+          // commentary for a reader of the output port; a structured report is
+          // not published as if it were an answer.
           return {...finish({status: 'completed', content: value}), next,
             consume: consume.filter(id => !saved.queued?.some(item => item.id === id)),
-            ...(this.#source.port?.output ? {updates: [{kind: 'message',
+            ...(this.#source.port?.output && typeof value === 'string' && value.trim() ? {updates: [{kind: 'message',
               content: {type: 'response.completed', response: {id: received.id, content: value}}}]} : {})}
         }
         if (messages.length || saved.queued?.length) {
@@ -620,19 +672,28 @@ export class ModelRoutine {
           const context = new Context(saved.context).append({...turn, results: []})
           return { state: { ...accepted, phase: 'waiting', messages: [], notifications: [], context: context.state },
             consume, calls: [], ...(this.#source.port?.input ? {wait: true} : {}),
-            ...(this.#source.port?.output ? {updates: [{ kind: 'message' as const,
+            ...(this.#source.port?.output && (this.#source.conversation || typeof value === 'string') ? {updates: [{ kind: 'message' as const,
               content: { type: 'response.completed', response: { id: received.id, content: value } } }]} : {}) }
         }
         return finish({ status: 'completed', content: value })
       }
       const offered = this.#offered(new Context(saved.context))
-      const executable = response.calls.filter(call => call.error === undefined)
+      // A batch larger than the allowance would be refused whole by Control and
+      // end the position without a checkpoint. The calls that fit run; the rest
+      // are refused like unoffered tools, with the last call kept for the final
+      // answer, so the position still reaches its checkpoint.
+      const room = Math.max(0, budget.calls - 1)
+      let fitting = 0
+      const bounded = response.calls.filter(call => call.error === undefined).length > room ? {...turn, response: {...response,
+        calls: response.calls.map(call => call.error !== undefined || fitting++ < room ? call : {id: call.id, name: call.name,
+          error: `Tool was not executed: this position's allowance has ${budget.calls} call(s) left and the last must be the final answer, so only ${room} of the proposed calls could run. The earlier calls of this batch ran. Finish with the final answer; the work continues under a new allowance.`})}} : turn
+      const executable = bounded.response.calls.filter(call => call.error === undefined)
       if (executable.some(call => !offered.has(call.name) || !Object.hasOwn(saved.callModes ?? {}, call.name)))
         return finish({status: 'failed', content: 'Model requested a tool that was not offered'})
       if (executable.some(call => !allowsTool(saved.toolChoice, call.name)))
         return finish({status: 'failed', content: 'Model requested a tool that is not allowed for this response'})
       const {feedback, ...accepted} = saved
-      const next: State = { ...accepted, phase: 'tools', messages: [], pending: turn }
+      const next: State = { ...accepted, phase: 'tools', messages: [], pending: bounded }
       const updates = this.#source.port?.output && response.text.trim()
         ? [{ kind: 'message' as const, content: { type: 'response.completed', response: { id: received.id, content: response.text } } }] : []
       if (!executable.length) {
@@ -645,6 +706,7 @@ export class ModelRoutine {
         return { target: binding.target.id, permissions: binding.permissions,
           ...(binding.async ? {async: true} : {}),
           ...(binding.output ? {output: true} : {}),
+          ...(binding.limits ? {limits: binding.limits} : {}),
           ...(call.args === undefined ? {} : { args: call.args }) }
       }), ...(updates.length ? { updates } : {}) }
     }

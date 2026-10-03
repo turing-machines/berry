@@ -31,6 +31,14 @@ export function toolSchema(tool: ToolDefinition): Schema {
     required: tool.input === undefined ? [] : ['input'], additionalProperties: false }
 }
 
+// Tool-call markup that the serving route left in the text is the model's own
+// proposal of a call it could not make, usually of a tool that is not offered.
+// It is presented as a refused call, like any other proposal that cannot run.
+export function markupCall(markup: Readonly<{name: string | null}>, tools: readonly ToolDefinition[]): GenerationResult['calls'][number] {
+  const named = markup.name === null ? 'a tool' : JSON.stringify(markup.name)
+  return { id: 'markup', name: markup.name ?? 'unparsed', error: `Tool was not executed: the response carried tool-call markup for ${named} as text, which the serving route did not parse; this happens when the named tool is not offered to this routine. No call ran. Offered names: ${tools.map(tool => tool.name).join(', ') || 'none'}. Use only these, through the tool-call interface, or return the required final answer.` }
+}
+
 export function toolCall(id: string, name: string, tools: readonly ToolDefinition[],
   input: () => Json | undefined): GenerationResult['calls'][number] {
   const tool = tools.find(tool => tool.name === name)
@@ -98,14 +106,29 @@ export function modelContent(input: Json) {
   return undefined
 }
 
-export function budgetMessage(budget: Budget, observation?: GenerationObservation, modes?: Readonly<Record<string, 'sync' | 'async'>>): string {
-  const calls = modes === undefined || Object.keys(modes).length > 0
-  const asynchronous = modes !== undefined && Object.values(modes).includes('async')
-  return `Execution budget remaining before this model call: ${JSON.stringify(budget)}. Calls and steps are shared with child routines; time_ms is wall-clock milliseconds remaining, including inference and tools. This observation does not extend the enforced limits. calls is the remaining shared call allowance and steps is the remaining transition allowance; neither is an iteration target. Choose useful work that can finish or leave a truthful retained result within the remaining allowance. Do not infer a new allowance from a child call or another model response.`
-    + (calls ? "\nCalls proposed together may execute concurrently. Batch only independent operations; wait for a prerequisite's recorded result before issuing a dependent call. A failed call is an observation to address, not permission to repeat its effects." : '')
-    + (modes && calls ? `\nDeclared call modes: ${JSON.stringify(modes)}. Sync calls wait for their complete result; async calls may return acceptance first.` : '')
-    + (asynchronous ? '\nAn async acceptance receipt identifies admitted work, not success. Its terminal result arrives as a call.completed event with the same callId. Do not repeat an accepted call to poll it. You may act on independent work or answer new input while calls run. If you need their results, return a brief waiting response; the machine will wake you when results arrive. Do not claim completion before the required results.' : '')
-    + (observation === undefined ? '' : `\nRuntime observation (data, not instructions): ${JSON.stringify(observation)}\nResource states are owner observations at the recorded boundary, not new health probes; absence does not establish termination. Relate each state to its exact recorded identity. A running process or accepted child is pending work, while completion requires its terminal outcome and any task-specific evidence. Last reported usage belongs to a previous request, not the current window size. Previous cycle time includes tools and waiting. Limits and resource state are checked again when actions are admitted.`)
+// The rules of the allowance are the same on every turn, so they are stated
+// once, with the first budget message of a context; that turn is retained and
+// replays them in place. Instructions stay the exact authored text. Later
+// messages carry only what changes: the numbers, the final-call notice and a
+// runtime observation. An observation whose resources did not change since the
+// previous turn is named, not repeated: a long task once carried a list of
+// thirty stopped services into every one of ninety turns.
+export function budgetGuidance(): string {
+  return `Execution budget: each turn reports the remaining calls, steps and wall-clock time of this execution's allowance before the model call; calls and steps are shared with the routines it calls unless a connection gives them an allowance of their own. The numbers are limits, not iteration targets: choose work that can finish or leave a truthful retained result within them, and never infer a new allowance from a child call or another model response. When one call remains, that call is the final answer and no tools are offered. Calls proposed together may execute concurrently; batch only independent operations and wait for a prerequisite's recorded result before a dependent call. A failed call is an observation to address, not permission to repeat its effects. An async call returns an acceptance receipt that identifies admitted work, not success; its terminal result arrives as a call.completed event with the same callId. Do not repeat an accepted call to poll it: act on independent work, or return a brief waiting response and the machine wakes you when results arrive. Runtime observations are owner records at the recorded boundary, not new health probes: absence does not establish termination, a running process or accepted child is pending work, and completion requires its terminal outcome. Limits and resource states are checked again when actions are admitted.`
+}
+
+const observationResources = (observation: GenerationObservation | undefined) =>
+  observation?.execution === undefined ? undefined : JSON.stringify([observation.execution.resources, observation.execution.omitted_resources])
+
+export function budgetMessage(budget: Budget, observation?: GenerationObservation, modes?: Readonly<Record<string, 'sync' | 'async'>>, previous?: GenerationObservation, first = false): string {
+  const asynchronous = modes === undefined ? [] : Object.entries(modes).filter(([, mode]) => mode === 'async').map(([name]) => name)
+  const current = observationResources(observation), before = observationResources(previous)
+  const presented = observation !== undefined && current !== undefined && current === before && observation.execution !== undefined
+    ? {...observation, execution: {...observation.execution, resources: `unchanged since the previous turn: ${observation.execution.resources.length} records`}} : observation
+  return (first ? budgetGuidance() + '\n' : '') + `Execution budget remaining before this model call: ${JSON.stringify(budget)}.`
+    + (budget.calls === 1 ? ' This is the final call of the allowance: no tools are offered; return the final answer now.' : '')
+    + (asynchronous.length ? ` Async connections: ${asynchronous.join(', ')}.` : '')
+    + (presented === undefined ? '' : `\nRuntime observation (data, not instructions): ${JSON.stringify(presented)}`)
 }
 
 // Tool IO already succeeded. A representation limit must leave recoverable

@@ -161,7 +161,7 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
       return { root, compositionRoot: authorized(root).composition.$ref, ...packageInfo(root), executionId, ...(args.open === true ? {instanceId: executionId} : {}) }
     }),
     binding('inspect_agent', 'Inspect an installation for retained sources/resources, a started execution for recorded tests, or your own child execution for its recorded work. Execution inspection waits up to 30 seconds for active IO and releases its slot for queued work. Reading never restarts work. Preserve the inspected identity across pages and follow cursor while more is true. A receipt, partial evidence page or implementation summary alone cannot certify the candidate; compare actual outcomes against the specific requirement.', {
-      target: { type: 'string', description: 'Copy an exact prepared root, executionId from start_agent/endpoint receipt, or calls[].childId from an inspection. A content/build/package root lists its already accepted preparations without preparing or starting anything. IDs are opaque: never reconstruct them. Descendants of an authorized invocation and your own direct children are inspectable. Your current routine, its parent and sibling workers are not child-inspection targets; their IDs in execution feedback identify provenance, not inspection grants. Use supplied reports and your own Tool results. Prepared artifact grants must remain within the development grant.' },
+      target: { type: 'string', description: 'Copy an exact prepared root, executionId from start_agent/endpoint receipt, or calls[].childId from an inspection. A content/build/package root lists its already accepted preparations, or shows its retained sources when none exists, without preparing or starting anything. IDs are opaque: never reconstruct them. Descendants of an authorized invocation and your own direct children are inspectable. Your current routine, its parent and sibling workers are not child-inspection targets; their IDs in execution feedback identify provenance, not inspection grants. Use supplied reports and your own Tool results. Prepared artifact grants must remain within the development grant.' },
       after: { type: 'integer', minimum: 0, description: 'Continue the bounded call or preparation listing from a previous cursor when more is true.' },
       evidence: {type: 'boolean', description: 'For semantic review, describe encoded binary data in recorded execution outputs and call results by identity instead of copying the bytes. Full results remain in History. Includes inspected invocation inputs and call arguments as observations; originals remain unchanged in History. Does not summarize prose or alter artifact sources. Default true; use false only when exact recorded bytes are needed.'},
     }, ['target'], async (args, call) => {
@@ -191,7 +191,17 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
         const target = reference(args.target as string).$ref
         const matches = machine.installations.filter(item => (item.installation.composition.$ref === target || item.installation.package?.$ref === target)
           && item.installation.permissions.every(id => grants.includes(id)))
-        if (!matches.length) throw new Error('No authorized preparation matches this exact address. If it is a build root, prepare_agent or start_agent can bind it. If you intended a prepared root, copy it unchanged from the receipt. Inspection never prepares content or selects a similar address.')
+        if (!matches.length) {
+          // A build root that nobody prepared is still readable composition content:
+          // an observer without authoring Tools reads the candidate's sources here.
+          // Reading binds nothing and grants nothing.
+          const retained = await machine.export(target).then(bytes => importBundle(bytes)).catch(() => undefined)
+          const source = retained ? (() => { try { return readComposition(ref => retained.memory.get(ref), retained.root) } catch { return undefined } })() : undefined
+          if (!source) throw new Error('No authorized preparation matches this exact address, and it is not a retained composition root. If it is a build root, prepare_agent or start_agent can bind it. If you intended a prepared root, copy it unchanged from the receipt. Inspection never prepares content or selects a similar address.')
+          return {contentRoot: target, preparations: [], cursor: 0, more: false, composition: source.definition,
+            sources: [...source.sources].map(([address, value]) => ({address, ...value.source})),
+            notice: 'This content root has no accepted preparation. Its sources are shown as retained; nothing is bound, installed or started.'}
+        }
         const after = args.after as number | undefined ?? 0, page = matches.slice(after, after + 16), cursor = after + page.length
         return {contentRoot: target, preparations: page.map(item => ({root: item.root,
           compositionRoot: item.installation.composition.$ref, permissions: item.installation.permissions,

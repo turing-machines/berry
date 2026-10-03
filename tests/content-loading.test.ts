@@ -44,12 +44,13 @@ const guide = (suffix = 'original') => source('guide', `GUIDANCE_${suffix}: use 
   { model: { select: { operation: 'generation' } }, tools: ['check'] })
 const check = (suffix = 'original') => source('check', `export default function(input) { return input + ' ${suffix}' }`, { language: 'javascript' })
 const refIn = (input: GenerationInput) => /reference: (sha256:[0-9a-f]{64})/.exec(input.instructions)![1]!
-const loaded = (input: GenerationInput) => input.messages?.filter(message => message.id.startsWith('content:')).map(message => {
+// A presentation is retained with the turn that received it; later requests carry it in that turn.
+const loaded = (input: GenerationInput) => [...input.turns.flatMap(turn => turn.messages ?? []), ...(input.messages ?? [])].filter(message => message.id.startsWith('content:')).map(message => {
   const content = message.content as any
   const receipt = input.turns.flatMap(turn => turn.results).map(result => result.outcome.content as any)
     .find(result => result?.address === content.address && result.value !== undefined)
   return {...content, value: content.value ?? receipt?.value}
-}) ?? []
+})
 const offered = (input: GenerationInput) => input.tools.find(tool => tool.description === 'Description of check')!.name
 function fixture(respond: (input: GenerationInput, index: number) => GenerationResult) {
   const requests: GenerationInput[] = []
@@ -147,6 +148,13 @@ test('loading content and compacting opaque reasoning retain completed effects t
       assert.deepEqual(retained.context.turns[0].response.continuation.reasoning_details, opaque('opaque-0'))
       assert.equal(control.executions.filter(item => item.parentCallId).length, 1, 'Loaded code runs exactly once')
       assert.equal(requests.length, 3)
+      if (!compact) {
+        // The presentation of loaded content is retained with its turn: every request after the
+        // load replays the previous request's messages unchanged, as a prefix, so a provider cache holds.
+        assert.deepEqual(requests[2].messages.slice(0, requests[1].messages.length), requests[1].messages)
+        const presentations = requests[2].messages.filter((message: any) => typeof message.content === 'string' && message.content.includes('currently granted callable interfaces'))
+        assert.equal(presentations.length, 1, 'One presentation per loaded value while it stays in the window')
+      }
     } finally {await control.close()}
   }
 })
@@ -275,7 +283,8 @@ test('release changes the next context while accepted calls finish; retained rea
   const f = fixture((input, index) => {
     if (index === 0) return call({ name: 'load', args: { from: refIn(input) } })
     if (index === 1) return call({ name: 'load', args: { from: refIn(input), retain: false } }, { name: offered(input), args: 'Accepted' })
-    assert.deepEqual(loaded(input), [])
+    // The earlier presentation stays in its historical turn; nothing is presented anew and no interface is offered.
+    assert.deepEqual((input.messages ?? []).filter(message => message.id.startsWith('content:')), [])
     assert.deepEqual(input.tools.map(tool => tool.name), ['load'])
     return answer('Unretained')
   })
@@ -451,7 +460,10 @@ test('retained addresses survive conversation continuation; explicit composition
       assert.equal(f.requests.length, 2)
       await reopened.control.send(next, { id: 'second', content: 'Continue' })
       await until(reopened.control, () => f.requests.length === 3 && reopened.control.view(next).waitingInput)
-      assert.equal(loaded(f.requests[2]!).length, update ? 0 : 1)
+      // A replaced composition clears the selection: nothing is presented for the new context. The
+      // unchanged composition keeps its retained presentation.
+      if (update) assert.deepEqual((f.requests[2]!.messages ?? []).filter(message => message.id.startsWith('content:')), [])
+      else assert.equal(loaded(f.requests[2]!).length, 1)
     } finally { await reopened.control.close() }
   }
 })

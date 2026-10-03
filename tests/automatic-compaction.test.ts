@@ -169,6 +169,10 @@ test('nested generation compacts by default and reactive overflow cannot pin a m
 
 test('large evidence is partitioned without splitting Unicode or losing bytes', () => {
   const text = 'a💚日本語'.repeat(5000)
+  // The absolute cap bounds a long-context model below its fraction; a model below the cap keeps the fraction.
+  assert.equal(new Compaction(1_050_000, 32768, contextPolicy.compaction).options.max_tokens, 160000)
+  const {max_input_tokens: _cap, ...uncapped} = contextPolicy.compaction
+  assert.equal(new Compaction(1_050_000, 32768, uncapped).options.max_tokens, Math.floor((1_050_000 - 32768) * 0.6))
   const compaction = new Compaction(8192, 512, contextPolicy.compaction)
   const fragments = compaction.fragments(text)
   assert.ok(fragments.length > 1)
