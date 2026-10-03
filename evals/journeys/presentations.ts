@@ -9,6 +9,10 @@ export default async function run(session: DesktopSession, input: {goal: string}
   const report: PresentationReport = {status: 'failed', stage: 'setup', actions: [], documents: {}}
   const {expect, signal} = session
   const remaining = () => Math.max(1, session.deadline - Date.now())
+  // An absent control or a stalled request fails its own step with the locator named,
+  // instead of consuming the whole trial allowance in silence.
+  const within = (ms: number) => Math.min(remaining(), ms)
+  const controls = 120000, inference = 600000
   try {
     await session.connectLocal()
     report.stage = 'developer'
@@ -51,7 +55,7 @@ export default async function run(session: DesktopSession, input: {goal: string}
       await session.page.getByRole('button', {name: 'Resources', exact: true}).click()
       await session.page.getByTestId('service-' + service.id).getByRole('button', {name: 'Open ' + service.name, exact: true}).click()
       const frame = session.page.frameLocator(`iframe[title=${JSON.stringify(service.name)}]`)
-      await expect(frame.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable({timeout: remaining()})
+      await expect(frame.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable({timeout: within(controls)})
       return frame
     }
     let frame = await open()
@@ -63,7 +67,7 @@ export default async function run(session: DesktopSession, input: {goal: string}
     }
     const download = async (name: string) => {
       const button = frame.getByRole('button', {name: 'Export PPTX', exact: true})
-      await expect(button).toBeEnabled({timeout: remaining()})
+      await expect(button).toBeEnabled({timeout: within(controls)})
       const pending = session.page.waitForEvent('download', {timeout: 60000})
       await button.click()
       const exported = await pending
@@ -82,7 +86,7 @@ export default async function run(session: DesktopSession, input: {goal: string}
     }
     await action('create', true, async () => {
       await send('Create a new presentation with exactly eight slides for a fictional neighborhood orchard launch. The audience is local volunteers. Include the purpose, audience, activities, a timeline, a sample budget clearly marked as fictional, risks, volunteer roles and next steps. Write useful presenter notes for every slide. Use your judgment and create it now without clarification.')
-      await expect(frame.getByRole('button', {name: 'Slide 8', exact: true})).toBeVisible({timeout: remaining()})
+      await expect(frame.getByRole('button', {name: 'Slide 8', exact: true})).toBeVisible({timeout: within(inference)})
       await download('created')
     })
     await action('manual', false, async () => {
@@ -96,7 +100,7 @@ export default async function run(session: DesktopSession, input: {goal: string}
     await action('edit', true, async () => {
       await select(3)
       await send('Change only the selected slide title to exactly: A better launch plan. Keep its other content and all other slides unchanged, including my manual edits. Apply the change now.')
-      await expect(frame.getByRole('textbox', {name: 'Slide title', exact: true})).toHaveValue('A better launch plan', {timeout: remaining()})
+      await expect(frame.getByRole('textbox', {name: 'Slide title', exact: true})).toHaveValue('A better launch plan', {timeout: within(inference)})
       await download('edited')
     })
     await action('undo-redo', false, async () => {
@@ -121,7 +125,7 @@ export default async function run(session: DesktopSession, input: {goal: string}
     await action('resume', true, async () => {
       await select(4)
       await send('Change only the selected slide title to exactly: Ready after restart. Keep every other field and every other slide unchanged. Apply the edit now.')
-      await expect(frame.getByRole('textbox', {name: 'Slide title', exact: true})).toHaveValue('Ready after restart', {timeout: remaining()})
+      await expect(frame.getByRole('textbox', {name: 'Slide title', exact: true})).toHaveValue('Ready after restart', {timeout: within(inference)})
       await download('resumed')
     })
     report.stage = 'validation'

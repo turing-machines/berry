@@ -62,7 +62,18 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
     }
     const requested = permissions ?? defaultGrants
     if (requested.some(id => !grants.includes(id))) throw new Error('Requested permissions exceed the development grant')
-    return machine.prepare(await machine.export(root), requested)
+    const content = await machine.export(root).catch(error => {
+      // Nothing was prepared or started. Name the kinds of address that are roots; a guessed one is not repaired.
+      if (error instanceof Error && error.message.startsWith('Unknown value')) throw new Error(`No retained composition at ${root}. This Tool accepts a content root returned by build_agent or import_package, or an exact prepared root returned by prepare_agent. The address of a routine, a source, or the prefix of an export target is not a composition root. Copy the root unchanged from its receipt; nothing was prepared or started.`)
+      throw error
+    })
+    return machine.prepare(content, requested).catch(error => {
+      // An explicit list replaces the default grant; a list of Tool names alone leaves the routine's model unreachable.
+      if (permissions !== undefined && error instanceof Error && error.message.startsWith('Matching model connections are outside the supplied permissions')) {
+        throw new Error(`${error.message} The supplied permissions ${JSON.stringify(permissions)} are the complete grant set and include no matching model connection. Omit permissions to prepare under the host defaults, or add the model connection IDs to them. Nothing was prepared or started.`, {cause: error})
+      }
+      throw error
+    })
   }
   function binding(name: string, description: string, properties: Readonly<Record<string, Schema>>, required: readonly string[],
     execute: (args: Record<string, Json>, call: Parameters<Tool['execute']>[1]) => Json | Promise<Json>): Binding {
@@ -123,8 +134,8 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
         exports: machine.installations.find(item => item.root === root)!.installation.exports,
         content: values, ...(source.definition.interfaces ? {interfaces: source.definition.interfaces} : {}) }
     }),
-    binding('install_agent', 'Select retained content in the user environment, replace an explicitly identified installation, or remove it with root:null. A content or package root installs without binding or execution. An exact accepted prepared root also pins its existing capabilities; Agents lists its declared launcher entry. Returns the selected content root and optional preparation identity separately. Package updates retain their distribution name. New installations use version:0. Does not start, stop or modify instances or data.', {
-      id: {type: 'string', description: 'Stable local selection ID. For a new selection, use its first installation root; updates retain the inspected ID.'},
+    binding('install_agent', 'Select retained content in the user environment, replace an explicitly identified installation, or remove it with root:null. A content or package root installs without binding or execution. An exact accepted prepared root also pins its existing capabilities; Agents lists its declared launcher entry. Returns the selected content root and optional preparation identity separately, plus launcher: the entry name Agents now lists for this selection, or null when the selection has no launcher (content selected without a preparation, a library without an entry, or a removal). To install an agent, select its prepared root and check that launcher is not null. Package updates retain their distribution name. New installations use version:0. Does not start, stop or modify instances or data.', {
+      id: {type: 'string', description: 'Stable local selection ID. For a new selection, use a short stable name or its first installation root; updates retain the inspected ID.'},
       version: {type: 'integer', minimum: 0, description: 'Expected version returned by inspection or prior selection; 0 creates a selection.'},
       root: {description: 'Retained content/package root, exact accepted prepared root to also expose its capabilities, or null to remove the selection.'},
     }, ['id', 'version', 'root'], async args => {
@@ -132,7 +143,11 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
       const previous = machine.selections.find(item => item.id === args.id)
       if (previous?.preparation) authorized(previous.preparation)
       if (args.root !== null && machine.installations.some(item => item.root === args.root)) authorized(args.root)
-      return machine.selectInstallation(args.id as string, args.version as number, args.root)
+      const selection = await machine.selectInstallation(args.id as string, args.version as number, args.root)
+      // The same projection Agents uses: only a pinned preparation with a declared entry is listed.
+      const launcher = selection.preparation === undefined ? null
+        : machine.installations.find(item => item.root === selection.preparation)?.entry ?? null
+      return {...selection, launcher}
     }),
     binding('start_agent', 'Start an export from a built composition or exact prepared root as separate bounded work. Resource binding is recorded before execution; no installation in Agents is required or created. Returns the prepared root and execution receipt immediately. Inspect that executionId for its result; admission does not mean the application has finished or passed verification. Do not start another invocation merely to wait for this one. Set open:true to expose this instance in the sidebar; it remains independently inspectable after completion.', {
       root: { type: 'string' }, entry: { type: 'string' }, permissions: permissionSchema,

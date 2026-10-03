@@ -49,7 +49,8 @@ async function fixture(t: TestContext, tools: readonly Binding[] = [], catalogSo
   let time = 0
   const clock = {now: () => time += 1000, wait: async (ms: number, signal?: AbortSignal) => {
     signal?.throwIfAborted()
-    if (ms >= 10000) await new SystemClock().wait(ms, signal)
+    // Retry waits (at most about 20 seconds) pass immediately; stream silence allowances stay real.
+    if (ms >= 25000) await new SystemClock().wait(ms, signal)
   }}
   const catalog = fastClock ? new ModelCatalog(data.models.map(descriptor => ({descriptor: descriptor as GenerationDescriptor,
     generation: new OpenRouterGeneration(descriptor as GenerationDescriptor, 'fixture-key', send, clock)})), data.preference)

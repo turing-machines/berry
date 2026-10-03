@@ -78,6 +78,22 @@ avoid repeating whole catalogs or evidence already present in the request.
 Evaluate contrasting cases and recovery behavior on the selected model; more
 detailed wording alone is not proof of more reliable decisions.
 
+Avoid the mistakes that most often fail a first build:
+
+- Frontmatter is YAML. The null type is the quoted string: write
+  `type: 'null'`. An unquoted null is the null value and is refused.
+- A plain value that contains a colon followed by a space is read as a mapping.
+  Quote the whole value or write it as a block scalar after `|` or `>`.
+- Model settings such as max_output_tokens and effort belong inside `model`,
+  beside `select`, never at the top level of the frontmatter.
+- A source without `model` and without `language` is non-callable instructions
+  and accepts no input, output or next.
+
+In a code routine a failed Tool call rejects and is recorded as a failed call
+that the user sees in Activity. Do not probe with a call you expect to fail.
+To learn whether a file exists, list its directory. Read a file only when the
+listing shows it, and replace it with the version that read returned.
+
 [[native_examples]]
 
 [[model_composition]]

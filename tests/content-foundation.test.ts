@@ -28,6 +28,9 @@ test('captured program entries are portable files, clean up privately and cannot
   const bytes = buildDirectory({type: 'directory', children: [{name:'entry.js', value:{type:'file', executable:false, blob:Buffer.from('export default 1').toString('base64')}}]})
   for (const path of ['', '../entry.js', '/entry.js', 'x/../entry.js', 'entry.js/other', 'entry\\js', 'absent']) assert.throws(() => programEntry(bytes, path, false))
   assert.throws(() => programEntry(bytes, 'entry.js', true), /executable/)
+  // A wrong path names what the snapshot holds at that level instead of leaving the caller to guess.
+  assert.throws(() => programEntry(bytes, 'server/entry.js', false),
+    /absent from the retained directory: server\/entry\.js\. There is no "server" in the root of the snapshot, which contains: entry\.js\. .*does not repeat that directory's own name\. Nothing was started\./)
   const program = await materializeProgram(bytes, 'entry.js', false, new AbortController().signal)
   const {readFile} = await import('node:fs/promises')
   assert.equal(await readFile(program.entry, 'utf8'), 'export default 1')

@@ -29,7 +29,26 @@ export class Redactor {
     return value
   }
   error(error: unknown): string { return this.text(error instanceof Error ? `${error.name}: ${error.message}` : String(error)) }
+  // Binary evidence such as a History bundle cannot be rewritten without changing
+  // what it records. It is searched instead, in its plain and JSON-escaped spelling,
+  // across chunk boundaries. Short values are skipped: they match unrelated bytes.
+  detector(): (chunk: Uint8Array) => boolean {
+    const patterns = [...new Set(this.#secrets.filter(secret => secret.length >= 8)
+      .flatMap(secret => [secret, JSON.stringify(secret).slice(1, -1)]))].map(secret => Buffer.from(secret))
+    const overlap = Math.max(0, ...patterns.map(pattern => pattern.length - 1))
+    let tail: Buffer = Buffer.alloc(0)
+    return chunk => {
+      const window = Buffer.concat([tail, chunk])
+      tail = window.subarray(Math.max(0, window.length - overlap))
+      return patterns.some(pattern => window.includes(pattern))
+    }
+  }
 }
+
+// Environment entries whose name marks a credential. One predicate for the worker,
+// which knows only the credentials it was given, and the supervisor, which holds the host's.
+export const credentials = (environment: Readonly<Record<string, string | undefined>>): string[] =>
+  Object.entries(environment).flatMap(([key, value]) => /KEY|TOKEN|SECRET|PASSWORD/.test(key) && value ? [value] : [])
 
 type Entry = Readonly<{name: string; hash: string; bytes: number; mediaType: string}>
 export type EvidenceIndex = Readonly<{sealed: boolean; entries: readonly Entry[]; gaps: readonly string[]}>
@@ -77,12 +96,14 @@ export class Evidence {
       await mkdir(join(this.directory, 'objects'), {recursive: true})
       const temporary = join(this.directory, randomUUID() + '.tmp')
       const file = await open(temporary, 'wx', 0o600), hash = createHash('sha256')
-      let bytes = 0
+      let bytes = 0, exposed = false
+      const detect = this.#redactor.detector()
       try {
         const chunks = content instanceof Uint8Array ? [content] : content
         for await (const chunk of chunks) {
           bytes += chunk.length
           if (this.#bytes + bytes > this.#limit) throw new Error('Evidence byte allowance exceeded')
+          if (detect(chunk)) exposed = true
           hash.update(chunk)
           await file.writeFile(chunk)
         }
@@ -99,6 +120,8 @@ export class Evidence {
         await rename(temporary, join(this.directory, 'objects', identity))
         this.#bytes += bytes
         this.#entries.push({name, hash: identity, bytes, mediaType})
+        // The subject put a credential of the evaluating host into its record: never a complete pass.
+        if (exposed) this.#gaps.push(name + ': secret material of the evaluating host is present in this evidence; it is retained unchanged')
         await this.#index()
       } finally { await rm(temporary, {force: true}) }
     })
@@ -142,4 +165,19 @@ export class EvidenceReader {
   async verify(signal?: AbortSignal): Promise<void> { for (const entry of this.index.entries) for await (const _ of this.stream(entry.name, signal)) { /* Verify every retained byte. */ } }
   async bytes(name: string): Promise<Uint8Array> { const chunks = []; for await (const chunk of this.stream(name)) chunks.push(chunk); return Buffer.concat(chunks) }
   async json<T = unknown>(name: string): Promise<T> { return JSON.parse(Buffer.from(await this.bytes(name)).toString()) as T }
+}
+
+// Names of retained evidence items that contain one of the given secrets. Reads
+// the stored files; it changes nothing.
+export async function exposedEvidence(directory: string, redactor: Redactor): Promise<string[]> {
+  const index = await readFile(join(directory, 'index.json'), 'utf8').then(text => JSON.parse(text) as EvidenceIndex, () => undefined)
+  const names: string[] = []
+  for (const entry of index?.entries ?? []) {
+    const detect = redactor.detector()
+    const file = await open(join(directory, 'objects', entry.hash), 'r').catch(() => undefined)
+    if (!file) continue
+    try { for await (const chunk of file.createReadStream()) if (detect(chunk as Buffer)) { names.push(entry.name); break } }
+    finally { await file.close() }
+  }
+  return names
 }

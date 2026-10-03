@@ -56,6 +56,9 @@ components:
   - start_agent
   - inspect_agent
   - list_executions
+  - create_schedule
+  - inspect_schedules
+  - pause_schedule
 entry: agent_builder
 permissions:
   - web_search
@@ -110,6 +113,9 @@ permissions:
   - start_agent
   - inspect_agent
   - list_executions
+  - create_schedule
+  - inspect_schedules
+  - pause_schedule
 limits:
   calls: 1024
   steps: 3072

@@ -21,6 +21,14 @@ test('only explicit schemas constrain machine values and unsupported keywords fa
   }
 })
 
+test('an unsupported schema type names the received value and the accepted strings', () => {
+  // An unquoted YAML null arrives here as the null value instead of the string "null".
+  assert.throws(() => validateSchema({oneOf: [{type: 'string'}, {type: null}]} as never),
+    /\$\.oneOf\[1\]: Unsupported schema type null; type is one of the strings string, number, integer, boolean, null, array, object/)
+  assert.throws(() => validateSchema({type: 'text'} as never), /Unsupported schema type "text"; type is one of the strings/)
+  assert.throws(() => validateSchema('string' as never), /a schema is an object/)
+})
+
 test('numeric bounds reject unsupported types, inverted limits and out-of-range settings', () => {
   const schema: Schema = { type: 'number', minimum: 0, maximum: 1 }
   validateSchema(schema)

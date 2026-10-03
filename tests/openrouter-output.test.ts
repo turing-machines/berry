@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {outputGrammar} from '../adapters/openrouter/output.ts'
 import {requestError} from '../adapters/openrouter/error.ts'
-import {outputText} from '../adapters/models/format.ts'
+import {outputText, toolCall} from '../adapters/models/format.ts'
+import {modelJson} from '../adapters/models/json-text.ts'
 import {models} from '../composition/models.ts'
 import {validateValue, type Schema} from '../machine/control/tool-definition.ts'
 import type {GenerationInput} from '../machine/models/generation.ts'
@@ -69,4 +70,27 @@ test('schema failures expose typed diagnostics without retaining arbitrary provi
   assert.equal(error.error.retryable, false)
   assert.match(error.error.message, /strict structured-output profile/)
   assert.ok(!JSON.stringify(error).includes('private prompt'))
+})
+
+test('model-authored JSON that repeats a member name is refused with its place instead of losing data', () => {
+  // The live case: the separator between two array objects was dropped, so one object carried every row.
+  const rows = {type: 'object', properties: {coverage: {type: 'array', minItems: 1, items: {type: 'object',
+    properties: {requirement: {type: 'string'}, status: {type: 'string'}}, required: ['requirement', 'status'], additionalProperties: false}}},
+    required: ['coverage'], additionalProperties: false} as Schema
+  const merged = '{"coverage":[{"requirement":"first","status":"passed","requirement":"second","status":"passed"}]}'
+  assert.deepEqual(JSON.parse(merged).coverage, [{requirement: 'second', status: 'passed'}], 'The platform parser silently keeps the last member')
+  assert.throws(() => outputText(merged, rows),
+    /Model output does not satisfy the requested schema: Object at \$\.coverage\[0\] repeats the member "requirement"\. .*close each object with \} and open the next with \{/)
+  assert.throws(() => outputText('```json\n' + merged + '\n```', rows), /repeats the member "requirement"/)
+  assert.throws(() => modelJson('{"a":{"b":[1,{"c":1,"d":2,"c":3}]}}'), /Object at \$\.a\.b\[1\] repeats the member "c"/)
+  assert.throws(() => modelJson('{"a\\"b":1,"a\\"b":2}'), /repeats the member "a\\"b"/)
+  // Equal names in different objects, and structural characters inside strings, are ordinary data.
+  const sound = '{"coverage":[{"requirement":"a, {b}: \\"c\\" ]","status":"passed"},{"requirement":"","status":"}{,"}],"x":{"x":{"x":[]}},"e":{},"s":["x","x"]}'
+  assert.deepEqual(modelJson(sound), JSON.parse(sound))
+  for (const text of ['"text"', '12', 'null', '[]', '{}', '[[],[{}]]']) assert.deepEqual(modelJson(text), JSON.parse(text))
+  assert.throws(() => modelJson('{"a":1,}'), SyntaxError)
+  // Tool arguments use the same reading: the proposal is refused with feedback and nothing is dispatched.
+  const refused = toolCall('call-1', 'write', [{name: 'write', description: 'Write.', input: {type: 'object'}}], () => modelJson('{"path":"a","path":"b"}'))
+  assert.match(refused.error ?? '', /Tool was not executed: Object at \$ repeats the member "path"/)
+  assert.equal(refused.args, undefined)
 })

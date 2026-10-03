@@ -1,0 +1,2 @@
+# A minimal installable composition: the delivery gate selects it when a fixture case is accepted.
+entry: delivered_sample

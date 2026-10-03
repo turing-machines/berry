@@ -1,5 +1,6 @@
 import { hasKeys, isObject } from '../../utils/object.ts'
 import { encode, type Json } from '../../machine/memory/value.ts'
+import { modelJson } from './json-text.ts'
 import { validateValue, type Schema, type ToolDefinition } from '../../machine/control/tool-definition.ts'
 import type { GenerationResult, GenerationObservation, CallNotification } from '../../machine/models/generation.ts'
 import { readContent } from '../../machine/ports/content.ts'
@@ -62,7 +63,7 @@ export function outputText(text: string, schema: Schema): string {
     // Adapters retain the exact received continuation independently of this
     // validated final-value projection.
     const fenced = /^\s*(`{3,}|~{3,})(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n\1[ \t]*\s*$/i.exec(text)
-    const parsed = JSON.parse(fenced?.[2] ?? text) as Json
+    const parsed = modelJson(fenced?.[2] ?? text)
     if (schema.type === 'object') { validateValue(parsed, schema); return encode(parsed) }
     if (!isObject(parsed) || !hasKeys(parsed, ['result'])) throw new Error('Expected an object containing only result')
     validateValue(parsed.result, schema)

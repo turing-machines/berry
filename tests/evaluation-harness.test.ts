@@ -1,6 +1,6 @@
 import {test, before, after} from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtemp, readFile, writeFile, rm, readdir} from 'node:fs/promises'
+import {mkdir, mkdtemp, readFile, writeFile, rm, readdir} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {Evidence, EvidenceReader, Redactor} from '../evals/evidence.ts'
@@ -9,6 +9,8 @@ import {runTrial} from '../evals/runner.ts'
 import {assess, summary} from '../evals/report.ts'
 import {buildComposition} from '../native/build.ts'
 import {lease} from '../evals/lease.ts'
+import {isolation} from '../evals/isolation.ts'
+import {retainUnsealedState} from '../evals/drivers/desktop.ts'
 import {authorSource} from '../scripts/fixtures/web-authoring.ts'
 import {parseSource} from '../native/parse.ts'
 import {parseTemplate} from '../utils/template.ts'
@@ -46,6 +48,35 @@ test('evaluation evidence is immutable, bounded, verified and redacted', async (
   await assert.rejects(reader.verify(), /integrity/)
 })
 
+test('binary evidence that contains a host secret is retained unchanged and prevents a complete pass', async () => {
+  const directory = join(root, 'evidence-binary'), secret = 'host-secret-"quoted"-value'
+  const evidence = new Evidence(directory, 100000, new Redactor([secret, 'abc']))
+  // The value is split across stream chunks and, in the second item, JSON-escaped inside a recorded Tool result.
+  await evidence.save('split.bundle', (async function* () { yield Buffer.from('prefix host-secret-"quo'); yield Buffer.from('ted"-value suffix') })(), 'application/octet-stream')
+  await evidence.save('escaped.bundle', Buffer.from(JSON.stringify({stdout: `SECRET=${secret}`})), 'application/octet-stream')
+  await evidence.save('clean.bundle', Buffer.from('abc is too short to identify a credential'), 'application/octet-stream')
+  await evidence.seal()
+  const reader = await EvidenceReader.open(directory)
+  assert.deepEqual(reader.index.gaps, ['split.bundle', 'escaped.bundle'].map(name => name + ': secret material of the evaluating host is present in this evidence; it is retained unchanged'))
+  assert.equal((await reader.bytes('split.bundle')).toString(), 'prefix host-secret-"quoted"-value suffix')
+  await reader.verify()
+})
+
+test('an unsealed desktop session retains the isolated machine state without presenting it as History evidence', async () => {
+  const session = join(root, 'unsealed-session'), collected = join(root, 'unsealed-collected')
+  await mkdir(join(session, 'profile', 'machine'), {recursive: true})
+  await writeFile(join(session, 'profile', 'machine', 'machine.sqlite'), 'durable-state')
+  const evidence = new Evidence(collected, 10000)
+  assert.deepEqual(await retainUnsealedState(session, evidence), ['machine.sqlite'], 'An absent journal is not invented')
+  await evidence.seal()
+  const reader = await EvidenceReader.open(collected)
+  assert.deepEqual(reader.index.entries.map(entry => entry.name), ['desktop/unsealed/machine.sqlite'])
+  assert.equal(new TextDecoder().decode(await reader.bytes('desktop/unsealed/machine.sqlite')), 'durable-state')
+  assert.ok(!reader.index.entries.some(entry => entry.name === 'desktop/history.bundle'), 'Raw state never satisfies a History grader')
+  // A session without a local machine, such as one attached to a remote owner, has nothing to retain.
+  assert.deepEqual(await retainUnsealedState(join(root, 'no-such-session'), new Evidence(join(root, 'unsealed-empty'), 1000)), [])
+})
+
 test('trial failures preserve evidence and cannot become successful grades', async () => {
   for (const [mode, status] of [['pass', 'pass'], ['fail', 'fail'], ['partial', 'inconclusive'], ['grader-error', 'error'],
     ['invalid-reference', 'error'], ['cleanup-error', 'error'], ['collect-error', 'error'], ['exercise-error', 'error'], ['exit', 'error']] as const) {
@@ -57,6 +88,22 @@ test('trial failures preserve evidence and cannot become successful grades', asy
     assert.ok(!(await readFile(join(directory, 'worker.log'), 'utf8')).includes('sensitive-test-value'))
     if (mode !== 'exit') assert.equal(await readFile(join(directory, 'cleaned'), 'utf8'), 'yes')
   }
+})
+
+test('a host credential found in retained evidence prevents a clean pass, also when regrading', async () => {
+  // The value is never given to the worker, so the worker cannot redact it; only the supervisor knows it.
+  const note = 'host-only-credential-value', input = {mode: 'pass', note}
+  const clean = await runTrial(source, join(root, 'exposure-unknown'), {scenario: witness, input})
+  assert.equal(clean.status, 'pass', JSON.stringify(clean))
+  const directory = join(root, 'exposure')
+  const report = await runTrial(source, directory, {scenario: witness, input, hostSecrets: [note, 'short']})
+  assert.equal(report.status, 'inconclusive', JSON.stringify(report))
+  assert.match(report.errors.at(-1)!.message, /Secret material of the evaluating host is present in evidence: result\./)
+  assert.equal(report.assessment?.status, 'pass', 'The grades themselves are not rewritten')
+  assert.deepEqual(JSON.parse(await readFile(join(directory, 'report.json'), 'utf8')), report)
+  assert.equal((await (await EvidenceReader.open(join(directory, 'evidence'))).json<{note: string}>('result')).note, note, 'Evidence stays unchanged')
+  const regraded = await runTrial(source, join(root, 'exposure-regrade'), {scenario: witness, hostSecrets: [note]}, join(root, 'exposure-unknown'))
+  assert.equal(regraded.status, 'inconclusive', JSON.stringify(regraded))
 })
 
 test('concurrent trials own independent state; reassessment does not run the subject again', async () => {
@@ -150,14 +197,29 @@ test('a crashed worker cannot leave its ordinary process group running', {skip: 
   const directory = join(root, 'crashed-child')
   const report = await runTrial(source, directory, {scenario: witness, input: {mode: 'exit-child'}})
   assert.equal(report.status, 'error')
-  const pid = Number(await readFile(join(directory, 'child-pid'), 'utf8'))
-  // A killed process can briefly remain as an init-owned zombie until reaped.
-  await assert.doesNotReject(async () => {
-    try {
-      const stat = await readFile(`/proc/${pid}/stat`, 'utf8')
-      assert.match(stat, /\) Z /)
-    } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
-  })
+  assert.ok(Number(await readFile(join(directory, 'child-pid'), 'utf8')) > 0, 'The fixture started its child')
+  // The recorded PID belongs to the trial's own namespace when it is isolated, so find the child by its
+  // marker argument. A killed process can briefly remain as an init-owned zombie until reaped.
+  for (const pid of (await readdir('/proc')).filter(name => /^\d+$/.test(name))) {
+    const command = await readFile(`/proc/${pid}/cmdline`, 'utf8').catch(() => '')
+    if (!command.split('\0').includes(directory)) continue
+    assert.match(await readFile(`/proc/${pid}/stat`, 'utf8').catch(() => ') Z '), /\) Z /, 'The child of a crashed worker is still running: ' + pid)
+  }
+})
+
+test('a Linux trial cannot read host files or see host processes outside its own directories', {skip: !isolation({read: [], write: []})}, async () => {
+  // The marker stands for any file of the evaluating user: an environment file, a key store, another trial.
+  const marker = join(root, 'host-only.txt'), directory = join(root, 'confined')
+  await writeFile(marker, 'host-value')
+  const report = await runTrial(source, directory, {scenario: witness, input: {probe: marker}})
+  assert.equal(report.status, 'pass', JSON.stringify(report))
+  assert.equal(JSON.parse(await readFile(join(directory, 'manifest.json'), 'utf8')).isolation, 'filesystem')
+  const {reach} = await (await EvidenceReader.open(join(directory, 'evidence'))).json<{reach: {probe: string; home: number; processes: number}}>('result')
+  assert.equal(reach.probe, 'ENOENT', 'A host file outside the trial is absent, not merely unreadable')
+  // The user's real home keeps only the parents of the bound runtime and dependency paths; the namespace holds only the trial's processes.
+  assert.ok(reach.home <= 2, 'home entries: ' + reach.home)
+  assert.ok(reach.processes <= 8, 'visible processes: ' + reach.processes)
+  assert.equal(await readFile(join(directory, 'workspace', 'owned.txt'), 'utf8'), directory, 'The trial still owns its directory')
 })
 
 test('standalone authoring evaluations compile the current shared guide without active reference placeholders', () => {

@@ -83,7 +83,11 @@ compositions selecting caller inputs, completed plan outputs and instance State
 before inference, then reopens their retained results. It uses the ordinary API
 and isolated assembly. `evals/scenarios/agent-builder.ts` exercises creation and
 revision through the shipped builder; `model-feedback.ts` independently checks
-its Jev decisions. These API witnesses do not establish desktop task quality.
+its Jev decisions. `agent-builder-workflow.ts` and the five applied scenarios in
+`evals/scenarios/workflows/` ask the builder for a workflow and judge the
+installed result on inputs it never saw; see their
+[README](scenarios/workflows/README.md). These API witnesses do not establish
+desktop task quality.
 
 `evals/scenarios/model-capabilities.ts` checks image input, one ordinary native
 Tool call and the returned receipt on explicitly selected catalog connections.
@@ -162,9 +166,30 @@ bundle preparation and invocation do not select an installed launcher entry.
 
 Dependencies are linked to the installed `node_modules` directories. Their
 lockfiles are captured; dependencies must not be installed or edited during a
-run. This is a source snapshot with explicit host dependencies, **not a hermetic
-container or a filesystem security sandbox**. Scenarios are trusted repository
-code. A scenario's services must also keep authored files and data in its trial.
+run. This is a source snapshot with explicit host dependencies, not a hermetic
+container. Scenarios are trusted repository code. A scenario's services must also
+keep authored files and data in its trial.
+
+A subject is not trusted the same way. It can start host processes, and on
+2026-10-02 a model that lacked a Tool read the evaluating user's environment
+file through `exec` (`/tmp/berry-eval-uiuCVY`). Two mechanisms follow from that:
+
+- **Isolation.** On Linux, when `bwrap` is installed, the worker of an API or
+  contract trial and everything it starts run in their own mount and PID
+  namespaces (`evals/isolation.ts`). The user's home, the temporary directory and
+  Windows drive mounts are empty there. Only the Node runtime, the source
+  snapshot and its dependency directories (read-only) and the trial directory
+  (writable) are bound back. Other host processes are not visible. The network
+  stays shared. `manifest.json` records `isolation: filesystem` or `none`.
+  Desktop trials drive a native Windows application and are **not** isolated;
+  neither is a host without `bwrap`. The subject can still reach its own trial
+  machine's files: this hides the host from the trial, it does not confine the
+  subject inside its grants.
+- **Detection.** `scripts/eval.ts` gives a trial three provider keys and keeps
+  every other host credential in the supervisor. After a trial and on every
+  regrade the supervisor searches the retained evidence, including binary History,
+  for those values. A found value turns a pass into `inconclusive` and names the
+  evidence item in `errors`. The files are not rewritten.
 An external desktop artifact needs its own captured build identity; a source
 digest does not identify a separately built executable.
 
@@ -238,8 +263,11 @@ owner with access to both files and hashes. JSON/text evidence and diagnostics
 are redacted; a changed evidence item records an explicit gap so redaction cannot
 turn unequal business values into a false match. Exact binary evidence, including
 History bundles, stays private with restricted local file permissions and is not
-redacted or automatically uploaded. It may contain user data, prompts and model
-continuations. Do not publish the raw directory as a public report.
+redacted or automatically uploaded. It is searched for the credentials the
+worker knows and, by the supervisor, for the host's other credentials; a match
+records a gap or an error and prevents a complete pass. Values shorter than
+eight characters are not searched for. It may contain user data, prompts and
+model continuations. Do not publish the raw directory as a public report.
 
 Regrade without invoking the subject again:
 
@@ -267,7 +295,8 @@ or the desktop product gate. Keep input/evidence private like full History, use
 the shared `--resource eval-laptop` lease and preserve the failed source trial.
 
 The model-feedback scenario exercises the unchanged shipped routing, task review,
-builder review and UI selection routines with twenty-four complete contrastive inputs:
+builder delivery classifier and UI selection routines with 26 complete
+contrastive inputs:
 
 ```sh
 npm run eval -- run evals/scenarios/model-feedback.ts --resource eval-laptop
@@ -276,7 +305,12 @@ npm run eval -- run evals/scenarios/model-feedback.ts --resource eval-laptop
 It uses live Jev in an isolated machine and retains every decision and full
 History. The fixture observations test interpretation of missing evidence,
 stale candidates, uncertain effects and actual defects; they are not observations
-of a generated application. See [the guidance audit](scenarios/model-feedback.md)
+of a generated application. Delivery cases compile the exact shipped `evaluate`
+source with inference-free terminals in place of the builder, observer and
+report positions, and run it against a real prepared sample. Each case records
+the decision and the route the machine took. Accepted cases must return an
+installation receipt, and the final selection list must contain exactly those
+installations: a refused case that leaves a selection fails the scenario. See [the guidance audit](scenarios/model-feedback.md)
 for coverage and evidence boundaries.
 
 The composition-pattern selector has a focused live API evaluation:

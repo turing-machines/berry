@@ -16,6 +16,14 @@ test('authoring diagnostics identify misplaced model settings and the corrected 
   const body = '\n---\nJudge the supplied candidate.'
   assert.throws(() => parseSource(header + 'model: {select: {operation: generation}}\neffort: none' + body),
     /\$\.effort: unsupported native source field.*inside model, alongside select/)
+  // Prose in a code body is refused with the line the parser stopped at.
+  assert.throws(() => parseSource(header + 'language: javascript\n---\n\nWorkflow entry. Reads the file.\nexport default () => 1'),
+    /not a valid ECMAScript 2023 module: Unexpected token at body line 2, column 10: "Workflow entry\. Reads the file\."\. The body after the frontmatter contains JavaScript only/)
+  // A routine written without model or language is read as instructions; the diagnostic says so.
+  assert.throws(() => parseSource(header + 'input: {type: string}' + body),
+    /\$\.input: unsupported native source field.*neither model nor language.*A callable routine declares model with select, or language: javascript/)
+  assert.throws(() => parseSource(header + 'language: javascript\nmodel: {select: {operation: generation}}\n---\nexport default () => 1'),
+    /\$\.model: unsupported native source field.*it is a code routine/)
   assert.throws(() => parseSource(header + 'model: {select: {operation: generation, effort: none}}' + body),
     /model\.select\.effort: unsupported requirement.*alongside select, not inside it/)
   assert.throws(() => parseSource(header + 'model: {select: {operation: generation, max_output_tokens: 1024}}' + body),

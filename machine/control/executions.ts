@@ -219,6 +219,8 @@ export class Executions {
 
   #page(after: number, limit: number, size: number): void {
     if (!Number.isSafeInteger(after) || after < 0 || after > size
-      || !Number.isSafeInteger(limit) || limit < 1 || limit > 128) throw new Error('Invalid execution page')
+      || !Number.isSafeInteger(limit) || limit < 1 || limit > 128) {
+      throw new Error(`Invalid execution page: after must be an integer from 0 to ${size}, the number of recorded items, and limit an integer from 1 to 128; received after ${String(after)} and limit ${String(limit)}. Continue from the cursor of the previous page.`)
+    }
   }
 }

@@ -145,6 +145,13 @@ test('retry delays validate headers, use exponential backoff and stop before sen
   assert.equal(three.delay_ms - two.delay_ms, 2000)
   assert.equal(modelRetry(transport, three), undefined)
   assert.equal(modelRetry(transport, fifth), undefined, 'changing error status cannot reset the allowance')
+  // No HTTP response at all: the same three attempts wait 5, 10 and 20 seconds.
+  const connection = {...received, outcome: {...received.outcome, content: apiError('Fixture', undefined)}}
+  const lost = modelRetry(connection)!, again = modelRetry(connection, lost)!, last = modelRetry(connection, again)!
+  assert.ok(lost.delay_ms >= 5000 && lost.delay_ms <= 5500)
+  assert.equal(again.delay_ms - lost.delay_ms, 5000)
+  assert.equal(last.delay_ms - again.delay_ms, 10000)
+  assert.equal(modelRetry(connection, last), undefined, 'a lost connection keeps the same attempt allowance')
   assert.equal(modelRetry({ ...received, outcome: { ...received.outcome, status: 'unknown' } }), undefined)
   const interrupted = {id: 'interrupted', outcome: {status: 'failed' as const,
     content: {error: {type: 'interrupted_inference', message: 'Lost owner'}}}}

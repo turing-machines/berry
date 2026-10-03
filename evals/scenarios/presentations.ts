@@ -5,7 +5,7 @@ import {presentationGrader, presentationDevelopmentGrader} from '../graders/pres
 import {scenario} from '../scenario.ts'
 
 export default scenario({
-  id: 'presentations', version: '3', boundary: 'desktop', modelMode: 'live',
+  id: 'presentations', version: '4', boundary: 'desktop', modelMode: 'live',
   timeoutMs: 7200000, evidenceBytes: 2 * 1024 * 1024 * 1024,
   assessmentTimeoutMs: 300000,
   description: 'The shipped developer builds an agentic presentation editor, then a user creates, edits, exports and restores a real presentation.',

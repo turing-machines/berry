@@ -1,5 +1,3 @@
-import {simplePlan} from './agent-builder.ts'
-import {encode} from '../../machine/memory/value.ts'
 import {modelCalls} from './model-calls.ts'
 import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -19,14 +17,17 @@ export async function agentBuilderFixture(path: string, bytes?: Uint8Array) {
     const opened = await openAssembly(path, bytes, host.bind, { openrouter: 'controlled-development-witness' }, async (_url, init) => {
       const request = JSON.parse(init!.body as string) as typeof requests[number]
       if ('questions' in request) {
+        // The delivery classifier receives the machine-passed goal, candidate and observation.
         const classification = request as unknown as {model: string; questions: Record<string, {criteria: Record<string, string>}>;
-          state: {input: {phase: string; material?: unknown[]}}}
+          state: {input: {goal: string; candidate: {selection: unknown}; observation: {coverage: {status: string}[]}}}}
         assert.equal(classification.model, 'typesafe/jev-1.13')
-        if (classification.state.input.phase === 'source') assert.match(JSON.stringify(classification.state.input.material), /format_note/)
+        assert.ok(classification.state.input.observation.coverage.every(row => row.status === 'passed'))
+        assert.ok(classification.state.input.candidate.selection)
         requests.push(request)
         return Response.json({model: classification.model, answers: Object.fromEntries(Object.entries(classification.questions)
           .map(([name, question]) => {
-            const choice = '0'
+            const choice = 'accepted'
+            assert.ok(Object.hasOwn(question.criteria, choice))
             return [name, {type: 'choice', choice, confidence: 1,
               probabilities: Object.fromEntries(Object.keys(question.criteria).map(label => [label, label === choice ? 1 : 0]))}]
           })),
@@ -49,40 +50,31 @@ export async function agentBuilderFixture(path: string, bytes?: Uint8Array) {
       if (pending.size) return answer('Waiting for accepted work.')
       const last = messages.at(-1)!
       const text = messages.findLast(message => message.role === 'user')!.content as string
-      const selected = (name: string, key: string) => {
-        const execution = opened.machine.executions.findLast(item => item.target.definition.name === name)!
-        const read = opened.machine.inspect(execution.id).calls.find(call => call.target?.definition.name === 'get_context')!
-        const value = (read.outcome!.content as any).values['$.parent.input.' + key]
-        const instructions = request.messages.find(message => message.role === 'system').content
-        assert.ok(instructions.includes(typeof value === 'string' ? value : encode(value)), 'Selected data must reach the actual model input')
-        return value
-      }
-      if (request.tools?.some(tool => tool.function.name === 'develop')) {
-        if (last.role !== 'tool') {
-          return call('develop', {}, 'Checking the requested agent.')
-        }
-        const result = JSON.parse(last.content)
-        assert.equal(result.done, true)
-        return answer(result.report.summary)
-      }
       const names = request.tools?.map(tool => tool.function.name) ?? []
-      if (names.includes('inspect_agent') && !names.includes('build_agent') && !names.includes('start_agent')) {
-        const plan = simplePlan()
-        plan.components[0]!.contract = 'Notebook conversation delegates formatting to a code routine.'
-        plan.requirements[0]!.description = 'The complete notebook and formatter implement the exact requested prefix.'
-        plan.requirements[1]!.description = 'Notebook returns the prefixed uppercase user input.'
-        plan.requirements[1]!.procedure = 'Start notebook with trial and inspect its completed conversation response.'
-        return answer(JSON.stringify(plan))
+      assert.ok(!names.includes('install_agent'), 'No model is offered installation')
+      if (names.includes('develop')) {
+        if (last.role !== 'tool') return call('develop', {goal: text}, 'Checking the requested agent.')
+        const receipt = JSON.parse(last.content)
+        assert.equal(receipt.launcher, 'notebook', 'The delivered result is the installation receipt naming its launcher')
+        assert.ok(receipt.preparation)
+        return answer('Verified and selected the requested revision.')
       }
-      if (names.includes('browser_take_screenshot')) {
-        const verifier = opened.machine.executions.findLast(execution => execution.target.definition.name === 'verify_requirement')!
-        const scope = await opened.machine.value(verifier.input!) as any
-        if (last.role !== 'tool') return call('start_agent', {root: scope.artifacts[0].root, entry: 'notebook', input: 'trial'})
+      // The one development invocation moves through its positions; read the current position's exact input.
+      const chain = opened.machine.executions.findLast(item => item.target.definition.name === 'develop')!
+      const view = opened.machine.inspect(chain.id)
+      const scope = await opened.machine.value(view.position ? view.position.input! : view.input!) as any
+      const previousTool = messages.findLast(message => message.tool_calls)?.tool_calls[0].function.name
+      if (names.includes('browser_take_screenshot') && !names.includes('build_agent')) {
+        assert.equal(view.position?.target.definition.name, 'verify')
+        if (last.role !== 'tool') return call('start_agent', {root: scope.candidate.artifacts[0].root, entry: 'notebook', input: 'trial'})
         const observed = JSON.parse(last.content)
         assert.equal(observed.error, undefined, JSON.stringify(observed))
         if (observed.waitingInput && observed.output?.type === 'response.completed') {
-          assert.equal(observed.output.response.content, selected('verify_requirement', 'goal').includes('Revise') ? 'second: TRIAL' : 'first: TRIAL')
-          return answer(JSON.stringify({summary: 'Observed the expected notebook response.', tests: [observed.executionId], limitations: []}))
+          const expected = scope.goal.includes('Revise') ? 'second: TRIAL' : 'first: TRIAL'
+          assert.equal(observed.output.response.content, expected)
+          return answer(JSON.stringify({summary: 'Observed the expected notebook response.',
+            coverage: [{requirement: 'The notebook returns the prefixed uppercase input.', status: 'passed',
+              evidence: `Started the prepared notebook with trial; it answered ${expected}.`}], limitations: []}))
         }
         return call('inspect_agent', {target: observed.executionId})
       }
@@ -90,8 +82,11 @@ export async function agentBuilderFixture(path: string, bytes?: Uint8Array) {
         assert.ok(request.tools?.some(tool => tool.function.name === 'format_note'))
         return last.role === 'tool' ? answer(last.content) : call('format_note', { input: text })
       }
-      const revision = selected('implement_change', 'goal').includes('Revise') ? 'second' : 'first'
-      if (last.role === 'user') {
+      assert.ok(!view.position || view.position.target.definition.name === 'develop')
+      const revision = scope.goal.includes('Revise') ? 'second' : 'first'
+      if (last.role === 'user') return call('get_context', {})
+      if (previousTool === 'get_context') {
+        assert.ok(last.content.includes('Create a notebook agent.'), 'The builder reads the original conversation')
         assert.ok(request.tools?.some(tool => tool.function.name === 'write_stdin'), 'The builder must be able to continue its process sessions')
         return call('exec', {command: process.execPath, args: ['-e',
           "process.stdout.write('ready\\n');let input='';process.stdin.setEncoding('utf8');process.stdin.on('data',chunk=>input+=chunk);process.stdin.on('end',()=>process.stdout.write('done:'+input));"], yield_time_ms: 0})
@@ -99,12 +94,11 @@ export async function agentBuilderFixture(path: string, bytes?: Uint8Array) {
       assert.equal(last.role, 'tool')
       const result = JSON.parse(last.content)
       assert.equal(result.error, undefined)
-      const previous = messages.findLast(message => message.tool_calls)?.tool_calls[0].function.name
-      if (previous === 'exec') {
+      if (previousTool === 'exec') {
         assert.equal(result.state, 'running')
         return call('write_stdin', {session_id: result.session_id, after: result.cursor, chars: 'pipeline', end: true, yield_time_ms: 1000})
       }
-      if (previous === 'write_stdin') {
+      if (previousTool === 'write_stdin') {
         if (result.state === 'running') return call('write_stdin', {session_id: result.session_id, after: result.cursor, yield_time_ms: 1000})
         assert.equal(result.exitCode, 0)
         const output = messages.filter((message, index) => message.role === 'tool'
@@ -137,15 +131,15 @@ export default function(input) { return '${revision}: ' + input.toUpperCase() }`
         writeFileSync(join(project, 'berry.yaml'), stringify({entry: 'notebook'}))
         return call('build_agent', {manifest: revision + '/berry.yaml'})
       }
-      if (previous === 'build_agent') return call('prepare_agent', { root: result.root })
-      if (previous === 'prepare_agent') {
-        const prior = selected('implement_change', 'previous').artifacts?.[0]?.root
-        const selection = opened.machine.selections.find(item => item.preparation === prior)
-        return answer(JSON.stringify({decision: 'ready', summary: 'Prepared notebook ' + revision + ' revision.',
-          artifacts: [{component: 'worker', root: result.root, sources: ['notebook', 'format_note'], resources: []}],
-          services: [], selections: [{id: selection?.id ?? 'notebook', version: selection?.version ?? 0, root: result.root}]}))
+      if (previousTool === 'build_agent') return call('prepare_agent', { root: result.root })
+      if (previousTool === 'prepare_agent') {
+        // A revision keeps the existing selection: its ID and current version come from the machine.
+        const selection = opened.machine.selections.find(item => item.id === 'notebook')
+        return answer(JSON.stringify({summary: 'Prepared notebook ' + revision + ' revision.',
+          artifacts: [{root: result.root, kind: 'prepared'}], services: [], schedules: [], limitations: [],
+          selection: {id: 'notebook', version: selection?.version ?? 0, root: result.root}}))
       }
-      throw new Error('Unexpected controlled implementation step: ' + previous)
+      throw new Error('Unexpected controlled builder step: ' + previousTool)
     }, host.code, host.environment, host.files)
     const executionId = await startAssembly(opened.machine, opened.assembly, Date.now())
     return { ...opened, executionId, requests, host, bytes }

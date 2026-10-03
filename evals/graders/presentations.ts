@@ -13,15 +13,26 @@ export type PresentationReport = {
   documents: Record<string, readonly SlideEvidence[]>
 }
 
+// The machine starts with these two launcher entries; the goal asks for one more.
+const preinstalled = ['assistant', 'agent_builder']
+
 export const presentationDevelopmentGrader: Grader = {
-  id: 'presentation-development', version: '1', required: true,
+  id: 'presentation-development', version: '3', required: true,
   async assess(evidence) {
-    const name = 'desktop/presentation/developer'
-    const {work} = await evidence.json<{work?: {outcome?: {status: string; content?: {done?: boolean}}}}>(name)
-    const accepted = work?.outcome?.status === 'completed' && work.outcome.content?.done === true
-    return {status: accepted ? 'pass' : 'fail', evidence: [name], explanation: accepted
-      ? 'The shipped development composition accepted its completed work.'
-      : 'The development composition did not accept its work. A runnable candidate does not waive independent review.'}
+    const name = 'desktop/presentation/developer', machineName = 'desktop/machine'
+    const {work} = await evidence.json<{work?: {outcome?: {status: string; content?: {launcher?: unknown; preparation?: unknown}}}}>(name)
+    // Development that delivered ends with the installation receipt of its accepted candidate.
+    const receipt = work?.outcome?.status === 'completed' ? work.outcome.content : undefined
+    if (typeof receipt?.launcher !== 'string' || typeof receipt.preparation !== 'string') return {status: 'fail', evidence: [name],
+      explanation: 'The development composition did not deliver an accepted installation. A runnable candidate does not waive independent review.'}
+    // "Install the finished agent" is observed on the machine itself, after the external restart:
+    // a selection that pins a preparation is the only kind Agents lists. A reported receipt is a claim.
+    const machine = await evidence.json<{agents?: {name: string; selection?: {id: string; preparation?: string}}[]}>(machineName)
+    const installed = (machine.agents ?? []).filter(agent => !preinstalled.includes(agent.name) && agent.selection?.preparation === receipt.preparation)
+    return {status: installed.length ? 'pass' : 'fail', evidence: [name, machineName], metrics: {installedAgents: installed.length},
+      explanation: installed.length
+        ? 'The shipped development composition delivered an accepted installation and the machine lists that agent.'
+        : 'The development composition reported an installation receipt, but the machine does not list that preparation as an installed agent.'}
   },
 }
 

@@ -10,6 +10,11 @@ The [main-branch flow audit](main-flow-audit.md) records the Luna desktop trial'
 discovery-only planning dead end and the candidate/dependency flow corrections.
 The [component-flow audit](component-flow-audit.md) records the interrupted Opus
 trial's repeated invalid reports, source regrouping and generic repairs.
+The [model-only flow audit](model-only-flow-audit.md) records two trials of the
+model-only builder: a passing product journey whose installation selected
+content without a launcher, a correctly gated delivery whose single observation
+missed two application defects, and the builder's rewrite as a native
+develop, verify and evaluate loop.
 
 Research checked on 2026-10-01. These are documented product capabilities,
 not independent measurements of the vendors' reliability or internal designs.
@@ -100,7 +105,7 @@ provide independent execution evidence.
 
 | Gate | Witness |
 | --- | --- |
-| Delivered application | Developer's completed work; one unambiguous running process with its own granted recipient; real editor and chat controls. |
+| Delivered application | Developer's completed work; the requested agent listed by the machine as an installed launcher entry after the external restart; one unambiguous running process with its own granted recipient; real editor and chat controls. |
 | Actual authoring | A fresh eight-slide request submitted after the builder finishes; UI, process and completed native generation in the same action interval. |
 | Editable output | Downloaded PPTX parsed as an OPC ZIP, XML parsed by the browser, eight ordered slides with native text shapes and presenter notes. This is not an assertion of complete Office rendering compatibility. |
 | Manual edit | Change the selected title, export the result, and prove no model call was admitted during that interval. |

@@ -98,6 +98,10 @@ test('concurrent children read exact caller inputs and completed outputs without
     {id: before[0]!.calls[0]!.id, signal: new AbortController().signal})
   assert.equal(future.isError, true, 'Later child completion cannot change the frozen caller snapshot')
   assert.match(String(future.content), /pending call has no output/)
+  // Selecting the whole call list is refused with the two forms that work.
+  const whole = await reader.tool.execute({select: ['$.calls']}, {id: before[0]!.calls[0]!.id, signal: new AbortController().signal})
+  assert.equal(whole.isError, true)
+  assert.match(String(whole.content), /requires an explicit array index, such as \$\.calls\[0\] or \$\.calls\[-1\].*Omit select to read the whole context/)
 })
 
 test('next changes the active input; nested caller selection and classifier rendering use the same reader', async t => {

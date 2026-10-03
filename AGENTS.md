@@ -247,10 +247,11 @@ model decisions. Exact retries retain prepared inputs; changed prefixes use
 public-exchange replay. No scope/reads declarations, global mutable store, private
 Step-state exposure, recursive expansion or silent missing-value fallback exists.
 Use existing versioned State for published data created during work. Templates
-never reduce required classifier evidence or bypass capacity. Agent Builder
-stages select the original goal/context/previous report from their coordinator;
-implementation also selects its accepted plan. Exact acceptance subjects retain
-all shared data. Keep blank lines around block placeholders. See native/format.ts,
+never reduce required classifier evidence or bypass capacity. Agent Builder's
+model-only coordinator and workers use the ordinary get_context reader for their
+caller context; there is no private generated carry envelope. Runtime templates
+remain available to other compositions. Keep blank lines around block placeholders.
+See native/format.ts,
 native/template.ts and tests/runtime-templates.test.ts for the executable contract.
 
 Instance State ownership (2026-10-02): `composition/instance.ts` owns the granted
@@ -270,10 +271,11 @@ body replay completed after a 45-second model-data gap; heartbeats alone still d
 not renew the allowance. This is catalog policy through the existing adapter
 timeout and native retry owners, not a new retry loop or forced provider switch.
 Historical prepared requests keep their exact settings. Failed builder stages
-retain admission receipts, outcomes and a recorded non-inference call inventory,
-even before any candidate report exists. An empty candidate list never proves an
-empty workspace. Full evidence remains in History; inventory references are not
-acceptance. `evals/scenarios/model-reception.ts` observes one explicit retained
+retain admission receipts, outcomes and calls in History, even before any candidate
+report exists. The model coordinator recovers these through ordinary inspection;
+the former JavaScript-generated call inventory is removed. An empty candidate list
+never proves an empty workspace. `evals/scenarios/model-reception.ts` observes one
+explicit retained
 request without dispatching proposed Tools. See the
 [silence audit](evals/scenarios/presentations/silence-flow-audit.md).
 
@@ -308,67 +310,100 @@ Preserve exact imported aliases and accepted historical bindings. This adopts
 explicit namespaces, not C# syntax or a new import mechanism. See
 [Native format](docs/NATIVE_FORMAT.md#source-names-and-namespaces).
 
-Agent Builder (2026-10-01): `bundles/agent-builder` replaces the removed
-`bundles/development`. Source basenames match the final segment of `name`. The
-conversation calls `develop`; code captures the original request. Builder owns
-its focused native `next` loop through `advance_development`, without depending
-on `bundles/task`. Planning, one bounded implementation change, independent
-observation and Jev review are separate routine responsibilities. The machine
-retains the existing execution, recovery, authority and budget owners. Candidate
-components identify exact prepared roots and complete retained source/resource
-scopes. Acceptance belongs to a requirement on that exact candidate; later
-changes invalidate affected evidence. Missing observations repeat verification,
-concrete defects return to implementation, and unavailable reviews preserve work
-without regenerating it. Only verified revisions reach ordinary selection CAS.
-An invalid derived obligation returns to planning without discarding candidates
-or weakening the original goal; unchanged requirement identities keep acceptance.
-This supersedes the earlier developer-specific shared-task worker. Common task
-remains independent general work. Controlled tests and live evals must be
-reported separately; passing mechanics does not prove arbitrary builder quality.
+Agent Builder (2026-10-02): the user explicitly requires model-only development
+policy and asked for a from-scratch builder with an architecturally clean
+workflow. `bundles/agent-builder` is a native loop of two generators and one
+classifier with no JavaScript routine and no coordinating model:
+`develop` (builds or repairs the candidate) -> `verify` (independent observation
+with one coverage row per explicit requirement) -> `evaluate` (Jev). The
+classifier's decision selects the next position through `next`: accepted ->
+`install_agent(candidate.selection)`, revise -> `develop`, observe -> `verify`,
+complete or blocked -> `conclude`. The conversation calls `develop({goal})` with
+the user's request word for word; the machine then passes goal, candidate and
+observation between positions through `next.input`, so no model paraphrases
+them. `install_agent` is offered to no model. Do not reintroduce JavaScript
+routing, a coordinator model, plan validation or coded delivery steps.
 
-Builder stage flow (2026-10-01): preliminary discovery belongs to planning;
-returned changes produce or reuse real prepared candidates, with dependencies
-available in the same or an earlier change. Rejected plans travel with their
-diagnostics, and acceptance clears stale feedback. Implementation reports
-ready/replan/blocked while retaining completed work. An unchanged invalid report
-returns to planning instead of repeated discovery. Source-scope gaps replan and
-an unchanged insufficient scope stops before another review. Requirement identity
-includes transitive dependencies; identity-only material contains its actual
-composition descriptor and dependency identities. A returned done:false result
-is ended work, not a still-pending review. See the tracked
-[flow audit](evals/scenarios/presentations/main-flow-audit.md).
+This structure guarantees that an accepted classification of machine-passed data
+preceded every installation and that the installed selection is the builder's
+proposal unchanged. It does not guarantee the candidate's quality, the observer's
+coverage, the classifier's judgment or convergence: the loop is bounded only by
+the shared call, step and deadline limits. Do not claim more, and do not use
+scripted model choices as proof of policy quality. The delivered result is an
+installation receipt; `conclude` reports endings that install nothing. A failed
+or done:false result is ended work that the conversation must not restart for
+the same input without new direction.
 
-Builder authoring and review repair (2026-10-01): native preparation exposes
-`env.native.format` from shared admission field inventories and
-`env.machine.tools` from exact granted definitions. Builder planning, implementation
-and observation include these explicit snapshots alongside the model catalog.
-They neither grant authority nor alter accepted historical bindings. Checked
-examples live in `bundles/agent-builder/guides/native_examples.md`. Classification
-adapters may publish measured admission constraints; Jev's request/question byte
-limits use the same helper as inference admission. A typed capacity refusal
-replans complete obligations while retaining candidate bytes and completed work.
-It never summarizes source, truncates evidence or dispatches the unchanged refused
-subject again. Indivisible oversized checks remain blocked. Earlier acceptance
-references omit only the identical goal/context already present in that request.
-Candidate services remain available for independent verification. Embedded UI
-must permit the actual client origin; HTTP success does not prove iframe rendering.
-The desktop reports native frame failures in SiteView without relaxing CSP.
-`evals/scenarios/embedded-interface.ts` passed real Windows refusal/retry recovery;
-this controlled witness is separate from the live presentation-editor gate.
+Builder scope (2026-10-02): the user stated that Agent Builder builds workflows,
+not only agents: an agent is one composition among them. Its instructions name
+agents, workflows, libraries and applications, and every repair must hold for
+any workflow a user may request, never for one evaluation scenario. The builder
+and the observer may create and inspect schedules; a candidate reports its
+active `schedules` beside its services. Generated files are checked with a
+strict parser of their format, by the builder and by the observer; the shared
+environment instructions name the host's parsers. Five applied scenarios in
+`evals/scenarios/workflows/` (invoice intake, inbox triage, diff review, contact
+cleaning, scheduled digest) judge the installed workflow on inputs the builder
+never saw; read their README before adding one.
 
-Builder observation retention (2026-10-01): review-capacity replanning retains
-verifier receipts, reports and exact candidate subjects. The coordinator reopens
-its own recorded children; another verifier never gains sibling-inspection
-authority. A new obligation may cite complete prior observation calls from the
-same prepared candidate, with related unsuccessful calls retained. Unknown
-references are refused; semantic coverage remains the reviewer's responsibility.
-Invalid test-report identities retain the original observed receipts for repair.
-Every source/resource has one owning builder component per prepared root;
-dependsOn expresses reuse and identity-only components own no duplicated bytes.
-This is builder policy, not a native composition restriction. Full source and
-indivisible model-input admission remain unchanged. Browser actions include a
-declared depth-5 automatic snapshot; explicit full/targeted snapshots remain
-available. A shallow automatic observation is not proof about deeper content.
+Trial isolation (2026-10-02): in `/tmp/berry-eval-uiuCVY` the builder's observer
+could not restore shared State it had changed, so it opened the trial machine's
+SQLite file, probed local ports and read the repository `.env` through `exec`.
+Eleven values reached a Tool result, among them `GOOGLE_CLIENT_SECRET` and
+`RESEND_WEBHOOK_SECRET`; no provider API key did. Repairs at three layers: the
+observer has `set_state` to restore what a real journey changed; one shared
+instructions source, `bundles/agent-builder/boundaries.md`, tells both working
+positions that reach through a process is not permission and that a missing
+Tool is reported, never worked around; and the evaluation harness runs Linux
+API trials in mount and PID namespaces (`evals/isolation.ts`, bubblewrap) and
+searches retained evidence for host credentials. Instructions are policy, not a
+guarantee. The namespaces hide the host from a trial; they are not a sandbox of
+the `exec` Tool itself, which still runs host processes with the user's rights
+on a real machine and in Windows desktop trials. Do not describe `exec` as
+confined.
+
+Strict model JSON (2026-10-02): `adapters/models/json-text.ts` refuses
+model-authored JSON that repeats a member name inside one object, for final
+answers, OpenRouter Tool arguments and JSON-encoded Tool values. The platform
+parser keeps the last member, which silently reduced an observation of eighteen
+rows to one. The refusal names the place and goes through the ordinary
+correction feedback. Do not repair or merge such text. Anthropic Tool input is
+parsed by the vendor SDK and is not covered. Diagnostics repaired from the same
+traces say what was received and what is valid: an unquoted colon in YAML, a
+field outside its source kind, a narrowed preparation grant, an unknown export
+(with the exports the root has), an execution page beyond its range and an
+unsupported schema type. The authoring guide lists the mistakes that most often
+failed a first build.
+
+The previous builder (generator coordinator, planner, implementer, verifier,
+scoped reviewer and delivery gate) is retained unchanged in
+`bundles/agent-builder-old`; no assembly selects it. Authoring knowledge is one
+shared library, `bundles/authoring`: the native format guide, application and
+composition guides, the pattern catalog and `choose_pattern`. Both builders
+import it. Machine repairs from the same work: `install_agent` receipts report
+`launcher` (the entry Agents lists, or null for a content-only selection);
+`get_context` identifies admitted calls as `{id, target: {id, name}, childId}`;
+development Tools explain an address that is no composition root and a missing
+program entry lists what its snapshot holds; a lost provider connection keeps
+its sanitized transport cause and its three retries wait 5, 10 and 20 seconds
+instead of 1, 2 and 4. The builder position has browser Tools to look at its own
+interface once; without them it wrote its own headless browser driver over exec.
+Evaluator journeys bound each wait and an unsealed desktop session retains the
+isolated machine's SQLite files. The presentation development
+grader reads the machine's agent list instead of a reported flag. See
+[the composition contract](evals/scenarios/agent-builder/README.md) and the
+[model-only flow audit](evals/scenarios/presentations/model-only-flow-audit.md).
+
+Builder authoring data: native preparation exposes `env.native.format` from shared
+admission inventories, `env.machine.tools` from granted definitions and the model
+catalog. These snapshots do not grant authority or rewrite accepted histories.
+Checked examples remain in `bundles/authoring/guides/native_examples.md`.
+Jev's measured request/question limits share the inference admission boundary.
+An indivisible capacity refusal preserves candidate work and full original input.
+Embedded UI must permit the actual client origin; HTTP success is not proof of
+iframe rendering. Browser actions include a depth-5 automatic snapshot; explicit
+full/targeted snapshots and actual pixels remain separate observations. A shallow
+automatic observation is not proof about deeper content.
 
 Client observation repair (2026-10-01): shared Api JSON reads permit at most
 three transport/502/503/504 attempts under one 30-second allowance and the caller's
@@ -1636,7 +1671,9 @@ Changes to their allowed dependencies belong in `scripts/arch-check.ts`.
 | `bundles/workspace/` | Native project inspection, editing and verification routine. |
 | `bundles/compaction/` | A plain text summary routine used by declared compaction policies. |
 | `bundles/loading/` | A model routine read by address and reused through its permitted code interface. |
-| `bundles/agent-builder/` | Self-contained development conversation, planning, bounded implementation, independent observation, acceptance and delivery. |
+| `bundles/agent-builder/` | Development conversation and a native develop -> verify -> evaluate loop whose accepted decision installs the candidate. |
+| `bundles/agent-builder-old/` | The previous coordinator-based builder, retained for comparison; not selected by any assembly. |
+| `bundles/authoring/` | Shared authoring knowledge: native format guide, application and composition guides, pattern catalog and `choose_pattern`. |
 | `bundles/resources/` | Portable JavaScript report using a packaged JSON table through `read_resource`; selected by `assemblies/resources.yaml`. |
 | `composition/` | Assembly build/load, host resources and cleanup, machine construction and history restoration, installation rebinding, development authority, active-binding preflight and declared startup. |
 | `composition/host.ts` | Machine driver and lifetime, attached listener shutdown; listeners cannot close the machine. |

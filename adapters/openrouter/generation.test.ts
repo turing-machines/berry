@@ -74,6 +74,22 @@ test('OpenRouter handles structured completion, refusal, incomplete output and m
     { isError: true, content: 'OpenRouter returned a generation error' })
 })
 
+test('a lost connection is a retryable API failure that keeps its sanitized transport cause', async () => {
+  const send: typeof fetch = async () => {
+    throw Object.assign(new TypeError('fetch failed: secret-host-detail'), {cause: Object.assign(new Error('read ECONNRESET secret'), {code: 'ECONNRESET'})})
+  }
+  const catalog = models(declaration, { openrouter: 'fixture-key' }, send)
+  const selected = catalog.resolve(selection, needs)
+  const result = await selected.generation.execute(selected.generation.prepare(input, selected.settings), call)
+  assert.equal(result.isError, true)
+  const content = result.content as {error: Json; diagnostic: Json}
+  assert.deepEqual(content.error, {type: 'api_error', message: 'OpenRouter connection failed', status: null, retryable: true, retry_after_ms: null})
+  const text = JSON.stringify(content.diagnostic)
+  assert.match(text, /"code":"ECONNRESET"/, 'The recognized transport code distinguishes a reset from a timeout or a name failure')
+  assert.match(text, /Connection reset/)
+  assert.equal(text.includes('secret'), false, 'Raw SDK and socket messages never cross the boundary')
+})
+
 test('composition chooses only configured connections and preserves an explicit provider', () => {
   const send: typeof fetch = async () => { throw new Error('Selection must not perform IO') }
   const both = models(declaration, { anthropic: 'direct-key', openrouter: 'gateway-key' }, send)

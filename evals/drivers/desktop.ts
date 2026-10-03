@@ -7,6 +7,21 @@ import {sourcePath} from '../snapshot.ts'
 import {ProcessDriver} from './process.ts'
 import {windowsPath, hostPath, windowsArgument} from '../windows/platform.ts'
 
+// A session that ends without sealing, after an interruption or a crash, exported
+// no History. Retain the isolated owner's durable files themselves so that the
+// trajectory stays recoverable. They are private state, not a validated export:
+// the unsealed gap stays recorded and no grade may treat them as History evidence.
+export async function retainUnsealedState(directory: string, evidence: Pick<TrialContext['evidence'], 'save'>): Promise<readonly string[]> {
+  const retained: string[] = []
+  for (const name of ['machine.sqlite', 'machine.sqlite-journal']) {
+    const bytes = await readFile(join(directory, 'profile', 'machine', name)).catch(error => { if (error.code !== 'ENOENT') throw error })
+    if (!bytes) continue
+    await evidence.save('desktop/unsealed/' + name, bytes, 'application/octet-stream')
+    retained.push(name)
+  }
+  return retained
+}
+
 export class DesktopDriver {
   readonly origin: string
   readonly #process: ProcessDriver
@@ -34,6 +49,7 @@ export class DesktopDriver {
       if (!evidence.index.sealed) await context.evidence.gap('Desktop evidence was not sealed')
       for (const gap of evidence.index.gaps) await context.evidence.gap('Desktop: ' + gap)
       for (const entry of evidence.index.entries) await context.evidence.save('desktop/' + entry.name, evidence.stream(entry.name), entry.mediaType)
+      if (!evidence.index.sealed) await retainUnsealedState(directory, context.evidence)
     })
     let closed = false
     void child.done.then(() => {closed = true})

@@ -1,14 +1,14 @@
 import {mkdir, readFile, appendFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import {pathToFileURL} from 'node:url'
-import {Evidence, Redactor, writeJson} from './evidence.ts'
+import {credentials, Evidence, Redactor, writeJson} from './evidence.ts'
 import {assess} from './report.ts'
 import {scenario} from './scenario.ts'
 import type {TrialReport} from './runner.ts'
 
 const directory = process.argv[2]!
 const manifest = JSON.parse(await readFile(join(directory, 'manifest.json'), 'utf8'))
-const redactor = new Redactor(Object.entries(process.env).filter(([key]) => /KEY|TOKEN|SECRET|PASSWORD/.test(key)).map(([, value]) => value!))
+const redactor = new Redactor(credentials(process.env))
 const errors: {phase: string; message: string}[] = []
 const log = async (phase: string, error?: unknown) => {
   const record = {at: new Date().toISOString(), phase, ...(error === undefined ? {} : {message: redactor.error(error)})}

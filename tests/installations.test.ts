@@ -579,10 +579,34 @@ test('an agent builds, starts and opens uninstalled work through ordinary calls,
   assert.ok('tool' in install)
   const installed = await install.tool.execute({id: 'created', version: 0, root: created.root}, {id: 'publish-created', signal: new AbortController().signal})
   assert.equal(installed.isError, false)
+  assert.equal((installed.content as {launcher: string | null}).launcher, 'created', 'a prepared root reports the launcher entry Agents lists')
   assert.equal(reopenedAgents.list().filter(agent => agent.name === 'created').length, 1)
   assert.equal((await reopenedAgents.instances()).items.length, 1, 'installation starts no new work')
+  // The same composition selected by its content root is data-only: no preparation is pinned and no launcher appears.
+  const content = await install.tool.execute({id: 'created-content', version: 0, root: created.installation.composition.$ref}, {id: 'publish-content', signal: new AbortController().signal})
+  assert.equal(content.isError, false)
+  assert.deepEqual({preparation: (content.content as {preparation?: string}).preparation, launcher: (content.content as {launcher: string | null}).launcher},
+    {preparation: undefined, launcher: null})
+  assert.equal(reopenedAgents.list().filter(agent => agent.name === 'created').length, 1, 'a content-only selection adds no launcher')
+  // An address that is no composition root is refused with the kinds that are, before any effect.
+  const restart = tools(reopened).find(binding => binding.id === 'start_agent')!
+  assert.ok('tool' in restart)
+  const unknown = await restart.tool.execute({root: 'sha256:' + 'e'.repeat(64), entry: 'created'}, {id: 'start-unknown', signal: new AbortController().signal})
+  assert.equal(unknown.isError, true)
+  assert.match(JSON.stringify(unknown.content), /No retained composition at sha256:e+\. .*content root returned by build_agent.*nothing was prepared or started/)
+  // An entry that the root does not export is refused with the exports it has.
+  const missing = await restart.tool.execute({root: created.root, entry: 'internal_step'}, {id: 'start-missing-entry', signal: new AbortController().signal})
+  assert.equal(missing.isError, true)
+  assert.match(JSON.stringify(missing.content), /Unknown installed export: \\"internal_step\\"\. Public exports of this prepared root: created\. A routine that is not exported/)
+  // An explicit grant list without the routine's model connection says what the list did and how to repair it.
+  const reprepare = tools(reopened).find(binding => binding.id === 'prepare_agent')!
+  assert.ok('tool' in reprepare)
+  const narrowed = await reprepare.tool.execute({root: created.installation.composition.$ref, permissions: []}, {id: 'prepare-narrowed', signal: new AbortController().signal})
+  assert.equal(narrowed.isError, true)
+  assert.match(JSON.stringify(narrowed.content), /outside the supplied permissions.*supplied permissions \[\] are the complete grant set.*Omit permissions to prepare under the host defaults.*Nothing was prepared or started/)
   const removed = await install.tool.execute({id: 'created', version: (installed.content as {version: number}).version, root: null}, {id: 'remove-created', signal: new AbortController().signal})
   assert.equal(removed.isError, false)
+  assert.equal((removed.content as {launcher: string | null}).launcher, null)
   assert.equal(reopenedAgents.list().some(agent => agent.name === 'created'), false)
   assert.equal(reopenedAgents.instance(started[0]!.id).outcome?.status, 'completed', 'removal retains the uninstalled instance and outcome')
   const next = await reopened.invoke(created.root, 'created', 'Again', liveLimits())

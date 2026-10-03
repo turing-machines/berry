@@ -50,14 +50,14 @@ A retained old preparation keeps its accepted bindings and grants.
 
 Read `native/definition.ts` and `native/links.ts` when the required construct is
 unclear. Detailed machine-independent authoring guidance and actual examples live
-in `bundles/agent-builder/guides/`, `bundles/revision/`, `bundles/support/`, and
+in `bundles/authoring/guides/`, `bundles/revision/`, `bundles/support/`, and
 `examples/echo/`. `docs/NATIVE_FORMAT.md` is useful if present. The receiving native implementation
 can render `{{env.native.format}}` and `{{env.machine.tools}}` alongside the model
 catalog. These are explicit preparation snapshots, not runtime variables or grants.
 Read the supported schema profile before authoring: default, minLength and
 maxLength are currently unsupported. A routine output schema already requires
 structured output; do not add model.select.structured_output. Complete checked
-examples live in `bundles/agent-builder/guides/native_examples.md`. Keep model policy
+examples live in `bundles/authoring/guides/native_examples.md`. Keep model policy
 in compositions; do not modify Control to express a particular workflow.
 
 Use expanded YAML frontmatter with two-space indentation. Each source declares

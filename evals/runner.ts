@@ -3,10 +3,11 @@ import {randomUUID} from 'node:crypto'
 import {mkdtemp, mkdir, readFile, writeFile, rm, realpath} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {dirname, join, resolve, win32} from 'node:path'
-import {digest, Redactor, writeJson} from './evidence.ts'
+import {digest, exposedEvidence, Redactor, writeJson} from './evidence.ts'
 import {snapshot, sourcePath, type Snapshot} from './snapshot.ts'
 import {summary, type Assessment} from './report.ts'
 import {lease} from './lease.ts'
+import {isolation} from './isolation.ts'
 import {prepareDesktop, hostPath, windowsPath, type DesktopRuntime} from './windows/platform.ts'
 import {immutable} from '../machine/memory/value.ts'
 import {isObject} from '../utils/object.ts'
@@ -26,6 +27,9 @@ export type RunOptions = Readonly<{
   input?: Readonly<Record<string, unknown>>
   timeoutMs?: number
   environment?: Readonly<Record<string, string>>
+  // Credentials of the evaluating host that are not given to the trial. They stay in
+  // the supervisor and are only searched for in the evidence the trial retained.
+  hostSecrets?: readonly string[]
   signal?: AbortSignal
   onStart?: (directory: string) => void
   resource?: string
@@ -49,8 +53,12 @@ export async function runTrial(source: Snapshot, directory: string, options: Omi
   const variant = digest(JSON.stringify({source: source.hash, module, input, desktop: options.runtime ? {identity: options.runtime.identity, playwrightVersion: options.runtime.playwrightVersion} : null}))
   await mkdir(dirname(directory), {recursive: true})
   await mkdir(directory)
+  // A desktop trial drives a native Windows application and regrading starts no subject; neither is confined here.
+  const dependencies = await Promise.all(['', 'clients/app', 'clients/ui-kit'].map(name => realpath(join(source.directory, name, 'node_modules')).catch(() => undefined)))
+  const sandbox = options.runtime || reassess ? undefined
+    : isolation({read: [source.directory, ...dependencies.filter(path => path !== undefined)], write: [directory]})
   const manifest = {id, variant, scenario: module, source: {hash: source.hash, commit: source.commit, directory: source.directory},
-    started: new Date(started).toISOString(), timeoutMs: hardMs, input,
+    started: new Date(started).toISOString(), timeoutMs: hardMs, input, isolation: sandbox ? 'filesystem' : 'none',
     ...(options.runtime ? {desktop: options.runtime} : {}), node: process.version, platform: process.platform, architecture: process.arch, ...(reassess ? {reassess} : {})}
   await writeJson(join(directory, 'manifest.json'), redactor.value(manifest))
   // Values interpreted as scenario data must never silently change through redaction.
@@ -62,7 +70,8 @@ export async function runTrial(source: Snapshot, directory: string, options: Omi
     env: {...systemEnvironment(), HOME: profile, USERPROFILE: profile,
       APPDATA: join(profile, 'roaming'), LOCALAPPDATA: join(profile, 'local'),
       XDG_CONFIG_HOME: join(profile, 'config'), XDG_CACHE_HOME: join(profile, 'cache'), XDG_DATA_HOME: join(profile, 'data'),
-      ...options.environment}, execArgv: [], silent: true,
+      ...options.environment}, silent: true,
+    ...(sandbox ? {execPath: sandbox.command, execArgv: [...sandbox.args]} : {execArgv: []}),
   })
   let closed = false, interrupted = false, workerError: string | undefined, log = '', logBytes = 0
   const append = (line: string) => {
@@ -92,6 +101,9 @@ export async function runTrial(source: Snapshot, directory: string, options: Omi
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') workerError = redactor.error(error) }
     }
   }
+  // The namespace outlives the worker while any process in it runs, and its init holds the
+  // worker's output pipes. End it when the worker exits; what it wrote is still read.
+  if (sandbox) child.once('exit', () => kill(true))
   let forceTimer: ReturnType<typeof setTimeout> | undefined
   const stop = () => {
     if (interrupted || closed) return
@@ -131,6 +143,15 @@ export async function runTrial(source: Snapshot, directory: string, options: Omi
   } catch (error) {
     report = {...retained, id, variant, status: interrupted ? 'interrupted' : 'error', elapsedMs: Date.now() - started,
       errors: [...(retained?.errors ?? []), {phase: 'supervisor', message: workerError ?? redactor.error(error)}]}
+    await writeJson(join(directory, 'report.json'), report)
+  }
+  // The worker and the subject receive the selected credentials alone. A subject that
+  // copied another host credential into its record, for example by reading an environment
+  // file through a process Tool, is never reported as a clean pass.
+  const exposed = await exposedEvidence(join(reassess ?? directory, 'evidence'), new Redactor(options.hostSecrets ?? []))
+  if (exposed.length) {
+    report = {...report, status: report.status === 'pass' ? 'inconclusive' : report.status, errors: [...report.errors, {phase: 'supervisor',
+      message: `Secret material of the evaluating host is present in evidence: ${exposed.join(', ')}. The files are retained unchanged. The subject recorded these values and may have sent them to its model provider.`}]}
     await writeJson(join(directory, 'report.json'), report)
   }
   return report

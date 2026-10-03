@@ -57,7 +57,10 @@ part of the contract. These are application responsibilities over ordinary stora
 and process operations, not additional machine execution types.
 
 Show progress and errors in empty, loading and populated states. Use accessible
-labels and revalidate assets or use immutable URLs during iteration.
+labels and revalidate assets or use immutable URLs during iteration. Keep the
+native role of every interactive element: a button given another role, such as
+listitem or tab, stops being a button to assistive technology and automation.
+Put list or grouping semantics on a wrapper element instead.
 Verify edits with before/after data, undo with restored values, and exports
 with actual downloaded bytes. Successful clicks and HTTP status are insufficient.
 Use browser_handle_dialog and browser_file_upload for agent-owned interactions;
@@ -79,6 +82,12 @@ Check the response headers and test a real cross-origin embedded page before
 claiming that the UI works in Berry. Standalone browser_navigate is insufficient
 for frame policy. Observe console/network errors and pixels, not only DOM text.
 An application can show useful empty/loading/error states before inference returns.
+The embedded work area is often narrower than a standalone browser window: its
+width can be well under 1100 CSS pixels beside the client's own navigation. Keep
+the primary panes of a multi-pane application usable side by side at about 900
+CSS pixels, and collapse to a single column only below that. A layout whose
+editor and chat fall far below the fold in the embedded view does not satisfy a
+request to work with them beside each other.
 
 The app must be operable at the current stage of development. Leave its exact
 candidate service running for independent verification. Stop obsolete services

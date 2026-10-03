@@ -27,7 +27,7 @@ export function readCodeRoutine(value: Json): CodeRoutineDefinition {
   if (/^\s*(?:`{3,}|~{3,})[^\r\n]*[\r\n]/.test(raw.code)) {
     throw new Error('JavaScript routine body is wrapped in a Markdown code fence. Remove the opening and closing fence lines; keep the YAML frontmatter and directly export default function(input, tools).')
   }
-  const program = parse(raw.code, { ecmaVersion: 2023, sourceType: 'module' })
+  const program = module(raw.code)
   if (!program.body.some(defaultExport)) throw new UnavailableBinding('JavaScript module must export a default function')
   moduleImports(raw.code)
   if (raw.module !== undefined || raw.modules !== undefined) {
@@ -59,9 +59,21 @@ function defaultExport(node: AnyNode): boolean {
     && node.specifiers.some(item => ('name' in item.exported ? item.exported.name : item.exported.value) === 'default')
 }
 
+// The parser reports only a position. Show the line it refused: the usual cause
+// is prose or Markdown in a body that must contain JavaScript alone.
+function module(source: string) {
+  try { return parse(source, {ecmaVersion: 2023, sourceType: 'module'}) }
+  catch (error) {
+    const place = (error as {loc?: {line: number; column: number}}).loc
+    if (!(error instanceof SyntaxError) || !place) throw error
+    const line = (source.split(/\r?\n/)[place.line - 1] ?? '').trim().slice(0, 160)
+    throw new Error(`JavaScript routine body is not a valid ECMAScript 2023 module: ${error.message.replace(/ \(\d+:\d+\)$/, '')} at body line ${place.line}, column ${place.column + 1}: ${JSON.stringify(line)}. The body after the frontmatter contains JavaScript only; write explanations as comments or in description.`)
+  }
+}
+
 // Static finite module graphs keep runtime independent of host resolution.
 export function moduleImports(source: string): readonly string[] {
-  const program = parse(source, {ecmaVersion: 2023, sourceType: 'module'})
+  const program = module(source)
   const imports: string[] = []
   for (const node of program.body) if ((node.type === 'ImportDeclaration' || node.type === 'ExportAllDeclaration'
     || node.type === 'ExportNamedDeclaration') && node.source) {
@@ -95,9 +107,13 @@ export function parseSource(source: string, references?: SourceReference[]): Sou
   references?.push(...frontmatter.references)
   const raw = frontmatter.value as Record<string, Json>
   if (!isObject(raw)) throw new Error('Native source frontmatter must be an object')
-  const fields = sourceFields[Object.hasOwn(raw, 'language') ? 'code' : Object.hasOwn(raw, 'model') ? 'model' : 'instructions']
+  const kind = Object.hasOwn(raw, 'language') ? 'code' : Object.hasOwn(raw, 'model') ? 'model' : 'instructions'
+  const fields = sourceFields[kind]
   const unsupported = Object.keys(raw).find(key => !fields.includes(key))
-  if (unsupported !== undefined) throw new Error(`$.${unsupported}: unsupported native source field; expected one of: ${fields.join(', ')}. Model settings belong inside model, alongside select.`)
+  // The kind is inferred from the frontmatter; a misplaced field is often a missing model or language.
+  if (unsupported !== undefined) throw new Error(`$.${unsupported}: unsupported native source field; expected one of: ${fields.join(', ')}. ${kind === 'instructions'
+    ? 'This source declares neither model nor language, so it is non-callable instructions. A callable routine declares model with select, or language: javascript.'
+    : kind === 'model' ? 'Model settings belong inside model, alongside select.' : 'This source declares language, so it is a code routine.'}`)
   if (Object.hasOwn(raw, 'language')) {
     const { language, tools = [], next, port, ...definition } = raw
     return readCodeRoutine({ definition, language: language!, tools, code: match[2]!, ...(next === undefined ? {} : {next}), ...(port === undefined ? {} : { port }) })

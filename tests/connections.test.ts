@@ -242,13 +242,13 @@ test('shipped Gen UI is a normal composed reader with the same mechanism as docu
 })
 
 test('every shipped composition pattern is selected and retained through the ordinary reader without execution',async t=>{
-  const guides=(await new SourceCapture().sources('bundles/agent-builder/patterns'))
+  const guides=(await new SourceCapture().sources('bundles/authoring/patterns'))
   for(const guide of guides) await t.test(parseSource(guide.content).definition.name,async t=>{
     const name=parseSource(guide.content).definition.name
     let selectedRef=''
     const f=fixture(input=>references(input).length?answer('Pattern guidance ready'):invoke('choose_pattern',name),()=>selectedRef)
     const b=bind([source('main','Read design guidance.',{...gen,tools:['choose_pattern']}),
-      ...[{path: 'choose_pattern.md', content: readFileSync('bundles/agent-builder/choose_pattern.md', 'utf8')}],...guides],f.catalog)
+      ...[{path: 'choose_pattern.md', content: readFileSync('bundles/authoring/choose_pattern.md', 'utf8')}],...guides],f.catalog)
     const compiled=readComposition(ref=>b.graph.memory.get(ref),b.graph.root)
     selectedRef=[...compiled.sources].find(([,item])=>item.source.definition.name===name)![0]
     const {control,history}=await setup(b.bindings);t.after(()=>control.close());await history.admit(b.bytes)

@@ -17,7 +17,7 @@ import {SourceCapture} from '../composition/build.ts'
 import {parseSource} from '../native/parse.ts'
 import {toolNames, nextNames} from '../native/links.ts'
 
-const text = readFileSync('bundles/agent-builder/guides/native_examples.md', 'utf8')
+const text = readFileSync('bundles/authoring/guides/native_examples.md', 'utf8')
 const examples = [...text.matchAll(/```markdown\n([\s\S]*?)\n```/g)].map(match => ({
   path: /^name: (.+)$/m.exec(match[1]!)![1] + '.md', content: match[1]!,
 }))
@@ -47,7 +47,8 @@ test('complete authoring examples compile together and every classifier schema m
 })
 
 test('every builder author receives the language reference before making a model decision', async () => {
-  const sources = [...await new SourceCapture().sources('bundles/agent-builder'), {path: 'environment.md', content: readFileSync('bundles/environment/environment.md', 'utf8')}]
+  const sources = [...await new SourceCapture().sources('bundles/agent-builder'), ...await new SourceCapture().sources('bundles/authoring'),
+    {path: 'environment.md', content: readFileSync('bundles/environment/environment.md', 'utf8')}]
   // These guides reference the ordinary UI selector, supplied by the host bundle.
   sources.push(...(await new SourceCapture().sources('bundles/ui')))
   const definitions = sources.filter(item => item.path.endsWith('.md')).map(item => parseSource(item.content, []))
@@ -55,7 +56,7 @@ test('every builder author receives the language reference before making a model
   const requirements = [...new Set(definitions.flatMap(item => [...toolNames(item), ...nextNames('next' in item ? item.next : undefined)]))].filter(name => !names.has(name) && name !== 'load')
   const {memory, root} = importBundle(buildComposition(sources, 'agent_builder', [], requirements))
   const composition = readComposition(ref => memory.get(ref), root)
-  for (const name of ['plan_development', 'implement_change', 'verify_requirement']) {
+  for (const name of ['develop']) {
     const source = composition.routines.find(item => item.definition.name === name)!
     assert.ok('instructions' in source)
     assert.ok(source.instructions.includes('{{env.native.format}}'), name)

@@ -44,14 +44,16 @@ test('shipped Agent Builder creates, tests and revises mixed agents through shar
   await client.select(developer.id)
   assert.equal(fixture.requests.length, 0, 'Selecting a developer starts no inference')
   const developerExecution = client.snapshot().executionId!
-  await send('Create a notebook agent.', 'All internal candidate requirements were verified. Selected 1 revision(s). Caller-owned external checks, if explicitly assigned in the original request, are not certified by this result.')
+  await send('Create a notebook agent.', 'Verified and selected the requested revision.')
   assert.deepEqual(client.snapshot().messages.filter(message => message.role === 'assistant').map(message => message.content),
-    ['Checking the requested agent.', 'Waiting for accepted work.', 'All internal candidate requirements were verified. Selected 1 revision(s). Caller-owned external checks, if explicitly assigned in the original request, are not certified by this result.'])
+    ['Checking the requested agent.', 'Waiting for accepted work.', 'Verified and selected the requested revision.'])
   const work = fixture.machine.executions.find(execution => execution.target.definition.name === 'develop')!
-  assert.deepEqual(work.calls.filter(call => call.target?.kind === 'step').map(call => call.target!.definition.name), ['advance_development'])
+  assert.deepEqual(await fixture.machine.value(work.input!), {goal: 'Create a notebook agent.'}, 'The conversation passes the request itself')
   assert.ok(!fixture.machine.executions.some(execution => execution.rootId === work.rootId && execution.target.definition.name === 'task'))
-  assert.equal(fixture.machine.executions.filter(execution => execution.target.definition.name === 'implement_change').length, 1)
-  assert.ok(fixture.machine.executions.some(execution => execution.target.definition.name === 'verify_requirement'))
+  assert.equal(fixture.machine.executions.filter(execution => execution.target.definition.name === 'develop').length, 1,
+    'One invocation moves through develop, verify and evaluate; no sibling work is started')
+  assert.deepEqual(fixture.machine.inspect(work.id).calls.slice(-2).map(call => call.target?.definition.name), ['classify', 'install_agent'],
+    'The accepted delivery classification is followed by exactly one recorded installation')
   await client.refreshAgents()
   const first = client.snapshot().agents!.find(agent => agent.name === 'notebook')!
   assert.ok(first.conversation && first.available)
@@ -72,18 +74,17 @@ test('shipped Agent Builder creates, tests and revises mixed agents through shar
   await client.edit({ text: 'Keep this draft', attachments: [] })
   await client.select(developer.id)
   assert.equal(client.snapshot().executionId, developerExecution)
-  await send('Revise the notebook prefix.', 'All internal candidate requirements were verified. Selected 1 revision(s). Caller-owned external checks, if explicitly assigned in the original request, are not certified by this result.')
-  const revisionWork = fixture.machine.executions.findLast(execution => execution.target.definition.name === 'plan_development')!
-  const revisionInput = await fixture.machine.value(revisionWork.input!) as object
-  assert.equal(Object.hasOwn(revisionInput, 'goal'), false)
+  await send('Revise the notebook prefix.', 'Verified and selected the requested revision.')
+  const revisionWork = fixture.machine.executions.findLast(execution => execution.target.definition.name === 'develop')!
+  assert.notEqual(revisionWork.id, work.id)
+  assert.deepEqual(await fixture.machine.value(revisionWork.input!), {goal: 'Revise the notebook prefix.'})
   const inherited = fixture.machine.inspect(revisionWork.id).calls.find(call => call.target?.definition.name === 'get_context')!.outcome!.content as any
-  assert.equal(inherited.values['$.parent.input.goal'], 'Revise the notebook prefix.')
+  assert.ok(JSON.stringify(inherited).includes('Revise the notebook prefix.'))
   const priorRoot = candidate.root
-  assert.equal(inherited.values['$.parent.input.previous'].artifacts[0]!.root, priorRoot)
-  const reviews = fixture.machine.executions.filter(execution => execution.target.definition.name === 'review_requirement')
-  const inspected = await Promise.all(reviews.map(async review => await fixture.machine.value(review.input!)))
-  assert.ok(inspected.some(input => JSON.stringify(input).includes('first:')))
-  assert.ok(inspected.some(input => JSON.stringify(input).includes('second:')))
+  assert.ok(JSON.stringify(inherited).includes(priorRoot), 'The earlier installation receipt remains available through the ordinary context reader')
+  const decisions = fixture.requests.filter(request => 'questions' in request).map(request => JSON.stringify(request))
+  assert.equal(decisions.length, 2, 'One delivery decision per development')
+  assert.ok(decisions[0]!.includes('first: TRIAL') && decisions[1]!.includes('second: TRIAL'), 'Each decision saw the observation of its own candidate')
   await client.refreshAgents()
   const second = client.snapshot().agents!.find(agent => agent.description === 'Notebook second revision.')!
   assert.equal(first.id, second.id, 'Updating keeps one logical launcher entry')

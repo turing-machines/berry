@@ -12,4 +12,4 @@ limits:
   concurrency: 1
   timeout: 60000
 installations:
-  choose_pattern: ../../bundles/agent-builder/patterns.yaml
+  choose_pattern: ../../bundles/authoring/patterns.yaml

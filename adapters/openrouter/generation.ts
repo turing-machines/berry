@@ -15,6 +15,7 @@ import { streamCompletion, StreamError } from './stream.ts'
 import { transportError } from '../models/transport.ts'
 import { errorDiagnostic } from '../../utils/error.ts'
 import { toolSchema, toolCall, outputSchema, outputInstructions, outputText, toolContent, budgetMessage, callNotification, portMessage } from '../models/format.ts'
+import { modelJson } from '../models/json-text.ts'
 import { userContent } from './content.ts'
 import { replayContinuation } from './continuation.ts'
 import { readRetry, waitForRetry } from '../models/retry.ts'
@@ -208,7 +209,10 @@ export class OpenRouterGeneration implements Generation {
           return {isError: true, content: contextError(this.#descriptor.context_length)}
       }
       const failure = generationError(error, this.#clock.now())
-      if (failure) return { isError: true, content: failure }
+      // Without an HTTP response, keep the sanitized transport cause beside the retry
+      // evidence: a reset, a name-resolution failure and a timeout are different facts.
+      if (failure) return { isError: true, content: failure.error.status === null
+        ? { ...failure, diagnostic: errorDiagnostic(transportError(error)) } : failure }
       throw transportError(error)
     }
     // Partial tool proposals never execute. Recognized API/transport failures
@@ -250,7 +254,7 @@ export class OpenRouterGeneration implements Generation {
         }
         calls.push(toolCall(native.id, fn.name, request.tools, () => {
           const tool = request.tools.find(tool => tool.name === fn.name)!
-          return dialect.tool(toolSchema(tool)).decode(JSON.parse(fn.arguments as string) as Json)
+          return dialect.tool(toolSchema(tool)).decode(modelJson(fn.arguments as string))
         }))
       }
     } else if (status === 'completed' && Array.isArray(message.tool_calls) && message.tool_calls.length) {

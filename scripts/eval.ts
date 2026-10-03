@@ -2,6 +2,7 @@ import {readFile, mkdtemp} from 'node:fs/promises'
 import {join, resolve} from 'node:path'
 import {tmpdir} from 'node:os'
 import {runExperiment, runTrial} from '../evals/runner.ts'
+import {credentials} from '../evals/evidence.ts'
 import {snapshot} from '../evals/snapshot.ts'
 
 const args = process.argv.slice(2)
@@ -20,7 +21,7 @@ process.once('SIGINT', () => controller.abort()); process.once('SIGTERM', () => 
 const module = (name: string) => ['finite', 'resident', 'bundle', 'conversation', 'desktop', 'desktop-smoke'].includes(name) ? `evals/scenarios/${name}.ts` : name
 if (operation === 'run') {
   const input = options['--input'] ? JSON.parse(await readFile(options['--input'], 'utf8')) : {}
-  const result = await runExperiment({root: process.cwd(), scenario: module(selected), input, environment, signal: controller.signal,
+  const result = await runExperiment({root: process.cwd(), scenario: module(selected), input, environment, hostSecrets: credentials(process.env), signal: controller.signal,
     onStart: directory => console.log(JSON.stringify({directory, status: 'preparing'})),
     ...(options['--desktop'] ? {desktop: {directory: options['--desktop'], node: options['--windows-node'] ?? 'C:\\Berry\\resources\\runtime\\node\\node.exe'}} : {}),
     ...(options['--resource'] ? {resource: options['--resource']} : {}),
@@ -33,7 +34,7 @@ if (operation === 'run') {
   const original = resolve(selected), manifest = JSON.parse(await readFile(join(original, 'manifest.json'), 'utf8'))
   const directory = await mkdtemp(join(tmpdir(), 'berry-eval-assess-'))
   const source = await snapshot(process.cwd(), join(directory, 'source'))
-  const report = await runTrial(source, join(directory, 'assessment'), {scenario: module(options['--scenario'] ?? manifest.scenario), environment, signal: controller.signal}, original)
+  const report = await runTrial(source, join(directory, 'assessment'), {scenario: module(options['--scenario'] ?? manifest.scenario), environment, hostSecrets: credentials(process.env), signal: controller.signal}, original)
   console.log(JSON.stringify({directory, report}, null, 2))
   process.exitCode = report.status === 'pass' ? 0 : 1
 }

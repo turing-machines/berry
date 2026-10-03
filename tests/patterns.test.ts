@@ -13,8 +13,8 @@ import {JavaScript} from '../adapters/code/javascript.ts'
 import {buildAssembly} from '../composition/assembly.ts'
 import {setup, limits} from './helpers.ts'
 
-const guides = (await new SourceCapture().sources('bundles/agent-builder/patterns'))
-const selector = [{path: 'choose_pattern.md', content: readFileSync('bundles/agent-builder/choose_pattern.md', 'utf8')}]
+const guides = (await new SourceCapture().sources('bundles/authoring/patterns'))
+const selector = [{path: 'choose_pattern.md', content: readFileSync('bundles/authoring/choose_pattern.md', 'utf8')}]
 const examples = guides.flatMap(guide => [...guide.content.matchAll(/```markdown\n([\s\S]*?)\n```/g)]
   .map(match => ({path: /^name: (.+)$/m.exec(match[1]!)![1] + '.md', content: match[1]!})))
 
@@ -53,19 +53,25 @@ test('both shipping assemblies retain the selector and its content closure', asy
     const assembly = graph.memory.get(graph.root) as any
     assert.ok(!assembly.permissions.includes('choose_pattern'), 'Internal calls are not host grants')
     const composition = readComposition(ref => graph.memory.get(ref), (assembly.installations['agent-builder'] ?? assembly.installations.agent_builder).$ref)
-    for (const name of ['agent_builder', 'plan_development', 'implement_change']) {
+    for (const name of ['agent_builder', 'develop']) {
       const source = composition.routines.find(item => item.definition.name === name)!
       assert.ok(toolNames(source).includes('choose_pattern'), name)
     }
-    for (const [name, required] of Object.entries({implement_change: ['import_directory', 'export_directory'],
-      verify_requirement: ['start_service', 'stop_service']})) {
+    for (const [name, required] of Object.entries({develop: ['import_directory', 'export_directory'],
+      verify: ['start_service', 'stop_service']})) {
       const source = composition.routines.find(item => item.definition.name === name)!
       for (const tool of required) {
         assert.ok(toolNames(source).includes(tool), `${path}: ${name} must offer ${tool} to perform its assigned work`)
         assert.ok(assembly.permissions.includes(tool), `${path}: ${tool} must be granted, not merely described`)
       }
     }
-    assert.equal([...composition.sources.values()].filter(item => item.source.definition.name === 'patterns.composition_patterns').length, 1)
+    // The builder imports the shared authoring library: one retained closure supplies the selector, the guides and the catalog.
+    const imported = composition.definition.imports!.flatMap(item => 'composition' in item
+      && ['choose_pattern', 'native_authoring', 'application_authoring', 'model_composition'].includes(item.name) ? [item.composition.$ref] : [])
+    assert.equal(imported.length, 4)
+    assert.equal(new Set(imported).size, 1)
+    const library = readComposition(ref => graph.memory.get(ref), imported[0]!)
+    assert.equal([...library.sources.values()].filter(item => item.source.definition.name === 'patterns.composition_patterns').length, 1)
   }
 })
 

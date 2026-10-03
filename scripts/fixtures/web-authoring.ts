@@ -2,7 +2,7 @@ import {readFileSync} from 'node:fs'
 import {parseSource} from '../../native/parse.ts'
 
 const reference = {instructions: ['native_authoring', 'application_authoring', 'model_composition'].map(name => {
-  const source = parseSource(readFileSync('bundles/agent-builder/guides/' + name + '.md', 'utf8'))
+  const source = parseSource(readFileSync('bundles/authoring/guides/' + name + '.md', 'utf8'))
   if (!('instructions' in source)) throw new Error('Agent Builder guide must contain instructions')
   return source.instructions
 }).join('\n\n')}

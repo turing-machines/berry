@@ -2,6 +2,7 @@ import type { Schema } from '../../machine/control/tool-definition.ts'
 import { encode, type Json } from '../../machine/memory/value.ts'
 import { isObject } from '../../utils/object.ts'
 import type { ToolCodec } from './dialect.ts'
+import { modelJson } from './json-text.ts'
 
 type JsonCodec = ToolCodec & Readonly<{ encode(value: Json): Json }>
 
@@ -21,7 +22,7 @@ function valueCodec(schema: Schema): JsonCodec {
       encode,
       decode(value) {
         if (typeof value !== 'string') throw new Error('Expected a JSON-encoded string')
-        return JSON.parse(value) as Json
+        return modelJson(value)
       },
     }
   }

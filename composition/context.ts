@@ -19,7 +19,7 @@ export function contextTool(access: ContextAccess): Binding {
   const data = new ExecutionData(access)
   const definition = immutable({ name: 'get_context',
     description: 'Read recorded execution data under this call. With select, resolve 1-128 distinct singular JSONPath expressions over this execution input/calls or parent.input/calls, recursively. Each parent is frozen at its child admission; calls require an exact array index and expose id/name/status/input/outcome and output only on success. Returns selected values and source identities, not private Step state or arbitrary histories. Without select, read the public model context that invoked this routine; with result, page an exact retained Tool result from that frozen context. select and result are mutually exclusive.',
-    input: { type: 'object' as const, properties: {select: {type: 'array' as const, items: {type: 'string' as const}, description: 'Exact singular JSONPath selections, for example $.parent.input.goal or $.calls[0].output. This is a recorded read, not an instruction to invoke work. A missing value or pending output fails explicitly.'}, result: {type: 'object' as const, properties: {
+    input: { type: 'object' as const, properties: {select: {type: 'array' as const, items: {type: 'string' as const}, description: 'Exact singular JSONPath selections over values that exist, for example $.input or $.calls[0].output; $.parent.input reads the calling routine only when that caller was itself invoked with an input. This is a recorded read, not an instruction to invoke work. A missing value or pending output fails explicitly.'}, result: {type: 'object' as const, properties: {
       turn: {type: 'string' as const, description: 'Exact retained turn ID from this caller context; not a new execution or another conversation.'}, call: {type: 'string' as const, description: 'Exact terminal Tool result ID within that turn. Copy the pair together from the context or derived observation metadata.'},
       offset: {type: 'integer' as const, minimum: 0, description: 'UTF-8 byte offset, default 0. Continue with the returned next offset; this is not a line number or an instruction to rerun the Tool.'}, limit: {type: 'integer' as const, minimum: 4, maximum: 4096, description: 'Maximum UTF-8 bytes for this page, default 2048. Inspect completeness and continue paging before claiming facts about omitted content.'},
     }, required: ['turn', 'call'], additionalProperties: false}}, additionalProperties: false }, output: { type: 'object' as const } })
@@ -61,7 +61,9 @@ export function contextTool(access: ContextAccess): Binding {
       const input = inputRef === null ? {} : { input: await access.value(inputRef) }
       call.signal.throwIfAborted()
       return { isError: false, content: { ...context, ...input, messages, callId: invocation.parentCallId,
-        calls: caller.calls.slice(caller.position?.offset ?? 0).map(({id, target, childId}) => ({id, target, childId})) } }
+        // Identify each admitted call; complete Tool definitions belong to the caller's request, not to every reader.
+        calls: caller.calls.slice(caller.position?.offset ?? 0).map(({id, target, childId}) =>
+          ({id, target: target && {id: target.id, name: target.definition.name}, childId})) } }
     } catch {
       call.signal.throwIfAborted()
       return { isError: true, content: 'Caller has no readable public model context at this invocation. This is an access or context-availability failure, not an empty user request. Continue from explicit input or report which required caller evidence is unavailable.' }

@@ -41,6 +41,9 @@ test('HTTP activity observes live nested and parallel calls across pages without
   const revision = machine.revision
   const live = await api.calls(id, signal)
   assert.equal(live.calls.length, 133, 'The client must fetch beyond the first 128 calls')
+  // A cursor beyond the recorded calls names the valid range and what was received.
+  await assert.rejects(machine.observe(id, {signal, after: 500, limit: 16}),
+    /Invalid execution page: after must be an integer from 0 to 133, the number of recorded items.*received after 500 and limit 16/)
   const rows = activityRows(live.calls)
   assert.deepEqual(rows.map(row => row.call.id), live.calls.map(call => call.id), 'Activity preserves journal order across pages')
   assert.deepEqual(rows.slice(0, 3).map(({call, depth}) => [call.name, depth]),

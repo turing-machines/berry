@@ -37,7 +37,7 @@ export class ExecutionData {
       let depth = 0
       while (keys[depth] === 'parent') depth++
       if (depth > 128 || !['input', 'calls'].includes(String(keys[depth])))
-        throw new ExecutionDataError('Execution data selects input or calls, optionally through parent; private state and arbitrary history are unavailable')
+        throw new ExecutionDataError('Execution data selects $.input or $.calls[index], optionally through $.parent; the root $ alone, private state and arbitrary history are unavailable. Omit select to read the whole context')
       const owner = await frame(depth)
       let source: Json | undefined, offset = depth + 1, reference: string | null = null
       if (keys[depth] === 'input') {
@@ -50,7 +50,7 @@ export class ExecutionData {
         if (boundary < 0) throw new Error('Execution data reader receipt is absent')
         const calls = owner.calls.slice(owner.position?.offset ?? 0, boundary)
         const index = keys[offset]
-        if (typeof index !== 'number') throw new ExecutionDataError('Execution call selection requires an explicit array index')
+        if (typeof index !== 'number') throw new ExecutionDataError('Execution call selection requires an explicit array index, such as $.calls[0] or $.calls[-1] for one recorded call. Omit select to read the whole context, including the list of calls.')
         const call = calls[index < 0 ? calls.length + index : index]
         offset++
         if (call) {

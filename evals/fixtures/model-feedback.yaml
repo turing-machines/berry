@@ -4,9 +4,11 @@ models:
     - openrouter-jev
 components:
   - get_context
+  - install_agent
 entry: feedback_probe
 permissions:
   - get_context
+  - install_agent
   - openrouter-jev
 limits:
   calls: 16
@@ -15,3 +17,4 @@ limits:
   timeout: 60000
 installations:
   feedback_probe: model-feedback/berry.yaml
+  delivered_sample: model-feedback/sample.yaml

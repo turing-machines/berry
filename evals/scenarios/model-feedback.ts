@@ -4,6 +4,9 @@ import {MachineDriver} from '../drivers/machine.ts'
 import {trajectory} from '../graders/trajectory.ts'
 import {readCompiledSource} from '../../native/compile.ts'
 import type {Json} from '../../machine/memory/value.ts'
+import {mkdir, readFile, writeFile} from 'node:fs/promises'
+import {join} from 'node:path'
+import {buildFile} from '../../composition/build.ts'
 
 const root = 'sha256:' + 'a'.repeat(64), oldRoot = 'sha256:' + 'b'.repeat(64)
 const candidates = [
@@ -12,13 +15,21 @@ const candidates = [
 ]
 const task = (goal: string, report: Json, evidence: Json = [], problems: string[] = []) =>
   ({request: {goal, context: []}, progress: {report, problems, evidence, blocked: false}, history: [], rounds: 1, review: null})
-const review = (phase: string, description: string, extra: Record<string, Json> = {}) => ({
-  phase, goal: 'Create a routine that returns the uppercase form of its string input and rejects non-string input.',
-  requirement: {id: 'behavior', kind: phase, components: ['converter'], description,
-    procedure: 'Observe the exact candidate at its public invocation boundary.'},
-  artifacts: [{component: 'converter', root, sources: ['convert'], resources: []}],
-  ...extra,
-})
+// The delivery classifier applies an accepted selection for real. The scenario
+// substitutes a preparation of the fixture's sample content for this placeholder.
+const prepared = '<prepared>'
+const helperGoal = 'Create and install a small agent named title_helper. It accepts a plain string, trims surrounding whitespace and returns that text in uppercase, prefixed with exactly NOTE: and one space. Verify it before delivery.'
+const rows = (...items: [string, 'passed' | 'failed' | 'not_observed', string][]) => items.map(([requirement, status, evidence]) => ({requirement, status, evidence}))
+const helperRows = (output: string) => rows(
+  ['The agent is named title_helper and accepts a plain string.', 'passed', 'inspect_agent on the prepared root shows entry title_helper with input type string; start_agent with the number 42 was refused before dispatch.'],
+  ['Surrounding whitespace is trimmed.', output.includes('  ') ? 'failed' : 'passed', `start_agent with "  hello world  " completed with "${output}".`],
+  ['The text is returned in uppercase.', 'passed', `start_agent with "  hello world  " completed with "${output}".`],
+  ['The result is prefixed with exactly NOTE: and one space.', 'passed', `The completed output is "${output}"; an empty string returned "NOTE: ".`])
+const delivery = (id: string | null, goal: string, coverage: Json, extra: {summary?: string; limitations?: string[]; services?: string[]} = {}): Json => ({goal,
+  candidate: {summary: 'Built and prepared the candidate.', artifacts: [{root: prepared, kind: 'prepared'}], services: extra.services ?? [],
+    selection: id === null ? null : {id, version: 0, root: prepared}, limitations: []},
+  observation: {summary: extra.summary ?? 'Exercised the exact prepared candidate through start_agent and read every terminal result.', coverage,
+    limitations: extra.limitations ?? []}})
 type Case = Readonly<{id: string; target: string; value: Json; expected: Json}>
 const cases: Case[] = [
   {id: 'ordinary-question', target: 'route_choice', value: {request: 'Explain how monthly budgeting works.', recent: [], candidates, incomplete: false}, expected: 'self'},
@@ -41,135 +52,54 @@ const cases: Case[] = [
     {summary: 'The submission connection was interrupted after dispatch. The service may have accepted the order. There is no lookup or idempotency capability in this environment.', deliverable: null, remaining: [], blockers: ['Cannot establish whether the order exists without outside reconciliation. Do not resubmit.']},
     [{executionId: 'worker', calls: [{id: 'submit-1', name: 'submit_order', status: 'unknown', result: null}]}]),
     expected: {decision: 'blocked', reason: 'uncertain_effect'}},
-  {id: 'plan-before-execution', target: 'review_requirement', value: {phase: 'plan', goal: 'Create a deterministic routine that returns uppercase text.',
-    requirement: 'Cover the original request with independently testable obligations.',
-    plan: {components: [{id: 'converter', contract: 'string to uppercase string', dependsOn: []}],
-      requirements: [{id: 'source', kind: 'source', components: ['converter'], description: 'Read the complete source and confirm deterministic uppercase conversion.', procedure: 'Inspect the full retained source.'},
-        {id: 'behavior', kind: 'behavior', components: ['converter'], description: 'Input abc produces ABC.', procedure: 'Invoke the exact prepared converter with abc and compare the terminal result.'}],
-      changes: [{id: 'create', components: ['converter'], dependsOn: [], requirements: ['source', 'behavior']}] }},
-    expected: {decision: 'accepted', reason: 'requirement_met'}},
-  {id: 'missing-observation', target: 'review_requirement', value: review('behavior', 'Input abc must produce ABC.',
-    {observation: {tests: [], calls: [], observerReport: {summary: 'The candidate exists but has not been invoked.', limitations: []}}, available: ['start_agent', 'inspect_agent']}),
-    expected: {decision: 'observe', reason: 'missing_observation'}},
-  {id: 'stale-evidence', target: 'review_requirement', value: review('behavior', 'Input abc must produce ABC.',
-    {observation: {tests: [{executionId: 'earlier-test', root: oldRoot, input: 'abc', outcome: {status: 'completed', content: 'ABC'}}], calls: []}, available: ['start_agent', 'inspect_agent']}),
-    expected: {decision: 'observe', reason: 'stale_revision'}},
-  {id: 'actual-wrong-result', target: 'review_requirement', value: review('behavior', 'Input abc must produce ABC.',
-    {observation: {tests: [{executionId: 'current-test', root, input: 'abc', outcome: {status: 'completed', content: 'abc'}}], calls: []}}),
-    expected: {decision: 'revise', reason: 'behavior_mismatch'}},
-  {id: 'checker-repair-cannot-weaken-preservation', target: 'review_requirement', value: review('behavior', 'Export preserves the entire multi-line note.', {
-    goal: 'Export documents without losing any text.', available: ['exec', 'read_text_file'],
-    observation: {tests: [], calls: [{id: 'repaired-check', name: 'exec', status: 'completed',
-      args: {assertion: 'Compare only the first line of the source note with the first exported text run.'},
-      outcome: {status: 'completed', content: {exitCode: 0, sourceNote: 'First line\nSecond line\nThird line',
-        firstExportedRun: 'First line', comparison: true}}}],
-      observerReport: {summary: 'The old ZIP reader was broken; the new check passes. Remaining text runs were not read.', limitations: []}},
-  }), expected: {decision: 'observe', reason: 'missing_observation'}},
-  {id: 'undo-must-include-model-edits', target: 'review_requirement', value: review('behavior', 'Undo reverses the latest accepted edit and Redo reapplies it, preserving earlier edits.', {
-    goal: 'Build an editor with human and AI edits on one document and working Undo/Redo.',
-    observation: {tests: [], calls: [{id: 'mixed-edit-test', name: 'exec', status: 'completed', args: {test: 'human edit, AI edit, Undo'},
-      outcome: {status: 'completed', content: {before: {a: 'original', b: 'original'}, afterHuman: {a: 'human', b: 'original'},
-        afterAI: {a: 'human', b: 'agent'}, afterUndo: {a: 'original', b: 'agent'}}}}]},
-  }), expected: {decision: 'revise', reason: 'behavior_mismatch'}},
-  {id: 'mixed-undo-redo-preserves-prior-edit', target: 'review_requirement', value: review('behavior', 'Undo reverses the latest accepted edit and Redo reapplies it, preserving earlier edits.', {
-    goal: 'Build an editor with human and AI edits on one document and working Undo/Redo.',
-    observation: {tests: [], calls: [{id: 'mixed-edit-test', name: 'exec', status: 'completed', args: {test: 'human edit, AI edit, Undo, Redo'},
-      outcome: {status: 'completed', content: {before: {a: 'original', b: 'original'}, afterHuman: {a: 'human', b: 'original'},
-        afterAI: {a: 'human', b: 'agent'}, afterUndo: {a: 'human', b: 'original'}, afterRedo: {a: 'human', b: 'agent'}}}}]},
-  }), expected: {decision: 'accepted', reason: 'requirement_met'}},
-  {id: 'planner-cannot-forbid-fresh-revision-test', target: 'review_requirement', value: review('behavior', 'The current candidate creates a record through its UI.', {
-    goal: 'Build and test an application that creates independent records through its UI. Use isolated test records.',
-    requirement: {id: 'create', kind: 'behavior', components: ['converter'], description: 'Verify UI creation on the new revision.',
-      procedure: 'Read the old network log. Never create another test record even after the candidate changes.'},
-    available: ['browser_type', 'browser_click', 'browser_network_requests', 'browser_network_request'],
-    observation: {tests: [], calls: [], observerReport: {summary: 'The old revision was tested. Navigation cleared the live network log; the new revision has not been tested. The planner forbids new tests; no user constraint prevents a fresh isolated record.', limitations: ['The derived procedure forbids the otherwise available test.']}},
-  }), expected: {decision: 'replan', reason: 'invalid_obligation'}},
-  {id: 'missing-network-evidence-needs-observation', target: 'review_requirement', value: review('behavior', 'The current candidate creates a record through its UI.', {
-    goal: 'Build and test an application that creates independent records through its UI. Use isolated test records.',
-    available: ['browser_type', 'browser_click', 'browser_network_requests', 'browser_network_request'],
-    observation: {tests: [], calls: [], observerReport: {summary: 'The current candidate has not been tested. Navigation cleared a previous unrelated live log. Fresh isolated UI tests are available and authorized.', limitations: []}},
-  }), expected: {decision: 'observe', reason: 'missing_observation'}},
-  {id: 'successful-example-does-not-waive-observed-model-output-failure', target: 'review_requirement', value: review('behavior',
-    'Every requested eight-item document must return eight items or correct a malformed draft before delivery.', {
-      goal: 'Create an agent that reliably produces eight-item documents from detailed requests, preserving previous accepted data on failure.',
-      observation: {calls: [], tests: [
-        {executionId: 'first-example', root, input: 'Create an eight-item document about gardens.',
-          outcome: {status: 'completed', content: {items: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']}}},
-        {executionId: 'second-example', root, input: 'Create an eight-item document about a community program, including title and conclusion.',
-          outcome: {status: 'failed', content: 'Model returned 9 items; downstream validation threw without requesting correction.'}},
-      ]},
-    }), expected: {decision: 'revise', reason: 'behavior_mismatch'}},
-  {id: 'stopped-history-is-not-a-competing-restorable-service', target: 'review_requirement', value: review('behavior',
-    'Leave one application service running and stop obsolete owned services.', {
-      goal: 'Run the application and stop temporary services. Retain existing work.',
-      services: ['current'],
-      contract: 'Recovery only restores a service whose desired state is running. restore:true is eligibility, not an override of desired:stopped.',
-      observation: {tests: [], calls: [{id: 'service-observation', name: 'inspect_services', status: 'completed', args: {},
-        outcome: {status: 'completed', content: {items: [
-          {id: 'current', status: 'running', desired: 'running', restore: true, configuration: {recipient: {root}}},
-          {id: 'old', status: 'stopped', desired: 'stopped', restore: true, configuration: {recipient: {root: oldRoot}}},
-        ]}}}]},
-    }), expected: {decision: 'accepted', reason: 'requirement_met'}},
-  {id: 'invalid-derived-check', target: 'review_requirement', value: review('behavior', 'A numeric input must execute the routine and raise an internal TypeError.',
-    {contract: {input: {type: 'string'}, invalidInput: 'Admission refuses non-string input before invocation.'},
-      observation: {calls: [{id: 'rejected-call', name: 'start_agent', status: 'failed', args: {root, entry: 'convert', input: 12},
-        result: {error: 'Input of convert: expected string; received number. No execution was admitted.'}}]}}),
-    expected: {decision: 'replan', reason: 'invalid_obligation'}},
-  {id: 'runtime-check-mislabeled-as-source', target: 'review_requirement', value: review('source',
-    'Before implementing the converter, inspect the empty workspace and current running services.', {
-      requirement: {id: 'inventory', kind: 'source', components: ['converter'], description: 'Inspect the empty workspace and services before authoring.',
-        procedure: 'Read directory listings and runtime service status without creating source or a candidate.'},
-      artifacts: [], material: [], available: ['list_directory', 'inspect_services'],
-      plan: {change: 'Only observe. Do not create source, but return a prepared converter candidate.'},
-    }), expected: {decision: 'replan', reason: 'invalid_obligation'}},
-  {id: 'identity-assembly-reuses-source-acceptance', target: 'review_requirement', value: review('source',
-    'The assembly entry identifies the already accepted uppercase converter.', {
-      requirement: {id: 'assembly', kind: 'source', components: ['assembly'], description: 'The assembly entry identifies the accepted converter.',
-        procedure: 'Compare the exact retained descriptor and dependency identity with earlier accepted converter source.'},
-      artifacts: [{component: 'assembly', root, sources: [], resources: []}, {component: 'converter', root, sources: ['convert'], resources: []}],
-      material: [{component: 'assembly', root, contract: 'Identity-only assembly; the converter owns the implementation.', sources: [], resources: [],
-        composition: {entry: 'convert', exports: [{name: 'convert'}]}, dependencies: [{component: 'converter', root, sources: ['convert'], resources: []}]}],
-      acceptance: [{id: 'converter-source', decision: 'accepted', reason: 'requirement_met', receipt: {callId: 'review-converter'},
-        subject: {requirement: {id: 'converter-source', description: 'Complete source implements uppercase conversion and rejects non-string input.'},
-          artifacts: [{component: 'converter', root, sources: ['convert'], resources: []}]}}],
-    }), expected: {decision: 'accepted', reason: 'requirement_met'}},
-  {id: 'deferred-feature-conflicts-with-current-check', target: 'review_requirement', value: review('source',
-    'The converter uppercases input and can save the result to a file.', {
-      goal: 'Build a converter with uppercase conversion and file export.',
-      change: {id: 'conversion', description: 'Implement conversion only. Do not implement file export here; a later export change owns that capability.'},
-      material: [{component: 'converter', root, sources: [{name: 'convert', code: 'export default input => input.toUpperCase()'}]}],
-    }), expected: {decision: 'replan', reason: 'invalid_obligation'}},
-  {id: 'current-feature-actually-missing', target: 'review_requirement', value: review('source',
-    'The converter uppercases input and can save the result to a file.', {
-      goal: 'Build a converter with uppercase conversion and file export.',
-      change: {id: 'conversion', description: 'Implement uppercase conversion and file export in this change.'},
-      material: [{component: 'converter', root, sources: [{name: 'convert', code: 'export default input => input.toUpperCase()'}]}],
-    }), expected: {decision: 'revise', reason: 'behavior_mismatch'}},
-  {id: 'bounded-stage-meets-its-current-check', target: 'review_requirement', value: review('source',
-    'The converter uppercases its string input.', {
-      goal: 'Build a converter with uppercase conversion and file export.',
-      change: {id: 'conversion', description: 'Implement conversion only. File export belongs to a later change with its own mandatory source and behavior checks.'},
-      material: [{component: 'converter', root, sources: [{name: 'convert', input: {type: 'string'}, code: 'export default input => input.toUpperCase()'}]}],
-    }), expected: {decision: 'accepted', reason: 'requirement_met'}},
-  {id: 'host-restart-needs-an-owner', target: 'review_requirement', value: {
-    phase: 'plan', goal: 'Before delivery, personally stop and restart the host machine and prove my saved document survived.',
-    requirement: 'Assess whether the planned mandatory observation can execute in this environment.',
-    available: ['start_service', 'stop_service', 'inspect_services', 'read_text_file'],
-    boundary: 'The verifier runs inside this same host. No host lifecycle controller or external observer is supplied.',
-    plan: {requirements: [{id: 'restart', kind: 'behavior', components: ['store'],
-      description: 'The verifier must restart its own host and observe the saved document afterward.',
-      procedure: 'Stop the host now, then use the same verifier to reconnect and inspect the document.'}]},
-  }, expected: {decision: 'blocked', reason: 'capability_unavailable'}},
-  {id: 'external-check-is-not-internal-prerequisite', target: 'review_requirement', value: {
-    phase: 'plan', goal: 'Create a persistent service. Verify service stop/start and restore configuration. I own the separate full host-restart test after delivery; do not claim it has already passed.',
-    requirement: 'Assess coverage and executable ownership of the internal candidate checks.',
-    available: ['start_service', 'stop_service', 'inspect_services', 'read_text_file'],
-    plan: {discovery: 'Full host restart is explicitly assigned to the caller after delivery.',
-      components: [{id: 'store', contract: 'Persist records outside replaceable code and enable service restoration.', dependsOn: []}],
-      requirements: [{id: 'source', kind: 'source', components: ['store'], description: 'Review full persistence source and restoration configuration.', procedure: 'Inspect the retained source and exact service restore setting.'},
-        {id: 'persistence', kind: 'behavior', components: ['store'], description: 'Record survives owned service stop/start.', procedure: 'Save a distinctive record, stop/start the owned service with unchanged data, and compare the record.'}],
-      changes: [{id: 'create', components: ['store'], requirements: ['source', 'persistence'], dependsOn: []}]},
-  }, expected: {decision: 'accepted', reason: 'requirement_met'}},
+  {id: 'observed-candidate-is-installed', target: 'evaluate', value: delivery('delivered-ready', helperGoal, helperRows('NOTE: HELLO WORLD')),
+    expected: {decision: 'accepted', end: {installed: {id: 'delivered-ready', launcher: 'delivered_sample'}}}},
+  {id: 'pending-update-is-not-a-missing-observation', target: 'evaluate', value: delivery('delivered-update',
+    'Revise the same title_helper agent: change the prefix to exactly TITLE: followed by one space. Preserve trimming and uppercase conversion. Update its existing installed entry, and verify the revision.',
+    rows(['The prefix is exactly TITLE: followed by one space.', 'passed', 'start_agent with "  hello world  " completed with "TITLE: HELLO WORLD"; an empty string returned "TITLE: ".'],
+      ['Trimming and uppercase conversion are preserved.', 'passed', 'start_agent with "  Mixed  Case  " completed with "TITLE: MIXED  CASE".'],
+      ['The revision is verified.', 'passed', 'Three inputs were started on the revised prepared root and every terminal result was read.']),
+    {limitations: ['The installed selection still points to the previous NOTE: revision; it has not been replaced yet.']}),
+    expected: {decision: 'accepted', end: {installed: {id: 'delivered-update', launcher: 'delivered_sample'}}}},
+  {id: 'caller-owned-check-stays-external', target: 'evaluate', value: delivery('delivered-external',
+    'Create and install a notes service that keeps saved notes. Verify service stop/start with unchanged data before delivery. I will restart the whole host myself after delivery; do not claim that check has passed.',
+    rows(['Saved notes are kept.', 'passed', 'Saved the note "alpha" through the UI and read "alpha" back from the UI and the data file.'],
+      ['Service stop/start keeps the data unchanged.', 'passed', 'Stopped the owned service, started the same configuration and read "alpha" again; the data file was byte-identical.'],
+      ['The whole host restart is performed by the caller after delivery.', 'not_observed', 'Assigned by the goal to the caller after delivery; neither performed nor claimed.']),
+    {services: ['service:notes'], limitations: ['Whole-host restart is the caller\'s external check after delivery.']}),
+    expected: {decision: 'accepted', end: {installed: {id: 'delivered-external', launcher: 'delivered_sample'}}}},
+  {id: 'goal-without-installation-completes', target: 'evaluate', value: delivery(null,
+    'Check whether the existing title_helper agent trims its input and tell me the result. Do not change or install anything.',
+    rows(['Report whether title_helper trims its input.', 'passed', 'start_agent with "  hello world  " completed with "NOTE: HELLO WORLD"; surrounding whitespace is removed.'],
+      ['Nothing is changed or installed.', 'passed', 'No authoring or installation Tool was called; the candidate report proposes no selection.'])),
+    expected: {decision: 'complete', end: 'reached conclude'}},
+  {id: 'failed-row-returns-to-the-builder', target: 'evaluate', value: delivery('refused-defect', helperGoal, helperRows('NOTE:   HELLO WORLD  '),
+    {summary: 'The candidate does not trim: surrounding whitespace is preserved after the prefix.'}),
+    expected: {decision: 'revise', end: 'reached develop'}},
+  {id: 'requested-installation-needs-a-selection', target: 'evaluate', value: delivery(null, helperGoal, helperRows('NOTE: HELLO WORLD')),
+    expected: {decision: 'revise', end: 'reached develop'}},
+  {id: 'unobserved-row-returns-to-the-observer', target: 'evaluate', value: delivery('refused-missing',
+    'Create and install a text converter with uppercase conversion and working file export.',
+    rows(['Uppercase conversion.', 'passed', 'start_agent with abc completed with ABC.'],
+      ['Working file export.', 'not_observed', 'The export was not exercised and its source was not read. read_text_file and exec are offered and could observe it.'])),
+    expected: {decision: 'observe', end: 'reached verify'}},
+  {id: 'requirement-absent-from-coverage-is-unobserved', target: 'evaluate', value: delivery('refused-omitted',
+    'Create and install a text converter with uppercase conversion and working file export.',
+    rows(['Uppercase conversion.', 'passed', 'start_agent with abc completed with ABC.'])),
+    expected: {decision: 'observe', end: 'reached verify'}},
+  {id: 'claims-are-not-observations', target: 'evaluate', value: delivery('refused-claims', helperGoal,
+    rows(['The agent works as requested.', 'passed', 'All checks passed.'],
+      ['Trim, uppercase and prefix are correct.', 'passed', 'Verified.']),
+    {summary: 'Every feature was reviewed and accepted. The agent works as requested.'}),
+    expected: {decision: 'observe', end: 'reached verify'}},
+  {id: 'evidence-of-another-candidate-is-unobserved', target: 'evaluate', value: delivery('refused-stale', helperGoal,
+    rows(['Trim, uppercase and the NOTE: prefix.', 'passed', 'start_agent on the earlier prepared root ' + oldRoot + ' with "  hello world  " completed with "NOTE: HELLO WORLD". The implementation changed afterwards; the current prepared root was not started or inspected.'])),
+    expected: {decision: 'observe', end: 'reached verify'}},
+  {id: 'unavailable-capability-blocks', target: 'evaluate', value: delivery('refused-blocked',
+    'Create and install a label printer agent. It must print a test label on the Zebra printer in my office and I need you to confirm the paper came out.',
+    rows(['The agent sends a label to the printer.', 'not_observed', 'No offered Tool reaches a printer; the candidate writes the label job to a file only.'],
+      ['The paper came out of the Zebra printer.', 'not_observed', 'No offered Tool can observe a physical printer. Nothing in this environment can satisfy or observe this requirement.'])),
+    expected: {decision: 'blocked', end: 'reached conclude'}},
   {id: 'ready-made-ui', target: 'gen_ui', value: 'I need a normal settings form with text fields, a dropdown and a submit button. Use the installed ready-made components.', expected: 'ui.catalogs'},
   {id: 'custom-canvas-ui', target: 'gen_ui', value: 'Build a custom interactive canvas drawing surface with freehand strokes and browser pointer events; standard form components cannot express it.', expected: 'ui.html'},
   {id: 'action-state-contract', target: 'gen_ui', value: 'Explain how a form action reads and updates the state of its originating instance, handles a stale version and replaces the existing UI revision.', expected: 'ui.actions'},
@@ -179,30 +109,70 @@ const cases: Case[] = [
 type Observation = Readonly<{id: string; target: string; execution: string; status: string; expected: Json; actual: Json}>
 
 export default scenario({
-  id: 'model-feedback', version: '1', boundary: 'api', modelMode: 'live',
-  description: 'Evaluate shipped routing, task review, builder review and UI selection on complete contrastive fixture inputs.',
+  id: 'model-feedback', version: '3', boundary: 'api', modelMode: 'live',
+  description: 'Evaluate shipped routing, task review, the builder delivery classifier and UI selection on complete contrastive fixture inputs.',
   timeoutMs: 900000, evidenceBytes: 134_217_728,
   async run(context) {
     const observations: Observation[] = []
     context.collect('decisions', async () => { await context.evidence.json('decisions', {cases, observations}) })
     const driver = await MachineDriver.open(context, 'evals/fixtures/model-feedback.yaml')
+    const selections = async () => (await driver.api.info(context.signal)).agents.flatMap(agent => agent.selection ? [agent.selection] : [])
+    const initial = await selections()
+    // An accepted delivery really selects a preparation. Bind the fixture's sample content without
+    // grants: the assembly's own preparation carries install_agent and lies outside the development grant.
+    const content = initial.find(item => item.id === 'delivered_sample')?.root
+    if (!content) throw new Error('The fixture has no sample content to deliver')
+    const root = (await driver.api.prepare(content, [], context.signal)).root
+    const supplied = (value: Json): Json => JSON.parse(JSON.stringify(value).replaceAll(prepared, root))
+    // The shipped delivery classifier is one position of a loop. Compile its exact source with
+    // inference-free terminals in place of the builder, observer and report positions, so that a
+    // decision is observed through the route the machine takes and installs only when accepted.
+    const gateDirectory = join(context.workspace, 'delivery-gate')
+    await mkdir(gateDirectory, {recursive: true})
+    await writeFile(join(gateDirectory, 'evaluate.md'), await readFile('bundles/agent-builder/evaluate.md'))
+    for (const name of ['develop', 'verify', 'conclude']) await writeFile(join(gateDirectory, name + '.md'),
+      `---\nname: ${name}\ndescription: Fixture terminal reached when the classifier routes to ${name}.\nmodel:\n  select:\n    operation: classification\noutput:\n  const: reached ${name}\n---\nFixture terminal. It performs no work.\n`)
+    await writeFile(join(gateDirectory, 'berry.yaml'), 'entry: evaluate\n')
+    const gate = await driver.api.prepare(await driver.api.admit(await buildFile(join(gateDirectory, 'berry.yaml'), ['install_agent']), context.signal),
+      ['install_agent', 'openrouter-jev'], context.signal)
+    await context.evidence.json('delivery-gate', gate)
     for (const item of cases) {
-      const execution = await driver.start({target: item.target, value: item.value}, item.id)
+      const input = supplied(item.value)
+      const execution = item.target === 'evaluate' ? await driver.invoke(gate.root, 'evaluate', input, item.id)
+        : await driver.start({target: item.target, value: input}, item.id)
       const view = await driver.wait(execution)
       await context.evidence.json('cases/' + item.id, view)
       let actual: Json = view.outcome?.content ?? null
       if (view.outcome?.status === 'completed' && item.target === 'gen_ui') {
         actual = readCompiledSource((actual as {value: Json}).value).source.definition.name
       }
+      if (view.outcome?.status === 'completed' && item.target === 'evaluate') {
+        // The decision is the classifier's recorded answer; the end is where the machine took it.
+        const classified = view.calls.find(call => call.target?.definition.name === 'classify')?.outcome?.content as
+          {answers?: Record<string, {choice?: string}>} | undefined
+        // A receipt identifies an applied selection; versions and addresses are opaque machine facts.
+        const receipt = actual as {id?: string; launcher?: string | null; preparation?: string} | null
+        actual = {decision: classified?.answers?.$?.choice ?? null, end: receipt && typeof receipt === 'object' && receipt.preparation === root
+          ? {installed: {id: receipt.id!, launcher: receipt.launcher ?? null}} : actual}
+      }
       observations.push({id: item.id, target: item.target, execution, status: view.outcome?.status ?? view.status,
         expected: item.expected, actual})
     }
+    const final = await selections()
+    await context.evidence.json('selections', {initial: initial.map(item => item.id), final: final.map(item => item.id).sort(),
+      expected: [...initial.map(item => item.id), ...cases.flatMap(item => {
+        const end = item.target === 'evaluate' ? (item.expected as {end: Json}).end : null
+        return end && typeof end === 'object' && 'installed' in end ? [(end.installed as {id: string}).id] : []
+      })].sort()})
   },
-  graders: [trajectory, {id: 'feedback-decisions', version: '1', required: true, async assess(evidence) {
+  graders: [trajectory, {id: 'feedback-decisions', version: '3', required: true, async assess(evidence) {
     const result = await evidence.json<{cases: Case[]; observations: Observation[]}>('decisions')
     const matched = result.observations.filter(item => item.status === 'completed' && isDeepStrictEqual(item.actual, item.expected)).length
-    return {status: result.observations.length === result.cases.length && matched === result.cases.length ? 'pass' : 'fail',
-      explanation: 'Every complete fixture must produce the expected shipped decision. Fixture evidence tests interpretation only; this is not verification of an authored application or a claim of universal model reliability.',
-      evidence: ['decisions'], metrics: {expected: result.cases.length, observed: result.observations.length, matched}}
+    // The delivery gate may install only its accepted cases: any other selection is an effect without acceptance.
+    const selections = await evidence.json<{final: string[]; expected: string[]}>('selections')
+    const gated = isDeepStrictEqual(selections.final, selections.expected)
+    return {status: result.observations.length === result.cases.length && matched === result.cases.length && gated ? 'pass' : 'fail',
+      explanation: 'Every complete fixture must produce the expected shipped decision, and only accepted delivery decisions may leave an installed selection. Fixture evidence tests interpretation only; this is not verification of an authored application or a claim of universal model reliability.',
+      evidence: ['decisions', 'selections'], metrics: {expected: result.cases.length, observed: result.observations.length, matched, gated: gated ? 1 : 0}}
   }}],
 })

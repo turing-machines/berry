@@ -1,72 +1,125 @@
-import {readFileSync} from 'node:fs'
+import assert from 'node:assert/strict'
+import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
 import type {TestContext} from 'node:test'
-import {parseSource} from '../../native/parse.ts'
-import {composeRoutines} from '../../composition/native.ts'
-import {JavaScript} from '../../adapters/code/javascript.ts'
+import {components} from '../../composition/components.ts'
+import {buildAssembly, openAssembly, startAssembly} from '../../composition/assembly.ts'
+import {buildFile} from '../../composition/build.ts'
+import {Host} from '../../composition/host.ts'
+import {SystemClock} from '../../adapters/clock/system.ts'
+import {setTimeout as delay} from 'node:timers/promises'
+import {modelCalls} from './model-calls.ts'
 import type {Json} from '../../machine/memory/value.ts'
-import {ModelCatalog} from '../../machine/models/catalog.ts'
-import {setup, limits} from '../helpers.ts'
 
-export const builderSource = (name: string) => parseSource(readFileSync('bundles/agent-builder/' + name + '.md', 'utf8'))
-export const simplePlan = () => ({
-  components: [{id: 'worker', contract: 'Return the uppercase input.', dependsOn: [] as string[]}],
-  requirements: [
-    {id: 'source', kind: 'source', description: 'Correct uppercase source.', procedure: 'Inspect the complete worker.', components: ['worker']},
-    {id: 'behavior', kind: 'behavior', description: 'Uppercase input.', procedure: 'Invoke with hello and observe HELLO.', components: ['worker']},
-  ],
-  changes: [{id: 'create', description: 'Implement the worker.', components: ['worker'], requirements: ['source', 'behavior'], dependsOn: [] as string[]}],
-})
-export const simpleCandidate = (root = 'prepared:one') => ({decision: 'ready', summary: 'Candidate retained.',
-  artifacts: [{component: 'worker', root, sources: ['worker'], resources: []}], services: [], selections: []})
-export const retained = (root = 'prepared:one') => ({root, available: true, permissions: [], resources: [],
-  composition: {entry: 'worker'}, sources: [{definition: {name: 'worker'}, language: 'javascript',
-    code: 'export default input => input.toUpperCase()'}]})
+export type Role = 'agent_builder' | 'develop' | 'verify' | 'conclude'
+type Reply = Readonly<{call: string; args?: Json}> | Readonly<{answer: Json}>
+export type Script = Readonly<{
+  // One reply per model request of a worker position. The request's own text is supplied for assertions.
+  develop: (round: number, text: string) => Reply
+  verify: (round: number, text: string) => Reply
+  conclude?: (text: string) => Reply
+  // The delivery classifier's decisions, in order.
+  evaluate: readonly string[]
+}>
 
-type Overrides = Partial<Record<'plan_development' | 'implement_change' | 'observe_requirement' | 'review_requirement'
-  | 'inspect_agent' | 'inspect_services', (input: any) => any>>
-export async function runDevelopment(t: TestContext, overrides: Overrides = {}, goal = 'Create an uppercase worker.', implementation?: string) {
-  const code = new JavaScript()
-  let inspectImplementation: ((target: string) => any) | undefined
-  const calls: {name: string; input: any}[] = []
-  const implementations: Record<string, (input: any) => any> = {
-    plan_development: () => simplePlan(),
-    implement_change: () => simpleCandidate(),
-    observe_requirement: input => ({summary: 'Observed HELLO.', tests: ['run:' + input.artifacts[0].root], limitations: []}),
-    review_requirement: () => ({decision: 'accepted'}),
-    inspect_agent: input => input.target.startsWith('prepared:') ? retained(input.target)
-      : input.target.startsWith('run:') ? {root: input.target.slice(4), executionId: input.target,
-        calls: [], more: false, cursor: 0, outcome: {status: 'completed', content: 'HELLO'}}
-      : inspectImplementation?.(input.target) ?? {executionId: input.target, calls: [], more: false, cursor: 0},
-    inspect_services: () => ({items: []}),
-    ...overrides,
+let assembly: Promise<Uint8Array> | undefined
+
+// The shipped focused assembly, real Tools and real native connections; only
+// inference is scripted. This proves the composition's mechanics, never the
+// quality of a model's decisions.
+export async function builderMachine(t: TestContext, script: Script) {
+  const directory = mkdtempSync(join(tmpdir(), 'berry-builder-flow-')), path = join(directory, 'machine.sqlite')
+  const workspace = join(directory, 'workspace')
+  mkdirSync(workspace, {recursive: true})
+  const host = await components({workspace, state: path, environment: {PATH: process.env.PATH ?? '/usr/bin:/bin'}})
+  const rounds: Record<Role, number> = {agent_builder: 0, develop: 0, verify: 0, conclude: 0}
+  const seen: {role: Role | 'evaluate'; text: string}[] = []
+  let decisions = 0
+  const opened = await openAssembly(path, await (assembly ??= buildAssembly('assemblies/agent-builder.yaml')), host.bind,
+    {openrouter: 'controlled-builder-flow'}, async (_url, init) => {
+      const request = JSON.parse(String(init!.body))
+      if ('questions' in request) {
+        const decision = script.evaluate[decisions++]
+        assert.ok(decision, 'No scripted delivery decision remains')
+        seen.push({role: 'evaluate', text: JSON.stringify(request.state)})
+        return Response.json({model: request.model, usage: {input_tokens: 10, output_tokens: 1},
+          answers: Object.fromEntries(Object.entries(request.questions as Record<string, {criteria: Record<string, string>}>).map(([name, question]) => {
+            assert.ok(Object.hasOwn(question.criteria, decision), 'The scripted decision is not an offered alternative: ' + decision)
+            return [name, {type: 'choice', choice: decision, confidence: 1,
+              probabilities: Object.fromEntries(Object.keys(question.criteria).map(label => [label, label === decision ? 1 : 0]))}]
+          }))})
+      }
+      const names: string[] = (request.tools ?? []).map((tool: any) => tool.function.name)
+      const role: Role = names.includes('develop') ? 'agent_builder' : names.includes('build_agent') ? 'develop'
+        : names.includes('browser_take_screenshot') ? 'verify' : 'conclude'
+      assert.ok(!names.includes('install_agent'), 'No model is offered installation: ' + role)
+      // Runtime observations accompany every request; the script reads the exchange itself.
+      const {messages, pending} = modelCalls(request.messages.filter((message: any) =>
+        !(typeof message.content === 'string' && message.content.startsWith('Execution budget remaining'))))
+      const text = JSON.stringify(messages)
+      seen.push({role, text})
+      assert.ok(seen.length < 120, 'Controlled provider did not converge')
+      let reply: Reply
+      if (role === 'agent_builder') {
+        const last = messages.at(-1)!
+        reply = pending.size ? {answer: 'Working.'} : last.role === 'tool' ? {answer: last.content}
+          : {call: 'develop', args: {goal: messages.findLast((message: any) => message.role === 'user')!.content}}
+      } else if (role === 'conclude') reply = (script.conclude ?? (() => { throw new Error('Unexpected conclude request') }))(text)
+      else {
+        // A position's first request has no assistant turn yet; count rounds by those first requests.
+        if (!messages.some((message: any) => message.role === 'assistant')) rounds[role]++
+        reply = script[role](rounds[role], text)
+      }
+      const message = 'answer' in reply
+        ? {role: 'assistant', content: typeof reply.answer === 'string' ? reply.answer : JSON.stringify(reply.answer)}
+        : {role: 'assistant', content: null, tool_calls: [{index: 0, id: 'call-' + seen.length, type: 'function',
+          function: {name: reply.call, arguments: JSON.stringify(reply.args ?? {})}}]}
+      const finish_reason = 'answer' in reply ? 'stop' : 'tool_calls', usage = {prompt_tokens: 100, completion_tokens: 10}
+      if (!request.stream) return Response.json({choices: [{finish_reason, message}], usage})
+      return new Response(`data: ${JSON.stringify({id: 'fixture', choices: [{index: 0, delta: message, finish_reason}], usage})}\n\ndata: [DONE]\n\n`,
+        {headers: {'content-type': 'text/event-stream'}})
+    }, host.code, host.environment, host.files)
+  const {machine} = opened
+  // The ordinary Host drives accepted work exactly as it does for a served machine.
+  const server = new Host(machine, {limits: opened.assembly.limits, token: 'controlled-builder-flow-owner-token-0000'}, new SystemClock())
+  await server.listen()
+  t.after(async () => { await server.close(); await host.close(); rmSync(directory, {recursive: true, force: true}) })
+  assert.equal(await startAssembly(machine, opened.assembly, Date.now()), undefined, 'The focused assembly starts no work by itself')
+  // Open the installed builder the way Agents does: one conversation instance of its selected preparation.
+  const {timeout, ...budget} = opened.assembly.limits
+  const conversation = await machine.invoke(machine.selections.find(item => item.id === 'agent_builder')!.preparation!, 'agent_builder',
+    undefined, {...budget, deadline: Date.now() + timeout})
+  let inputs = 0
+  const ask = async (goal: string) => {
+    const calls = () => machine.inspect(conversation).calls.filter(item => item.target?.definition.name === 'develop')
+    const before = calls().length, deadline = Date.now() + 60000
+    await machine.send(conversation, {id: 'input-' + ++inputs, content: goal})
+    for (;;) {
+      const view = machine.inspect(conversation), call = calls()[before]
+      // Finished development, its notification consumed and the conversation waiting again.
+      if (call?.outcome && view.waitingInput && view.calls.every(item => item.outcome) && view.calls.at(-1) !== call) return call.outcome
+      assert.equal(view.outcome, null, 'The builder conversation terminated: ' + JSON.stringify(view.outcome))
+      assert.ok(Date.now() < deadline, 'The controlled development did not finish: ' + seen.map(item => item.role).join(','))
+      await delay(10)
+    }
   }
-  const external = Object.entries(implementations).map(([name, execute]) => ({id: implementation && name === 'implement_change' ? 'implementation_effect' : name, version: '1', tool: {
-    definition: {name: implementation && name === 'implement_change' ? 'implementation_effect' : name, description: 'Controlled ' + name, input: {type: 'object' as const}},
-    async execute(input: Json) {
-      calls.push({name, input: structuredClone(input)})
-      const result = await execute(input)
-      return result?.isError === undefined ? {isError: false, content: result as Json} : result
-    },
-  }}))
-  const catalog = new ModelCatalog([])
-  const advance = builderSource('advance_development')
-  const sources = [{...advance, module: 'advance_development.md', modules: {
-    'plan.js': readFileSync('bundles/agent-builder/plan.js', 'utf8'),
-    'evidence.js': readFileSync('bundles/agent-builder/evidence.js', 'utf8'),
-  }}, parseSource('---\nname: verify_requirement\ndescription: Independently recorded observation\nlanguage: javascript\ninput:\n  type: object\ntools:\n  - observe_requirement\n---\nexport default (input,tools) => tools.observe_requirement(input)')]
-  if (implementation) sources.push(parseSource('---\nname: implement_change\ndescription: Independently recorded implementation\nlanguage: javascript\ninput:\n  type: object\ntools:\n  - implementation_effect\n---\n' + implementation))
-  const grants = [...external.map(item => item.id), ...catalog.bindings.map(item => item.id), ...sources.map(item => item.definition.name)]
-  const {routines} = composeRoutines(sources as Parameters<typeof composeRoutines>[0], catalog, external, grants, new Map(), false, new Map(), code)
-  const {control} = await setup([...external, ...catalog.bindings, ...routines.map(item => item.binding)])
-  if (implementation) inspectImplementation = target => {
-    if (!control.executions.some(item => item.id === target && item.target.definition.name === 'implement_change')) return undefined
-    const view = control.view(target)
-    return {executionId: target, more: false, cursor: 0, calls: view.calls.map(call => ({id: call.id,
-      name: call.target!.definition.name, status: call.outcome?.status ?? 'running', args: call.args, outcome: call.outcome}))}
+  // A real accepted preparation that an accepted decision can install.
+  const sample = async () => {
+    const source = join(directory, 'sample')
+    mkdirSync(source, {recursive: true})
+    writeFileSync(join(source, 'berry.yaml'), 'entry: delivered_sample\n')
+    writeFileSync(join(source, 'delivered_sample.md'), '---\nname: delivered_sample\ndescription: Return the supplied text.\nlanguage: javascript\ninput:\n  type: string\n---\nexport default function(input) { return input }\n')
+    return machine.prepare(await buildFile(join(source, 'berry.yaml')), [])
   }
-  t.after(async () => {await control.close(); await code.close()})
-  const execution = await control.start('advance_development', {goal, context: [], previous: {}, carry: {}, problems: [], rounds: 0}, grants,
-    {...limits, calls: 1000, steps: 3000})
-  const outcome = await control.run(execution)
-  return {outcome, calls, control, execution, result: outcome.content as any}
+  const installs = () => machine.executions.flatMap(execution => machine.inspect(execution.id).calls)
+    .filter(call => call.target?.definition.name === 'install_agent')
+  return {machine, conversation, ask, sample, seen, installs}
 }
+
+const root = 'sha256:' + 'c'.repeat(64)
+export const candidate = (selection: Json = {id: 'sample', version: 0, root}): Json => ({summary: 'Candidate retained.',
+  artifacts: [{root: selection && typeof selection === 'object' && 'root' in selection ? selection.root : root, kind: 'prepared'}],
+  services: [], schedules: [], selection, limitations: []})
+export const observation = (status: 'passed' | 'failed' | 'not_observed', evidence: string): Json => ({summary: evidence,
+  coverage: [{requirement: 'Returns the supplied text.', status, evidence}], limitations: []})

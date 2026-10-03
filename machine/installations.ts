@@ -217,7 +217,10 @@ export class Installations {
     const installed = this.#installed.get(root)
     if (installed?.reason !== undefined) throw new UnavailableBinding(installed.reason)
     const entry = installed?.installation.exports.find(entry => entry.name === name)
-    if (!entry) throw new Error('Unknown installed export')
+    // Name what the root does export: an internal routine of a composition is reached only through an export.
+    if (!entry) throw new Error(installed
+      ? `Unknown installed export: ${JSON.stringify(name)}. Public exports of this prepared root: ${installed.installation.exports.map(item => item.name).join(', ') || 'none'}. A routine that is not exported is reached only through an export that calls it.`
+      : 'Unknown installed export: no accepted preparation has this root')
     return entry
   }
 }

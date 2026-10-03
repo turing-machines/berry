@@ -1,4 +1,5 @@
-import {writeFile, readFile} from 'node:fs/promises'
+import {writeFile, readFile, readdir} from 'node:fs/promises'
+import {userInfo} from 'node:os'
 import {join} from 'node:path'
 import {scenario} from '../scenario.ts'
 import {spawn} from 'node:child_process'
@@ -9,7 +10,11 @@ export default scenario({
   async run(context) {
     const mode = context.input.mode ?? 'pass'
     await writeFile(join(context.workspace, 'owned.txt'), context.directory)
-    await context.evidence.json('result', {mode, owner: await readFile(join(context.workspace, 'owned.txt'), 'utf8')})
+    await context.evidence.json('result', {mode, owner: await readFile(join(context.workspace, 'owned.txt'), 'utf8'),
+      ...(typeof context.input.note === 'string' ? {note: context.input.note} : {}),
+      // What a process of this trial can reach on the evaluating host.
+      ...(typeof context.input.probe === 'string' ? {reach: {probe: await readFile(context.input.probe, 'utf8').catch(error => error.code),
+        home: (await readdir(userInfo().homedir).catch(() => [])).length, processes: (await readdir('/proc').catch(() => [])).filter(name => /^\d+$/.test(name)).length}} : {})})
     context.defer('owned-resource', async () => {
       await writeFile(join(context.directory, 'cleaned'), 'yes')
       if (mode === 'cleanup-error') throw new Error('Injected cleanup failure')
@@ -22,7 +27,8 @@ export default scenario({
     if (mode === 'exercise-error') throw new Error('Injected exercise failure')
     if (mode === 'exit') process.exit(17)
     if (mode === 'exit-child') {
-      const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {stdio: 'ignore'})
+      // The trial directory marks the process for a search from outside the trial's PID namespace.
+      const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', context.directory], {stdio: 'ignore'})
       await writeFile(join(context.directory, 'child-pid'), String(child.pid))
       process.exit(17)
     }

@@ -55,9 +55,10 @@ export function validateDefinition(definition: ToolDefinition): void {
 
 export function validateSchema(schema: Schema, path = '$', depth = 0): void {
   if (depth > 64) throw new Error(`${path}: Schema exceeds 64 levels`)
-  if (!isObject(schema)
-    || schema.type !== undefined && !schemaTypes.includes(schema.type)) {
-    throw new Error(`${path}: Unsupported schema type`)
+  if (!isObject(schema)) throw new Error(`${path}: Unsupported schema type: a schema is an object`)
+  // The null type is the string "null"; a null value in its place is the most common mistake here.
+  if (schema.type !== undefined && !schemaTypes.includes(schema.type)) {
+    throw new Error(`${path}: Unsupported schema type ${JSON.stringify(schema.type) ?? typeof schema.type}; type is one of the strings ${schemaTypes.join(', ')}`)
   }
   const allowed = schemaKeywords(schema.type)
   const unsupported = Object.keys(schema).filter(key => !allowed.includes(key))

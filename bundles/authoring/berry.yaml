@@ -1,0 +1,7 @@
+# Authoring knowledge shared by agents that create Berry compositions: the native
+# format reference, application guidance and the composition pattern catalog.
+exports:
+  - native_authoring
+  - application_authoring
+  - model_composition
+  - choose_pattern
