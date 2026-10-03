@@ -265,6 +265,22 @@ into one progress account; both working positions are told to work silently
 except at named moments; the builder's output budget is 65,536 and the
 observer's 32,768.
 
+## Ninth to eleventh trials: the continuation build
+
+`/tmp/berry-eval-80xfvt` (1,436 seconds, 431 calls) delivered and installed,
+and the evaluator's own journey then failed to click Send: a disabled notes
+field of the delivered application lay over the button at the embedded width.
+The authoring guide now forbids overlapping panes and the observer clicks
+named controls with the mouse. `/tmp/berry-eval-W1A9e9` (820 seconds) ended
+the builder after three leaked DSML responses in a row, each a call of the
+unoffered `install_agent`; leaked markup is now a refused call the model reads
+as a result. `/tmp/berry-eval-AoRCJ6` (2,519 seconds, 818 calls, 348
+generations, 95% cached) delivered through two revise rounds and one
+checkpoint at 512 calls, continued by `resume` at the observer; the two leaks
+became refused calls beside the real ones, which ran. The development grade
+first failed because the journey graded the first `develop` call alone; it now
+follows continuations, and the regraded trial passes all three grades.
+
 ## System repairs
 
 | Evidence | Repair |

@@ -115,6 +115,21 @@ A second pass of all five on the builder with those repairs passed as well:
 | contact cleaning | `/tmp/berry-eval-RNZqXR` | pass in 317 s, 380 calls, 3 failed | 1 |
 | feed digest | `/tmp/berry-eval-168Sdy` | pass in 415 s, 416 calls, none failed | 2 |
 
+A third pass of all five on 2026-10-03, run in parallel on the revision with
+checkpoints, continuation code, the DeepSeek dialect and bounded batches:
+
+| Scenario | Trial | Result |
+| --- | --- | --- |
+| invoice intake | `/tmp/berry-eval-xwU2Ur` | pass in 432 s |
+| diff review | `/tmp/berry-eval-IpOYzZ` | pass in 276 s |
+| feed digest | `/tmp/berry-eval-tLieWJ` | pass in 457 s |
+| inbox triage | `/tmp/berry-eval-LcQWef` error, then `/tmp/berry-eval-9ElZHr` | pass in 222 s |
+| contact cleaning | `/tmp/berry-eval-QtzrOS` error, then `/tmp/berry-eval-8RH63k` | pass in 278 s |
+
+The two errors were the same: the builder called the unoffered `install_agent`
+as DSML text three times in a row and the position ended. The refused-call
+presentation of leaked markup repaired both.
+
 The digest trial spent a round on nothing. The builder had created a schedule
 to probe, paused it and created the delivery schedule; a schedule cannot be
 removed. The observer called the paused duplicate a defect in its summary and
@@ -136,7 +151,14 @@ Long work, 2026-10-03, under the checkpoint assembly (64 calls per invocation):
 | long-horizon | `/tmp/berry-eval-Qo9daL` | error after 922 s, 680 calls | Every checkpoint fell in `verify`; the conversation restarted `develop`, which spent ~40 calls re-inspecting, and `verify` never finished. On the fifth round the observer's final answer transferred to the classifier with no call left and the chain failed as an invalid transition. |
 | long-horizon | `/tmp/berry-eval-jxiXpW` | pass in 343 s, 350 calls, 2 checkpoints | `develop` checkpointed in `verify`; the conversation called `resume` with the call ID; the code continued at `verify`, which checkpointed in `evaluate`; a second `resume` continued at `evaluate`, which accepted and installed. The installed workflow passed the acceptance on unseen documents. The conversation passed only call IDs. |
 | unattended | `/tmp/berry-eval-VkxceR` | error after 15 s | The conversation's first `create_schedule` named a four-hour occurrence timeout; the schedule Tool allowed one hour. Occurrences may now run up to a day; `handoff` writes the schedule in code. |
-| unattended | `/tmp/berry-eval-wxNCkt`, `9kDO33`, `fzvCqS`, `onMnqF` | scenario errors | `handoff` recorded the exact checkpoint and created the schedule each time, and the machine's own first occurrence continued at the recorded position; in `fzvCqS` that occurrence delivered the workflow by itself. The scenario failed on its own assumptions: a schedule root is a reference, the conversation may keep a sentence addressed to itself out of the goal, one occurrence may suffice, and a `develop` call may legitimately end before its checkpoint. In `onMnqF` the first `develop` ended after three refused responses in a row, each the model calling the unoffered `install_agent` as DSML text; the conversation started a second `develop`, which reached the checkpoint. |
+| long-horizon | `/tmp/berry-eval-FoXEwN` | error after 240 s | A chain continued from `evaluate` decided revise and failed as "Transfer requires compatible invocation ports": the classifier had no port. Classifiers may now declare an output port; `evaluate` and `conclude` do. |
+| long-horizon | `/tmp/berry-eval-C5MWGa` | error after 442 s | Delivered through two checkpoints; the acceptance run of the delivered workflow then died at 64 calls, the host limit of the old fixture. The scenario now scales only the builder's connection allowances. |
+| long-horizon | `/tmp/berry-eval-cQ2mY4` | pass in 350 s | Two checkpoints, continued at the position, acceptance on unseen documents. |
+| long-horizon | `/tmp/berry-eval-fb0XFS` | stopped after 30 min | Converged nowhere: each observer checkpointed mid-journey without restoring State, and the next observer failed the leftover bookings. Both positions now wrap up when fewer than ten calls remain. |
+| long-horizon | `/tmp/berry-eval-9ItYWW` | error after 474 s | Delivered through checkpoints; the delivered workflow missed one duplicate on the second acceptance run - a defect of that candidate, built under 64-call allowances. |
+| unattended | `/tmp/berry-eval-wxNCkt`, `9kDO33`, `fzvCqS`, `onMnqF` | scenario errors | `handoff` recorded the exact checkpoint and created the schedule each time, and the machine's own first occurrence continued at the recorded position; in `fzvCqS` that occurrence delivered the workflow by itself. The scenario failed on its own assumptions: a schedule root is a reference, the conversation may keep a sentence addressed to itself out of the goal, one occurrence may suffice, and a `develop` call may legitimately end before its checkpoint. In `onMnqF` the first `develop` ended after three refused responses in a row, each the model calling the unoffered `install_agent` as DSML text; the conversation started a second `develop`, which reached the checkpoint. Leaked markup is now a refused call the model reads as a result. |
+| unattended | `/tmp/berry-eval-49RJOc`, `KKLrrw` | errors | `evaluate` decided "accepted" with its last call and the chain failed at `install_agent`; positions now keep one call for a transfer to a Tool. Then the scenario saved one evidence name twice. |
+| unattended | `/tmp/berry-eval-DF0sip` | pass in 1110 s | `handoff`, then five occurrences continuing at verify, verify, evaluate, evaluate and delivering; acceptance on unseen documents. |
 
 These passes are not a reliability figure. The builder revisions differ, each
 scenario ran two or three times and the inputs are fixed.

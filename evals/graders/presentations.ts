@@ -4,6 +4,7 @@ import {History} from '../../machine/history/history.ts'
 import {BundleStore} from '../../adapters/stores/bundle.ts'
 import {readEvent, type Event} from '../../machine/control/events.ts'
 import {isObject} from '../../utils/object.ts'
+import {developmentOutcome, type Work} from '../scenarios/agent-builder/deliver.ts'
 import type {Grader} from '../scenario.ts'
 import type {SlideEvidence} from '../journeys/presentation-document.ts'
 
@@ -20,9 +21,12 @@ export const presentationDevelopmentGrader: Grader = {
   id: 'presentation-development', version: '3', required: true,
   async assess(evidence) {
     const name = 'desktop/presentation/developer', machineName = 'desktop/machine'
-    const {work} = await evidence.json<{work?: {outcome?: {status: string; content?: {launcher?: unknown; preparation?: unknown}}}}>(name)
-    // Development that delivered ends with the installation receipt of its accepted candidate.
-    const receipt = work?.outcome?.status === 'completed' ? work.outcome.content : undefined
+    const {work, calls} = await evidence.json<{work?: {outcome?: {status: string; content?: unknown}}; calls?: {calls: Work[]}}>(name)
+    // Development that delivered ends with the installation receipt of its accepted
+    // candidate; long work reaches it through checkpoints and continuations, so the
+    // recorded conversation calls decide, not the first develop call alone.
+    const outcome = calls ? developmentOutcome(calls.calls) ?? work?.outcome : work?.outcome
+    const receipt = outcome?.status === 'completed' ? outcome.content as {launcher?: unknown; preparation?: unknown} : undefined
     if (typeof receipt?.launcher !== 'string' || typeof receipt.preparation !== 'string') return {status: 'fail', evidence: [name],
       explanation: 'The development composition did not deliver an accepted installation. A runnable candidate does not waive independent review.'}
     // "Install the finished agent" is observed on the machine itself, after the external restart:

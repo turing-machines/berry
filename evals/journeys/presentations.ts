@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import {developmentOutcome} from '../scenarios/agent-builder/deliver.ts'
 import {readFile} from 'node:fs/promises'
 import {setTimeout as delay} from 'node:timers/promises'
 import type {DesktopSession} from '../windows/session.ts'
@@ -23,18 +24,19 @@ export default async function run(session: DesktopSession, input: {goal: string}
     await composer.press('Enter')
     const developer = (await session.api.instances(signal)).find(instance => instance.name === 'agent_builder')
     assert.ok(developer, 'Developer instance is missing')
-    let work
+    let work: {outcome?: {status: string; content?: unknown} | null} | undefined
     for (;;) {
       signal.throwIfAborted()
-      // The conversation owns its direct develop call. Inspect that fixed
-      // frame while waiting, not the entire growing descendant trajectory.
+      // The conversation owns its direct develop and resume calls. Inspect that
+      // fixed frame while waiting, not the entire growing descendant trajectory.
+      // Long work passes through checkpoints; the last continuation's result is
+      // the development's.
       const view = await session.api.inspect(developer.executionId, signal)
-      work = view.calls.find(call => call.target?.definition.name === 'develop')
-      if (work?.outcome) break
+      const outcome = developmentOutcome(view.calls)
+      if (outcome && view.status === 'idle') { work = {outcome}; break }
       assert.equal(view.outcome, null, 'Developer terminated before reporting work')
       await delay(2000, undefined, {signal})
     }
-    await session.wait(() => session.api.inspect(developer.executionId, signal), view => view.status === 'idle' || view.outcome !== null)
     await session.evidence.json('presentation/developer', {work, calls: await session.api.calls(developer.executionId, signal)})
     // Acceptance is graded separately. A retained runnable candidate must still
     // face the product checks when its independent development review refuses.

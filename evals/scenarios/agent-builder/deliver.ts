@@ -4,20 +4,28 @@ import type {MachineDriver} from '../../drivers/machine.ts'
 
 export type Delivery = Readonly<{id: string; version: number; root: string; checkpoints: number}>
 
-type Work = {name?: string | null; target?: {definition: {name: string}} | null; outcome?: {status: string; content?: unknown} | null}
-const continuation = (call: Work) => ['develop', 'resume'].includes(call.name ?? call.target?.definition.name ?? '')
+export type Work = {id?: string; name?: string | null; target?: {definition: {name: string}} | null; outcome?: {status: string; content?: unknown} | null}
+export const continuation = (call: Work) => ['develop', 'resume'].includes(call.name ?? call.target?.definition.name ?? '')
 // A develop call ends at a checkpoint as a failed or deadline outcome naming its
 // position; a resume call reports the next checkpoint as a completed value.
-const checkpoint = (call: Work) => {
+export const checkpoint = (call: Work) => {
   const content = call.outcome?.content as {reason?: string; position?: string; status?: string} | null
   return !!content && typeof content === 'object' && (call.outcome!.status === 'deadline' && !!content.position
     || call.outcome!.status === 'failed' && typeof content.reason === 'string' && content.reason.startsWith('Call allowance exhausted')
     || call.outcome!.status === 'completed' && content.status === 'checkpoint')
 }
-const result = (call: Work) => {
+export const result = (call: Work) => {
   const content = call.outcome?.content as {status?: string; result?: unknown; outcome?: {status: string; content?: unknown}} | null
   if ((call.name ?? call.target?.definition.name) !== 'resume') return call.outcome
   return content?.status === 'completed' ? {status: 'completed', content: content.result} : content?.outcome ?? call.outcome
+}
+// The development's final outcome: that of the last continuation once none is
+// pending and the last one is not a checkpoint; undefined while work continues.
+export function developmentOutcome(calls: readonly Work[]): Work['outcome'] | undefined {
+  const continuations = calls.filter(continuation)
+  const last = continuations.at(-1)
+  if (!last?.outcome || continuations.some(call => !call.outcome) || checkpoint(last)) return undefined
+  return result(last)
 }
 
 // One development request through the shipped builder conversation. A delivered
@@ -31,8 +39,7 @@ export async function deliver(context: TrialContext, driver: MachineDriver, conv
   await driver.api.send(conversation, {id, content: goal}, context.signal)
   await driver.wait(conversation, view => {
     assert.equal(view.outcome, null, 'Builder conversation terminated unexpectedly')
-    const continuations = view.calls.filter(call => !prior.has(call.id) && continuation(call))
-    return view.status === 'idle' && continuations.length > 0 && continuations.every(call => call.outcome) && !checkpoint(continuations.at(-1)!)
+    return view.status === 'idle' && developmentOutcome(view.calls.filter(call => !prior.has(call.id))) !== undefined
   })
   const trace = await driver.api.calls(conversation, context.signal)
   const continuations = trace.calls.filter(call => !prior.has(call.id) && continuation(call))
@@ -40,7 +47,7 @@ export async function deliver(context: TrialContext, driver: MachineDriver, conv
   await context.evidence.json(id + '/work', {checkpoints: continuations.slice(0, -1), final: work ?? null})
   assert.ok(continuations.slice(0, -1).every(checkpoint), 'Every continuation before the last ended at a checkpoint')
   assert.equal(continuations.filter(call => call.name === 'develop').length, 1, 'One develop call; checkpoints continue through resume')
-  const outcome = result(work!)
+  const outcome = developmentOutcome(trace.calls.filter(call => !prior.has(call.id)))
   assert.equal(outcome?.status, 'completed', JSON.stringify(work?.outcome))
   assert.ok(!trace.calls.some(call => call.name === 'task'), 'Builder must own its focused workflow')
   const receipt = outcome!.content as {id: string; version: number; root: string; preparation: string; launcher: string | null}
