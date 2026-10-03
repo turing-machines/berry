@@ -71,3 +71,26 @@ test('storage failure never precedes an external start, and driver changes do no
     await reopened.close(); await restored.close(); await history.close()
   }
 })
+
+test('recovery of a retained revocation closes only the authenticated original resource without accepting input', async () => {
+  const store = new MemoryStore(), history = await History.open(store, () => 'revocation'), state = new State(history)
+  let starts = 0, closed = 0, recovered: string | undefined
+  const driver: ServiceDriver = {name: 'owned', version: '1', recoverable: false, validate: async () => {},
+    start: async () => {starts++; return {read: () => null, close: async () => {throw new Error('Lost stop acknowledgement')}}},
+    recover: async (_id, _configuration, _signal, desired) => {
+      recovered = desired
+      return {read: () => null, close: async () => {closed++}}
+    }}
+  const first = new Services(state, [driver]), receipt = await first.start('Owned', 'owned', {}, true, 'one')
+  await assert.rejects(first.stop(receipt.id), /Lost stop acknowledgement/)
+  const records = await Array.fromAsync(store.read())
+  await first.close().catch(() => {}); await history.close()
+  const reopened = await History.open(new MemoryStore(records), () => 'unused'), services = new Services(new State(reopened), [driver])
+  try {
+    await services.open()
+    assert.equal(recovered, 'stopped')
+    assert.equal(starts, 1)
+    assert.equal(closed, 1)
+    assert.equal((await services.list() as any[])[0].status, 'stopped')
+  } finally {await services.close(); await reopened.close()}
+})

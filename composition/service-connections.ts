@@ -7,6 +7,7 @@ import type { Json } from '../machine/memory/value.ts'
 import { JsonLines } from '../adapters/computer/json-lines.ts'
 import { InvalidParams } from '../machine/control/tool-definition.ts'
 import { validateMessage } from '../machine/ports/port.ts'
+import {RecipientAccess} from './recipient.ts'
 
 type Connection = {
   id: string
@@ -28,7 +29,7 @@ export class ServiceConnections {
   readonly #services: Services
   readonly #target: string
   readonly #clock: Clock
-  readonly #grants: readonly string[] | undefined
+  readonly #recipients: RecipientAccess
   readonly #connections = new Map<string, Connection>()
   readonly #errors = new Map<string, string>()
   #closed = false
@@ -36,7 +37,7 @@ export class ServiceConnections {
 
   constructor(machine: Machine, services: Services, target: string, clock: Clock, grants?: readonly string[]) {
     this.#machine = machine; this.#services = services; this.#target = target; this.#clock = clock
-    this.#grants = grants && Object.freeze([...grants])
+    this.#recipients = new RecipientAccess(machine, clock, grants)
   }
 
   open(): Promise<void> {
@@ -89,26 +90,10 @@ export class ServiceConnections {
   }
 
   async authorize(recipient: Recipient, callId: string): Promise<void> {
-    const caller = this.#machine.inspect(await this.#caller(callId))
-    new Endpoint(this.#machine, this.#clock, callId, recipient)
-    const grants = this.#grants ?? caller.permissions
-    if ('execution' in recipient) {
-      const receiver = this.#machine.inspect(recipient.execution)
-      const installation = this.#machine.installations.find(item => item.installation.exports.some(entry => entry.target === receiver.target.id))
-      if (receiver.rootId !== caller.rootId && (!installation || receiver.permissions.filter(id => installation.installation.permissions.includes(id)).some(id => !grants.includes(id)))) throw new ServiceRefusal('Recipient execution is outside caller grants')
-    } else {
-      this.validate(recipient, grants)
-    }
+    return this.#recipients.authorize(recipient, callId)
   }
 
-  validate(recipient: Recipient, grants = this.#grants): void {
-    new Endpoint(this.#machine, this.#clock, 'validation', recipient)
-    if ('execution' in recipient) throw new ServiceRefusal('A service-owned recipient must be a finite installed export')
-    const installation = this.#machine.installations.find(item => item.root === recipient.root)!.installation
-    const entry = installation.exports.find(item => item.name === recipient.entry)!
-    const denied = grants && entry.permissions.find(id => installation.permissions.includes(id) && !grants.includes(id))
-    if (denied) throw new ServiceRefusal(`Recipient exceeds caller resource grants: ${denied}`)
-  }
+  validate(recipient: Recipient): void {this.#recipients.validate(recipient)}
 
   // The process driver supplies an exact live handle for a recipient already
   // admitted in its service configuration. It never resurrects an old pipe or
@@ -178,7 +163,7 @@ export class ServiceConnections {
         signal.throwIfAborted()
         await this.#machine.send(connection.execution!, { id: `${connection.id}:${output.cursor}${output.closed ? ':exit' : ''}`,
           content: { service: connection.service, connection: connection.id, output: output.content } })
-        connection.io.acknowledge(output.cursor)
+        await connection.io.acknowledge(output.cursor)
         if (output.closed) break
       }
     } catch (error) {
@@ -243,7 +228,7 @@ export class ServiceConnections {
           if (!('execution' in endpoint.recipient)) await observe(receipt.executionId, message.id)
         }
         // Retain raw pages containing an incomplete frame until its admission.
-        if (!frames.pending) connection.io.acknowledge(cursor)
+        if (!frames.pending) await connection.io.acknowledge(cursor)
         if (page.closed) {
           frames.end()
           return

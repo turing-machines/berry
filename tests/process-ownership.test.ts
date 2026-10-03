@@ -1,0 +1,138 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {fork} from 'node:child_process'
+import {once} from 'node:events'
+import {mkdtemp, mkdir, readFile, rm, writeFile} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join, resolve} from 'node:path'
+import {pathToFileURL} from 'node:url'
+import {Computer} from '../adapters/computer/computer.ts'
+import {SystemClock} from '../adapters/clock/system.ts'
+import {SecretVault} from '../adapters/secrets/vault.ts'
+import {terminalView} from '../composition/terminal.ts'
+import {address} from '../machine/memory/value.ts'
+import {Processes} from '../adapters/computer/processes.ts'
+import {Workspace} from '../adapters/workspace/workspace.ts'
+
+const clock = new SystemClock()
+const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : []))
+async function until<T>(read: () => T | Promise<T>, accept: (value: T) => boolean) {
+  const deadline = Date.now() + 10000
+  for (;;) {const value = await read(); if (accept(value)) return value; assert.ok(Date.now() < deadline, 'Observation deadline reached'); await clock.wait(50)}
+}
+
+test('a PTY has one VT state for human and program input, terminal resizing and late views', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-terminal-'))
+  const computer = new Computer(environment, clock)
+  const program = `if (!process.stdin.isTTY) throw Error('A real PTY is required'); process.stdin.setRawMode(true); process.stdout.write('\\x1b[2J\\x1b[3;5HREADY'); process.stdin.on('data', x => process.stdout.write('[' + x.toString() + ']')); setTimeout(()=>process.exit(0),15000)`
+  const process = await computer.start({command: globalThis.process.execPath, args: ['-e', program], cwd: directory, timeout: 16000, bytes: 1048576, terminal: {cols: 80, rows: 24}})
+  const site = await terminalView(process)
+  t.after(async () => {await site.close(); await process.stop(); await process.done; await rm(directory, {recursive: true, force: true})})
+  await until(() => process.read(), page => page.screen!.lines[2] === '    READY')
+  const send = (input: unknown) => fetch(site.url + 'api/resource', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(input)})
+  assert.equal((await send({chars: 'human'})).status, 200)
+  await process.write('agent', false, AbortSignal.timeout(1000))
+  const observed = await until(() => process.read(), page => page.screen!.lines.join('\n').includes('[human][agent]'))
+  assert.equal((await send({cols: 100, rows: 30})).status, 200)
+  const late = await (await fetch(site.url + 'api/resource')).json() as any
+  assert.equal(late.screen.cols, 100); assert.equal(late.screen.rows, 30)
+  assert.match(late.screen.ansi, /READY\[human\]\[agent\]/)
+  assert.ok(late.cursor > observed.cursor)
+  assert.equal((await send({cols: 1000, rows: 30})).status, 409)
+  await assert.rejects(process.write('', true, AbortSignal.timeout(1000)), /no pipe EOF/)
+  assert.equal((await fetch(new URL('/api/resource', site.url))).status, 404)
+})
+
+test('SIGKILL of the backend preserves the original process, filtered journal, IO and launch identity', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-process-owner-')), custody = new SecretVault(join(directory, 'custody'))
+  await custody.set('WITNESS', 'fixture-retained-secret', ['process'])
+  const owners = join(directory, 'owners'), id = 'crash-witness'
+  const launch = {command: process.execPath, args: ['-e', `require('fs').appendFileSync('starts','once\\n'); process.stdout.write('READY ' + process.env.KEY + '\\n'); process.stdin.on('data', x => {process.stdout.write(x); if(x.toString().includes('FINISH')) process.exit(0)}); setTimeout(()=>process.exit(2),20000)`], cwd: directory, timeout: 21000, bytes: 1048576}
+  const imports = {computer: pathToFileURL(resolve('adapters/computer/computer.ts')).href, clock: pathToFileURL(resolve('adapters/clock/system.ts')).href, vault: pathToFileURL(resolve('adapters/secrets/vault.ts')).href}
+  const backendPath = join(directory, 'backend.mjs')
+  await writeFile(backendPath, `import {Computer} from ${JSON.stringify(imports.computer)}; import {SystemClock} from ${JSON.stringify(imports.clock)}; import {SecretVault} from ${JSON.stringify(imports.vault)};
+const c = new Computer(${JSON.stringify(environment)},new SystemClock(),new SecretVault(${JSON.stringify(custody.directory)}),undefined,${JSON.stringify(owners)});
+await c.own(${JSON.stringify(id)},${JSON.stringify(launch)},[{name:'KEY',secret:'WITNESS'}]); process.send({ready:true}); setInterval(()=>{},1000)`)
+  const backend = fork(backendPath, [], {execArgv: [], stdio: ['ignore', 'ignore', 'inherit', 'ipc']})
+  let handle: Awaited<ReturnType<Computer['attach']>> | undefined
+  t.after(async () => {if (backend.exitCode === null && backend.signalCode === null) backend.kill(); await handle?.stop(); await handle?.done; await rm(directory, {recursive: true, force: true})})
+  await once(backend, 'message', {signal: AbortSignal.timeout(10000)})
+  backend.kill('SIGKILL'); await once(backend, 'exit')
+  const replacement = new Computer(environment, clock, custody, undefined, owners)
+  handle = await replacement.attach(id)
+  assert.match((await handle.read()).stdout, /READY \[secret withheld\]/)
+  assert.equal(await readFile(join(directory, 'starts'), 'utf8'), 'once\n')
+  await handle.write('AFTER_RESTART\n', false, AbortSignal.timeout(5000))
+  await until(() => handle!.read(), page => page.stdout.includes('AFTER_RESTART'))
+  await handle.write('FINISH\n', false, AbortSignal.timeout(5000)); await handle.done
+  await assert.rejects(new Computer({...environment, CHANGED: '1'}, clock, custody, undefined, owners).attach(id), /binding changed/)
+  const record = join(owners, address(id).slice(7), 'journal.json')
+  const retained = await readFile(record, 'utf8')
+  assert.equal(retained.includes('fixture-retained-secret'), false)
+  assert.match(retained, /AFTER_RESTART/)
+  await clock.wait(2300)
+  const ended = await replacement.attach(id)
+  assert.equal((await ended.read()).state, 'exited')
+  assert.equal((await ended.read()).exitCode, 0)
+  await ended.done
+  assert.equal(await readFile(join(directory, 'starts'), 'utf8'), 'once\n')
+})
+
+test('yielded command sessions recover their exact deadline and output cursor through ordinary write_stdin', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-session-recovery-'))
+  await mkdir(join(directory, 'workspace'))
+  const workspace = new Workspace(join(directory, 'workspace'))
+  const computer = () => new Computer(environment, clock, undefined, undefined, join(directory, 'owners'))
+  const first = new Processes(workspace, environment, clock, computer()), reopened = new Processes(workspace, environment, clock, computer())
+  t.after(async () => {await reopened.close(); await first.close(); await workspace.close(); await rm(directory, {recursive: true, force: true})})
+  const launched = await first.exec({command: process.execPath, args: ['-e', `process.stdout.write('READY\\n');process.stdin.on('data',x=>{process.stdout.write(x);process.exit(0)})`], timeout: 10000, yield_time_ms: 100},
+    {id: 'original-session-call', signal: AbortSignal.timeout(15000)})
+  assert.equal(launched.isError, false)
+  const receipt = launched.content as any
+  const written = await reopened.write({session_id: receipt.session_id, after: receipt.cursor, chars: 'AFTER_RECOVERY\n', yield_time_ms: 1000}, {id: 'new-input-call', signal: AbortSignal.timeout(10000)})
+  assert.equal(written.isError, false)
+  assert.equal((written.content as any).deadline, receipt.deadline)
+  const ended = await until(async () => (await reopened.write({session_id: receipt.session_id, after: 0, yield_time_ms: 100}, {id: 'read-only', signal: AbortSignal.timeout(5000)})).content as any,
+    value => value.state === 'exited')
+  assert.equal(ended.stdout, 'READY\nAFTER_RECOVERY\n')
+  assert.equal(ended.exitCode, 0)
+})
+
+test('an unavailable owner retains uncertainty and refuses input or a replacement launch', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-owner-unavailable-')), owners = join(directory, 'owners')
+  const computer = () => new Computer(environment, clock, undefined, undefined, owners)
+  const id = 'unavailable', original = computer()
+  const launch = {command: process.execPath, args: ['-e', `process.stdout.write('ORIGINAL\\n');setTimeout(()=>process.exit(0),15000)`], cwd: directory, timeout: 16000, bytes: 65536}
+  const processHandle = await original.own(id, launch)
+  t.after(async () => {await processHandle.stop(); await processHandle.done; await rm(directory, {recursive: true, force: true})})
+  const root = join(owners, address(id).slice(7))
+  await until(async () => JSON.parse(await readFile(join(root, 'journal.json'), 'utf8')), value => value.observation.stdout.includes('ORIGINAL'))
+  const identity = JSON.parse(await readFile(join(root, 'owner.json'), 'utf8'))
+  await writeFile(join(root, 'owner.json'), JSON.stringify({...identity, port: 1}))
+  const replacement = computer(), uncertain = await replacement.attach(id)
+  assert.equal((await uncertain.read()).state, 'unknown')
+  assert.match((await uncertain.read()).stdout, /ORIGINAL/)
+  await assert.rejects(uncertain.done, /unavailable/)
+  await assert.rejects(uncertain.write('again', false, AbortSignal.timeout(1000)), /no longer writable/)
+  await assert.rejects(replacement.own(id, launch), /termination is unconfirmed/)
+  assert.equal((await processHandle.read()).state, 'running')
+})
+
+test('unattached command owners retain the eight-process admission bound across backend replacement', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-inherited-commands-')), owners = join(directory, 'owners')
+  t.after(() => rm(directory, {recursive: true, force: true}))
+  const computer = new Computer(environment, clock, undefined, undefined, owners)
+  for (let index = 0; index < 8; index++) {
+    const root = join(owners, address('command:' + index).slice(7))
+    await mkdir(root, {recursive: true})
+    await writeFile(join(root, 'owner.json'), JSON.stringify({token: String(index), context: {cwd: directory, deadline: Date.now() + 10000}}))
+    await writeFile(join(root, 'journal.json'), JSON.stringify({token: String(index), finished: false, observation: {state: 'running'}}))
+  }
+  const launch = {command: process.execPath, args: ['-e', 'process.stdout.write("ADMITTED")'], cwd: directory, timeout: 5000, bytes: 65536}
+  await assert.rejects(computer.own('command:extra', launch), /Eight command owners/)
+  const ended = join(owners, address('command:0').slice(7), 'journal.json')
+  await writeFile(ended, JSON.stringify({token: '0', finished: true, observation: {state: 'exited'}}))
+  const admitted = await computer.own('command:extra', launch)
+  await admitted.done
+  assert.equal((await admitted.read()).stdout, 'ADMITTED')
+})

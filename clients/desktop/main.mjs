@@ -1,4 +1,4 @@
-import {app, BrowserWindow, dialog, Menu, Tray, nativeImage, ipcMain, safeStorage, powerMonitor, shell, screen} from 'electron'
+import {app, BrowserWindow, dialog, Menu, Tray, nativeImage, ipcMain, safeStorage, powerMonitor, shell, screen, Notification} from 'electron'
 import {join} from 'node:path'
 import {readFile, writeFile, rename, mkdir} from 'node:fs/promises'
 import {serveAssets} from './assets.mjs'
@@ -117,6 +117,20 @@ else {
       return result
     })
     ipcMain.handle('view:close', event => {const view = presentations.trusted(event); if (view.target) view.window.close()})
+    const notices = new Set()
+    ipcMain.handle('notifications:show', (event, value) => {
+      presentations.trusted(event)
+      if (!value || typeof value.title !== 'string' || !value.title.trim() || value.title.length > 128
+        || typeof value.text !== 'string' || !value.text.trim() || value.text.length > 8192) throw new Error('Invalid notification text')
+      if (!Notification.isSupported()) return false
+      const notice = new Notification({title: value.title, body: value.text})
+      notices.add(notice)
+      notice.once('close', () => notices.delete(notice))
+      notice.once('failed', () => notices.delete(notice))
+      notice.once('click', () => {notices.delete(notice); resident?.open()})
+      notice.show()
+      return true
+    })
     ipcMain.handle('view:shortcut', async (event, value) => {
       const view = presentations.trusted(event), target = destination(value)
       if (view.identity?.machineId !== target.machineId || view.identity.generation !== target.generation) throw new Error('Shortcut belongs to another machine')

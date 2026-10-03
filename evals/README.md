@@ -34,6 +34,13 @@ a value: use `OPENROUTER_API_KEY=fixture-no-inference` for this scenario and pas
 completed `--desktop` distribution. State, credentials and windows remain inside
 the evaluator's isolated profile.
 
+`evals/scenarios/host-capabilities.ts` checks a packaged Windows notification feed,
+one shared ConPTY screen with human and Tool input, and authenticated process
+reattachment after killing only the isolated backend. It retains original launch
+counts and full machine History. Use the same fixture credential and `--desktop`
+as `preinstalled`. It verifies a claimed OS presentation attempt, not toast
+visibility, and performs no inference or external correspondence.
+
 `evals/scenarios/startup-stress.ts` measures reopening and resetting isolated
 SQLite histories. Input fields are `records` (up to 100000), `perExecution`
 (one long execution or distributed records), and optional `payloadBytes`

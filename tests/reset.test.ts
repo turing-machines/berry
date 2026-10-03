@@ -38,6 +38,26 @@ test('reset validates its machine before cleanup and releases the discarded data
   await reopened.close()
 })
 
+test('reset preserves uncertain process journals and erases only confirmed completed owners', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'berry-reset-owners-')), state = join(directory, 'machine.sqlite')
+  t.after(() => rmSync(directory, {recursive: true, force: true}))
+  const history = await History.open(new FileStore(state), () => 'owner-reset')
+  await history.commit(history.revision, [{type: 'fixture'}], ['keep until ownership settles'])
+  await history.close()
+  const owners = state + '.processes', owner = join(owners, 'a'.repeat(64))
+  mkdirSync(owner, {recursive: true})
+  writeFileSync(join(owner, 'owner.json'), JSON.stringify({token: 'original'}))
+  writeFileSync(join(owner, 'journal.json'), JSON.stringify({token: 'original', finished: false, observation: {state: 'running'}}))
+  const reset = new Reset(directory)
+  reset.request('owner-reset', 0)
+  await assert.rejects(reset.complete(), /unconfirmed process owner/)
+  assert.equal(reset.pending, true)
+  assert.equal(readdirSync(owners).length, 1)
+  writeFileSync(join(owner, 'journal.json'), JSON.stringify({token: 'original', finished: true, observation: {state: 'exited'}}))
+  await reset.complete()
+  assert.equal(readdirSync(directory).includes('machine.sqlite.processes'), false)
+})
+
 test('reset retains identity, deletes values and files, and never reuses execution or revision identities', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'berry-reset-'))
   t.after(() => rmSync(directory, { recursive: true, force: true }))

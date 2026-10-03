@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('berry', Object.freeze({
   open: target => ipcRenderer.invoke('view:open', target),
   shortcut: target => ipcRenderer.invoke('view:shortcut', target),
   close: () => ipcRenderer.invoke('view:close'),
+  notify: notice => ipcRenderer.invoke('notifications:show', notice),
   onDestination: listener => {
     const receive = (_event, target) => listener(target)
     ipcRenderer.on('view:destination', receive)

@@ -41,5 +41,11 @@ for (const path of ['machine', 'server', 'adapters', 'native', 'utils', 'bundles
 const npm = process.env.npm_execpath
 if (!npm) throw new Error('Build the runtime through npm run desktop:runtime')
 run(process.execPath, [npm, 'ci', '--omit=dev', '--ignore-scripts', '--no-bin-links', '--no-audit', '--no-fund'], host)
+// PTY is a native host facility. Windows/macOS ship pinned N-API prebuilds;
+// Linux builds this one reviewed dependency for its actual target ABI.
+if (platform === 'linux') {
+  if (process.platform !== platform || process.arch !== arch) throw new Error('Linux PTY requires a native target build')
+  run(process.execPath, [npm, 'rebuild', 'node-pty', '--foreground-scripts'], host)
+} else if (!existsSync(join(host, 'node_modules/node-pty/prebuilds', `${platform}-${arch}`))) throw new Error('The target PTY prebuild is missing')
 writeFileSync(join(stage, 'target.json'), JSON.stringify({ platform, arch, node: version, sha256: expected }) + '\n')
 console.log(`Prepared native ${platform}/${arch} backend with verified Node ${version}`)

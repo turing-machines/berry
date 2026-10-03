@@ -12,6 +12,7 @@ declare global {
     open(target: Destination): Promise<PresentationResult>
     shortcut(target: Destination): Promise<PresentationResult>
     close(): Promise<void>
+    notify(notice: {title: string; text: string}): Promise<boolean>
     onDestination(listener: (target: Destination) => void): () => void
     onResume(listener: () => void): () => void
     onFrameFailure?(listener: (failure: {url: string; code: number; message: string}) => void): () => void
@@ -40,6 +41,7 @@ export const environment: Environment = {
   ...(window.berry ? { local: { connection: () => window.berry!.connection(), configure: (key: string) => window.berry!.configure(key),
     onStartup: (listener: (state: Startup) => void) => window.berry!.onStartup(listener) } } : {}),
   request: (url, init) => fetch(url, init),
+  ...(window.berry ? {notify: (notice: {title: string; text: string}) => window.berry!.notify(notice)} : {}),
   identity: () => crypto.randomUUID(),
   presentation: {
     get viewId() {return viewId}, dedicated: window.berry?.view.dedicated ?? !!initial, initial,

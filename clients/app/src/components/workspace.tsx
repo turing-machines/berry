@@ -16,13 +16,14 @@ import { useAutoScroll } from '../scroll.ts'
 import { Surface, type SurfaceView, type InterfaceOffer } from './surface.tsx'
 import {InstanceView, OfferView, OpenInstanceWindow} from './instance-view.tsx'
 import {WorkArea} from './work-area.tsx'
+import {Notifications, useNotifications} from './notifications.tsx'
 import type { SurfaceReference } from '../../../../machine/ui/content.ts'
 
 export function Workspace({ conversation, api, environment, disconnect }: { conversation: Conversation; api: Api; environment: Environment; disconnect(): void }) {
   const state = useSyncExternalStore(conversation.subscribe, conversation.snapshot)
   const dedicated = environment.presentation.dedicated
   const { color, mode, setMode, error: themeError } = useTheme()
-  const [place, setPlace] = useState<'instance' | 'agents' | 'settings' | 'service' | 'resources' | 'surface'>('instance')
+  const [place, setPlace] = useState<'instance' | 'agents' | 'settings' | 'service' | 'resources' | 'surface' | 'notifications'>('instance')
   const [surface, setSurface] = useState<SurfaceReference>()
   const [offer, setOffer] = useState<InterfaceOffer>()
   const surfaces = useResource<{items: SurfaceView[]; offers?: InterfaceOffer[]; pending: {id: string; error: string}[]}>(api, 'ui', !dedicated && (state.resources?.includes('ui') ?? false))
@@ -49,6 +50,7 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
   const services = useResource<{items: ServiceView[]}>(api, 'services', state.resources?.includes('services') ?? false)
   const schedules = useResource<{items: {id: string; configuration: {name: string}; status: string; runs: number; reason?: string}[]; error?: string}>(api, 'schedules', !dedicated && (state.resources?.includes('schedules') ?? false))
   const [scheduleError, setScheduleError] = useState('')
+  const notifications = useNotifications(api, environment, !dedicated && (state.resources?.includes('notifications') ?? false))
   const [composerHeight, setComposerHeight] = useState(85)
   const [confirmReset, setConfirmReset] = useState(false)
   useEffect(() => { setConfirmReset(false); setServiceId(undefined); setPlace('instance') }, [state.generation])
@@ -92,12 +94,13 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
         </Pressable>)}
       </ScrollView>
       <View style={{ gap: 12, paddingTop: 8 }}>
+        {state.resources?.includes('notifications') && <View style={{alignItems: 'center'}}><Button label={`Notifications (${notifications.unread})`} icon="notifications-outline" compact selected={place === 'notifications'} onPress={() => setPlace('notifications')} /><Text style={{fontSize: 10, fontWeight: '600', color: color.muted}}>{notifications.unread || 'Inbox'}</Text></View>}
         <View style={{ alignItems: 'center' }}><Button label="Resources" icon="layers-outline" compact selected={place === 'resources'} onPress={() => { setPlace('resources'); void conversation.refreshAgents() }} /><Text style={{ fontSize: 10, fontWeight: '600', color: place === 'resources' ? color.accent : color.muted }}>Resources</Text></View>
         <View style={{ alignItems: 'center' }}><Button label="Agents" icon="grid-outline" compact selected={place === 'agents'} onPress={() => { setPlace('agents'); void conversation.refreshAgents() }} /><Text style={{ fontSize: 10, fontWeight: '600', color: place === 'agents' ? color.accent : color.muted }}>Agents</Text></View>
         <View style={{ alignItems: 'center' }}><Button label="Settings" icon="settings-outline" compact selected={place === 'settings'} onPress={() => setPlace('settings')} /><Text style={{ fontSize: 10, fontWeight: '600', color: place === 'settings' ? color.accent : color.muted }}>Settings</Text></View>
       </View>
     </View>}
-    {place === 'resources' ? <ScrollView style={{flex: 1}} contentContainerStyle={{width: '100%', maxWidth: 760, alignSelf: 'center', padding: 28, gap: 18}}>
+    {place === 'notifications' ? <Notifications api={api} feed={notifications} /> : place === 'resources' ? <ScrollView style={{flex: 1}} contentContainerStyle={{width: '100%', maxWidth: 760, alignSelf: 'center', padding: 28, gap: 18}}>
       <Text style={{color: color.ink, fontSize: 24, fontWeight: '600'}}>Resources</Text>
       <Text style={{color: color.secondary, lineHeight: 21}}>Inspect work and reopen its views. Closing a view keeps its work running.</Text>
       {!!surfaces.value?.items.length && <Text style={{color: color.ink, fontSize: 18}}>Interfaces</Text>}

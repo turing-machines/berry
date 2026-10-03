@@ -61,6 +61,7 @@ function allowed(from: string, to: string): boolean {
     || from.startsWith('adapters/web/') && ['htmlparser2', 'html-to-text'].includes(to)
     || from === 'adapters/packages/archive.ts' && to === 'yauzl'
     || from.startsWith('adapters/code/') && to === 'quickjs-emscripten'
+    || from === 'adapters/computer/pty.ts' && ['node-pty', '@xterm/headless', '@xterm/addon-serialize'].includes(to)
     || from.startsWith('adapters/browser/') && (['@playwright/mcp', 'playwright-core'].includes(to) || to.startsWith('@modelcontextprotocol/sdk/'))
     || from.startsWith('adapters/mcp-app/') && to === '@modelcontextprotocol/sdk/types.js'
     || from.startsWith('adapters/mcp/') && (to.startsWith('@modelcontextprotocol/sdk/') || ['ajv', 'ajv/dist/2020.js', 'ajv-formats/dist/formats.js'].includes(to))

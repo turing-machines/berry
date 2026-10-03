@@ -401,8 +401,8 @@ with a separate local key; both files must remain together and private (POSIX
 protect against an attacker who can read that key under the host account.
 Checkpoints exclude custody, which the owner backs up and provisions separately.
 
-Set `BERRY_HOST_CONFIG` to the absolute path of a host-owned YAML file to configure optional sandbox
-and MCP capabilities. The server and desktop use the same composition path:
+Set `BERRY_HOST_CONFIG` to the absolute path of a host-owned YAML file to configure optional sandbox,
+MCP and mail capabilities. The server and desktop use the same composition path:
 
 ```yaml
 sandbox:
@@ -426,6 +426,11 @@ mcp:
     command: node
     args: [mcp-server.mjs]
     tools: [lookup]
+mail:
+  - id: personal
+    provider: resend
+    address: machine@example.com
+    secret: MAIL_KEY
 ```
 
 Omit `sandbox` for ordinary host execution. Enabling it requires an installed,
@@ -446,8 +451,10 @@ not cap aggregate workspace disk use. Browser, web and configured HTTP MCP
 capabilities retain their own boundaries; sandboxing a process does not confine
 all host adapters. Container creation is acknowledged before execution starts;
 normal completion, cancellation and orderly shutdown remove its exact owned
-container. Crash recovery and reattachment of external processes remain separate
-work; an interrupted host must not infer that a sandboxed effect did not occur.
+container. Persistent services and yielded commands keep that launch boundary
+inside a separate process owner. After a backend crash, authenticated reattachment
+preserves the original resource and its remaining limits. Loss of the process
+owner itself remains uncertain; no effect is automatically repeated.
 
 The granted `mcp` Tool lists configured servers (`action: servers`), discovers a
 server's complete Tool catalog (`action: list, server: example`), and calls a
@@ -477,6 +484,38 @@ HTTP credential grants use the exact canonical destination, for example
 when required). It is resolved afresh for each request. Redirects are refused.
 Stdio credentials use the same `environment` entries and `process` destination
 as commands and services. Never put raw credentials in the host YAML file.
+
+The `mail` Tool lists configured addresses, sends plain-text letters with optional
+workspace attachments, reads original incoming correspondence, and admits unseen
+mail to an explicitly granted `Endpoint` recipient. `MAIL_KEY` must grant exactly
+`mail:https://api.resend.com`; configure the domain and receiving address in Resend
+separately. Provider acceptance does not establish recipient delivery. Sending
+never retries an uncertain request. Received text, HTML, headers and attachment
+metadata remain evidence, not instructions or authority; at most ten attachments
+and 4 MiB of attachment bytes are loaded. Discovery must cover the prior frontier
+within 500 messages before delivering anything new. Initial `after` can explicitly
+select an existing provider message as the starting boundary. The retained cursor
+acknowledges machine input admission, not successful processing. Exact pending
+content and stable message identities survive lost acknowledgements.
+
+`bundles/mail` exports `mail.receive` for polling through ordinary Schedules.
+Applications expose a local wrapper around that imported routine and schedule
+their exact prepared export with `{mailbox, recipient, after?}`. No hidden poller,
+webhook server, model polling turn or second scheduler is installed. Use a finite
+prepared recipient for recurring background work; an execution recipient must
+already have an open input port. With no configured mailbox, `addresses` is empty.
+
+`notify({title,text})` publishes exact text in the durable Notifications feed,
+without model inference or a synthetic conversation input. A connected desktop
+claims one OS presentation attempt before showing it; an interrupted claim can
+lose the popup, while the feed remains available. Neither publication nor an OS
+attempt proves the person saw the message. Dismissal does not erase History.
+The feed permits 128 unread items. `bundles/reminders` exports
+`reminders.publish`; the assistant's `schedule_reminder` uses its own exact
+prepared export and ordinary Schedules for one bounded occurrence. Supply the due
+Unix timestamp and acceptable lateness explicitly. The machine must be running
+within that window. `pause_schedule` cancels future admission, not an occurrence
+already accepted.
 
 The support composition calls classification and generation routines with typed
 inputs. Classification's declared output schema maps to Jev questions; full
@@ -543,9 +582,34 @@ output and explicit termination; host close joins cleanup. The CLI can observe e
 
 Commands execute with the host account's authority; the workspace is not an OS
 sandbox. State must be outside it. Pipes use POSIX process groups or the Windows
-live-tree termination boundary. PTYs and crash-surviving process reattachment
-remain separate work. See [Workspace](docs/WORKSPACE.md)
-for publication, cleanup and recovery guarantees.
+live-tree termination boundary. Persistent hosts keep yielded commands and process
+services in private owners at `<state-file>.processes/`. A backend crash leaves
+the original owner running; observation authenticates its random identity and
+exact binding, never a retained PID. Reconnecting `write_stdin` preserves the
+session's original deadline. An unavailable owner returns retained evidence with
+unknown state and refuses further input. Journals contain filtered output and
+bounded metadata; environment credentials cross private IPC only. At most 128
+owner journals are retained, evicting only confirmed completed resources. They
+are host resources, excluded from portable History/checkpoints; accepted Tool and
+port observations remain in History. Finite non-yielded commands and MCP sessions
+retain their existing disposable lifetime. Orderly host shutdown still stops
+owned work; `restore` on a service permits a fresh start only after confirmed
+orderly termination.
+
+`start_service` with `terminal: {cols: 100, rows: 30}` allocates a real PTY on
+POSIX or ConPTY on Windows. Choose the executable and arguments explicitly. Its
+service view and the agent share one authoritative VT screen, including cursor,
+alternate screen and resize state. `inspect_services` returns the visible lines;
+`connect_service` without a recipient observes screen revisions, and
+`write_service` sends exact characters to that same terminal. Enter is `\r`; a
+terminal has no pipe EOF. The scoped service view accepts human keyboard input
+and dimension changes, and closing it leaves the process running. It can reopen
+the original screen after backend recovery. Terminal mode cannot also declare a
+JSONL recipient or an application URL. Its screen keeps 256 scrollback lines;
+views receive up to 64. Pipe and terminal backends share Computer's credential,
+sandbox and lifetime ownership. `node-pty` supplies the OS facility; xterm owns VT
+interpretation and rendering. Linux installation must build `node-pty` if no
+native prebuild is available (`npm rebuild node-pty --foreground-scripts`).
 
 The assistant additionally has `import_directory` and `export_directory`.
 Import retains a selected directory as a common immutable bundle and returns its

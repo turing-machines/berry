@@ -9,7 +9,7 @@ import { useAutoScroll } from '../scroll.ts'
 import {WorkArea} from './work-area.tsx'
 
 export type ServiceView = Pick<Service, 'id' | 'name' | 'driver' | 'desired' | 'status' | 'reason' | 'instanceId'> & {
-  observation?: {url?: string; stdout?: string; stderr?: string; reason?: string}}
+  observation?: {url?: string; stdout?: string; stderr?: string; reason?: string; screen?: {lines: string[]}}}
 
 export function ServicePane({service, api, connected, close}: {service: ServiceView | undefined; api: Api; connected: boolean; close(): void}) {
   const {color} = useTheme(), [error, setError] = useState(''), [stopping, setStopping] = useState(false)
@@ -36,6 +36,6 @@ export function ServiceContent({service}: {service: ServiceView}) {
   return url && service.desired === 'running' && service.status === 'running'
     ? <SiteView key={url} name={service.name} url={url} />
     : <ScrollView {...scroll} accessibilityLabel="Service output" contentContainerStyle={{padding: 24, gap: 12}}>
-      <Text selectable style={{color: color.secondary}}>{[service.reason, observation?.reason, observation?.stdout, observation?.stderr].filter(Boolean).join('\n') || 'No graphical interface is currently available.'}</Text>
+      <Text selectable style={{color: color.secondary, ...(observation?.screen ? {fontFamily: 'monospace'} : {})}}>{[service.reason, observation?.reason, observation?.stdout, observation?.stderr, observation?.screen?.lines.join('\n')].filter(Boolean).join('\n') || 'No graphical interface is currently available.'}</Text>
     </ScrollView>
 }

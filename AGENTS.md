@@ -92,6 +92,24 @@ rationale, primary evidence, and decision criteria.
 
 ## Current development decision: a fresh implementation
 
+Legacy capabilities 8–11 (2026-10-03): mail is a configured Resend adapter whose
+inbound cursor acknowledges the existing Endpoint's stable input admission.
+Keep original pending correspondence in retained Content; never replace it after
+an uncertain acknowledgement or replay an uncertain send. Polling is an ordinary
+scheduled export. Literal reminders use the same Schedules and a State-backed
+notification feed; publication, one claimed OS attempt and human observation are
+different facts. PTY/ConPTY is a mode of Computer's existing process launch,
+presented as a service with one authoritative xterm screen. Human and Tool input
+share that handle. Persistent hosts give services and yielded commands a separate
+OS owner, a private authenticated endpoint and bounded filtered journals. Recovery
+authenticates the original owner and binding; no PID-based adoption, command
+relaunch or stdin replay is allowed. Loss of the owner leaves uncertainty and
+retained observations. Machine Services owns intent; process journals own only
+host observations, and are neither History nor portable checkpoints. Preserve
+the configured sandbox and secret boundary when adding process modes. The
+controlled Windows witness is evals/scenarios/host-capabilities.ts; it does not
+prove live agent quality, real email delivery or that an OS toast was seen.
+
 Builder trajectory repair (2026-10-02): review replanning checks available current
 change dependencies, not unbuilt future components. Completed implementation
 subjects and independent acceptance are distinct; unchanged ready stages must

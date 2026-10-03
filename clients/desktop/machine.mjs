@@ -85,6 +85,15 @@ export class DesktopMachine {
       } catch { /* Check the recorded owner before considering a new writer. */ }
       try { process.kill(saved.pid, 0); throw new Error('The local machine owner is alive but not responding') }
       catch (error) { if (error.code !== 'ESRCH') throw error }
+      // Windows can confirm OS exit just before Node delivers the child's exit
+      // event. Join that exact child before admitting the next history writer.
+      if (this.#child?.pid === saved.pid) {
+        let timer
+        try {await Promise.race([this.#exited, new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error('The previous local machine exit is not yet observed')), 2500)
+        })])} finally {clearTimeout(timer)}
+        active()
+      }
     }
     if (this.#child) throw new Error('The previous local machine has not exited')
     const configuredCredentials = await options.credentials()

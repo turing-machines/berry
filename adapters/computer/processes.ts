@@ -1,16 +1,15 @@
-import { randomUUID } from 'node:crypto'
 import type { Clock } from '../../machine/control/clock.ts'
 import type { Tool, ToolResult } from '../../machine/control/tool.ts'
-import { digest, encode } from '../../machine/memory/value.ts'
+import { address, digest, encode } from '../../machine/memory/value.ts'
 import { Workspace, Refusal } from '../workspace/workspace.ts'
-import { Process } from './process.ts'
+import type { ProcessHandle } from './process.ts'
 import {Computer} from './computer.ts'
 import type {Environment} from '../secrets/vault.ts'
 
 type Invocation = Parameters<Tool['execute']>[1]
 export type Command = Readonly<{ command: string; args?: readonly string[]; cwd?: string; environment?: Environment; timeout?: number; yield_time_ms?: number }>
 export type Input = Readonly<{ session_id: string; chars?: string; end?: boolean; terminate?: boolean; after?: number; yield_time_ms?: number }>
-type Session = Readonly<{ process: Process; cwd: string; deadline: number }>
+type Session = Readonly<{ process: ProcessHandle; cwd: string; deadline: number }>
 
 // The host owns yielded processes. A tool invocation only owns its bounded wait.
 export class Processes {
@@ -23,7 +22,8 @@ export class Processes {
   readonly #computer: Computer
   readonly #clock: Clock
   readonly #sessions = new Map<string, Session>()
-  readonly #live = new Set<Process>()
+  readonly #recovering = new Map<string, Promise<Session>>()
+  readonly #live = new Set<ProcessHandle>()
   readonly #operations = new Map<AbortController, Promise<ToolResult>>()
   readonly #failures: Error[] = []
   #closed = false
@@ -33,7 +33,7 @@ export class Processes {
     this.#workspace = workspace
     this.#computer = computer
     this.#clock = clock
-    this.version = digest(encode({ implementation: 2, platform: this.platform, runtime: this.runtime, workspace: workspace.version, computer: computer.version,
+    this.version = digest(encode({ implementation: 3, platform: this.platform, runtime: this.runtime, workspace: workspace.version, computer: computer.version, durable: computer.durable,
       timeout: 900000, finiteTimeout: 30000, maxWait: Processes.maxWait, bytes: 1048576, finiteBytes: 65536, capacity: 8, retained: 32, grace: 100, cleanup: 1000 }))
   }
 
@@ -49,12 +49,13 @@ export class Processes {
       if (this.#closed) throw new Refusal('Computer is closed')
       if (this.#live.size + this.#starting >= 8) throw new Refusal('Computer process capacity reached')
       let sequence = 0
-      const deadline = this.#clock.now() + timeout
+      let deadline = this.#clock.now() + timeout
+      const session_id = address(call.id)
       this.#starting++
-      let process: Process
-      try {process = await this.#computer.start({ command: args.command, ...(args.args ? { args: args.args } : {}), cwd, timeout,
-        bytes: yielded ? 1048576 : 65536 }, args.environment,
-      yielded ? undefined : async fragment => {
+      let process: ProcessHandle
+      const launch = {command: args.command, ...(args.args ? {args: args.args} : {}), cwd, timeout, bytes: yielded ? 1048576 : 65536}
+      try {process = yielded ? await this.#computer.own('command:' + session_id, launch, args.environment, signal)
+        : await this.#computer.start(launch, args.environment, async fragment => {
         signal.throwIfAborted()
         await call.port?.emit({ id: `${call.id}:${++sequence}`, kind: 'message', content: fragment })
       }, signal)} finally {this.#starting--}
@@ -65,13 +66,14 @@ export class Processes {
       signal.addEventListener('abort', abort, { once: true })
       try {
         await process.ready
+        deadline = process.context?.deadline ?? deadline
         signal.throwIfAborted()
         if (!interactive) await process.write('', true, signal)
         if (!yielded) {
           await process.done
           signal.throwIfAborted()
-          let page = process.read(), stdout = page.stdout, stderr = page.stderr
-          while (page.more) { page = process.read(page.cursor); stdout += page.stdout; stderr += page.stderr }
+          let page = await process.read(), stdout = page.stdout, stderr = page.stderr
+          while (page.more) { page = await process.read(page.cursor); stdout += page.stdout; stderr += page.stderr }
           return { isError: false, content: { stdout, stderr, exitCode: page.exitCode, signal: page.signal,
             timedOut: page.timedOut, truncated: page.truncated } }
         }
@@ -83,7 +85,6 @@ export class Processes {
           if (!ended) throw new Refusal('Retained process capacity reached')
           this.#sessions.delete(ended[0])
         }
-        const session_id = randomUUID()
         this.#sessions.set(session_id, { process, cwd, deadline })
         return { isError: false, content: { session_id, cwd, deadline, ...page } }
       } catch (error) {
@@ -98,10 +99,28 @@ export class Processes {
   write(args: Input, call: Invocation): Promise<ToolResult> {
     return this.#invoke(call, async signal => {
       const wait = this.#wait(args.yield_time_ms)
-      const session = this.#sessions.get(args.session_id)
+      let session = this.#sessions.get(args.session_id)
+      if (!session && this.#computer.durable && /^sha256:[a-f0-9]{64}$/.test(args.session_id)) {
+        let recovering = this.#recovering.get(args.session_id)
+        if (!recovering) {
+          recovering = (async () => {
+            const process = await this.#computer.attach('command:' + args.session_id)
+            if (!process.context || process.context.deadline === null) throw new Refusal('This identity is not a finite command session')
+            const recovered = {process, cwd: process.context.cwd, deadline: process.context.deadline}
+            this.#sessions.set(args.session_id, recovered)
+            if (!process.finished) {
+              this.#live.add(process)
+              void process.done.finally(() => this.#live.delete(process)).catch(() => {})
+            }
+            return recovered
+          })()
+          this.#recovering.set(args.session_id, recovering)
+        }
+        try {session = await recovering} finally {this.#recovering.delete(args.session_id)}
+      }
       if (!session) throw new Refusal('Unknown process session; it may have expired or the host restarted. Do not assume the command completed or retry its effects.')
       const after = args.after ?? 0, process = session.process
-      process.read(after)
+      await process.read(after)
       if (args.terminate && (args.chars || args.end)) throw new Refusal('Termination cannot include process input')
       if (args.terminate) { await process.stop(); await process.done }
       else await process.write(args.chars ?? '', args.end ?? false, signal)

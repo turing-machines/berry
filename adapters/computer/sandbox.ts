@@ -21,6 +21,7 @@ export class DockerSandbox {
   readonly #workspace: string
   readonly #environment: Readonly<Record<string, string>>
   #active = 0
+  #inherited = 0
 
   private constructor(configuration: Configuration, workspace: string, environment: Readonly<Record<string, string>>) {
     this.configuration = Object.freeze(configuration)
@@ -52,8 +53,20 @@ export class DockerSandbox {
     return `Execution uses a Linux Docker sandbox at /workspace, image ${c.image}, network disabled, read-only image, ${c.memoryMB} MiB RAM without swap, ${c.cpus} CPUs, ${c.pids} PIDs, ${c.temporaryMB} MiB temporary filesystem and ${c.fileMB} MiB per-file limit. At most ${c.processes} processes run concurrently. Workspace is the same mounted host directory; its aggregate disk usage is not capped. Absolute workspace arguments are translated; paths embedded in code are not. HTTP ports are not published.`
   }
 
+  get ownerConfiguration() {return {configuration: this.configuration, workspace: this.#workspace, environment: this.#environment}}
+  inherit(count: number) {
+    if (!Number.isSafeInteger(count) || count < 0) throw new Error('Invalid inherited sandbox reservation count')
+    this.#inherited = count
+  }
+  reserve(): () => void {
+    if (this.#active + this.#inherited >= this.configuration.processes) throw new Refusal('Sandbox process capacity reached; inspect existing commands and services before starting more')
+    this.#active++
+    let held = true
+    return () => {if (held) {held = false; this.#active--}}
+  }
+
   async prepare(launch: Launch, environment: Readonly<Record<string, string>>) {
-    if (this.#active >= this.configuration.processes) throw new Refusal('Sandbox process capacity reached; inspect existing commands and services before starting more')
+    if (this.#active + this.#inherited >= this.configuration.processes) throw new Refusal('Sandbox process capacity reached; inspect existing commands and services before starting more')
     const cwd = this.#path(launch.cwd, this.#workspace, '/workspace')
     if (cwd === undefined) throw new Refusal('Sandbox cwd must be inside the configured workspace')
     const name = 'berry-process-' + randomUUID(), c = this.configuration
@@ -68,6 +81,7 @@ export class DockerSandbox {
       '--mount', mount(this.#workspace, '/workspace'), '--workdir', cwd,
       '--user', process.platform === 'win32' ? '1000:1000' : `${process.getuid!()}:${process.getgid!()}`]
     if (launch.program) args.push('--mount', mount(realpathSync(launch.program), '/program', true))
+    if (launch.terminal) args.push('--tty')
     // Caller environment must never configure the Docker client itself (PATH,
     // DOCKER_HOST, loader variables, etc.). A private file supplies only the
     // container environment without exposing values in process arguments.

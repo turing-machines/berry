@@ -13,6 +13,9 @@ import {Computer} from '../adapters/computer/computer.ts'
 import {DockerSandbox, type SandboxConfiguration} from '../adapters/computer/sandbox.ts'
 import {MCP, type MCPConfiguration} from '../adapters/mcp/client.ts'
 import {stateSecrets} from './secrets.ts'
+import {ResendMail, type MailConfiguration} from '../adapters/mail/resend.ts'
+import {mailBinding} from './mail.ts'
+import {Notifications} from './notifications.ts'
 import { processTools, commandPort } from '../adapters/computer/tools.ts'
 import { Browser } from '../adapters/browser/browser.ts'
 import {PublicHttp} from '../adapters/web/http.ts'
@@ -32,6 +35,7 @@ import { dirname, basename, resolve, relative, sep } from 'node:path'
 export async function components(options?: Readonly<{ workspace: string; environment: Readonly<Record<string, string>>; state: string;
   sandbox?: SandboxConfiguration; dockerEnvironment?: Readonly<Record<string, string>>;
   mcp?: readonly MCPConfiguration[];
+  mail?: readonly MailConfiguration[];
   web?: Readonly<{serperKey?: string}>;
   browser?: Readonly<{ headless: boolean; executablePath?: string; cdpEndpoint?: string }> }>,
   renderers:readonly UIRenderer[]=[htmlRenderer,a2uiRenderer,mcpAppRenderer,jsonRenderer]) {
@@ -42,6 +46,7 @@ export async function components(options?: Readonly<{ workspace: string; environ
   let workspace: Workspace | undefined, processes: Processes | undefined, browser: Browser | undefined
   let computer: Computer | undefined
   let mcp: MCP | undefined
+  let mailboxes: readonly ResendMail[] = []
   if (options) {
     workspace = new Workspace(options.workspace)
     // Resolve the existing prefix too: a symlink must not place history in the workspace.
@@ -53,8 +58,10 @@ export async function components(options?: Readonly<{ workspace: string; environ
       throw new Error('Machine state must be outside the workspace')
     }
     const secrets = stateSecrets(physical(resolve(options.state)))
+    if (options.mail !== undefined && (!Array.isArray(options.mail) || options.mail.length > 16)) throw new Error('Configure at most 16 mailboxes')
+    mailboxes = (options.mail ?? []).map(configuration => new ResendMail(configuration, secrets, workspace!))
     const sandbox = options.sandbox ? await DockerSandbox.open(options.sandbox, workspace.root, options.dockerEnvironment ?? options.environment) : undefined
-    computer = new Computer(options.environment, new SystemClock(), secrets, sandbox)
+    computer = new Computer(options.environment, new SystemClock(), secrets, sandbox, physical(resolve(options.state)) + '.processes')
     mcp = new MCP(options.mcp ?? [], computer, workspace, secrets, fetch)
     bindings.push({id: 'mcp', version: mcp.version, tool: mcp.tool})
     bindings.push({id: 'list_secrets', version: secrets.version, tool: secrets.tool})
@@ -76,12 +83,14 @@ export async function components(options?: Readonly<{ workspace: string; environ
   let hosting: Hosting | undefined
   let ui: UIHost | undefined
   let communication: Communication | undefined
+  let notifications: Notifications | undefined
   return { bindings: bindings as readonly Binding[],
     bind: (machine: Machine, grants?: readonly string[], configured?: ConfiguredExecutions): readonly Binding[] => {
       ui = new UIHost(machine, new SystemClock(), renderers)
       hosting = new Hosting(machine, new SystemClock(), workspace, options?.environment, grants, ui.instanceScope, computer)
       communication = new Communication(machine, new SystemClock(), grants ?? [], configured)
-      return [...bindings, ...hosting.bindings, ...ui.bindings, ...instanceTools(machine, ui.instanceScope), ...communication.bindings, ...stateTools(machine.state!, 'user'),
+      notifications = new Notifications(machine, new SystemClock())
+      return [...bindings, notifications.binding, mailBinding(machine, new SystemClock(), mailboxes, grants), ...hosting.bindings, ...ui.bindings, ...instanceTools(machine, ui.instanceScope), ...communication.bindings, ...stateTools(machine.state!, 'user'),
       contextTool({ atCall: machine.queries.atCall.bind(machine.queries), value: machine.value.bind(machine), describeState: machine.describeState.bind(machine) }), ...(workspace ? directoryTools(workspace, Object.freeze({
       admit: machine.admit.bind(machine), export: machine.export.bind(machine),
     })) : [])]
@@ -90,7 +99,7 @@ export async function components(options?: Readonly<{ workspace: string; environ
     code, environment: new Map<string, string>(workspace && processes ? [
       ['host.platform', processes.platform], ['host.runtime', processes.runtime], ['composition.workspace', workspace.root],
     ] : []),
-    get resources() { return [...(browser ? [browser.view] : []), ...(communication ? [communication.resource] : []), ...(hosting ? [hosting.resource, hosting.scheduleResource] : []), ...(ui ? [ui.resource] : [])] }, async close(): Promise<void> {
+    get resources() { return [...(browser ? [browser.view] : []), ...(communication ? [communication.resource] : []), ...(hosting ? [hosting.resource, hosting.scheduleResource] : []), ...(ui ? [ui.resource] : []), ...(notifications ? [notifications.resource] : [])] }, async close(): Promise<void> {
     try { await communication?.observations.close() } finally { try { await ui?.close() } finally { try { await hosting?.schedules.close() } finally { try { await hosting?.resource.close?.() } finally { try { await code.close() } finally {
       try { await browser?.close() } finally { try { await mcp?.close() } finally { try { await processes?.close() } finally { await workspace?.close() } } }
     } } } } }

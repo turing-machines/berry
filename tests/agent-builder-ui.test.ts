@@ -27,7 +27,10 @@ test('shipped Agent Builder creates, tests and revises mixed agents through shar
   const until = async (condition: () => boolean) => {
     const deadline = Date.now() + 15000
     while (Date.now() < deadline) { if (condition()) return; await delay(10) }
-    assert.fail('Development conversation did not reach its expected state: ' + JSON.stringify(client.snapshot()))
+    assert.fail('Development conversation did not reach its expected state: ' + JSON.stringify({client: client.snapshot(),
+      work: fixture.machine.executions.map(item => ({id: item.id, name: item.target.definition.name,
+        outcome: item.outcome, calls: fixture.machine.inspect(item.id).calls.map(call => ({name: call.target?.definition.name,
+          outcome: call.outcome, dispatched: call.dispatched}))}))}))
   }
   const send = async (text: string, expected: string) => {
     const count = client.snapshot().messages.filter(message => message.role === 'assistant' && message.content === expected).length

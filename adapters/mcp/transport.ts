@@ -2,7 +2,7 @@ import type {Transport} from '@modelcontextprotocol/sdk/shared/transport.js'
 import {ReadBuffer, serializeMessage} from '@modelcontextprotocol/sdk/shared/stdio.js'
 import type {JSONRPCMessage} from '@modelcontextprotocol/sdk/types.js'
 import type {Computer} from '../computer/computer.ts'
-import type {Process, Launch} from '../computer/process.ts'
+import type {ProcessHandle, Launch} from '../computer/process.ts'
 import type {Environment} from '../secrets/vault.ts'
 
 // Official SDK framing over the same owned process used by exec and services.
@@ -16,7 +16,7 @@ export class ProcessTransport implements Transport {
   readonly #environment: Environment
   readonly #admission: AbortSignal
   readonly #lifetime = new AbortController()
-  #process: Process | undefined
+  #process: ProcessHandle | undefined
   #reading: Promise<void> | undefined
   #closing: Promise<void> | undefined
   #started = false
@@ -38,7 +38,7 @@ export class ProcessTransport implements Transport {
           buffer.append(Buffer.from(page.stdout))
           for (let message = buffer.readMessage(); message; message = buffer.readMessage()) this.onmessage?.(message)
           cursor = page.cursor
-          process.discard(cursor)
+          await process.discard(cursor)
           if (page.state === 'exited' && !page.more) break
         }
       } catch (error) {

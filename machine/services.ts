@@ -4,11 +4,12 @@ import type { State } from './history/state.ts'
 
 // Admission refusals precede host effects. IO/storage failures remain uncertain.
 export class ServiceRefusal extends Error {}
+export class ServiceUncertain extends Error {}
 
 export type ServiceIO = Readonly<{
   bytes: number
   read(signal: AbortSignal, after?: number): Promise<Readonly<{ cursor: number; content: Json; closed: boolean }>>
-  acknowledge(cursor: number): void
+  acknowledge(cursor: number): void | Promise<void>
   write(chars: string, end: boolean, signal: AbortSignal): Promise<void>
 }>
 export type ServiceHandle = Readonly<{
@@ -24,6 +25,10 @@ export type ServiceDriver = Readonly<{
   recoverable: boolean
   validate(configuration: Json): Promise<void>
   start(id: string, configuration: Json, signal: AbortSignal): Promise<ServiceHandle>
+  // Authenticate and observe the original resource. This operation must never
+  // launch a replacement, even when the previous start had no acknowledgement.
+  recover?(id: string, configuration: Json, signal: AbortSignal, desired: Service['desired']): Promise<ServiceHandle>
+  inspect?(id: string, configuration: Json): Promise<Json | undefined>
 }>
 export type Service = Readonly<{
   id: string
@@ -45,7 +50,7 @@ const serviceId = (requestId: string) => `service:${address(requestId).slice(7)}
 export class Services {
   readonly #state: Store
   readonly #drivers: ReadonlyMap<string, ServiceDriver>
-  readonly #live = new Map<string, { handle: ServiceHandle; lifetime: AbortController; ended?: 'completed' | 'failed' }>()
+  readonly #live = new Map<string, { handle: ServiceHandle; lifetime: AbortController; ended?: 'completed' | 'failed' | 'unknown' }>()
   #records: readonly Service[] = []
   #version = 0
   #opening: Promise<void> | undefined
@@ -83,12 +88,27 @@ export class Services {
         if (new Set(this.#records.map(record => record.id)).size !== this.#records.length) throw new Error('Duplicate retained service')
       }
       for (const record of this.#records) {
-        if (record.desired !== 'running' || record.status === 'completed') continue
         const driver = this.#drivers.get(record.driver)
+        if (record.desired === 'stopped') {
+          if (driver?.version === record.binding && driver.recover && ['starting', 'running', 'unknown'].includes(record.status)) {
+            const lifetime = new AbortController()
+            try {
+              const handle = await driver.recover(record.id, record.configuration, lifetime.signal, 'stopped')
+              void handle.done?.catch(() => {})
+              await handle.close()
+              const {reason: _, ...held} = record
+              await this.#save({...held, status: 'stopped'})
+            } catch (error) {await this.#save({...record, status: 'unknown', reason: error instanceof Error ? error.message : 'Retained stop is unconfirmed'})}
+            finally {lifetime.abort()}
+          }
+          continue
+        }
+        if (record.status === 'completed') continue
         if (!driver || driver.version !== record.binding) {
           await this.#save({ ...record, status: ['starting', 'running', 'unknown'].includes(record.status) ? 'unknown' : 'failed', reason: 'Service driver is unavailable or changed; no replacement was started' })
         } else if (['starting', 'running', 'unknown'].includes(record.status) && !driver.recoverable) {
-          await this.#save({ ...record, status: 'unknown', reason: 'Previous host resource is unconfirmed; no replacement was started' })
+          if (driver.recover) await this.#start(record, driver, true)
+          else await this.#save({ ...record, status: 'unknown', reason: 'Previous host resource is unconfirmed; no replacement was started' })
         } else if (record.restore && (record.status === 'stopped' || driver.recoverable && record.status !== 'failed')) {
           await this.#start(record, driver)
         } else if (driver.recoverable && record.status === 'running') {
@@ -160,7 +180,11 @@ export class Services {
     await this.open()
     return Promise.all(this.#records.map(async record => {
       const live = this.#live.get(record.id)
-      try { return { ...record, ...(live ? { observation: await live.handle.read() } : {}) } }
+      try {
+        const driver = this.#drivers.get(record.driver)
+        const observation = live ? await live.handle.read() : driver?.version === record.binding ? await driver.inspect?.(record.id, record.configuration) : undefined
+        return {...record, ...(observation === undefined ? {} : {observation})}
+      }
       catch (error) { return { ...record, observation: { status: 'failed', reason: error instanceof Error ? error.message : 'Service observation failed' } } }
     }))
   }
@@ -193,23 +217,24 @@ export class Services {
     if (failed?.status === 'rejected') throw failed.reason
   }
 
-  async #start(record: Service, driver: ServiceDriver): Promise<Service> {
+  async #start(record: Service, driver: ServiceDriver, recovery = false): Promise<Service> {
     const { reason: _, ...definition } = record
     await this.#save({ ...definition, status: 'starting' })
     const lifetime = new AbortController()
     try {
-      await driver.validate(record.configuration)
-      const handle = await driver.start(record.id, record.configuration, lifetime.signal)
+      if (!recovery) await driver.validate(record.configuration)
+      const handle = await (recovery ? driver.recover!(record.id, record.configuration, lifetime.signal, record.desired) : driver.start(record.id, record.configuration, lifetime.signal))
       this.#live.set(record.id, { handle, lifetime })
       const ended = (error?: unknown) => {
         if (lifetime.signal.aborted) return
         const live = this.#live.get(record.id)
-        if (live) live.ended = error === undefined ? 'completed' : 'failed'
+        const status = error === undefined ? 'completed' : error instanceof ServiceUncertain ? 'unknown' : 'failed'
+        if (live) live.ended = status
         if (this.#closed) return
         void this.#serialize(async () => {
           const current = this.#records.find(item => item.id === record.id)!
           if (current.desired !== 'running') return
-          await this.#save({...current, status: error === undefined ? 'completed' : 'failed',
+          await this.#save({...current, status,
             ...(error === undefined ? {} : {reason: error instanceof Error ? error.message : 'Service ended with failure'})})
         }).catch(error => { this.#fault = error instanceof Error ? error.message : 'Service recording failed' })
       }
@@ -219,7 +244,7 @@ export class Services {
       lifetime.abort()
       const live = this.#live.get(record.id)
       if (live) { await live.handle.close(); this.#live.delete(record.id) }
-      return this.#save({ ...definition, status: 'failed', reason: error instanceof Error ? error.message : 'Service start failed' })
+      return this.#save({ ...definition, status: recovery || error instanceof ServiceUncertain ? 'unknown' : 'failed', reason: error instanceof Error ? error.message : 'Service start failed' })
     }
   }
 

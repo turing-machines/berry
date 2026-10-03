@@ -10,6 +10,7 @@ export type SiteContent = Readonly<{
   inspect(id: string): Json | Promise<Json>
   policy?: 'embedded' | 'mcp-sandbox'
   clientScript?: string
+  resource?: Readonly<{read(): Promise<Json>; send(input: Json | undefined): Promise<Json>}>
 }>
 
 // An ordinary HTTP origin. The unguessable path grants this site's operations,
@@ -87,6 +88,16 @@ export class Site {
       catch { throw new HTTPError(400, 'Invalid encoded path') }
       if (path.includes('\\') || path.includes('\0') || path.split('/').some(part => part === '..' || part === '.')) throw new HTTPError(400, 'Invalid site path')
       if (path.startsWith('/api/')) {
+        if (path === '/api/resource' && this.#content.resource && !url.search) {
+          if (this.#pending >= 4) throw new HTTPError(429, 'Site request admission is unavailable')
+          this.#pending++
+          try {
+            if (request.method === 'GET') json(await this.#content.resource.read())
+            else if (request.method === 'POST') json(await this.#content.resource.send(await body(request) as Json))
+            else throw new HTTPError(405, 'Method not allowed')
+          } finally {this.#pending--}
+          return
+        }
         if (path === '/api/client.js' && this.#content.clientScript !== undefined && !url.search && request.method === 'GET') {
           response.writeHead(200, {'content-type': 'application/javascript; charset=utf-8'})
           response.end(this.#content.clientScript)

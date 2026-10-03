@@ -62,6 +62,8 @@ components:
   - exec
   - list_secrets
   - mcp
+  - mail
+  - notify
   - write_stdin
   - browser_navigate
   - browser_navigate_back
@@ -145,6 +147,8 @@ permissions:
   - exec
   - list_secrets
   - mcp
+  - mail
+  - notify
   - write_stdin
   - browser_navigate
   - browser_navigate_back

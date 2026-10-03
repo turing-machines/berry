@@ -5,7 +5,24 @@ import type { Clock } from '../../machine/control/clock.ts'
 import { Refusal } from '../workspace/workspace.ts'
 
 type Fragment = Readonly<{ stream: 'stdout' | 'stderr'; text: string }>
-export type Launch = Readonly<{ command: string; args?: readonly string[]; cwd: string; timeout: number | null; bytes: number; inputBytes?: number; program?: string }>
+export type Launch = Readonly<{ command: string; args?: readonly string[]; cwd: string; timeout: number | null; bytes: number; inputBytes?: number; program?: string; terminal?: {cols: number; rows: number} }>
+export type ProcessObservation = Readonly<{stdout: string; stderr: string; cursor: number; more: boolean; state: string;
+  exitCode: number | null; signal: string | number | null; timedOut: boolean; truncated: boolean;
+  screen?: {cols: number; rows: number; x: number; y: number; lines: string[]; ansi: string}; reason?: string; diagnostics?: string}>
+export interface ProcessHandle {
+  readonly context?: {cwd: string; deadline: number | null}
+  readonly ready: Promise<void>
+  readonly done: Promise<void>
+  readonly finished: boolean
+  readonly cleanupFailure: Error | undefined
+  readonly cursor: number
+  read(after?: number): ProcessObservation | Promise<ProcessObservation>
+  observe(after: number, milliseconds: number, signal: AbortSignal): Promise<ProcessObservation>
+  discard(after: number): void | Promise<void>
+  write(chars: string, end: boolean, signal: AbortSignal): Promise<void>
+  resize?(cols: number, rows: number): void | Promise<void>
+  stop(): Promise<void>
+}
 
 // A live host handle and bounded observations. Accepted calls remain in History.
 export class Process {
@@ -33,6 +50,7 @@ export class Process {
   #cleanupFailure: Error | undefined
   #offset = 0
   #bytes = 0
+  #diagnostics = ''
 
   constructor(launch: Launch, environment: Readonly<Record<string, string>>, clock: Clock,
     emit?: (fragment: Fragment) => Promise<void>, filter?: () => {write(text: string): string; end(): string}, cleanup?: () => Promise<void>) {
@@ -74,6 +92,7 @@ export class Process {
         if (!text) return
         this.#bytes += Buffer.byteLength(text)
         const fragment = { stream, text }
+        if (stream === 'stderr') this.#diagnostics = (this.#diagnostics + text).slice(-1024)
         this.#fragments.push(fragment)
         this.#wake()
         await emit?.(fragment)
@@ -134,7 +153,7 @@ export class Process {
       cursor++
     }
     return { ...output, cursor, more: cursor < this.#offset + this.#fragments.length, state: this.#finished ? 'exited' : 'running',
-      exitCode: this.#child.exitCode, signal: this.#child.signalCode, timedOut: this.#timedOut, truncated: this.#truncated }
+      exitCode: this.#child.exitCode, signal: this.#child.signalCode, timedOut: this.#timedOut, truncated: this.#truncated, diagnostics: this.#diagnostics }
   }
 
   // Only an acknowledged consumer may release bytes. Cursors never rewind or

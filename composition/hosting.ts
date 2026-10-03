@@ -1,5 +1,5 @@
 import type { Machine } from '../machine/machine.ts'
-import { Services, ServiceRefusal, type ServiceDriver, type ServiceHandle } from '../machine/services.ts'
+import { Services, ServiceRefusal, ServiceUncertain, type ServiceDriver, type ServiceHandle } from '../machine/services.ts'
 import { ServiceConnections } from './service-connections.ts'
 import { recipientSchema, type Recipient } from '../machine/endpoint.ts'
 import { Schedules, scheduleDefinition, type ScheduleConfiguration } from '../machine/schedules.ts'
@@ -15,13 +15,17 @@ import type { Resource } from '../server/resource.ts'
 import {readResources} from '../machine/resources.ts'
 import {htmlFiles} from '../server/files.ts'
 import { Refusal, type Workspace } from '../adapters/workspace/workspace.ts'
-import { Process } from '../adapters/computer/process.ts'
+import type { ProcessHandle } from '../adapters/computer/process.ts'
 import {Computer} from '../adapters/computer/computer.ts'
 import {validateEnvironment, type Environment} from '../adapters/secrets/vault.ts'
 import { commandProperties } from '../adapters/computer/tools.ts'
 import {directoryBundleLimits} from '../adapters/workspace/directory.ts'
 import {materializeProgram, programEntry} from '../adapters/workspace/program.ts'
 import {resolveInstance, type InstanceScope} from './instance.ts'
+import {Pty} from '../adapters/computer/pty.ts'
+import {terminalView} from './terminal.ts'
+import {OwnerUnavailable} from '../adapters/computer/owner.ts'
+import {dirname} from 'node:path'
 
 const processIOBytes = 1048576
 const instancePresentation: Schema = {type: 'string', enum: ['instance'], description: 'Explicitly attach this service view to the calling instance. The machine resolves its identity from the admitted call; no instance ID is accepted from input. Omit for an independent service. Attachment grants no additional authority and does not couple closing a view to stopping the service.'}
@@ -30,9 +34,10 @@ const processProtocol = 'stdout sends JSONL with exactly {id,content}; id is a n
 const web: ToolDefinition = { name: 'serve', description: 'Serve packaged HTML, CSS, JavaScript and media from an installed composition as an ordinary local website. Optional public native exports are callable over its scoped HTTP API. Returns a durable service identity. No model or conversation is required. Closing its view does not stop serving. Inspect the returned service and open its actual URL to verify readiness and behavior. A listening HTTP service alone does not prove that the interface renders or that its application actions work.',
   input: {type: 'object', properties: {name: {type: 'string'}, root: {type: 'string', description: 'Accepted sha256: installation root containing the site resources, not a workspace path. Use start_service for a workspace server.'},
     index: {type: 'string', description: 'Exact packaged HTML URI, e.g. file:///index.html.'}, scope: instancePresentation, restore: {type: 'boolean', description: 'Restore serving after host restart; defaults to true.'}}, required: ['name', 'root', 'index'], additionalProperties: false}, output: {type: 'object'} }
-const native: ToolDefinition = { name: 'start_service', description: 'Start an independently owned native process in the workspace. It outlives this call and ends on stop, output limit or host shutdown. This is trusted host code, not a sandbox. Failed or uncertain launches are not retried. restore permits a fresh start after confirmed orderly shutdown, never after an uncertain crash. Preserve the returned service ID and inspect_services observations; do not launch another process to poll status. A running process is not proof of HTTP readiness, successful rendering or completion of its task.',
+const native: ToolDefinition = { name: 'start_service', description: 'Start an independently owned native process in the workspace. It outlives this call and ends on stop, output limit or orderly host shutdown. Configured persistent hosts keep a separate authenticated owner and bounded journal across backend crashes; recovery attaches to that original process without relaunch or replay. An unavailable owner leaves explicit uncertainty. This is trusted host code, not a sandbox. Failed or uncertain launches are not retried. restore permits a fresh start after confirmed orderly shutdown, never after an uncertain crash. Preserve the returned service ID and inspect_services observations; do not launch another process to poll status. terminal allocates a shared interactive PTY/ConPTY. A running process is not proof of HTTP readiness, successful rendering or completion of its task.',
   input: {type: 'object', properties: {name: {type: 'string'}, ...commandProperties, restore: {type: 'boolean'}, url: {type: 'string', description: 'Optional HTTP interface served by this process: http://127.0.0.1:<port>/. The start waits up to 30 seconds for this URL to answer and reports ready: true or false in the receipt and in inspections; a spawned process is not a listening server.'},
     scope: instancePresentation,
+    terminal: {type: 'object', description: 'Allocate a shared PTY/ConPTY and one authoritative VT screen. Supply cols (20..240) and rows (5..80), an explicit shell/program and args. The service view and agent use the same terminal. inspect_services exposes the current screen and cursor; connect_service without recipient observes screen revisions, and write_service sends exact UTF-8 keys (for example \\r for Enter). No pipe EOF or separate stderr exists. Cannot combine with url or a JSONL recipient.', properties: {cols: {type: 'integer', minimum: 20, maximum: 240}, rows: {type: 'integer', minimum: 5, maximum: 80}}, required: ['cols', 'rows'], additionalProperties: false},
     program: {type: 'object', description: 'Optional exact retained directory bundle. Materializes private program files for this service; cwd remains the separate mutable workspace. With command, invokes that interpreter with the captured entry as its first argument. Without command, directly executes an executable entry. No dependency download or installation scripts.', properties: {
       root: {type: 'string', description: 'Exact retained directory root, including a content import captured by this composition.'},
       entry: {type: 'string', description: 'Relative slash-separated file path inside that directory, for example server/main.mjs.'},
@@ -113,12 +118,72 @@ export class Hosting {
       const decoded = {...configuration, ...(isObject(recipient) && isReference(recipient.root!) ? {recipient: {...recipient, root: recipient.root.$ref}} : {}),
         ...(isObject(program) && isReference(program.root!) ? {program: {...program, root: program.root.$ref}} : {})}
       validateInput(native, decoded)
-      return decoded as {command?: string; args?: string[]; cwd?: string; environment?: Environment; url?: string; recipient?: Recipient; program?: {root: string; entry: string}}
+      return decoded as {command?: string; args?: string[]; cwd?: string; environment?: Environment; url?: string; recipient?: Recipient; program?: {root: string; entry: string}; terminal?: {cols: number; rows: number}}
     }
-    if (workspace) drivers.push({ name: 'process', version: address({implementation: 'process-service-v1', workspace: workspace.version, computer: computer.version, grants: grants ?? null, bytes: processIOBytes, inputBytes: processIOBytes, diagnostics: 1024, io: true, definition: native}), recoverable: false,
+    const processHandle = async (id: string, configuration: Json, signal: AbortSignal, process: ProcessHandle, cleanup?: () => Promise<void>, accepting = true): Promise<ServiceHandle> => {
+      const args = processConfiguration(configuration)
+      let terminal: Awaited<ReturnType<typeof terminalView>> | undefined
+      try {
+        await process.ready
+        terminal = accepting && args.terminal ? await terminalView(process) : undefined
+        const probe = async (ms: number) => {
+          try {await fetch(args.url!, {signal: AbortSignal.any([signal, AbortSignal.timeout(ms)])}); return true} catch {return false}
+        }
+        let ready = false
+        if (args.url && accepting) {
+          const deadline = clock.now() + 30000
+          while (!process.finished && !ready && clock.now() < deadline) {
+            ready = await probe(2000)
+            if (!ready) await clock.wait(250, signal)
+          }
+        }
+        const project = (screen: NonNullable<Awaited<ReturnType<ProcessHandle['read']>>['screen']>) =>
+          ({cols: screen.cols, rows: screen.rows, x: screen.x, y: screen.y, lines: screen.lines})
+        const handle: ServiceHandle = {read: async () => {
+          const {stdout, stderr, diagnostics, cursor, more, screen, ...observation} = await process.read()
+          return {...observation, cursor, more, stdout: stdout.slice(0, 1024), stderr: diagnostics ?? stderr.slice(-1024),
+            ...(screen ? {screen: project(screen)} : {}), ...(terminal ? {url: terminal.url} : {}),
+            ...(args.url ? {url: args.url, ready: process.finished ? false : (ready ||= await probe(1000))} : {})}
+        }, io: {bytes: processIOBytes,
+          read: async (signal, cursor = process.cursor) => {
+            for (;;) {
+              const page = await process.observe(cursor, 30000, signal)
+              if (page.state === 'unknown') throw new ServiceUncertain(page.reason ?? 'Original process owner is unavailable')
+              if (page.cursor !== cursor || page.state === 'exited') {
+                const {screen, ...observation} = page
+                return {cursor: page.cursor, content: {...observation, ...(screen ? {screen: project(screen)} : {})}, closed: page.state === 'exited' && !page.more}
+              }
+            }
+          }, acknowledge: cursor => process.discard(cursor), write: (chars, end, signal) => process.write(chars, end, signal),
+        }, done: process.done.then(async () => {
+          const result = await process.read()
+          if (result.reason || result.exitCode !== 0 || result.truncated) throw new Error(result.reason ?? (result.truncated ? 'Service output limit reached' : `Service exited with ${result.signal ?? result.exitCode}`))
+        }).catch(error => {if (error instanceof OwnerUnavailable) throw new ServiceUncertain(error.message); throw error}).finally(cleanup),
+          close: async () => {try {await terminal?.close(); await process.stop(); await process.done} finally {await cleanup?.()}}}
+        if (accepting && args.recipient && !process.finished) this.connections.attach(id, handle.io!, signal, args.recipient)
+        return handle
+      } catch (error) {await terminal?.close(); await process.stop(); await process.done.catch(() => {}); await cleanup?.(); throw error}
+    }
+    if (workspace) drivers.push({ name: 'process', version: address({implementation: 'process-service-v2', workspace: workspace.version, computer: computer.version, durable: computer.durable, grants: grants ?? null, bytes: processIOBytes, inputBytes: processIOBytes, diagnostics: 1024, io: true, definition: native}), recoverable: false,
+      ...(computer.durable ? {recover: async (id: string, configuration: Json, signal: AbortSignal, desired: 'running' | 'stopped') => processHandle(id, configuration, signal, await computer.attach(id), undefined, desired === 'running')} : {}),
+      ...(computer.durable ? {inspect: async (id: string) => {
+        try {
+          const journal = await computer.inspect(id)
+          if (!journal) return undefined
+          const {screen, stdout, stderr, ...value} = journal.observation
+          return {...value, stdout: stdout.slice(0, 1024), stderr: stderr.slice(-1024), journal: true,
+            ...(journal.failure ? {reason: journal.failure} : {}),
+            ...(screen ? {screen: {cols: screen.cols, rows: screen.rows, x: screen.x, y: screen.y, lines: screen.lines}} : {}),
+            ...(!journal.finished || journal.cleanupFailure ? {state: 'unknown', reason: journal.cleanupFailure ?? 'Retained observation only; no live owner was authenticated'} : {})}
+        } catch {return {state: 'unknown', reason: 'Retained process journal is unavailable'}}
+      }} : {}),
       validate: async configuration => {
         const args = processConfiguration(configuration)
         validateEnvironment(args.environment ?? [])
+        if (args.terminal) {
+          Pty.dimensions(args.terminal.cols, args.terminal.rows)
+          if (args.url || args.recipient) throw new Refusal('A terminal provides a shared screen, not an HTTP application URL or a JSONL recipient')
+        }
         if (args.url && computer.sandboxed) throw new Refusal('This sandbox publishes no HTTP ports. Use a stdio service or the retained-content serve Tool; no process was started.')
         if (args.recipient) {
           this.connections.validate(args.recipient)
@@ -142,53 +207,16 @@ export class Hosting {
         const args = processConfiguration(configuration)
         const cwd = await workspace.directory(args.cwd ?? '.')
         const program = args.program ? await materializeProgram(await machine.export(args.program.root, directoryBundleLimits), args.program.entry, args.command === undefined, signal) : undefined
-        let diagnostics = ''
-        let process: Process
-        try { process = await computer.start({command: args.command ?? program!.entry,
+        let process: ProcessHandle
+        try { process = await computer.own(id, {command: args.command ?? program!.entry,
           args: [...(program && args.command ? [program.entry] : []), ...(args.args ?? [])], cwd, timeout: null, bytes: processIOBytes, inputBytes: processIOBytes,
-          ...(program ? {program: program.directory} : {})}, args.environment,
-          async fragment => { if (fragment.stream === 'stderr') diagnostics = (diagnostics + fragment.text).slice(-1024) }, signal)
-        } catch (error) { await program?.close(); throw error }
-        try {
-          await process.ready
-          // A declared HTTP interface is probed before the start receipt is returned:
-          // a spawned process is not a listening server, and a model that opened
-          // the URL at once met a refused connection. Readiness is reported, never
-          // assumed, and a slow application still starts with ready:false.
-          const probe = async (ms: number) => {
-            try { await fetch(args.url!, {signal: AbortSignal.any([signal, AbortSignal.timeout(ms)])}); return true } catch { return false }
-          }
-          let ready: boolean | undefined
-          if (args.url) {
-            ready = false
-            const deadline = clock.now() + 30000
-            while (!process.finished && !ready && clock.now() < deadline) {
-              ready = await probe(2000)
-              if (!ready) await clock.wait(250, signal)
-            }
-          }
-          const handle: ServiceHandle = {read: async () => {
-            const {stdout, stderr, cursor: _, more: __, ...observation} = process.read()
-            return {...observation, stdout: stdout.slice(0, 1024), stderr: diagnostics,
-              ...(args.url ? {url: args.url, ready: process.finished ? false : (ready ||= await probe(1000))} : {})}
-          }, io: {
-            bytes: processIOBytes,
-            read: async (signal, cursor = process.cursor) => {
-              for (;;) {
-                const page = await process.observe(cursor, 30000, signal)
-                if (page.cursor !== cursor || page.state === 'exited') return {cursor: page.cursor, content: page, closed: page.state === 'exited' && !page.more}
-              }
-            },
-            acknowledge: cursor => process.discard(cursor),
-            write: (chars, end, signal) => process.write(chars, end, signal),
-          }, done: process.done.then(() => {
-            const result = process.read()
-            if (result.exitCode !== 0 || result.truncated) throw new Error(result.truncated ? 'Service output limit reached' : `Service exited with ${result.signal ?? result.exitCode}`)
-          }).finally(() => program?.close()),
-            close: async () => { try { await process.stop(); await process.done } finally { await program?.close() } }}
-          if (args.recipient) this.connections.attach(id, handle.io!, signal, args.recipient)
-          return handle
-        } catch (error) { await process.stop(); await process.done.catch(() => {}); await program?.close(); throw error }
+          ...(program ? {program: program.directory} : {}), ...(args.terminal ? {terminal: args.terminal} : {})}, args.environment,
+          signal, program ? dirname(program.directory) : undefined)
+        } catch (error) {
+          if (error instanceof OwnerUnavailable) throw new ServiceUncertain(error.message)
+          await program?.close(); throw error
+        }
+        return processHandle(id, configuration, signal, process, computer.durable ? undefined : program?.close)
       },
     })
     this.services = new Services(machine.state, drivers)

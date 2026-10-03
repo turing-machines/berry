@@ -1,0 +1,72 @@
+import assert from 'node:assert/strict'
+import {readFile} from 'node:fs/promises'
+import {join} from 'node:path'
+import type {DesktopSession} from '../windows/session.ts'
+import {buildComposition} from '../../native/build.ts'
+import type {Json} from '../../machine/memory/value.ts'
+
+export default async function run(session: DesktopSession) {
+  await session.connectLocal()
+  const tools = ['notify', 'start_service', 'connect_service', 'write_service', 'stop_service']
+  const source = `---
+name: witness
+description: Exercise literal host contracts without inference.
+language: javascript
+port: {input: true, output: true, limits: {messages: 128, bytes: 1048576, pending: 32}}
+tools: [notify, start_service, connect_service, write_service, stop_service]
+---
+export default async function(input, tools) {
+  if(input.action === 'notice') return tools.notify({title:'Exact reminder',text:'Review the retained report.'})
+  if(input.action === 'start') return tools.start_service(input.configuration)
+  if(input.action === 'write') {
+    const connection = await tools.connect_service({id:input.id})
+    return tools.write_service({connection:connection.connection,chars:input.chars})
+  }
+  return tools.stop_service({id:input.id})
+}`
+  const content = await session.api.admit(buildComposition([{path: 'witness.md', content: source}], 'witness', [], tools), session.signal)
+  const preparation = await session.api.prepare(content, tools, session.signal)
+  let sequence = 0
+  const invoke = async (input: Json) => {
+    const execution = await session.api.invoke(preparation.root, 'witness', 'host-witness-' + ++sequence, session.signal, input)
+    const result = await session.wait(() => session.api.inspect(execution, session.signal), value => value.outcome !== null)
+    assert.equal(result.outcome!.status, 'completed', JSON.stringify(result.outcome))
+    return result.outcome!.content as any
+  }
+  const receipt = await invoke({action: 'notice'})
+  await session.page.getByRole('button', {name: /Notifications \(1\)/}).click()
+  await session.expect(session.page.getByText('Review the retained report.', {exact: true})).toBeVisible()
+  const notice = await session.wait(() => session.api.resource('notifications', session.signal) as Promise<any>, feed => feed.items[0]?.presentation === 'claimed')
+  await session.evidence.json('notice', notice)
+  const script = `require('fs').appendFileSync('launches.txt','once\\n'); if(!process.stdin.isTTY) throw Error('ConPTY required'); process.stdin.setRawMode(true); process.stdout.write('\\x1b[2J\\x1b[3;5HREADY '); process.stdin.on('data',bytes=>process.stdout.write(bytes)); setInterval(()=>{},1000)`
+  const service = await invoke({action: 'start', configuration: {name: 'Witness terminal', command: process.execPath, args: ['-e', script], terminal: {cols: 100, rows: 30}}})
+  const services = () => session.api.resource('services', session.signal) as Promise<any>
+  const contains = (items: any, text: string) => items.items.find((item: any) => item.id === service.id)?.observation?.screen?.lines.join('\n').includes(text)
+  await session.wait(services, items => contains(items, 'READY'))
+  await invoke({action: 'write', id: service.id, chars: 'AGENT_MARK '})
+  await session.page.getByRole('button', {name: 'Resources', exact: true}).click()
+  await session.page.getByRole('button', {name: 'Open Witness terminal', exact: true}).click()
+  const frame = session.page.frameLocator('iframe[title="Witness terminal"]')
+  await session.expect(frame.getByText('Shared terminal', {exact: true})).toBeVisible()
+  await frame.locator('.xterm-helper-textarea').pressSequentially('HUMAN_MARK ', {delay: 20})
+  const terminal = await session.wait(services, items => contains(items, 'AGENT_MARK HUMAN_MARK'))
+  await session.evidence.json('terminal', terminal)
+  const endpoint = JSON.parse(await readFile(join(session.profile, 'machine/connection.json'), 'utf8'))
+  process.kill(endpoint.pid, 'SIGKILL')
+  await session.wait(async () => {try {process.kill(endpoint.pid, 0); return false} catch {return true}}, Boolean)
+  await session.page.evaluate('window.berry.connection()')
+  await session.attachLocal()
+  const recovered = await session.wait(services, items => items.items.find((item: any) => item.id === service.id)?.status === 'running' && contains(items, 'AGENT_MARK HUMAN_MARK'))
+  await invoke({action: 'write', id: service.id, chars: 'AFTER_RESTART'})
+  await session.wait(services, items => contains(items, 'AFTER_RESTART'))
+  const retained = await session.api.resource('notifications', session.signal) as any
+  assert.equal(retained.items[0].id, receipt.id)
+  assert.equal(retained.items[0].presentation, 'claimed')
+  const launches = await readFile(join(session.workspace, 'launches.txt'), 'utf8')
+  await invoke({action: 'stop', id: service.id})
+  let assistantCalls = 0
+  for (const instance of await session.api.instances(session.signal)) if (instance.name === 'assistant')
+    assistantCalls += (await session.api.inspect(instance.executionId, session.signal)).calls.length
+  await session.evidence.json('recovered', recovered)
+  await session.evidence.json('result', {noticeRetained: true, sharedScreen: true, recovered: true, launches, assistantCalls})
+}
