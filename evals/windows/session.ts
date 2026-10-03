@@ -6,6 +6,7 @@ import {Api, TransportError} from '../../clients/shared/api.ts'
 import {Evidence, Redactor} from '../evidence.ts'
 import {setTimeout as delay} from 'node:timers/promises'
 import type {DesktopRuntime} from './platform.ts'
+import type {Json} from '../../machine/memory/value.ts'
 
 export type DesktopConfiguration = {
   runtime: DesktopRuntime; directory: string; source: string; dependencies: string; deadline: number;
@@ -28,6 +29,7 @@ export class DesktopSession {
   #diagnostics: unknown[] = []
   #overflow = false
   #captured = false
+  #hostConfiguration: string | undefined
   readonly #request: typeof fetch = async (input, init) => {
     try { return await fetch(input, init) }
     catch (error) {
@@ -58,11 +60,16 @@ export class DesktopSession {
     if (!value) throw new Error('Missing evaluation credential: ' + name)
     return value
   }
-  async launch() {
+  async launch(hostConfiguration?: Json) {
     this.signal.throwIfAborted()
     if (this.#application) throw new Error('Desktop is already running')
     if (this.#captured) throw new Error('Final desktop evidence is already captured')
     await mkdir(this.workspace, {recursive: true})
+    if (hostConfiguration !== undefined) {
+      this.#hostConfiguration = join(this.profile, 'host-configuration.json')
+      await writeFile(this.#hostConfiguration, JSON.stringify(hostConfiguration), {mode: 0o600})
+      await this.evidence.json(`host-configuration/${this.#launches + 1}`, hostConfiguration)
+    }
     const {_electron} = createRequire(this.#config.runtime.playwright)(this.#config.runtime.playwright) as typeof import('../../clients/app/node_modules/playwright-core/index.js')
     const environment = Object.fromEntries(['PATH', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'PATHEXT', 'COMSPEC']
       .flatMap(key => process.env[key] ? [[key, process.env[key]!]] : []))
@@ -70,7 +77,7 @@ export class DesktopSession {
       acceptDownloads: true,
       args: [`--user-data-dir=${this.profile}`, '--client-port=0'],
       env: {...environment, USERPROFILE: this.profile, HOME: this.profile, APPDATA: join(this.profile, 'roaming'),
-        LOCALAPPDATA: join(this.profile, 'local'), BERRY_SERVER_PORT: '0'}, timeout: Math.min(60000, this.deadline - Date.now())})
+        LOCALAPPDATA: join(this.profile, 'local'), BERRY_SERVER_PORT: '0', ...(this.#hostConfiguration ? {BERRY_HOST_CONFIG: this.#hostConfiguration} : {})}, timeout: Math.min(60000, this.deadline - Date.now())})
     this.#launches++
     // Guest dialogs belong to Berry's browser owner. An observer must not dismiss them.
     this.app.context().on('dialog', () => {})

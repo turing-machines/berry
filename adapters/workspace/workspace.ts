@@ -6,6 +6,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { digest, encode } from '../../machine/memory/value.ts'
 import { buildDirectory, readDirectory, directoryName, DirectoryBudget, directoryAllowance, type Directory, type DirectoryAllowance } from './directory.ts'
 import type { Schema } from '../../machine/control/tool-definition.ts'
+import {WorkspaceDisk} from './disk.ts'
 
 export const workspacePath: Schema = {type: 'string', description: 'Path relative to the workspace root, or an absolute path inside it. Use "." for the root. A relative name such as "workspace" names a child directory, not the root.'}
 
@@ -18,15 +19,17 @@ export class Workspace {
   readonly maxBytes = 1_048_576
   readonly maxTextBytes = 32768
   readonly #identity: string
+  readonly #disk: WorkspaceDisk | undefined
   #writes: Promise<unknown> = Promise.resolve()
 
-  constructor(root: string) {
+  constructor(root: string, capacityMB?: number) {
     this.root = realpathSync(root)
     const stat = statSync(this.root)
     if (!stat.isDirectory()) throw new Error('Workspace must be an existing directory')
     this.#identity = `${stat.dev}:${stat.ino}`
+    this.#disk = capacityMB === undefined ? undefined : new WorkspaceDisk(this.root, capacityMB)
     this.version = digest(encode({ implementation: 1, root: this.root, identity: this.#identity, maxBytes: this.maxBytes,
-      maxTextBytes: this.maxTextBytes, paths: ['relative', 'absolute'] }))
+      maxTextBytes: this.maxTextBytes, paths: ['relative', 'absolute'], ...(this.#disk ? {capacityBytes: this.#disk.bytes} : {}) }))
   }
 
   #resolve(path: string): string {
@@ -38,6 +41,7 @@ export class Workspace {
   }
 
   async path(path: string, absent = false): Promise<string> {
+    this.#disk?.observe()
     const target = this.#resolve(path), rel = relative(this.root, target)
     const root = await lstat(this.root)
     if (!root.isDirectory() || `${root.dev}:${root.ino}` !== this.#identity) throw new Refusal('Workspace root has changed')
@@ -51,6 +55,7 @@ export class Workspace {
         throw error
       })
       if (stat && (stat.isSymbolicLink() || !(stat.isDirectory() || stat.isFile()))) throw new Refusal('Links and special files are not supported')
+      if (stat && this.#disk && stat.dev !== root.dev) throw new Refusal('Path leaves the bounded workspace filesystem')
       if (stat && index < parts.length - 1 && !stat.isDirectory()) throw new Refusal('Parent is not a directory')
     }
     return target
@@ -75,7 +80,7 @@ export class Workspace {
       entries.push({ name: entry.name, type: entry.isDirectory() ? 'directory' : entry.isFile() ? 'file' : entry.isSymbolicLink() ? 'symlink' : 'special' })
     }
     entries.sort((a, b) => compare(a.name, b.name))
-    return { path, entries, truncated }
+    return { path, entries, truncated, ...(this.#disk ? {disk: this.#disk.observe()} : {}) }
   }
 
   async bytes(path: string, signal: AbortSignal, maxBytes = this.maxBytes) {

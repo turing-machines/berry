@@ -92,6 +92,21 @@ rationale, primary evidence, and decision criteria.
 
 ## Current development decision: a fresh implementation
 
+Legacy capabilities 6–7 completion (2026-10-03): an optional sandbox.workspaceMB
+binds the shared workspace to a separately provisioned bounded ext4 filesystem
+on Linux. The OS enforces bytes and inodes for all writers; directory scans and
+per-file limits are not aggregate quotas. Workspace and Docker admission verify
+the original mount; nested mounts are refused, History stays on another filesystem,
+and scripts/workspace-volume.py is an explicit administrator operation, never a
+Tool or automatic migration. MCP configured servers and dynamically admitted
+connections share one adapter and queue. Host mcp.connect policy grants transports
+and tool names; connect may only narrow it. Exact catalogs include connection,
+configuration and grants, so even identical replacements refuse old receipts.
+Dynamic sessions are not automatically restarted or persisted as installation
+defaults. Preserve original schemas, credential destinations and uncertain effects.
+The Windows witness is evals/scenarios/mcp-connections.ts; Linux ext4 and Docker
+enforcement have separate isolated infrastructure tests.
+
 Legacy capabilities 8–11 (2026-10-03): mail is a configured Resend adapter whose
 inbound cursor acknowledges the existing Endpoint's stable input admission.
 Keep original pending correspondence in retained Content; never replace it after

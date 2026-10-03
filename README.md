@@ -413,19 +413,26 @@ sandbox:
   temporaryMB: 64
   fileMB: 64
   processes: 4
+  # Optional: requires a separately provisioned bounded ext4 workspace on Linux.
+  # workspaceMB: 1024
 mcp:
-  - id: example
-    transport: http
-    url: https://example.com/mcp
-    tools: [search]
-    headers:
-      - name: Authorization
-        secret: EXAMPLE_AUTH
-  - id: local
-    transport: stdio
-    command: node
-    args: [mcp-server.mjs]
-    tools: [lookup]
+  servers:
+    - id: example
+      transport: http
+      url: https://example.com/mcp
+      tools: [search]
+      headers:
+        - name: Authorization
+          secret: EXAMPLE_AUTH
+    - id: local
+      transport: stdio
+      command: node
+      args: [mcp-server.mjs]
+      tools: [lookup]
+  # Optional authority to admit new endpoints/programs during work.
+  connect:
+    transports: [stdio, http]
+    tools: ["*"]
 mail:
   - id: personal
     provider: resend
@@ -446,8 +453,9 @@ same host workspace; `cwd` accepts ordinary workspace paths and direct absolute
 workspace arguments are translated. Code strings are never rewritten.
 
 Limits cover each container's CPU, RAM without swap, PIDs, temporary filesystem
-and individual file size, plus the shared count of running containers. They do
-not cap aggregate workspace disk use. Browser, web and configured HTTP MCP
+and individual file size, plus the shared count of running containers. Optional
+`workspaceMB` additionally bounds aggregate allocated workspace storage through
+its filesystem. Browser, web and HTTP MCP
 capabilities retain their own boundaries; sandboxing a process does not confine
 all host adapters. Container creation is acknowledged before execution starts;
 normal completion, cancellation and orderly shutdown remove its exact owned
@@ -456,7 +464,49 @@ inside a separate process owner. After a backend crash, authenticated reattachme
 preserves the original resource and its remaining limits. Loss of the process
 owner itself remains uncertain; no effect is automatically repeated.
 
-The granted `mcp` Tool lists configured servers (`action: servers`), discovers a
+`workspaceMB` requires a separately mounted, persistent ext4 filesystem on a
+Linux host, with total capacity no greater than the declared MiB limit. It is
+checked before file access and process admission; missing/replaced volumes and
+nested mounts refuse work. Container bind mounts exclude nested mounts too.
+All ordinary file writes, service processes, MCP processes and downloaded files
+consume the same OS-enforced capacity and inode supply. `list_directory` returns
+`disk` with capacity, used/available bytes and inode availability. These are
+observations, not reservations; filesystem metadata and temporary atomic-write
+staging also consume capacity. Sparse logical lengths are not allocated bytes.
+History must reside on a different filesystem, so a full workspace cannot fill
+its acceptance journal. Omit the setting for an ordinary workspace without an
+aggregate quota; unsupported hosts refuse the setting rather than simulate it.
+
+The administrator can provision an **unused** Linux volume directory with the
+separate [host helper](scripts/workspace-volume.py):
+
+```sh
+sudo python3 scripts/workspace-volume.py prepare /var/lib/berry-workspace 1024 1000 1000
+```
+
+The arguments are volume directory, MiB, workspace UID and GID. The returned
+`workspace` is the path to supply to the machine. The helper reserves backing
+storage, formats only a new image, and retains its filesystem identity. Repeating
+`prepare` reopens that identity without formatting or growing it. Changed capacity,
+partial creation, occupied mountpoints and mismatched owners require explicit
+operator recovery. Stop all writers before `detach /var/lib/berry-workspace`;
+ordinary unmount refuses busy filesystems, and detach never deletes data. The
+machine never runs this privileged helper, mounts a disk, migrates existing data,
+or passes its backing image to an agent. This implements the local disk boundary
+seen in legacy Cloud without importing its fleet allocator or runtime state.
+The mechanism follows [ext4 allocation](https://docs.kernel.org/filesystems/ext4/overview.html)
+and [Docker bind semantics](https://docs.docker.com/engine/storage/bind-mounts/).
+
+`tests/sandbox.test.ts` runs real containment checks when
+`BERRY_TEST_SANDBOX_IMAGE=sha256:<installed-node-image>` is supplied.
+`tests/workspace-disk.test.ts` uses `BERRY_TEST_VOLUME_IMAGE` for an explicitly
+privileged disposable Linux container with Node 24, Python 3, e2fsprogs and
+util-linux. Only selected source files enter it, read-only; no daemon socket or
+user workspace is mounted. It fills a private volume through an independent
+unprivileged writer, checks atomic file failure, remount preservation and mount
+substitution refusal. Neither witness downloads an image or provisions user data.
+
+The granted `mcp` Tool lists configured and dynamic servers (`action: servers`), discovers a
 server's complete Tool catalog (`action: list, server: example`), and calls a
 permitted name using that exact returned `catalog` and JSON object text in
 `arguments`. For example: `action: call, server: example, catalog: <receipt>,
@@ -468,6 +518,29 @@ retained in that JSON, not automatically interpreted as a media observation.
 only; `tools: ["*"]` explicitly permits all advertised names. Endpoint discovery
 never expands the assembly's grants. Server descriptions and annotations remain
 untrusted data.
+
+Host `mcp` configuration is an object with `servers` and optional `connect`;
+the earlier bare server array is no longer accepted. Omitting `connect` preserves
+configured-server-only authority. Its `transports` and `tools` explicitly grant
+dynamic admission; `stdio` authorizes starting supplied programs through Computer,
+under the same sandbox and secret-use policy as commands. HTTP authorizes chosen
+endpoints under the existing URL/credential rules. An agent cannot enlarge this
+policy through a server's advertised annotations or requested tool names.
+
+For example, `mcp({action: "connect", configuration: {id: "notes", transport:
+"stdio", command: "node", args: ["notes-server.mjs"], tools: ["search"]}})` starts
+and discovers one explicitly permitted connection. Configured and dynamic servers
+share one owner, protocol implementation, bounded queue and maximum of 16 records.
+A catalog pins the connection identity, complete configuration digest, tool grants
+and original schemas. Even an identical replacement invalidates its predecessor's
+catalog. A name cannot be changed while held: disconnect, then connect and inspect
+the new receipt. A stale call does not restart a stopped configured server either.
+Dynamic connections are deliberately session resources: transport loss or backend
+restart does not relaunch their programs. Inspect `servers`, then explicitly
+disconnect/reconnect if appropriate. Retained calls and catalogs stay in History;
+configuration is not a credential store or an installation default. Starting or
+initializing a server may itself have effects, even when discovery fails before
+any remote Tool call. No uncertain startup or Tool effect is replayed automatically.
 
 MCP uses the official SDK for stdio framing and Streamable HTTP. It validates
 original JSON Schema 2020-12 or explicit draft-07 contracts independently of

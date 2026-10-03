@@ -4,6 +4,7 @@ import {ListToolsRequestSchema, CallToolRequestSchema} from '@modelcontextprotoc
 import {appendFileSync} from 'node:fs'
 
 const server = new Server({name: 'controlled-fixture', version: '1'}, {capabilities: {tools: {listChanged: true}}})
+appendFileSync('launches', 'once\n')
 let version = 1
 const tools = () => [
   {name: 'echo', inputSchema: {type: 'object', $defs: {value: {oneOf: [{type: 'string', minLength: version}, {type: 'integer', minimum: 10}]}},

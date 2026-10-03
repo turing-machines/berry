@@ -11,7 +11,7 @@ import {workspaceBuildInput} from './build.ts'
 import { Processes } from '../adapters/computer/processes.ts'
 import {Computer} from '../adapters/computer/computer.ts'
 import {DockerSandbox, type SandboxConfiguration} from '../adapters/computer/sandbox.ts'
-import {MCP, type MCPConfiguration} from '../adapters/mcp/client.ts'
+import {MCP, type MCPOptions} from '../adapters/mcp/client.ts'
 import {stateSecrets} from './secrets.ts'
 import {ResendMail, type MailConfiguration} from '../adapters/mail/resend.ts'
 import {mailBinding} from './mail.ts'
@@ -28,13 +28,13 @@ import { UIHost } from './ui-host.ts'
 import {instanceTools} from './instance.ts'
 import { Communication, type ConfiguredExecutions } from './communication.ts'
 import {htmlRenderer, a2uiRenderer, mcpAppRenderer, jsonRenderer, type UIRenderer} from './ui-renderers.ts'
-import { existsSync, realpathSync } from 'node:fs'
+import { existsSync, realpathSync, statSync } from 'node:fs'
 import { dirname, basename, resolve, relative, sep } from 'node:path'
 
 // Installed host code. An assembly selects these IDs; it cannot import code.
 export async function components(options?: Readonly<{ workspace: string; environment: Readonly<Record<string, string>>; state: string;
   sandbox?: SandboxConfiguration; dockerEnvironment?: Readonly<Record<string, string>>;
-  mcp?: readonly MCPConfiguration[];
+  mcp?: MCPOptions;
   mail?: readonly MailConfiguration[];
   web?: Readonly<{serperKey?: string}>;
   browser?: Readonly<{ headless: boolean; executablePath?: string; cdpEndpoint?: string }> }>,
@@ -48,7 +48,7 @@ export async function components(options?: Readonly<{ workspace: string; environ
   let mcp: MCP | undefined
   let mailboxes: readonly ResendMail[] = []
   if (options) {
-    workspace = new Workspace(options.workspace)
+    workspace = new Workspace(options.workspace, options.sandbox?.workspaceMB)
     // Resolve the existing prefix too: a symlink must not place history in the workspace.
     function physical(path: string): string {
       return existsSync(path) ? realpathSync(path) : resolve(physical(dirname(path)), basename(path))
@@ -57,12 +57,17 @@ export async function components(options?: Readonly<{ workspace: string; environ
     if (!state || state !== '..' && !state.startsWith(`..${sep}`)) {
       throw new Error('Machine state must be outside the workspace')
     }
+    if (options.sandbox?.workspaceMB !== undefined) {
+      let parent = physical(resolve(options.state))
+      while (!existsSync(parent)) parent = dirname(parent)
+      if (statSync(parent).dev === statSync(workspace.root).dev) throw new Error('Machine state must be outside the bounded workspace filesystem so disk exhaustion cannot block History')
+    }
     const secrets = stateSecrets(physical(resolve(options.state)))
     if (options.mail !== undefined && (!Array.isArray(options.mail) || options.mail.length > 16)) throw new Error('Configure at most 16 mailboxes')
     mailboxes = (options.mail ?? []).map(configuration => new ResendMail(configuration, secrets, workspace!))
     const sandbox = options.sandbox ? await DockerSandbox.open(options.sandbox, workspace.root, options.dockerEnvironment ?? options.environment) : undefined
     computer = new Computer(options.environment, new SystemClock(), secrets, sandbox, physical(resolve(options.state)) + '.processes')
-    mcp = new MCP(options.mcp ?? [], computer, workspace, secrets, fetch)
+    mcp = new MCP(options.mcp ?? {}, computer, workspace, secrets, fetch)
     bindings.push({id: 'mcp', version: mcp.version, tool: mcp.tool})
     bindings.push({id: 'list_secrets', version: secrets.version, tool: secrets.tool})
     processes = new Processes(workspace, options.environment, new SystemClock(), computer)

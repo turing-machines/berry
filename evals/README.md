@@ -41,6 +41,14 @@ counts and full machine History. Use the same fixture credential and `--desktop`
 as `preinstalled`. It verifies a claimed OS presentation attempt, not toast
 visibility, and performs no inference or external correspondence.
 
+`evals/scenarios/mcp-connections.ts` checks dynamic MCP on a packaged Windows
+host with an isolated host configuration: denied authority before process start,
+exact catalog replacement, stale-call refusal and no automatic restart of a
+dynamic connection after reopening. It uses the fixture credential and `--desktop`
+without inference or external endpoints. Desktop journeys may pass an explicit
+nonsecret host configuration to `DesktopSession.launch`; the harness retains it
+as evidence and keeps it inside that trial's profile.
+
 `evals/scenarios/startup-stress.ts` measures reopening and resetting isolated
 SQLite histories. Input fields are `records` (up to 100000), `perExecution`
 (one long execution or distributed records), and optional `payloadBytes`

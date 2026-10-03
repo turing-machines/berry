@@ -8,10 +8,11 @@ import {join} from 'node:path'
 import {address} from '../../machine/memory/value.ts'
 import {isObject} from '../../utils/object.ts'
 import {Refusal} from '../workspace/workspace.ts'
+import {WorkspaceDisk} from '../workspace/disk.ts'
 import type {Launch} from './process.ts'
 
-export type SandboxConfiguration = Readonly<{image: string; memoryMB?: number; cpus?: number; pids?: number; temporaryMB?: number; fileMB?: number; processes?: number}>
-type Configuration = Required<SandboxConfiguration>
+export type SandboxConfiguration = Readonly<{image: string; memoryMB?: number; cpus?: number; pids?: number; temporaryMB?: number; fileMB?: number; processes?: number; workspaceMB?: number}>
+type Configuration = Required<Omit<SandboxConfiguration, 'workspaceMB'>> & Pick<SandboxConfiguration, 'workspaceMB'>
 
 // A configured Linux-container boundary. The one Workspace is bind mounted;
 // no copied workspace, secondary file API, daemon socket or host home is exposed.
@@ -20,6 +21,7 @@ export class DockerSandbox {
   readonly configuration: Configuration
   readonly #workspace: string
   readonly #environment: Readonly<Record<string, string>>
+  readonly #disk: WorkspaceDisk | undefined
   #active = 0
   #inherited = 0
 
@@ -27,11 +29,12 @@ export class DockerSandbox {
     this.configuration = Object.freeze(configuration)
     this.#workspace = realpathSync(workspace)
     this.#environment = Object.freeze({...environment})
+    this.#disk = configuration.workspaceMB === undefined ? undefined : new WorkspaceDisk(this.#workspace, configuration.workspaceMB)
     this.version = address({implementation: 'docker-sandbox-v1', configuration, workspace: this.#workspace})
   }
 
   static async open(input: SandboxConfiguration, workspace: string, environment: Readonly<Record<string, string>>) {
-    if (!isObject(input) || Object.keys(input).some(key => !['image', 'memoryMB', 'cpus', 'pids', 'temporaryMB', 'fileMB', 'processes'].includes(key))
+    if (!isObject(input) || Object.keys(input).some(key => !['image', 'memoryMB', 'cpus', 'pids', 'temporaryMB', 'fileMB', 'processes', 'workspaceMB'].includes(key))
       || typeof input.image !== 'string' || !/^(?:sha256:|[^\s@]+@sha256:)[a-f0-9]{64}$/.test(input.image)) throw new Error('Sandbox requires a local immutable image ID or repository@sha256 digest')
     const configuration = {memoryMB: 512, cpus: 1, pids: 64, temporaryMB: 64, fileMB: 64, processes: 4, ...input}
     for (const key of ['memoryMB', 'pids', 'temporaryMB', 'fileMB', 'processes'] as const)
@@ -50,7 +53,7 @@ export class DockerSandbox {
 
   get description(): string {
     const c = this.configuration
-    return `Execution uses a Linux Docker sandbox at /workspace, image ${c.image}, network disabled, read-only image, ${c.memoryMB} MiB RAM without swap, ${c.cpus} CPUs, ${c.pids} PIDs, ${c.temporaryMB} MiB temporary filesystem and ${c.fileMB} MiB per-file limit. At most ${c.processes} processes run concurrently. Workspace is the same mounted host directory; its aggregate disk usage is not capped. Absolute workspace arguments are translated; paths embedded in code are not. HTTP ports are not published.`
+    return `Execution uses a Linux Docker sandbox at /workspace, image ${c.image}, network disabled, read-only image, ${c.memoryMB} MiB RAM without swap, ${c.cpus} CPUs, ${c.pids} PIDs, ${c.temporaryMB} MiB temporary filesystem and ${c.fileMB} MiB per-file limit. At most ${c.processes} processes run concurrently. Workspace is the same mounted host directory; ${this.#disk ? `its aggregate allocated storage is bounded by ${c.workspaceMB} MiB, including filesystem overhead. list_directory reports disk capacity and availability` : 'its aggregate disk usage is not capped'}. Absolute workspace arguments are translated; paths embedded in code are not. HTTP ports are not published.`
   }
 
   get ownerConfiguration() {return {configuration: this.configuration, workspace: this.#workspace, environment: this.#environment}}
@@ -66,13 +69,14 @@ export class DockerSandbox {
   }
 
   async prepare(launch: Launch, environment: Readonly<Record<string, string>>) {
+    this.#disk?.observe()
     if (this.#active + this.#inherited >= this.configuration.processes) throw new Refusal('Sandbox process capacity reached; inspect existing commands and services before starting more')
     const cwd = this.#path(launch.cwd, this.#workspace, '/workspace')
     if (cwd === undefined) throw new Refusal('Sandbox cwd must be inside the configured workspace')
     const name = 'berry-process-' + randomUUID(), c = this.configuration
     const mount = (source: string, target: string, readonly = false) => {
       if (/[\r\n,]/.test(source)) throw new Refusal('Sandbox mount paths must not contain commas or line breaks')
-      return `type=bind,source=${source},target=${target},bind-propagation=rprivate${readonly ? ',readonly' : ''}`
+      return `type=bind,source=${source},target=${target},bind-propagation=rprivate,bind-recursive=disabled${readonly ? ',readonly' : ''}`
     }
     const args = ['create', '--pull=never', '-i', '--init', '--name', name, '--network=none', '--read-only',
       '--cap-drop=ALL', '--security-opt=no-new-privileges', '--memory', c.memoryMB + 'm', '--memory-swap', c.memoryMB + 'm',
@@ -126,7 +130,7 @@ export class DockerSandbox {
     return new Promise((resolve, reject) => {
       execFile('docker', args, {env: this.#environment, timeout: 15000, maxBuffer: 1024 * 1024, windowsHide: true}, (error, stdout, stderr) => {
         if (!error || absent && /No such container:/.test(stderr)) resolve(stdout)
-        else reject(new Error('Docker sandbox operation failed: ' + (error.killed ? 'deadline exceeded' : String(error.code ?? 'unknown'))))
+        else reject(new Error(`Docker sandbox ${args[0]} failed: ` + (error.killed ? 'deadline exceeded' : String(error.code ?? 'unknown'))))
       })
     })
   }

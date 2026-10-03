@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {createServer, type IncomingMessage, type ServerResponse} from 'node:http'
-import {MCP, type MCPConfiguration} from '../adapters/mcp/client.ts'
+import {MCP, type MCPConfiguration, type MCPOptions} from '../adapters/mcp/client.ts'
 import {Computer} from '../adapters/computer/computer.ts'
 import {Workspace} from '../adapters/workspace/workspace.ts'
 import {SecretVault} from '../adapters/secrets/vault.ts'
@@ -15,12 +15,12 @@ import type {ToolResult} from '../machine/control/tool.ts'
 
 const signal = new AbortController().signal
 const payload = (result: ToolResult) => JSON.parse((result.content as {parts: {text: string}[]}).parts[0]!.text)
-async function fixture(t: TestContext, servers: readonly MCPConfiguration[]) {
+async function fixture(t: TestContext, servers: readonly MCPConfiguration[], connect?: MCPOptions['connect']) {
   const path = await mkdtemp(join(tmpdir(), 'berry-mcp-')), root = join(path, 'workspace')
   await mkdir(root)
   const workspace = new Workspace(root), vault = new SecretVault(join(path, 'custody'))
   const computer = new Computer({PATH: process.env.PATH ?? '', ...(process.env.SystemRoot ? {SystemRoot: process.env.SystemRoot} : {})}, new SystemClock(), vault)
-  const mcp = new MCP(servers, computer, workspace, vault, fetch)
+  const mcp = new MCP({servers, ...(connect ? {connect} : {})}, computer, workspace, vault, fetch)
   t.after(async () => {await mcp.close(); await workspace.close(); await rm(path, {recursive: true, force: true})})
   let id = 0
   return {mcp, root, vault, call: (input: unknown) => mcp.tool.execute(input, {id: 'mcp-' + ++id, signal})}
@@ -115,4 +115,92 @@ test('HTTP redirects cannot forward a destination credential', {timeout: 15000},
   const result = await f.call({action: 'list', server: 'redirect'})
   assert.equal(result.isError, true)
   assert.equal(escaped, 0)
+})
+
+const dynamic = (id = 'dynamic'): MCPConfiguration => ({id, transport: 'stdio', command: process.execPath,
+  args: [fileURLToPath(new URL('./fixtures/mcp-server.mjs', import.meta.url))], tools: ['echo', 'uncertain']})
+
+test('dynamic MCP admission requires explicit host authority before starting any program', async t => {
+  const absent = await fixture(t, [])
+  assert.equal((await absent.call({action: 'connect', configuration: dynamic()})).isError, true)
+  await assert.rejects(readFile(join(absent.root, 'launches')), {code: 'ENOENT'})
+  const limited = await fixture(t, [], {transports: ['http'], tools: ['echo']})
+  assert.equal((await limited.call({action: 'connect', configuration: dynamic()})).isError, true)
+  await assert.rejects(readFile(join(limited.root, 'launches')), {code: 'ENOENT'})
+  const restricted = await fixture(t, [], {transports: ['stdio'], tools: ['echo']})
+  assert.equal((await restricted.call({action: 'connect', configuration: dynamic()})).isError, true)
+  assert.equal((await restricted.call({action: 'connect', configuration: {...dynamic(), tools: ['*']}})).isError, true)
+  await assert.rejects(readFile(join(restricted.root, 'launches')), {code: 'ENOENT'})
+  const allowed = await restricted.call({action: 'connect', configuration: {...dynamic(), tools: ['echo']}})
+  assert.equal(allowed.isError, false, JSON.stringify(allowed))
+  assert.deepEqual(payload(allowed).permitted, ['echo'])
+  assert.equal(await readFile(join(restricted.root, 'launches'), 'utf8'), 'once\n')
+})
+
+test('dynamic MCP uses one serialized owner and invalidates old catalogs even when an identical connection returns', {timeout: 30000}, async t => {
+  const f = await fixture(t, [], {transports: ['stdio'], tools: ['*']})
+  const [accepted, duplicate] = await Promise.all([f.call({action: 'connect', configuration: dynamic()}), f.call({action: 'connect', configuration: dynamic()})])
+  assert.equal(accepted.isError, false, JSON.stringify(accepted))
+  assert.equal(duplicate.isError, true)
+  const first = payload(accepted)
+  assert.equal((await f.call({action: 'list', server: 'dynamic'})).isError, false)
+  assert.equal(await readFile(join(f.root, 'launches'), 'utf8'), 'once\n')
+  const invoke = (catalog: string, tool = 'echo') => f.call({action: 'call', server: 'dynamic', catalog, tool, arguments: tool === 'echo' ? '{"value":12}' : '{}'})
+  assert.equal((await invoke(first.catalog)).isError, false)
+  assert.equal((await f.call({action: 'connect', configuration: {...dynamic(), tools: ['*']}})).isError, true, 'No mutation of an accepted connection')
+  await f.call({action: 'disconnect', server: 'dynamic'})
+  assert.equal((await invoke(first.catalog)).isError, true)
+  const second = payload(await f.call({action: 'connect', configuration: dynamic()}))
+  assert.notEqual(second.catalog, first.catalog)
+  assert.notEqual(second.connection, first.connection)
+  assert.equal(second.configuration, first.configuration)
+  assert.equal((await invoke(first.catalog)).isError, true, 'Identical schemas do not authorize a replacement connection')
+  assert.equal(await readFile(join(f.root, 'effects'), 'utf8'), 'echo\n')
+  assert.equal((await invoke(second.catalog)).isError, false)
+  await assert.rejects(invoke(second.catalog, 'uncertain'), /effects may have occurred/)
+  assert.equal((await f.call({action: 'list', server: 'dynamic'})).isError, true)
+  assert.equal((await invoke(second.catalog)).isError, true)
+  assert.equal(await readFile(join(f.root, 'launches'), 'utf8'), 'once\nonce\n', 'No silent restart after a lost reply')
+  assert.equal(await readFile(join(f.root, 'effects'), 'utf8'), 'echo\necho\nuncertain\n')
+  const servers = (await f.call({action: 'servers'})).content as {servers: {state: string}[]}
+  assert.equal(servers.servers[0]!.state, 'closed')
+  await f.call({action: 'disconnect', server: 'dynamic'})
+  assert.deepEqual(((await f.call({action: 'servers'})).content as {servers: unknown[]}).servers, [])
+})
+
+test('a configured MCP call cannot restart its process using a catalog from the lost connection', async t => {
+  const f = await fixture(t, [dynamic('configured')])
+  const first = payload(await f.call({action: 'list', server: 'configured'}))
+  await f.call({action: 'disconnect', server: 'configured'})
+  assert.equal((await f.call({action: 'call', server: 'configured', catalog: first.catalog, tool: 'echo', arguments: '{"value":12}'})).isError, true)
+  assert.equal(await readFile(join(f.root, 'launches'), 'utf8'), 'once\n')
+  const next = payload(await f.call({action: 'list', server: 'configured'}))
+  assert.notEqual(next.catalog, first.catalog)
+})
+
+test('dynamic HTTP configuration, credentials and grants pin the connection despite identical remote schemas', async t => {
+  let effects = 0
+  const url = await listen(t, (request, response) => {
+    if (request.method !== 'POST') {response.writeHead(405).end(); return}
+    let raw = ''
+    request.on('data', chunk => {raw += chunk})
+    request.on('end', () => {
+      const message = JSON.parse(raw)
+      if (message.id === undefined) {response.writeHead(202).end(); return}
+      const result = message.method === 'initialize' ? {protocolVersion: '2025-11-25', capabilities: {tools: {}}, serverInfo: {name: 'same', version: '1'}}
+        : message.method === 'tools/list' ? {tools: [{name: 'echo', inputSchema: {type: 'object'}}]}
+        : {content: [{type: 'text', text: String(++effects)}]}
+      response.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({jsonrpc: '2.0', id: message.id, result}))
+    })
+  })
+  const f = await fixture(t, [], {transports: ['http'], tools: ['*']})
+  const configuration = {id: 'remote', transport: 'http', url, tools: ['echo']}
+  const a = payload(await f.call({action: 'connect', configuration}))
+  await f.call({action: 'disconnect', server: 'remote'})
+  const b = payload(await f.call({action: 'connect', configuration: {...configuration, tools: []}}))
+  assert.notEqual(a.configuration, b.configuration)
+  assert.deepEqual(b.permitted, [])
+  assert.equal((await f.call({action: 'call', server: 'remote', catalog: a.catalog, tool: 'echo', arguments: '{}'})).isError, true)
+  assert.equal((await f.call({action: 'call', server: 'remote', catalog: b.catalog, tool: 'echo', arguments: '{}'})).isError, true)
+  assert.equal(effects, 0)
 })
