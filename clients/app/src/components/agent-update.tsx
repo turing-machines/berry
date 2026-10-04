@@ -3,6 +3,7 @@ import {Text, View} from 'react-native'
 import type {Agent, Api, Preparation} from '../../../shared/api.ts'
 import {useTheme} from '../theme.tsx'
 import {Button} from './button.tsx'
+import {Details} from './collection.tsx'
 
 // Preparation and selection stay server-owned. This view holds only the exact
 // proposal being reviewed; it never rewrites existing instances or their grants.
@@ -45,25 +46,29 @@ export function AgentUpdate({api, agent, connected, updated, launch}: {
       !== JSON.stringify(proposal.after.installation.bindings.find(target => target.id === id))) : []
   return <View style={{gap: 8}}>
     {proposal ? <>
-      <Text style={{color: color.ink, fontWeight: '600'}}>Review agent resources</Text>
-      <Text style={{color: color.secondary}}>The original retained source and permissions are unchanged. This preparation uses the currently applied resources. No agent work has run.</Text>
-      <Text selectable style={{color: color.muted, fontSize: 12}}>Preparation: {proposal.after.root}</Text>
-      {changed.map(id => <Text key={id} selectable style={{color: color.secondary}}>Changed binding: {id}</Text>)}
-      {!!proposal.after.reason && <Text style={{color: color.danger}}>{proposal.after.reason}</Text>}
-      <Text style={{color: color.secondary}}>Existing instances keep their original resources and history. After selecting this preparation, start a new instance to use it. Selection does not migrate ongoing work or prove task quality.</Text>
+      <Text style={{color: color.ink, fontWeight: '600'}}>Review updated setup</Text>
+      <Text style={{color: color.secondary, lineHeight: 22}}>Your agent's instructions and permissions stay the same. This checks its connections without running the agent.</Text>
+      {!proposal.after.available && <Text style={{color: color.danger, lineHeight: 22}}>The new setup is not ready. Check component settings before trying again.</Text>}
+      <Text style={{color: color.secondary, lineHeight: 22}}>The update applies to new work. Earlier conversations keep their original setup and history.</Text>
+      <Details>
+        <Text selectable style={{color: color.secondary, fontSize: 12}}>Preparation: {proposal.after.root}</Text>
+        {changed.map(id => <Text key={id} selectable style={{color: color.secondary, fontSize: 12}}>Changed binding: {id}</Text>)}
+        {!!proposal.after.reason && <Text selectable style={{color: color.secondary, fontSize: 12}}>{proposal.after.reason}</Text>}
+      </Details>
       <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>
-        <Button label={`Use updated resources for ${label}`} disabled={busy || !connected || !proposal.after.available || proposal.after.root === proposal.before.root}
+        <Button label={busy ? 'Updating…' : 'Use updated setup'} accessibilityLabel={`Use updated resources for ${label}`} primary disabled={busy || !connected || !proposal.after.available || proposal.after.root === proposal.before.root}
           onPress={() => {void confirm()}} />
         <Button label="Cancel agent update" disabled={busy} onPress={() => setProposal(undefined)} />
       </View>
-      {proposal.after.root === proposal.before.root && <Text style={{color: color.secondary}}>This agent already uses the current resource contracts.</Text>}
+      {proposal.after.root === proposal.before.root && <Text style={{color: color.secondary}}>This agent is already up to date.</Text>}
     </> : <>
-      <Button label={`Review resource update for ${label}`} icon="refresh-outline" disabled={busy || !connected} onPress={() => {void review()}} />
+      <View style={{alignItems: 'flex-start'}}><Button label={busy ? 'Checking…' : 'Check for updates'} accessibilityLabel={`Review resource update for ${label}`} icon="refresh-outline" disabled={busy || !connected} onPress={() => {void review()}} /></View>
       {selected === selection.preparation && <>
-        <Text style={{color: color.secondary}}>Updated resources selected. Earlier instances and their history are retained.</Text>
-        {launch && <Button label={`Start updated ${label}`} disabled={busy || !connected || !agent.available} onPress={launch} />}
+        <Text style={{color: color.secondary}}>Setup updated. Start new work to use it. Earlier conversations are saved.</Text>
+        {launch && <Button label="Start new work" accessibilityLabel={`Start updated ${label}`} primary disabled={busy || !connected || !agent.available} onPress={launch} />}
       </>}
     </>}
-    {!!error && <Text accessibilityRole="alert" style={{color: color.danger}}>{error}</Text>}
+    {!!error && <View accessibilityRole="alert"><Text style={{color: color.danger}}>The setup could not be updated. Check your components and try again.</Text>
+      <Details><Text selectable style={{color: color.secondary}}>{error}</Text></Details></View>}
   </View>
 }

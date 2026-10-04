@@ -5,6 +5,7 @@ import type { Environment } from '../platform/contracts.ts'
 import { useTheme } from '../theme.tsx'
 import { Button } from './button.tsx'
 import { ComposerStrip } from './attachments.tsx'
+import {Details} from './collection.tsx'
 
 export function Composer({ conversation, state, environment, onHeight }: {
   conversation: Conversation; state: Snapshot; environment: Environment; onHeight(height: number): void
@@ -51,7 +52,12 @@ export function Composer({ conversation, state, environment, onHeight }: {
         {(!busy || !!state.draft.text.trim() || !!state.draft.attachments.length) && <Button label="Send" icon="arrow-up" compact primary disabled={!canSend} onPress={() => { void conversation.send() }} />}
       </View>
       {!!state.draft.attachments.length && <Text style={{ color: color.muted, fontSize: 11, paddingHorizontal: 8 }}>Up to 3 MiB of attachments. Model support depends on your machine.</Text>}
-      {!!agent?.reason && <Text style={{ color: agent.available ? color.secondary : color.danger, fontSize: 13 }}>{agent.reason}</Text>}
+      {!!agent?.reason && <View style={{paddingHorizontal: 8, gap: 2}}>
+        <Text style={{color: color.secondary, fontSize: 13}}>{!agent.available
+          ? 'This conversation is saved, but its original setup is unavailable. You can still read your history.'
+          : 'acceptsInput' in agent && !agent.acceptsInput ? 'This work has ended. Its history is saved.' : 'Some tools need attention. You can review them in agent settings.'}</Text>
+        <Details><Text selectable style={{color: color.secondary, fontSize: 12}}>{agent.reason}</Text></Details>
+      </View>}
       {!!error && <Text accessibilityRole="alert" style={{ color: color.danger, fontSize: 13 }}>{error}</Text>}
     </View>
   </View>

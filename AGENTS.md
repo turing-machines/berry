@@ -104,6 +104,19 @@ rationale, primary evidence, and decision criteria.
 
 ## Current development decision: a fresh implementation
 
+Client navigation (2026-10-04): Agents is the installed launcher; its management
+page owns explicit new-work, connection-update and removal controls. My work is
+the user-facing destination for existing instance, view, service and schedule
+observations, separated into Recent work, Apps & tools and Scheduled. Internal
+addresses and original diagnostics belong behind details. Preserve visible
+unavailability and uncertain results; friendly wording must not imply recovery.
+These are client projections, not new lifecycle or storage owners. Opening saved
+work cannot start a replacement instance, and removal retains earlier history.
+Accepted startup receipts in History keep their work discoverable even when the
+current startup selection is unavailable or removed; a live host pointer is not
+its membership owner.
+The controlled Windows witness is evals/scenarios/client-navigation.ts.
+
 Cloud project boundary (2026-10-04): the user requires a new primary private
 submodule at `cloud/`, backed by `turing-machines/berry-cloud-next`. Develop the
 new Berry Cloud there for both hosted machines and local machines using paid

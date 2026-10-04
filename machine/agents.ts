@@ -87,6 +87,9 @@ export class Agents {
     if (execution.parentCallId !== null || execution.previousExecutionId !== undefined) return false
     const startup = this.#configuration.executionId
     return startup !== undefined && this.#machine.queries.first(startup) === execution.id
+      // The accepted opening survives a missing or removed startup selection.
+      // The current host pointer is not the owner of retained work membership.
+      || /^startup:\d+$/.test(execution.requestId ?? '')
       || /^(conversation|instance):[a-f0-9]{64}$/.test(execution.requestId ?? '')
   }
 

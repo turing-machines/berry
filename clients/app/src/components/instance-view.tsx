@@ -13,6 +13,7 @@ import {Activity} from './activity.tsx'
 import {BrowserPane} from './browser.tsx'
 import {AttachmentViewer, type MediaPart} from './attachments.tsx'
 import {ServiceContent, type ServiceView} from './service.tsx'
+import {displayName} from './collection.tsx'
 
 // An explicit offer opening publishes and mounts through the existing owner UI
 // resource. Launcher and instance presentation use exactly this operation.
@@ -131,7 +132,7 @@ export function InstanceView({api, state, environment, services, close, children
   const responseStatus = outcome ? {completed:'Response completed',cancelled:'Response stopped',failed:'Response failed',deadline:'Time limit reached',unknown:'Response interrupted'}[outcome.status] : undefined
   const status = state.status === 'connected' || state.status === 'connecting' && state.execution
     ? state.execution?.status === 'running' ? 'Working' : failure ? responseStatus
-      : conversation ? 'Conversation' : 'Ready'
+      : agent && !agent.available ? 'History' : conversation ? 'Conversation' : 'Ready'
     : state.status === 'offline' && !state.error ? 'Reconnecting…' : state.status
   const closePanel = () => setPanel(undefined)
   const interfaceContent = service ? <ServiceContent service={service} /> : error ? <View style={{padding:24,gap:12}}>
@@ -149,7 +150,7 @@ export function InstanceView({api, state, environment, services, close, children
     panel.type === 'browser' ? <BrowserPane api={api} resizing={resizing} close={closePanel} />
       : panel.type === 'activity' ? <Activity key={state.executionId} api={api} executionId={state.executionId} close={closePanel} />
         : panel.type === 'interface' ? interfaceContent : viewer : undefined
-  return <WorkArea title={agent?.title??agent?.name??'Berry'} status={status} problem={failure} close={close}
+  return <WorkArea title={agent ? displayName(agent) : 'Berry'} status={status} problem={failure} close={close}
     storage={environment.storage} wide={panel?.type==='interface'||panel?.type==='browser'} auxiliary={auxiliary} actions={<>
       {browserAvailable && <Button label="Browser" icon="globe-outline" compact selected={panel?.type==='browser'} onPress={()=>setPanel(panel?.type==='browser'?undefined:{type:'browser'})} />}
       {interfaceCount>1 && (selected || service) && <Button label="Choose interface" icon="list-outline" compact onPress={()=>{setSelected(undefined);setSelectedService(undefined);if(conversation)setPanel({type:'interface'})}} />}

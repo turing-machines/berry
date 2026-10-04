@@ -130,6 +130,14 @@ disposable example. Stop the server before opening its state with the CLI.
 
 ## Graphical client and desktop
 
+**Agents** is the installed launcher. Each card offers Open and a separate
+management page for new work, connection updates and confirmed removal.
+**My work** separates recent conversations and results, apps and tools, and
+scheduled work. Search and status filters use the existing instance observations;
+opening a saved item does not start replacement work. Internal identifiers and
+original diagnostics are available through details instead of appearing in the
+overview. Removing an agent keeps its earlier instances and history.
+
 The assistant also has [browser tools](docs/BROWSER.md) backed by official
 Playwright MCP. Desktop embeds live Chromium pages in its right-hand dock and preserves
 its site profile outside the installation directory. `npm run test:browser`

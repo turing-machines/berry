@@ -107,7 +107,8 @@ export default async function run(session) {
     assert.equal(service.driver, 'process', 'The requested authored process must own the UI')
     assert.ok(service.configuration.recipient, 'Application IO must belong to the service, surviving its builder')
     const open = async () => {
-      await page.getByRole('button', {name: 'Resources', exact: true}).click()
+      await page.getByRole('button', {name: 'My work', exact: true}).click()
+      await page.getByRole('button', {name: 'Apps & tools', exact: true}).click()
       // Hosting does not install an agent. Open the observed running service.
       const card = page.locator('div').filter({has: page.getByRole('button', {name: `Open ${service.name}`, exact: true})})
         .filter({has: page.getByText('running', {exact: true})})
@@ -190,7 +191,7 @@ export default async function run(session) {
     writeFileSync(join(artifacts, 'chain.json'), JSON.stringify({service, uploads, trace, retainedFiles}, null, 2))
     assert.deepEqual(errors, [])
     result = {...result, status: 'passed', work: work.outcome.content, modelCalls, liveUsage: live, service: service.name,
-      checks: ['user prompt in installed desktop', 'catalog generation and independent classification', 'live and final tokens', 'open hosted application from Resources',
+      checks: ['user prompt in installed desktop', 'catalog generation and independent classification', 'live and final tokens', 'open hosted application from My work',
         'real photo upload', 'authored HTTP process → stdio → native agent → actual catalog vision request',
         'automatic durable diary write and displayed result', 'reload persistence', 'backend restart persistence', 'new photo through restored process']}
     console.log(`PASS ${run}/${count}`)

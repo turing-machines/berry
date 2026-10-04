@@ -135,7 +135,7 @@ export function Surface({api, source, identity, onInstance, autoOpen, conversati
       : value.inputResponse.outcome.status==='completed' ? 'Answer delivered'
       : value.inputResponse.outcome.status==='unknown' ? 'Answer delivery is unconfirmed. See Activity.' : 'Answer delivery failed. See Activity.'}</Text>}
     {!!error && <><Text accessibilityRole="alert" style={{color: color.danger}}>{error}</Text><Button label="Retry interface" onPress={() => setAttempt(value => value + 1)} /></>}
-    {value && !value.current && <Text style={{color: color.muted}}>{value.inputRequest ? 'This question is closed.' : 'Historical revision. Open the current interface in Resources.'}</Text>}
+    {value && !value.current && <Text style={{color: color.muted}}>{value.inputRequest ? 'This question is closed.' : 'This is a saved version. Open the current view in My work, under Apps & tools.'}</Text>}
     {pending.map(item => <View key={item.requestId} style={{gap: 4}}>
       <Text selectable style={{color: color.secondary}}>{value?.inputRequest ? 'Answer' : item.action}: {item.receipt ? 'refused' in item.receipt ? item.receipt.refused : 'Accepted; inspect result' : 'Delivery unconfirmed'}{!value?.inputRequest && ` · ${item.requestId}`}</Text>
       <View style={{flexDirection: 'row', flexWrap: 'wrap'}}>

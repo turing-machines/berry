@@ -69,11 +69,13 @@ test('assembly preinstallation and startup use ordinary selections, preserving r
   const open = async () => openAssembly(state, await buildAssembly(declaration), [], {}, network, runtime)
   const first = await open()
   let oldRoot: string
+  const startupIds: string[] = []
   try {
     assert.equal(first.machine.executions.length, 0, 'Preinstallation itself starts nothing')
     assert.deepEqual(first.machine.selections.map(item => item.id).sort(), ['author', 'desk', 'notes'])
     oldRoot = first.machine.selections.find(item => item.id === 'desk')!.root!
     const id = (await startAssembly(first.machine, first.assembly, Date.now()))!
+    startupIds.push(id)
     assert.deepEqual(await first.machine.run(id), {status: 'completed', content: 'original'})
     const agents = new Agents(first.machine, {entry: first.assembly.entry, limits, executionId: id}, new SystemClock())
     assert.deepEqual(agents.list().map(item => item.name).sort(), ['welcome', 'worker'])
@@ -90,6 +92,7 @@ test('assembly preinstallation and startup use ordinary selections, preserving r
     assert.equal(second.machine.selections.find(item => item.id === 'desk')!.root, oldRoot)
     assert.equal(second.machine.selections.find(item => item.id === 'author')!.root, null)
     const id = (await startAssembly(second.machine, second.assembly, Date.now()))!
+    if (!startupIds.includes(id)) startupIds.push(id)
     assert.deepEqual(await second.machine.run(id), {status: 'completed', content: 'original'})
     const agents = new Agents(second.machine, {entry: second.assembly.entry, limits, executionId: id}, new SystemClock())
     const selected = second.machine.selections.find(item => item.id === 'desk')!
@@ -98,7 +101,13 @@ test('assembly preinstallation and startup use ordinary selections, preserving r
     assert.throws(() => agents.startEntry(undefined, 'removed'), /No default entry is selected/)
   } finally {await second.machine.close()}
   const third = await open()
-  try {assert.equal(await startAssembly(third.machine, third.assembly, Date.now()), undefined)}
+  try {
+    assert.equal(await startAssembly(third.machine, third.assembly, Date.now()), undefined)
+    const agents = new Agents(third.machine, {limits}, new SystemClock())
+    assert.deepEqual(agents.list(), [])
+    assert.deepEqual((await agents.instances()).items.map(item => item.id).sort(), startupIds.sort(), 'Retained startup work stays discoverable without a current startup pointer')
+    for (const id of startupIds) assert.deepEqual((await agents.describe(id)).outcome, {status: 'completed', content: 'original'})
+  }
   finally {await third.machine.close()}
 })
 

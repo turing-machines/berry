@@ -48,6 +48,14 @@ counts and full machine History. Use the same fixture credential and `--desktop`
 as `preinstalled`. It verifies a claimed OS presentation attempt, not toast
 visibility, and performs no inference or external correspondence.
 
+`evals/scenarios/client-navigation.ts` checks the packaged Agents catalog,
+management and update review, My work tabs and search, retained drafts, both
+themes and narrow layout. It disables only the isolated machine's provider to
+verify that saved work stays accessible, diagnostics are disclosed on request,
+and removal requires confirmation without deleting history. Use
+`OPENROUTER_API_KEY=fixture-no-inference`, a completed `--desktop` distribution
+and `--resource eval-laptop`. No inference is allowed.
+
 `evals/scenarios/components.ts` checks General, Components, Secrets tab order and
 sets a controlled credential through the standalone Secrets tab in packaged Settings,
 selects it for OpenRouter, verifies OS-wrapped key custody, applies changes and

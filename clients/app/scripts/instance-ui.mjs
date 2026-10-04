@@ -127,6 +127,7 @@ try {
   await expect(page.getByText(/"value":\["graphics A"\]/)).toBeVisible()
   await page.screenshot({path: join(config.artifacts, 'conversation-a.png')})
   await page.getByRole('button', {name: 'Agents', exact: true}).click()
+  await page.getByRole('button', {name: 'Manage notebook', exact: true}).click()
   await page.getByRole('button', {name: 'New instance of notebook', exact: true}).click()
   await expect(page.getByRole('button', {name: 'Switch to notebook 2', exact: true})).toHaveAttribute('aria-current', 'page')
   await composer.fill('save: conversation B'); await composer.press('Enter')
@@ -191,7 +192,7 @@ try {
   await expect(form.locator('#result')).toContainText('"value":null')
   await page.screenshot({path:join(config.artifacts,'developer-open.png')})
   await api('/executions',{root:config.graphical,entry:'board',requestId:'graphical-only'})
-  await page.getByRole('button',{name:'Resources',exact:true}).click()
+  await page.getByRole('button',{name:'My work',exact:true}).click()
   await page.getByRole('button',{name:'Open instance of board',exact:true}).click()
   await expect(main.locator('iframe[title="Board"]')).toBeVisible()
   await expect(page.frameLocator('iframe[title="Board"]').getByRole('heading',{name:'Graphical workspace',exact:true})).toBeVisible()
@@ -225,7 +226,7 @@ try {
   }
   for (const [index, name] of ['service_conversation', 'service_graphical'].entries()) {
     await api('/executions', {root: config.serviceRoots[index], entry: name, input: config.sites, requestId: name})
-    await page.getByRole('button', {name:'Resources',exact:true}).click()
+    await page.getByRole('button', {name:'My work',exact:true}).click()
     await page.getByRole('button', {name:'Open instance of '+name,exact:true}).click()
     const region = index === 0 ? dock : main
     await expect(region.locator('iframe')).toBeVisible()

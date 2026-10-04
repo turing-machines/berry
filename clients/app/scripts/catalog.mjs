@@ -13,7 +13,8 @@ async function open(){
   await page.getByRole('button',{name:'Connect',exact:true}).click()
   await expect(page.locator('iframe')).toHaveCount(0)
   // Explicit graphical placement keeps draft management; chat is chrome-free.
-  await page.getByRole('button',{name:'Resources',exact:true}).click()
+  await page.getByRole('button',{name:'My work',exact:true}).click()
+  await page.getByRole('button',{name:'Apps & tools',exact:true}).click()
   await page.getByRole('button',{name:'View interface: Catalog form',exact:true}).click()
   await page.getByRole('button',{name:'Open interface: Catalog form',exact:true}).click()
   return page.frameLocator('iframe[title="Catalog form"]')
