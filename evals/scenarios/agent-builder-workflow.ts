@@ -28,7 +28,7 @@ export default scenario({
     const delivered = await deliver(context, driver, conversation, 'create', goal, 'ticket_router')
     const observed: {id: string; outcome: unknown; calls: (string | null)[]}[] = []
     for (const route of routes) {
-      const execution = await driver.invoke(delivered.root, 'ticket_router', route.message, 'route-' + route.id)
+      const execution = await driver.invoke(delivered.root, delivered.entry, route.message, 'route-' + route.id)
       const result = await driver.wait(execution)
       const calls = (await driver.api.calls(execution, context.signal)).calls.map(call => call.name)
       observed.push({id: route.id, outcome: result.outcome, calls})

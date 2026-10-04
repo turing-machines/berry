@@ -31,7 +31,7 @@ const batches: readonly (readonly Item[])[] = [
   [item('c-401', 'Playground rebuilt', 'Volunteers rebuilt the playground on Elm Street with new swings and a climbing frame funded by donations.'),
     item('c-402', 'Night market', 'A monthly night market with food stalls and live music will start on the harbor promenade in July.')],
 ]
-type Schedule = {id: string; status: string; runs: number; executionId?: string; configuration: {name: string; entry: string; input?: {folder?: string}; interval: number}}
+type Schedule = {id: string; status: string; runs: number; executionId?: string; configuration: {name: string; entry: string; root: {$ref: string}; input?: {folder?: string}; interval: number}}
 
 export default scenario({
   id: 'workflow-feed-digest', version: '1', boundary: 'api', modelMode: 'live',
@@ -42,7 +42,7 @@ export default scenario({
     await writeFiles(context, Object.fromEntries(samples.map(value => [`samples/feed/${value.id}.txt`, file(value)])))
     const delivered = await deliver(context, driver, await openBuilder(context, driver), 'create', goal, 'feed_digest')
     const schedules = async () => ((await driver.api.resource('schedules', context.signal)) as {items: Schedule[]}).items
-      .filter(schedule => schedule.configuration.entry === 'feed_digest' && schedule.status === 'active')
+      .filter(schedule => schedule.configuration.entry === delivered.entry && schedule.configuration.root.$ref === delivered.root && schedule.status === 'active')
     const digests = async () => sorted(await readdir(join(context.workspace, 'digests')).catch(() => []))
     const active = await schedules()
     await context.evidence.json('schedule', active)

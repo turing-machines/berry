@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {scenario} from '../scenario.ts'
 import {MachineDriver} from '../drivers/machine.ts'
 import {trajectory} from '../graders/trajectory.ts'
-import {deliver, openBuilder} from './agent-builder/deliver.ts'
+import {deliver, openBuilder, type Delivery} from './agent-builder/deliver.ts'
 
 export default scenario({
   id: 'agent-builder', version: '3', boundary: 'api', modelMode: 'live',
@@ -11,21 +11,21 @@ export default scenario({
   async run(context) {
     const driver = await MachineDriver.open(context, 'assemblies/agent-builder.yaml')
     const conversation = await openBuilder(context, driver)
-    const check = async (root: string, request: string, expected: string) => {
-      const execution = await driver.invoke(root, 'title_helper', '  Berry works  ', request)
+    const check = async (delivery: Delivery, request: string, expected: string) => {
+      const execution = await driver.invoke(delivery.root, delivery.entry, '  Berry works  ', request)
       const result = await driver.wait(execution)
       await context.evidence.json(request, result)
       assert.deepEqual(result.outcome, {status: 'completed', content: expected})
     }
     const first = await deliver(context, driver, conversation, 'create', 'Create and install a small agent named title_helper. It accepts a plain string, trims surrounding whitespace and returns that text in uppercase, prefixed with exactly NOTE: and one space. Use deterministic code for this text operation. It needs no conversation or graphical interface. Verify it before delivery.', 'title_helper')
-    await check(first.root, 'first-use', 'NOTE: BERRY WORKS')
+    await check(first, 'first-use', 'NOTE: BERRY WORKS')
     const second = await deliver(context, driver, conversation, 'revise', 'Revise the same title_helper agent: change the prefix to exactly TITLE: followed by one space. Preserve trimming and uppercase conversion. Update its existing installed entry, and verify the revision.', 'title_helper')
     assert.equal(first.id, second.id, 'A revision updates the same selected entry')
     assert.notEqual(first.root, second.root)
-    await check(second.root, 'revised-use', 'TITLE: BERRY WORKS')
-    await check(first.root, 'retained-use', 'NOTE: BERRY WORKS')
+    await check(second, 'revised-use', 'TITLE: BERRY WORKS')
+    await check(first, 'retained-use', 'NOTE: BERRY WORKS')
     await driver.reopen()
-    await check(second.root, 'restored-use', 'TITLE: BERRY WORKS')
+    await check(second, 'restored-use', 'TITLE: BERRY WORKS')
     await context.evidence.json('acceptance', {passed: true, first, second})
   },
   graders: [trajectory, {id: 'builder-delivery', version: '3', required: true, async assess(evidence) {

@@ -3,7 +3,7 @@ import {setTimeout as delay} from 'node:timers/promises'
 import {scenario} from '../../scenario.ts'
 import {MachineDriver} from '../../drivers/machine.ts'
 import {trajectory} from '../../graders/trajectory.ts'
-import {openBuilder} from '../agent-builder/deliver.ts'
+import {openBuilder, agentEntry} from '../agent-builder/deliver.ts'
 import {checkpointSources} from '../agent-builder/checkpoints.ts'
 import {invoiceAcceptance, invoiceGoal, invoiceSamples} from './invoice-intake.ts'
 
@@ -102,7 +102,7 @@ export default scenario({
     assert.equal(listed.length, 1, 'The delivered workflow is installed under its launcher')
     const root = listed[0]!.selection?.preparation
     assert.ok(root)
-    await invoiceAcceptance(context, driver, {id: 'invoice_intake', version: 0, root, checkpoints: occurrences.length - 1})
+    await invoiceAcceptance(context, driver, {id: 'invoice_intake', version: 0, root, entry: await agentEntry(driver, root, 'invoice_intake', context.signal), checkpoints: occurrences.length - 1})
     await context.evidence.json('continuation', {occurrences: occurrences.length, cadence: realCadence ? 'real' : 'driven'})
   },
   graders: [trajectory, {id: 'unattended-delivery', version: '1', required: true, async assess(evidence) {

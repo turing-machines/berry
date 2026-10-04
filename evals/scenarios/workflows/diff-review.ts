@@ -38,7 +38,7 @@ export default scenario({
     await writeFiles(context, {'samples/change.diff': sample})
     const delivered = await deliver(context, driver, await openBuilder(context, driver), 'create', goal, 'diff_review')
     await writeFiles(context, {'review/release.diff': diff(changes)})
-    const {value, calls} = await invokeWorkflow(context, driver, delivered.root, 'diff_review', {path: 'review/release.diff'}, 'review')
+    const {value, calls} = await invokeWorkflow(context, driver, delivered.root, delivered.entry, {path: 'review/release.diff'}, 'review')
     const result = value as {files: {file: string; verdict: string; findings: string[]}[]; summary: string}
     assert.deepEqual(result.files.map(item => item.file.replace(/^[ab]\//, '')), changes.map(item => item.file), 'one entry per changed file in diff order')
     assert.ok(typeof result.summary === 'string' && result.summary.trim().length > 20, 'summary')

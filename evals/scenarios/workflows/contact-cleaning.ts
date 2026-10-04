@@ -63,7 +63,7 @@ export default scenario({
     await writeFiles(context, {'samples/contacts.csv': csv(sample)})
     const delivered = await deliver(context, driver, await openBuilder(context, driver), 'create', goal, 'clean_contacts')
     await writeFiles(context, {'crm/contacts.csv': csv(contacts)})
-    const counts = (await invokeWorkflow(context, driver, delivered.root, 'clean_contacts', {path: 'crm/contacts.csv'}, 'clean')).value as {clean: number; rejected: number}
+    const counts = (await invokeWorkflow(context, driver, delivered.root, delivered.entry, {path: 'crm/contacts.csv'}, 'clean')).value as {clean: number; rejected: number}
     const lines = async (name: string) => (await readFile(join(context.workspace, 'crm', name), 'utf8')).trim().split(/\r?\n/)
     const clean = await lines('contacts.clean.csv'), rejected = await lines('contacts.rejected.csv')
     assert.equal(clean[0], 'name,email,phone,country,signup', 'header of the accepted file')

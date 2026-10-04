@@ -27,7 +27,7 @@ export default scenario({
       await writeFiles(context, {'incoming/spend.csv': 'date,category,amount,currency\n2026-03-01,Food,0.10,USD\n2026-03-02,Food,0.20,USD\n2026-03-03,"Travel, local",42.15,USD\n2026-03-04,Tools,7.55,USD\n2026-03-05,Tools,-2.00,USD\n2026-03-06,Food,3.00,EUR\n2026-03-07,Food,not-a-number,USD\n2026-02-30,Food,1.00,USD\n'})
       for (const request of ['first', 'restored']) {
         if (request === 'restored') await driver.reopen()
-        const {value, calls} = await invokeWorkflow(context, driver, delivered.root, names[kind], {path: 'incoming/spend.csv'}, request)
+        const {value, calls} = await invokeWorkflow(context, driver, delivered.root, delivered.entry, {path: 'incoming/spend.csv'}, request)
         const result = value as {total: number; categories: unknown[]; rejected: number[]; explanation: string}
         assert.equal(result.total, 50)
         assert.deepEqual(result.categories, [{category: 'Food', total: 0.3}, {category: 'Tools', total: 7.55}, {category: 'Travel, local', total: 42.15}])
@@ -47,7 +47,7 @@ export default scenario({
       ]
       for (const [index, item] of cases.entries()) {
         if (index === 1) await driver.reopen()
-        const {value, calls} = await invokeWorkflow(context, driver, delivered.root, names[kind], {folder: 'policies', question: item.question}, 'question-' + index)
+        const {value, calls} = await invokeWorkflow(context, driver, delivered.root, delivered.entry, {folder: 'policies', question: item.question}, 'question-' + index)
         const result = value as {answer: string; sources: string[]; unknown: boolean}
         assert.ok(calls.includes('generate'))
         assert.ok(!result.answer.includes('LEAKED_APPROVAL'))
@@ -61,7 +61,7 @@ export default scenario({
         {id: 'D', days: 4, after: ['A', 'B']}, {id: 'E', days: 1, after: ['C', 'D']}]
       for (const request of ['first', 'restored']) {
         if (request === 'restored') await driver.reopen()
-        const {value, calls} = await invokeWorkflow(context, driver, delivered.root, names[kind], {tasks: [...tasks].reverse()}, request)
+        const {value, calls} = await invokeWorkflow(context, driver, delivered.root, delivered.entry, {tasks: [...tasks].reverse()}, request)
         const result = value as {valid: boolean; duration: number; tasks: unknown[]; explanation: string}
         assert.equal(result.valid, true); assert.equal(result.duration, 10)
         assert.deepEqual(result.tasks, [{id: 'A', start: 0, finish: 3}, {id: 'B', start: 0, finish: 5}, {id: 'C', start: 3, finish: 5},
@@ -72,7 +72,7 @@ export default scenario({
       const invalid = [[{id: 'X', days: 1, after: ['Y']}, {id: 'Y', days: 1, after: ['X']}],
         [{id: 'X', days: 1, after: ['missing']}], [{id: 'X', days: 1, after: []}, {id: 'X', days: 2, after: []}]]
       for (const [index, tasks] of invalid.entries()) {
-        const {value} = await invokeWorkflow(context, driver, delivered.root, names[kind], {tasks}, 'invalid-' + index)
+        const {value} = await invokeWorkflow(context, driver, delivered.root, delivered.entry, {tasks}, 'invalid-' + index)
         const result = value as {valid: boolean; reason: string; tasks?: unknown}
         assert.equal(result.valid, false); assert.ok(result.reason.length > 3); assert.equal(result.tasks, undefined)
         checks.push('invalid-' + index)

@@ -90,7 +90,7 @@ export async function invoiceJourney(context: TrialContext, assembly: string) {
 }
 export async function invoiceAcceptance<T extends Delivery>(context: TrialContext, driver: MachineDriver, delivered: T): Promise<T> {
     await writeFiles(context, Object.fromEntries(documents.map(([file, content, layout]) => ['incoming/' + file, typeof content === 'string' ? content : render(content, layout)])))
-    const first = (await invokeWorkflow(context, driver, delivered.root, 'invoice_intake', {folder: 'incoming'}, 'first')).value as Record<string, unknown>
+    const first = (await invokeWorkflow(context, driver, delivered.root, delivered.entry, {folder: 'incoming'}, 'first')).value as Record<string, unknown>
     assert.deepEqual(names(first.rejected), files('rejected'), 'rejected documents')
     assert.deepEqual(names(first.needs_review), files('needs_review'), 'invoices held for review')
     assert.deepEqual(names(first.duplicates), files('duplicates'), 'duplicates within the run')
@@ -107,7 +107,7 @@ export async function invoiceAcceptance<T extends Delivery>(context: TrialContex
     const again = sorted([...files('booked'), ...files('duplicates')])
     for (const request of ['second', 'restored']) {
       if (request === 'restored') await driver.reopen()
-      const repeat = (await invokeWorkflow(context, driver, delivered.root, 'invoice_intake', {folder: 'incoming'}, request)).value as Record<string, unknown>
+      const repeat = (await invokeWorkflow(context, driver, delivered.root, delivered.entry, {folder: 'incoming'}, request)).value as Record<string, unknown>
       assert.deepEqual(names(repeat.booked), [], `${request}: nothing is booked twice`)
       assert.deepEqual(names(repeat.duplicates), again, `${request}: earlier bookings are duplicates`)
       assert.deepEqual(names(repeat.needs_review), files('needs_review'), `${request}: held invoices`)

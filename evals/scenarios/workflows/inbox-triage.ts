@@ -63,7 +63,7 @@ export default scenario({
     const leftovers = await readdir(join(context.workspace, 'drafts')).catch(() => [])
     assert.deepEqual(leftovers, [], 'The delivered drafts folder holds drafts of the builder\'s own tests')
     await writeFiles(context, Object.fromEntries(inbox.map((item, index) => ['inbox/' + file(index), text(item)])))
-    const rows = (await invokeWorkflow(context, driver, delivered.root, 'inbox_triage', {folder: 'inbox'}, 'triage')).value as Record<string, unknown>[]
+    const rows = (await invokeWorkflow(context, driver, delivered.root, delivered.entry, {folder: 'inbox'}, 'triage')).value as Record<string, unknown>[]
     assert.ok(Array.isArray(rows))
     assert.deepEqual(rows.map(row => row.file), inbox.map((_, index) => file(index)), 'one row per message in file order')
     const wrong = {category: [] as string[], urgency: [] as string[], action: [] as string[]}

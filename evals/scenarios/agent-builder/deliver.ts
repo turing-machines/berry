@@ -2,7 +2,16 @@ import assert from 'node:assert/strict'
 import type {TrialContext} from '../../scenario.ts'
 import type {MachineDriver} from '../../drivers/machine.ts'
 
-export type Delivery = Readonly<{id: string; version: number; root: string; checkpoints: number}>
+export type Delivery = Readonly<{id: string; version: number; root: string; entry: string; checkpoints: number}>
+
+// Public agent identities do not name implementation routines. Resolve only
+// the exact delivered preparation, including when an older revision is tested.
+export async function agentEntry(driver: Pick<MachineDriver, 'api'>, root: string, agent: string, signal: AbortSignal): Promise<string> {
+  const preparation = (await driver.api.preparations(signal)).find(item => item.root === root)
+  const entry = preparation?.agents[agent]?.entry
+  assert.ok(entry && preparation!.installation.exports.some(item => item.name === entry), `Prepared agent ${agent} has no public entry in ${root}`)
+  return entry
+}
 
 export type Work = {id?: string; name?: string | null; target?: {definition: {name: string}} | null; outcome?: {status: string; content?: unknown} | null}
 export const continuation = (call: Work) => ['develop', 'resume'].includes(call.name ?? call.target?.definition.name ?? '')
@@ -55,7 +64,9 @@ export async function deliver(context: TrialContext, driver: MachineDriver, conv
   const listed = (await driver.api.info(context.signal)).agents.filter(item => item.name === agent && item.selection?.id === receipt.id)
   await context.evidence.json(id + '/agents', listed)
   assert.deepEqual(listed.map(item => item.selection?.preparation), [receipt.preparation], 'The delivered preparation is the one installed launcher entry')
-  return {id: receipt.id, version: receipt.version, root: receipt.preparation, checkpoints: continuations.length - 1}
+  const entry = await agentEntry(driver, receipt.preparation, agent, context.signal)
+  await context.evidence.json(id + '/entry', {root: receipt.preparation, agent, entry})
+  return {id: receipt.id, version: receipt.version, root: receipt.preparation, entry, checkpoints: continuations.length - 1}
 }
 
 export async function openBuilder(context: TrialContext, driver: MachineDriver): Promise<string> {
