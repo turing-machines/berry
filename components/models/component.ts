@@ -5,7 +5,7 @@ import type {ComponentRecord} from '../../machine/components.ts'
 import type {ModelProvider} from '../../machine/models/provider.ts'
 import type {ModelDescriptor, ModelConnection} from '../../machine/models/catalog.ts'
 import type {Clock} from '../../machine/control/clock.ts'
-import type {SecretVault} from '../../adapters/secrets/vault.ts'
+import type {SecretResolver} from '../../machine/secrets.ts'
 import {validateValue} from '../../machine/control/tool-definition.ts'
 
 // The family owns credential resolution, never model-specific wire formats.
@@ -14,7 +14,7 @@ export abstract class ModelComponent extends Component<ComponentContribution> im
   static readonly configuration = {type: 'object' as const, properties: {
     secret: {type: 'string' as const, description: 'Stored credential name. Authorize the destination model:<instance ID>. A selected credential is authoritative; missing access never switches to another account.'},
   }, additionalProperties: false}
-  readonly #custody: SecretVault | undefined
+  readonly #custody: SecretResolver | undefined
   readonly #secret: string | undefined
   #credential: string | undefined
   constructor(id: string, host?: ComponentHost, installation?: ComponentRecord) {

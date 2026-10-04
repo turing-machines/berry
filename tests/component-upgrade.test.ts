@@ -71,5 +71,18 @@ for (const Search of [DuckDuckGoComponent, SerperComponent]) test(`Web ownership
     assert.equal(incompatible.machine.installations[0]!.reason, 'Installed resource is unavailable or changed: web_search')
     assert.deepEqual(incompatible.machine.selections, [selected])
     assert.deepEqual(incompatible.machine.inspect(execution).outcome, outcome)
+    const revised = await incompatible.machine.prepare(await incompatible.machine.export(prepared.installation.package?.$ref ?? prepared.installation.composition.$ref), prepared.installation.permissions)
+    assert.notEqual(revised, prepared.root, 'Changed resource contracts create another exact preparation')
+    const candidate = incompatible.machine.installations.find(item => item.root === revised)!
+    assert.equal(candidate.available, true)
+    assert.deepEqual(candidate.installation.permissions, prepared.installation.permissions)
+    assert.deepEqual(candidate.installation.composition, prepared.installation.composition)
+    assert.deepEqual(incompatible.machine.selections, [selected], 'Review does not select or start the proposal')
+    await incompatible.machine.selectInstallation(selected.id, selected.version, revised)
+    await assert.rejects(incompatible.machine.selectInstallation(selected.id, selected.version, prepared.root), /version conflict/i)
+    const updated = await incompatible.machine.invoke(revised, 'agent', 'after-explicit-update', {...limits, deadline: Date.now() + limits.timeout})
+    assert.deepEqual(await incompatible.machine.run(updated), outcome)
+    assert.equal(incompatible.machine.installations.find(item => item.root === prepared.root)!.available, false, 'Old preparations are never rebound to new semantics')
+    assert.deepEqual(incompatible.machine.inspect(execution).outcome, outcome)
   } finally {await incompatible.machine.close()}
 })

@@ -42,10 +42,19 @@ export async function migrateComponentSelections(manager: ComponentManager, sand
   for (const record of records) {
     const selected = record.selection
     if (!selected) continue
+    const current = manager.packages.find(pkg => pkg.id === selected.package.id && pkg.revision === selected.package.revision && !pkg.release)
+    if (current && (current.credentials || current.secretUses) && !selected.package.credentials && !selected.package.secretUses) {
+      const {credentials: _credentials, secretUses: _uses, ...before} = current
+      if (componentMeaning(before) === componentMeaning(selected.package)) {
+        await manager.select(record.id, record.version, {package: current.id, revision: current.revision, enabled: selected.enabled,
+          dependencies: selected.dependencies, ...(selected.configuration === undefined ? {} : {configuration: selected.configuration})})
+        continue
+      }
+    }
     const declaredDefaults = manager.packages.find(pkg => ['browser', 'mail', 'mcp'].includes(pkg.id)
       && pkg.id === selected.package.id && pkg.revision === selected.package.revision && !pkg.release)
     if (declaredDefaults && selected.package.defaults === undefined) {
-      const {defaults: _defaults, ...before} = declaredDefaults
+      const {defaults: _defaults, credentials: _credentials, secretUses: _uses, ...before} = declaredDefaults
       if (componentMeaning(before) === componentMeaning(selected.package)) {
         await manager.select(record.id, record.version, {package: declaredDefaults.id, revision: declaredDefaults.revision,
           enabled: selected.enabled, dependencies: selected.dependencies,
@@ -55,7 +64,7 @@ export async function migrateComponentSelections(manager: ComponentManager, sand
     }
     const mcp = manager.packages.find(pkg => pkg.id === 'mcp' && pkg.revision === '2' && !pkg.release)
     if (mcp) {
-      const {optionalDependencies: _optional, defaults: _defaults, ...rest} = mcp
+      const {optionalDependencies: _optional, defaults: _defaults, credentials: _credentials, secretUses: _uses, ...rest} = mcp
       if (componentMeaning(selected.package) === componentMeaning({...rest, revision: '1', dependencies: ['computer']})) {
         await manager.select(record.id, record.version, {package: mcp.id, revision: mcp.revision, enabled: selected.enabled,
           dependencies: selected.dependencies, configuration: selected.configuration ?? {}})

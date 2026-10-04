@@ -7,7 +7,7 @@ import type {ComponentRecord} from '../../machine/components.ts'
 export type ResendConfiguration = Readonly<{id: string; address: string; secret: string}>
 
 export class ResendComponent extends MailComponent {
-  static readonly package = {id: 'mail', revision: '2',
+  static readonly package = {credentials: [{path: ['*', 'secret'], destination: 'mail:https://api.resend.com'}], id: 'mail', revision: '2',
     presentation: {name: 'Berry Resend Mail', description: 'Send mail and receive correspondence using Resend accounts.', publisher: 'Berry', version: '2', family: 'mail'}, dependencies: [], capabilities: ['mail'], defaults: [], configuration: {
     type: 'array' as const, description: 'Configured mailboxes. Secret names refer to credential custody; never enter credential values here.', maxItems: 16,
     items: {type: 'object' as const, properties: {id: {type: 'string' as const}, address: {type: 'string' as const},

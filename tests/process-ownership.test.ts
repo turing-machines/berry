@@ -9,7 +9,7 @@ import {pathToFileURL} from 'node:url'
 import {Computer} from '../components/computer/computer.ts'
 import {ownerWrite} from '../components/computer/owner.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
-import {SecretVault} from '../adapters/secrets/vault.ts'
+import {SecretVault} from './fixtures/secrets.ts'
 import {terminalView} from '../components/computer/terminal.ts'
 import {address} from '../machine/memory/value.ts'
 import {Processes} from '../components/computer/processes.ts'
@@ -49,7 +49,7 @@ test('SIGKILL of the backend preserves the original process, filtered journal, I
   await custody.set('WITNESS', 'fixture-retained-secret', ['process'])
   const owners = join(directory, 'owners'), id = 'crash-witness'
   const launch = {command: process.execPath, args: ['-e', `require('fs').appendFileSync('starts','once\\n'); process.stdout.write('READY ' + process.env.KEY + '\\n'); process.stdin.on('data', x => {process.stdout.write(x); if(x.toString().includes('FINISH')) process.exit(0)}); setTimeout(()=>process.exit(2),20000)`], cwd: directory, timeout: 21000, bytes: 1048576}
-  const imports = {computer: pathToFileURL(resolve('components/computer/computer.ts')).href, clock: pathToFileURL(resolve('adapters/clock/system.ts')).href, vault: pathToFileURL(resolve('adapters/secrets/vault.ts')).href}
+  const imports = {computer: pathToFileURL(resolve('components/computer/computer.ts')).href, clock: pathToFileURL(resolve('adapters/clock/system.ts')).href, vault: pathToFileURL(resolve('tests/fixtures/secrets.ts')).href}
   const backendPath = join(directory, 'backend.mjs')
   await writeFile(backendPath, `import {Computer} from ${JSON.stringify(imports.computer)}; import {SystemClock} from ${JSON.stringify(imports.clock)}; import {SecretVault} from ${JSON.stringify(imports.vault)};
 const c = new Computer(${JSON.stringify(environment)},new SystemClock(),new SecretVault(${JSON.stringify(custody.directory)}),undefined,${JSON.stringify(owners)});

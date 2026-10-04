@@ -3,7 +3,7 @@ import {hasKeys, isObject} from '../../utils/object.ts'
 import {InferenceClient, InferenceRefusal} from './client.ts'
 import {InferenceTranscription} from './transcription.ts'
 import type {Json} from '../../machine/memory/value.ts'
-import type {SecretVault} from '../../adapters/secrets/vault.ts'
+import type {SecretResolver} from '../../machine/secrets.ts'
 import type {Binding} from '../../machine/control/step.ts'
 import type {ComponentInstance} from '../../machine/component.ts'
 
@@ -18,7 +18,12 @@ export class TranscriptionProfile implements ComponentProfile {
   static readonly id = 'inference.transcription.v1'
   readonly id = TranscriptionProfile.id
   validate(value: Json): void {definition(value)}
-  bind(name: string, value: Json, connections: Readonly<Record<string, Json>>, secrets: SecretVault, ready: () => Promise<void>): ComponentInstance<Binding> {
+  credentials(value: Json, connections: Readonly<Record<string, Json>>) {
+    const connection = connections[definition(value).connection]
+    if (!isObject(connection) || typeof connection.secret !== 'string' || typeof connection.url !== 'string') throw new Error('Inference credential reference is unavailable')
+    return [{name: connection.secret, destination: new URL(connection.url).origin}]
+  }
+  bind(name: string, value: Json, connections: Readonly<Record<string, Json>>, secrets: SecretResolver, ready: () => Promise<void>): ComponentInstance<Binding> {
     const selected = definition(value), connection = connections[selected.connection]
     if (!isObject(connection) || !hasKeys(connection, ['url', 'secret']) || typeof connection.url !== 'string' || typeof connection.secret !== 'string')
       throw new Error('Inference connection requires {url, secret}; secret is a custody reference')

@@ -8,6 +8,7 @@
   },
   "scripts": {
     "eval": "node --env-file-if-exists=.env scripts/eval.ts",
+    "eval:nightly": "node --env-file-if-exists=.env scripts/eval-nightly.ts",
     "test:configuration:live": "node --env-file-if-exists=.env scripts/configuration-live.ts",
     "test:tool-choice:live": "node --env-file-if-exists=.env scripts/tool-choice-live.ts",
     "start": "node --env-file-if-exists=.env composition/serve.ts",

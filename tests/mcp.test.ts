@@ -8,7 +8,7 @@ import {createServer, type IncomingMessage, type ServerResponse} from 'node:http
 import {MCP, type MCPConfiguration, type MCPOptions} from '../components/mcp/client.ts'
 import {Computer} from '../components/computer/computer.ts'
 import {Workspace} from '../adapters/workspace/workspace.ts'
-import {SecretVault} from '../adapters/secrets/vault.ts'
+import {SecretVault} from './fixtures/secrets.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {Memory, references} from '../machine/memory/memory.ts'
 import type {ToolResult} from '../machine/control/tool.ts'

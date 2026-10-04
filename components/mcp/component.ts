@@ -1,7 +1,7 @@
 import {Component} from '../../machine/component.ts'
 import type {ComponentContribution} from '../contracts.ts'
 import type {Workspace} from '../../adapters/workspace/workspace.ts'
-import type {SecretVault} from '../../adapters/secrets/vault.ts'
+import type {SecretResolver} from '../../machine/secrets.ts'
 import {ComputerComponent} from '../computer/contract.ts'
 import {MCP, type MCPOptions} from './client.ts'
 import type {ComponentHost} from '../host.ts'
@@ -9,7 +9,7 @@ import type {ComponentRecord} from '../../machine/components.ts'
 import {mcpConfigurationSchema} from './configuration.ts'
 
 export class MCPComponent extends Component<ComponentContribution> {
-  static readonly package = {id: 'mcp', revision: '2',
+  static readonly package = {secretUses: ['mcp:*', 'process'], id: 'mcp', revision: '2',
     presentation: {name: 'Berry MCP Connections', description: 'Connect configured MCP servers over HTTP or a managed process.', publisher: 'Berry', version: '2', family: 'integration'}, dependencies: [], optionalDependencies: ['computer'], capabilities: ['mcp'], defaults: {}, configuration: {
     type: 'object' as const, description: 'Configured MCP connections and the explicit policy for adding connections. Credential values stay in custody.', properties: {
       servers: {type: 'array' as const, maxItems: 16, items: mcpConfigurationSchema},
@@ -17,7 +17,7 @@ export class MCPComponent extends Component<ComponentContribution> {
         tools: {type: 'array' as const, maxItems: 128, items: {type: 'string' as const}}}, required: ['transports', 'tools'], additionalProperties: false},
     }, additionalProperties: false}}
   readonly #workspace: Workspace | undefined
-  readonly #custody: SecretVault | undefined
+  readonly #custody: SecretResolver | undefined
   readonly #computer: ComputerComponent | undefined
   readonly #configuration: MCPOptions
   #client: MCP | undefined

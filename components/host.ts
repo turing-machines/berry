@@ -2,17 +2,18 @@ import type {Component} from '../machine/component.ts'
 import type {ComponentPackage, ComponentRecord} from '../machine/components.ts'
 import type {ComponentContribution} from './contracts.ts'
 import type {Workspace} from '../adapters/workspace/workspace.ts'
-import type {SecretVault} from '../adapters/secrets/vault.ts'
+import type {SecretResolver, SecretKeyProtection} from '../machine/secrets.ts'
 import type {Clock} from '../machine/control/clock.ts'
 import type {SandboxConfiguration} from './sandbox/contract.ts'
 import type {ModelProvider} from '../machine/models/provider.ts'
 import type {BindingContext} from './contracts.ts'
 
-// Bootstrap facilities and host constraints are not installation preferences.
-// They are explicit constructor dependencies and cannot be changed through UI.
+// Foundational host facilities plus a consumer-only, installation-scoped resolver.
+// Storage implementations are selected and activated through ComponentScope.
 export type ComponentHost = Readonly<{
   workspace?: Workspace
-  secrets?: SecretVault
+  secrets?: SecretResolver
+  keyProtection?: SecretKeyProtection
   clock: Clock
   environment: Readonly<Record<string, string>>
   state?: string

@@ -1,3 +1,4 @@
+import type {SecretStore} from '../machine/secrets.ts'
 import type {Binding} from '../machine/control/step.ts'
 import type {ComponentInstance} from '../machine/component.ts'
 import type {StateValue} from '../machine/history/state.ts'
@@ -32,6 +33,7 @@ export type BindingContext = Readonly<{machineId: string; content: ComponentCont
 export type BoundComponent = Readonly<{bindings: readonly Binding[]; resources?: readonly Resource[];
   scope?(id: string, connections: readonly string[]): Binding}>
 export type ComponentContribution = Readonly<{
+  secrets?: SecretStore
   environment?: Readonly<Record<string, string>>
   views?: readonly ComponentView[]
   providers?: readonly ModelProvider[]

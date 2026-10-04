@@ -1,5 +1,5 @@
 import type {ComponentContent} from './contracts.ts'
-import {ComponentManager, readComponentDescriptor, componentMeaning, type ComponentPackage, type ComponentRecord, type ComponentPresentation} from '../machine/components.ts'
+import {ComponentManager, readComponentDescriptor, componentMeaning, type ComponentPackage, type ComponentRecord, type ComponentPresentation, type ComponentCredential} from '../machine/components.ts'
 import {packageContent} from '../machine/package.ts'
 import {importBundle, exportBundle} from '../machine/memory/bundle.ts'
 import {reference, isReference, type Reference} from '../machine/memory/memory.ts'
@@ -7,7 +7,7 @@ import {address, immutable, type Json} from '../machine/memory/value.ts'
 import {hasKeys, isObject} from '../utils/object.ts'
 import {readPackageSource, verifyPackageBytes} from '../adapters/packages/source.ts'
 import type {ComponentProfile} from './profile.ts'
-import type {SecretVault} from '../adapters/secrets/vault.ts'
+import type {SecretResolver} from '../machine/secrets.ts'
 import type {Services} from '../machine/services.ts'
 import type {BoundComponent} from './contracts.ts'
 import type {Resource} from '../server/resource.ts'
@@ -21,10 +21,10 @@ import {directoryBundleLimits, readDirectory} from '../adapters/workspace/direct
 
 export type ModuleDefinition = Readonly<{implementation: 'host-module-v1'; program: Reference; entry: string;
   dependencies: readonly string[]; capabilities: readonly string[]; presentation: ComponentPresentation;
-  configuration?: Schema; defaults?: Json; optionalDependencies?: readonly string[]; contracts?: readonly string[]}>
+  credentials?: readonly ComponentCredential[]; secretUses?: readonly string[]; configuration?: Schema; defaults?: Json; optionalDependencies?: readonly string[]; contracts?: readonly string[]}>
 
 type Definition = Readonly<{implementation: 'component-v1';
-  configuration?: Schema;
+  credentials?: readonly ComponentCredential[]; secretUses?: readonly string[]; configuration?: Schema;
   presentation?: ComponentPresentation;
   defaults?: Json;
   optionalDependencies?: readonly string[]; contracts?: readonly string[];
@@ -40,7 +40,7 @@ export function readComponentPackage(bytes: Uint8Array, profiles: readonly Compo
   const value = memory.get(content.root)
   if (isObject(value) && value.implementation === 'host-module-v1') {
     if (!hasKeys(value, ['implementation', 'program', 'entry', 'dependencies', 'capabilities', 'presentation',
-      ...['configuration', 'defaults', 'contracts', 'optionalDependencies'].filter(key => key in value)])
+      ...['configuration', 'defaults', 'contracts', 'optionalDependencies', 'credentials', 'secretUses'].filter(key => key in value)])
       || !isReference(value.program!) || typeof value.entry !== 'string' || !value.entry.endsWith('.mjs')) throw new Error('Host modules require an exact program directory and an ESM .mjs entry')
     const bytes = exportBundle(memory, value.program.$ref, directoryBundleLimits)
     programEntry(bytes, value.entry, false)
@@ -48,13 +48,15 @@ export function readComponentPackage(bytes: Uint8Array, profiles: readonly Compo
     const definition = immutable(value) as ModuleDefinition
     const descriptor = readComponentDescriptor({id: content.package.name, revision: root, release: reference(root), execution: 'host-module-v1',
       dependencies: definition.dependencies, capabilities: definition.capabilities, presentation: definition.presentation,
+      ...(definition.credentials ? {credentials: definition.credentials} : {}),
+      ...(definition.secretUses ? {secretUses: definition.secretUses} : {}),
       ...(definition.configuration ? {configuration: definition.configuration} : {}),
       ...(definition.optionalDependencies ? {optionalDependencies: definition.optionalDependencies} : {}),
       ...(definition.contracts ? {contracts: definition.contracts} : {}),
       ...(definition.defaults !== undefined ? {defaults: definition.defaults} : {})})
     return {descriptor, definition, distribution: content.package}
   }
-  if (!isObject(value) || !hasKeys(value, ['implementation', 'dependencies', 'services', 'capabilities', ...['configuration', 'views', 'presentation', 'defaults', 'contracts', 'optionalDependencies'].filter(key => key in value)]) || value.implementation !== 'component-v1'
+  if (!isObject(value) || !hasKeys(value, ['implementation', 'dependencies', 'services', 'capabilities', ...['configuration', 'views', 'presentation', 'defaults', 'contracts', 'optionalDependencies', 'credentials', 'secretUses'].filter(key => key in value)]) || value.implementation !== 'component-v1'
     || !Array.isArray(value.dependencies) || value.dependencies.length > 32 || value.dependencies.some(item => typeof item !== 'string' || !item)
     || new Set(value.dependencies).size !== value.dependencies.length
     || !isObject(value.services) || Object.keys(value.services).length > 8 || !isObject(value.capabilities) || Object.keys(value.capabilities).length > 64)
@@ -80,11 +82,14 @@ export function readComponentPackage(bytes: Uint8Array, profiles: readonly Compo
   const definition = immutable(value) as Definition
   const descriptor = readComponentDescriptor({id: content.package.name, revision: root, release: reference(root),
     dependencies: definition.dependencies, capabilities: Object.keys(value.capabilities),
+    ...(definition.credentials ? {credentials: definition.credentials} : {}),
+    ...(definition.secretUses ? {secretUses: definition.secretUses} : {}),
     ...(definition.configuration ? {configuration: definition.configuration} : {}),
     ...(definition.presentation ? {presentation: definition.presentation} : {}),
     ...(definition.optionalDependencies ? {optionalDependencies: definition.optionalDependencies} : {}),
-      ...(definition.contracts ? {contracts: definition.contracts} : {}),
+    ...(definition.contracts ? {contracts: definition.contracts} : {}),
     ...(definition.defaults !== undefined ? {defaults: definition.defaults} : {})})
+  if (descriptor.contracts?.includes('secret-store-v1')) throw new Error('Secret storage requires a trusted host module that contributes SecretStore; declarative execution profiles do not provide custody')
   return {descriptor, definition, distribution: content.package}
 }
 
@@ -107,11 +112,11 @@ export class PackageComponent extends Component<BoundComponent> {
   readonly #machine: ComponentContent
   readonly #record: ComponentRecord
   readonly #profiles: readonly ComponentProfile[]
-  readonly #secrets: SecretVault
+  readonly #secrets: (uses: readonly Readonly<{name: string; destination: string}>[]) => SecretResolver
   readonly #clock: Clock
   readonly #services: Services | undefined
   constructor(machine: ComponentContent, record: ComponentRecord, profiles: readonly ComponentProfile[],
-    secrets: SecretVault, clock: Clock, services?: Services) {
+    secrets: (uses: readonly Readonly<{name: string; destination: string}>[]) => SecretResolver, clock: Clock, services?: Services) {
     super(record.id)
     this.#machine = machine; this.#record = record; this.#profiles = profiles
     this.#secrets = secrets; this.#clock = clock; this.#services = services
@@ -149,8 +154,10 @@ export class PackageComponent extends Component<BoundComponent> {
       })()
     }
     const bindings = Object.entries(definition.capabilities).map(([name, capability]) => {
-      const instance = profiles.find(profile => profile.id === capability.profile)!.bind(
-      record.id + '.' + name, capability.definition, connections, secrets, async () => {
+      const profile = profiles.find(profile => profile.id === capability.profile)!
+      const resolver = secrets(profile.credentials?.(capability.definition, connections) ?? [])
+      const instance = profile.bind(
+      record.id + '.' + name, capability.definition, connections, resolver, async () => {
         if (capability.service) {
           await open(capability.service)
           const owner = owners.get(capability.service)!

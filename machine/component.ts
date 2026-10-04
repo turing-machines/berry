@@ -23,7 +23,7 @@ type CapturedComponent = Readonly<{key: Component<unknown>; id: string; dependen
 // order; cleanup happens once in reverse order, including after partial failure.
 // Closing cannot recreate a failed component or retry an uncertain external effect.
 export class ComponentScope {
-  readonly #order: readonly CapturedComponent[]
+  readonly #order: CapturedComponent[] = []
   readonly #values = new Map<Component<unknown>, unknown>()
   readonly #pending = new Map<Component<unknown>, Promise<unknown>>()
   readonly #started = new Set<Component<unknown>>()
@@ -33,8 +33,13 @@ export class ComponentScope {
   #opening: Promise<void> | undefined
   #closing: Promise<void> | undefined
 
-  constructor(roots: readonly Component<unknown>[]) {
-    const names = new Map<string, Component<unknown>>(), visiting = new Set<Component<unknown>>(), order: CapturedComponent[] = []
+  constructor(roots: readonly Component<unknown>[]) {this.add(roots)}
+
+  // Extend the same owner after bootstrap storage has made consumer settings
+  // available. Existing objects keep their captured lifecycle and identity.
+  add(roots: readonly Component<unknown>[]): void {
+    if (this.#closing) throw new Error('Component scope is closing')
+    const names = new Map(this.#order.map(item => [item.id, item.key])), visiting = new Set<Component<unknown>>(), order: CapturedComponent[] = []
     const visit = (item: Component<unknown>) => {
       if (!item.id.trim() || typeof item.start !== 'function' || typeof item.close !== 'function') throw new Error('Invalid component declaration')
       if (names.has(item.id) && names.get(item.id) !== item) throw new Error('Duplicate component identity: ' + item.id)
@@ -49,7 +54,7 @@ export class ComponentScope {
       this.#status.set(item, 'configured')
     }
     for (const root of roots) visit(root)
-    this.#order = Object.freeze(order)
+    this.#order.push(...order)
   }
 
   open(): Promise<void> {

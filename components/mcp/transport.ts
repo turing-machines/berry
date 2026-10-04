@@ -3,7 +3,7 @@ import {ReadBuffer, serializeMessage} from '@modelcontextprotocol/sdk/shared/std
 import type {JSONRPCMessage} from '@modelcontextprotocol/sdk/types.js'
 import type {ProcessExecutor} from '../computer/contract.ts'
 import type {ProcessHandle, Launch} from '../computer/contract.ts'
-import type {Environment} from '../../adapters/secrets/vault.ts'
+import type {Environment} from '../../adapters/secrets/environment.ts'
 
 // Official SDK framing over the same owned process used by exec and services.
 // Neither this transport nor a remote MCP server acquires a second spawn path.

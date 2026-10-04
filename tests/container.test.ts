@@ -9,7 +9,7 @@ import {ComponentAccess} from '../composition/component-access.ts'
 import {compose} from '../composition/compose.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
-import {SecretVault} from '../adapters/secrets/vault.ts'
+import {SecretVault} from './fixtures/secrets.ts'
 import {Services, ServiceUncertain} from '../machine/services.ts'
 import type {Json} from '../machine/memory/value.ts'
 

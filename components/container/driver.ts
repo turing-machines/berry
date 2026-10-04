@@ -2,7 +2,8 @@ import {mkdtemp, writeFile, rm, realpath} from 'node:fs/promises'
 import {join, isAbsolute} from 'node:path'
 import {tmpdir} from 'node:os'
 import {DockerClient, DockerFailure} from '../../adapters/docker/client.ts'
-import {SecretVault, validateEnvironment, type Environment} from '../../adapters/secrets/vault.ts'
+import type {SecretResolver} from '../../machine/secrets.ts'
+import {resolveEnvironment, validateEnvironment, type Environment} from '../../adapters/secrets/environment.ts'
 import type {ComponentState} from '../contracts.ts'
 import type {ServiceDriver, ServiceHandle, Service} from '../../machine/services.ts'
 import {ServiceUncertain} from '../../machine/services.ts'
@@ -42,9 +43,9 @@ export class ContainerServiceDriver implements ServiceDriver {
   readonly recoverable = false
   readonly #docker: DockerClient
   readonly #state: ComponentState
-  readonly #secrets: SecretVault
+  readonly #secrets: SecretResolver
   readonly #owner: string
-  constructor(docker: DockerClient, state: ComponentState, secrets: SecretVault, owner: string) {
+  constructor(docker: DockerClient, state: ComponentState, secrets: SecretResolver, owner: string) {
     this.#docker = docker; this.#state = state; this.#secrets = secrets
     this.#owner = owner
     this.version = address({implementation: 'docker-container-v1', custody: secrets.version, docker: docker.version, owner})
@@ -73,7 +74,7 @@ export class ContainerServiceDriver implements ServiceDriver {
     if (system.OSType !== 'linux' || !system.MemoryLimit || !system.PidsLimit || !system.CpuCfsQuota) throw new Error('Container services require a Linux engine with memory, PID and CPU limits')
     const prior = await this.#receipt(id, value)
     if (prior.receipt && !prior.receipt.closed) throw new ServiceUncertain('An earlier container start is unconfirmed; inspect its original identity')
-    const resolved = await this.#secrets.environment({}, selected.environment, 'container')
+    const resolved = await resolveEnvironment(this.#secrets, {}, selected.environment, 'container')
     if (Object.values(resolved.environment).some(value => /[\r\n\0]/.test(value))) throw new Error('Container environment values must be single-line strings')
     const mounts = await Promise.all((selected.mounts ?? []).map(async mount => ({...mount, source: await realpath(mount.source)})))
     if (mounts.some(mount => /[,\r\n\0]/.test(mount.source))) throw new Error('Resolved container mount paths must not contain separators or control characters')

@@ -2,7 +2,7 @@ import type { Tool } from '../../machine/control/tool.ts'
 import { validateInput, type Schema } from '../../machine/control/tool-definition.ts'
 import { Processes, type Command, type Input } from './processes.ts'
 import { workspacePath } from '../../adapters/workspace/workspace.ts'
-import {environmentSchema} from '../../adapters/secrets/vault.ts'
+import {environmentSchema} from '../../adapters/secrets/environment.ts'
 
 export const commandPort = { input: false, output: true, limits: { messages: 4096, bytes: 1048576, pending: 1 } }
 

@@ -4,6 +4,7 @@ import {join} from 'node:path'
 import {DatabaseSync} from 'node:sqlite'
 import {createHash} from 'node:crypto'
 import {imageInputs} from '../../scripts/fixtures/vision.ts'
+import {developmentOutcome} from '../scenarios/agent-builder/deliver.ts'
 
 export default async function run(session) {
   const {profile, workspace, expect} = session
@@ -20,7 +21,6 @@ export default async function run(session) {
   writeFileSync(join(workspace, 'sample-food.jpg'), photo)
   let app = session.app, page = session.page, result = {run, goal, status: 'failed'}
   const errors = []
-  const key = session.credential('OPENROUTER_API_KEY')
   const get = async path => {
     // Read-only observations; all mutations below use the actual user interface.
     const connection = JSON.parse(readFileSync(join(profile, 'machine/connection.json'), 'utf8'))
@@ -46,8 +46,7 @@ export default async function run(session) {
   const launch = async () => {await session.launch(); await session.attachLocal(); await observe()}
   try {
     await observe()
-    await page.getByRole('textbox', {name: 'OpenRouter API key', exact: true}).fill(key)
-    await page.getByRole('button', {name: 'Start machine', exact: true}).click()
+    await session.connectLocal()
     const composer = page.getByRole('textbox', {name: 'Message', exact: true})
     await expect(composer).toBeEditable({timeout: 60000})
     await session.attachLocal()
@@ -62,11 +61,12 @@ export default async function run(session) {
     let calls = [], work, live = false
     while (Date.now() < deadline) {
       calls = await allCalls(developer.executionId)
-      work = calls.find(call => call.name === 'develop')
+      const view = await get('/executions/' + encodeURIComponent(developer.executionId))
+      const outcome = developmentOutcome(view.calls)
+      work = outcome ? {outcome} : undefined
       const active = calls.filter(call => call.status === 'running')
       live ||= active.some(call => call.progress?.content?.type === 'usage' && call.progress.content.output_tokens > 0)
-      if (work?.outcome) break
-      const view = await get('/executions/' + encodeURIComponent(developer.executionId))
+      if (work?.outcome && view.status === 'idle') break
       assert.equal(view.outcome, null, JSON.stringify(view.outcome))
       await new Promise(resolve => setTimeout(resolve, 2000))
     }
@@ -81,7 +81,10 @@ export default async function run(session) {
     calls = await allCalls(developer.executionId)
     writeFileSync(join(artifacts, 'calls.json'), JSON.stringify(calls, null, 2))
     assert.equal(work?.outcome?.status, 'completed', 'Development did not complete: ' + JSON.stringify(work?.outcome ?? null))
-    assert.equal(work.outcome.content.done, true, JSON.stringify(work.outcome.content))
+    const receipt = work.outcome.content
+    assert.ok(receipt.preparation && receipt.launcher, JSON.stringify(receipt))
+    const installed = (await session.api.info(session.signal)).agents.filter(item => item.name === receipt.launcher)
+    assert.deepEqual(installed.map(item => item.selection?.preparation), [receipt.preparation])
     assert.equal(await app.evaluate(() => globalThis.nativeDialogCalls), 0,
       'Builder browser actions must not open a native modal over the user window')
     assert.ok(live, 'The active model must expose live progress')

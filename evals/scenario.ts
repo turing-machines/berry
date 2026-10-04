@@ -1,5 +1,6 @@
 import type {DesktopRuntime} from './windows/platform.ts'
 import type {Evidence, EvidenceReader} from './evidence.ts'
+import type {EvaluationProfile} from './profile.ts'
 
 export type Grade = Readonly<{
   status: 'pass' | 'fail' | 'inconclusive' | 'error'
@@ -29,6 +30,7 @@ export type TrialContext = Readonly<{
   signal: AbortSignal
   deadline: number
   input: Readonly<Record<string, unknown>>
+  executionProfile?: EvaluationProfile
   evidence: Evidence
   collect(name: string, action: (signal: AbortSignal) => Promise<void>): void
   defer(name: string, action: () => Promise<void>): void

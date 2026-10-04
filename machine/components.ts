@@ -1,4 +1,4 @@
-import type {State, StateValue} from './history/state.ts'
+import type {State, StateValue, StateCondition} from './history/state.ts'
 import {address, immutable, type Json} from './memory/value.ts'
 import {hasKeys, isObject, mergeConfiguration} from '../utils/object.ts'
 import {isReference, type Reference} from './memory/memory.ts'
@@ -14,6 +14,7 @@ export type ComponentPresentation = Readonly<{
   version: string
   family: string
 }>
+export type ComponentCredential = Readonly<{path: readonly string[]; destination: string; environment?: readonly string[]}>
 export type ComponentPackage = Readonly<{
   id: string
   revision: string
@@ -24,6 +25,8 @@ export type ComponentPackage = Readonly<{
   configuration?: Schema
   presentation?: ComponentPresentation
   contracts?: readonly string[]
+  credentials?: readonly ComponentCredential[]
+  secretUses?: readonly string[]
   defaults?: Json
   execution?: 'host-module-v1'
 }>
@@ -44,14 +47,19 @@ export type ComponentSelection = Readonly<{
 }>
 export type ComponentRecord = Readonly<{id: string; version: number; selection: ComponentSelection | null}>
 export type ComponentPlan = Readonly<{record: ComponentRecord; available: boolean; reason?: string}>
+export type ComponentCheck = Readonly<{selection: ComponentRecord; revision: number;
+  affected: readonly Readonly<{id: string; available: boolean; capabilities: readonly string[]; reason?: string}>[]}>
+export type ComponentReview = ComponentCheck & Readonly<{review: string;
+  applications: readonly Readonly<{id: string; preparation: string; capabilities: readonly string[]; uncertain: boolean}>[];
+  retainedPreparations: number}>
 // Ready means that this revision's contributions were bound. Service health and
 // operation results remain separate observations with their original owners.
 export type ComponentObservation = {id: string; revision: string | null; appliedVersion: number;
-  status: 'pending' | 'ready' | 'failed' | 'unavailable'; reason?: string}
+  status: 'pending' | 'ready' | 'failed' | 'unavailable'; reason?: string;
+  capabilities?: readonly string[]; providers?: readonly string[]}
 export type ComponentActivation = Readonly<{bindings: readonly ComponentObservation[]; views: readonly InstalledComponentView[]; services: readonly Json[]}>
 export type ComponentSnapshot = Readonly<{contract: 'components-v1'; packages: readonly ComponentPackage[]; selections: readonly ComponentRecord[];
   permissions: Readonly<{selected: PermissionSelection; applied: PermissionSelection}>;
-  credentials?: readonly Readonly<{name: string; uses: readonly string[]; hint: string}>[];
   activation: ComponentActivation; application: 'next-host-open'}>
 const namespace = 'machine.components'
 const name = (value: unknown): value is string => typeof value === 'string' && /^[a-zA-Z0-9._:/-]{1,128}$/.test(value)
@@ -59,7 +67,7 @@ const names = (value: unknown): value is readonly string[] => Array.isArray(valu
 
 export function readComponentDescriptor(value: unknown): ComponentPackage {
   if (!isObject(value) || !hasKeys(value, ['id', 'revision', 'dependencies', 'capabilities',
-    ...['release', 'configuration', 'presentation', 'contracts', 'defaults', 'execution', 'optionalDependencies'].filter(key => key in value)])
+    ...['release', 'configuration', 'presentation', 'contracts', 'defaults', 'execution', 'optionalDependencies', 'credentials', 'secretUses'].filter(key => key in value)])
     || typeof value.revision !== 'string' || !value.revision.length || value.revision.length > 256
     || !names(value.dependencies) || !names(value.capabilities)
     || value.release !== undefined && (!isReference(value.release as Json) || (value.release as Reference).$ref !== value.revision)) throw new Error('Invalid component package')
@@ -77,6 +85,13 @@ export function readComponentDescriptor(value: unknown): ComponentPackage {
         || (value.presentation as Record<string, string>)[key]!.length > (key === 'description' ? 4096 : 256)))
       throw new Error('Component presentation requires a name, description, publisher, version and family')
   }
+  if (value.secretUses !== undefined && (!Array.isArray(value.secretUses) || value.secretUses.some(use => typeof use !== 'string' || !use || use.length > 512
+    || use === '*' || use.slice(0, -1).includes('*')))) throw new Error('Invalid runtime secret destinations')
+  if (value.credentials !== undefined && (!Array.isArray(value.credentials) || value.credentials.length > 32 || value.credentials.some(field => !isObject(field)
+    || !hasKeys(field, ['path', 'destination'], ['environment']) || !Array.isArray(field.path) || !field.path.length || field.path.length > 32
+    || field.path.some(key => typeof key !== 'string' || !key || key.length > 128) || typeof field.destination !== 'string' || !field.destination || field.destination.includes('*')
+    || field.environment !== undefined && (!Array.isArray(field.environment) || field.environment.some(name => typeof name !== 'string' || !/^[A-Z][A-Z0-9_]*$/.test(name))))))
+    throw new Error('Invalid component credential fields')
   if (value.defaults !== undefined) {
     if (!value.configuration) throw new Error('Component defaults require a configuration schema')
     validateValue(value.defaults, value.configuration as Schema, '$.defaults')
@@ -188,10 +203,16 @@ export class ComponentManager {
     }
   }
 
-  async select(id: string, version: number, request: ComponentRequest | null, signal?: AbortSignal): Promise<ComponentRecord> {
+  async select(id: string, version: number, request: ComponentRequest | null, signal?: AbortSignal, conditions: readonly StateCondition[] = []): Promise<ComponentRecord> {
     await this.open()
     if (!name(id)) throw new Error('Invalid component installation identity')
     if ((await this.#state.get('selected.installations', id)).version) throw new Error('Package instance identity belongs to a behavioral installation: ' + id)
+    const value = this.#selection(id, request)
+    return record(id, await this.#state.set(namespace, id, version, value as Json, signal,
+      [{namespace: 'selected.installations', key: id, version: 0}, ...conditions]))
+  }
+
+  #selection(id: string, request: ComponentRequest | null): ComponentSelection | null {
     let value: ComponentSelection | null = null
     if (request !== null) {
       if (!isObject(request) || !hasKeys(request, ['package', 'revision', 'enabled',
@@ -211,12 +232,44 @@ export class ComponentManager {
         ...(request.configuration !== undefined ? {configuration: request.configuration} : {})})
       if (Object.values(value.dependencies).includes(id)) throw new Error('A component installation cannot depend on itself')
     }
-    return record(id, await this.#state.set(namespace, id, version, value as Json, signal))
+    return value
+  }
+
+  // Dry-run uses exactly the selection and dependency laws used by activation.
+  // It neither imports a release nor runs a constructor or external operation.
+  async check(id: string, version: number, request: ComponentRequest | null): Promise<ComponentCheck> {
+    await this.open()
+    if (!name(id)) throw new Error('Invalid component installation identity')
+    if ((await this.#state.get('selected.installations', id)).version) throw new Error('Package instance identity belongs to a behavioral installation: ' + id)
+    const revision = this.#state.version(namespace), records = new Map((await this.list()).map(item => [item.id, item]))
+    if (!Number.isSafeInteger(version) || version < 0 || (records.get(id)?.version ?? 0) !== version || revision !== this.#state.version(namespace))
+      throw new Error('Component version conflict: read the current selection before reviewing changes')
+    const proposed: ComponentRecord = {id, version, selection: this.#selection(id, request)}
+    const next = new Map(records).set(id, proposed), plan = this.#plan(next)
+    const affected = new Set([id])
+    // Include consumers on either side of a changed dependency edge.
+    for (let changed = true; changed;) {
+      changed = false
+      for (const item of [...records.values(), ...next.values()]) if (!affected.has(item.id)
+        && Object.values(item.selection?.dependencies ?? {}).some(dependency => affected.has(dependency))) {
+        affected.add(item.id); changed = true
+      }
+    }
+    return immutable({selection: proposed, revision, affected: [...affected].sort().map(id => {
+      const after = plan.get(id)!
+      const capabilities = new Set([records.get(id), next.get(id)].flatMap(item => item?.selection?.package.capabilities
+        .map(name => item.selection!.package.release && !item.selection!.package.execution ? item.id + '.' + name : name) ?? []))
+      return {id, available: after.available, capabilities: [...capabilities].sort(), ...(after.reason ? {reason: after.reason} : {})}
+    })})
   }
 
   async plan(): Promise<ReadonlyMap<string, ComponentPlan>> {
     await this.open()
     const selections = new Map((await this.list()).map(item => [item.id, item]))
+    return this.#plan(selections)
+  }
+
+  #plan(selections: ReadonlyMap<string, ComponentRecord>): ReadonlyMap<string, ComponentPlan> {
     const result = new Map<string, ComponentPlan>(), visiting = new Set<string>()
     const visit = (id: string): boolean => {
       if (visiting.has(id)) return false

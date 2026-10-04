@@ -30,6 +30,7 @@ capabilities:
   - exec
   - write_stdin
 packages:
+  - package: berry/vault@1
   - package: berry/local-computer@2
   - package: berry/openrouter@2
   - id: workspace-task

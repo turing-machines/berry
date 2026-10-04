@@ -14,6 +14,7 @@ limits:
   timeout: 60000
 capabilities: []
 packages:
+  - package: berry/vault@1
   - package: berry/openrouter@2
   - id: support
     package: ../bundles/support/berry.yaml

@@ -134,6 +134,7 @@ capabilities:
   - inspect_schedules
   - pause_schedule
 packages:
+  - package: berry/vault@1
   - package: berry/local-computer@2
   - package: berry/docker-services@1
   - package: berry/mcp@2

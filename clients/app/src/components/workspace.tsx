@@ -19,6 +19,8 @@ import {WorkArea} from './work-area.tsx'
 import {Notifications, useNotifications} from './notifications.tsx'
 import type { SurfaceReference } from '../../../../machine/ui/content.ts'
 import {ComponentSettings, ComponentViewPane} from './component-settings.tsx'
+import {SecretSettings} from './secret-settings.tsx'
+import {AgentUpdate} from './agent-update.tsx'
 import type {ComponentSnapshot} from '../../../../machine/components.ts'
 import type {InstalledComponentView} from '../../../../machine/ui/components.ts'
 
@@ -28,7 +30,7 @@ export function Workspace({ conversation, api, environment, disconnect, reopen }
   const { color, mode, setMode, error: themeError } = useTheme()
   const [place, setPlace] = useState<'instance' | 'agents' | 'settings' | 'service' | 'resources' | 'surface' | 'notifications' | 'component'>('instance')
   const [componentView, setComponentView] = useState<InstalledComponentView>()
-  const [settingsTab, setSettingsTab] = useState<'components' | 'general'>('components')
+  const [settingsTab, setSettingsTab] = useState<'general' | 'components' | 'secrets'>('general')
   const settingsScroll = useRef<ScrollView>(null)
   const components = useResource<ComponentSnapshot>(api, 'components', !dedicated && (state.resources?.includes('components') ?? false))
   const assembly = useResource<{pending: {id: string; reason: string}[]}>(api, 'assembly', !dedicated && (state.resources?.includes('assembly') ?? false))
@@ -176,6 +178,9 @@ export function Workspace({ conversation, api, environment, disconnect, reopen }
           </View>
           : <Text style={{ color: color.muted, fontSize: 12 }}>No conversation interface</Text>}
         {!item.conversation && (surfaces.value?.offers ?? []).filter(offer => offer.target === item.target && (!item.selection || offer.selection?.id === item.selection.id)).map(offerButton)}
+        {item.selection && <AgentUpdate key={`${state.machineId}/${state.generation}/${item.id}`} api={api} agent={item}
+          connected={state.status === 'connected' && !state.resetting && !state.launching}
+          updated={() => conversation.refreshAgents()} {...(item.conversation ? {launch: () => {void showInstance(conversation.launch(item.id))}} : {})} />}
         {item.selection && <Button label={`Remove ${label}`} icon="remove-circle-outline" disabled={state.status !== 'connected' || !!state.resetting}
           onPress={() => { void conversation.removeAgent(item.id) }} />}
       </View>})}
@@ -196,9 +201,10 @@ export function Workspace({ conversation, api, environment, disconnect, reopen }
     </WorkArea> : place === 'service' ? <ServicePane key={serviceId} service={services.value?.items.find(item => item.id === serviceId)} api={api} connected={services.connected}
       close={() => { if (serviceId) void views.close(serviceId); setPlace('resources') }} /> : place === 'settings' ? <ScrollView ref={settingsScroll} style={{ flex: 1 }} contentContainerStyle={{ padding: 24, gap: 24, width: '100%', maxWidth: 880, alignSelf: 'center' }}>
       <Text style={{ color: color.ink, fontSize: 24, fontWeight: '600' }}>Settings</Text>
-      <View style={{flexDirection: 'row', gap: 6, paddingBottom: 14, borderBottomColor: color.border, borderBottomWidth: 1}}>
-        {state.resources?.includes('components') && <Button label="Components" icon="cube-outline" selected={settingsTab === 'components'} onPress={() => setSettingsTab('components')} />}
-        <Button label="General" icon="options-outline" selected={settingsTab === 'general' || !state.resources?.includes('components')} onPress={() => setSettingsTab('general')} />
+      <View testID="settings-tabs" style={{flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingBottom: 14, borderBottomColor: color.border, borderBottomWidth: 1}}>
+        <Button label="General" icon="options-outline" selected={settingsTab === 'general'} onPress={() => {setSettingsTab('general'); settingsScroll.current?.scrollTo({y: 0, animated: false})}} />
+        {state.resources?.includes('components') && <Button label="Components" icon="cube-outline" selected={settingsTab === 'components'} onPress={() => {setSettingsTab('components'); settingsScroll.current?.scrollTo({y: 0, animated: false})}} />}
+        {state.resources?.includes('secrets') && <Button label="Secrets" icon="key-outline" selected={settingsTab === 'secrets'} onPress={() => {setSettingsTab('secrets'); settingsScroll.current?.scrollTo({y: 0, animated: false})}} />}
       </View>
       {settingsTab === 'components' && state.resources?.includes('components') ? <>
         {!!assembly.value?.pending.length && <View style={{gap: 8, padding: 16, borderRadius: 14, backgroundColor: color.notice}}>
@@ -207,7 +213,7 @@ export function Workspace({ conversation, api, environment, disconnect, reopen }
           {assembly.value.pending.map(item => <Text key={item.id} style={{color: color.noticeInk, fontSize: 12}}>{item.id}: {item.reason}</Text>)}
         </View>}
         <ComponentSettings api={api} onNavigate={() => settingsScroll.current?.scrollTo({y: 0, animated: false})} {...(reopen ? {apply: reopen} : {})} />
-      </> : <>
+      </> : settingsTab === 'secrets' && state.resources?.includes('secrets') ? <SecretSettings api={api} /> : <>
       <View style={{ gap: 12 }}><Text style={{ color: color.secondary, fontSize: 13 }}>Appearance</Text>
         <View style={{ flexDirection: 'row', gap: 8 }}>{(['system', 'light', 'dark'] as ThemeMode[]).map(value => <Button key={value} label={value[0]!.toUpperCase() + value.slice(1)} selected={mode === value} onPress={() => setMode(value)} />)}</View>
         {!!themeError && <Text style={{ color: color.danger }}>{themeError}</Text>}

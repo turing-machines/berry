@@ -7,6 +7,7 @@ type Change = Readonly<{type: 'state.updated'; namespace: string; key: string; p
 type Head = Readonly<{version: number; value: Reference}>
 export type StateValue = Readonly<{version: number; value: Json}>
 export type StateWrite = Readonly<{namespace: string; key: string; version: number; value: Json}>
+export type StateCondition = Readonly<{namespace: string; key?: string; version: number}>
 
 function location(namespace: string, key: string): string {
   if (typeof namespace !== 'string' || !/^[a-zA-Z0-9._:-]{1,128}$/.test(namespace) || typeof key !== 'string' || !key.length || key.length > 512 || key.includes('\0')) throw new Error('Invalid state namespace or key')
@@ -51,9 +52,19 @@ export class State {
     return head ? immutable({version: head.version, value: await this.#history.value(head.value.$ref)}) : immutable({version: 0, value: null})
   }
 
-  set(namespace: string, key: string, version: number, value: Json, signal?: AbortSignal): Promise<StateValue> {
+  set(namespace: string, key: string, version: number, value: Json, signal?: AbortSignal, conditions: readonly StateCondition[] = []): Promise<StateValue> {
     const held = immutable(value)
-    return this.#history.transaction(transaction => this.commit(transaction, namespace, key, version, held, [], signal))
+    return this.setBatch([{namespace, key, version, value: held}], signal, conditions).then(values => values[0]!)
+  }
+
+  // A collection's version is derived from its existing heads, including removal
+  // tombstones. It is an observation token, not another mutable revision record.
+  version(namespace: string): number {
+    if (!this.#history.available || this.#history.generation !== this.#generation) throw new Error('History is unavailable; reopen to reconcile')
+    location(namespace, '_')
+    let version = 0
+    for (const [name, head] of this.#heads) if ((JSON.parse(name) as [string, string])[0] === namespace) version = Math.max(version, head.version)
+    return version
   }
 
   // Bounded key discovery projects the existing State heads. A cursor is a key,
@@ -75,9 +86,9 @@ export class State {
 
   // Several names can be admitted atomically by their existing domain owner.
   // This does not expose namespaces or transaction authority to guest tools.
-  setBatch(writes: readonly StateWrite[], signal?: AbortSignal): Promise<readonly StateValue[]> {
-    const held = immutable(writes)
-    return this.#history.transaction(transaction => this.#commit(transaction, held, [], signal))
+  setBatch(writes: readonly StateWrite[], signal?: AbortSignal, conditions: readonly StateCondition[] = []): Promise<readonly StateValue[]> {
+    const held = immutable(writes), checked = immutable(conditions)
+    return this.#history.transaction(transaction => this.#commit(transaction, held, [], signal, checked))
   }
 
   // A domain owner may include newly prepared content in the same accepted
@@ -87,9 +98,18 @@ export class State {
     return (await this.#commit(transaction, [{namespace, key, version, value}], values, signal))[0]!
   }
 
-  async #commit(transaction: Transaction, writes: readonly StateWrite[], values: readonly Json[], signal?: AbortSignal): Promise<readonly StateValue[]> {
+  async #commit(transaction: Transaction, writes: readonly StateWrite[], values: readonly Json[], signal?: AbortSignal, conditions: readonly StateCondition[] = []): Promise<readonly StateValue[]> {
     this.#history.assertTransaction(transaction)
     if (!writes.length || writes.length > 32) throw new Error('Invalid state transaction size')
+    if (!Array.isArray(conditions) || conditions.length > 32) throw new Error('Invalid state conditions')
+    for (const condition of conditions) {
+      if (!isObject(condition) || !hasKeys(condition, ['namespace', 'version'], ['key']) || typeof condition.namespace !== 'string'
+        || condition.key !== undefined && typeof condition.key !== 'string' || !Number.isSafeInteger(condition.version) || Number(condition.version) < 0)
+        throw new Error('Invalid state condition')
+      const current = condition.key === undefined ? this.version(condition.namespace)
+        : this.#heads.get(location(condition.namespace, condition.key))?.version ?? 0
+      if (current !== condition.version) throw new Error('State version conflict: the reviewed configuration changed; read current state and review again before writing')
+    }
     const names = new Set<string>(), held = immutable(writes)
     const events = held.map(write => {
       const name = location(write.namespace, write.key)

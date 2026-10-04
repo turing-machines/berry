@@ -1,5 +1,5 @@
 import {address, immutable, type Json} from '../../machine/memory/value.ts'
-import type {SecretVault} from '../../adapters/secrets/vault.ts'
+import type {SecretResolver} from '../../machine/secrets.ts'
 import {isObject} from '../../utils/object.ts'
 
 export class InferenceRefusal extends Error {}
@@ -11,9 +11,9 @@ export type ModelSelection = Readonly<{model: string; revision: string; operatio
 export class InferenceClient {
   readonly version: string
   readonly #connection: InferenceConnection
-  readonly #secrets: SecretVault
+  readonly #secrets: SecretResolver
   readonly #fetch: typeof fetch
-  constructor(connection: InferenceConnection, secrets: SecretVault, request: typeof fetch = fetch) {
+  constructor(connection: InferenceConnection, secrets: SecretResolver, request: typeof fetch = fetch) {
     const url = new URL(connection.url)
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash || url.pathname !== '/' || !connection.secret)
       throw new Error('Inference connection requires an HTTP origin and credential reference')

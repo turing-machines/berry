@@ -1,4 +1,4 @@
-import {mkdir, readFile, rm} from 'node:fs/promises'
+import {mkdir, readFile, rm, copyFile} from 'node:fs/promises'
 import {join, resolve, win32} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
 import type {TrialContext} from '../scenario.ts'
@@ -39,12 +39,14 @@ export class DesktopDriver {
     await context.evidence.json('desktop/location', {directory, profile: join(directory, 'profile')})
     await writeJson(configuration, {runtime: desktop, dependencies: desktop.dependencies, directory: windowsPath(directory),
       source: windowsPath(process.cwd()), deadline: context.deadline, evidenceBytes: context.evidence.remainingBytes,
+      ...(context.executionProfile ? {executionProfile: context.executionProfile} : {}),
       environment: Object.fromEntries(['OPENROUTER_API_KEY', 'ANTHROPIC_API_KEY', 'SERPER_API_KEY'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : []))})
     context.defer('desktop-credentials', () => rm(configuration, {force: true}))
     const command = [desktop.node, windowsPath(resolve('evals/windows/bootstrap.mjs')), windowsPath(configuration)].map(windowsArgument).join(' ')
     const child = await ProcessDriver.start(context, 'windows-job', hostPath(desktop.job),
       [String(Math.max(1, context.deadline - Date.now() + 30000)), windowsPath(directory), command], 8388608, true)
     context.collect('desktop', async () => {
+      await copyFile(join(directory, 'usage.json'), join(context.directory, 'usage.json')).catch(error => {if (error.code !== 'ENOENT') throw error})
       const evidence = await EvidenceReader.open(join(directory, 'evidence'))
       if (!evidence.index.sealed) await context.evidence.gap('Desktop evidence was not sealed')
       for (const gap of evidence.index.gaps) await context.evidence.gap('Desktop: ' + gap)

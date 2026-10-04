@@ -11,10 +11,14 @@ import {Host} from '../../composition/host.ts'
 import {buildAssembly, openAssembly} from '../../composition/assembly.ts'
 import {SystemClock} from '../../adapters/clock/system.ts'
 import {Api} from '../../clients/shared/api.ts'
-import {Memory} from '../../machine/memory/memory.ts'
-import {exportBundle} from '../../machine/memory/bundle.ts'
+import {Memory, reference} from '../../machine/memory/memory.ts'
+import {exportBundle, importBundle} from '../../machine/memory/bundle.ts'
+import {buildDirectory} from '../../adapters/workspace/directory.ts'
+import {buildComposition} from '../../native/build.ts'
 import {packageBundle} from '../../machine/package.ts'
+import type {Json} from '../../machine/memory/value.ts'
 import type {ComponentSnapshot} from '../../machine/components.ts'
+import type {SecretsSnapshot} from '../../machine/secrets.ts'
 
 export default scenario({id: 'component-settings', version: '1', boundary: 'contract', modelMode: 'none', timeoutMs: 180000,
   description: 'The web client renders independent package metadata and nested settings, installs, edits, applies and removes an exact component in an isolated machine.',
@@ -39,14 +43,14 @@ export default scenario({id: 'component-settings', version: '1', boundary: 'cont
       await context.evidence.save('settings.png', await page.screenshot({fullPage: true}), 'image/png')
     })
     const declaration = join(context.directory, 'assembly.yaml')
-    await writeFile(declaration, 'capabilities: [word-count]\nentry: null\npermissions: []\nlimits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}\n')
+    await writeFile(declaration, 'packages: [{package: berry/vault@1}]\ncapabilities: [word-count]\nentry: null\npermissions: []\nlimits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}\n')
     const assemblyBytes = await buildAssembly(declaration)
     let owner: HostComponents | undefined, host: Host | undefined, api: Api | undefined
     let connection: {url: string; token: string} | undefined
     const close = async () => {await host?.close(); await owner?.close(); host = undefined; owner = undefined; api = undefined}
     context.defer('machine', close)
     const open = async () => {
-      owner = await new HostComponents({workspace: context.workspace, state: join(context.directory, 'machine.sqlite'), environment: {}}, undefined, {packages: [], capabilities: ['word-count']}).open()
+      owner = await new HostComponents({workspace: context.workspace, state: join(context.directory, 'machine.sqlite'), environment: {}}, undefined, {packages: [{package: 'berry/vault@1'}], capabilities: ['word-count']}).open()
       const {machine, assembly} = await openAssembly(join(context.directory, 'machine.sqlite'), assemblyBytes, owner, {}, async () => {throw new Error('Unexpected inference')}, owner.code)
       const token = randomBytes(32).toString('hex')
       host = new Host(machine, {entry: assembly.entry, limits: assembly.limits, token, clientOrigin: assets.url}, new SystemClock(), owner.resources(machine))
@@ -71,13 +75,47 @@ export default scenario({id: 'component-settings', version: '1', boundary: 'cont
     }
     const memory = new Memory(), root = memory.put({implementation: 'component-v1', dependencies: [], services: {}, capabilities: {},
       presentation: {name: 'Independent Audio Workspace', description: 'Controlled component with nested vendor settings.', publisher: 'Independent Vendor', version: '2.4', family: 'audio'},
-      configuration: {type: 'object', properties: {accounts: {type: 'array', minItems: 1, maxItems: 3, items: {type: 'object', properties: {
+      configuration: {type: 'object', properties: {network: {type: 'object', properties: {timeout: {type: 'number'}, secure: {type: 'boolean'}}, required: ['timeout', 'secure'], additionalProperties: false}, accounts: {type: 'array', minItems: 1, maxItems: 3, items: {type: 'object', properties: {
         name: {type: 'string'}, enabled: {type: 'boolean'}, channels: {type: 'integer', minimum: 1, maximum: 8}, quality: {type: 'string', enum: ['standard', 'studio']},
       }, required: ['name', 'enabled', 'channels', 'quality'], additionalProperties: false}}}, required: ['accounts'], additionalProperties: false},
-      defaults: {accounts: [{name: 'Personal', enabled: true, channels: 2, quality: 'standard'}]}})
+      defaults: {network: {timeout: 30, secure: true}, accounts: [{name: 'Personal', enabled: true, channels: 2, quality: 'standard'}]}})
     const bytes = packageBundle(exportBundle(memory, root), {name: 'independent/audio', version: '2.4'})
     const file = join(context.directory, 'audio.bundle'); await writeFile(file, bytes)
     await open(); await connect()
+    assert.deepEqual(await page.getByTestId('settings-tabs').getByRole('button').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))), ['General', 'Components', 'Secrets'])
+    assert.equal(await page.getByRole('button', {name: 'API keys & credentials', exact: true}).count(), 0, 'Components has no duplicate secrets management page')
+    await page.getByRole('button', {name: 'Secrets', exact: true}).click()
+    await page.getByText('No secrets saved yet', {exact: true}).waitFor()
+    assert.equal(await page.getByRole('button', {name: 'Back to components', exact: true}).count(), 0, 'Secrets is a machine settings tab')
+    await page.getByRole('button', {name: 'Add credential', exact: true}).click()
+    await page.getByLabel('Credential name', {exact: true}).fill('fixture.shared')
+    const fixtureValue = 'controlled-settings-custody-value'
+    await page.getByLabel('Credential value', {exact: true}).fill(fixtureValue)
+    await page.getByRole('button', {name: 'Add item to Credential destinations', exact: true}).click()
+    await page.getByLabel('Credential destinations 1', {exact: true}).fill('process')
+    await page.getByRole('button', {name: 'Store credential', exact: true}).click()
+    await page.getByText('fixture.shared', {exact: true}).waitFor()
+    const secrets = await api!.resource('secrets', context.signal) as SecretsSnapshot
+    assert.equal(secrets.entries[0]?.name, 'fixture.shared')
+    assert.ok(!JSON.stringify(secrets).includes(fixtureValue))
+    assert.equal('credentials' in await read(), false)
+    await context.evidence.save('secrets-tab.png', await page.screenshot({fullPage: true}), 'image/png')
+    await page.getByRole('button', {name: 'Replace credential fixture.shared', exact: true}).click()
+    await api!.resource('secrets', context.signal, {action: 'replace', name: 'fixture.shared', revision: secrets.entries[0]!.revision, value: 'controlled-rotated-settings-value', uses: ['process'], hint: 'Rotated elsewhere'})
+    await page.getByText('The store changed while this form was open. Reload before saving.', {exact: true}).waitFor()
+    assert.equal(await page.getByRole('button', {name: 'Replace stored credential', exact: true}).isDisabled(), true)
+    await page.getByRole('button', {name: 'Cancel credential changes', exact: true}).click()
+
+    await page.getByRole('button', {name: 'Components', exact: true}).click()
+    assert.equal(await page.getByRole('button', {name: 'Replace credential fixture.shared', exact: true}).count(), 0)
+    await page.getByRole('button', {name: 'Secrets', exact: true}).click()
+    await page.getByRole('button', {name: 'Remove credential fixture.shared', exact: true}).click()
+    await page.getByRole('button', {name: 'Keep credential', exact: true}).click()
+    await page.getByText('fixture.shared', {exact: true}).waitFor()
+    await page.getByRole('button', {name: 'Remove credential fixture.shared', exact: true}).click()
+    await page.getByRole('button', {name: 'Confirm credential removal', exact: true}).click()
+    await page.getByText('No secrets saved yet', {exact: true}).waitFor()
+    await page.getByRole('button', {name: 'Components', exact: true}).click()
     await page.getByRole('button', {name: 'Add component', exact: true}).waitFor()
     assert.equal(await page.getByRole('textbox', {name: 'Component package source', exact: true}).count(), 0, 'Package import is hidden from the installed overview')
     assert.equal(await page.getByRole('textbox', {name: 'Credential name', exact: true}).count(), 0, 'Credential editing is hidden from the installed overview')
@@ -111,6 +149,30 @@ export default scenario({id: 'component-settings', version: '1', boundary: 'cont
     const desired = {accounts: [{name: 'Studio', enabled: true, channels: 6, quality: 'studio'}]}
     const pending = await wait(snapshot => isDeepStrictEqual(snapshot.selections.find(record => record.id === 'audio')?.selection?.configuration, desired))
     assert.equal(await card.getByRole('textbox', {name: 'audio configuration accounts 1 name', exact: true}).inputValue(), 'Studio', 'Saved values stay visible while the subscription catches up')
+    assert.equal(Object.hasOwn(pending.selections.find(record => record.id === 'audio')!.selection!.configuration! as object, 'network'), false, 'Editing an array does not copy an unrelated inherited object into overrides')
+    await card.getByRole('textbox', {name: 'audio configuration network timeout', exact: true}).fill('31')
+    await card.getByRole('textbox', {name: 'audio configuration network timeout', exact: true}).fill('30')
+    await card.getByRole('button', {name: 'Save audio settings', exact: true}).click()
+    await wait(snapshot => isDeepStrictEqual(snapshot.selections.find(record => record.id === 'audio')?.selection?.configuration, {...desired, network: {timeout: 30}}))
+    await card.getByRole('button', {name: 'Unset timeout', exact: true}).click()
+    await card.getByRole('button', {name: 'Unset network', exact: true}).click()
+    await card.getByRole('button', {name: 'Save audio settings', exact: true}).click()
+    await wait(snapshot => isDeepStrictEqual(snapshot.selections.find(record => record.id === 'audio')?.selection?.configuration, desired))
+
+    const nextRoot = memory.put({...memory.get(root) as Record<string, Json>, defaults: {
+      network: {timeout: 90, secure: false}, accounts: [{name: 'New package default', enabled: false, channels: 1, quality: 'standard'}]}})
+    const nextBytes = packageBundle(exportBundle(memory, nextRoot), {name: 'independent/audio', version: '2.5'})
+    const nextFile = join(context.directory, 'audio-next.bundle'); await writeFile(nextFile, nextBytes)
+    await api!.resource('components', context.signal, {action: 'acquire', source: nextFile, integrity: 'sha256:' + createHash('sha256').update(nextBytes).digest('hex')})
+    const nextPackage = (await read()).packages.find(pkg => pkg.id === 'independent/audio' && pkg.presentation?.version === '2.4' && pkg.revision !== pending.selections.find(record => record.id === 'audio')!.selection!.package.revision)!
+    await card.getByRole('button', {name: 'Advanced', exact: true}).click()
+    await card.getByRole('button', {name: `Choose revision ${nextPackage.revision}`, exact: true}).click()
+    await card.getByRole('button', {name: 'Update audio', exact: true}).click()
+    await wait(snapshot => snapshot.selections.find(record => record.id === 'audio')?.selection?.package.revision === nextPackage.revision)
+    assert.equal(await card.getByRole('textbox', {name: 'audio configuration network timeout', exact: true}).inputValue(), '90', 'Inherited fields follow an explicitly selected package update')
+    assert.equal(await card.getByRole('textbox', {name: 'audio configuration accounts 1 name', exact: true}).inputValue(), 'Studio', 'Explicit array overrides survive the update')
+    assert.deepEqual((await read()).selections.find(record => record.id === 'audio')!.selection!.configuration, desired)
+
     // Preserve schema property names (including "secret") as protocol data.
     // Binary evidence is still scanned for actual credentials by the evaluator.
     await context.evidence.save('pending', Buffer.from(JSON.stringify(pending)), 'application/json')
@@ -158,15 +220,67 @@ export default scenario({id: 'component-settings', version: '1', boundary: 'cont
     const removed = await read()
     assert.equal(removed.selections.find(record => record.id === 'audio')!.selection, null)
     assert.equal((await api!.info(context.signal)).agents.length, 0)
+    // A real independent implementation changes its operation contract. Two
+    // applications share it; only an explicitly reviewed application is updated.
+    const program = buildDirectory({type: 'directory', children: [{name: 'entry.mjs', value: {type: 'file', executable: false,
+      blob: Buffer.from(`import {Component} from './berry-sdk.mjs';
+export default class Reader extends Component {
+  constructor(host, record) {super(record.id); this.label = record.selection.configuration.label;}
+  start() {return {bindings: [{id: 'independent.read', version: this.label, tool: {
+    definition: {name: 'independent.read', description: 'Observe the independently configured reader'},
+    execute: async () => ({isError: false, content: this.label})}}]};}
+}`).toString('base64')}}]})
+    const content = importBundle(program), module = content.memory.put({implementation: 'host-module-v1', program: reference(content.root), entry: 'entry.mjs',
+      dependencies: [], capabilities: ['independent.read'], presentation: {name: 'Independent Reader', description: 'Controlled resource update witness', publisher: 'Independent Vendor', version: '1', family: 'data'},
+      configuration: {type: 'object', properties: {label: {type: 'string'}}, required: ['label'], additionalProperties: false}, defaults: {label: 'before'}})
+    const moduleBytes = packageBundle(exportBundle(content.memory, module), {name: 'independent/reader', version: '1'}), modulePath = join(context.directory, 'reader.bundle')
+    await writeFile(modulePath, moduleBytes)
+    const acquired = await api!.resource('components', context.signal, {action: 'acquire', source: modulePath, integrity: 'sha256:' + createHash('sha256').update(moduleBytes).digest('hex')}) as {package: {id: string; revision: string}}
+    await api!.resource('components', context.signal, {id: 'reader', version: 0, selection: {package: acquired.package.id, revision: acquired.package.revision, enabled: true, trusted: true}})
+    const permission = (await read()).permissions.selected
+    await api!.resource('components', context.signal, {action: 'permissions', version: permission.version, permissions: [...permission.permissions, 'independent.read']})
+    await disconnect(); await close(); await open(); await connect()
+    const source = buildComposition([{path: 'reader.md', content: '---\nname: reader\ndescription: Inspect independently provided data\nlanguage: javascript\ntools: [independent.read]\n---\nexport default (_, tools) => tools["independent.read"]()\n'}], 'reader', [], ['independent.read'])
+    const sourceRoot = await api!.admit(source, context.signal), prepared = await api!.prepare(sourceRoot, ['independent.read'], context.signal)
+    const first = await api!.selectInstallation('first-reader', 0, prepared.root, context.signal)
+    const second = await api!.selectInstallation('second-reader', 0, prepared.root, context.signal)
+    const execute = async (root: string, request: string) => {
+      const id = await api!.invoke(root, 'reader', request, context.signal)
+      for (;;) {context.signal.throwIfAborted(); const execution = await api!.inspect(id, context.signal); if (execution.outcome) return {id, outcome: execution.outcome}; await page.waitForTimeout(100)}
+    }
+    const original = await execute(prepared.root, 'before-resource-update')
+    assert.deepEqual(original.outcome, {status: 'completed', content: 'before'})
+    await page.getByRole('button', {name: 'Configure reader', exact: true}).click()
+    await page.getByRole('textbox', {name: 'reader configuration label', exact: true}).fill('after')
+    await page.getByRole('button', {name: 'Save reader settings', exact: true}).click()
+    await page.getByText('Review component change', {exact: true}).waitFor()
+    assert.equal((await read()).selections.find(item => item.id === 'reader')!.selection!.configuration, undefined, 'Review has not changed the component')
+    await page.getByRole('button', {name: 'Confirm component change', exact: true}).click()
+    await wait(value => isDeepStrictEqual(value.selections.find(item => item.id === 'reader')?.selection?.configuration, {label: 'after'}))
+    await disconnect(); await close(); await open(); await connect()
+    assert.equal((await api!.preparations(context.signal)).find(item => item.root === prepared.root)!.available, false)
+    await page.getByRole('button', {name: 'Agents', exact: true}).click()
+    await page.getByRole('button', {name: 'Review resource update for reader', exact: true}).first().click()
+    await page.getByText('Review agent resources', {exact: true}).waitFor()
+    assert.deepEqual(await api!.installations(context.signal), [first, second], 'Review does not silently select the new preparation')
+    await page.getByRole('button', {name: 'Use updated resources for reader', exact: true}).click()
+    await page.getByText('Updated resources selected. Earlier instances and their history are retained.', {exact: true}).waitFor()
+    const updated = (await api!.installations(context.signal)).find(item => item.id === first.id)!
+    assert.notEqual(updated.preparation, prepared.root)
+    assert.deepEqual((await execute(updated.preparation!, 'after-resource-update')).outcome, {status: 'completed', content: 'after'})
+    assert.deepEqual((await api!.installations(context.signal)).find(item => item.id === second.id), second)
+    assert.deepEqual((await api!.inspect(original.id, context.signal)).outcome, original.outcome)
+    await context.evidence.json('resource-update', {first, second, updated, original, retained: (await api!.preparations(context.signal)).map(item => ({root: item.root, available: item.available}))})
+    await context.evidence.save('resource-update.png', await page.screenshot({fullPage: true}), 'image/png')
     assert.deepEqual(errors, [])
     await context.evidence.save('removed', Buffer.from(JSON.stringify(removed)), 'application/json')
-    await context.evidence.json('result', {installed: true, nestedSettings: desired, applied: true, removed: true, progressiveDisclosure: true, search: true, draftPreserved: true, removalConfirmed: true, narrowLayout: true, inferenceCalls: 0})
+    await context.evidence.json('result', {installed: true, nestedSettings: desired, applied: true, removed: true, resourceUpdate: true, progressiveDisclosure: true, search: true, draftPreserved: true, removalConfirmed: true, narrowLayout: true, inferenceCalls: 0})
   },
   graders: [{id: 'component-settings', version: '1', required: true, async assess(evidence) {
-    const result = await evidence.json<{installed: boolean; applied: boolean; removed: boolean; inferenceCalls: number}>('result')
+    const result = await evidence.json<{installed: boolean; applied: boolean; removed: boolean; resourceUpdate: boolean; inferenceCalls: number}>('result')
     const errors = await evidence.json<string[]>('page-errors')
-    return {status: result.installed && result.applied && result.removed && result.inferenceCalls === 0 && errors.length === 0 ? 'pass' : 'fail',
+    return {status: result.installed && result.applied && result.removed && result.resourceUpdate && result.inferenceCalls === 0 && errors.length === 0 ? 'pass' : 'fail',
       explanation: 'The actual web client manages an independent package and typed nested settings across reopening. This is not native Windows acceptance or live provider quality.',
-      evidence: ['result', 'pending', 'applied', 'removed', 'page-errors', 'settings.png', 'component-detail.png', 'components-light.png', 'components-dark.png', 'components-narrow.png', 'history.bundle']}
+      evidence: ['result', 'pending', 'applied', 'removed', 'resource-update', 'resource-update.png', 'page-errors', 'settings.png', 'component-detail.png', 'components-light.png', 'components-dark.png', 'components-narrow.png', 'history.bundle']}
   }}],
 })

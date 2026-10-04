@@ -15,5 +15,6 @@ export function mergeConfiguration<T>(defaults: T, overrides: T): T {
   if (overrides === undefined) return defaults
   if (!isObject(defaults) || !isObject(overrides)) return overrides
   return Object.fromEntries([...new Set([...Object.keys(defaults), ...Object.keys(overrides)])]
-    .map(key => [key, mergeConfiguration(defaults[key], overrides[key])])) as T
+    .map(key => [key, mergeConfiguration(Object.hasOwn(defaults, key) ? defaults[key] : undefined,
+      Object.hasOwn(overrides, key) ? overrides[key] : undefined)])) as T
 }

@@ -60,5 +60,35 @@ export default async function run(session: DesktopSession) {
   for (const instance of await session.api.instances(session.signal))
     inferenceCalls += (await session.api.inspect(instance.executionId, session.signal)).calls.length
   assert.equal(inferenceCalls, 0)
-  await session.evidence.json('result', {available: true, selectionRetained: true, outcomeRetained: true, reopenings: 2, inferenceCalls})
+  // Explicitly choose a different implementation, then review the original agent
+  // against it. Preparing and selecting must not rewrite its earlier acceptance.
+  const components = await session.api.resource('components', session.signal) as ComponentSnapshot
+  for (const [id, enabled] of [['duckduckgo', false], ['serper', true]] as const) {
+    const record = components.selections.find(item => item.id === id)!, current = record.selection!
+    await session.api.resource('components', session.signal, {id, version: record.version, selection: {package: current.package.id,
+      revision: current.package.revision, enabled, dependencies: current.dependencies, ...(current.configuration === undefined ? {} : {configuration: current.configuration})}})
+  }
+  await session.close(); await session.launch(); await session.attachLocal()
+  const unavailable = (await session.api.info(session.signal)).agents.find(item => item.name === 'upgrade_witness')!
+  assert.equal(unavailable.available, false)
+  assert.deepEqual(unavailable.selection, selection)
+  await session.page.getByRole('button', {name: 'Agents', exact: true}).click()
+  await session.page.getByRole('button', {name: 'Review resource update for upgrade_witness', exact: true}).click()
+  await session.page.getByText('Review agent resources', {exact: true}).waitFor()
+  assert.deepEqual((await session.api.installations(session.signal)).find(item => item.id === selection.id), selection)
+  await session.page.getByRole('button', {name: 'Use updated resources for upgrade_witness', exact: true}).click()
+  await session.page.getByText('Updated resources selected. Earlier instances and their history are retained.', {exact: true}).waitFor()
+  const updated = (await session.api.info(session.signal)).agents.find(item => item.name === 'upgrade_witness')!
+  assert.equal(updated.available, true)
+  assert.notEqual(updated.selection!.preparation, selection.preparation)
+  const preparations = await session.api.preparations(session.signal), before = preparations.find(item => item.root === selection.preparation)!
+  const after = preparations.find(item => item.root === updated.selection!.preparation)!
+  assert.equal(before.available, false)
+  assert.deepEqual(after.installation.composition, before.installation.composition)
+  assert.deepEqual(after.installation.permissions, before.installation.permissions)
+  const next = await session.api.invoke(after.root, 'upgrade_witness', 'explicit-resource-update', session.signal)
+  assert.deepEqual((await session.wait(() => session.api.inspect(next, session.signal), view => view.outcome !== null)).outcome, outcome)
+  assert.deepEqual((await session.api.inspect(execution, session.signal)).outcome, outcome)
+  await session.evidence.json('updated', {before: selection, after: updated.selection, priorExecution: execution, next, outcome})
+  await session.evidence.json('result', {available: true, selectionRetained: true, outcomeRetained: true, resourceUpdated: true, reopenings: 2, inferenceCalls})
 }

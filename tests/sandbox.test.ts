@@ -10,7 +10,7 @@ import {Computer} from '../components/computer/computer.ts'
 import {Processes} from '../components/computer/processes.ts'
 import {Workspace} from '../adapters/workspace/workspace.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
-import {SecretVault} from '../adapters/secrets/vault.ts'
+import {SecretVault} from './fixtures/secrets.ts'
 
 test('sandbox configuration refuses mutable images and unsupported quotas before host effects', async () => {
   assert.throws(() => new DockerSandbox({environment: {}, workspace: {root: '.'}}, {id: 'sandbox', version: 0, selection: {package: DockerSandbox.package, enabled: true, dependencies: {}, configuration: {image: 'node:latest'}}}), /immutable/)

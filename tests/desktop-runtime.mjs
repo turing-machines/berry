@@ -19,7 +19,7 @@ const browser = await chromium.launchPersistentContext(browserDirectory, {
 })
 const [browserPort, browserPath] = readFileSync(join(browserDirectory, 'DevToolsActivePort'), 'utf8').trim().split(/\r?\n/)
 const options = { directory, runtime, environment: { ...environment, BERRY_SERVER_PORT: '0' }, origin: 'http://127.0.0.1:17891',
-  browserEndpoint: `ws://127.0.0.1:${browserPort}${browserPath}`, credentials: async () => ({ openrouter: 'controlled-no-inference' }) }
+  browserEndpoint: `ws://127.0.0.1:${browserPort}${browserPath}`, credentials: async () => ({ OPENROUTER_API_KEY: 'controlled-no-inference' }) }
 const machine = new DesktopMachine(options), attached = new DesktopMachine(options)
 let processes, workspace
 try {

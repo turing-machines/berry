@@ -2,7 +2,7 @@ import {address, immutable, type Json} from '../../machine/memory/value.ts'
 import type {Content, Part} from '../../machine/ports/content.ts'
 import {readContent} from '../../machine/ports/content.ts'
 import {isObject} from '../../utils/object.ts'
-import {SecretVault} from '../../adapters/secrets/vault.ts'
+import type {SecretResolver} from '../../machine/secrets.ts'
 import {PublicHttp, type WebReader} from '../../adapters/http/client.ts'
 import {Refusal, type Workspace} from '../../adapters/workspace/workspace.ts'
 import {modelJson} from '../../adapters/models/json-text.ts'
@@ -21,10 +21,10 @@ export class ResendMailProvider extends MailProvider {
   readonly inbox = this
   readonly version: string
   readonly configuration: MailConfiguration & {secret: string}
-  readonly #secrets: SecretVault
+  readonly #secrets: SecretResolver
   readonly #http: WebReader
   readonly #workspace: Workspace
-  constructor(configuration: MailConfiguration, secrets: SecretVault, workspace: Workspace, http: WebReader = new PublicHttp()) {
+  constructor(configuration: MailConfiguration, secrets: SecretResolver, workspace: Workspace, http: WebReader = new PublicHttp()) {
     super()
     if (!isObject(configuration) || Object.keys(configuration).some(key => !['id', 'provider', 'address', 'secret'].includes(key))
       || !validId(configuration.id) || configuration.provider !== 'resend' || typeof configuration.address !== 'string'

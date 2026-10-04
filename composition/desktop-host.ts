@@ -1,3 +1,4 @@
+import {DesktopKeyProtection} from './key-protection.ts'
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { delimiter, dirname, join } from 'node:path'
 import { randomBytes } from 'node:crypto'
@@ -23,13 +24,13 @@ const stop = () => { stopping = true; void host?.close() }
 process.on('disconnect', stop)
 process.on('message', message => { if ((message as { type?: string })?.type === 'stop') stop() })
 try {
-  const boot = await new Promise<{ credentials: Record<string, string>; browserEndpoint: string }>((resolve, reject) => {
+  const boot = await new Promise<{ credentials: Record<string, string>; keyProtection?: boolean; browserEndpoint: string }>((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error('Desktop initialization timed out')), 15000)
     process.once('message', message => {
       clearTimeout(timeout)
-      const boot = message as { type?: string; credentials?: Record<string, string>; browserEndpoint?: string }
+      const boot = message as { type?: string; credentials?: Record<string, string>; keyProtection?: boolean; browserEndpoint?: string }
       if (boot.type !== 'boot' || !boot.credentials || !boot.browserEndpoint) reject(new Error('Desktop initialization was not supplied'))
-      else resolve({ credentials: boot.credentials, browserEndpoint: boot.browserEndpoint })
+      else resolve({ credentials: boot.credentials, ...(boot.keyProtection ? {keyProtection: true} : {}), browserEndpoint: boot.browserEndpoint })
     })
   })
   if (stopping) throw new Error('Desktop startup was cancelled')
@@ -45,7 +46,7 @@ try {
     const bytes = await buildAssembly(process.env.BERRY_MACHINE_CONFIG ?? fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url)))
     progress('components')
     installed = await new HostComponents({ workspace, state, environment, ...hostConfiguration(process.env), browserEndpoint: boot.browserEndpoint,
-      credentials: ['openrouter', 'anthropic', 'serper'].flatMap(component => boot.credentials[component] ? [{component, name: 'imported.' + component, destination: (component === 'serper' ? 'search:' : 'model:') + component, value: boot.credentials[component]!}] : []) }, undefined, assemblyConfiguration(bytes)).open()
+      credentialEnvironment: boot.credentials, ...(boot.keyProtection ? {keyProtection: new DesktopKeyProtection()} : {}) }, undefined, assemblyConfiguration(bytes)).open()
     progress('assembly')
     progress('history')
     const { machine, assembly } = await openAssembly(state, bytes, installed, {}, fetch, installed.code, undefined, installed.files, process.env.BERRY_BUDGET_USD)
@@ -65,7 +66,8 @@ try {
       mkdirSync(dirname(endpoint), { recursive: true, mode: 0o700 })
       writeFileSync(endpoint + '.tmp', JSON.stringify(connection), { mode: 0o600 })
       renameSync(endpoint + '.tmp', endpoint)
-      process.send!({ type: 'ready', connection })
+      const imports = await installed.resources(machine).find(resource => resource.name === 'secrets')!.read(new AbortController().signal) as {imports: readonly unknown[]}
+      process.send!({ type: 'ready', connection, credentialsImported: imports.imports.length === 0 })
     }
     await host.closed
     await installed.close()

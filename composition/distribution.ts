@@ -40,6 +40,7 @@ export class Distribution {
   readonly #types = new Map<string, ComponentType>()
   readonly #providers: ModelProvider[] = []
   readonly #profiles: ComponentProfile[] = []
+  #opening: Promise<this> | undefined
   constructor(path: string) {
     this.#directory = dirname(path)
     const value = parseYaml(readFileSync(path, 'utf8'), 'Invalid distribution index')
@@ -63,31 +64,41 @@ export class Distribution {
     if (!(name in module)) throw new Error('Distribution export is unavailable: ' + location)
     return module[name]
   }
-  async open(): Promise<this> {
-    if (this.#types.size) return this
+  open(): Promise<this> {
+    return this.#opening ??= this.#open()
+  }
+  async #open(): Promise<this> {
+    const types = new Map<string, ComponentType>(), providers: ModelProvider[] = [], profiles: ComponentProfile[] = []
     for (const item of this.#published) {
       if (item.module) {
         const Type = await this.#export(item.module) as ComponentType
         if (typeof Type !== 'function' || !(Type.prototype instanceof Component)) throw new Error('Published component must extend Component')
         readComponentDescriptor(Type.package)
-        this.#types.set(item.package, Type)
+        types.set(item.package, Type)
       }
       if (item.provider) {
         const Provider = await this.#export(item.provider) as new() => ModelProvider
         const provider = new Provider()
         if (!provider.id || typeof provider.connect !== 'function') throw new Error('Invalid offline model provider')
-        this.#providers.push(provider)
+        providers.push(provider)
       }
       for (const path of item.profiles ?? []) {
         const Profile = await this.#export(path) as new() => ComponentProfile
-        this.#profiles.push(new Profile())
+        const profile = new Profile()
+        if (!profile.id || typeof profile.validate !== 'function' || typeof profile.bind !== 'function') throw new Error('Invalid component capability profile')
+        profiles.push(profile)
       }
     }
+    if (new Set(providers.map(provider => provider.id)).size !== providers.length) throw new Error('Duplicate distribution model provider')
+    if (new Set(profiles.map(profile => profile.id)).size !== profiles.length) throw new Error('Duplicate distribution capability profile')
+    // A failed or concurrent open must never expose a partially loaded catalog.
+    for (const [selector, type] of types) this.#types.set(selector, type)
+    this.#providers.push(...providers); this.#profiles.push(...profiles)
     return this
   }
   get types(): readonly ComponentType[] {return [...this.#types.values()]}
-  get providers(): readonly ModelProvider[] {return this.#providers}
-  get profiles(): readonly ComponentProfile[] {return this.#profiles}
+  get providers(): readonly ModelProvider[] {return Object.freeze([...this.#providers])}
+  get profiles(): readonly ComponentProfile[] {return Object.freeze([...this.#profiles])}
   component(selector: string): ComponentType | undefined {return this.#types.get(selector)}
   manifest(selector: string): string | undefined {
     const entry = this.#published.find(item => item.package === selector)

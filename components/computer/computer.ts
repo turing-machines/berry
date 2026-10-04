@@ -5,7 +5,8 @@ import {address} from '../../machine/memory/value.ts'
 import {Process} from './process.ts'
 import type {Launch, ProcessHandle} from './contract.ts'
 import {Pty} from './pty.ts'
-import {SecretVault, validateEnvironment, type Environment} from '../../adapters/secrets/vault.ts'
+import type {SecretResolver} from '../../machine/secrets.ts'
+import {resolveEnvironment, SecretGuard, type Environment} from '../../adapters/secrets/environment.ts'
 import {Refusal} from '../../adapters/workspace/workspace.ts'
 import {DockerSandbox} from '../sandbox/component.ts'
 import {ProcessOwners} from './owner.ts'
@@ -32,21 +33,25 @@ export class Computer {
   readonly version: string
   readonly #environment: Readonly<Record<string, string>>
   readonly #clock: Clock
-  readonly #secrets: SecretVault | undefined
+  readonly #secrets: SecretResolver | undefined
   readonly #sandbox: DockerSandbox | undefined
   readonly #owners: ProcessOwners | undefined
   readonly #owned = new Map<string, Promise<ProcessHandle>>()
   readonly #reservations = new Map<string, () => void>()
   readonly #runtime: string
-  constructor(environment: Readonly<Record<string, string>>, clock: Clock, secrets?: SecretVault, sandbox?: DockerSandbox, directory?: string) {
+  constructor(environment: Readonly<Record<string, string>>, clock: Clock, secrets?: SecretResolver, sandbox?: DockerSandbox, directory?: string) {
     this.#environment = Object.freeze({...environment})
     this.#clock = clock
     this.#secrets = secrets
     this.#sandbox = sandbox
     this.#runtime = sandbox ? 'node' : runtimeName(environment)
-    this.version = address({implementation: 'computer-v2', environment, secrets: secrets?.version ?? null, sandbox: sandbox?.version ?? null})
+    this.version = Computer.bindingVersion(environment, secrets?.version, sandbox?.version)
+    /* binding identity is shared with the authenticated durable owner */
     if (directory) this.#owners = new ProcessOwners(directory, {version: this.version, environment,
-      ...(secrets ? {secrets: secrets.directory} : {}), ...(sandbox ? {sandbox: sandbox.ownerConfiguration} : {})}, clock)
+      ...(secrets ? {secretNamespace: secrets.version} : {}), ...(sandbox ? {sandbox: sandbox.ownerConfiguration} : {})}, clock)
+  }
+  static bindingVersion(environment: Readonly<Record<string, string>>, secrets?: string, sandbox?: string): string {
+    return address({implementation: 'computer-v2', environment, secrets: secrets ?? null, sandbox: sandbox ?? null})
   }
   get platform() {return this.#sandbox ? 'linux' : process.platform}
   get runtime() {return this.#runtime}
@@ -55,7 +60,11 @@ export class Computer {
   get description() {return this.#sandbox?.description ?? 'Execution uses the host account and is not an OS sandbox.'}
   async own(id: string, launch: Launch, added: Environment = [], signal?: AbortSignal, cleanup?: string): Promise<ProcessHandle> {
     if (!this.#owners) return this.start(launch, added, undefined, signal)
-    return this.#hold(id, () => this.#owners!.start(id, launch, added, signal, cleanup))
+    return this.#hold(id, async () => {
+      const resolved = await resolveEnvironment(this.#secrets, {}, added)
+      signal?.throwIfAborted()
+      return this.#owners!.start(id, launch, Object.entries(resolved.environment).map(([name, value]) => ({name, value})), resolved.values, signal, cleanup)
+    })
   }
   async attach(id: string): Promise<ProcessHandle> {
     if (!this.#owners) throw new Error('Durable process ownership is not configured')
@@ -85,21 +94,16 @@ export class Computer {
     const active = await this.#owners.active()
     this.#sandbox.inherit([...active.keys()].filter(key => key !== adopting && !this.#reservations.has(key)).length)
   }
-  async start(launch: Launch, added: Environment = [], emit?: ConstructorParameters<typeof Process>[3], signal?: AbortSignal): Promise<ProcessHandle> {
+  async start(launch: Launch, added: Environment = [], emit?: ConstructorParameters<typeof Process>[3], signal?: AbortSignal, redactions: readonly string[] = []): Promise<ProcessHandle> {
     signal?.throwIfAborted()
     await this.#capacity()
     let environment = this.#sandbox ? {} : {...this.#environment}
     let filter: (() => {write(text: string): string; end(): string}) | undefined
     try {
-      validateEnvironment(added)
-      if (this.#secrets) {
-        const resolved = await this.#secrets.environment(environment, added)
-        environment = resolved.environment
-        filter = () => resolved.guard.stream()
-      } else for (const {name, value, secret} of added) {
-        if (secret !== undefined) throw new Error('Secret custody is unavailable')
-        environment[name] = value!
-      }
+      const resolved = await resolveEnvironment(this.#secrets, environment, added)
+      environment = resolved.environment
+      const guard = new SecretGuard([...resolved.values, ...redactions])
+      filter = () => guard.stream()
     } catch (error) {throw new Refusal(error instanceof Error ? error.message : 'Environment resolution refused')}
     signal?.throwIfAborted()
     const prepared = await this.#sandbox?.prepare(launch, environment)

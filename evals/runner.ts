@@ -11,6 +11,7 @@ import {isolation} from './isolation.ts'
 import {prepareDesktop, hostPath, windowsPath, type DesktopRuntime} from './windows/platform.ts'
 import {immutable} from '../machine/memory/value.ts'
 import {isObject} from '../utils/object.ts'
+import type {EvaluationProfile} from './profile.ts'
 
 export type TrialReport = Readonly<{
   id: string
@@ -36,6 +37,9 @@ export type RunOptions = Readonly<{
   desktop?: Readonly<{directory: string; node: string}>
   waitResourceMs?: number
   runtime?: DesktopRuntime & {dependencies: string}
+  executionProfile?: EvaluationProfile
+  requireIsolation?: boolean
+  browserDirectory?: string
 }>
 
 const systemEnvironment = () => Object.fromEntries(['PATH', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'PATHEXT', 'LANG', 'LC_ALL']
@@ -50,15 +54,18 @@ export async function runTrial(source: Snapshot, directory: string, options: Omi
   const module = sourcePath(source.directory, options.scenario)
   if (!source.files[module]) throw new Error('Scenario is absent from the source snapshot: ' + module)
   const secrets = Object.values(options.environment ?? {}), redactor = new Redactor(secrets)
-  const variant = digest(JSON.stringify({source: source.hash, module, input, desktop: options.runtime ? {identity: options.runtime.identity, playwrightVersion: options.runtime.playwrightVersion} : null}))
+  const variant = digest(JSON.stringify({source: source.hash, module, input, timeoutMs: hardMs, executionProfile: options.executionProfile ?? null, desktop: options.runtime ? {identity: options.runtime.identity, playwrightVersion: options.runtime.playwrightVersion} : null}))
   await mkdir(dirname(directory), {recursive: true})
   await mkdir(directory)
   // A desktop trial drives a native Windows application and regrading starts no subject; neither is confined here.
   const dependencies = await Promise.all(['', 'clients/app', 'clients/ui-kit'].map(name => realpath(join(source.directory, name, 'node_modules')).catch(() => undefined)))
   const sandbox = options.runtime || reassess ? undefined
-    : isolation({read: [source.directory, ...dependencies.filter(path => path !== undefined)], write: [directory]})
+    : isolation({read: [source.directory, ...dependencies.filter(path => path !== undefined), ...(options.browserDirectory ? [options.browserDirectory] : [])], write: [directory]})
+  if (options.requireIsolation && !sandbox && !options.runtime && !reassess) throw new Error('Required Linux evaluation isolation is unavailable')
   const manifest = {id, variant, scenario: module, source: {hash: source.hash, commit: source.commit, directory: source.directory},
     started: new Date(started).toISOString(), timeoutMs: hardMs, input, isolation: sandbox ? 'filesystem' : 'none',
+    ...(options.executionProfile ? {executionProfile: options.executionProfile} : {}),
+    ...(options.browserDirectory ? {browserDirectory: options.browserDirectory} : {}),
     ...(options.runtime ? {desktop: options.runtime} : {}), node: process.version, platform: process.platform, architecture: process.arch, ...(reassess ? {reassess} : {})}
   await writeJson(join(directory, 'manifest.json'), redactor.value(manifest))
   // Values interpreted as scenario data must never silently change through redaction.
@@ -70,6 +77,7 @@ export async function runTrial(source: Snapshot, directory: string, options: Omi
     env: {...systemEnvironment(), HOME: profile, USERPROFILE: profile,
       APPDATA: join(profile, 'roaming'), LOCALAPPDATA: join(profile, 'local'),
       XDG_CONFIG_HOME: join(profile, 'config'), XDG_CACHE_HOME: join(profile, 'cache'), XDG_DATA_HOME: join(profile, 'data'),
+      ...(options.browserDirectory ? {PLAYWRIGHT_BROWSERS_PATH: options.browserDirectory} : {}),
       ...options.environment}, silent: true,
     ...(sandbox ? {execPath: sandbox.command, execArgv: [...sandbox.args]} : {execArgv: []}),
   })

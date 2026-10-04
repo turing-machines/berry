@@ -1,7 +1,7 @@
 import {immutable} from '../../machine/memory/value.ts'
 import type {Schema} from '../../machine/control/tool-definition.ts'
 import {isObject} from '../../utils/object.ts'
-import {validateEnvironment, type Environment} from '../../adapters/secrets/vault.ts'
+import {validateEnvironment, type Environment} from '../../adapters/secrets/environment.ts'
 
 export type MCPConfiguration = Readonly<{id: string; tools: readonly string[]}> & (
   Readonly<{transport: 'stdio'; command: string; args?: readonly string[]; cwd?: string; environment?: Environment}>

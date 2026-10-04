@@ -1,3 +1,4 @@
+import {credentialEnvironment} from './credential-environment.ts'
 import { assemblyConfiguration, buildAssembly, openAssembly, startAssembly } from './assembly.ts'
 import { HostComponents } from './components.ts'
 import { Host } from './host.ts'
@@ -23,7 +24,7 @@ try {
   const bytes = bundlePath ? readFileSync(bundlePath)
     : await buildAssembly(declaration ?? fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url)))
   installed = await new HostComponents({ workspace: workspace ?? process.cwd(), state, ...hostConfiguration(process.env),
-    credentials: [['openrouter', process.env.OPENROUTER_API_KEY], ['anthropic', process.env.ANTHROPIC_API_KEY], ['serper', process.env.SERPER_API_KEY]].flatMap(([component, value]) => value ? [{component: component!, name: 'imported.' + component, destination: (component === 'serper' ? 'search:' : 'model:') + component, value}] : []),
+    credentialEnvironment: credentialEnvironment(process.env),
     environment: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8',
       ...Object.fromEntries(['SystemRoot', 'TEMP', 'TMP', 'PATHEXT'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : [])) } }, undefined, assemblyConfiguration(bytes)).open()
   const { machine, assembly } = await openAssembly(state, bytes, installed, {}, fetch, installed.code, undefined, installed.files, process.env.BERRY_BUDGET_USD)

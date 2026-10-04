@@ -14,6 +14,7 @@ limits:
 capabilities:
   - word-count
 packages:
+  - package: berry/vault@1
   - package: berry/openrouter@2
   - id: language-report
     package: ../bundles/text/berry.yaml

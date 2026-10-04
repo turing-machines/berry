@@ -1,3 +1,5 @@
+- package: berry/vault@1
+  module: ../components/secrets/component.ts#BerryVaultComponent
 - package: berry/local-computer@2
   module: ../components/computer/component.ts#LocalComputerComponent
 - package: berry/docker-sandbox@1

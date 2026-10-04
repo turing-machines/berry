@@ -104,6 +104,44 @@ rationale, primary evidence, and decision criteria.
 
 ## Current development decision: a fresh implementation
 
+Cloud project boundary (2026-10-04): the user requires a new primary private
+submodule at `cloud/`, backed by `turing-machines/berry-cloud-next`. Develop the
+new Berry Cloud there for both hosted machines and local machines using paid
+cloud resources, initially for the United States and Europe. Keep `berry/cloud/`
+and its original repository unchanged as a read-only reference for useful
+decisions and failure history. Do not import the legacy implementation into new
+cloud code. Keep private research and economics inside the private submodule.
+The cloud foundation now includes internal PostgreSQL account/enrollment,
+shared resource reservations and settlement, and concurrent fleet placement.
+Desktop signup must create a local enrollment without hosted compute or disk;
+local and hosted machines consume the same account budget. Public signup,
+payments, provider dispatch and real hosted process/storage enforcement remain
+integration work, not a deployed service. See `cloud/docs/FOUNDATION.md` and run
+the submodule's own checks. Machine execution, State, History, Control, Services,
+Schedules, component management and bundle installation retain their owners.
+
+Secrets architecture and settings (2026-10-04): the user requires machine-wide
+custody with replaceable vendor storage components, Berry Vault by default. Keep
+the common secret reference/admission contract separate from the concrete storage
+owner. General, Components and Secrets are the Settings tab order. Secrets is the
+single management destination; a component may still configure a credential via
+the same custody operation and retain only its reference. Do not duplicate vaults,
+credential mutation routes or component-private secret lists. The implemented
+`secrets` resource replaces credential administration through `components`.
+`machine/secrets.ts` owns immutable State references and scoped resolution;
+selected `secret-store-v1` components own values, grants and atomic revisions.
+Berry Vault owns the local implementation. Contextual fields reuse the Secrets
+editor; raw values never enter component settings. Desktop wraps its master key
+through safeStorage; headless key-file mode has distinct guarantees. Preserve
+existing references, bindings and one-time import/removal semantics. Import
+collisions fail explicitly and unreadable custody leaves recovery settings open.
+There is no offline CLI writer or process-worker vault reconstruction. See
+docs/SECRETS.md and its audit for the implemented contract and measured evidence.
+The isolated browser and packaged Windows journeys passed. The verified build was
+delivered to `C:\Berry`, retaining machine identity, generation and credential
+metadata while migrating the master key to OS protection. These controlled
+journeys do not establish commercial vault integration or live provider quality.
+
 Declarative machine configuration (2026-10-04): assemblies use one flat `packages`
 list for components and behavioral bundles. `assemblies/packages.yaml` advertises
 trusted distribution releases; `assemblies/assistant.yaml` is the default new-machine
@@ -138,6 +176,21 @@ unchanged grants, then selected through ordinary CAS after inspecting all extern
 Tool differences. Only show_ui and derived content readers changed. Original
 preparations and instances remain retained; their states are not migrated to a new
 renderer contract by this selection.
+
+Component change review (2026-10-04): Components administration supports a
+non-mutating dryRun using the existing schema/dependency planner. Reviewed
+selection checks component/application collection versions in State's existing
+History transaction; it has no separate revision or review store. Impact includes
+transitive consumers and conservatively affected preparations. This is not code
+execution or provider compatibility certification. Agents offers explicit
+re-preparation of retained source with unchanged grants, followed by ordinary
+CAS selection; original instances and outcomes stay on their accepted bindings.
+The SQLite failure/recovery witness is `tests/component-recovery.test.ts`.
+The provider audit in `docs/PROVIDER_INTEGRATION_AUDIT_2026_10_04.md` distinguishes
+component extensibility from model publication, account/route pinning, durable
+media jobs and commercial access. Cloud owns commercial settlement; do not create
+a second wallet in components or claim that local usage estimates guarantee a
+customer spending cap. BYOK never implicitly authorizes company-paid fallback.
 
 Component management architecture (2026-10-04): the user requires one component
 entity, meaningful family contracts, independently distributable vendor

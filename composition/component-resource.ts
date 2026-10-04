@@ -1,13 +1,12 @@
-import type {ComponentManager, ComponentRequest, ComponentActivation, ComponentSnapshot} from '../machine/components.ts'
+import type {ComponentManager, ComponentRequest, ComponentActivation, ComponentSnapshot, ComponentReview} from '../machine/components.ts'
 import type {Machine} from '../machine/machine.ts'
 import type {Clock} from '../machine/control/clock.ts'
-import type {Json} from '../machine/memory/value.ts'
+import {address, type Json} from '../machine/memory/value.ts'
 import type {Resource} from '../server/resource.ts'
 import type {ComponentProfile} from '../components/profile.ts'
 import type {MachinePermissions, PermissionSelection} from '../machine/permissions.ts'
 import {acquireComponent} from '../components/package.ts'
 import {hasKeys, isObject} from '../utils/object.ts'
-import type {SecretVault} from '../adapters/secrets/vault.ts'
 
 // The authenticated administration adapter uses the machine's one installation
 // owner. Selecting infrastructure never grants its operations to an agent.
@@ -20,39 +19,21 @@ export class ComponentAdministration implements Resource {
   readonly #observe: (signal: AbortSignal) => Promise<ComponentActivation>
   readonly #authority: MachinePermissions
   readonly #applied: PermissionSelection
-  readonly #credentials: SecretVault | undefined
   constructor(manager: ComponentManager, machine: Machine, clock: Clock, profiles: readonly ComponentProfile[],
     authority: MachinePermissions, applied: PermissionSelection,
-    observe: (signal: AbortSignal) => Promise<ComponentActivation>, credentials?: SecretVault) {
+    observe: (signal: AbortSignal) => Promise<ComponentActivation>) {
     this.#manager = manager; this.#machine = machine; this.#clock = clock
     this.#profiles = profiles; this.#observe = observe
     this.#authority = authority; this.#applied = applied
-    this.#credentials = credentials
   }
   async read(signal: AbortSignal): Promise<ComponentSnapshot> {
     signal.throwIfAborted()
     return {contract: 'components-v1', packages: this.#manager.packages, selections: await this.#manager.list(),
       permissions: {selected: await this.#authority.read(), applied: this.#applied},
-      ...(this.#credentials ? {credentials: await this.#credentials.list()} : {}),
       activation: await this.#observe(signal), application: 'next-host-open'}
   }
   async send(input: Json, signal: AbortSignal): Promise<Json> {
     signal.throwIfAborted()
-    if (isObject(input) && (input.action === 'credential.set' || input.action === 'credential.remove')) {
-      if (!this.#credentials) throw new Error('Credential custody is unavailable on this host')
-      if (typeof input.name !== 'string') throw new Error('Credential management requires a custody name')
-      if (input.action === 'credential.remove') {
-        if (!hasKeys(input, ['action', 'name'])) throw new Error('Credential removal requires action and name only')
-        await this.#credentials.remove(input.name)
-      } else {
-        if (!hasKeys(input, ['action', 'name', 'value', 'uses', 'hint']) || typeof input.value !== 'string' || !Array.isArray(input.uses)
-          || input.uses.some(use => typeof use !== 'string') || typeof input.hint !== 'string') throw new Error('Credential configuration requires name, value, exact destination uses and a hint')
-        await this.#credentials.set(input.name, input.value, input.uses as string[], input.hint)
-      }
-      // The administration channel is outside invocation History. Never return
-      // a submitted credential or include it in validation diagnostics.
-      return {credentials: await this.#credentials.list()}
-    }
     if (isObject(input) && input.action === 'permissions') {
       if (!hasKeys(input, ['action', 'version', 'permissions']) || !Number.isSafeInteger(input.version) || Number(input.version) < 0 || !Array.isArray(input.permissions))
         throw new Error('Select {action: "permissions", version, permissions}; read the current version first. Explicit authorization applies on the next host opening and does not change accepted call grants.')
@@ -69,11 +50,38 @@ export class ComponentAdministration implements Resource {
       const pkg = await acquireComponent(this.#machine, this.#manager, this.#profiles, input.source, input.integrity, signal)
       return {package: pkg, installed: false} as Json
     }
-    if (!isObject(input) || !hasKeys(input, ['id', 'version', 'selection']) || typeof input.id !== 'string'
+    if (!isObject(input) || !hasKeys(input, ['id', 'version', 'selection'], ['dryRun', 'review']) || typeof input.id !== 'string'
       || !Number.isSafeInteger(input.version) || Number(input.version) < 0
-      || input.selection !== null && !isObject(input.selection))
+      || input.selection !== null && !isObject(input.selection) || input.dryRun !== undefined && input.dryRun !== true
+      || input.review !== undefined && typeof input.review !== 'string')
       throw new Error('Select {id, version, selection}; selection names package, revision, enabled state and optional configuration and dependencies. Null removes the installation. Read the current version first. Changes apply on next host opening; this receipt does not stop existing work.')
-    const selected = await this.#manager.select(input.id, Number(input.version), input.selection as ComponentRequest | null, signal)
+    const request = input.selection as ComponentRequest | null
+    const conditions = []
+    if (input.dryRun || input.review !== undefined) {
+      const versions = ['selected.installations', 'installations'].map(namespace => ({namespace, version: this.#machine.state!.version(namespace)}))
+      const check = await this.#manager.check(input.id, Number(input.version), request)
+      const observations = (await this.#observe(signal)).bindings.filter(item => check.affected.some(affected => affected.id === item.id))
+      const capabilities = new Set([...check.affected.flatMap(item => item.capabilities), ...observations.flatMap(item => item.capabilities ?? [])])
+      // Model connections and implementation-owned services can be dependencies
+      // without a direct Tool name in the descriptor. Report conservative impact
+      // instead of claiming that a matching family or schema proves compatibility.
+      const uncertain = observations.some(item => item.providers?.length)
+        || check.affected.some(item => !item.capabilities.length)
+      const preparations = this.#machine.installations.filter(item => uncertain || item.installation.bindings.some(target => capabilities.has(target.id)))
+      const applications = this.#machine.selections.flatMap(item => {
+        const prepared = preparations.find(prepared => prepared.root === item.preparation)
+        return prepared ? [{id: item.id, preparation: prepared.root, uncertain,
+          capabilities: prepared.installation.bindings.filter(target => capabilities.has(target.id)).map(target => target.id)}] : []
+      })
+      conditions.push({namespace: 'machine.components', version: check.revision}, ...versions)
+      if (conditions.some(condition => this.#machine.state!.version(condition.namespace) !== condition.version))
+        throw new Error('The configuration changed during review; read current state and review again')
+      const review = address({check, versions, applications, retained: preparations.map(item => item.root).sort()})
+      const result: ComponentReview = {...check, review, applications, retainedPreparations: preparations.length}
+      if (input.dryRun) return result as Json
+      if (input.review !== review) throw new Error('The component review is stale or belongs to another change; review again before saving')
+    }
+    const selected = await this.#manager.select(input.id, Number(input.version), request, signal, conditions)
     return {selection: selected, application: 'next-host-open', activation: await this.#observe(signal)} as Json
   }
   async *subscribe(signal: AbortSignal) {

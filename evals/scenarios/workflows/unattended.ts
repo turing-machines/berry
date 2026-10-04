@@ -57,21 +57,40 @@ export default scenario({
     assert.ok(record.input.goal!.includes(invoiceGoal), 'The goal holds every requirement of the workflow')
     // Drive the occurrences here: pause the ten-minute cadence and run them back to back.
     // The machine may already have admitted the first occurrence; one continuation at a time.
-    await driver.api.resource('schedules', context.signal, {id: schedule.id})
+    const realCadence = context.input.cadence === 'real'
+    if (!realCadence) await driver.api.resource('schedules', context.signal, {id: schedule.id})
     const occurrences: unknown[] = []
     let delivered = false
-    const note = (round: number | string, view: {outcome?: {status: string; content?: unknown} | null}) => {
+    const note = async (round: number | string, view: {outcome?: {status: string; content?: unknown} | null}) => {
       const result = view.outcome?.content as {status?: string; detail?: string} | undefined
       occurrences.push({round, outcome: view.outcome})
-      void context.evidence.json('occurrences/' + round, {round, outcome: view.outcome}).catch(() => undefined)
+      await context.evidence.json('occurrences/' + round, {round, outcome: view.outcome})
       assert.equal(view.outcome?.status, 'completed', `occurrence ${round}: ${JSON.stringify(view.outcome)}`)
       assert.ok(['continued', 'delivered'].includes(result?.status ?? ''), `occurrence ${round} reported ${JSON.stringify(result)}`)
       delivered = result?.status === 'delivered'
     }
-    if (schedule.executionId) note('scheduled', await driver.wait(schedule.executionId))
-    for (let round = 1; round <= 24 && !delivered; round++) {
-      const id = await driver.invoke(schedule.configuration.root.$ref, 'continue_development', {key}, 'occurrence-' + round)
-      note(round, await driver.wait(id))
+    if (realCadence) {
+      // Observe the real Schedules owner and real wall clock. No direct invoke,
+      // cadence acceleration or model-written completion claim substitutes for
+      // a scheduled execution. Preserve each observed occurrence and receipt.
+      const seen = new Set<string>()
+      while (!delivered) {
+        context.signal.throwIfAborted()
+        const current = (await schedules()).find(item => item.id === schedule.id)
+        assert.ok(current, 'The continuation schedule disappeared')
+        if (current.executionId && !seen.has(current.executionId)) {
+          seen.add(current.executionId)
+          driver.track(current.executionId)
+          await context.evidence.json('schedule-observations/' + seen.size, {at: Date.now(), schedule: current})
+          await note('scheduled-' + seen.size, await driver.wait(current.executionId))
+        } else await delay(1000, undefined, {signal: context.signal})
+      }
+    } else {
+      if (schedule.executionId) await note('scheduled', await driver.wait(schedule.executionId))
+      for (let round = 1; round <= 24 && !delivered; round++) {
+        const id = await driver.invoke(schedule.configuration.root.$ref, 'continue_development', {key}, 'occurrence-' + round)
+        await note(round, await driver.wait(id))
+      }
     }
     await context.evidence.json('occurrences', occurrences)
     assert.ok(delivered, 'The occurrences did not reach delivery')
@@ -84,7 +103,7 @@ export default scenario({
     const root = listed[0]!.selection?.preparation
     assert.ok(root)
     await invoiceAcceptance(context, driver, {id: 'invoice_intake', version: 0, root, checkpoints: occurrences.length - 1})
-    await context.evidence.json('continuation', {occurrences: occurrences.length})
+    await context.evidence.json('continuation', {occurrences: occurrences.length, cadence: realCadence ? 'real' : 'driven'})
   },
   graders: [trajectory, {id: 'unattended-delivery', version: '1', required: true, async assess(evidence) {
     const result = await evidence.json<{passed: boolean}>('acceptance')

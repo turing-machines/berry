@@ -6,7 +6,7 @@ import type {Clock} from '../../machine/control/clock.ts'
 import {AnthropicGeneration} from './generation.ts'
 
 export class AnthropicComponent extends ModelComponent {
-  static readonly package = {id: 'anthropic', revision: '2',
+  static readonly package = {credentials: [{path: ['secret'], destination: 'model:{id}', environment: ['ANTHROPIC_API_KEY']}], id: 'anthropic', revision: '2',
     presentation: {name: 'Anthropic Models', description: 'Anthropic model connections with provider-specific request and stream support.', publisher: 'Berry', version: '2', family: 'model-provider'}, dependencies: [], capabilities: [], configuration: ModelComponent.configuration, defaults: {}}
   constructor(host?: ComponentHost, installation?: ComponentRecord) {super('anthropic', host, installation)}
   connect(descriptor: ModelDescriptor, credential: string | undefined, send: typeof fetch, clock: Clock): ModelConnection | undefined {

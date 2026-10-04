@@ -13,7 +13,7 @@ import {generationSettings} from './settings.ts'
 import {isObject} from '../../utils/object.ts'
 
 export class OpenRouterComponent extends ModelComponent {
-  static readonly package = {id: 'openrouter', revision: '2',
+  static readonly package = {credentials: [{path: ['secret'], destination: 'model:{id}', environment: ['OPENROUTER_API_KEY']}], id: 'openrouter', revision: '2',
     presentation: {name: 'OpenRouter Models', description: 'OpenRouter generation and classification connections across model vendors.', publisher: 'Berry', version: '2', family: 'model-provider'}, dependencies: [], capabilities: [], configuration: ModelComponent.configuration, defaults: {}}
   constructor(host?: ComponentHost, installation?: ComponentRecord) {super('openrouter', host, installation)}
   normalize(value: unknown): unknown {

@@ -30,7 +30,7 @@ export abstract class SearchComponent extends Component<ComponentContribution> i
 }
 
 export class SerperComponent extends SearchComponent {
-  static readonly package = {id: 'serper', revision: '1', dependencies: [], capabilities: ['web_search'],
+  static readonly package = {credentials: [{path: ['secret'], destination: 'search:{id}', environment: ['SERPER_API_KEY']}], id: 'serper', revision: '1', dependencies: [], capabilities: ['web_search'],
     presentation: {name: 'Serper Search', description: 'Google search results through the Serper API. Requires your Serper credential.', publisher: 'Berry', version: '1', family: 'search'},
     configuration: {type: 'object' as const, properties: {secret: {type: 'string' as const,
       description: 'Credential custody name. Authorize search:<instance ID>, for example search:serper. No other search provider is selected when the credential is missing.'}}, additionalProperties: false}, defaults: {}}

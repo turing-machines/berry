@@ -4,7 +4,7 @@ import { address, digest, encode } from '../../machine/memory/value.ts'
 import { Workspace, Refusal } from '../../adapters/workspace/workspace.ts'
 import type { ProcessHandle } from './contract.ts'
 import {Computer} from './computer.ts'
-import type {Environment} from '../../adapters/secrets/vault.ts'
+import type {Environment} from '../../adapters/secrets/environment.ts'
 
 type Invocation = Parameters<Tool['execute']>[1]
 export type Command = Readonly<{ command: string; args?: readonly string[]; cwd?: string; environment?: Environment; timeout?: number; yield_time_ms?: number }>

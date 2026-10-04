@@ -1,0 +1,27 @@
+import {buildComposition} from '../../native/build.ts'
+
+export type NightCase = Readonly<{id: string; scenario: string; input?: Readonly<Record<string, unknown>>}>
+const api = (id: string, input?: Readonly<Record<string, unknown>>): NightCase => ({id: id.replaceAll('/', '-'), scenario: `evals/scenarios/${id}.ts`, ...(input ? {input} : {})})
+const conversation = {prompt: 'Reply with exactly NIGHTLY_READY and nothing else.', expected: 'NIGHTLY_READY'}
+
+export const canaries: readonly NightCase[] = [api('finite'), api('conversation', conversation),
+  api('model-capabilities', {connections: ['openrouter-deepseek-v4.1-flash', 'openrouter-deepseek-v4.1-flash-stream']}), api('agent-builder')]
+
+// These are runnable witnesses, not a claim that all proposed scenario families
+// in scenarios.md have been implemented. Every queued case retains its boundary.
+export const apiCases: readonly NightCase[] = [
+  api('finite'), api('resident'), api('bundle', {bundle: Buffer.from(buildComposition([{path: 'sum.md', content: '---\nname: sum\ndescription: Sum the supplied numbers deterministically.\nlanguage: javascript\n---\nexport default input => input.reduce((sum, value) => sum + value, 0)'}], 'sum')).toString(), entry: 'sum', input: [4, 8, 15, 16, 23, 42], expected: 108}), api('conversation', conversation),
+  api('model-capabilities', {connections: ['openrouter-deepseek-v4.1-flash', 'openrouter-deepseek-v4.1-flash-stream']}),
+  api('agent-builder'), api('agent-builder-workflow'), api('workflows/invoice-intake'),
+  ...['spreadsheet', 'knowledge', 'planning'].map(kind => ({id: `office-${kind}`, scenario: 'evals/scenarios/workflows/office.ts', input: {kind}})),
+  api('workflows/contact-cleaning'), api('workflows/inbox-triage'), api('workflows/feed-digest'), api('workflows/diff-review'),
+  api('workflows/unattended', {cadence: 'real'}), api('workflows/long-horizon'),
+  api('runtime-templates'), api('patterns'), api('model-feedback'), api('web-adapters'), api('startup-stress'), api('trajectory-stress'),
+]
+export const desktopCases: readonly NightCase[] = [
+  api('desktop-smoke'), api('preinstalled'), api('desktop', conversation), api('presentations'), api('development-desktop'),
+  api('components'), api('component-settings'), api('component-upgrade'), api('machine-configuration'),
+  api('host-capabilities'), api('mcp-connections'), api('embedded-interface'),
+]
+export const faultCases: readonly NightCase[] = ['pass', 'fail', 'exercise-error', 'cleanup-error', 'collect-error', 'partial', 'exit-child', 'pass']
+  .map((mode, index) => ({id: `witness-${index}-${mode}`, scenario: 'evals/fixtures/lifecycle.ts', input: {mode}}))

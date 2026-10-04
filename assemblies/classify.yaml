@@ -12,6 +12,7 @@ limits:
   timeout: 60000
 capabilities: []
 packages:
+  - package: berry/vault@1
   - package: berry/openrouter@2
   - id: classify-text
     package: ../bundles/text/classify.yaml

@@ -5,14 +5,14 @@ import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {address} from '../../machine/memory/value.ts'
 import type {Clock} from '../../machine/control/clock.ts'
-import type {Environment} from '../../adapters/secrets/vault.ts'
+import type {Environment} from '../../adapters/secrets/environment.ts'
 import type {SandboxConfiguration} from '../sandbox/contract.ts'
 import type {Launch, ProcessHandle, ProcessObservation} from './contract.ts'
 import {Refusal} from '../../adapters/workspace/workspace.ts'
 
-export type OwnerConfiguration = {version: string; environment: Readonly<Record<string, string>>; secrets?: string;
+export type OwnerConfiguration = {version: string; environment: Readonly<Record<string, string>>; secretNamespace?: string;
   sandbox?: {configuration: SandboxConfiguration; workspace: string; environment: Readonly<Record<string, string>>}}
-export type OwnerStart = {configuration: OwnerConfiguration; launch: Launch; added: Environment; cleanup?: string}
+export type OwnerStart = {configuration: OwnerConfiguration; launch: Launch; added: Environment; redactions: readonly string[]; cleanup?: string}
 export type OwnerIdentity = {token: string; version: string; port?: number; context: {cwd: string; deadline: number | null}}
 export type OwnerJournal = {token: string; version: string; observation: ProcessObservation; offset: number;
   pages: {after: number; value: ProcessObservation}[]; finished: boolean; failure?: string; cleanupFailure?: string}
@@ -51,7 +51,7 @@ export class ProcessOwners {
   constructor(directory: string, configuration: OwnerConfiguration, clock: Clock) {
     this.#directory = directory; this.#configuration = configuration; this.#clock = clock
   }
-  async start(id: string, launch: Launch, added: Environment, signal?: AbortSignal, cleanup?: string): Promise<ProcessHandle> {
+  async start(id: string, launch: Launch, added: Environment, redactions: readonly string[], signal?: AbortSignal, cleanup?: string): Promise<ProcessHandle> {
     await this.#prune(id)
     const directory = await this.#path(id, true)
     await mkdir(join(directory, 'starting'), {mode: 0o700}).catch(() => {throw new OwnerUnavailable('Process owner admission is locked; no command was repeated')})
@@ -73,7 +73,7 @@ export class ProcessOwners {
       token = identity.token
       await writeFile(join(directory, 'starting/token'), token, {mode: 0o600})
       await ownerWrite(join(directory, 'owner.json'), identity)
-      // Only launch metadata crosses the inherited private IPC channel. The
+      // Launch inputs and admitted credentials cross the private IPC channel. The
       // subject environment is never placed in argv or a persistent journal.
       const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP', 'LANG'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : []))
       const child = fork(fileURLToPath(new URL('./owner-worker.ts', import.meta.url)), [directory],
@@ -88,7 +88,7 @@ export class ProcessOwners {
         child.once('error', () => {clearTimeout(timer); reject(new OwnerUnavailable('Process owner transport failed'))})
         child.once('exit', () => {clearTimeout(timer); reject(new OwnerUnavailable('Process owner exited before acknowledging startup'))})
       })
-      child.send({configuration: this.#configuration, launch, added, ...(cleanup ? {cleanup} : {})} satisfies OwnerStart, () => {})
+      child.send({configuration: this.#configuration, launch, added, redactions, ...(cleanup ? {cleanup} : {})} satisfies OwnerStart, () => {})
       try {await startup}
       finally {if (child.connected) child.disconnect(); child.unref()}
       return await this.attach(id)

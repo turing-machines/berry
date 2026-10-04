@@ -12,6 +12,7 @@ limits:
   timeout: 60000
 capabilities: []
 packages:
+  - package: berry/vault@1
   - package: berry/openrouter@2
   - id: report_assistant
     package: ../bundles/loading/berry.yaml

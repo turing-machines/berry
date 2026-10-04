@@ -104,10 +104,7 @@ export class DesktopMachine {
     if (this.#child) throw new Error('The previous local machine has not exited')
     const configuredCredentials = await options.credentials()
     active()
-    // Optional search credentials travel over the existing private boot channel;
-    // never persist them in host.json or grant them to workspace processes.
-    const credentials = {...configuredCredentials,
-      ...(options.environment?.SERPER_API_KEY ? {serper: options.environment.SERPER_API_KEY} : {})}
+    const credentials = configuredCredentials ?? {}
     this.#change('Starting', 'launching')
     await mkdir(options.directory, { recursive: true, mode: 0o700 })
     // Launchers can supply different PATH/TEMP spellings. The installation's
@@ -128,6 +125,11 @@ export class DesktopMachine {
     child.stderr.setEncoding('utf8')
     child.stderr.on('data', text => { diagnostics = (diagnostics + text).slice(-65536) })
     child.on('message', message => {
+      if (message?.type === 'key-protection' && typeof message.id === 'string' && message.id.length <= 64 && ['seal', 'open'].includes(message.operation) && typeof message.value === 'string' && message.value.length <= 131072) {
+        Promise.resolve().then(() => options.keyProtection?.(message.operation, Buffer.from(message.value, 'base64'))).then(value => {
+          if (child.connected) child.send({type: 'key-protection-result', id: message.id, ...(value ? {value: Buffer.from(value).toString('base64')} : {})}, () => {})
+        }, () => {if (child.connected) child.send({type: 'key-protection-result', id: message.id}, () => {})})
+      }
       if (message?.type === 'failed' && typeof message.message === 'string') diagnostics = (diagnostics + '\n' + message.message).slice(-65536)
     })
     // Keep a bounded host failure after the process and its HTTP endpoint are
@@ -165,7 +167,7 @@ export class DesktopMachine {
               this.#connection = connection(message.connection)
               this.#change('Running')
               const connected = { url: this.#connection.url, token: this.#connection.token }
-              Promise.resolve(options.credentialsImported?.()).then(() => finish(undefined, connected), error => finish(error))
+              Promise.resolve(message.credentialsImported ? options.credentialsImported?.() : undefined).then(() => finish(undefined, connected), error => finish(error))
             } catch (error) { finish(error) }
           } else if (message?.type === 'progress' && ['components', 'assembly', 'history', 'restoring', 'services'].includes(message.phase)) {
             this.#change('Starting', message.phase)
@@ -174,7 +176,7 @@ export class DesktopMachine {
         child.on('message', receive)
         child.once('error', failed)
         child.once('exit', failed)
-        child.send({ type: 'boot', credentials, browserEndpoint: options.browserEndpoint }, error => { if (error) finish(error) })
+        child.send({ type: 'boot', credentials, keyProtection: !!options.keyProtection, browserEndpoint: options.browserEndpoint }, error => { if (error) finish(error) })
       })
     } catch (error) { await this.stop(); throw error }
   }

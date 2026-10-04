@@ -21,7 +21,9 @@ claim of universal package compatibility.
 | `components/contracts.ts`, `host.ts` | Narrow construction and contribution interfaces. |
 | `machine/permissions.ts` | Authorization ceiling, independent of installation. |
 | `machine/services.ts` | The one service-intent and recovery owner. |
-| `adapters/secrets/vault.ts` | Credential values and exact destination grants, outside History and component settings. |
+| `components/secrets/component.ts`, `vault.ts` | Managed Berry Vault, encrypted values, destination grants and atomic revision checks. |
+| `machine/secrets.ts` | Store family and consumer interfaces; immutable State references and scoped resolution, with no duplicate grants or values. |
+| `composition/secret-resource.ts` | The authenticated Secrets administration resource, shared by Settings, contextual setup and the connected CLI. |
 
 Control, History, State, Schedules, application Installations and UI authority
 remain machine foundation. Components supply capabilities. Behavioral bundles
@@ -99,10 +101,11 @@ once; saved selections and removals remain authoritative when distribution
 defaults change. `assemblies/packages.yaml` advertises implementations and source
 manifests; it does not activate them. Common host code has no concrete vendor list.
 
-Settings opens a searchable installed-component overview with implementation
+The Components tab opens a searchable installed-component overview with implementation
 icons, descriptions and observed status. Selecting a component opens its settings;
 package identities, revisions and dependency bindings live under Advanced.
-Import/install, Agent access and API keys have separate screens. Removed instances
+Import/install and Agent access have separate screens; the Secrets tab owns API
+key management. Removed instances
 leave the installed overview but their packages remain available for explicit
 installation. A pending-changes banner explains the host restart boundary.
 Unsaved component settings can be kept or discarded when going back, and removal
@@ -133,6 +136,21 @@ Returning to an earlier compatible release is another exact selection. It does
 not undo a migration or an external effect. Removal, artifact eviction and data
 purging are distinct. No automatic rollback copies of desktop distributions are
 created. Retained History/Content is not a deployment backup.
+
+Settings first performs a non-mutating `dryRun` of component changes using the
+same configuration and dependency laws. Changes affecting accepted preparations
+or dependent components show an impact review. Its digest is confirmed against
+component/application State versions inside the write transaction; stale reviews
+must be repeated. A review does not import candidate code, contact providers or
+prove compatibility. The low-level administration API still supports direct CAS
+selection for explicit callers.
+
+Agents exposes an explicit resource-update review. It prepares the original
+retained content with unchanged permissions through the existing API, shows
+changed binding identities, then selects the proposed preparation with CAS only
+on confirmation. Existing instances keep their prior contracts and history;
+the confirmed view can start a new conversation instance with the selected
+resources. This neither resumes old effects nor migrates instance state.
 
 Component installation never grants access to an existing agent. Agent access
 uses the separate permissions owner. Accepted executions retain their original
@@ -198,6 +216,25 @@ Headless component execution does not need a renderer.
 
 ## Verification and remaining boundaries
 
+Production-hardening witnesses in `tests/component-changes.test.ts` cover atomic
+review invalidation and impact on two selected agents. `tests/component-recovery.test.ts`
+acquires independent code, activates it, records work in SQLite, applies an update
+that fails to activate, and explicitly returns to the compatible release. Both
+agents' selections, user State, machine identity and historical results survive.
+`tests/component-upgrade.test.ts` checks explicit re-preparation after an
+incompatible resource change without rewriting old preparations or their results.
+Module closing during asynchronous import releases its exact temporary directory;
+distribution loading publishes no partial catalog after a failed load.
+
+The component envelope is broader than the current model catalog. Generation and
+classification have published model connections; finite PCM transcription has a
+separate operation contract. Other audio/media/session operations require their
+own supported schemas and lifecycle witnesses. BYOK custody does not itself
+deliver paid gateway access. The [provider audit](../docs/PROVIDER_INTEGRATION_AUDIT_2026_10_04.md)
+separates current capabilities from managed billing, durable jobs, callback
+ingress, media retention and supplier-specific commercial launch gates. No
+second commercial wallet or vendor registry belongs in ComponentManager.
+
 Controlled tests cover selection/update/removal, stale writers, dependency failure,
 reverse cleanup, independent contributions, scoped accounts, two agents reusing an
 acquired implementation, typed vendor dependencies and metadata-only credential
@@ -211,12 +248,35 @@ uncertainty and restoration. `evals/scenarios/machine-configuration.ts` observes
 the flat configuration and a partly available agent in the packaged Windows
 client without inference or a real search request.
 
+The configuration follow-up passed the full check (1,108 passing tests, five
+infrastructure skips), followed by 47 targeted assembly/configuration checks.
+Packaged configuration, settings and retained-agent upgrade passed on artifact
+`c2f3f10dea82092c599c911cda7d35affb4ea3883e1799f3af1b41c7ec0743eb`
+at `/tmp/berry-eval-XFdpIA`, `/tmp/berry-eval-nniTSd` and `/tmp/berry-eval-rd0VwT`.
+That artifact is delivered in `C:\Berry`. A later source fix pins Tailwind input
+discovery; its generated UI bytes equal this tested artifact, and its 47-test
+UI/installation run passed. The two selected delivery agents were prepared from
+their unchanged retained source/grants against the new UI catalog; both remained
+available after reopening. Their previous preparations/instance histories are
+retained, not migrated. See the research execution record for identities and scope.
+
 The standalone web-client management journey is `evals/scenarios/component-settings.ts`.
 It builds its frozen source in an isolated trial and verifies an independently
 packaged component, nested settings, application after reopening and removal.
 It also checks hidden settings in the overview, search, disabled filtering, draft
 preservation, removal confirmation and a narrow layout, and retains light/dark
-screenshots. These UI observations do not establish Windows acceptance.
+screenshots. It now changes an independent operation shared by two agents, reviews
+the component impact, and explicitly updates one agent's original retained source
+against the changed binding; the other acceptance and the original result remain
+unchanged. These UI observations do not establish Windows acceptance.
+
+The production-hardening source passed `npm run check`: 1,136 tests passed, five
+were skipped, and both TypeScript checks and the 324-file architecture check
+passed. The isolated web journey passed at `/tmp/berry-eval-X3fT5W`. Its earlier
+attempt at `/tmp/berry-eval-0Arlbr` is retained: the fixture's assembly omitted its
+Vault selection and therefore correctly provided no writable credential store.
+The repaired fixture explicitly installs that component in the same assembly
+used for reopening. These results do not establish managed reseller billing.
 
 The 2026-10-04 overview/settings revision passed that web journey
 (`/tmp/berry-eval-fLyJoF`) and the isolated packaged Windows `components` journey
@@ -229,15 +289,49 @@ machine identity and generation. Neither journey tests live provider task qualit
 activation, update and retained outcomes after removal. These checks do not prove
 native Windows acceptance, arbitrary vendor behavior or live model quality.
 
-Production desktop/HTTP startup imports supplied initial credentials into SecretVault
-once. Completion markers contain no secret values. Existing explicit selections
-win; later rotation/removal cannot be undone by the old environment. The legacy
-Electron credential file is deleted after successful opening. The low-level model
+Settings exposes General, Components and Secrets in that order. Secrets is the
+one credential management page and uses the `secrets` resource. Components keeps
+its credential-reference fields, but no longer carries a nested credentials page,
+credential snapshots or credential mutation actions. Package `credentials` metadata
+declares field paths (including `*` for account arrays), exact destinations and
+approved environment candidates. The generic form offers saved keys and Add key
+through one shared SecretEditor. Only explicit overrides are saved; inherited
+defaults remain distinguishable, including explicit values equal to a default.
+
+Storage components declare `secret-store-v1` and contribute `SecretStore` through
+their ordinary Component lifecycle. The store owns values, hints, destination
+grants and atomic expected-revision writes; read-only stores omit `write`. State
+owns immutable name-to-store/account/item references. Consumer `SecretResolver`
+exposes only scoped `use`; runtime scopes are declared separately as `secretUses`.
+Declarative execution profiles derive exact reference/destination pairs from
+admitted connection inputs. Same-name items in other stores are never substitutes.
+The local implementation, worker reconstruction path and offline CLI writer have
+been replaced by this contract. Trusted host modules remain unsandboxed.
+
+Production desktop/HTTP startup uses one approved environment allowlist and imports
+initial credentials once into the selected Berry Vault. State records pending
+provenance before custody dispatch. Collisions and ambiguous sources require an
+explicit choice; uncertain imports never retry the original write. Existing
+selections and removal markers prevail. Store faults leave recovery settings open.
+The legacy Electron credential file is deleted only after import is confirmed or
+an explicit saved reference supersedes it. Desktop wraps the master key through
+safeStorage; headless hosts without a key protector use the documented private
+key-file mode. Neither selected store removal nor component removal deletes values.
+The low-level model
 connection API still accepts an explicitly injected key for controlled tools/tests;
 it is not a second managed credential store. Model keys are captured for an opened
 host; rotation/removal takes effect on reopening, while new process/mail/search
 uses resolve custody at dispatch. No claim of revoking a remote request already sent
 is made.
+
+The Secrets refactor passed the common check (1,136 tests, five skips), the browser
+settings journey and the packaged Windows component journey. The latter verifies
+OS-wrapped key custody and shared contextual key entry without external provider
+calls. Manifest `e6f34bd3752a5ecda7f70d92968d23633256bb529f79374663534c665a1ea733`
+was delivered to `C:\Berry`: 62 changed files verified, two retired. Machine identity,
+generation, credential metadata and existing component statuses were preserved;
+Berry Vault became a ready managed installation and the raw master-key file was
+removed only after successful protected reopening.
 
 Resend revision 2 exposes only mailbox identity, address and custody name. Exact
 recognized revision-1 settings migrate to it while the provider's operational

@@ -391,13 +391,20 @@ The ledger survives restart and history restoration; it starts at its reported
 `since` revision and does not retroactively price older history. Removing the
 threshold permits work despite unknown charges; it does not erase accounting.
 
-Agent credentials have separate encrypted custody at `<state-file>.secrets/`.
-`npm run cli -- secret-set <state-file> <name>` reads a private JSON document
-from stdin with `value`, exact destination strings in `uses`, and optional
-nonsecret `hint`. Do not put credentials in command arguments, prompts or
-workspace files. `secrets <state-file>` lists metadata; `secret-remove
-<state-file> <name>` revokes future use. The granted `list_secrets` Tool also
-returns metadata only. `exec` and `start_service` accept, for example,
+Settings has General, Components and Secrets tabs. Secrets manages saved keys;
+declared component credential fields reuse its picker and private creation form.
+Component settings retain references only. Berry Vault is the default managed
+storage component, with encrypted custody at `<state-file>.secrets/`. Independent
+storage components implement the same `secret-store-v1` contract. References pin
+the exact store/account; an unavailable store never selects another account.
+
+The connected `npm run cli -- secrets` lists metadata. `secret-write` reads one
+private JSON command from stdin and calls the same authenticated Secrets resource.
+Use `create`, `replace`, `remove` or `bind` with the observed `revision`; creation
+also requires `store` and `identity`. Writes compare revisions atomically and
+refuse stale edits. Do not put credential values in arguments, prompts or workspace
+files. The granted `list_secrets` Tool returns metadata only.
+`exec` and `start_service` accept, for example,
 `environment: [{name: "API_TOKEN", secret: "ACCOUNT_TOKEN"}]`; the owner must
 have granted that secret the exact destination `process`. Ordinary literal
 environment values use `value` instead of `secret`.
@@ -405,11 +412,14 @@ environment values use `value` instead of `secret`.
 Values are resolved immediately before launch and exact matches are filtered
 across output chunks before Tool or port recording. This prevents accidental
 echoes, not deliberate encoding or exfiltration by an authorized program. Only
-trusted programs should receive credentials. AES-256-GCM protects the vault
-with a separate local key; both files must remain together and private (POSIX
-0600 inside a 0700 directory, or a private Windows profile ACL). This does not
-protect against an attacker who can read that key under the host account.
-Checkpoints exclude custody, which the owner backs up and provisions separately.
+trusted programs should receive credentials. AES-256-GCM protects local records.
+Desktop wraps the master key with Electron safeStorage and refuses unavailable
+protection or Linux basic_text. Existing raw keys migrate only after the sealed
+copy can be reopened; protected custody never falls back to the raw-key mode.
+Headless hosts without a supplied key protector use a private local key file
+(POSIX 0600 inside a 0700 directory). Copying both files defeats that mode's key
+separation. Neither mode isolates malicious code running as the host user.
+Checkpoints exclude values and key material. State retains only reference metadata.
 
 Set `BERRY_HOST_CONFIG` to the absolute path of a host-owned YAML file to configure optional sandbox,
 MCP and mail capabilities. The server and desktop use the same composition path:
@@ -974,6 +984,14 @@ Step contract, not the Markdown directory loader.
 
 The protected `berry/` directory is read-only legacy reference. The new sources
 neither import it nor invoke its build tools.
+
+New Berry Cloud development lives in the private [`cloud/`](cloud/README.md)
+submodule. Its [internal foundation](cloud/docs/FOUNDATION.md) provides account
+and machine enrollment, shared resource budgets for local and hosted machines,
+and concurrent server placement. Desktop enrollment allocates no hosted compute
+or disk. Public signup, payments, provider dispatch and real hosted execution
+remain integration work; this is not a production deployment. The original
+`berry/cloud/` submodule remains an unchanged historical reference.
 
 The port witnesses run with
 `npm test -- tests/streams.test.ts tests/ports.test.ts tests/ports-http.test.ts`. They exercise a real

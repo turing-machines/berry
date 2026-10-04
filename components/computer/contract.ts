@@ -1,6 +1,6 @@
 import {Component} from '../../machine/component.ts'
 import type {ComponentContribution} from '../contracts.ts'
-import type {Environment} from '../../adapters/secrets/vault.ts'
+import type {Environment} from '../../adapters/secrets/environment.ts'
 
 export type Launch = Readonly<{ command: string; args?: readonly string[]; cwd: string; timeout: number | null; bytes: number; inputBytes?: number; program?: string; terminal?: {cols: number; rows: number} }>
 export type ProcessObservation = Readonly<{stdout: string; stderr: string; cursor: number; more: boolean; state: string;

@@ -1,21 +1,21 @@
 import {useState, type ReactNode} from 'react'
-import {mergeConfiguration} from '../../../../utils/object.ts'
 import {ActivityIndicator, Pressable, ScrollView, Text, TextInput, View} from 'react-native'
 import {Ionicons} from '@expo/vector-icons'
 import type {Api} from '../../../shared/api.ts'
-import type {ComponentPackage, ComponentRecord, ComponentRequest, ComponentSnapshot} from '../../../../machine/components.ts'
+import type {ComponentPackage, ComponentRecord, ComponentRequest, ComponentSnapshot, ComponentReview} from '../../../../machine/components.ts'
 import type {InstalledComponentView} from '../../../../machine/ui/components.ts'
 import type {Json} from '../../../../machine/memory/value.ts'
 import {useResource} from '../resource.ts'
 import {useTheme} from '../theme.tsx'
 import {Button, type IconName} from './button.tsx'
 import {BrowserPane} from './browser.tsx'
-import {ComponentCredentials} from './component-credentials.tsx'
-import {ConfigurationForm, initialConfiguration} from './configuration-form.tsx'
+import {ComponentCredentialField} from './secret-settings.tsx'
+import type {SecretsSnapshot} from '../../../../machine/secrets.ts'
+import {ConfigurationForm} from './configuration-form.tsx'
 
 export function ComponentSettings({api, apply, onNavigate}: {api: Api; apply?(): Promise<void>; onNavigate(): void}) {
   const {color} = useTheme(), snapshot = useResource<ComponentSnapshot>(api, 'components', true)
-  const [page, setPage] = useState<'installed' | 'add' | 'access' | 'credentials'>('installed'), [selected, setSelected] = useState<string>()
+  const [page, setPage] = useState<'installed' | 'add' | 'access'>('installed'), [selected, setSelected] = useState<string>()
   const [search, setSearch] = useState(''), [filter, setFilter] = useState<'All' | 'Needs attention' | 'Disabled'>('All')
   const [error, setError] = useState(''), [busy, setBusy] = useState(false)
   // Keep acknowledged selections across navigation until subscription versions
@@ -35,7 +35,7 @@ export function ComponentSettings({api, apply, onNavigate}: {api: Api; apply?():
         .some(value => value?.toLowerCase().includes(search.trim().toLowerCase()))
   }).sort((a, b) => (a.selection!.package.presentation?.name ?? a.id).localeCompare(b.selection!.package.presentation?.name ?? b.id))
   const record = records.find(item => item.id === selected)
-  const navigate = (page: 'installed' | 'add' | 'access' | 'credentials', id?: string) => {setSelected(id); setPage(page); onNavigate()}
+  const navigate = (page: 'installed' | 'add' | 'access', id?: string) => {setSelected(id); setPage(page); onNavigate()}
   const back = () => navigate('installed')
   return <View style={{gap: 20}}>
     {pending && <View testID="component-changes-pending" style={{padding: 16, borderRadius: 14, backgroundColor: color.accentSoft, gap: 8}}>
@@ -57,7 +57,6 @@ export function ComponentSettings({api, apply, onNavigate}: {api: Api; apply?():
         <View style={{alignItems: 'flex-start'}}><Button label="Back to components" icon="arrow-back-outline" onPress={back} /></View>
         {page === 'add' && data && <ComponentCatalog api={api} snapshot={{...data, selections: records}} connected={snapshot.connected} onNavigate={onNavigate} acknowledge={acknowledge} installed={id => navigate('installed', id)} />}
         {page === 'access' && data && <ComponentPermissions api={api} snapshot={data} connected={snapshot.connected} />}
-        {page === 'credentials' && data?.credentials && <ComponentCredentials api={api} entries={data.credentials} connected={snapshot.connected} />}
       </> : <>
         <View style={{flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 14}}>
           <View style={{gap: 6, flex: 1, minWidth: 200}}>
@@ -90,7 +89,6 @@ export function ComponentSettings({api, apply, onNavigate}: {api: Api; apply?():
         <View style={{gap: 10, paddingTop: 12, borderTopColor: color.border, borderTopWidth: 1}}>
           <Text style={{color: color.secondary, fontSize: 12, fontWeight: '600'}}>MANAGE</Text>
           <NavigationRow title="Agent access" description="Choose which tools agents can use." icon="shield-checkmark-outline" onPress={() => navigate('access')} />
-          {data?.credentials && <NavigationRow title="API keys & credentials" description="Manage saved keys for your connections." icon="key-outline" onPress={() => navigate('credentials')} />}
         </View>
       </>}
   </View>
@@ -217,10 +215,12 @@ function ComponentSetting({api, record, packages, candidate, connected, observat
   const {color} = useTheme()
   const [draft, setDraft] = useState<string>(), [editing, setEditing] = useState<ComponentRecord>(), [busy, setBusy] = useState(false), [error, setError] = useState('')
   const [saved, setSaved] = useState(false), [confirmRemove, setConfirmRemove] = useState(false), [confirmLeave, setConfirmLeave] = useState(false)
+  const [review, setReview] = useState<{request: ComponentRequest | null; result: ComponentReview}>()
   const current = editing ?? record, pkg = current.selection?.package ?? candidate ?? packages.find(item => item.id === current.id)
   const [trusted, setTrusted] = useState<boolean>()
   const [revision, setRevision] = useState<string>(), [dependencies, setDependencies] = useState<Record<string, string>>()
   const selectedPackage = packages.find(item => item.id === pkg?.id && item.revision === (revision ?? pkg?.revision)) ?? pkg
+  const secrets = useResource<SecretsSnapshot>(api, 'secrets', !!selectedPackage?.credentials?.length)
   const exactTrust = trusted ?? (current.selection?.package.revision === selectedPackage?.revision && current.selection?.trusted === true)
   const dependencySelection = Object.fromEntries([...selectedPackage?.dependencies ?? [], ...selectedPackage?.optionalDependencies ?? []].map(role => [role, dependencies?.[role] ?? current.selection?.dependencies[role] ?? (selectedPackage?.dependencies.includes(role) ? role : '')]))
   const request = (configuration?: Json): ComponentRequest => ({package: selectedPackage!.id, revision: selectedPackage!.revision,
@@ -228,23 +228,42 @@ function ComponentSetting({api, record, packages, candidate, connected, observat
     dependencies: Object.fromEntries(Object.entries(dependencySelection).filter(([, id]) => id)),
     ...(selectedPackage?.execution ? {trusted: exactTrust} : {}),
     ...(configuration === undefined ? current.selection?.configuration === undefined ? {} : {configuration: current.selection.configuration} : {configuration})})
-  const select = async (selection: ComponentRequest | null) => {
+  const select = async (selection: ComponentRequest | null, confirmed?: ComponentReview) => {
     setBusy(true); setError('')
     try {
-      const result = await api.resource('components', AbortSignal.timeout(30000), {id: current.id, version: current.version, selection} as Json)
+      const id = confirmed?.selection.id ?? current.id, version = confirmed?.selection.version ?? current.version
+      const checked = confirmed ?? await api.resource('components', AbortSignal.timeout(30000), {id, version, selection, dryRun: true} as Json) as unknown as ComponentReview
+      if (!confirmed && (checked.retainedPreparations || checked.affected.length > 1
+        || selection?.enabled && checked.affected.some(item => !item.available))) {
+        setReview({request: selection, result: checked}); return
+      }
+      const result = await api.resource('components', AbortSignal.timeout(30000), {id, version, selection, review: checked.review} as Json)
       acknowledge((result as unknown as {selection: ComponentRecord}).selection)
       setDraft(undefined); setEditing(undefined); setRevision(undefined); setDependencies(undefined); setTrusted(undefined)
-      setSaved(true); setConfirmRemove(false)
+      setSaved(true); setConfirmRemove(false); setReview(undefined)
       if (selection === null) close?.()
       else if (!record.selection) installed?.()
     } catch (error) {setError(error instanceof Error ? error.message : 'Selection acknowledgement is missing. Refresh before choosing again.')}
     finally {setBusy(false)}
   }
   const update = (value: string) => {setSaved(false); setEditing(current); setDraft(value)}
-  const initial = mergeConfiguration(selectedPackage?.defaults, current.selection?.configuration)
-    ?? (selectedPackage?.configuration ? initialConfiguration(selectedPackage.configuration) : {})
+  const initial = current.selection?.configuration
   const configuration = draft === undefined ? initial : JSON.parse(draft) as Json
   const save = () => {void select(request(draft !== undefined && (selectedPackage?.configuration || selectedPackage?.release) ? configuration : undefined))}
+  if (review) return <View testID={`component-${record.id}`} style={{gap: 18}}>
+    <Text accessibilityRole="header" style={{color: color.ink, fontSize: 23, fontWeight: '600'}}>Review component change</Text>
+    <Text style={{color: color.secondary, lineHeight: 21}}>Changing {selectedPackage?.presentation?.name ?? record.id} may affect the work below after the machine reopens. Existing results and history are retained. Compatibility with the new running implementation still needs to be checked.</Text>
+    {review.result.applications.map(item => <Text key={item.id} style={{color: color.ink}}>{item.id}: {item.uncertain ? 'may depend on this component' : item.capabilities.join(', ')}</Text>)}
+    {!!review.result.retainedPreparations && <Text style={{color: color.secondary}}>{review.result.retainedPreparations} retained preparation(s) may depend on these resources, including earlier installed versions.</Text>}
+    {review.result.affected.filter(item => item.id !== record.id || !item.available).map(item =>
+      <Text key={item.id} style={{color: item.available ? color.secondary : color.danger}}>{item.id}: {item.reason ?? 'dependent component will reopen with the new configuration'}</Text>)}
+    <Text style={{color: color.secondary, lineHeight: 21}}>This check did not run the component or contact a provider. Saving changes the next startup configuration; it does not cancel current work or repeat previous actions.</Text>
+    <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>
+      <Button label="Confirm component change" primary disabled={busy || !connected} onPress={() => {void select(review.request, review.result)}} />
+      <Button label="Back to component settings" disabled={busy} onPress={() => {setReview(undefined); setError('')}} />
+    </View>
+    {!!error && <Text accessibilityRole="alert" style={{color: color.danger}}>{error}</Text>}
+  </View>
   return <View testID={`component-${record.id}`} style={{gap: 18}}>
     {close && <View style={{alignItems: 'flex-start'}}><Button label="Back to components" icon="arrow-back-outline" disabled={busy} onPress={() => editing ? setConfirmLeave(true) : close()} /></View>}
     {confirmLeave && <Section title="Discard unsaved changes?" description="Your saved settings will stay as they are.">
@@ -266,7 +285,12 @@ function ComponentSetting({api, record, packages, candidate, connected, observat
     {pkg && <>
       <Section title="Settings" description="Changes take effect after you apply them or reopen the machine.">
         {selectedPackage?.defaults !== undefined && <Text style={{color: color.secondary}}>Unset settings inherit this package's defaults.</Text>}
-        {(selectedPackage?.configuration || pkg.release) ? <ConfigurationForm key={selectedPackage!.revision} schema={selectedPackage?.configuration ?? {type: 'object'}} value={configuration}
+        {(selectedPackage?.configuration || pkg.release) ? <ConfigurationForm key={selectedPackage!.revision} schema={selectedPackage?.configuration ?? {type: 'object'}} value={configuration} defaults={selectedPackage?.defaults}
+          credential={(path, value, onChange) => {
+            const field = selectedPackage?.credentials?.find(field => field.path.length === path.length && field.path.every((key, index) => key === '*' || key === path[index]))
+            return field ? <ComponentCredentialField api={api} snapshot={secrets.value} connected={connected && secrets.connected} value={typeof value === 'string' ? value : ''}
+              destination={field.destination.replaceAll('{id}', record.id)} onChange={onChange} /> : undefined
+          }}
           label={`${record.id} configuration`} disabled={busy || !connected} onChange={value => update(JSON.stringify(value))} />
           : <Text style={{color: color.secondary}}>This component uses its default settings. No configuration is needed.</Text>}
       </Section>

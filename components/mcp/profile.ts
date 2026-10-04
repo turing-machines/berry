@@ -3,7 +3,7 @@ import type {ComponentInstance} from '../../machine/component.ts'
 import type {Binding} from '../../machine/control/step.ts'
 import type {Json} from '../../machine/memory/value.ts'
 import {hasKeys, isObject} from '../../utils/object.ts'
-import type {SecretVault} from '../../adapters/secrets/vault.ts'
+import type {SecretResolver} from '../../machine/secrets.ts'
 import {mcpConfiguration} from './configuration.ts'
 import {MCP} from './client.ts'
 
@@ -20,7 +20,14 @@ function definition(value: Json): {connection: string; tools: readonly string[]}
 export class MCPProfile implements ComponentProfile {
   readonly id = 'mcp.http.v1'
   validate(value: Json): void {definition(value)}
-  bind(name: string, value: Json, connections: Readonly<Record<string, Json>>, secrets: SecretVault, ready: () => Promise<void>): ComponentInstance<Binding> {
+  credentials(value: Json, connections: Readonly<Record<string, Json>>) {
+    const selected = definition(value), connection = connections[selected.connection]
+    if (!isObject(connection)) throw new Error('MCP connection is unavailable')
+    const configuration = mcpConfiguration({id: 'server', transport: 'http', ...connection, tools: selected.tools})
+    if (configuration.transport !== 'http') throw new Error('This profile requires HTTP')
+    return (configuration.headers ?? []).flatMap(header => header.secret ? [{name: header.secret, destination: 'mcp:' + new URL(configuration.url).href}] : [])
+  }
+  bind(name: string, value: Json, connections: Readonly<Record<string, Json>>, secrets: SecretResolver, ready: () => Promise<void>): ComponentInstance<Binding> {
     const selected = definition(value), connection = connections[selected.connection]
     if (!isObject(connection) || !hasKeys(connection, ['url', ...('headers' in connection ? ['headers'] : [])])) throw new Error('MCP HTTP connection requires url and optional credential-referenced headers')
     const configuration = mcpConfiguration({id: 'server', transport: 'http', ...connection, tools: selected.tools})

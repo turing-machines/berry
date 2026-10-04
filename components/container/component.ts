@@ -3,16 +3,16 @@ import type {ComponentRecord} from '../../machine/components.ts'
 import type {ComponentHost} from '../host.ts'
 import type {BindingContext, ComponentContribution} from '../contracts.ts'
 import {DockerClient} from '../../adapters/docker/client.ts'
-import type {SecretVault} from '../../adapters/secrets/vault.ts'
+import type {SecretResolver} from '../../machine/secrets.ts'
 import {ContainerServiceDriver} from './driver.ts'
 import {isObject} from '../../utils/object.ts'
 
 export class DockerContainerComponent extends Component<ComponentContribution> {
-  static readonly package = {id: 'container', revision: '1',
+  static readonly package = {secretUses: ['container'], id: 'container', revision: '1',
     presentation: {name: 'Berry Docker Containers', description: 'Managed containers through the configured Docker daemon.', publisher: 'Berry', version: '1', family: 'container'}, dependencies: [], capabilities: []}
   readonly #docker: DockerClient
   readonly #access: BindingContext | undefined
-  readonly #secrets: SecretVault | undefined
+  readonly #secrets: SecretResolver | undefined
   readonly #restricted: boolean
   constructor(host: ComponentHost, installation: ComponentRecord) {
     super(installation.id)

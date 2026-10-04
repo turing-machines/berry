@@ -2,7 +2,7 @@ import {ComputerComponent} from './contract.ts'
 import {ProcessServiceDriver} from './service.ts'
 import type {ComponentContribution} from '../contracts.ts'
 import type {Workspace} from '../../adapters/workspace/workspace.ts'
-import type {SecretVault} from '../../adapters/secrets/vault.ts'
+import type {SecretResolver} from '../../machine/secrets.ts'
 import type {Clock} from '../../machine/control/clock.ts'
 import {Computer} from './computer.ts'
 import {Processes} from './processes.ts'
@@ -22,10 +22,10 @@ export const computerNames = ['exec', 'write_stdin', 'create_directory', 'delete
 type ComputerConfiguration = Readonly<{environment: Readonly<Record<string, string>>; owners: string}>
 
 export class LocalComputerComponent extends ComputerComponent {
-  static readonly package = {id: 'computer', revision: '2', optionalDependencies: ['docker-process-sandbox-v1'],
+  static readonly package = {secretUses: ['process'], id: 'computer', revision: '2', optionalDependencies: ['docker-process-sandbox-v1'],
     presentation: {name: 'Berry Local Computer', description: 'Local command execution, persistent terminals and workspace access.', publisher: 'Berry', version: '2', family: 'computer'}, dependencies: [], capabilities: computerNames}
   readonly #workspace: Workspace | undefined
-  readonly #secrets: SecretVault | undefined
+  readonly #secrets: SecretResolver | undefined
   readonly #access: BindingContext | undefined
   readonly #permissions: readonly string[] | undefined
   readonly #clock: Clock

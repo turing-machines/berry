@@ -19,9 +19,12 @@ export class ComponentModule {
   readonly #record: ComponentRecord
   #artifact: Awaited<ReturnType<typeof materializeProgram>> | undefined
   #opening: Promise<ComponentConstructor> | undefined
+  readonly #lifetime = new AbortController()
+  #closing: Promise<void> | undefined
   constructor(content: ComponentContent, record: ComponentRecord) {this.#content = content; this.#record = record}
   open(signal: AbortSignal): Promise<ComponentConstructor> {
-    return this.#opening ??= this.#open(signal)
+    if (this.#closing) return Promise.reject(new Error('Component module is closing'))
+    return this.#opening ??= this.#open(AbortSignal.any([signal, this.#lifetime.signal]))
   }
   async #open(signal: AbortSignal): Promise<ComponentConstructor> {
     const selected = this.#record.selection
@@ -36,10 +39,17 @@ export class ComponentModule {
       await writeFile(join(artifact.directory, 'berry-sdk.mjs'), `export * from ${JSON.stringify(sdk)};\n`, {flag: 'wx', mode: 0o400})
       signal.throwIfAborted()
       const loaded: unknown = await import(pathToFileURL(artifact.entry).href)
+      signal.throwIfAborted()
       const Type = (loaded as {default?: unknown})?.default
       if (typeof Type !== 'function' || !(Type.prototype instanceof Component)) throw new Error('Host module must export a Component subclass as its default export')
       return Type as ComponentConstructor
-    } catch (error) {await this.close(); throw error}
+    } catch (error) {await artifact.close(); throw error}
   }
-  async close(): Promise<void> {await this.#artifact?.close()}
+  close(): Promise<void> {
+    this.#lifetime.abort()
+    return this.#closing ??= (async () => {
+      await this.#opening?.catch(() => {})
+      await this.#artifact?.close()
+    })()
+  }
 }

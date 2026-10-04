@@ -1,3 +1,4 @@
+import {credentialEnvironment} from './generated/credentials.mjs'
 import {app, BrowserWindow, dialog, Menu, Tray, nativeImage, ipcMain, safeStorage, powerMonitor, shell, screen, Notification} from 'electron'
 import {join} from 'node:path'
 import {readFile, writeFile, mkdir, rm} from 'node:fs/promises'
@@ -76,11 +77,18 @@ else {
       runtime: join(process.resourcesPath, 'runtime'), environment, browserEndpoint, changed: () => {
         resident?.refresh(); presentations.broadcast('machine:status', machine.startup)
       },
+      keyProtection: async (operation, value) => {
+        if (!safeStorage.isEncryptionAvailable() || process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text') throw new Error('OS key protection is unavailable')
+        return operation === 'seal' ? safeStorage.encryptString(Buffer.from(value).toString('base64')) : Buffer.from(safeStorage.decryptString(Buffer.from(value)), 'base64')
+      },
       credentialsImported: () => rm(credentials, {force: true}),
       credentials: async () => {
-        if (process.env.OPENROUTER_API_KEY) return {openrouter: process.env.OPENROUTER_API_KEY}
-        try {return {openrouter: safeStorage.decryptString(await readFile(credentials))}}
-        catch (error) {if (error.code === 'ENOENT') return null; throw error}
+        const selected = credentialEnvironment(process.env)
+        if (!selected.OPENROUTER_API_KEY) {
+          try {selected.OPENROUTER_API_KEY = safeStorage.decryptString(await readFile(credentials))}
+          catch (error) {if (error.code !== 'ENOENT') throw error}
+        }
+        return selected
       }})
     powerMonitor.on('resume', () => presentations.broadcast('app:resume'))
     const local = async operation => {

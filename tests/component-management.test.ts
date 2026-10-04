@@ -5,12 +5,13 @@ import {tmpdir} from 'node:os'
 import {join, resolve} from 'node:path'
 import {ComponentManager} from '../machine/components.ts'
 import type {ComponentSnapshot} from '../machine/components.ts'
+import {Secrets, type SecretsSnapshot} from '../machine/secrets.ts'
 import {compose} from '../composition/compose.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {HostComponents} from '../composition/components.ts'
 import {OpenRouterComponent} from '../components/openrouter/component.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
-import {SecretVault} from '../adapters/secrets/vault.ts'
+import {SecretVault} from './fixtures/secrets.ts'
 
 const presentation = {name: 'Independent Compute', description: 'Controlled remote compute implementation.', publisher: 'Independent Vendor', version: '1.0', family: 'computer'}
 
@@ -52,25 +53,39 @@ test('nested settings, complete update validation, CAS and removals share the in
 test('credential management returns only metadata and selected model custody never falls back to a different account', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-component-credentials-')), workspace = join(directory, 'workspace'), state = join(directory, 'state')
   await mkdir(workspace)
-  const host = await new HostComponents({workspace, state, environment: {}}, undefined, {packages: [], capabilities: ['word-count']}).open()
+  const host = await new HostComponents({workspace, state, environment: {}}, undefined, {packages: [{package: 'berry/vault@1'}], capabilities: ['word-count']}).open()
   const store = new MemoryStore(), machine = await compose(store, [], 1)
   t.after(async () => {await host.close(); await machine.close(); await rm(directory, {recursive: true, force: true})})
   await host.bind(machine, [], {version: 'fixture', entries: () => []})
-  const admin = host.resources(machine).find(resource => resource.name === 'components')!
+  const resources = host.resources(machine)
+  const components = resources.find(resource => resource.name === 'components')!
+  const admin = resources.find(resource => resource.name === 'secrets')!
+  assert.equal(resources.filter(resource => resource.name === 'secrets').length, 1)
   const secret = 'component-management-fixture-value', signal = AbortSignal.timeout(10000)
   const before = await Array.fromAsync(store.read())
-  const response = await admin.send({action: 'credential.set', name: 'router', value: secret, uses: ['model:openrouter'], hint: 'Controlled account'}, signal)
+  const initial = await admin.read(signal) as SecretsSnapshot, local = initial.stores[0]!
+  const response = await admin.send({action: 'create', store: local.id, identity: local.identity, revision: local.revision, name: 'router', value: secret, uses: ['model:openrouter'], hint: 'Controlled account'}, signal)
   assert.ok(!JSON.stringify(response).includes(secret))
-  const snapshot = await admin.read(signal) as ComponentSnapshot
-  assert.deepEqual(snapshot.credentials, [{name: 'router', uses: ['model:openrouter'], hint: 'Controlled account'}])
+  const snapshot = await admin.read(signal) as SecretsSnapshot
+  assert.equal(snapshot.contract, 'secrets-v1')
+  assert.deepEqual(snapshot.entries.map(({name, uses, hint}) => ({name, uses, hint})), [{name: 'router', uses: ['model:openrouter'], hint: 'Controlled account'}])
   assert.ok(!JSON.stringify(snapshot).includes(secret))
+  assert.equal('credentials' in (await components.read(signal) as ComponentSnapshot), false, 'Component observations do not duplicate custody')
+  for (const action of ['credential.set', 'credential.remove'])
+    await assert.rejects(components.send({action, name: 'router', value: secret, uses: ['model:openrouter'], hint: ''}, signal), /Select/)
   const vault = new SecretVault(state + '.secrets')
+  assert.equal(await vault.use('router', 'model:openrouter'), secret, 'Administration and components use the same stored value')
+  await assert.rejects(admin.send({action: 'set', name: 'router', value: secret, uses: ['model:openrouter'], hint: '', extra: secret}, signal), error => {
+    assert.ok(error instanceof Error && !error.message.includes(secret)); return true
+  })
+  assert.equal(await vault.use('router', 'model:openrouter'), secret, 'Invalid input leaves the saved credential intact')
   const component = new OpenRouterComponent({clock: new SystemClock(), environment: {}, secrets: vault}, {id: 'openrouter', version: 1,
     selection: {package: OpenRouterComponent.package, enabled: true, dependencies: {}, configuration: {secret: 'missing'}}})
   await assert.rejects(component.start(), /unavailable for destination/)
-  await admin.send({action: 'credential.remove', name: 'router'}, signal)
+  await admin.send({action: 'remove', name: 'router', revision: snapshot.entries[0]!.revision}, signal)
   await assert.rejects(vault.use('router', 'model:openrouter'), /unavailable for destination/)
-  assert.deepEqual(await Array.fromAsync(store.read()), before, 'Credential management writes custody, not invocation History')
+  assert.ok(!JSON.stringify(await Array.fromAsync(store.read())).includes(secret), 'Only the non-secret reference association enters State and History')
+  assert.ok((await Array.fromAsync(store.read())).length >= before.length)
 })
 
 test('recognized descriptor migration preserves disabled and removed search defaults', async t => {
@@ -131,16 +146,18 @@ test('imported setup credentials use custody once and deletion cannot be undone 
   const directory = await mkdtemp(join(tmpdir(), 'berry-credential-import-'))
   const machine = await compose(new MemoryStore(), [], 1), vault = new SecretVault(join(directory, 'custody'))
   t.after(async () => {await machine.close(); await rm(directory, {recursive: true, force: true})})
+  const custody = new Secrets(machine.state!, vault.identity)
+  custody.admit('vault', 'Fixture vault', vault)
   const manager = new ComponentManager(machine.state!, [OpenRouterComponent.package])
   await manager.initialize([{id: 'openrouter', selection: {package: 'openrouter', revision: '2', enabled: true}}])
   const imported = {component: 'openrouter', name: 'imported.openrouter', destination: 'model:openrouter', value: 'controlled-setup-credential'}
-  await importCredentials(machine.state!, manager, vault, [imported])
+  await importCredentials(machine.state!, manager, custody, [imported])
   const installed = await manager.read('openrouter')
   assert.deepEqual(installed.selection!.configuration, {secret: imported.name})
   assert.equal(await vault.use(imported.name, imported.destination), imported.value)
   await vault.remove(imported.name)
   await manager.select('openrouter', installed.version, {package: 'openrouter', revision: '2', enabled: true, configuration: {}})
-  await importCredentials(machine.state!, manager, vault, [imported])
+  await importCredentials(machine.state!, manager, custody, [imported])
   assert.deepEqual(await vault.list(), [])
   assert.deepEqual((await manager.read('openrouter')).selection!.configuration, {})
   assert.ok(!JSON.stringify(await machine.state!.get('machine.component-credential-imports', imported.name)).includes(imported.value))

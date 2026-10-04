@@ -10,6 +10,12 @@ The design and primary-source research are in
 `docs/` is intentionally ignored by Git; this tracked guide is sufficient to run
 and extend the harness in another worktree.
 
+The [nightly evaluation guide](nightly/README.md) documents `npm run eval:nightly --`
+for preparation, live smoke checks, detached launch, status and stop, with one
+source snapshot and a shared model budget. Its [32 scenario families](nightly/scenarios.md)
+define the broader coverage roadmap. The executable catalog and coverage report
+distinguish implemented witnesses from remaining gaps.
+
 ## Run
 
 Use Node 24 and installed repository dependencies. Build the renderer artifacts
@@ -42,9 +48,11 @@ counts and full machine History. Use the same fixture credential and `--desktop`
 as `preinstalled`. It verifies a claimed OS presentation attempt, not toast
 visibility, and performs no inference or external correspondence.
 
-`evals/scenarios/components.ts` sets a controlled credential through packaged Settings,
-selects it for OpenRouter, applies changes and observes the now-prepared default
-applications. It then edits Resend Mail configuration and Agent access,
+`evals/scenarios/components.ts` checks General, Components, Secrets tab order and
+sets a controlled credential through the standalone Secrets tab in packaged Settings,
+selects it for OpenRouter, verifies OS-wrapped key custody, applies changes and
+observes the now-prepared default applications. It creates a Resend key through
+the shared contextual editor, then edits Mail configuration and Agent access,
 distinguishes pending selection from applied activation, reopens the same isolated
 machine, observes the configured mailbox without network access, and removes the
 component while preserving its earlier outcome. It also checks the optional
@@ -54,7 +62,10 @@ lifecycle witness, not real mail delivery or model quality.
 
 
 `evals/scenarios/component-settings.ts` checks the actual web client without models:
+manage a credential through the sole Secrets page, verify tab order and removal,
 acquire an independent package, install it, edit nested settings, reopen and remove.
+It refuses stale credential edits and verifies that saved configuration contains
+only explicit overrides, including values deliberately equal to package defaults.
 Its input is `{"chromium": "/absolute/path/to/chrome"}`; the executable must be
 available inside the trial's isolation boundary. The trial records its digest,
 builds a copy of its frozen source, and retains screenshots plus full History.

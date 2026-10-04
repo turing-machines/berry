@@ -7,13 +7,18 @@ export type Snapshot = Readonly<{directory: string; hash: string; commit: string
 
 export async function snapshot(root: string, destination: string): Promise<Snapshot> {
   const names = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {cwd: root, encoding: 'utf8'}).split('\0').filter(Boolean)
+  // Gitlinks are independent repositories, not ordinary source files. Private
+  // cloud code and the legacy tree are outside this evaluator's subject.
+  const gitlinks = execFileSync('git', ['ls-files', '--stage', '-z'], {cwd: root, encoding: 'utf8'}).split('\0')
+    .filter(record => record.startsWith('160000 ')).map(record => record.slice(record.indexOf('\t') + 1))
   for (const name of ['catalog.json', 'client.js', 'style.css', 'stream.js', 'stream.d.ts']) names.push('adapters/json-render/dist/' + name)
   const files: Record<string, string> = {}
   const commit = execFileSync('git', ['rev-parse', 'HEAD'], {cwd: root, encoding: 'utf8'}).trim()
   await mkdir(destination, {recursive: true})
   for (const name of [...new Set(names)].sort()) {
     // Secrets and user machines never belong in a runnable source snapshot.
-    if (name.startsWith('berry/') || /(^|\/)(\.env(?:\..*)?|node_modules|\.git)(\/|$)/.test(name) || /\.(?:sqlite|db|pem|key)$/.test(name)) continue
+    if (['berry', 'cloud', ...gitlinks].some(path => name === path || name.startsWith(path + '/'))
+      || /(^|\/)(\.env(?:\..*)?|node_modules|\.git)(\/|$)/.test(name) || /\.(?:sqlite|db|pem|key)$/.test(name)) continue
     const path = join(root, name)
     const info = await lstat(path).catch(error => { if (error.code === 'ENOENT') return undefined; throw error })
     if (!info) continue

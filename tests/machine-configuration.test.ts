@@ -41,6 +41,37 @@ test('package defaults merge with overrides while State retains only the explici
   assert.deepEqual((await manager.plan()).get('example')!.record.selection!.configuration, defaults)
 })
 
+test('configuration merge treats prototype property names as ordinary owned data', () => {
+  const defaults = JSON.parse('{"constructor":"factory","toString":"label","nested":{"__proto__":{"enabled":true}}}')
+  const overrides = JSON.parse('{"nested":{"__proto__":{"enabled":false}}}')
+  const result = mergeConfiguration(defaults, overrides)
+  assert.deepEqual(result, JSON.parse('{"constructor":"factory","toString":"label","nested":{"__proto__":{"enabled":false}}}'))
+  assert.equal(Object.getPrototypeOf(result), Object.prototype)
+  assert.equal(Object.getPrototypeOf(result.nested), Object.prototype)
+  assert.equal(Object.hasOwn({}, 'enabled'), false)
+})
+
+test('concurrent and failed distribution loading cannot publish a partial catalog', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-distribution-failure-'))
+  t.after(() => rm(directory, {recursive: true, force: true}))
+  await writeFile(join(directory, 'valid.mjs'), `import {Component} from '${pathToFileURL(resolve('machine/component.ts')).href}'
+export class Valid extends Component {
+  static package = {id: 'valid', revision: '1', dependencies: [], capabilities: []}
+  start() {return {}}
+}`)
+  const index = join(directory, 'packages.yaml')
+  await writeFile(index, stringify([{package: 'example/valid@1', module: './valid.mjs#Valid'}, {package: 'example/broken@1', module: './absent.mjs#Broken'}]))
+  const distribution = new Distribution(index)
+  const first = distribution.open(), second = distribution.open()
+  assert.equal(first, second)
+  await assert.rejects(first, /absent/)
+  await assert.rejects(second, /absent/)
+  await assert.rejects(distribution.open(), /absent/, 'Reopening cannot reinterpret a failed catalog as complete')
+  assert.deepEqual(distribution.types, [])
+  assert.deepEqual(distribution.providers, [])
+  assert.deepEqual(distribution.profiles, [])
+})
+
 test('one package configuration survives edits, removal, changed defaults and reopening without replacing agent work', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-configuration-')), workspace = join(directory, 'workspace')
   await mkdir(workspace)
