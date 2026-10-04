@@ -1,3 +1,6 @@
+import {Computer} from '../components/computer/computer.ts'
+import {HttpServiceDriver} from '../composition/http-service.ts'
+import {ProcessServiceDriver} from '../components/computer/service.ts'
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -33,7 +36,7 @@ async function fixture(t: TestContext, store = new MemoryStore(), native = false
   const workspace = native ? new Workspace(directory) : undefined
   let hosting!: Hosting
   const machine = await compose(store, machine => {
-    hosting = new Hosting(machine, clock, workspace, {PATH: process.env.PATH ?? ''})
+    hosting = new Hosting(machine, clock, [new HttpServiceDriver(machine, clock), ...(workspace ? [new ProcessServiceDriver(machine, clock, workspace, new Computer({PATH: process.env.PATH ?? ''}, clock))] : [])])
     return [...hosting.bindings, ...stateTools(machine.state!, 'user'), program(() => ({state: null, consume: [], calls: [], result: {status: 'completed', content: []}}))]
   }, 2, {load: compositionLoader(new ModelCatalog([]), ['get_state', 'set_state'], code)})
   const host = new Host(machine, {token: 'x'.repeat(32), entry: {target: 'main', permissions: []}, limits: {calls: 64, steps: 192, concurrency: 2, timeout: 300000}}, clock, [hosting.resource, hosting.scheduleResource])
@@ -301,9 +304,9 @@ tools: [get_state, set_state]
 ---
 export default async function(input, tools) { const value=await tools.get_state({key:'ticks'}); return tools.set_state({key:'ticks',version:value.version,value:(value.value ?? 0)+1}) }
 `}], 'monitor', [], ['get_state', 'set_state']), ['get_state', 'set_state'])
-  const result = await f.call('create_schedule', {name: 'Counter', root, entry: 'monitor', start: Date.now() + 100,
-    interval: 1000, until: Date.now() + 15000, maxRuns: 2, missed: 'latest', limits: {calls: 2, steps: 8, concurrency: 1, timeout: 5000}})
-  assert.equal(result.isError, false)
+  await f.hosting.schedules.create({name: 'Counter', root, entry: 'monitor', start: Date.now() + 100,
+    interval: 1000, until: Date.now() + 15000, maxRuns: 2, missed: 'latest', limits: {calls: 2, steps: 8, concurrency: 1, timeout: 5000}},
+    'host-counter', {kind: 'host', permissions: ['get_state', 'set_state']})
   let status = ''
   for (let attempt = 0; attempt < 160; attempt++) {
     status = (await f.hosting.schedules.read() as any).items[0].status

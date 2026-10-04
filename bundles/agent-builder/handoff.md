@@ -41,10 +41,14 @@ tools:
   - get_instance_context
   - inspect_schedules
   - create_schedule
+  - continue_development
 ---
 import {callOutcome, checkpoint} from './continuation.mjs'
 
 const interval = 600000, day = 86400000
+
+// Declaring continue_development carries its transitive authority into this
+// code routine. Scheduling it requires the same resource grants as invoking it.
 
 export default async function (input, tools) {
   const outcome = await callOutcome(tools, input.call)

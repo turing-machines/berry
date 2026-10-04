@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs'
 import {models} from '../composition/models.ts'
 import type {Json} from '../machine/memory/value.ts'
 import {validateValue, type ToolDefinition} from '../machine/control/tool-definition.ts'
-import {anthropicDialect} from '../adapters/anthropic/dialect.ts'
+import {anthropicDialect} from '../components/anthropic/dialect.ts'
 
 const source = readFileSync('assemblies/models.yaml', 'utf8')
 const definition: ToolDefinition = {name: 'capture', description: 'Capture file or inline data.', input: {

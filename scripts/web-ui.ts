@@ -1,3 +1,5 @@
+import {HttpServiceDriver} from '../composition/http-service.ts'
+
 import assert from 'node:assert/strict'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -16,7 +18,7 @@ import { Agents } from '../machine/agents.ts'
 const directory = mkdtempSync(join(tmpdir(), 'berry-web-ui-'))
 console.log(`Web UI acceptance: ${directory}`)
 const fixture = await agentFixture(join(directory, 'machine.sqlite'))
-const hosting = new Hosting(fixture.machine, new SystemClock())
+const hosting = new Hosting(fixture.machine, new SystemClock(), [new HttpServiceDriver(fixture.machine, new SystemClock())])
 const tools = developmentTools(developmentAccess(fixture.machine), ['openrouter-haiku'],
   {calls: 8, steps: 32, concurrency: 1, timeout: 180000}, new SystemClock())
 const created = await fixture.machine.admit(buildComposition([{path: 'preview.md', content: `---

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import {stringify} from 'yaml'
 import { dirname, join } from 'node:path'
-import { components } from '../../composition/components.ts'
+import { HostComponents } from '../../composition/components.ts'
 import { buildAssembly, openAssembly, startAssembly } from '../../composition/assembly.ts'
 
 // Actual shipped assembly, tools, guest code and SDK; only inference is controlled.
@@ -11,10 +11,10 @@ export async function agentBuilderFixture(path: string, bytes?: Uint8Array) {
   bytes ??= await buildAssembly('assemblies/assistant.yaml')
   const workspace = join(dirname(path), 'workspace')
   mkdirSync(workspace, { recursive: true })
-  const host = await components({ workspace, state: path, environment: { PATH: process.env.PATH ?? '/usr/bin:/bin' } })
+  const host = await new HostComponents({ workspace, state: path, environment: { PATH: process.env.PATH ?? '/usr/bin:/bin' } }).open()
   const requests: { model: string; stream?: boolean; messages: any[]; tools?: any[] }[] = []
   try {
-    const opened = await openAssembly(path, bytes, host.bind, { openrouter: 'controlled-development-witness' }, async (_url, init) => {
+    const opened = await openAssembly(path, bytes, host, { openrouter: 'controlled-development-witness' }, async (_url, init) => {
       const request = JSON.parse(init!.body as string) as typeof requests[number]
       if ('questions' in request) {
         // The delivery classifier receives the machine-passed goal, candidate and observation.
@@ -140,7 +140,7 @@ export default function(input) { return '${revision}: ' + input.toUpperCase() }`
           selection: {id: 'notebook', version: selection?.version ?? 0, root: result.root}}))
       }
       throw new Error('Unexpected controlled builder step: ' + previousTool)
-    }, host.code, host.environment, host.files)
+    }, host.code, undefined, host.files)
     const executionId = await startAssembly(opened.machine, opened.assembly, Date.now())
     return { ...opened, executionId, requests, host, bytes }
   } catch (error) { await host.close(); throw error }

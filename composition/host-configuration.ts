@@ -1,9 +1,9 @@
 import {readFileSync} from 'node:fs'
 import {parseYaml} from '../utils/yaml.ts'
 import {isObject} from '../utils/object.ts'
-import type {SandboxConfiguration} from '../adapters/computer/sandbox.ts'
-import type {MCPOptions} from '../adapters/mcp/client.ts'
-import type {MailConfiguration} from '../adapters/mail/resend.ts'
+import type {SandboxConfiguration} from '../components/computer/sandbox.ts'
+import type {MCPOptions} from '../components/mcp/client.ts'
+import type {MailConfiguration} from '../components/mail/provider.ts'
 import {readConnectionAccess} from './connection-access.ts'
 
 export function hostConfiguration(environment: Readonly<Record<string, string | undefined>>) {

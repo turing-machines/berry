@@ -3,7 +3,7 @@ import { parseYaml } from '../utils/yaml.ts'
 import { ModelCatalog, readModelDescriptor, type ModelConnection, type ModelDescriptor, type ModelAccounting } from '../machine/models/catalog.ts'
 import { address, immutable, type Json } from '../machine/memory/value.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
-import type {ModelProvider} from './model-provider.ts'
+import type {ModelProvider} from '../machine/models/provider.ts'
 import {modelProviders} from './model-providers.ts'
 
 type CatalogDeclaration = Readonly<{ models: readonly ModelDescriptor[]; preference: readonly string[] }>

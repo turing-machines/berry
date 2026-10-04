@@ -4,10 +4,10 @@ import {activityUsage, activityWait} from '../clients/app/src/activity.ts'
 import {tokenUsage} from '../machine/models/usage.ts'
 import {Machine} from '../machine/machine.ts'
 import {setup, limits} from './helpers.ts'
-import {streamCompletion} from '../adapters/openrouter/stream.ts'
+import {streamCompletion} from '../components/openrouter/stream.ts'
 import {plainDialect} from '../adapters/models/dialect.ts'
 import {waitForRetry} from '../adapters/models/retry.ts'
-import {StreamTimeout} from '../adapters/openrouter/timeout.ts'
+import {StreamTimeout} from '../components/openrouter/timeout.ts'
 import type {Json} from '../machine/memory/value.ts'
 
 test('Activity projects durable live estimates and replaces them with exact usage without leaking inference', async t => {

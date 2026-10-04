@@ -8,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { stringify } from 'yaml'
 import { Host } from '../composition/host.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
-import { components } from '../composition/components.ts'
+import { HostComponents } from '../composition/components.ts'
 import { buildAssembly, openAssembly, checkAssembly } from '../composition/assembly.ts'
 
 // One finite paid task, including observer reconnect and completed-machine reopen.
@@ -17,7 +17,7 @@ if (!process.env.OPENROUTER_API_KEY) throw new Error('OPENROUTER_API_KEY is requ
 const directory = mkdtempSync(join(tmpdir(), 'berry-server-live-'))
 console.log(`Host acceptance artifacts: ${directory}`)
 const state = join(directory, 'machine.sqlite'), inputFile = join(directory, 'input.png')
-const installed = await components(), token = randomBytes(32).toString('hex')
+const installed = await new HostComponents().open(), token = randomBytes(32).toString('hex')
 const requests: { status: number }[] = [], pages: any[] = []
 let attempts = 0, server: Host | undefined
 let report: Record<string, unknown> = { status: 'failed' }
@@ -38,7 +38,7 @@ try {
     permissions: ['openrouter-haiku-stream', 'word-count'], limits: { calls: 6, steps: 16, concurrency: 2, timeout: 60000 },
   }))
   const bytes = await buildAssembly(join(directory, 'assembly.yaml'))
-  const open = () => openAssembly(state, bytes, installed.bindings, { openrouter: process.env.OPENROUTER_API_KEY! }, async (url, init) => {
+  const open = () => openAssembly(state, bytes, installed, { openrouter: process.env.OPENROUTER_API_KEY! }, async (url, init) => {
     if (++attempts > 3) throw new Error('Provider request allowance exceeded')
     const response = await fetch(url, init)
     requests.push({ status: response.status })

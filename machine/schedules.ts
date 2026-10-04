@@ -3,6 +3,7 @@ import type { Clock } from './control/clock.ts'
 import { address, immutable, type Json } from './memory/value.ts'
 import { isReference, reference, type Reference } from './memory/memory.ts'
 import { validateInput, type ToolDefinition } from './control/tool-definition.ts'
+import {InvocationAccess, readInvocationAuthority, type InvocationAuthority, type InvocationSource} from './invocation-authority.ts'
 
 export const scheduleDefinition: ToolDefinition = {
   name: 'create_schedule', description: 'Schedule bounded work from an installed public export. Each occurrence has a durable receipt. Overlapping work is skipped; pause stops future occurrences without cancelling accepted work. Idle waiting uses no model. A host must be running to deliver occurrences.',
@@ -25,6 +26,7 @@ type Schedule = Readonly<{
   id: string; configuration: Omit<ScheduleConfiguration, 'root'> & {root: Reference}; next: number; runs: number; skipped: number
   status: 'active' | 'paused' | 'completed' | 'failed'; reason?: string
   pending?: number; executionId?: string
+  authority?: InvocationAuthority
 }>
 
 // Only occurrence admission lives here. Computation, permission checks, receipts,
@@ -32,6 +34,7 @@ type Schedule = Readonly<{
 export class Schedules {
   readonly #machine: Machine
   readonly #clock: Clock
+  readonly #access: InvocationAccess
   readonly #lifetime = new AbortController()
   #items: readonly Schedule[] = []
   #version = 0
@@ -43,7 +46,7 @@ export class Schedules {
 
   constructor(machine: Machine, clock: Clock) {
     if (!machine.state) throw new Error('Schedules require persistent state')
-    this.#machine = machine; this.#clock = clock
+    this.#machine = machine; this.#clock = clock; this.#access = new InvocationAccess(machine)
   }
 
   open(): Promise<void> {
@@ -55,6 +58,7 @@ export class Schedules {
         this.#items = saved.value as readonly Schedule[]
         for (const item of this.#items) {
           if (!isReference(item.configuration.root)) throw new Error('Schedule requires an installation reference')
+          if (item.authority !== undefined) readInvocationAuthority(item.authority)
           validateInput(scheduleDefinition, {...item.configuration, root: item.configuration.root.$ref})
           if (typeof item.id !== 'string' || !Number.isSafeInteger(item.next) || !Number.isSafeInteger(item.runs)
             || item.runs < 0 || !Number.isSafeInteger(item.skipped) || item.skipped < 0
@@ -66,7 +70,7 @@ export class Schedules {
     })
   }
 
-  async create(configuration: ScheduleConfiguration, requestId: string): Promise<Json> {
+  async create(configuration: ScheduleConfiguration, requestId: string, source: InvocationSource): Promise<Json> {
     validateInput(scheduleDefinition, configuration)
     await this.open()
     return this.#serialize(async () => {
@@ -81,7 +85,21 @@ export class Schedules {
       if (this.#items.length >= 64) throw new Error('Schedule capacity reached')
       const installation = this.#machine.installations.find(item => item.root === configuration.root)
       if (!installation?.available || !installation.installation.exports.some(item => item.name === configuration.entry)) throw new Error(`Schedule export is unavailable: root=${configuration.root}, entry=${configuration.entry}. Choose an available prepared root and an exact public export from its inspection; scheduling does not build or prepare missing content.`)
-      return this.#save({id, configuration: held, next: held.start, runs: 0, skipped: 0, status: 'active'})
+      const authority = await this.#access.authorize(configuration.root, configuration.entry, source)
+      return this.#save({id, configuration: held, authority, next: held.start, runs: 0, skipped: 0, status: 'active'})
+    })
+  }
+
+  async authorize(id: string, source: InvocationSource): Promise<Json> {
+    await this.open()
+    return this.#serialize(async () => {
+      const item = this.#items.find(item => item.id === id)
+      if (!item) throw new Error('Unknown schedule')
+      const authority = await this.#access.authorize(item.configuration.root.$ref, item.configuration.entry, source)
+      // Reauthorization changes only future admission. A pending original claim
+      // still resolves its existing receipt before any new invocation.
+      const {reason: _, ...retained} = item
+      return this.#save({...retained, authority, status: item.status === 'failed' ? 'active' : item.status})
     })
   }
 
@@ -152,6 +170,7 @@ export class Schedules {
         const {pending: _, ...settled} = item
         return this.#save({...settled, skipped: item.skipped + 1})
       }
+      if (!receipt) await this.#access.verify(config.root.$ref, config.entry, item.authority)
       const executionId = receipt ?? await this.#machine.invoke(config.root.$ref, config.entry, config.input,
         {...limits, deadline: at + timeout}, requestId)
       const {pending: _, ...settled} = item

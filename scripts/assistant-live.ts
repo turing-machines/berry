@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process'
 import { DatabaseSync } from 'node:sqlite'
 import { Host } from '../composition/host.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
-import { components } from '../composition/components.ts'
+import { HostComponents } from '../composition/components.ts'
 import { buildAssembly, openAssembly, startAssembly } from '../composition/assembly.ts'
 
 // Two paid conversation turns, one reopen, at most eight provider requests.
@@ -18,7 +18,7 @@ console.log(`Assistant acceptance artifacts: ${directory}`)
 const workspace = join(directory, 'workspace'), state = join(directory, 'machine.sqlite')
 mkdirSync(workspace)
 writeFileSync(join(workspace, 'note.txt'), 'pending\n')
-const installed = await components({ workspace, state, environment: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8' } })
+const installed = await new HostComponents({ workspace, state, environment: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8' } }).open()
 const token = randomBytes(32).toString('hex'), requests: { status: number; model: string }[] = [], pages: any[] = []
 let attempts = 0, server: Host | undefined
 let report: Record<string, unknown> = { status: 'failed' }
@@ -30,14 +30,14 @@ try {
     '-frames:v', '1', '-threads', '1', image], { timeout: 10000, encoding: 'utf8' })
   assert.equal(fixture.status, 0, fixture.stderr || fixture.error?.message)
   const bytes = await buildAssembly('assemblies/assistant.yaml')
-  const open = () => openAssembly(state, bytes, installed.bind, { openrouter: process.env.OPENROUTER_API_KEY! }, async (url, init) => {
+  const open = () => openAssembly(state, bytes, installed, { openrouter: process.env.OPENROUTER_API_KEY! }, async (url, init) => {
     if (++attempts > 8) throw new Error('Provider request allowance exceeded')
     const body = JSON.parse(String(init?.body))
     assert.equal(body.model, body.questions ? 'typesafe/jev-1.13' : 'openai/gpt-6-luna')
     const response = await fetch(url, init)
     requests.push({ status: response.status, model: body.model })
     return response
-  }, installed.code, installed.environment, installed.files)
+  }, installed.code, undefined, installed.files)
   const { assembly: loaded, machine: firstMachine } = await open()
   const assembly = { ...loaded, limits: { calls: 20, steps: 64, concurrency: 2, timeout: 120000 } }
   let machine = firstMachine

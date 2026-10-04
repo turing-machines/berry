@@ -35,7 +35,7 @@ if (platform === 'win32' && process.platform !== 'win32') chmodSync(join(stage, 
 rmSync(join(stage, name), { recursive: true })
 const host = join(stage, 'host')
 mkdirSync(host)
-for (const path of ['machine', 'server', 'adapters', 'native', 'utils', 'bundles', 'composition', 'assemblies', 'package.json', 'package-lock.json']) {
+for (const path of ['machine', 'server', 'adapters', 'components', 'native', 'utils', 'bundles', 'composition', 'assemblies', 'package.json', 'package-lock.json']) {
   cpSync(resolve(path), join(host, path), { recursive: true, filter: path => !path.endsWith('.test.ts') })
 }
 const npm = process.env.npm_execpath

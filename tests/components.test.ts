@@ -1,26 +1,43 @@
+import {TestComponent} from './fixtures/component.ts'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {mkdtemp, mkdir, readFile, writeFile, rm} from 'node:fs/promises'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {stringify} from 'yaml'
-import {component, ComponentScope, type Component} from '../composition/component.ts'
-import {components} from '../composition/components.ts'
+import {ComponentScope, Component} from '../machine/component.ts'
+import {HostComponents} from '../composition/components.ts'
 import {assemblyComponents, buildAssembly, openAssembly} from '../composition/assembly.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import type {Binding} from '../machine/control/step.ts'
 import {targetOf} from '../machine/control/step.ts'
 import {parseModelCatalog} from '../composition/models.ts'
-import type {ModelProvider} from '../composition/model-provider.ts'
+import type {ModelProvider} from '../machine/models/provider.ts'
 import {buildComposition} from '../native/build.ts'
 import type {Json} from '../machine/memory/value.ts'
 
+test('a component cleans partial initialization exactly once without retrying its start', async () => {
+  let allocations = 0, disposals = 0
+  class PartialComponent extends Component<null> {
+    constructor() {super('partial')}
+    start(): null {allocations++; throw new Error('Initialization interrupted after allocation')}
+    override async close() {disposals++}
+  }
+  const scope = new ComponentScope([new PartialComponent()])
+  await assert.rejects(scope.open(), /after allocation/)
+  assert.equal(disposals, 1, 'Partial allocation is released before the failure is reported')
+  await assert.rejects(scope.open(), /after allocation/)
+  await scope.close()
+  assert.equal(allocations, 1)
+  assert.equal(disposals, 1)
+})
+
 test('selected component dependencies open once and close in reverse order without activating unrelated code', async () => {
   const events: string[] = []
-  const shared = component('shared', [], () => {events.push('shared'); return {value: 7, close: async () => {events.push('close shared')}}})
-  const first = component('first', [shared], ([value]) => {events.push('first'); return {value: value + 1, close: async () => {events.push('close first')}}})
-  const second = component('second', [shared], ([value]) => {events.push('second'); return {value, close: async () => {events.push('close second')}}})
-  const unrelated = component('unrelated', [], () => {throw new Error('Unselected component was activated')})
+  const shared = new TestComponent('shared', [], () => {events.push('shared'); return {value: 7, close: async () => {events.push('close shared')}}})
+  const first = new TestComponent('first', [shared], ([value]) => {events.push('first'); return {value: value + 1, close: async () => {events.push('close first')}}})
+  const second = new TestComponent('second', [shared], ([value]) => {events.push('second'); return {value, close: async () => {events.push('close second')}}})
+  const unrelated = new TestComponent('unrelated', [], () => {throw new Error('Unselected component was activated')})
   const scope = new ComponentScope([first, second])
   await Promise.all([scope.open(), scope.open()])
   assert.equal(scope.get(first), 8)
@@ -32,16 +49,16 @@ test('selected component dependencies open once and close in reverse order witho
 
 test('component graph conflicts fail before effects and failed construction never retries an uncertain cleanup', async () => {
   let effects = 0, closes = 0
-  const first = component('same', [], () => {effects++; return {value: 1}})
-  const second = component('same', [], () => {effects++; return {value: 2}})
+  const first = new TestComponent('same', [], () => {effects++; return {value: 1}})
+  const second = new TestComponent('same', [], () => {effects++; return {value: 2}})
   assert.throws(() => new ComponentScope([first, second]), /Duplicate/)
   const dependencies: Component<unknown>[] = []
-  const cycle: Component<unknown> = {id: 'cycle', dependencies, create: () => {effects++; return {value: 0}}}
+  const cycle: Component<unknown> = {id: 'cycle', dependencies, start: () => {effects++; return 0}, close: async () => {}}
   dependencies.push(cycle)
   assert.throws(() => new ComponentScope([cycle]), /Cyclic/)
   assert.equal(effects, 0)
-  const owned = component('owned', [], () => ({value: 1, close: async () => {closes++; throw new Error('Stop acknowledgement lost')}}))
-  const failed = component('failed', [owned], () => {effects++; throw new Error('Initialization failed')})
+  const owned = new TestComponent('owned', [], () => ({value: 1, close: async () => {closes++; throw new Error('Stop acknowledgement lost')}}))
+  const failed = new TestComponent('failed', [owned], () => {effects++; throw new Error('Initialization failed')})
   const scope = new ComponentScope([failed])
   await assert.rejects(scope.open(), /construction and cleanup/)
   await assert.rejects(scope.open(), /construction and cleanup/)
@@ -54,11 +71,11 @@ test('component graph conflicts fail before effects and failed construction neve
 test('closing during initialization awaits and closes the exact returned resource without starting later dependents', async () => {
   const entered = Promise.withResolvers<void>(), returned = Promise.withResolvers<void>()
   let closed = 0, later = 0, signal: AbortSignal | undefined
-  const pending = component('pending', [], async (_, lifetime) => {
+  const pending = new TestComponent('pending', [], async (_, lifetime) => {
     signal = lifetime; entered.resolve(); await returned.promise
     return {value: 'original', close: async () => {closed++}}
   })
-  const next = component('next', [pending], () => {later++; return {value: null}})
+  const next = new TestComponent('next', [pending], () => {later++; return {value: null}})
   const scope = new ComponentScope([next]), opening = assert.rejects(scope.open(), /abort/i)
   await entered.promise
   const closing = scope.close()
@@ -70,12 +87,12 @@ test('closing during initialization awaits and closes the exact returned resourc
 })
 
 test('a validated component graph retains its factories and dependency edges until shutdown', async () => {
-  const dependency = component('original', [], () => ({value: 7}))
+  const dependency = new TestComponent('original', [], () => ({value: 7}))
   const dependencies: Component<unknown>[] = [dependency]
-  const recipe = {id: 'consumer', dependencies, create: (values: readonly unknown[]) => ({value: values[0]})}
+  const recipe = {id: 'consumer', dependencies, start: (context: import('../machine/component.ts').ComponentContext) => context.get(dependency), close: async () => {}}
   const scope = new ComponentScope([recipe])
   recipe.id = 'changed'
-  recipe.create = () => {throw new Error('Changed factory ran')}
+  recipe.start = () => {throw new Error('Changed factory ran')}
   dependencies.length = 0
   await scope.open()
   assert.equal(scope.get(recipe), 7)
@@ -91,10 +108,10 @@ test('a selected host omits browser activation and releases the preflight owner 
   const path = join(directory, 'assembly.yaml')
   await writeFile(path, stringify({components: ['word-count', 'text-report'], entry: 'text-report', permissions: ['word-count'], limits: {calls: 4, steps: 8, concurrency: 2, timeout: 10000}}))
   const bytes = await buildAssembly(path)
-  const host = await components({workspace, state: join(directory, 'state.sqlite'), environment: {}, browser: {headless: true, cdpEndpoint: 'http://127.0.0.1:1'}}, undefined, assemblyComponents(bytes))
+  const host = await new HostComponents({workspace, state: join(directory, 'state.sqlite'), environment: {}, browser: {headless: true, cdpEndpoint: 'http://127.0.0.1:1'}}, undefined, assemblyComponents(bytes)).open()
   t.after(async () => {await host.close(); await rm(directory, {recursive: true, force: true})})
   assert.ok(!host.inspect().host.some(item => item.id === 'browser'))
-  const {machine, assembly} = await openAssembly(new MemoryStore(), bytes, host.bind, {}, async () => {throw new Error('Unexpected network')}, host.code, host.environment, host.files)
+  const {machine, assembly} = await openAssembly(new MemoryStore(), bytes, host, {}, async () => {throw new Error('Unexpected network')}, host.code, undefined, host.files)
   t.after(() => machine.close())
   assert.equal(host.inspect().machines.length, 1, 'The validation owner was released')
   assert.equal(host.inspect().machines[0]!.machine, machine.id)
@@ -119,16 +136,16 @@ test('separately granted connection views retain identity when another account i
   const declaration = join(directory, 'assembly.yaml')
   await writeFile(declaration, stringify({components: ['probe', 'mail.personal', 'mcp.docs', 'word-count'], entry: null, permissions: ['mail.personal', 'mcp.docs', 'word-count'], limits: {calls: 8, steps: 16, concurrency: 2, timeout: 10000}}))
   const bytes = await buildAssembly(declaration)
-  const registration = {targets: ['probe'], component: component('probe', [], () => ({value: {bindings: [probe]}}))}
+  const registration = {targets: ['probe'], component: new TestComponent('probe', [], () => ({value: {bindings: [probe]}}))}
   const open = async (extra: boolean) => {
-    const host = await components({workspace, state: join(directory, 'state.sqlite'), environment: {},
+    const host = await new HostComponents({workspace, state: join(directory, 'state.sqlite'), environment: {},
       mail: [{id: 'personal', provider: 'resend', address: 'personal@example.com', secret: 'PERSONAL'},
         ...(extra ? [{id: 'other', provider: 'resend' as const, address: 'other@example.com', secret: 'OTHER'}] : [])],
       mcp: {servers: [{id: 'docs', transport: 'http', url: 'https://docs.example.com/mcp', tools: ['read']},
         ...(extra ? [{id: 'other', transport: 'http' as const, url: 'https://other.example.com/mcp', tools: ['write']}] : [])]},
       access: {'mail.personal': {component: 'mail', connections: ['personal']}, 'mcp.docs': {component: 'mcp', connections: ['docs']}},
-    }, undefined, assemblyComponents(bytes), [registration])
-    const {machine} = await openAssembly(new MemoryStore(), bytes, host.bind, {}, async () => {throw new Error('Unexpected network')}, host.code)
+    }, undefined, assemblyComponents(bytes), [registration]).open()
+    const {machine} = await openAssembly(new MemoryStore(), bytes, host, {}, async () => {throw new Error('Unexpected network')}, host.code)
     t.after(async () => {await host.close(); await machine.close()})
     return machine
   }
@@ -157,32 +174,37 @@ test('two machines share host construction and retain separate bound resources a
   await writeFile(declaration, stringify({components: ['probe'], entry: null, permissions: [], limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
   const bytes = await buildAssembly(declaration)
   let sharedOpens = 0, sharedCloses = 0
-  const host = await components(undefined, undefined, assemblyComponents(bytes), [{targets: [], component: component('shared-surface', [], () => ({value: {
+  const host = await new HostComponents(undefined, undefined, assemblyComponents(bytes), [{targets: [], component: new TestComponent('shared-surface', [], () => ({value: {
     resources: [{name: 'shared', open: async () => {sharedOpens++}, close: async () => {sharedCloses++},
       read: async () => 'shared', send: async () => null, subscribe: async function* () {yield 'shared'}}],
+    views: [{id: 'observation', title: 'Shared observation', profile: 'json', resource: 'shared'},
+      {id: 'unsupported', title: 'Future view', profile: 'future-profile', resource: 'shared'}],
   }, close: async () => {sharedCloses++}}))}, {targets: ['probe'],
-    component: component('bound-probe', [], () => ({value: {bind: ({machine}) => ({value: {bindings: [probe], resources: [{name: 'owner',
-      read: async () => machine.id, send: async () => null, subscribe: async function* () {yield machine.id},
-    }]}, close: async () => {closed.push(machine.id)}})}})),
-  }])
+    component: new TestComponent('bound-probe', [], () => ({value: {bind: ({machineId}) => ({value: {bindings: [probe], resources: [{name: 'owner',
+      read: async () => machineId, send: async () => null, subscribe: async function* () {yield machineId},
+    }]}, close: async () => {closed.push(machineId)}})}})),
+  }]).open()
   t.after(() => host.close())
-  const open = () => openAssembly(new MemoryStore(), bytes, host.bind, {}, async () => {throw new Error('Unexpected network')}, host.code)
+  const open = () => openAssembly(new MemoryStore(), bytes, host, {}, async () => {throw new Error('Unexpected network')}, host.code)
   const first = (await open()).machine, second = (await open()).machine
   t.after(async () => {await first.close(); await second.close()})
-  assert.equal(closed.length, 2, 'Each preflight releases its own owner')
+  assert.equal(closed.length, 0, 'Managed components activate only for the actual machine')
   const signal = new AbortController().signal
   const resource = (machine: typeof first, name: string) => host.resources(machine).find(item => item.name === name)!
+  const components = await resource(first, 'components').read(signal) as {activation: {views: {id: string; available: boolean}[]}}
+  assert.equal(components.activation.views.find(item => item.id === 'observation')!.available, true)
+  assert.equal(components.activation.views.find(item => item.id === 'unsupported')!.available, true, 'The host validates ownership; renderer support belongs to each client')
   await Promise.all([resource(first, 'shared').open!(), resource(second, 'shared').open!()])
   assert.equal(sharedOpens, 1)
   await resource(first, 'shared').close?.()
   assert.equal(await resource(first, 'owner').read(signal), first.id)
   assert.equal(await resource(second, 'owner').read(signal), second.id)
-  await host.bind.release!(first)
+  await host.release(first)
   assert.throws(() => host.resources(first), /unavailable/)
   assert.equal(sharedCloses, 0, 'Releasing one machine does not dispose the host surface')
   assert.equal(await resource(second, 'owner').read(signal), second.id)
   await host.close()
-  await host.bind.release!(second)
+  await host.release(second)
   assert.equal(closed.filter(id => id === first.id).length, 1)
   assert.equal(closed.filter(id => id === second.id).length, 1)
   assert.equal(sharedCloses, 1)
@@ -197,13 +219,13 @@ test('two accepted agents reuse a scoped mailbox across reopening and refuse rep
   const bytes = await buildAssembly(declaration)
   let store = new MemoryStore()
   const open = async (extra: boolean, replaced = false) => {
-    const host = await components({workspace, state: join(directory, 'state.sqlite'), environment: {},
+    const host = await new HostComponents({workspace, state: join(directory, 'state.sqlite'), environment: {},
       mail: [{id: 'personal', provider: 'resend', address: replaced ? 'replacement@example.com' : 'personal@example.com', secret: 'PERSONAL'},
         ...(extra ? [{id: 'other', provider: 'resend' as const, address: 'other@example.com', secret: 'OTHER'}] : [])],
       access: {'mail.personal': {component: 'mail', connections: ['personal']}},
-    }, undefined, assemblyComponents(bytes))
+    }, undefined, assemblyComponents(bytes)).open()
     try {
-      const {machine} = await openAssembly(store, bytes, host.bind, {}, async () => {throw new Error('Unexpected network')}, host.code)
+      const {machine} = await openAssembly(store, bytes, host, {}, async () => {throw new Error('Unexpected network')}, host.code)
       return {host, machine}
     } catch (error) {await host.close(); throw error}
   }
@@ -239,6 +261,15 @@ test('two accepted agents reuse a scoped mailbox across reopening and refuse rep
   assert.equal(owner.machine.selections.length, 2)
   await close()
   owner = await open(true, true)
+  assert.ok(roots.every(root => owner.machine.installations.find(item => item.root === root)?.available), 'Changed host defaults cannot replace an accepted mailbox')
+  await invoke(0)
+  const administration = owner.host.resources(owner.machine).find(resource => resource.name === 'components')!
+  const snapshot = await administration.read(new AbortController().signal) as {selections: import('../machine/components.ts').ComponentRecord[]}
+  const selected = snapshot.selections.find(item => item.id === 'mail')!
+  await administration.send({id: 'mail', version: selected.version, selection: {package: 'mail', revision: '1', enabled: true,
+    configuration: [{id: 'personal', provider: 'resend', address: 'replacement@example.com', secret: 'PERSONAL'}]}}, new AbortController().signal)
+  await close()
+  owner = await open(false)
   assert.ok(roots.every(root => owner.machine.installations.find(item => item.root === root)?.available === false))
   assert.deepEqual(owner.machine.selections.map(item => item.preparation), roots)
   assert.match(JSON.stringify(owner.machine.inspect(completed).outcome), /personal@example.com/)
@@ -257,14 +288,14 @@ test('a contributed model provider builds and binds without adding a branch to t
     return {descriptor, generation: {definition: {name: 'generate', description: 'Controlled local generation'}, prepare: () => null,
       execute: async () => ({isError: false, content: 'Local reply'})}}
   }}
-  const host = await components(undefined, undefined, [], [{targets: [], component: component('local-provider', [], () => ({value: {providers: [provider]}}))}])
+  const host = await new HostComponents(undefined, undefined, [], [{targets: [], providers: [provider], component: new TestComponent('local-provider', [], () => ({value: {}}))}]).open()
   t.after(() => host.close())
   const catalog = {models: [descriptor], preference: ['local-model']}
   await writeFile(join(directory, 'models.yaml'), stringify(catalog))
   await writeFile(join(directory, 'assembly.yaml'), stringify({models: {catalog: 'models.yaml', connections: ['local-model']},
     entry: null, permissions: ['local-model'], limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
   const bytes = await buildAssembly(join(directory, 'assembly.yaml'), host.providers)
-  const {machine, assembly} = await openAssembly(new MemoryStore(), bytes, host.bind, {}, async () => {throw new Error('Unexpected network')}, host.code)
+  const {machine, assembly} = await openAssembly(new MemoryStore(), bytes, host, {}, async () => {throw new Error('Unexpected network')}, host.code)
   t.after(() => machine.close())
   assert.ok(machine.targets.some(target => target.id === 'local-model'))
   const selected = assembly.catalog.resolve({provider: 'local-fixture', id: descriptor.id}, {operation: 'generation', tools: false, structured_output: false})

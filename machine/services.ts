@@ -38,6 +38,7 @@ export type Service = Readonly<{
   configuration: Json
   restore: boolean
   instanceId?: string
+  component?: Readonly<{id: string; version: number}>
   desired: 'running' | 'stopped'
   status: 'starting' | 'running' | 'stopped' | 'completed' | 'failed' | 'unknown'
   reason?: string
@@ -50,6 +51,7 @@ const serviceId = (requestId: string) => `service:${address(requestId).slice(7)}
 export class Services {
   readonly #state: Store
   readonly #drivers: ReadonlyMap<string, ServiceDriver>
+  readonly #selected: (owner: NonNullable<Service['component']>) => boolean
   readonly #live = new Map<string, { handle: ServiceHandle; lifetime: AbortController; ended?: 'completed' | 'failed' | 'unknown' }>()
   #records: readonly Service[] = []
   #version = 0
@@ -61,11 +63,12 @@ export class Services {
 
   get error(): string | undefined { return this.#fault }
 
-  constructor(state: Store, drivers: readonly ServiceDriver[]) {
+  constructor(state: Store, drivers: readonly ServiceDriver[], selected: (owner: NonNullable<Service['component']>) => boolean = () => false) {
     if (drivers.some(driver => !/^[a-z][a-z0-9_-]{0,63}$/.test(driver.name) || !driver.version)
       || new Set(drivers.map(driver => driver.name)).size !== drivers.length) throw new Error('Invalid service drivers')
     this.#state = state
     this.#drivers = new Map(drivers.map(driver => [driver.name, driver]))
+    this.#selected = selected
   }
 
   open(): Promise<void> {
@@ -76,18 +79,25 @@ export class Services {
         if (!Array.isArray(saved.value) || saved.value.length > 64) throw new Error('Invalid retained services')
         this.#records = saved.value.map(value => {
           if (!isObject(value) || !hasKeys(value, ['id', 'name', 'driver', 'binding', 'configuration', 'restore', 'desired', 'status',
-            ...(value.reason === undefined ? [] : ['reason']), ...(value.instanceId === undefined ? [] : ['instanceId'])])
+            ...(value.reason === undefined ? [] : ['reason']), ...(value.instanceId === undefined ? [] : ['instanceId']), ...(value.component === undefined ? [] : ['component'])])
             || typeof value.id !== 'string' || typeof value.name !== 'string' || typeof value.driver !== 'string'
             || typeof value.binding !== 'string' || typeof value.restore !== 'boolean'
             || !['running', 'stopped'].includes(String(value.desired))
             || !['starting', 'running', 'stopped', 'completed', 'failed', 'unknown'].includes(String(value.status))
             || value.reason !== undefined && typeof value.reason !== 'string'
-            || value.instanceId !== undefined && (typeof value.instanceId !== 'string' || !value.instanceId)) throw new Error('Invalid retained service')
+            || value.instanceId !== undefined && (typeof value.instanceId !== 'string' || !value.instanceId)
+            || value.component !== undefined && (!isObject(value.component) || !hasKeys(value.component, ['id', 'version'])
+              || typeof value.component.id !== 'string' || !value.component.id || !Number.isSafeInteger(value.component.version) || Number(value.component.version) < 1)) throw new Error('Invalid retained service')
           return immutable(value) as Service
         })
         if (new Set(this.#records.map(record => record.id)).size !== this.#records.length) throw new Error('Duplicate retained service')
       }
-      for (const record of this.#records) {
+      for (let record of this.#records) {
+        // Component removal/update revokes restore intent before any driver can
+        // attach or start. Only the existing driver can confirm physical cleanup.
+        if (record.component && !this.#selected(record.component) && record.desired !== 'stopped') {
+          record = await this.#save({...record, desired: 'stopped'})
+        }
         const driver = this.#drivers.get(record.driver)
         if (record.desired === 'stopped') {
           if (driver?.version === record.binding && driver.recover && ['starting', 'running', 'unknown'].includes(record.status)) {
@@ -100,6 +110,8 @@ export class Services {
               await this.#save({...held, status: 'stopped'})
             } catch (error) {await this.#save({...record, status: 'unknown', reason: error instanceof Error ? error.message : 'Retained stop is unconfirmed'})}
             finally {lifetime.abort()}
+          } else if (['starting', 'running', 'unknown'].includes(record.status)) {
+            await this.#save({...record, status: 'unknown', reason: 'Stop is requested but the original service owner is unavailable; termination is unconfirmed'})
           }
           continue
         }
@@ -118,7 +130,7 @@ export class Services {
     })
   }
 
-  async start(name: string, driverName: string, configuration: Json, restore: boolean, requestId: string, signal?: AbortSignal, instanceId?: string): Promise<Service> {
+  async start(name: string, driverName: string, configuration: Json, restore: boolean, requestId: string, signal?: AbortSignal, instanceId?: string, component?: Service['component']): Promise<Service> {
     await this.open()
     return this.#serialize(async () => {
       signal?.throwIfAborted()
@@ -127,8 +139,12 @@ export class Services {
       if (!driver) throw new Error('Unknown service driver')
       const id = serviceId(requestId)
       const prior = this.#records.find(record => record.id === id)
+      if (component && (!this.#selected(component) || this.#records.some(record => record.component?.id === component.id
+        && record.component.version !== component.version && ['starting', 'running', 'unknown'].includes(record.status))))
+        throw new ServiceRefusal('Component selection is unavailable or its previous service termination is unconfirmed; no replacement was started')
       if (instanceId !== undefined && !instanceId.trim()) throw new Error('Invalid service instance identity')
-      const definition = { name, driver: driverName, binding: driver.version, configuration: immutable(configuration), restore, ...(instanceId === undefined ? {} : {instanceId}) }
+      const definition = { name, driver: driverName, binding: driver.version, configuration: immutable(configuration), restore,
+        ...(instanceId === undefined ? {} : {instanceId}), ...(component === undefined ? {} : {component: immutable(component)}) }
       if (prior) {
         const { id: _, desired: __, status: ___, reason: ____, ...original } = prior
         if (address(original) !== address(definition)) throw new Error('Service request identity was already used with another definition')

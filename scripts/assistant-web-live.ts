@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {randomBytes} from 'node:crypto'
 import {chromium} from 'playwright-core'
-import {components} from '../composition/components.ts'
+import {HostComponents} from '../composition/components.ts'
 import {buildAssembly, openAssembly, startAssembly} from '../composition/assembly.ts'
 import {Host} from '../composition/host.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
@@ -25,10 +25,10 @@ await new Promise<void>(resolve => reservation.close(() => resolve()))
 const url = `http://127.0.0.1:${port}/`
 const goal = `Create a polished, complete website inspired by Blade Runner 2049 in a directory named blade-runner-site. Use separate index.html, style.css and script.js files. Include a cinematic hero, at least three content sections, atmospheric colors, original text, responsive desktop and mobile layouts, and a button named Activate scanner that changes visible text to SCANNING. Do not use external CDNs or placeholder assets. Launch it as a persistent local service at ${url}. Open it with browser tools and test the button. Acceptance requires no failed HTTP requests and no browser console or page errors, including missing favicon requests. Fix any problems you observe and verify again, then give me the working URL. Finish the implementation; do not stop at a plan.`
 writeFileSync(join(directory, 'goal.txt'), goal)
-const installed = await components({workspace, state, environment: {PATH: process.env.PATH ?? '', LANG: 'C.UTF-8'}})
+const installed = await new HostComponents({workspace, state, environment: {PATH: process.env.PATH ?? '', LANG: 'C.UTF-8'}}).open()
 const requests: {model: string; maxOutputTokens: number; status: number}[] = []
 let budgetError = ''
-const opened = await openAssembly(state, await buildAssembly('assemblies/assistant.yaml'), installed.bind,
+const opened = await openAssembly(state, await buildAssembly('assemblies/assistant.yaml'), installed,
   {openrouter: process.env.OPENROUTER_API_KEY}, async (url, init) => {
     if (requests.length >= 64) {
       budgetError = 'Evaluation provider request budget exhausted (64); this is not a provider HTTP error'
@@ -40,7 +40,7 @@ const opened = await openAssembly(state, await buildAssembly('assemblies/assista
     const response = await fetch(url, init)
     requests.push({model: body.model, maxOutputTokens: body.max_tokens, status: response.status})
     return response
-  }, installed.code, installed.environment, installed.files)
+  }, installed.code, undefined, installed.files)
 const {machine} = opened
 const assembly = {...opened.assembly, limits: {calls: 192, steps: 512, concurrency: 2, timeout: 600000}}
 const id = (await startAssembly(machine, assembly, Date.now()))!

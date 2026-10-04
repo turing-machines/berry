@@ -1,3 +1,6 @@
+import {Computer} from '../components/computer/computer.ts'
+import {HttpServiceDriver} from '../composition/http-service.ts'
+import {ProcessServiceDriver} from '../components/computer/service.ts'
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
@@ -43,8 +46,8 @@ async function fixture(t: TestContext, store: Store = new MemoryStore(), catalog
   const directory = existingDirectory ?? await mkdtemp(join(tmpdir(), 'berry-service-connections-')), code = new JavaScript(), workspace = new Workspace(directory)
   let hosting!: Hosting
   const machine = await compose(store, machine => {
-    hosting = new Hosting(machine, clock, workspace, {PATH: process.env.PATH ?? '',
-      ...(process.env.SystemRoot ? {SystemRoot: process.env.SystemRoot} : {})}, serviceGrants)
+    hosting = new Hosting(machine, clock, [new HttpServiceDriver(machine, clock), new ProcessServiceDriver(machine, clock, workspace, new Computer({PATH: process.env.PATH ?? '',
+      ...(process.env.SystemRoot ? {SystemRoot: process.env.SystemRoot} : {})}, clock), serviceGrants)], serviceGrants)
     return [...hosting.bindings, ...catalog.bindings,
       {id: 'launcher', version: '1', definition: {name: 'launcher', description: 'Start a process with declared IO.', input: {type: 'object'}, output: {type: 'object'}},
         step: ({state, input, results}) => state === null ? {state: true, consume: [], calls: [{target: 'start_service', args: input!}]}

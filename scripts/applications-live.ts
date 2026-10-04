@@ -1,3 +1,6 @@
+import {Computer} from '../components/computer/computer.ts'
+import {HttpServiceDriver} from '../composition/http-service.ts'
+import {ProcessServiceDriver} from '../components/computer/service.ts'
 import {workspaceBuildInput} from '../composition/build.ts'
 import {stringify} from 'yaml'
 import assert from 'node:assert/strict'
@@ -66,7 +69,7 @@ try {
       const grants = [connection, 'get_state', 'set_state', 'build_agent', 'prepare_agent', 'serve', 'start_service', 'stop_service', 'connect_service', 'create_schedule', 'pause_schedule']
       let hosting!: Hosting
       const open = () => compose(`${path}.sqlite`, machine => {
-        hosting = new Hosting(machine, clock, workspace, {PATH: process.env.PATH ?? ''})
+        hosting = new Hosting(machine, clock, [new HttpServiceDriver(machine, clock), new ProcessServiceDriver(machine, clock, workspace, new Computer({PATH: process.env.PATH ?? ''}, clock))])
         return [...catalog.bindings, ...stateTools(machine.state!, 'user'), ...hosting.bindings,
           ...developmentTools(developmentAccess(machine), grants, allowance, clock, undefined, workspaceBuildInput(workspace))]
       }, 4, {load: compositionLoader(catalog, grants, code)})

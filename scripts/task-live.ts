@@ -3,7 +3,7 @@ import {mkdtempSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
-import {components} from '../composition/components.ts'
+import {HostComponents} from '../composition/components.ts'
 import {buildAssembly, openAssembly} from '../composition/assembly.ts'
 
 // Paid task-quality witness in a disposable machine, workspace and browser profile.
@@ -32,13 +32,13 @@ assert.deepEqual(summarize(data), ${JSON.stringify(expectedSummary)})
 console.log('Reconciliation assertions passed')
 `
 writeFileSync(join(workspace, 'validate-orders.mjs'), validationSource)
-const host = await components({workspace, state, environment: {PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8'}})
+const host = await new HostComponents({workspace, state, environment: {PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8'}}).open()
 let requests = 0
-const opened = await openAssembly(state, await buildAssembly('assemblies/assistant.yaml'), host.bind,
+const opened = await openAssembly(state, await buildAssembly('assemblies/assistant.yaml'), host,
   {openrouter: process.env.OPENROUTER_API_KEY}, async (url, init) => {
     assert.ok(++requests <= 35, 'Task witness exceeded its provider request allowance')
     return fetch(url, init)
-  }, host.code, host.environment, host.files)
+  }, host.code, undefined, host.files)
 const {machine, assembly} = opened
 const reports: unknown[] = []
 console.log(directory)

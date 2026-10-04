@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright-core'
-import { Browser } from '../adapters/browser/browser.ts'
+import { BrowserComponent } from '../components/browser/component.ts'
 import { Workspace } from '../adapters/workspace/workspace.ts'
 import { fileTools } from '../adapters/workspace/files.ts'
 import { models } from '../composition/models.ts'
@@ -56,7 +56,7 @@ try {
     })
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
     const url = `http://127.0.0.1:${(server.address() as {port: number}).port}/`
-    const browser = await Browser.create({workspace: path, profile: join(path, 'profile'), headless: true, environment: {PATH: process.env.PATH ?? ''}})
+    const browser = await new BrowserComponent({workspace: path, profile: join(path, 'profile'), headless: true, environment: {PATH: process.env.PATH ?? ''}}).open()
     const tools = [...browser.tools, ...fileTools(workspace)].filter(tool => ['browser_navigate', 'browser_snapshot', 'browser_click',
       'browser_console_messages', 'browser_network_requests', 'browser_network_request', 'read_text_file', 'edit_file', 'write_file', 'list_directory'].includes(tool.definition.name))
     const bindings = tools.map(tool => ({id: tool.definition.name, version: tool.definition.name.startsWith('browser_') ? browser.version : workspace.version, tool}))

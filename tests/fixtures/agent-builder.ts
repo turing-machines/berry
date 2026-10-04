@@ -3,7 +3,7 @@ import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import type {TestContext} from 'node:test'
-import {components} from '../../composition/components.ts'
+import {HostComponents} from '../../composition/components.ts'
 import {buildAssembly, openAssembly, startAssembly} from '../../composition/assembly.ts'
 import {buildFile} from '../../composition/build.ts'
 import {Host} from '../../composition/host.ts'
@@ -33,11 +33,11 @@ export async function builderMachine(t: TestContext, script: Script, options: Re
   const directory = mkdtempSync(join(tmpdir(), 'berry-builder-flow-')), path = join(directory, 'machine.sqlite')
   const workspace = join(directory, 'workspace')
   mkdirSync(workspace, {recursive: true})
-  const host = await components({workspace, state: path, environment: {PATH: process.env.PATH ?? '/usr/bin:/bin'}})
+  const host = await new HostComponents({workspace, state: path, environment: {PATH: process.env.PATH ?? '/usr/bin:/bin'}}).open()
   const rounds: Record<Role, number> = {agent_builder: 0, develop: 0, verify: 0, conclude: 0}
   const seen: {role: Role | 'evaluate'; text: string}[] = []
   let decisions = 0
-  const opened = await openAssembly(path, await (assembly ??= buildAssembly('assemblies/agent-builder.yaml')), host.bind,
+  const opened = await openAssembly(path, await (assembly ??= buildAssembly('assemblies/agent-builder.yaml')), host,
     {openrouter: 'controlled-builder-flow'}, async (_url, init) => {
       const request = JSON.parse(String(init!.body))
       if ('questions' in request) {
@@ -88,7 +88,7 @@ export async function builderMachine(t: TestContext, script: Script, options: Re
       if (!request.stream) return Response.json({choices: [{finish_reason, message}], usage})
       return new Response(`data: ${JSON.stringify({id: 'fixture', choices: [{index: 0, delta: message, finish_reason}], usage})}\n\ndata: [DONE]\n\n`,
         {headers: {'content-type': 'text/event-stream'}})
-    }, host.code, host.environment, host.files)
+    }, host.code, undefined, host.files)
   const {machine} = opened
   // The ordinary Host drives accepted work exactly as it does for a served machine.
   const server = new Host(machine, {limits: opened.assembly.limits, token: 'controlled-builder-flow-owner-token-0000'}, new SystemClock())

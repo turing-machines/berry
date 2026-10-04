@@ -3,6 +3,18 @@
 Persistent project instructions for coding agents working in
 `/home/costa-al/berry`, the Berry language machine.
 
+Architecture clarification (2026-10-03): the machine is the foundational system,
+with its own defining modules and authoritative mechanisms. Keep machine modules,
+installed capability components, application bundles, language implementations and
+presentation/authoring subsystems distinct. Do not place them all in a Component
+hierarchy. A component's package, configured installation and live resources have
+separate identities. The user requires SSOT: reuse existing State, History,
+Control and Services owners rather than duplicate storage, admission, scheduling,
+supervision or evidence. Do not add wrappers over wrappers; a new object must own
+an actual resource, state or lifecycle that cannot reasonably belong to an
+existing owner. The user authorized the full refactor across the subsystem audit,
+with these boundaries and preservation of user state.
+
 ## Persistent language rule
 
 User reaffirmed on 2026-09-30: **all authored project content must be in English**,
@@ -92,9 +104,132 @@ rationale, primary evidence, and decision criteria.
 
 ## Current development decision: a fresh implementation
 
-Component assembly (2026-10-03): a component is a runtime implementation; an
-extension is an independently installable distribution supplying components and
-possibly content. The built-in browser is a component, not an installed extension.
+Component ownership (2026-10-04): `machine/components.ts` owns installed component
+selections through versioned State. `Component` and `ComponentScope` own object
+activation and reverse cleanup, including partial initialization. Concrete OOP
+owners live in `components/`; their provider clients and protocol implementations
+stay with them. Host assembly constructs selected owners after reopening State;
+changed defaults cannot replace saved configuration or resurrect removals.
+Settings apply on host reopen. Built-ins currently have canonical singleton IDs;
+acquired exact packages support named instances and retained programs through
+existing Services. Installation grants nothing. Machine foundation modules and
+agent bundles remain separate owners. Mail has a provider interface with optional
+sender/inbox capabilities; Resend-specific scanning stays inside Resend. Optional
+views declare owned resources and supported client profiles without making UI a
+runtime dependency. See [component ownership](components/README.md),
+[the contract](docs/COMPONENTS.md), and the isolated `components` Windows journey.
+The local model server uses the common package path; Parakeet stays inside its
+separate Python service. Process packages select provisioned runtimes; container
+packages pin OCI artifacts containing runtime and weights. The Container driver
+can acquire a missing repository digest, records an exact daemon object ID before
+start, and never adopts names or replays uncertain starts. Services remains the
+only intent owner. This is a local Linux Docker contract, not remote scheduling
+or proof of recognition quality. Computer sandbox policy cannot be bypassed.
+
+Public component contracts (2026-10-04): `components/contracts.ts`, `host.ts` and
+`profile.ts` expose distinct contribution and trusted construction interfaces.
+`machine/models/provider.ts` and `machine/service-driver.ts` own their specialized
+contracts. BindingContext supplies scoped State, Content and admitted inputs,
+never Machine or raw History; components cannot import composition. This boundary
+does not sandbox trusted host code. Independent classes register through
+HostComponents types; acquired packages select supported transcription or MCP
+HTTP profiles and explicit service drivers. Validate contributions before
+publication and release rejected owners without disabling independent peers.
+The host validates optional view ownership, while clients decide renderer support.
+`ComponentSnapshot` distinguishes selected, applied and observed identities;
+binding ready never proves service/model readiness or task quality.
+
+Machine authorization (2026-10-04): `machine/permissions.ts` stores the explicit
+host ceiling in versioned State. Distribution permissions initialize only its
+absence. Settings Agent access edits that ceiling with CAS; the next opening
+captures it for new preparation and delegation. Installation grants nothing,
+and revocation does not rewrite accepted grants. Removal leaves original evidence
+and refuses unavailable bindings. The class, independent-provider, second-agent,
+reopening, revocation and removal witnesses live in the component contract tests.
+Direct active host Steps retain the existing pre-dispatch startup check when an
+explicit ceiling change is incompatible. Changed distribution defaults alone do
+not revoke saved authority. The final common check passed 1,092 tests with five
+skips; real Docker and the CPU ASR package were verified separately. Full Windows
+x64 build completed (manifest identity
+`652b885970fa60c5d56a47dc47721ac07f86ceefb84b5b36edc2b7016cfe8ab5`).
+Desktop acceptance and delivery remain blocked: Defender quarantined the unchanged
+Job Object supervisor, and its exact file remains absent. Do not bypass Defender
+or treat the completed build as a passed desktop gate.
+
+Bundle, composition and component boundaries (2026-10-03): the user corrected
+the architecture vocabulary explicitly. An agent is delivered and installed as
+a bundle in the machine; bundles can provide agents, routines and skills.
+Composition describes how behavior is assembled within that content and is not
+a replacement for the bundle as the installation unit. The machine's Control
+Unit governs execution of the installed behavior. Machine components supply
+capabilities and access to resources used during that execution. Do not present
+an example agent as a composition-level installation or omit the bundle and
+Control Unit from the architectural account.
+
+The user rejected overengineering through wrapper proliferation. Do not make
+each Tool group or internal service a managed Component subclass merely because
+it can be wrapped in a class. Concrete independently managed facilities inherit
+Component; internal collaborators remain ordinary objects. In particular,
+FileToolsComponent, InstanceToolsComponent and an empty ModelProvidersComponent
+are not justified component boundaries. Refactor ownership, not only syntax.
+
+Object-oriented component architecture (2026-10-03): the user explicitly rejected
+a factory-function architecture with component behavior spread through central
+composition. Use explicit objects, encapsulated ownership and narrow polymorphic
+interfaces for managed components and their lifecycles. Concrete Computer and
+Browser components own their implementations and configuration. Composition
+connects these public objects; it does not implement their private behavior.
+Prefer composition of collaborating objects over a speculative inheritance tree.
+Value records, serialization and pure operations need not become classes.
+
+Inference terminology (2026-10-03): inference is a model execution operation,
+not a component category or a justification for an InferenceComponent class.
+The concrete local infrastructure deliverable is a local model server: it owns
+model loading, queues, batching and computation. ASR is one capability; Parakeet
+is one backend implementation inside that service. A machine-side adapter speaks
+the server's public API. Use concrete lifecycle and ownership boundaries rather
+than an umbrella inference object. These are Berry design decisions, not claims
+about a particular architect's implementation.
+
+Component boundaries and management (2026-10-03): a component is an installable,
+managed part of the machine, with a coherent implementation owner, dependencies,
+configuration and typed capabilities. Its distributed package and configured
+installed instance are distinct. An adapter translates an implementation or
+protocol inside that boundary; do not globally rename adapters or spread one
+component's private logic through central assembly. An extension is a distribution
+term, not a mandatory extra runtime entity. Full management covers acquisition,
+installation, activation, observations, update, disablement and removal through
+existing owners. Component intent, service observations and accepted execution
+history stay separate. Removing an instance does not erase application data,
+shared artifacts or borrowed remote services. Bootstrap facilities retain an
+explicit host profile.
+
+The ordinary machine starts with installed components, including Computer,
+Browser and providers. Audit all existing startup paths, not just ASR: distributed
+packages, default installations, user selections and active instances are distinct.
+Built-in and later installed capabilities share component management; defaults
+initialize only absent selections and cannot resurrect removals or overwrite an
+explicit revision. Keep the minimum bootstrap requirements explicit.
+
+Local inference is a separately deployable component that may be installed as a
+container or another supported program profile. Its model catalog, loading,
+backends such as Parakeet, queues and batching belong inside that service; the
+machine adapter knows its public API and supported operations. One connection
+may expose many models. Do not encode Parakeet configuration in the generic
+component manager or place its server implementation in the client adapter.
+Local models/programs come first; video clip production is deferred. Read
+[Components](docs/COMPONENTS.md) and the updated
+[migration plan](docs/EXTENSION_BACKBONE_AUDIT_2026_10_03.md) before continuing.
+Remove superseded paths in the current implementation as consumers migrate;
+the protected `berry/` remains read-only. The user authorized refactoring toward
+these boundaries, without preserving replaced implementation aliases.
+
+Historical component construction baseline (2026-10-03, superseded by the
+2026-10-04 component ownership entry above): this paragraph records the earlier
+construction-only implementation, including its former paths and factories.
+At that stage, the built-in browser was a component,
+not an independently installed component package. The construction foundation
+below does not yet deliver the full component manager described above.
 `composition/component.ts` owns selected dependency construction and reverse
 cleanup. Host owners and per-Machine binding owners have separate scopes;
 preflight releases its own scope, and `resources(machine)` requires the exact
@@ -732,7 +867,7 @@ See [Compositions](docs/COMPOSITIONS.md#request-configuration).
 Streaming API retry correction (2026-09-30): OpenRouter may send an API error as
 the first SSE event after HTTP 200. Its SDK APIError has name `Error` and carries
 the API code separately from HTTP status. Normalize its typed evidence before
-sanitization in `adapters/openrouter/error.ts`; HTTP, JSON and SSE failures use
+sanitization in `components/openrouter/error.ts`; HTTP, JSON and SSE failures use
 the same `api_error` contract and native recorded retry policy. Preserve
 Retry-After, one attempt allowance, exact requests and prior accepted effects.
 No SDK retries, model fallback, deadline renewal or blanket Tool replay. Visible
@@ -1829,9 +1964,11 @@ Changes to their allowed dependencies belong in `scripts/arch-check.ts`.
 | `machine/ports/subscriptions.ts` | Transient observer wakeups and cleanup; no payload queue or durable cursor. |
 | `server/` | Local authenticated HTTP access to the public Machine API, SSE transport and listener lifecycle. |
 | `server/site.ts` | Ordinary HTTP site delivery on a separate loopback origin, with scoped native-call receipts and no owner credential. |
-| `adapters/` | SQLite/memory storage, system clock, model SDK connections and their dialects (MiniMax, DeepSeek, Anthropic), versioned workspace files, bounded native commands and Playwright MCP browser tools. |
+| `adapters/` | Shared storage, clock, workspace, credential custody, code runtime, HTTP and model-format implementations behind machine contracts. Domain-owned integrations live inside their components. |
 | `adapters/stores/` | Asynchronous Store implementations; FileStore owns a bounded worker connection and the worker exclusively owns SQLite. |
-| `adapters/computer/` | Host-owned bounded process sessions, finite command execution, stdin and cursor-based observations; native process cleanup without a second execution journal. |
+| `components/` | Concrete installed owners: Computer, Browser, MCP, Mail, Web, model providers and local model server package support. See its README for boundaries and management limits. |
+| `components/computer/` | Host-owned bounded process sessions, finite command execution, stdin and cursor-based observations; native process cleanup without a second execution journal. |
+| `machine/components.ts` | Component package descriptors and installed selections in State, including schemas, exact revisions, dependencies and removal tombstones. |
 | `adapters/workspace/` | Shared workspace paths, versioned text mutations, recorded deletion, bounded file/media reads and directory capture/restoration over common bundles. Snapshot Tools receive narrow machine content access. |
 | `adapters/code/` | Bounded QuickJS guest execution and worker transport behind the injected code runtime contract. |
 | `native/` | Native language definitions, parsing, compilation, linking, composition loading and model/code execution over public machine contracts; no live Machine access or host Tools. |

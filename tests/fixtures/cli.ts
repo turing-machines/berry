@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import type { TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { components } from '../../composition/components.ts'
+import { HostComponents } from '../../composition/components.ts'
 import { buildAssembly, openAssembly, startAssembly } from '../../composition/assembly.ts'
 import { Host } from '../../composition/host.ts'
 import { SystemClock } from '../../adapters/clock/system.ts'
@@ -9,8 +9,8 @@ import { Api } from '../../clients/shared/api.ts'
 import { token } from './server-bindings.ts'
 
 export async function machineClient(t: TestContext, state: string, source = 'assemblies/machine.yaml', network: typeof fetch = fetch, keys: Record<string, string> = {}) {
-  const installed = await components()
-  const {machine, assembly} = await openAssembly(state, await buildAssembly(source), installed.bind, keys, network, installed.code)
+  const installed = await new HostComponents().open()
+  const {machine, assembly} = await openAssembly(state, await buildAssembly(source), installed, keys, network, installed.code)
   const executionId = await startAssembly(machine, assembly, Date.now())
   const host = new Host(machine, {entry: assembly.entry, limits: assembly.limits, token,
     ...(executionId ? {executionId} : {})}, new SystemClock(), installed.resources(machine))

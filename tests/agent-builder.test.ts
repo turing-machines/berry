@@ -58,7 +58,8 @@ test('Agent Builder is a generator, observer and classifier loop whose only code
   const positions = ['develop', 'verify', 'evaluate', 'conclude']
   assert.deepEqual(tools('continue_development'), ['get_state', 'set_state', ...positions])
   assert.deepEqual(tools('resume'), ['get_context', ...positions])
-  assert.deepEqual(tools('handoff'), ['get_context', 'get_state', 'set_state', 'get_instance_context', 'inspect_schedules', 'create_schedule'])
+  // Scheduling an export requires its transitive authority, just like invoking it.
+  assert.deepEqual(tools('handoff'), ['get_context', 'get_state', 'set_state', 'get_instance_context', 'inspect_schedules', 'create_schedule', 'continue_development'])
   for (const name of continuation) assert.equal(source(name).next, undefined)
   assert.deepEqual(parse(readFileSync('bundles/agent-builder/berry.yaml', 'utf8')).exports, ['continue_development', 'resume', 'handoff'])
   // Every position connection of the continuation code gives the position its own allowance.

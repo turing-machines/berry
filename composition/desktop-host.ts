@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from '
 import { delimiter, dirname, join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
-import { components } from './components.ts'
+import { HostComponents } from './components.ts'
 import { assemblyComponents, buildAssembly, openAssembly, startAssembly } from './assembly.ts'
 import { Host } from './host.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
@@ -16,7 +16,7 @@ const endpoint = join(directory, 'connection.json')
 const progress = (phase: string) => {
   if (process.connected) process.send!({ type: 'progress', phase })
 }
-let host: Host | undefined, installed: Awaited<ReturnType<typeof components>> | undefined
+let host: Host | undefined, installed: HostComponents | undefined
 let stopping = false
 const stop = () => { stopping = true; void host?.close() }
 process.on('disconnect', stop)
@@ -43,11 +43,11 @@ try {
     mkdirSync(workspace, { recursive: true })
     const bytes = await buildAssembly(fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url)))
     progress('components')
-    installed = await components({ workspace, state, environment, ...hostConfiguration(process.env), browser: { headless: false, cdpEndpoint: boot.browserEndpoint },
-      ...(boot.credentials.serper ? {web: {serperKey: boot.credentials.serper}} : {}) }, undefined, assemblyComponents(bytes))
+    installed = await new HostComponents({ workspace, state, environment, ...hostConfiguration(process.env), browser: {headless: false}, browserEndpoint: boot.browserEndpoint,
+      ...(boot.credentials.serper ? {web: {serperKey: boot.credentials.serper}} : {}) }, undefined, assemblyComponents(bytes)).open()
     progress('assembly')
     progress('history')
-    const { machine, assembly } = await openAssembly(state, bytes, installed.bind, boot.credentials, fetch, installed.code, installed.environment, installed.files, process.env.BERRY_BUDGET_USD)
+    const { machine, assembly } = await openAssembly(state, bytes, installed, boot.credentials, fetch, installed.code, undefined, installed.files, process.env.BERRY_BUDGET_USD)
     try {
       progress('restoring')
       const executionId = await startAssembly(machine, assembly, Date.now(), true)

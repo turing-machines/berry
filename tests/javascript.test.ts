@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { evaluator as javascript } from '../adapters/code/evaluate.ts'
 import { JavaScript } from '../adapters/code/javascript.ts'
 import { parseSource } from '../native/parse.ts'
-import { components } from '../composition/components.ts'
+import { HostComponents } from '../composition/components.ts'
 import { limits } from '../adapters/code/limits.ts'
 
 const worker = new JavaScript()
@@ -68,7 +68,7 @@ test('authored computation runs outside the server event loop and a failed worke
 })
 
 test('each host owns its runtime; closing one rejects pending work without affecting another', async () => {
-  const first = await components(), second = await components()
+  const first = await new HostComponents().open(), second = await new HostComponents().open()
   try {
     assert.notEqual(first.code, second.code)
     assert.equal(first.code.version, second.code.version)

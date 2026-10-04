@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process'
 import { DatabaseSync } from 'node:sqlite'
 import { stringify } from 'yaml'
 import { buildAssembly, openAssembly, checkAssembly } from '../composition/assembly.ts'
-import { components } from '../composition/components.ts'
+import { HostComponents } from '../composition/components.ts'
 import type { Json } from '../machine/memory/value.ts'
 import type { Outcome } from '../machine/control/call.ts'
 
@@ -46,7 +46,7 @@ for (const name of cases.filter(name => !selected.length || selected.includes(na
   const path = join(directory, name), workspace = join(path, 'project'), state = join(path, 'machine.sqlite')
   mkdirSync(workspace, { recursive: true })
   let report: Record<string, unknown> = { name, status: 'failed' }
-  let installed: Awaited<ReturnType<typeof components>> | undefined
+  let installed: HostComponents | undefined
   let machine: Awaited<ReturnType<typeof openAssembly>>['machine'] | undefined
   let running: Promise<Outcome> | undefined
   let observe: Promise<void> | undefined
@@ -112,9 +112,9 @@ for (const name of cases.filter(name => !selected.length || selected.includes(na
       entry: name === 'workspace' ? 'workspace-task' : 'media-task',
       permissions: [connection, ...tools],
       limits: { calls: 24, steps: 48, concurrency: 2, timeout: 120000 } }))
-    installed = await components({ workspace, state, environment: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8' } })
+    installed = await new HostComponents({ workspace, state, environment: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8' } }).open()
     const bytes = await buildAssembly(join(path, 'assembly.yaml'))
-    const open = () => openAssembly(state, bytes, installed!.bindings, { openrouter: process.env.OPENROUTER_API_KEY! }, async (url, init) => {
+    const open = () => openAssembly(state, bytes, installed!, { openrouter: process.env.OPENROUTER_API_KEY! }, async (url, init) => {
       if (++attempts > (name === 'workspace' ? 12 : 1)) throw new Error('Provider request allowance exceeded')
       const response = await fetch(url, init)
       requests.push({ status: response.status })

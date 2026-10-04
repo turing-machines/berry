@@ -7,7 +7,7 @@ import {tmpdir} from 'node:os'
 import {dirname, join, resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {setTimeout as delay} from 'node:timers/promises'
-import {Browser} from '../../../adapters/browser/browser.ts'
+import {BrowserComponent} from '../../../components/browser/component.ts'
 
 if (process.platform !== 'win32' || !process.argv[2]) throw Error('Supply the isolated Windows executable using native Node')
 const directory = mkdtempSync(join(tmpdir(), 'berry-browser-downloads-'))
@@ -60,7 +60,7 @@ try {
     assert.equal(result.isError, false, JSON.stringify(result)); return JSON.stringify(result.content)
   }
   for (let round = 0; round < 2; round++) {
-    browser = await Browser.create({workspace: directory, profile: join(directory, 'unused'), environment: {}, cdpEndpoint: connection.endpoint})
+    browser = await new BrowserComponent({workspace: directory, profile: join(directory, 'unused'), environment: {}, cdpEndpoint: connection.endpoint}).open()
     await call('browser_navigate', {url: `http://127.0.0.1:${site.address().port}/`})
     const before = await control('state')
     for (const target of ['#http', '#blob']) {

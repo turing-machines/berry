@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os'
 import {join,resolve} from 'node:path'
 import {randomBytes} from 'node:crypto'
 import {chromium} from 'playwright-core'
-import {components} from '../composition/components.ts'
+import {HostComponents} from '../composition/components.ts'
 import {buildAssembly,openAssembly,startAssembly} from '../composition/assembly.ts'
 import {Host} from '../composition/host.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
@@ -16,10 +16,10 @@ const directory=mkdtempSync(join(tmpdir(),'berry-ui-live-'))
 console.log(directory)
 const workspace=join(directory,'workspace'),state=join(directory,'machine.sqlite')
 mkdirSync(workspace)
-const installed=await components({workspace,state,environment:{PATH:process.env.PATH??'',LANG:'C.UTF-8'}})
+const installed=await new HostComponents({workspace,state,environment:{PATH:process.env.PATH??'',LANG:'C.UTF-8'}}).open()
 const requests:{model:string;status:number}[]=[]
 let dispatched=0
-const opened=await openAssembly(state,await buildAssembly('assemblies/assistant.yaml'),installed.bind,
+const opened=await openAssembly(state,await buildAssembly('assemblies/assistant.yaml'),installed,
   {openrouter:process.env.OPENROUTER_API_KEY},async(url,init)=>{
     if(++dispatched>16)throw new Error('UI evaluation inference budget exhausted')
     const body=JSON.parse(String(init?.body))
@@ -27,7 +27,7 @@ const opened=await openAssembly(state,await buildAssembly('assemblies/assistant.
     const response=await fetch(url,init)
     requests.push({model:body.model,status:response.status})
     return response
-  },installed.code,installed.environment,installed.files)
+  },installed.code,undefined,installed.files)
 const {machine}=opened,baseline=machine.installations.length
 const assembly={...opened.assembly,limits:{calls:64,steps:256,concurrency:2,timeout:360000}}
 const id=(await startAssembly(machine,assembly,Date.now()))!

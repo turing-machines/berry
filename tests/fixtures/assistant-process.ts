@@ -1,4 +1,4 @@
-import { components } from '../../composition/components.ts'
+import { HostComponents } from '../../composition/components.ts'
 import { buildAssembly, openAssembly, startAssembly } from '../../composition/assembly.ts'
 import { Host } from '../../composition/host.ts'
 import { SystemClock } from '../../adapters/clock/system.ts'
@@ -6,9 +6,9 @@ import { token } from './server-bindings.ts'
 
 const [state, workspace, endpoint] = process.argv.slice(2)
 if (!state || !workspace || !endpoint) throw new Error('Missing assistant witness arguments')
-const installed = await components({ workspace, state, environment: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8' } })
-const { assembly, machine } = await openAssembly(state, await buildAssembly('assemblies/assistant.yaml'), installed.bind,
-  { openrouter: 'fixture' }, (_url, init) => fetch(endpoint, init), installed.code, installed.environment)
+const installed = await new HostComponents({ workspace, state, environment: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8' } }).open()
+const { assembly, machine } = await openAssembly(state, await buildAssembly('assemblies/assistant.yaml'), installed,
+  { openrouter: 'fixture' }, (_url, init) => fetch(endpoint, init), installed.code)
 const executionId = (await startAssembly(machine, assembly, Date.now()))!
 const server = new Host(machine, { entry: assembly.entry, limits: assembly.limits, token, executionId }, new SystemClock())
 process.once('SIGTERM', () => { void server.close() })

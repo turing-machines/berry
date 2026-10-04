@@ -8,8 +8,9 @@ import { tmpdir } from 'node:os'
 import { once } from 'node:events'
 import { DatabaseSync } from 'node:sqlite'
 import { token } from './fixtures/server-bindings.ts'
-import { components } from '../composition/components.ts'
+import { HostComponents } from '../composition/components.ts'
 import { buildAssembly, openAssembly } from '../composition/assembly.ts'
+import {MachinePermissions} from '../machine/permissions.ts'
 
 async function launch(t: TestContext, args: string[], environment: NodeJS.ProcessEnv = {}) {
   const child = spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...environment } })
@@ -145,12 +146,14 @@ test('the composition entrypoint serves a built bundle after source removal with
   assert.equal((await host.exited)[0], 0)
 })
 
-test('server startup refuses changed active grants before listening or advancing the journal', async t => {
+test('server startup refuses an explicit ceiling change incompatible with an active host Step before listening or advancing the journal', async t => {
   const w = workspace(t)
-  const installed = await components()
-  const {machine, assembly} = await openAssembly(w.state, await buildAssembly('assemblies/text.yaml'), installed.bindings, {}, fetch)
+  const installed = await new HostComponents().open()
+  const {machine, assembly} = await openAssembly(w.state, await buildAssembly('assemblies/text.yaml'), installed, {}, fetch)
   await machine.start(assembly.entry!.target, 'pending', assembly.entry!.permissions,
     { calls: 8, steps: 16, concurrency: 2, deadline: Date.now() + 10000 })
+  const authority = new MachinePermissions(machine.state!)
+  await authority.select((await authority.read()).version, [])
   await machine.close()
   await installed.close()
   const before = w.recorded()
@@ -160,6 +163,26 @@ test('server startup refuses changed active grants before listening or advancing
     BERRY_SERVER_TOKEN: token, BERRY_SERVER_PORT: '0',
   }), /permission is no longer granted/)
   assert.deepEqual(w.recorded(), before)
+})
+
+test('changed distribution defaults cannot revoke saved authority or prevent an admitted host Step from completing', async t => {
+  const w = workspace(t), installed = await new HostComponents().open()
+  const {machine, assembly} = await openAssembly(w.state, await buildAssembly('assemblies/text.yaml'), installed, {}, fetch)
+  const execution = await machine.start(assembly.entry!.target, 'one two', assembly.entry!.permissions,
+    {calls: 8, steps: 16, concurrency: 2, deadline: Date.now() + 10000})
+  await machine.close(); await installed.close()
+  const changed = join(w.directory, 'changed.yaml')
+  writeFileSync(changed, 'components: [text-report, word-count]\nentry: text-report\npermissions: []\nlimits: {calls: 8, steps: 16, concurrency: 2, timeout: 10000}\n')
+  const host = await launch(t, ['composition/serve.ts', w.state, changed], {BERRY_SERVER_TOKEN: token, BERRY_SERVER_PORT: '0'})
+  let observed
+  const deadline = Date.now() + 5000
+  do {
+    observed = await host.request('/executions/' + encodeURIComponent(execution))
+    if (!observed.outcome) await new Promise(resolve => setTimeout(resolve, 20))
+  } while (!observed.outcome && Date.now() < deadline)
+  assert.deepEqual(observed.outcome, {status: 'completed', content: 'Words: 2'})
+  host.child.kill('SIGTERM')
+  assert.equal((await host.exited)[0], 0)
 })
 
 test('the shipped assistant assembly boots and reopens its idle conversation without inference', async t => {

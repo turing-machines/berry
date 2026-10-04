@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { components } from '../composition/components.ts'
+import { HostComponents } from '../composition/components.ts'
 import { buildAssembly, openAssembly, startAssembly } from '../composition/assembly.ts'
 
 if (!process.env.OPENROUTER_API_KEY) throw new Error('OPENROUTER_API_KEY is required')
@@ -28,16 +28,16 @@ const site = createServer((request, response) => {
 await new Promise<void>(resolve => site.listen(0, '127.0.0.1', resolve))
 const url = `http://127.0.0.1:${(site.address() as { port: number }).port}`
 const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP', 'PATHEXT', 'LANG'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : []))
-const installed = await components({ workspace, state, environment, browser: { headless: process.platform !== 'win32' } })
+const installed = await new HostComponents({ workspace, state, environment, browser: { headless: process.platform !== 'win32' } }).open()
 let requests = 0
 const responses: number[] = []
 const { assembly, machine } = await openAssembly(state, await buildAssembly(fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url))),
-  installed.bind, { openrouter: process.env.OPENROUTER_API_KEY }, async (url, init) => {
+  installed, { openrouter: process.env.OPENROUTER_API_KEY }, async (url, init) => {
     if (++requests > 12) throw new Error('Browser acceptance model allowance exceeded')
     const response = await fetch(url, init)
     responses.push(response.status)
     return response
-  }, installed.code, installed.environment, installed.files)
+  }, installed.code, undefined, installed.files)
 const id = (await startAssembly(machine, { ...assembly, limits: { calls: 28, steps: 80, concurrency: 2, timeout: 180000 } }, Date.now()))!
 const signal = AbortSignal.timeout(180000)
 let running: Promise<unknown> | undefined

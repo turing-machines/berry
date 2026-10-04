@@ -7,7 +7,7 @@ import { BrowserSurface, type Frame } from '../platform/browser-surface'
 
 type State = { embedded?: boolean; active: string | null; busy: boolean; model: boolean; tabs: { id: string; title: string; url: string }[] }
 
-export function BrowserPane({ api, close, resizing = false }: { api: Api; close(): void; resizing?: boolean }) {
+export function BrowserPane({ api, close, resizing = false, resource = 'browser' }: { api: Api; close(): void; resizing?: boolean; resource?: string }) {
   const { color } = useTheme()
   const [state, setState] = useState<State>({ active: null, busy: false, model: false, tabs: [] })
   const [frame, setFrame] = useState<Frame>()
@@ -28,7 +28,7 @@ export function BrowserPane({ api, close, resizing = false }: { api: Api; close(
     lifetime.current = controller
     setConnected(false); setError(''); setFrame(undefined)
     void (async () => {
-      for await (const raw of api.observe('browser', controller.signal, true)) {
+      for await (const raw of api.observe(resource, controller.signal, true)) {
         const value = raw as State & Frame & { type: string; message?: string }
         if (value.type === 'state' && Array.isArray(value.tabs)) { setState(value); setConnected(true) }
         else if (value.type === 'frame' && typeof value.data === 'string' && value.data.length <= 1_900_000
@@ -39,7 +39,7 @@ export function BrowserPane({ api, close, resizing = false }: { api: Api; close(
       if (!controller.signal.aborted) throw new Error('Browser view disconnected')
     })().catch(error => { if (!controller.signal.aborted) { setConnected(false); setError(error instanceof Error ? error.message : 'Browser view failed') } })
     return () => { controller.abort(); lifetime.current = undefined }
-  }, [api, retry, foreground])
+  }, [api, resource, retry, foreground])
   useEffect(() => { if (!editing.current) setAddress(active?.url === 'about:blank' ? '' : active?.url ?? '') }, [active?.url, active?.id])
   const send = (command: Record<string, string | number>) => {
     const controller = lifetime.current
@@ -50,7 +50,7 @@ export function BrowserPane({ api, close, resizing = false }: { api: Api; close(
     queue.current = queue.current.then(async () => {
       controller.signal.throwIfAborted()
       if (epoch !== inputEpoch.current) return
-      await api.resource('browser', controller.signal, command)
+      await api.resource(resource, controller.signal, command)
       if (!controller.signal.aborted) setError('')
     }).catch(error => { inputEpoch.current++; resized.current = ''; if (!controller.signal.aborted) setError(error instanceof Error ? error.message : 'Browser input failed') })
       .finally(() => { pending.current-- })

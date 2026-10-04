@@ -1,0 +1,63 @@
+import type {ComponentManager, ComponentRequest, ComponentActivation, ComponentSnapshot} from '../machine/components.ts'
+import type {Machine} from '../machine/machine.ts'
+import type {Clock} from '../machine/control/clock.ts'
+import type {Json} from '../machine/memory/value.ts'
+import type {Resource} from '../server/resource.ts'
+import type {ComponentProfile} from '../components/profile.ts'
+import type {MachinePermissions, PermissionSelection} from '../machine/permissions.ts'
+import {acquireComponent} from '../components/package.ts'
+import {hasKeys, isObject} from '../utils/object.ts'
+
+// The authenticated administration adapter uses the machine's one installation
+// owner. Selecting infrastructure never grants its operations to an agent.
+export class ComponentAdministration implements Resource {
+  readonly name = 'components'
+  readonly #manager: ComponentManager
+  readonly #machine: Machine
+  readonly #clock: Clock
+  readonly #profiles: readonly ComponentProfile[]
+  readonly #observe: (signal: AbortSignal) => Promise<ComponentActivation>
+  readonly #authority: MachinePermissions
+  readonly #applied: PermissionSelection
+  constructor(manager: ComponentManager, machine: Machine, clock: Clock, profiles: readonly ComponentProfile[],
+    authority: MachinePermissions, applied: PermissionSelection,
+    observe: (signal: AbortSignal) => Promise<ComponentActivation>) {
+    this.#manager = manager; this.#machine = machine; this.#clock = clock
+    this.#profiles = profiles; this.#observe = observe
+    this.#authority = authority; this.#applied = applied
+  }
+  async read(signal: AbortSignal): Promise<ComponentSnapshot> {
+    signal.throwIfAborted()
+    return {contract: 'components-v1', packages: this.#manager.packages, selections: await this.#manager.list(),
+      permissions: {selected: await this.#authority.read(), applied: this.#applied},
+      activation: await this.#observe(signal), application: 'next-host-open'}
+  }
+  async send(input: Json, signal: AbortSignal): Promise<Json> {
+    signal.throwIfAborted()
+    if (isObject(input) && input.action === 'permissions') {
+      if (!hasKeys(input, ['action', 'version', 'permissions']) || !Number.isSafeInteger(input.version) || Number(input.version) < 0 || !Array.isArray(input.permissions))
+        throw new Error('Select {action: "permissions", version, permissions}; read the current version first. Explicit authorization applies on the next host opening and does not change accepted call grants.')
+      const selections = await this.#manager.list()
+      const available = new Set([...this.#applied.permissions, ...this.#machine.targets.filter(target => target.kind === 'tool').map(target => target.id),
+        ...selections.flatMap(record => record.selection?.package.capabilities.map(name => record.selection!.package.release ? record.id + '.' + name : name) ?? [])])
+      if (input.permissions.some(id => typeof id !== 'string' || !available.has(id))) throw new Error('Permission names an unknown capability; install its component before authorization')
+      const selected = await this.#authority.select(Number(input.version), input.permissions as string[], signal)
+      return {selected, applied: this.#applied, application: 'next-host-open'}
+    }
+    if (isObject(input) && input.action === 'acquire') {
+      if (!hasKeys(input, ['action', 'source', 'integrity']) || typeof input.source !== 'string' || typeof input.integrity !== 'string')
+        throw new Error('Acquire {action: "acquire", source, integrity}; supply a file or HTTPS package and its expected byte digest. Acquisition does not select, start or grant the component.')
+      const pkg = await acquireComponent(this.#machine, this.#manager, this.#profiles, input.source, input.integrity, signal)
+      return {package: pkg, installed: false} as Json
+    }
+    if (!isObject(input) || !hasKeys(input, ['id', 'version', 'selection']) || typeof input.id !== 'string'
+      || !Number.isSafeInteger(input.version) || Number(input.version) < 0
+      || input.selection !== null && !isObject(input.selection))
+      throw new Error('Select {id, version, selection}; selection names package, revision, enabled state and optional configuration and dependencies. Null removes the installation. Read the current version first. Changes apply on next host opening; this receipt does not stop existing work.')
+    const selected = await this.#manager.select(input.id, Number(input.version), input.selection as ComponentRequest | null, signal)
+    return {selection: selected, application: 'next-host-open', activation: await this.#observe(signal)} as Json
+  }
+  async *subscribe(signal: AbortSignal) {
+    while (!signal.aborted) {yield await this.read(signal); await this.#clock.wait(1000, signal)}
+  }
+}

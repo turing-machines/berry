@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {outputGrammar} from '../adapters/anthropic/output.ts'
+import {outputGrammar} from '../components/anthropic/output.ts'
 import {models} from '../composition/models.ts'
 import type {Schema} from '../machine/control/tool-definition.ts'
 import type {GenerationInput} from '../machine/models/generation.ts'

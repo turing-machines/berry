@@ -1,0 +1,28 @@
+import {Component} from '../../machine/component.ts'
+import type {ComponentRecord} from '../../machine/components.ts'
+import type {ComponentHost} from '../host.ts'
+import type {BindingContext, ComponentContribution} from '../contracts.ts'
+import {DockerClient} from '../../adapters/docker/client.ts'
+import type {SecretVault} from '../../adapters/secrets/vault.ts'
+import {ContainerServiceDriver} from './driver.ts'
+import {isObject} from '../../utils/object.ts'
+
+export class ContainerComponent extends Component<ComponentContribution> {
+  static readonly package = {id: 'container', revision: '1', dependencies: [], capabilities: []}
+  readonly #docker: DockerClient
+  readonly #access: BindingContext | undefined
+  readonly #secrets: SecretVault | undefined
+  readonly #restricted: boolean
+  constructor(host: ComponentHost, installation: ComponentRecord) {
+    super(installation.id)
+    const configuration = installation.selection?.configuration ?? {}
+    if (!isObject(configuration) || Object.keys(configuration).length) throw new Error('Container daemon access belongs to host configuration')
+    this.#docker = new DockerClient(host.dockerEnvironment ?? host.environment)
+    this.#access = host.access; this.#secrets = host.secrets; this.#restricted = host.sandbox !== undefined
+  }
+  start(): ComponentContribution {
+    if (this.#restricted) throw new Error('Container services cannot bypass the configured Computer sandbox')
+    if (!this.#access || !this.#secrets) return {drivers: []}
+    return {drivers: [new ContainerServiceDriver(this.#docker, this.#access.state, this.#secrets, this.#access.machineId)]}
+  }
+}

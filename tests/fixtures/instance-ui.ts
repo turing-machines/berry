@@ -1,3 +1,5 @@
+import {HttpServiceDriver} from '../../composition/http-service.ts'
+
 import {instanceTools} from '../../composition/instance.ts'
 import {modelCalls} from './model-calls.ts'
 import { readFileSync } from 'node:fs'
@@ -43,7 +45,7 @@ export async function instanceUIFixture(store: Store = new MemoryStore()) {
   let ui!: UIHost, hosting!: Hosting
   const machine = await compose(store, machine => {
     ui = new UIHost(machine, clock)
-    hosting = new Hosting(machine, clock, undefined, {}, grants, ui.instanceScope)
+    hosting = new Hosting(machine, clock, [new HttpServiceDriver(machine, clock)], grants, ui.instanceScope)
     return [...catalog.bindings, ...ui.bindings, ...hosting.bindings, ...instanceTools(machine,ui.instanceScope), ...stateTools(machine.state!, 'user'),
       ...developmentTools(developmentAccess(machine),grants,{calls:32,steps:96,concurrency:2,timeout:180000},clock)]
   }, 2, {load: compositionLoader(catalog, grants, code)})

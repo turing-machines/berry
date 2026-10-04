@@ -6,6 +6,27 @@ import { History } from '../machine/history/history.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import { FaultStore, flush } from './helpers.ts'
 
+test('component removal with a missing driver revokes intent without claiming the original process stopped', async () => {
+  const store = new MemoryStore(), history = await History.open(store, () => 'component-removal')
+  let starts = 0
+  const driver: ServiceDriver = {name: 'owned', version: '1', recoverable: false, validate: async () => {},
+    start: async () => {starts++; return {read: () => null, close: async () => {}}}}
+  const first = new Services(new State(history), [driver], () => true)
+  await first.start('Component service', 'owned', {}, true, 'one', undefined, undefined, {id: 'device', version: 1})
+  const crash = await Array.fromAsync(store.read())
+  await first.close(); await history.close()
+  const reopened = await History.open(new MemoryStore(crash), () => 'unused'), state = new State(reopened)
+  const removed = new Services(state, [], () => false)
+  try {
+    await removed.open()
+    const record = (await removed.list() as {desired: string; status: string; reason: string}[])[0]!
+    assert.equal(record.desired, 'stopped')
+    assert.equal(record.status, 'unknown')
+    assert.match(record.reason, /termination is unconfirmed/)
+    assert.equal(starts, 1)
+  } finally {await removed.close(); await reopened.close()}
+})
+
 test('resource observations report confirmed asynchronous exits from the owner without probing handles', async () => {
   const history = await History.open(new MemoryStore(), () => 'observations')
   const done = Promise.withResolvers<void>()

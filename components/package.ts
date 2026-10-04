@@ -1,0 +1,154 @@
+import type {ComponentContent} from './contracts.ts'
+import {ComponentManager, type ComponentPackage, type ComponentRecord} from '../machine/components.ts'
+import {packageContent} from '../machine/package.ts'
+import {importBundle} from '../machine/memory/bundle.ts'
+import {reference} from '../machine/memory/memory.ts'
+import {address, immutable, type Json} from '../machine/memory/value.ts'
+import {hasKeys, isObject} from '../utils/object.ts'
+import {readPackageSource, verifyPackageBytes} from '../adapters/packages/source.ts'
+import type {ComponentProfile} from './profile.ts'
+import type {SecretVault} from '../adapters/secrets/vault.ts'
+import type {Services} from '../machine/services.ts'
+import type {BoundComponent} from './contracts.ts'
+import type {Resource} from '../server/resource.ts'
+import type {Clock} from '../machine/control/clock.ts'
+import {Component, type ComponentInstance} from '../machine/component.ts'
+import type {Binding} from '../machine/control/step.ts'
+import type {ComponentView} from '../machine/ui/components.ts'
+import {validateSchema, type Schema} from '../machine/control/tool-definition.ts'
+
+type Definition = Readonly<{implementation: 'component-v1';
+  configuration?: Schema;
+  dependencies: readonly string[];
+  views?: readonly Readonly<{id: string; title: string; profile: string}>[];
+  services: Readonly<Record<string, Readonly<{driver: string; configuration: Json}>>>;
+  capabilities: Readonly<Record<string, Readonly<{profile: string; definition: Json; service?: string}>>>}>
+const validName = (value: string) => /^[a-zA-Z][a-zA-Z0-9._-]{0,95}$/.test(value)
+
+export function readComponentPackage(bytes: Uint8Array, profiles: readonly ComponentProfile[]) {
+  const {memory, root} = importBundle(bytes), content = packageContent(ref => memory.get(ref), root)
+  if (!content.package) throw new Error('Component release requires package-v1 distribution metadata')
+  const value = memory.get(content.root)
+  if (!isObject(value) || !hasKeys(value, ['implementation', 'dependencies', 'services', 'capabilities', ...('configuration' in value ? ['configuration'] : []), ...('views' in value ? ['views'] : [])]) || value.implementation !== 'component-v1'
+    || !Array.isArray(value.dependencies) || value.dependencies.length > 32 || value.dependencies.some(item => typeof item !== 'string' || !item)
+    || new Set(value.dependencies).size !== value.dependencies.length
+    || !isObject(value.services) || Object.keys(value.services).length > 8 || !isObject(value.capabilities) || Object.keys(value.capabilities).length > 64)
+    throw new Error('Invalid component-v1 release')
+  if (value.configuration !== undefined) validateSchema(value.configuration as Schema)
+  for (const [name, service] of Object.entries(value.services)) {
+    if (!validName(name) || !isObject(service) || !hasKeys(service, ['driver', 'configuration']) || typeof service.driver !== 'string' || !validName(service.driver)
+      || !isObject(service.configuration)) throw new Error('Component service requires a driver and exact configuration')
+  }
+  if (value.views !== undefined && (!Array.isArray(value.views) || value.views.length > 16
+    || value.views.some(view => !isObject(view) || !hasKeys(view, ['id', 'title', 'profile']) || typeof view.id !== 'string' || !validName(view.id)
+      || typeof view.title !== 'string' || !view.title || view.title.length > 256 || typeof view.profile !== 'string' || !/^[a-zA-Z0-9._:/-]{1,128}$/.test(view.profile))
+    || new Set(value.views.map(view => (view as {id: string}).id)).size !== value.views.length)) throw new Error('Invalid component views')
+  for (const [name, capability] of Object.entries(value.capabilities)) {
+    if (!validName(name) || !isObject(capability) || !hasKeys(capability, ['profile', 'definition', ...('service' in capability ? ['service'] : [])])
+      || typeof capability.profile !== 'string' || capability.definition === undefined
+      || capability.service !== undefined && (typeof capability.service !== 'string' || !Object.hasOwn(value.services, capability.service)))
+      throw new Error('Invalid component capability declaration')
+    const profile = profiles.find(profile => profile.id === capability.profile)
+    if (!profile) throw new Error('Unsupported component capability profile: ' + capability.profile)
+    profile.validate(capability.definition)
+  }
+  const definition = immutable(value) as Definition
+  const descriptor: ComponentPackage = {id: content.package.name, revision: root, release: reference(root),
+    dependencies: definition.dependencies, capabilities: Object.keys(value.capabilities),
+    ...(definition.configuration ? {configuration: definition.configuration} : {})}
+  return {descriptor, definition, distribution: content.package}
+}
+
+export async function acquireComponent(machine: ComponentContent, manager: ComponentManager, profiles: readonly ComponentProfile[],
+  source: string, integrity: string, signal: AbortSignal): Promise<ComponentPackage> {
+  const bytes = await readPackageSource(source, signal)
+  verifyPackageBytes(bytes, integrity)
+  const {descriptor} = readComponentPackage(bytes, profiles)
+  await machine.admit(bytes)
+  await manager.publish(descriptor, signal)
+  return descriptor
+}
+
+// This implementation owns a packaged component's binding and exact service
+// references. Services remains the only owner of process intent and recovery.
+export class PackageComponent extends Component<BoundComponent> {
+  readonly #bindings: ComponentInstance<Binding>[] = []
+  #views: readonly ComponentView[] = []
+  get views(): readonly ComponentView[] {return this.#views}
+  readonly #machine: ComponentContent
+  readonly #record: ComponentRecord
+  readonly #profiles: readonly ComponentProfile[]
+  readonly #secrets: SecretVault
+  readonly #clock: Clock
+  readonly #services: Services | undefined
+  constructor(machine: ComponentContent, record: ComponentRecord, profiles: readonly ComponentProfile[],
+    secrets: SecretVault, clock: Clock, services?: Services) {
+    super(record.id)
+    this.#machine = machine; this.#record = record; this.#profiles = profiles
+    this.#secrets = secrets; this.#clock = clock; this.#services = services
+  }
+  async start(): Promise<BoundComponent> {
+    const machine = this.#machine, record = this.#record, profiles = this.#profiles,
+      secrets = this.#secrets, clock = this.#clock, services = this.#services
+    const selected = record.selection!
+    const parsed = readComponentPackage(await machine.export(selected.package.release!.$ref), profiles)
+    if (address(parsed.descriptor) !== address(selected.package)) throw new Error('Selected component descriptor does not match its retained release')
+    const {definition} = parsed, configuration = selected.configuration
+    if (!isObject(configuration) || Object.keys(configuration).some(key => !['services', 'connections'].includes(key))
+      || configuration.services !== undefined && !isObject(configuration.services) || configuration.connections !== undefined && !isObject(configuration.connections))
+      throw new Error('Component configuration requires named services and connections')
+    const settings = (configuration.services ?? {}) as Record<string, Json>, connections = (configuration.connections ?? {}) as Record<string, Json>
+    if (Object.keys(settings).some(name => !Object.hasOwn(definition.services, name))) throw new Error('Configuration names an undeclared component service')
+    const owners = new Map<string, {configuration: Json; service?: string; error?: string; opening?: Promise<void>}>()
+    for (const [name, service] of Object.entries(definition.services)) {
+      if (!services || settings[name] !== undefined && !isObject(settings[name])) throw new Error('Component requires Services and object settings: ' + name)
+      const settingsValue = (settings[name] ?? {}) as Record<string, Json>
+      if (Object.keys(settingsValue).some(key => Object.hasOwn(service.configuration as object, key))) throw new Error('Installation settings cannot replace a package-owned service setting')
+      owners.set(name, {configuration: immutable({...service.configuration as Record<string, Json>, ...settingsValue})})
+    }
+    const open = (name: string): Promise<void> => {
+      const owner = owners.get(name)!
+      return owner.opening ??= (async () => {
+        try {
+          const receipt = await services!.start(record.id + ':' + name, definition.services[name]!.driver, owner.configuration, true,
+            'component:' + address({id: record.id, version: record.version, service: name}), undefined, undefined, {id: record.id, version: record.version})
+          owner.service = receipt.id
+          if (receipt.status !== 'running') throw new Error(receipt.reason ?? 'Component service is ' + receipt.status)
+        } catch (error) {owner.error = error instanceof Error ? error.message : 'Component service activation failed'; throw error}
+      })()
+    }
+    const bindings = Object.entries(definition.capabilities).map(([name, capability]) => {
+      const instance = profiles.find(profile => profile.id === capability.profile)!.bind(
+      record.id + '.' + name, capability.definition, connections, secrets, async () => {
+        if (capability.service) {
+          await open(capability.service)
+          const owner = owners.get(capability.service)!
+          const observation = (await services!.list()).find(item => isObject(item) && item.id === owner.service)
+          if (!isObject(observation) || observation.desired !== 'running' || observation.status !== 'running') throw new Error('Component service is not running; no replacement was started')
+        }
+      })
+      this.#bindings.push(instance)
+      const binding = instance.value
+      if (binding.id !== record.id + '.' + name) throw new Error('Capability profile returned a different identity')
+      return {...binding, version: address({release: selected.package.revision, configuration: selected.configuration ?? null, binding: binding.version})}
+    })
+    const resource: Resource = {name: 'component-' + address(record.id).slice(7, 39),
+      open: async () => {for (const name of owners.keys()) await open(name).catch(() => {})},
+      read: async signal => {
+        signal.throwIfAborted()
+        return {id: record.id, revision: selected.package.revision, version: record.version,
+          services: await Promise.all([...owners].map(async ([name, owner]) => ({name, service: owner.service ?? null, error: owner.error ?? null,
+            observation: owner.service ? await services!.read(owner.service) ?? null : null}))) }
+      },
+      send: async () => {throw new Error('Use component selection for installation changes and the services resource for exact service observations')},
+      async *subscribe(signal) {while (!signal.aborted) {yield await this.read(signal); await clock.wait(1000, signal)}},
+    }
+    this.#views = (definition.views ?? []).map(view => ({...view, resource: resource.name}))
+    return {bindings, resources: [resource]}
+  }
+  override async close(): Promise<void> {
+    const errors: unknown[] = []
+    for (const instance of this.#bindings.splice(0).reverse()) try {await instance.close?.()} catch (error) {errors.push(error)}
+    if (errors.length) throw new AggregateError(errors, 'Component capability cleanup is unconfirmed')
+  }
+}

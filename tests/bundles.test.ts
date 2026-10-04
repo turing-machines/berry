@@ -17,7 +17,7 @@ import { MemoryStore } from '../adapters/stores/memory.ts'
 import { FileStore } from '../adapters/stores/file.ts'
 import { buildAssembly, openAssembly, startAssembly, checkAssembly } from '../composition/assembly.ts'
 import { compose } from '../composition/compose.ts'
-import { components } from '../composition/components.ts'
+import { HostComponents } from '../composition/components.ts'
 import type { Binding } from '../machine/control/step.ts'
 import { FaultStore, TestClock, limits as executionLimits, program, setup, tool } from './helpers.ts'
 
@@ -233,10 +233,10 @@ test('CLI archive export is atomic and bounded; restore requires empty offline s
 })
 
 test('valid bytes with an unsupported root or invalid native definition cannot become an assembly', async () => {
-  const installed = await components()
+  const installed = await new HostComponents().open()
   try {
     const memory = new Memory(), data = memory.put('ordinary data')
-    await assert.rejects(() => openAssembly(new MemoryStore(), exportBundle(memory, data), installed.bindings, {}, noNetwork), /not an assembly/)
+    await assert.rejects(() => openAssembly(new MemoryStore(), exportBundle(memory, data), installed, {}, noNetwork), /not an assembly/)
     const invalid = memory.put({ source: { definition: { name: 'bad', description: 'Invalid instructions' }, model: { select: { operation: 'generation' } }, tools: [], instructions: '' }, references: [] })
     const composition = memory.put({ implementation: 'composition-v1', routines: [reference(invalid)], exports: [], requirements: [], entry: 'bad' })
     const root = memory.put({ implementation: 'assembly-v1', components: [], installations: {app: reference(composition)}, entry: 'app', permissions: [], limits })

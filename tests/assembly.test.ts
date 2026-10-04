@@ -6,7 +6,9 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { stringify } from 'yaml'
 import { buildAssembly, openAssembly, checkAssembly, startAssembly } from '../composition/assembly.ts'
-import { components } from '../composition/components.ts'
+import { JavaScript } from '../adapters/code/javascript.ts'
+import { WordCount } from '../bundles/text/word-count.ts'
+import { definition, report } from '../bundles/text/report.ts'
 import { compose } from '../composition/compose.ts'
 import type { Binding } from '../machine/control/step.ts'
 import { History } from '../machine/history/history.ts'
@@ -18,7 +20,11 @@ import { MemoryStore } from '../adapters/stores/memory.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 
 const noNetwork: typeof fetch = async () => { throw new Error('Unexpected network request') }
-const installedBase = await components()
+const code = new JavaScript()
+const installedBase = {code, close: () => code.close(), bindings: [
+  {id: 'word-count', version: '1', tool: new WordCount()},
+  {id: 'text-report', version: '1', definition, step: report},
+] as readonly Binding[]}
 after(()=>installedBase.close())
 
 const base = { components: ['text-report', 'word-count'], entry: 'text-report', permissions: ['word-count'],

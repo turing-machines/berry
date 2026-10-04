@@ -21,7 +21,7 @@ import { contentToolName, contentMessages } from '../native/content.ts'
 import {Context} from '../machine/context/context.ts'
 import { targetOf } from '../machine/control/step.ts'
 import { SourceCapture } from '../composition/build.ts'
-import {OpenRouterGeneration} from '../adapters/openrouter/generation.ts'
+import {OpenRouterGeneration} from '../components/openrouter/generation.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 
 const javascript = new JavaScript()

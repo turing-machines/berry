@@ -7,7 +7,7 @@ import {chromium} from 'playwright-core'
 import {stringify} from 'yaml'
 import {buildAssembly, openAssembly} from '../../composition/assembly.ts'
 import {buildFile} from '../../composition/build.ts'
-import {components} from '../../composition/components.ts'
+import {HostComponents} from '../../composition/components.ts'
 import {Host} from '../../composition/host.ts'
 import {SystemClock} from '../../adapters/clock/system.ts'
 import {Api} from '../../clients/shared/api.ts'
@@ -21,8 +21,8 @@ const grants=['get_state','set_state','openrouter-deepseek-v4.1-flash','openrout
 const assemblyPath=join(directory,'machine.yaml')
 writeFileSync(assemblyPath,stringify({models:{catalog:resolve('assemblies/models.yaml'),connections:grants.slice(2)},
   components:grants.slice(0,2),entry:null,permissions:grants,limits:{calls:64,steps:256,concurrency:2,timeout:300000}}))
-const installed=await components()
-const {machine,assembly}=await openAssembly(join(directory,'machine.sqlite'),await buildAssembly(assemblyPath),installed.bind,
+const installed=await new HostComponents().open()
+const {machine,assembly}=await openAssembly(join(directory,'machine.sqlite'),await buildAssembly(assemblyPath),installed,
   {openrouter:process.env.OPENROUTER_API_KEY??''},fetch,installed.code)
 const {serveAssets}=await import(new URL('../../clients/desktop/assets.mjs',import.meta.url).href)
 const assets=await serveAssets(resolve('clients/app/dist'),0)

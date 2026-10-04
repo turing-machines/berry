@@ -1,0 +1,42 @@
+import type {Binding} from '../machine/control/step.ts'
+import type {ComponentInstance} from '../machine/component.ts'
+import type {StateValue} from '../machine/history/state.ts'
+import type {BundleLimits} from '../machine/memory/bundle.ts'
+import type {Json} from '../machine/memory/value.ts'
+import type {Recipient} from '../machine/endpoint.ts'
+import type {Message} from '../machine/ports/port.ts'
+import type {ModelProvider} from '../machine/models/provider.ts'
+import type {HostedServiceDriver} from '../machine/service-driver.ts'
+import type {Resource} from '../server/resource.ts'
+import type {ComponentView} from '../machine/ui/components.ts'
+
+export interface ComponentContent {
+  admit(bytes: Uint8Array): Promise<string>
+  export(root: string, limits?: BundleLimits): Promise<Uint8Array>
+  value(root: string): Promise<Json>
+}
+export interface ComponentState {
+  get(collection: string, key: string): Promise<StateValue>
+  set(collection: string, key: string, version: number, value: Json, signal?: AbortSignal): Promise<StateValue>
+  keys(collection: string, prefix?: string, after?: string, limit?: number): readonly string[]
+}
+export interface ComponentInputs {
+  authorize(recipient: Recipient, callId: string, scope?: 'caller'): Promise<void>
+  accept(scope: string, recipient: Recipient, message: Message, callId: string): Promise<Readonly<{executionId: string; sequence?: number}>>
+}
+
+// Host implementations receive the operations they use, never the Machine
+// facade. State collections and input receipt identities are component-scoped.
+// This interface is a dependency boundary, not a sandbox for host code.
+export type BindingContext = Readonly<{machineId: string; content: ComponentContent; state: ComponentState; inputs: ComponentInputs}>
+export type BoundComponent = Readonly<{bindings: readonly Binding[]; resources?: readonly Resource[];
+  scope?(id: string, connections: readonly string[]): Binding}>
+export type ComponentContribution = Readonly<{
+  views?: readonly ComponentView[]
+  providers?: readonly ModelProvider[]
+  bindings?: readonly Binding[]
+  resources?: readonly Resource[]
+  drivers?: readonly HostedServiceDriver[]
+  scope?(id: string, connections: readonly string[]): Binding
+  bind?(context: BindingContext): ComponentInstance<BoundComponent> | Promise<ComponentInstance<BoundComponent>>
+}>

@@ -41,6 +41,13 @@ counts and full machine History. Use the same fixture credential and `--desktop`
 as `preinstalled`. It verifies a claimed OS presentation attempt, not toast
 visibility, and performs no inference or external correspondence.
 
+`evals/scenarios/components.ts` edits Mail configuration and Agent access through packaged Settings,
+distinguishes pending selection from applied activation, reopens the same isolated
+machine, observes the configured mailbox without network access, and removes the
+component while preserving its earlier outcome. It also checks the optional
+Browser view. Use the same fixture credential and `--desktop` as `preinstalled`.
+This is a management and lifecycle witness, not real mail or model quality.
+
 `evals/scenarios/mcp-connections.ts` checks dynamic MCP on a packaged Windows
 host with an isolated host configuration: denied authority before process start,
 exact catalog replacement, stale-call refusal and no automatic restart of a

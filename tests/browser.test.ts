@@ -4,7 +4,7 @@ import { createServer } from 'node:http'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { Browser } from '../adapters/browser/browser.ts'
+import { BrowserComponent } from '../components/browser/component.ts'
 import { readContent } from '../machine/ports/content.ts'
 import type { Json } from '../machine/memory/value.ts'
 
@@ -37,7 +37,7 @@ test('browser uses real pages, returns images, preserves a profile and stops can
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`
   const configuration = { workspace, profile: join(directory, 'profile'), headless: true, environment: { PATH: process.env.PATH ?? '/usr/bin:/bin' } }
-  let browser = await Browser.create(configuration)
+  let browser = await new BrowserComponent(configuration).open()
   t.after(async () => { await browser.close(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); await rm(directory, { recursive: true, force: true }) })
   const call = async (name: string, args: Json, signal = AbortSignal.timeout(30000)) => {
     const result = await browser.tools.find(tool => tool.definition.name === name)!.execute(args, { id: name, signal })
@@ -108,7 +108,7 @@ test('browser uses real pages, returns images, preserves a profile and stops can
   await call('browser_navigate', { url })
   assert.match(text(await call('browser_snapshot', {})), /Profile retained/)
   await browser.close()
-  browser = await Browser.create(configuration)
+  browser = await new BrowserComponent(configuration).open()
   await call('browser_navigate', { url })
   assert.match(text(await call('browser_snapshot', {})), /Profile retained/)
   await call('browser_close', {})

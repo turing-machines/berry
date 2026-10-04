@@ -4,7 +4,7 @@ import { API } from 'typescript/unstable/sync'
 import * as ts from 'typescript/unstable/ast'
 
 const root = process.cwd()
-const roots = ['machine', 'server', 'adapters', 'native', 'bundles', 'composition', 'utils', 'clients/cli', 'bench/terminal-bench/src']
+const roots = ['machine', 'server', 'adapters', 'components', 'native', 'bundles', 'composition', 'utils', 'clients/cli', 'bench/terminal-bench/src']
 const graph = new Map<string, string[]>()
 const nativeIntegrations = new Set(['composition/build.ts',
   'composition/native.ts', 'composition/development.ts', 'composition/package.ts'])
@@ -24,7 +24,7 @@ function allowed(from: string, to: string): boolean {
   if (to.startsWith('berry/') || to.startsWith('../')) return false
   if (from.startsWith('clients/shared/')) return to.startsWith('clients/shared/') || ['eventsource-parser', 'machine/machine.ts', 'machine/agents.ts', 'machine/memory/value.ts'].includes(to)
   if (from.startsWith('bench/')) return to.startsWith('node:') || to === 'yaml' || to.startsWith('composition/')
-    || to.startsWith('adapters/') || to.startsWith('utils/')
+    || to.startsWith('adapters/') || to.startsWith('components/computer/') || to.startsWith('utils/')
     || ['machine/machine.ts', 'machine/control/step.ts'].includes(to)
   if (from.startsWith('utils/')) return from === 'utils/yaml.ts' && to === 'yaml'
     || from === 'utils/json-path.ts' && to === 'jsonpath-rfc9535/parser'
@@ -33,7 +33,7 @@ function allowed(from: string, to: string): boolean {
     || to === 'utils/json-path.ts' && (from.startsWith('native/') || from === 'composition/execution-data.ts')
   if (from.startsWith('clients/app/')) {
     if (to.startsWith('clients/app/') || to.startsWith('clients/shared/')) return true
-    if (['machine/machine.ts', 'machine/agents.ts', 'machine/services.ts', 'machine/memory/value.ts', 'machine/ports/content.ts', 'machine/ui/content.ts', 'machine/ui/input.ts'].includes(to)) return true
+    if (['machine/machine.ts', 'machine/agents.ts', 'machine/services.ts', 'machine/components.ts', 'machine/control/tool-definition.ts', 'machine/memory/value.ts', 'machine/ports/content.ts', 'machine/ui/content.ts', 'machine/ui/input.ts', 'machine/ui/components.ts'].includes(to)) return true
     if (from === 'clients/app/src/platform/mcp-app.ts') return ['@modelcontextprotocol/ext-apps/app-bridge', '@modelcontextprotocol/client'].includes(to)
     if (from.startsWith('clients/app/src/platform/') && (to.startsWith('expo/') || to.startsWith('expo-') || to === '@react-native-async-storage/async-storage' || to === 'react-native-webview')) return true
     return ['react', 'react-native', 'react-native-safe-area-context', '@expo/vector-icons'].includes(to) || from === 'clients/app/index.ts' && to === 'expo'
@@ -49,26 +49,33 @@ function allowed(from: string, to: string): boolean {
     || ['machine/models/generation.ts', 'machine/models/constraints.ts', 'machine/models/usage.ts', 'machine/memory/value.ts', 'machine/memory/memory.ts', 'machine/ports/port.ts', 'machine/ports/content.ts'].includes(to)
   if (from.startsWith('machine/models/')) return to.startsWith('machine/models/') || to.startsWith('machine/memory/') || [
     'machine/control/tool.ts', 'machine/control/tool-definition.ts', 'machine/control/step.ts', 'machine/control/bindings.ts',
-    'machine/control/call.ts', 'machine/control/limits.ts', 'machine/memory/value.ts', 'machine/ports/port.ts',
+    'machine/control/call.ts', 'machine/control/limits.ts', 'machine/control/clock.ts', 'machine/memory/value.ts', 'machine/ports/port.ts',
   ].includes(to)
   if (from.startsWith('machine/')) return to.startsWith('machine/')
   if (from.startsWith('server/')) return to.startsWith('node:') || to.startsWith('server/')
     || ['machine/machine.ts', 'machine/agents.ts', 'machine/memory/value.ts', 'machine/memory/bundle.ts', 'machine/control/clock.ts', 'machine/control/limits.ts', 'machine/ports/port.ts', 'machine/resources.ts'].includes(to)
   if (from.startsWith('native/')) return from === 'native/parse.ts' && to === 'acorn' || to.startsWith('native/')
     || (to.startsWith('machine/') && !['machine/machine.ts', 'machine/endpoint.ts', 'machine/services.ts', 'machine/schedules.ts', 'machine/observations.ts', 'machine/agents.ts', 'machine/control/control.ts', 'machine/control/execution.ts', 'machine/history/history.ts'].includes(to))
-  if ((from.startsWith('adapters/models/') || from.startsWith('adapters/openrouter/')) && (to.startsWith('adapters/minimax/') || to.startsWith('adapters/deepseek/'))) return false
+  if ((from.startsWith('adapters/models/') || from.startsWith('components/openrouter/') && from !== 'components/openrouter/component.ts') && (to.startsWith('adapters/minimax/') || to.startsWith('adapters/deepseek/'))) return false
+  if (from.startsWith('components/')) return to.startsWith('node:') || to.startsWith('adapters/') || to.startsWith('server/')
+    || to.startsWith('components/' + from.split('/')[1] + '/')
+    || ['components/contracts.ts', 'components/host.ts', 'components/profile.ts'].includes(to)
+    || from === 'components/host.ts' && to === 'components/computer/sandbox.ts'
+    || from.startsWith('components/openrouter/') && ['components/anthropic/dialect.ts', 'components/anthropic/output.ts'].includes(to)
+    || from.startsWith('components/openrouter/') && ['openai', '@typesafe-ai/sdk'].includes(to)
+    || from.startsWith('components/anthropic/') && to === '@anthropic-ai/sdk'
+    || from.startsWith('components/web/') && ['htmlparser2', 'html-to-text'].includes(to)
+    || from.startsWith('components/mcp/') && ['components/computer/component.ts', 'components/computer/computer.ts', 'components/computer/process.ts'].includes(to)
+    || from.startsWith('components/mcp/') && (to.startsWith('@modelcontextprotocol/sdk/') || ['ajv', 'ajv/dist/2020.js', 'ajv-formats/dist/formats.js'].includes(to))
+    || from === 'components/computer/pty.ts' && ['node-pty', '@xterm/headless', '@xterm/addon-serialize'].includes(to)
+    || from.startsWith('components/browser/') && (['@playwright/mcp', 'playwright-core'].includes(to) || to.startsWith('@modelcontextprotocol/sdk/'))
+    || (to.startsWith('machine/') && !['machine/machine.ts', 'machine/control/control.ts', 'machine/control/execution.ts', 'machine/history/history.ts'].includes(to))
   if (from.startsWith('adapters/')) return to.startsWith('node:') || to.startsWith('adapters/')
-    || from.startsWith('adapters/web/') && ['htmlparser2', 'html-to-text'].includes(to)
     || from === 'adapters/packages/archive.ts' && to === 'yauzl'
     || from.startsWith('adapters/code/') && to === 'quickjs-emscripten'
-    || from === 'adapters/computer/pty.ts' && ['node-pty', '@xterm/headless', '@xterm/addon-serialize'].includes(to)
-    || from.startsWith('adapters/browser/') && (['@playwright/mcp', 'playwright-core'].includes(to) || to.startsWith('@modelcontextprotocol/sdk/'))
     || from.startsWith('adapters/mcp-app/') && to === '@modelcontextprotocol/sdk/types.js'
-    || from.startsWith('adapters/mcp/') && (to.startsWith('@modelcontextprotocol/sdk/') || ['ajv', 'ajv/dist/2020.js', 'ajv-formats/dist/formats.js'].includes(to))
     || from.startsWith('adapters/ag-ui/') && to === '@ag-ui/core/schemas'
     || (from.startsWith('adapters/a2ui/') || from.startsWith('adapters/json-render/')) && ['ajv/dist/2020.js', 'ajv-formats/dist/formats.js'].includes(to)
-    || from.startsWith('adapters/anthropic/') && to === '@anthropic-ai/sdk'
-    || from.startsWith('adapters/openrouter/') && ['openai', '@typesafe-ai/sdk'].includes(to)
     || (to.startsWith('machine/') && !['machine/machine.ts', 'machine/control/control.ts', 'machine/control/execution.ts', 'machine/history/history.ts'].includes(to))
   if (from.startsWith('bundles/')) return to.startsWith('bundles/') || [
     'machine/control/tool.ts', 'machine/control/tool-definition.ts', 'machine/control/step.ts',
@@ -101,7 +108,7 @@ try {
         const text = specifier.text
         let target = text.startsWith('.') ? relative(root, resolve(dirname(file), text)) : text
         if (text.startsWith('.') && !existsSync(target)) target = ['.ts', '.tsx'].map(extension => target + extension).find(candidate => existsSync(candidate)) ?? target
-        if (file.startsWith('clients/') && ['machine/machine.ts', 'machine/agents.ts', 'machine/services.ts', 'machine/memory/value.ts'].includes(target)
+        if (file.startsWith('clients/') && ['machine/machine.ts', 'machine/agents.ts', 'machine/services.ts', 'machine/components.ts', 'machine/control/tool-definition.ts', 'machine/memory/value.ts'].includes(target)
           && !(ts.isImportDeclaration(node) && node.importClause?.phaseModifier === ts.SyntaxKind.TypeKeyword)) throw new Error(`${file}: machine implementation imports must be type-only`)
         if (!allowed(file, target)) throw new Error(`${file} imports outside its boundary: ${target}`)
         if (text.startsWith('.')) dependencies.push(target)

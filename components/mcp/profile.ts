@@ -1,0 +1,33 @@
+import type {ComponentProfile} from '../profile.ts'
+import type {ComponentInstance} from '../../machine/component.ts'
+import type {Binding} from '../../machine/control/step.ts'
+import type {Json} from '../../machine/memory/value.ts'
+import {hasKeys, isObject} from '../../utils/object.ts'
+import type {SecretVault} from '../../adapters/secrets/vault.ts'
+import {mcpConfiguration} from './configuration.ts'
+import {MCP} from './client.ts'
+
+function definition(value: Json): {connection: string; tools: readonly string[]} {
+  if (!isObject(value) || !hasKeys(value, ['connection', 'tools']) || typeof value.connection !== 'string' || !value.connection
+    || !Array.isArray(value.tools) || !value.tools.length || value.tools.length > 128
+    || value.tools.some(tool => typeof tool !== 'string' || !tool || tool.length > 256) || new Set(value.tools).size !== value.tools.length)
+    throw new Error('MCP capability requires a connection name and distinct permitted tool names')
+  return value as {connection: string; tools: readonly string[]}
+}
+
+// Independent implementations serve the existing MCP protocol. This profile
+// reuses the one client, schema validation, custody and uncertain-effect rules.
+export class MCPProfile implements ComponentProfile {
+  readonly id = 'mcp.http.v1'
+  validate(value: Json): void {definition(value)}
+  bind(name: string, value: Json, connections: Readonly<Record<string, Json>>, secrets: SecretVault, ready: () => Promise<void>): ComponentInstance<Binding> {
+    const selected = definition(value), connection = connections[selected.connection]
+    if (!isObject(connection) || !hasKeys(connection, ['url', ...('headers' in connection ? ['headers'] : [])])) throw new Error('MCP HTTP connection requires url and optional credential-referenced headers')
+    const configuration = mcpConfiguration({id: 'server', transport: 'http', ...connection, tools: selected.tools})
+    const client = new MCP({servers: [configuration]}, undefined, undefined, secrets, fetch)
+    const binding = client.scope(name, ['server'])
+    if (!('tool' in binding)) throw new Error('MCP requires a Tool binding')
+    const tool = binding.tool
+    return {value: {...binding, tool: {...tool, execute: async (input, call) => {await ready(); return tool.execute(input, call)}}}, close: () => client.close()}
+  }
+}

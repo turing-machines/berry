@@ -4,7 +4,7 @@ import { createServer } from 'node:http'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { Browser } from '../adapters/browser/browser.ts'
+import { BrowserComponent } from '../components/browser/component.ts'
 import { JavaScript } from '../adapters/code/javascript.ts'
 import { compose } from '../composition/compose.ts'
 import { ModelCatalog } from '../machine/models/catalog.ts'
@@ -33,8 +33,8 @@ test('ordinary callers receive page errors, HTTP evidence and retained results f
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const url = `http://127.0.0.1:${(server.address() as {port: number}).port}`
-  const browser = await Browser.create({workspace: directory, profile: join(directory, 'profile'), headless: true,
-    environment: {PATH: process.env.PATH ?? ''}})
+  const browser = await new BrowserComponent({workspace: directory, profile: join(directory, 'profile'), headless: true,
+    environment: {PATH: process.env.PATH ?? ''}}).open()
   const code = new JavaScript(), bindings = browser.tools.map(tool => ({id: tool.definition.name, version: browser.version, tool}))
   const grants = bindings.map(binding => binding.id), file = join(directory, 'machine.sqlite')
   const open = () => compose(file, () => bindings, 2, {load: compositionLoader(new ModelCatalog([]), grants, code)})

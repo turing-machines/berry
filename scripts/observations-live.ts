@@ -1,3 +1,6 @@
+import {Computer} from '../components/computer/computer.ts'
+import {HttpServiceDriver} from '../composition/http-service.ts'
+import {ProcessServiceDriver} from '../components/computer/service.ts'
 import assert from 'node:assert/strict'
 import {mkdtemp, mkdir, readFile, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
@@ -48,7 +51,7 @@ On your next turn read its status from the new runtime observation. Return runni
 let hosting!: Hosting
 let permissions: readonly string[] = []
 const machine = await compose(join(directory, 'state.sqlite'), machine => {
-  hosting = new Hosting(machine, clock, workspace, {PATH: process.env.PATH ?? ''})
+  hosting = new Hosting(machine, clock, [new HttpServiceDriver(machine, clock), new ProcessServiceDriver(machine, clock, workspace, new Computer({PATH: process.env.PATH ?? ''}, clock))])
   const tools = hosting.bindings.filter(binding => ['start_service', 'stop_service'].includes(binding.id))
   const routine = composeRoutines([source], catalog, tools, [...tools.map(tool => tool.id), ...catalog.bindings.map(binding => binding.id)]).routines[0]!
   permissions = routine.permissions

@@ -7,7 +7,7 @@ import {tmpdir} from 'node:os'
 import {dirname, join, resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {setTimeout as delay} from 'node:timers/promises'
-import {Browser} from '../../../adapters/browser/browser.ts'
+import {BrowserComponent} from '../../../components/browser/component.ts'
 import {chromium} from 'playwright-core'
 
 if (process.platform !== 'win32' || !process.argv[2]) throw Error('Supply the installed Windows executable using native Node')
@@ -62,7 +62,7 @@ try {
   }
   connection = JSON.parse(readFileSync(join(directory, 'ready.json'), 'utf8'))
   await new Promise(resolve => site.listen(0, '127.0.0.1', resolve))
-  browser = await Browser.create({workspace: directory, profile: join(directory, 'unused'), environment: {}, cdpEndpoint: connection.endpoint})
+  browser = await new BrowserComponent({workspace: directory, profile: join(directory, 'unused'), environment: {}, cdpEndpoint: connection.endpoint}).open()
   const call = async (name, args) => {
     const result = await browser.tools.find(tool => tool.definition.name === name).execute(args, {id: name, signal: AbortSignal.timeout(15000)})
     assert.equal(result.isError, false, JSON.stringify(result)); return JSON.stringify(result.content)
@@ -126,7 +126,7 @@ try {
   await retained.locator('#save').click({timeout:10000})
   await retained.getByText('Saved', {exact:true}).waitFor()
   await driver.close(); driver = undefined
-  browser = await Browser.create({workspace:directory,profile:join(directory,'unused'),environment:{},cdpEndpoint:connection.endpoint})
+  browser = await new BrowserComponent({workspace:directory,profile:join(directory,'unused'),environment:{},cdpEndpoint:connection.endpoint}).open()
   const reconnected = await browser.tools.find(tool=>tool.definition.name==='browser_click').execute({target:'#save'},
     {id:'reconnected',signal:AbortSignal.timeout(15000)})
   assert.equal(reconnected.isError,false,JSON.stringify(reconnected))

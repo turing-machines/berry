@@ -1,0 +1,186 @@
+import type {ComponentContent} from '../contracts.ts'
+import {ServiceUncertain, type ServiceDriver, type ServiceHandle} from '../../machine/services.ts'
+import type {ServiceConnectionAccess} from '../../machine/service-driver.ts'
+import {recipientSchema, type Recipient} from '../../machine/endpoint.ts'
+import type {Clock} from '../../machine/control/clock.ts'
+import {validateInput, type ToolDefinition} from '../../machine/control/tool-definition.ts'
+import {address, type Json} from '../../machine/memory/value.ts'
+import {isReference, reference} from '../../machine/memory/memory.ts'
+import {isObject} from '../../utils/object.ts'
+import {Refusal, type Workspace} from '../../adapters/workspace/workspace.ts'
+import type {ProcessHandle} from './process.ts'
+import type {Computer} from './computer.ts'
+import {validateEnvironment, type Environment} from '../../adapters/secrets/vault.ts'
+import {commandProperties} from './tools.ts'
+import {directoryBundleLimits} from '../../adapters/workspace/directory.ts'
+import {materializeProgram, programEntry} from '../../adapters/workspace/program.ts'
+import {Pty} from './pty.ts'
+import {terminalView} from './terminal.ts'
+import {OwnerUnavailable} from './owner.ts'
+import {dirname} from 'node:path'
+
+import {instancePresentation, type HostedServiceDriver} from '../../machine/service-driver.ts'
+export const processIOBytes = 1048576
+export const processProtocol = 'stdout sends JSONL with exactly {id,content}; id is a non-empty string of at most 256 characters and content matches the recipient input schema. stdin returns {id,accepted} then {id,executionId,outcome}; rejected requests return {id,error:{code,message}} without starting work. Keep the same string id when correlating replies. Diagnostics belong on stderr.'
+
+export const native: ToolDefinition = { name: 'start_service', description: 'Start an independently owned native process in the workspace. It outlives this call and ends on stop, output limit or orderly host shutdown. Configured persistent hosts keep a separate authenticated owner and bounded journal across backend crashes; recovery attaches to that original process without relaunch or replay. An unavailable owner leaves explicit uncertainty. This is trusted host code, not a sandbox. Failed or uncertain launches are not retried. restore permits a fresh start after confirmed orderly shutdown, never after an uncertain crash. Preserve the returned service ID and inspect_services observations; do not launch another process to poll status. terminal allocates a shared interactive PTY/ConPTY. A running process is not proof of HTTP readiness, successful rendering or completion of its task.',
+  input: {type: 'object', properties: {name: {type: 'string'}, ...commandProperties, restore: {type: 'boolean'}, url: {type: 'string', description: 'Optional HTTP interface served by this process: http://127.0.0.1:<port>/. The start waits up to 30 seconds for this URL to answer and reports ready: true or false in the receipt and in inspections; a spawned process is not a listening server.'},
+    scope: instancePresentation,
+    terminal: {type: 'object', description: 'Allocate a shared PTY/ConPTY and one authoritative VT screen. Supply cols (20..240) and rows (5..80), an explicit shell/program and args. The service view and agent use the same terminal. inspect_services exposes the current screen and cursor; connect_service without recipient observes screen revisions, and write_service sends exact UTF-8 keys (for example \\r for Enter). No pipe EOF or separate stderr exists. Cannot combine with url or a JSONL recipient.', properties: {cols: {type: 'integer', minimum: 20, maximum: 240}, rows: {type: 'integer', minimum: 5, maximum: 80}}, required: ['cols', 'rows'], additionalProperties: false},
+    program: {type: 'object', description: 'Optional exact retained directory bundle. Materializes private program files for this service; cwd remains the separate mutable workspace. With command, invokes that interpreter with the captured entry as its first argument. Without command, directly executes an executable entry. No dependency download or installation scripts.', properties: {
+      root: {type: 'string', description: 'Exact retained directory root, including a content import captured by this composition.'},
+      entry: {type: 'string', description: 'Relative slash-separated file path inside that directory, for example server/main.mjs.'},
+    }, required: ['root', 'entry'], additionalProperties: false},
+    recipient: {...recipientSchema, description: `Optional service-owned JSONL endpoint: {root,entry,limits:{calls,steps,concurrency,timeout}}. Only finite prepared exports. ${processProtocol} Reattached to a fresh process on confirmed orderly restoration. Each message starts separately bounded work; no owner credentials are exposed. Do not also call connect_service.`}},
+    required: ['name'], additionalProperties: false}, output: {type: 'object'} }
+
+
+export class ProcessServiceDriver implements HostedServiceDriver {
+  readonly name = 'process'
+  readonly definition: ToolDefinition
+  readonly version: string
+  readonly recoverable = false
+  readonly recover?: NonNullable<ServiceDriver['recover']>
+  readonly inspect?: NonNullable<ServiceDriver['inspect']>
+  readonly #content: Pick<ComponentContent, 'export'>
+  readonly #clock: Clock
+  readonly #workspace: Workspace
+  readonly #computer: Computer
+  #connections: ServiceConnectionAccess | undefined
+  constructor(content: Pick<ComponentContent, 'export'>, clock: Clock, workspace: Workspace, computer: Computer, grants?: readonly string[]) {
+    this.#content = content; this.#clock = clock; this.#workspace = workspace; this.#computer = computer
+    this.definition = {...native, description: native.description.replace('This is trusted host code, not a sandbox.', computer.description)}
+    this.version = address({implementation: 'process-service-v2', workspace: workspace.version, computer: computer.version, durable: computer.durable, grants: grants ?? null, bytes: processIOBytes, inputBytes: processIOBytes, diagnostics: 1024, io: true, definition: native})
+    if (computer.durable) {
+      this.recover = async (id, configuration, signal, desired) => this.#handle(id, configuration, signal, await computer.attach(id), undefined, desired === 'running')
+      this.inspect = this.#inspect.bind(this)
+    }
+  }
+  connect(connections: ServiceConnectionAccess): void {
+    if (this.#connections) throw new Error('Process service driver is already attached')
+    this.#connections = connections
+  }
+  #connection(): ServiceConnectionAccess {
+    if (!this.#connections) throw new Error('Process service driver is not attached')
+    return this.#connections
+  }
+  #configuration(configuration: Json) {
+    if (!isObject(configuration)) throw new Error('Invalid process configuration')
+    const recipient = configuration.recipient
+    const program = configuration.program
+    const decoded = {...configuration, ...(isObject(recipient) && isReference(recipient.root!) ? {recipient: {...recipient, root: recipient.root.$ref}} : {}),
+      ...(isObject(program) && isReference(program.root!) ? {program: {...program, root: program.root.$ref}} : {})}
+    validateInput(native, decoded)
+    return decoded as {command?: string; args?: string[]; cwd?: string; environment?: Environment; url?: string; recipient?: Recipient; program?: {root: string; entry: string}; terminal?: {cols: number; rows: number}}
+  }
+  async #handle(id: string, configuration: Json, signal: AbortSignal, process: ProcessHandle, cleanup?: () => Promise<void>, accepting = true): Promise<ServiceHandle> {
+    const args = this.#configuration(configuration)
+    let terminal: Awaited<ReturnType<typeof terminalView>> | undefined
+    try {
+      await process.ready
+      terminal = accepting && args.terminal ? await terminalView(process) : undefined
+      const probe = async (ms: number) => {
+        try {await fetch(args.url!, {signal: AbortSignal.any([signal, AbortSignal.timeout(ms)])}); return true} catch {return false}
+      }
+      let ready = false
+      if (args.url && accepting) {
+        const deadline = this.#clock.now() + 30000
+        while (!process.finished && !ready && this.#clock.now() < deadline) {
+          ready = await probe(2000)
+          if (!ready) await this.#clock.wait(250, signal)
+        }
+      }
+      const project = (screen: NonNullable<Awaited<ReturnType<ProcessHandle['read']>>['screen']>) =>
+        ({cols: screen.cols, rows: screen.rows, x: screen.x, y: screen.y, lines: screen.lines})
+      const handle: ServiceHandle = {read: async () => {
+        const {stdout, stderr, diagnostics, cursor, more, screen, ...observation} = await process.read()
+        return {...observation, cursor, more, stdout: stdout.slice(0, 1024), stderr: diagnostics ?? stderr.slice(-1024),
+          ...(screen ? {screen: project(screen)} : {}), ...(terminal ? {url: terminal.url} : {}),
+          ...(args.url ? {url: args.url, ready: process.finished ? false : await probe(1000)} : {})}
+      }, io: {bytes: processIOBytes,
+        read: async (signal, cursor = process.cursor) => {
+          for (;;) {
+            const page = await process.observe(cursor, 30000, signal)
+            if (page.state === 'unknown') throw new ServiceUncertain(page.reason ?? 'Original process owner is unavailable')
+            if (page.cursor !== cursor || page.state === 'exited') {
+              const {screen, ...observation} = page
+              return {cursor: page.cursor, content: {...observation, ...(screen ? {screen: project(screen)} : {})}, closed: page.state === 'exited' && !page.more}
+            }
+          }
+        }, acknowledge: cursor => process.discard(cursor), write: (chars, end, signal) => process.write(chars, end, signal),
+      }, done: process.done.then(async () => {
+        const result = await process.read()
+        if (result.reason || result.exitCode !== 0 || result.truncated) throw new Error(result.reason ?? (result.truncated ? 'Service output limit reached' : `Service exited with ${result.signal ?? result.exitCode}`))
+      }).catch(error => {if (error instanceof OwnerUnavailable) throw new ServiceUncertain(error.message); throw error}).finally(cleanup),
+        close: async () => {try {await terminal?.close(); await process.stop(); await process.done} finally {await cleanup?.()}}}
+      if (accepting && args.recipient && !process.finished) this.#connection().attach(id, handle.io!, signal, args.recipient)
+      return handle
+    } catch (error) {await terminal?.close(); await process.stop(); await process.done.catch(() => {}); await cleanup?.(); throw error}
+  }
+  observe(record: Json | undefined): Json | undefined {
+    return isObject(record) && typeof record.id === 'string' ? {...record, io: this.#connection().observe(record.id)} : record
+  }
+  async prepare(input: Json, call: {id: string; signal: AbortSignal}): Promise<Json> {
+    let retained = input
+    if (isObject(input) && input.recipient !== undefined) {
+      const recipient = input.recipient as Recipient
+      await this.#connection().authorize(recipient, call.id)
+      if ('execution' in recipient) throw new Error('A service-owned recipient must be a finite installed export')
+      retained = {...input, recipient: {...recipient, root: reference(recipient.root)}} as Json
+    }
+    if (isObject(input) && isObject(input.program)) retained = {...retained as Record<string, Json>, program: {...input.program, root: reference(input.program.root as string)}}
+    return retained
+  }
+  async #inspect(id: string): Promise<Json | undefined> {
+    try {
+      const journal = await this.#computer.inspect(id)
+      if (!journal) return undefined
+      const {screen, stdout, stderr, ...value} = journal.observation
+      return {...value, stdout: stdout.slice(0, 1024), stderr: stderr.slice(-1024), journal: true,
+        ...(journal.failure ? {reason: journal.failure} : {}),
+        ...(screen ? {screen: {cols: screen.cols, rows: screen.rows, x: screen.x, y: screen.y, lines: screen.lines}} : {}),
+        ...(!journal.finished || journal.cleanupFailure ? {state: 'unknown', reason: journal.cleanupFailure ?? 'Retained observation only; no live owner was authenticated'} : {})}
+    } catch {return {state: 'unknown', reason: 'Retained process journal is unavailable'}}
+  }
+  async validate(configuration: Json): Promise<void> {
+    const args = this.#configuration(configuration)
+    validateEnvironment(args.environment ?? [])
+    if (args.terminal) {
+      Pty.dimensions(args.terminal.cols, args.terminal.rows)
+      if (args.url || args.recipient) throw new Refusal('A terminal provides a shared screen, not an HTTP application URL or a JSONL recipient')
+    }
+    if (args.url && this.#computer.sandboxed) throw new Refusal('This sandbox publishes no HTTP ports. Use a stdio service or the retained-content serve Tool; no process was started.')
+    if (args.recipient) {
+      this.#connection().validate(args.recipient)
+    }
+    if ((!args.command && !args.program) || args.command !== undefined && (!args.command || args.command.includes('\0')) || args.args?.some(arg => arg.includes('\0'))) throw new Error('Supply a command or a captured program; process arguments must not contain NUL bytes')
+    if (args.program) {
+      // A root that is not a retained directory snapshot names nothing to materialize.
+      const bytes = await this.#content.export(args.program.root, directoryBundleLimits).catch(error => {
+        if (error instanceof Error && error.message.startsWith('Unknown value')) throw new Error(`No retained directory at ${args.program!.root}. program.root is the root returned by import_directory for the program's files; a composition root, a prepared root or a workspace path does not identify one. Nothing was started.`)
+        throw error
+      })
+      programEntry(bytes, args.program.entry, args.command === undefined)
+    }
+    if (args.url) {
+      const url = new URL(args.url)
+      if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !url.port || url.username || url.password) throw new Error('Service UI must use a loopback HTTP URL')
+    }
+    await this.#workspace.directory(args.cwd ?? '.')
+  }
+  async start(id: string, configuration: Json, signal: AbortSignal): Promise<ServiceHandle> {
+    const args = this.#configuration(configuration)
+    const cwd = await this.#workspace.directory(args.cwd ?? '.')
+    const program = args.program ? await materializeProgram(await this.#content.export(args.program.root, directoryBundleLimits), args.program.entry, args.command === undefined, signal) : undefined
+    let process: ProcessHandle
+    try { process = await this.#computer.own(id, {command: args.command ?? program!.entry,
+      args: [...(program && args.command ? [program.entry] : []), ...(args.args ?? [])], cwd, timeout: null, bytes: processIOBytes, inputBytes: processIOBytes,
+      ...(program ? {program: program.directory} : {}), ...(args.terminal ? {terminal: args.terminal} : {})}, args.environment,
+      signal, program ? dirname(program.directory) : undefined)
+    } catch (error) {
+      if (error instanceof OwnerUnavailable) throw new ServiceUncertain(error.message)
+      await program?.close(); throw error
+    }
+    return this.#handle(id, configuration, signal, process, this.#computer.durable ? undefined : program?.close)
+  }
+}

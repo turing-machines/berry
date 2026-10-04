@@ -1,3 +1,6 @@
+import {Computer} from '../components/computer/computer.ts'
+import {HttpServiceDriver} from '../composition/http-service.ts'
+import {ProcessServiceDriver} from '../components/computer/service.ts'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {mkdtemp, rm, writeFile, mkdir} from 'node:fs/promises'
@@ -62,7 +65,7 @@ test('a non-native loader supplies static UI and HTTP hosting through the common
   load.describe = (read, root) => ({resources: (read(root) as {files: typeof resources}).files,
     interfaces: [{name: 'document', title: 'Document', fallback: 'Independent format', format: 'html', index: 'file:///index.html', actions: []}]})
   const machine = await compose(new MemoryStore(), [], 1, {load}), clock = new SystemClock()
-  const ui = new UIHost(machine, clock), hosting = new Hosting(machine, clock)
+  const ui = new UIHost(machine, clock), hosting = new Hosting(machine, clock, [new HttpServiceDriver(machine, clock)])
   t.after(async () => {await hosting.services.close(); await ui.close(); await machine.close()})
   const prepared = await machine.prepare(exportBundle(memory, root), [])
   const selection = await machine.selectInstallation('document', 0, prepared)
@@ -150,7 +153,7 @@ export default async (input, tools, context) => {
   assert.equal(readComposition(ref => graph.memory.get(ref), graph.root).routines.length, 2)
   let hosting!: Hosting
   const machine = await compose(new MemoryStore(), machine => {
-    hosting = new Hosting(machine, clock, workspace, process.env.SystemRoot ? {SystemRoot: process.env.SystemRoot} : {})
+    hosting = new Hosting(machine, clock, [new HttpServiceDriver(machine, clock), new ProcessServiceDriver(machine, clock, workspace, new Computer(process.env.SystemRoot ? {SystemRoot: process.env.SystemRoot} : {}, clock))])
     return hosting.bindings
   }, 2, {load: compositionLoader(new ModelCatalog([]), ['start_service'], runtime)})
   t.after(async () => {await hosting.services.close(); await machine.close(); await runtime.close(); await workspace.close(); await rm(directory, {recursive: true, force: true})})

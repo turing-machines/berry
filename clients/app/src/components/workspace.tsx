@@ -18,12 +18,17 @@ import {InstanceView, OfferView, OpenInstanceWindow} from './instance-view.tsx'
 import {WorkArea} from './work-area.tsx'
 import {Notifications, useNotifications} from './notifications.tsx'
 import type { SurfaceReference } from '../../../../machine/ui/content.ts'
+import {ComponentSettings, ComponentViewPane} from './component-settings.tsx'
+import type {ComponentSnapshot} from '../../../../machine/components.ts'
+import type {InstalledComponentView} from '../../../../machine/ui/components.ts'
 
 export function Workspace({ conversation, api, environment, disconnect }: { conversation: Conversation; api: Api; environment: Environment; disconnect(): void }) {
   const state = useSyncExternalStore(conversation.subscribe, conversation.snapshot)
   const dedicated = environment.presentation.dedicated
   const { color, mode, setMode, error: themeError } = useTheme()
-  const [place, setPlace] = useState<'instance' | 'agents' | 'settings' | 'service' | 'resources' | 'surface' | 'notifications'>('instance')
+  const [place, setPlace] = useState<'instance' | 'agents' | 'settings' | 'service' | 'resources' | 'surface' | 'notifications' | 'component'>('instance')
+  const [componentView, setComponentView] = useState<InstalledComponentView>()
+  const components = useResource<ComponentSnapshot>(api, 'components', !dedicated && (state.resources?.includes('components') ?? false))
   const [surface, setSurface] = useState<SurfaceReference>()
   const [offer, setOffer] = useState<InterfaceOffer>()
   const surfaces = useResource<{items: SurfaceView[]; offers?: InterfaceOffer[]; pending: {id: string; error: string}[]}>(api, 'ui', !dedicated && (state.resources?.includes('ui') ?? false))
@@ -100,9 +105,15 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
         <View style={{ alignItems: 'center' }}><Button label="Settings" icon="settings-outline" compact selected={place === 'settings'} onPress={() => setPlace('settings')} /><Text style={{ fontSize: 10, fontWeight: '600', color: place === 'settings' ? color.accent : color.muted }}>Settings</Text></View>
       </View>
     </View>}
-    {place === 'notifications' ? <Notifications api={api} feed={notifications} /> : place === 'resources' ? <ScrollView style={{flex: 1}} contentContainerStyle={{width: '100%', maxWidth: 760, alignSelf: 'center', padding: 28, gap: 18}}>
+    {place === 'component' && componentView ? <ComponentViewPane key={`${componentView.owner}/${componentView.revision}/${componentView.id}`} api={api} view={componentView} close={() => setPlace('resources')} />
+      : place === 'notifications' ? <Notifications api={api} feed={notifications} /> : place === 'resources' ? <ScrollView style={{flex: 1}} contentContainerStyle={{width: '100%', maxWidth: 760, alignSelf: 'center', padding: 28, gap: 18}}>
       <Text style={{color: color.ink, fontSize: 24, fontWeight: '600'}}>Resources</Text>
       <Text style={{color: color.secondary, lineHeight: 21}}>Inspect work and reopen its views. Closing a view keeps its work running.</Text>
+      {!!components.value?.activation.views.length && <Text style={{color: color.ink, fontSize: 18}}>Component views</Text>}
+      {(components.value?.activation.views ?? []).map(view => <View key={`${view.owner}/${view.id}`} style={{gap: 8}}>
+        <Button label={`Open ${view.title}`} disabled={!view.available} onPress={() => {setComponentView(view); setPlace('component')}} />
+        {!!view.reason && <Text style={{color: color.danger}}>{view.reason}</Text>}
+      </View>)}
       {!!surfaces.value?.items.length && <Text style={{color: color.ink, fontSize: 18}}>Interfaces</Text>}
       {(surfaces.value?.items ?? []).map(item => <View key={item.surface} style={{padding: 20, gap: 10, borderRadius: 16, borderWidth: 1, borderColor: color.border}}>
         <Text style={{color: color.ink, fontWeight: '600'}}>{item.title}</Text>
@@ -186,6 +197,7 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
         {!!themeError && <Text style={{ color: color.danger }}>{themeError}</Text>}
       </View>
       <View style={{ gap: 8 }}><Text style={{ color: color.secondary, fontSize: 13 }}>Machine</Text><Text selectable style={{ color: color.muted, fontSize: 12 }}>{state.machineId ?? 'Not connected'}</Text></View>
+      {state.resources?.includes('components') && <ComponentSettings api={api} />}
       <View style={{ alignItems: 'flex-start' }}><Button label="Disconnect" icon="log-out-outline" disabled={!!state.resetting} onPress={disconnect} /></View>
       {state.resettable && <View style={{ gap: 10, maxWidth: 560, borderTopWidth: 1, borderColor: color.border, paddingTop: 24 }}>
         <Text style={{ color: color.danger, fontSize: 16, fontWeight: '600' }}>Reset machine</Text>

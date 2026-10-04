@@ -26,7 +26,7 @@ export default function(input) { return 'READY' }
   t.after(async () => {await schedules.close(); await machine.close(); await code.close()})
   const config: ScheduleConfiguration = {name: 'Monitor', root, entry: 'monitor', start: 1000, interval: 1000, until: 100000, maxRuns: 3, missed: 'latest',
     limits: {calls: 0, steps: 2, concurrency: 1, timeout: 10000}}
-  const first = await schedules.create(config, 'one') as any
+  const first = await schedules.create(config, 'one', {kind: 'host', permissions: []}) as any
   const declaration = await machine.state!.get('machine.schedules', 'entries')
   assert.ok(importBundle(await machine.export(address(declaration.value))).memory.has(root))
   await schedules.tick()
@@ -42,7 +42,7 @@ export default function(input) { return 'READY' }
   await schedules.pause(first.id)
   assert.equal(machine.executions[2]!.outcome, null, 'Pausing does not cancel accepted work')
   clock.time = 27000; await schedules.tick(); assert.equal(machine.executions.length, 3)
-  const again = await schedules.create(config, 'one') as any
+  const again = await schedules.create(config, 'one', {kind: 'host', permissions: []}) as any
   assert.equal(again.id, first.id)
   // Roll only the schedule projection back to the pending claim. The Control
   // receipt is retained, modelling failure between start and schedule settle.
@@ -67,7 +67,7 @@ test('skip missed intervals and expiry admit no work, including pending claims w
   const schedules = new Schedules(machine, clock)
   t.after(async () => {await schedules.close(); await machine.close(); await code.close()})
   await schedules.create({name: 'Monitor', root, entry: 'main', start: 1000, interval: 1000, until: 10000, maxRuns: 2, missed: 'skip',
-    limits: {calls: 0, steps: 2, concurrency: 1, timeout: 1000}}, 'one')
+    limits: {calls: 0, steps: 2, concurrency: 1, timeout: 1000}}, 'one', {kind: 'host', permissions: []})
   clock.time = 5000; await schedules.tick(); assert.equal(machine.executions.length, 0)
   clock.time = 10000; await schedules.tick()
   assert.equal((await schedules.read() as any).items[0].status, 'completed')
@@ -84,7 +84,7 @@ test('lost acknowledgements on occurrence start or settlement recover one receip
       const root = await machine.prepare(buildComposition([{path: 'main.md', content: '---\nname: main\ndescription: Monitor\nlanguage: javascript\n---\nexport default function(input) { return "READY" }'}], 'main'), [])
       const schedules = new Schedules(machine, clock)
       await schedules.create({name: 'Monitor', root, entry: 'main', start: 1000, interval: 10000, until: 100000, maxRuns: 1, missed: 'latest',
-        limits: {calls: 0, steps: 2, concurrency: 1, timeout: 5000}}, 'one')
+        limits: {calls: 0, steps: 2, concurrency: 1, timeout: 5000}}, 'one', {kind: 'host', permissions: []})
       store.failAt = machine.revision + boundary; store.after = after
       await assert.rejects(schedules.tick(), /Injected|unavailable/)
       const records = await Array.fromAsync(store.read())

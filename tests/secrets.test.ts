@@ -1,3 +1,5 @@
+import {HttpServiceDriver} from '../composition/http-service.ts'
+import {ProcessServiceDriver} from '../components/computer/service.ts'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {mkdtemp, mkdir, readFile, rm, writeFile} from 'node:fs/promises'
@@ -5,8 +7,8 @@ import {existsSync} from 'node:fs'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {SecretVault, SecretGuard, validateEnvironment} from '../adapters/secrets/vault.ts'
-import {Computer} from '../adapters/computer/computer.ts'
-import {Processes} from '../adapters/computer/processes.ts'
+import {Computer} from '../components/computer/computer.ts'
+import {Processes} from '../components/computer/processes.ts'
 import {Workspace} from '../adapters/workspace/workspace.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {Hosting} from '../composition/hosting.ts'
@@ -57,7 +59,7 @@ test('commands and services share credential injection and filtered output; deni
   await vault.set('DENIED', secret + '-denied', ['mcp:https://example.com/mcp'])
   const computer = new Computer({PATH: process.env.PATH ?? '', ...(process.env.SystemRoot ? {SystemRoot: process.env.SystemRoot} : {})}, clock, vault)
   const processes = new Processes(workspace, {}, clock, computer)
-  const machine = await compose(new MemoryStore(), [], 1), hosting = new Hosting(machine, clock, workspace, {}, [], undefined, computer)
+  const machine = await compose(new MemoryStore(), [], 1), hosting = new Hosting(machine, clock, [new HttpServiceDriver(machine, clock), new ProcessServiceDriver(machine, clock, workspace, computer, [])], [])
   t.after(async () => {await hosting.resource.close?.(); await machine.close(); await processes.close(); await workspace.close(); await rm(directory, {recursive: true, force: true})})
   const fragments: unknown[] = []
   const result = await processes.exec({command: process.execPath, args: ['-e', 'const value=process.env.TOKEN;process.stdout.write(value.slice(0,5));setTimeout(()=>process.stdout.write(value.slice(5)+":ok"),10)'],

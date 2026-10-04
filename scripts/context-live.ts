@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process'
 import { setTimeout } from 'node:timers/promises'
 import { DatabaseSync } from 'node:sqlite'
 import { stringify } from 'yaml'
-import { components } from '../composition/components.ts'
+import { HostComponents } from '../composition/components.ts'
 import { buildAssembly, openAssembly, checkAssembly } from '../composition/assembly.ts'
 
 // Paid acceptance across actual process exit. The low threshold exercises the
@@ -17,10 +17,10 @@ const model = 'deepseek/deepseek-v4-flash'
 if (mode === 'worker') {
   if (!directory || !process.env.OPENROUTER_API_KEY) throw new Error('Missing worker inputs')
   const state = join(directory, 'machine.sqlite')
-  const installed = await components({ workspace: join(directory, 'project'), state,
-    environment: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8' } })
+  const installed = await new HostComponents({ workspace: join(directory, 'project'), state,
+    environment: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8' } }).open()
   let requests = 0
-  const {machine, assembly} = await openAssembly(state, await buildAssembly(join(directory, 'assembly.yaml')), installed.bindings, { openrouter: process.env.OPENROUTER_API_KEY }, (url, init) => {
+  const {machine, assembly} = await openAssembly(state, await buildAssembly(join(directory, 'assembly.yaml')), installed, { openrouter: process.env.OPENROUTER_API_KEY }, (url, init) => {
     if (++requests > 16) throw new Error('Provider request allowance exceeded')
     assert.equal(JSON.parse(String(init?.body)).model, model)
     return fetch(url, init)

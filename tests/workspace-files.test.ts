@@ -6,7 +6,9 @@ import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { Workspace } from '../adapters/workspace/workspace.ts'
 import { fileTools } from '../adapters/workspace/files.ts'
-import { components } from '../composition/components.ts'
+import {compose} from '../composition/compose.ts'
+import {MemoryStore} from '../adapters/stores/memory.ts'
+import { HostComponents } from '../composition/components.ts'
 import type { Json } from '../machine/memory/value.ts'
 
 const signal = new AbortController().signal
@@ -272,15 +274,21 @@ test('file paths refuse escape, symlinks, root replacement and invalid or oversi
 
 test('host composition requires workspace separation from storage and pins physical resources', async t => {
   const f = await fixture(t)
-  assert.equal((await components()).bindings.some(binding => binding.id === 'exec'), false)
-  await assert.rejects(() => components({ workspace: f.root, state: join(f.root, 'state.sqlite'), environment: {} }), /outside/)
+  const bind = async (host: HostComponents) => {
+    const machine = await compose(new MemoryStore(), owner => host.bind(owner, [], {version: 'fixture', entries: () => []}), 1)
+    t.after(async () => {await host.close(); await machine.close()})
+    return machine.targets
+  }
+  assert.equal((await bind(await new HostComponents(undefined, undefined, ['exec']).open())).some(binding => binding.id === 'exec'), false)
+  await assert.rejects(() => new HostComponents({ workspace: f.root, state: join(f.root, 'state.sqlite'), environment: {} }).open(), /outside/)
   await symlink(f.root, join(f.root, 'alias'), 'junction')
-  await assert.rejects(() => components({ workspace: f.root, state: join(f.root, 'alias', 'state.sqlite'), environment: {} }), /outside/)
-  const first = await components({ workspace: f.root, state: `${f.root}.sqlite`, environment: { PATH: '/bin' } })
-  const second = await components({ workspace: f.root, state: `${f.root}.sqlite`, environment: { PATH: '/usr/bin' } })
+  await assert.rejects(() => new HostComponents({ workspace: f.root, state: join(f.root, 'alias', 'state.sqlite'), environment: {} }).open(), /outside/)
+  const first = await new HostComponents({ workspace: f.root, state: `${f.root}.sqlite`, environment: { PATH: '/bin' } }, undefined, ['exec', 'read_text_file']).open()
+  const second = await new HostComponents({ workspace: f.root, state: `${f.root}.sqlite`, environment: { PATH: '/usr/bin' } }, undefined, ['exec', 'read_text_file']).open()
   t.after(async () => { await first.close(); await second.close() })
-  assert.notEqual(first.bindings.find(b => b.id === 'exec')!.version, second.bindings.find(b => b.id === 'exec')!.version)
-  assert.equal(first.bindings.find(b => b.id === 'read_text_file')!.version, second.bindings.find(b => b.id === 'read_text_file')!.version)
+  const firstBindings = await bind(first), secondBindings = await bind(second)
+  assert.notEqual(firstBindings.find(b => b.id === 'exec')!.version, secondBindings.find(b => b.id === 'exec')!.version)
+  assert.equal(firstBindings.find(b => b.id === 'read_text_file')!.version, secondBindings.find(b => b.id === 'read_text_file')!.version)
 })
 
 test('deletion is a recorded workspace operation bounded like every other', async t => {

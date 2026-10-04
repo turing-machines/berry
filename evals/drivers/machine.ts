@@ -2,7 +2,7 @@ import {randomBytes} from 'node:crypto'
 import {join, isAbsolute, relative} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
 import {assemblyComponents, buildAssembly, openAssembly, startAssembly} from '../../composition/assembly.ts'
-import {components} from '../../composition/components.ts'
+import {HostComponents} from '../../composition/components.ts'
 import {Host} from '../../composition/host.ts'
 import {SystemClock} from '../../adapters/clock/system.ts'
 import {Api, type Execution} from '../../clients/shared/api.ts'
@@ -15,7 +15,7 @@ import {sourcePath} from '../snapshot.ts'
 export class MachineDriver {
   readonly #context: TrialContext
   readonly #bytes: Uint8Array
-  #components: Awaited<ReturnType<typeof components>> | undefined
+  #components: HostComponents | undefined
   #host: Host | undefined
   #api: Api | undefined
   #roots = new Set<string>()
@@ -35,12 +35,12 @@ export class MachineDriver {
   }
   async #open() {
     const state = join(this.#context.directory, 'machine.sqlite')
-    this.#components = await components({workspace: this.#context.workspace, state, environment: {PATH: process.env.PATH ?? ''},
-      ...(process.env.SERPER_API_KEY ? {web: {serperKey: process.env.SERPER_API_KEY}} : {})}, undefined, assemblyComponents(this.#bytes))
+    this.#components = await new HostComponents({workspace: this.#context.workspace, state, environment: {PATH: process.env.PATH ?? ''},
+      ...(process.env.SERPER_API_KEY ? {web: {serperKey: process.env.SERPER_API_KEY}} : {})}, undefined, assemblyComponents(this.#bytes)).open()
     const keys = {...(process.env.OPENROUTER_API_KEY ? {openrouter: process.env.OPENROUTER_API_KEY} : {}),
       ...(process.env.ANTHROPIC_API_KEY ? {anthropic: process.env.ANTHROPIC_API_KEY} : {})}
     const resource = this.#components
-    const {machine, assembly} = await openAssembly(state, this.#bytes, resource.bind, keys, fetch, resource.code, resource.environment, resource.files)
+    const {machine, assembly} = await openAssembly(state, this.#bytes, resource, keys, fetch, resource.code, undefined, resource.files)
     try {
       const executionId = await startAssembly(machine, assembly, Date.now())
       const token = randomBytes(32).toString('hex')

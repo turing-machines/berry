@@ -1,0 +1,84 @@
+
+# Public web adapters
+
+`web_search`, `web_fetch` and `web_preview` are ordinary granted Tools.
+They return values; Control owns call admission, recording and recovery. They do
+not write directly to Memory, change an agent's context or introduce a scheduler.
+The assistant, task worker and Agent Builder declare these dependencies explicitly.
+
+## Boundaries
+
+`PublicHttp` owns anonymous public HTTP transport. Each DNS answer and redirect
+is checked, and the chosen address is pinned for the connection. URLs require
+HTTP(S), standard ports and no credentials. Local/private/reserved addresses,
+HTTPS downgrades and more than five redirects are refused. The browser and
+explicit process capabilities remain the paths for local services and interaction.
+No cookie jar, environment proxy, JavaScript execution or hidden retry is used.
+One 30-second allowance covers DNS, redirects and the entire body, further bounded
+by the accepted call's cancellation/deadline. Both compressed and decoded bytes
+are bounded at 1 MiB; incomplete or oversized bodies are errors, never downloads.
+
+HTML uses `html-to-text` and `htmlparser2`, with no active content execution.
+Links resolve against the final URL; data/blob/script URLs cannot flood model
+context. The readable text view is capped at 24,000 characters, with explicit
+`truncated` and original text `characters`. This is a presentation of a fetched
+page, not a full DOM, model summary or a classifier input compression mechanism.
+To retain complete response bytes, pass `to`. The ordinary Workspace publication
+law owns parent creation, path checks, size limits and version comparison, for
+both text and binary files. HTTP errors/challenges are never written as files.
+`format: media` returns native media parts; binary without it returns metadata.
+HEAD does not consume or save a body. There is no PDF/document parsing claim.
+
+Search implements a small provider contract with a stable result shape. Serper is
+selected when the host receives `SERPER_API_KEY`; otherwise DuckDuckGo's documented
+HTML interface is used. Failure never silently selects another provider. DDG
+challenges or unexpected HTML are errors, not successful empty searches. Search
+snippets are discovery evidence; the caller should fetch sources to verify claims.
+Serper's key remains host-owned and goes only to its pinned HTTPS endpoint;
+redirects are disabled. Raw provider exceptions and error bodies are not exposed.
+The desktop passes this optional environment credential over its existing private
+boot IPC, without writing it to `host.json` or passing it to workspace processes.
+
+Preview metadata supports Open Graph, Twitter metadata, title/description, JSON
+oEmbed HTML-link discovery and YouTube's known oEmbed endpoint. Only title, author
+and thumbnail metadata are used. Provider HTML never executes. Thumbnail bytes
+must have a supported raster signature and are returned as native media, never a
+third-party client URL. A failed optional thumbnail leaves useful metadata intact.
+`web_preview` returns content; UI publication remains `show_ui`/installed renderers.
+This does not add automatic chat link cards or load third-party URLs merely because
+they appear in a conversation.
+
+Read-only fetches/previews can be re-observed by the Tool recovery hook after an
+interrupted call. A fresh observation can differ from the lost response. Terminal
+results are never fetched again. Downloads and possibly billable searches have no
+automatic recovery replay. Uncertain publication remains unknown, as for other
+workspace writes. There is no remote cloud adapter or legacy secret interpolation.
+Authenticated arbitrary web requests require a future scoped credential boundary;
+model arguments never receive raw request-header credentials in this implementation.
+
+## Evidence and dependencies
+
+The Node HTTP client is used to pin DNS while preserving TLS hostname validation;
+ordinary fetch redirect handling alone does not establish that boundary.
+The HTML libraries replace parser/rendering code, not machine contracts. Serper's
+public website and organization did not publish a maintained TypeScript SDK in
+the sources inspected on 2026-10-01; its small HTTP adapter shares this transport.
+This absence is scoped to the inspected sources, not a claim about every SDK.
+
+- [Node HTTP](https://nodejs.org/api/http.html)
+- [html-to-text](https://github.com/html-to-text/node-html-to-text)
+- [DuckDuckGo non-JavaScript search](https://duckduckgo.com/duckduckgo-help-pages/features/non-javascript)
+- [Serper](https://serper.dev/), [provider organization](https://github.com/Serper-API)
+- [Open Graph](https://ogp.me/), [oEmbed discovery](https://oembed.com/#section4)
+
+Controlled tests: `node scripts/test.ts tests/web.test.ts`. They cover redirects,
+DNS pinning, cancellation, body limits, parsing, credential isolation, downloads,
+ordinary native grants and SQLite reopening. Real network witness:
+
+```sh
+npm run eval -- run evals/scenarios/web-adapters.ts --resource eval-laptop
+```
+
+The witness creates an isolated machine/workspace, uses the ordinary owner API,
+retains full History and consumes one configured search request. It does not
+establish model research quality or universal website availability.
