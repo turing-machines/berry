@@ -5,7 +5,6 @@ models:
     - openrouter-deepseek-v4.1-flash-stream
     - openrouter-gpt-6-sol
     - openrouter-gpt-6-sol-stream
-components: []
 entry: null
 permissions:
   - openrouter-deepseek-v4.1-flash
@@ -17,3 +16,6 @@ limits:
   steps: 64
   concurrency: 2
   timeout: 240000
+capabilities: []
+packages:
+  - package: berry/openrouter@2

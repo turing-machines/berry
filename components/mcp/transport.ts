@@ -1,8 +1,8 @@
 import type {Transport} from '@modelcontextprotocol/sdk/shared/transport.js'
 import {ReadBuffer, serializeMessage} from '@modelcontextprotocol/sdk/shared/stdio.js'
 import type {JSONRPCMessage} from '@modelcontextprotocol/sdk/types.js'
-import type {Computer} from '../computer/computer.ts'
-import type {ProcessHandle, Launch} from '../computer/process.ts'
+import type {ProcessExecutor} from '../computer/contract.ts'
+import type {ProcessHandle, Launch} from '../computer/contract.ts'
 import type {Environment} from '../../adapters/secrets/vault.ts'
 
 // Official SDK framing over the same owned process used by exec and services.
@@ -11,7 +11,7 @@ export class ProcessTransport implements Transport {
   onmessage?: NonNullable<Transport['onmessage']>
   onerror?: NonNullable<Transport['onerror']>
   onclose?: NonNullable<Transport['onclose']>
-  readonly #computer: Computer
+  readonly #computer: ProcessExecutor
   readonly #launch: Launch
   readonly #environment: Environment
   readonly #admission: AbortSignal
@@ -21,7 +21,7 @@ export class ProcessTransport implements Transport {
   #closing: Promise<void> | undefined
   #started = false
 
-  constructor(computer: Computer, launch: Launch, environment: Environment, signal: AbortSignal) {
+  constructor(computer: ProcessExecutor, launch: Launch, environment: Environment, signal: AbortSignal) {
     this.#computer = computer; this.#launch = launch; this.#environment = environment; this.#admission = signal
   }
   async start(): Promise<void> {

@@ -1,8 +1,8 @@
 import type {ComponentContent} from './contracts.ts'
-import {ComponentManager, type ComponentPackage, type ComponentRecord} from '../machine/components.ts'
+import {ComponentManager, readComponentDescriptor, componentMeaning, type ComponentPackage, type ComponentRecord, type ComponentPresentation} from '../machine/components.ts'
 import {packageContent} from '../machine/package.ts'
-import {importBundle} from '../machine/memory/bundle.ts'
-import {reference} from '../machine/memory/memory.ts'
+import {importBundle, exportBundle} from '../machine/memory/bundle.ts'
+import {reference, isReference, type Reference} from '../machine/memory/memory.ts'
 import {address, immutable, type Json} from '../machine/memory/value.ts'
 import {hasKeys, isObject} from '../utils/object.ts'
 import {readPackageSource, verifyPackageBytes} from '../adapters/packages/source.ts'
@@ -15,10 +15,19 @@ import type {Clock} from '../machine/control/clock.ts'
 import {Component, type ComponentInstance} from '../machine/component.ts'
 import type {Binding} from '../machine/control/step.ts'
 import type {ComponentView} from '../machine/ui/components.ts'
-import {validateSchema, type Schema} from '../machine/control/tool-definition.ts'
+import {validateSchema, validateValue, type Schema} from '../machine/control/tool-definition.ts'
+import {programEntry} from '../adapters/workspace/program.ts'
+import {directoryBundleLimits, readDirectory} from '../adapters/workspace/directory.ts'
+
+export type ModuleDefinition = Readonly<{implementation: 'host-module-v1'; program: Reference; entry: string;
+  dependencies: readonly string[]; capabilities: readonly string[]; presentation: ComponentPresentation;
+  configuration?: Schema; defaults?: Json; optionalDependencies?: readonly string[]; contracts?: readonly string[]}>
 
 type Definition = Readonly<{implementation: 'component-v1';
   configuration?: Schema;
+  presentation?: ComponentPresentation;
+  defaults?: Json;
+  optionalDependencies?: readonly string[]; contracts?: readonly string[];
   dependencies: readonly string[];
   views?: readonly Readonly<{id: string; title: string; profile: string}>[];
   services: Readonly<Record<string, Readonly<{driver: string; configuration: Json}>>>;
@@ -29,7 +38,23 @@ export function readComponentPackage(bytes: Uint8Array, profiles: readonly Compo
   const {memory, root} = importBundle(bytes), content = packageContent(ref => memory.get(ref), root)
   if (!content.package) throw new Error('Component release requires package-v1 distribution metadata')
   const value = memory.get(content.root)
-  if (!isObject(value) || !hasKeys(value, ['implementation', 'dependencies', 'services', 'capabilities', ...('configuration' in value ? ['configuration'] : []), ...('views' in value ? ['views'] : [])]) || value.implementation !== 'component-v1'
+  if (isObject(value) && value.implementation === 'host-module-v1') {
+    if (!hasKeys(value, ['implementation', 'program', 'entry', 'dependencies', 'capabilities', 'presentation',
+      ...['configuration', 'defaults', 'contracts', 'optionalDependencies'].filter(key => key in value)])
+      || !isReference(value.program!) || typeof value.entry !== 'string' || !value.entry.endsWith('.mjs')) throw new Error('Host modules require an exact program directory and an ESM .mjs entry')
+    const bytes = exportBundle(memory, value.program.$ref, directoryBundleLimits)
+    programEntry(bytes, value.entry, false)
+    if (readDirectory(bytes).directory.children.some(child => child.name === 'berry-sdk.mjs')) throw new Error('berry-sdk.mjs is reserved for the published host SDK')
+    const definition = immutable(value) as ModuleDefinition
+    const descriptor = readComponentDescriptor({id: content.package.name, revision: root, release: reference(root), execution: 'host-module-v1',
+      dependencies: definition.dependencies, capabilities: definition.capabilities, presentation: definition.presentation,
+      ...(definition.configuration ? {configuration: definition.configuration} : {}),
+      ...(definition.optionalDependencies ? {optionalDependencies: definition.optionalDependencies} : {}),
+      ...(definition.contracts ? {contracts: definition.contracts} : {}),
+      ...(definition.defaults !== undefined ? {defaults: definition.defaults} : {})})
+    return {descriptor, definition, distribution: content.package}
+  }
+  if (!isObject(value) || !hasKeys(value, ['implementation', 'dependencies', 'services', 'capabilities', ...['configuration', 'views', 'presentation', 'defaults', 'contracts', 'optionalDependencies'].filter(key => key in value)]) || value.implementation !== 'component-v1'
     || !Array.isArray(value.dependencies) || value.dependencies.length > 32 || value.dependencies.some(item => typeof item !== 'string' || !item)
     || new Set(value.dependencies).size !== value.dependencies.length
     || !isObject(value.services) || Object.keys(value.services).length > 8 || !isObject(value.capabilities) || Object.keys(value.capabilities).length > 64)
@@ -53,9 +78,13 @@ export function readComponentPackage(bytes: Uint8Array, profiles: readonly Compo
     profile.validate(capability.definition)
   }
   const definition = immutable(value) as Definition
-  const descriptor: ComponentPackage = {id: content.package.name, revision: root, release: reference(root),
+  const descriptor = readComponentDescriptor({id: content.package.name, revision: root, release: reference(root),
     dependencies: definition.dependencies, capabilities: Object.keys(value.capabilities),
-    ...(definition.configuration ? {configuration: definition.configuration} : {})}
+    ...(definition.configuration ? {configuration: definition.configuration} : {}),
+    ...(definition.presentation ? {presentation: definition.presentation} : {}),
+    ...(definition.optionalDependencies ? {optionalDependencies: definition.optionalDependencies} : {}),
+      ...(definition.contracts ? {contracts: definition.contracts} : {}),
+    ...(definition.defaults !== undefined ? {defaults: definition.defaults} : {})})
   return {descriptor, definition, distribution: content.package}
 }
 
@@ -92,12 +121,14 @@ export class PackageComponent extends Component<BoundComponent> {
       secrets = this.#secrets, clock = this.#clock, services = this.#services
     const selected = record.selection!
     const parsed = readComponentPackage(await machine.export(selected.package.release!.$ref), profiles)
-    if (address(parsed.descriptor) !== address(selected.package)) throw new Error('Selected component descriptor does not match its retained release')
+    if (componentMeaning(parsed.descriptor) !== componentMeaning(selected.package)) throw new Error('Selected component descriptor does not match its retained release')
+    if (parsed.definition.implementation !== 'component-v1') throw new Error('This component uses a different execution profile')
     const {definition} = parsed, configuration = selected.configuration
-    if (!isObject(configuration) || Object.keys(configuration).some(key => !['services', 'connections'].includes(key))
-      || configuration.services !== undefined && !isObject(configuration.services) || configuration.connections !== undefined && !isObject(configuration.connections))
-      throw new Error('Component configuration requires named services and connections')
-    const settings = (configuration.services ?? {}) as Record<string, Json>, connections = (configuration.connections ?? {}) as Record<string, Json>
+    if (definition.configuration) validateValue(configuration, definition.configuration, '$.configuration')
+    const object = isObject(configuration) ? configuration : {}
+    if (object.services !== undefined && !isObject(object.services) || object.connections !== undefined && !isObject(object.connections))
+      throw new Error('Declared services and connections use named objects')
+    const settings = (object.services ?? {}) as Record<string, Json>, connections = (object.connections ?? {}) as Record<string, Json>
     if (Object.keys(settings).some(name => !Object.hasOwn(definition.services, name))) throw new Error('Configuration names an undeclared component service')
     const owners = new Map<string, {configuration: Json; service?: string; error?: string; opening?: Promise<void>}>()
     for (const [name, service] of Object.entries(definition.services)) {
@@ -126,7 +157,7 @@ export class PackageComponent extends Component<BoundComponent> {
           const observation = (await services!.list()).find(item => isObject(item) && item.id === owner.service)
           if (!isObject(observation) || observation.desired !== 'running' || observation.status !== 'running') throw new Error('Component service is not running; no replacement was started')
         }
-      })
+      }, configuration)
       this.#bindings.push(instance)
       const binding = instance.value
       if (binding.id !== record.id + '.' + name) throw new Error('Capability profile returned a different identity')

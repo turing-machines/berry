@@ -28,7 +28,7 @@ const site = createServer((request, response) => {
 await new Promise<void>(resolve => site.listen(0, '127.0.0.1', resolve))
 const url = `http://127.0.0.1:${(site.address() as { port: number }).port}`
 const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP', 'PATHEXT', 'LANG'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : []))
-const installed = await new HostComponents({ workspace, state, environment, browser: { headless: process.platform !== 'win32' } }).open()
+const installed = await new HostComponents({ workspace, state, environment }).open()
 let requests = 0
 const responses: number[] = []
 const { assembly, machine } = await openAssembly(state, await buildAssembly(fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url))),

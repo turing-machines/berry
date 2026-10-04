@@ -4,67 +4,6 @@ models:
     - openrouter-deepseek-v4.1-flash
     - openrouter-deepseek-v4.1-flash-stream
     - openrouter-jev
-components:
-  - web_search
-  - web_fetch
-  - web_preview
-  - get_state
-  - set_state
-  - serve
-  - ui_action
-  - submit_user_input
-  - request_user_input
-  - show_ui
-  - unpublish_ui
-  - get_instance_context
-  - get_instance_state
-  - set_instance_state
-  - update_ui
-  - send_instance_input
-  - start_service
-  - connect_service
-  - create_directory
-  - delete_path
-  - list_directory
-  - read_text_file
-  - read_media_file
-  - write_file
-  - edit_file
-  - exec
-  - list_secrets
-  - mcp
-  - mail
-  - notify
-  - write_stdin
-  - inspect_services
-  - stop_service
-  - browser_navigate
-  - browser_snapshot
-  - browser_click
-  - browser_type
-  - browser_press_key
-  - browser_select_option
-  - browser_file_upload
-  - browser_handle_dialog
-  - browser_take_screenshot
-  - browser_console_messages
-  - browser_network_requests
-  - browser_network_request
-  - get_context
-  - word-count
-  - build_agent
-  - import_package
-  - import_directory
-  - export_directory
-  - prepare_agent
-  - check_installation
-  - install_agent
-  - start_agent
-  - inspect_agent
-  - list_executions
-  - create_schedule
-  - inspect_schedules
-  - pause_schedule
 entry: agent_builder
 permissions:
   - web_search
@@ -133,5 +72,77 @@ limits:
   steps: 3072
   concurrency: 2
   timeout: 3600000
-installations:
-  agent_builder: ../bundles/agent-builder/berry.yaml
+capabilities:
+  - web_search
+  - web_fetch
+  - web_preview
+  - get_state
+  - set_state
+  - serve
+  - ui_action
+  - submit_user_input
+  - request_user_input
+  - show_ui
+  - unpublish_ui
+  - get_instance_context
+  - get_instance_state
+  - set_instance_state
+  - update_ui
+  - send_instance_input
+  - start_service
+  - connect_service
+  - create_directory
+  - delete_path
+  - list_directory
+  - read_text_file
+  - read_media_file
+  - write_file
+  - edit_file
+  - exec
+  - list_secrets
+  - mcp
+  - mail
+  - notify
+  - write_stdin
+  - inspect_services
+  - stop_service
+  - browser_navigate
+  - browser_snapshot
+  - browser_click
+  - browser_type
+  - browser_press_key
+  - browser_select_option
+  - browser_file_upload
+  - browser_handle_dialog
+  - browser_take_screenshot
+  - browser_console_messages
+  - browser_network_requests
+  - browser_network_request
+  - get_context
+  - word-count
+  - build_agent
+  - import_package
+  - import_directory
+  - export_directory
+  - prepare_agent
+  - check_installation
+  - install_agent
+  - start_agent
+  - inspect_agent
+  - list_executions
+  - create_schedule
+  - inspect_schedules
+  - pause_schedule
+packages:
+  - package: berry/local-computer@2
+  - package: berry/docker-services@1
+  - package: berry/mcp@2
+    dependencies:
+      computer: computer
+  - package: berry/resend@2
+  - package: berry/playwright-browser@1
+  - package: berry/web@2
+  - package: berry/serper@1
+  - package: berry/openrouter@2
+  - id: agent_builder
+    package: ../bundles/agent-builder/berry.yaml

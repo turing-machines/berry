@@ -9,5 +9,5 @@ export type ComponentProfile = Readonly<{
   id: string
   validate(definition: Json): void
   bind(name: string, definition: Json, connections: Readonly<Record<string, Json>>, secrets: SecretVault,
-    ready: () => Promise<void>): ComponentInstance<Binding>
+    ready: () => Promise<void>, configuration?: Json): ComponentInstance<Binding>
 }>

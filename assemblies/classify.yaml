@@ -10,5 +10,8 @@ limits:
   steps: 4
   concurrency: 1
   timeout: 60000
-installations:
-  classify-text: ../bundles/text/classify.yaml
+capabilities: []
+packages:
+  - package: berry/openrouter@2
+  - id: classify-text
+    package: ../bundles/text/classify.yaml

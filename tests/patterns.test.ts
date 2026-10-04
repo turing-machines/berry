@@ -52,7 +52,7 @@ test('both shipping assemblies retain the selector and its content closure', asy
     const graph = importBundle(await buildAssembly(path))
     const assembly = graph.memory.get(graph.root) as any
     assert.ok(!assembly.permissions.includes('choose_pattern'), 'Internal calls are not host grants')
-    const composition = readComposition(ref => graph.memory.get(ref), (assembly.installations['agent-builder'] ?? assembly.installations.agent_builder).$ref)
+    const composition = readComposition(ref => graph.memory.get(ref), assembly.packages.find((item: any) => ['agent-builder', 'agent_builder'].includes(item.id)).content.$ref)
     for (const name of ['agent_builder', 'develop']) {
       const source = composition.routines.find(item => item.definition.name === name)!
       assert.ok(toolNames(source).includes('choose_pattern'), name)

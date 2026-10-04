@@ -2,7 +2,6 @@ models:
   catalog: ../../assemblies/models.yaml
   connections:
     - openrouter-jev
-components: []
 entry: choose_pattern
 permissions:
   - openrouter-jev
@@ -11,5 +10,8 @@ limits:
   steps: 32
   concurrency: 1
   timeout: 60000
-installations:
-  choose_pattern: ../../bundles/authoring/patterns.yaml
+capabilities: []
+packages:
+  - package: berry/openrouter@2
+  - id: choose_pattern
+    package: ../../bundles/authoring/patterns.yaml

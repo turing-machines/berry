@@ -104,14 +104,68 @@ rationale, primary evidence, and decision criteria.
 
 ## Current development decision: a fresh implementation
 
+Declarative machine configuration (2026-10-04): assemblies use one flat `packages`
+list for components and behavioral bundles. `assemblies/packages.yaml` advertises
+trusted distribution releases; `assemblies/assistant.yaml` is the default new-machine
+configuration. Concrete descriptors own schema/defaults. `config` stores only
+overrides; utils/object.ts owns recursive object merge, with array/scalar/null
+replacement. `capabilities` names callable declarations, never component membership.
+Do not restore vendor imports or implicit package selection in common construction,
+the former `components`/`installations` YAML fields, or host mail/browser/MCP settings.
+Managed opening pins its initial compiled source; component initialization runs
+once and resumes interruptions. New distribution defaults cannot add packages to
+an existing machine. The `configuration` resource projects current selections
+from ComponentManager and Installations and delegates CAS changes to those owners;
+it has no duplicate mutable store. Acquired code retains explicit trust.
+An absent external Tool may retain its exact accepted callable as a refusal binding,
+keeping available work usable with a warning. That binding has no recovery method:
+unknown effects and reservations persist. Changed implementations are never
+substituted; other missing execution dependencies can still prevent exact rebinding.
+See tests/machine-configuration.test.ts, tests/partial-agent.test.ts and the isolated
+Windows evals/scenarios/machine-configuration.ts witness.
+
+UI catalog reproducibility (2026-10-04): Tailwind auto-discovery made the same
+renderer schema/client/stream produce different CSS in a checkout and a source
+snapshot. Because the exact artifact version appears in show_ui and content
+guides, that changed accepted agent dependencies. clients/ui-kit/style.css now
+disables implicit discovery and explicitly selects client.jsx and the installed
+shadcn implementation. tests/ui-catalog-build.test.ts builds clean/noisy directories
+and compares all catalog/client/stream/style bytes. Do not restore ambient source
+scanning. Actual renderer changes still require explicit acceptance; do not erase
+version checks or silently redirect historical instances. The two selected agents
+on the delivery machine were prepared again from their exact retained source and
+unchanged grants, then selected through ordinary CAS after inspecting all external
+Tool differences. Only show_ui and derived content readers changed. Original
+preparations and instances remain retained; their states are not migrated to a new
+renderer contract by this selection.
+
+Component management architecture (2026-10-04): the user requires one component
+entity, meaningful family contracts, independently distributable vendor
+implementations, package-owned metadata/settings and the complete management
+lifecycle for every current component. Berry is one vendor of Computer, Sandbox
+and Browser; remote implementations are eligible. MCP, API clients, ordinary
+code and local stacks are implementation choices. Components extend capabilities;
+behavioral bundles run through Control. Read docs/COMPONENTS.md and the current
+execution record in docs/MODULAR_PLATFORM_RESEARCH_2026_10_04.md. The tracked
+components/README.md owns the implemented SDK, execution profiles and boundaries.
+Acquired host-module-v1 code requires exact trust and exports the real Component
+subclass; it is not sandboxed. Docker sandbox is an installed owner with an exact
+optional dependency from Local Computer. MCP HTTP needs no process executor.
+Production setup imports credentials once into SecretVault, with non-secret State
+markers; removal cannot reimport the old environment key. Pending default apps
+have a separate assembly observation. Do not present old test counts or an
+unverified desktop build as completed acceptance. Preserve the existing machine's data and accepted
+bindings while migrating recognized installation records through State.
+
+
 Component ownership (2026-10-04): `machine/components.ts` owns installed component
 selections through versioned State. `Component` and `ComponentScope` own object
 activation and reverse cleanup, including partial initialization. Concrete OOP
 owners live in `components/`; their provider clients and protocol implementations
 stay with them. Host assembly constructs selected owners after reopening State;
 changed defaults cannot replace saved configuration or resurrect removals.
-Settings apply on host reopen. Built-ins currently have canonical singleton IDs;
-acquired exact packages support named instances and retained programs through
+Settings apply on host reopen. Shipped and acquired packages support named
+instances, subject to actual contributed-identity conflicts, and retained programs through
 existing Services. Installation grants nothing. Machine foundation modules and
 agent bundles remain separate owners. Mail has a provider interface with optional
 sender/inbox capabilities; Resend-specific scanning stays inside Resend. Optional
@@ -132,8 +186,8 @@ Public component contracts (2026-10-04): `components/contracts.ts`, `host.ts` an
 contracts. BindingContext supplies scoped State, Content and admitted inputs,
 never Machine or raw History; components cannot import composition. This boundary
 does not sandbox trusted host code. Independent classes register through
-HostComponents types; acquired packages select supported transcription or MCP
-HTTP profiles and explicit service drivers. Validate contributions before
+HostComponents types or the explicitly trusted host-module-v1 profile. Declarative
+packages select supported transcription or MCP HTTP profiles and service drivers. Validate contributions before
 publication and release rejected owners without disabling independent peers.
 The host validates optional view ownership, while clients decide renderer support.
 `ComponentSnapshot` distinguishes selected, applied and observed identities;
@@ -214,7 +268,7 @@ The ordinary machine starts with installed components, including Computer,
 Browser and providers. Audit all existing startup paths, not just ASR: distributed
 packages, default installations, user selections and active instances are distinct.
 Built-in and later installed capabilities share component management; defaults
-initialize only absent selections and cannot resurrect removals or overwrite an
+initialize a new machine once and cannot resurrect removals or overwrite an
 explicit revision. Keep the minimum bootstrap requirements explicit.
 
 Local inference is a separately deployable component that may be installed as a

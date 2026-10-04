@@ -1,6 +1,6 @@
 import { hasKeys, isObject } from '../../utils/object.ts'
 import { compare } from '../../utils/string.ts'
-import { UnavailableBinding } from '../control/bindings.ts'
+import { UnavailableBinding, UnavailableResource } from '../control/bindings.ts'
 import { address, immutable, type Json } from '../memory/value.ts'
 import { validateSchema, validateValue, validateInput, type Schema } from '../control/tool-definition.ts'
 import type { Binding } from '../control/step.ts'
@@ -164,7 +164,7 @@ export class ModelCatalog {
           ...(d.operation === 'generation' ? {tool_choice: d.tool_choice ?? ['auto', 'none']} : {}), reasons})
       } else candidates.push({ ...connection, settings })
     }
-    if (candidates.length === 0) throw new UnavailableBinding((denied
+    if (candidates.length === 0) throw new (denied ? UnavailableBinding : UnavailableResource)((denied
       ? 'Matching model connections are outside the supplied permissions'
       : 'No configured model satisfies the selection, settings, and required capabilities')
       + `. Allowed model declarations and mismatches: ${JSON.stringify(unavailable)}. Use provider and id exactly as declared, or select capability requirements; a connection/grant name is not a model id.`)

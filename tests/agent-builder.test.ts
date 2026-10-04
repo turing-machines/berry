@@ -86,7 +86,7 @@ test('Agent Builder is a generator, observer and classifier loop whose only code
 })
 
 test('the retained previous builder and the shared authoring library still compile', async () => {
-  const catalog = parse(readFileSync('assemblies/agent-builder.yaml', 'utf8')).components as string[]
+  const catalog = parse(readFileSync('assemblies/agent-builder.yaml', 'utf8')).capabilities as string[]
   for (const manifest of ['bundles/agent-builder-old/berry.yaml', 'bundles/authoring/berry.yaml', 'bundles/authoring/patterns.yaml'])
     assert.ok((await buildFile(manifest, catalog)).length > 0, manifest)
 })
@@ -113,8 +113,8 @@ test('the checkpoint evaluation sources are the shipped builder with scaled conn
   const directory = mkdtempSync(join(tmpdir(), 'berry-checkpoints-'))
   const {assembly, bundle} = checkpointSources(64, directory)
   const shipped = parse(readFileSync('assemblies/agent-builder.yaml', 'utf8')), generated = parse(readFileSync(assembly, 'utf8'))
-  assert.deepEqual({...generated, models: {...generated.models, catalog: shipped.models.catalog}, installations: shipped.installations}, shipped)
-  assert.equal(generated.installations.agent_builder, './agent-builder-64/berry.yaml')
+  assert.deepEqual({...generated, models: {...generated.models, catalog: shipped.models.catalog}, packages: shipped.packages}, shipped)
+  assert.equal(generated.packages.find((item: {id?: string}) => item.id === 'agent_builder').package, './agent-builder-64/berry.yaml')
   for (const file of readdirSync('bundles/agent-builder')) {
     const original = readFileSync(join('bundles/agent-builder', file), 'utf8'), copy = readFileSync(join(bundle, file), 'utf8')
     if (file === 'berry.yaml') { assert.equal(copy.replaceAll(`manifest: ${resolve('bundles')}/`, 'manifest: ../'), original); continue }

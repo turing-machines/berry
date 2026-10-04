@@ -6,7 +6,6 @@ import { ModelCatalog, type GenerationDescriptor } from '../machine/models/catal
 import type { Generation, GenerationInput, GenerationResult } from '../machine/models/generation.ts'
 import type { ToolDefinition } from '../machine/control/tool-definition.ts'
 import type { ToolResult } from '../machine/control/tool.ts'
-import { UnavailableBinding } from '../machine/control/bindings.ts'
 import { address, immutable, type Json } from '../machine/memory/value.ts'
 import { composeRoutines } from '../composition/native.ts'
 import { parseRoutine } from '../native/parse.ts'
@@ -390,7 +389,8 @@ test('composition rejects missing dependencies, duplicate IDs, ambiguous names a
   const alias = { ...echo, id: 'second' }
   assert.throws(() => composeRoutines([parseRoutine(source('tools: [echo, second]\n'))], model, [echo, alias],
     ['test-model', 'echo', 'second']).routines, /ambiguous/)
-  assert.throws(() => composeRoutines([child], model, [echo], ['test-model', 'echo', 'invented']).routines, UnavailableBinding)
+  const unusedGrant = composeRoutines([child], model, [echo], ['test-model', 'echo', 'invented']).routines[0]!
+  assert.deepEqual(unusedGrant.permissions, ['echo', 'test-model'], 'An unused absent grant neither blocks preparation nor expands actual callable authority')
   assert.equal(generation.requests.length, 0)
 })
 

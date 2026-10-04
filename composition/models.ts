@@ -1,10 +1,10 @@
+import {distribution} from './distribution.ts'
 import { isObject } from '../utils/object.ts'
 import { parseYaml } from '../utils/yaml.ts'
 import { ModelCatalog, readModelDescriptor, type ModelConnection, type ModelDescriptor, type ModelAccounting } from '../machine/models/catalog.ts'
 import { address, immutable, type Json } from '../machine/memory/value.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import type {ModelProvider} from '../machine/models/provider.ts'
-import {modelProviders} from './model-providers.ts'
 
 type CatalogDeclaration = Readonly<{ models: readonly ModelDescriptor[]; preference: readonly string[] }>
 type Keys = Readonly<Record<string, string | undefined>>
@@ -18,11 +18,11 @@ function providersById(providers: readonly ModelProvider[]) {
   return result
 }
 
-export function parseModelCatalog(source: string, selected?: readonly string[], providers: readonly ModelProvider[] = modelProviders): CatalogDeclaration {
+export function parseModelCatalog(source: string, selected?: readonly string[], providers: readonly ModelProvider[] = distribution.providers): CatalogDeclaration {
   return readModelCatalog(parseYaml(source, 'Invalid model catalog YAML'), selected, providers)
 }
 
-export function readModelCatalog(value: unknown, selected?: readonly string[], providers: readonly ModelProvider[] = modelProviders): CatalogDeclaration {
+export function readModelCatalog(value: unknown, selected?: readonly string[], providers: readonly ModelProvider[] = distribution.providers): CatalogDeclaration {
   const supplied = providersById(providers)
   const data = immutable(value) as Record<string, Json>
   if (!isObject(data)
@@ -33,8 +33,7 @@ export function readModelCatalog(value: unknown, selected?: readonly string[], p
     // The YAML continues to own the model's settings and operational defaults.
     const model = value as Record<string, Json>
     const provider = isObject(model) && typeof model.provider === 'string' ? supplied.get(model.provider) : undefined
-    if (!provider) throw new Error('Model provider is not installed')
-    return readModelDescriptor(provider.normalize ? provider.normalize(value) : value)
+    return readModelDescriptor(provider?.normalize ? provider.normalize(value) : value)
   })
   const ids = new Set(descriptors.map(d => d.connection))
   const preference = data.preference
@@ -48,7 +47,7 @@ export function readModelCatalog(value: unknown, selected?: readonly string[], p
 }
 
 export function connectModels(data: CatalogDeclaration, keys: Keys, send: typeof fetch, required = false, accounting?: ModelAccounting,
-  providers: readonly ModelProvider[] = modelProviders): ModelCatalog {
+  providers: readonly ModelProvider[] = distribution.providers): ModelCatalog {
   const supplied = providersById(providers)
   const connections: ModelConnection[] = []
   for (const descriptor of data.models) {
@@ -67,6 +66,6 @@ export function connectModels(data: CatalogDeclaration, keys: Keys, send: typeof
   return new ModelCatalog(connections, data.preference.filter(id => available.has(id)), accounting)
 }
 
-export function models(source: string, keys: Keys, send: typeof fetch, selected?: readonly string[], providers: readonly ModelProvider[] = modelProviders): ModelCatalog {
+export function models(source: string, keys: Keys, send: typeof fetch, selected?: readonly string[], providers: readonly ModelProvider[] = distribution.providers): ModelCatalog {
   return connectModels(parseModelCatalog(source, selected, providers), keys, send, selected !== undefined, undefined, providers)
 }

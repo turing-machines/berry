@@ -1,0 +1,88 @@
+import type {Machine} from '../machine/machine.ts'
+import type {ComponentManager} from '../machine/components.ts'
+import type {Clock} from '../machine/control/clock.ts'
+import type {Resource} from '../server/resource.ts'
+import {isReference} from '../machine/memory/memory.ts'
+import {isObject, hasKeys} from '../utils/object.ts'
+import type {Json} from '../machine/memory/value.ts'
+import {distribution, readPackageRequests} from './distribution.ts'
+import {assemblyConfiguration} from './assembly.ts'
+
+// Configuration is a projection of the existing authoritative selections. It
+// never mirrors them into a second file or creates another installation journal.
+// Component activation and behavioral preparation retain their own contracts.
+export class MachineConfiguration implements Resource {
+  readonly name = 'configuration'
+  readonly #machine: Machine
+  readonly #components: ComponentManager
+  readonly #clock: Clock
+  constructor(machine: Machine, components: ComponentManager, clock: Clock) {
+    this.#machine = machine; this.#components = components; this.#clock = clock
+  }
+  async read(signal: AbortSignal): Promise<Json> {
+    signal.throwIfAborted()
+    const source = await this.#machine.state!.get('machine.configuration', 'source')
+    const initial = isReference(source.value) ? assemblyConfiguration(await this.#machine.export(source.value.$ref)).packages : []
+    const packages: Json[] = [], versions: Record<string, number> = Object.create(null)
+    for (const record of await this.#components.list()) {
+      versions[record.id] = record.version
+      const selected = record.selection
+      if (!selected) continue
+      packages.push({package: distribution.selector(selected.package.id, selected.package.revision) ?? selected.package.id + '@' + selected.package.revision,
+        ...(record.id === selected.package.id ? {} : {id: record.id}),
+        ...(selected.enabled ? {} : {enabled: false}),
+        ...(selected.configuration === undefined ? {} : {config: selected.configuration}),
+        ...(Object.keys(selected.dependencies).length ? {dependencies: selected.dependencies} : {}),
+        ...(selected.trusted === undefined ? {} : {trusted: selected.trusted})})
+    }
+    for (const selected of this.#machine.selections) {
+      versions[selected.id] = selected.version
+      if (!selected.root) continue
+      // Retained roots pin exact application bytes, including locally built
+      // applications without a published package name or release label.
+      packages.push({id: selected.id, package: selected.root,
+        ...(selected.preparation ? {preparation: selected.preparation} : {})})
+    }
+    for (const request of initial) {
+      if (!request.content && !distribution.manifest(request.package) && !/^[./]/.test(request.package)) continue
+      const id = request.id ?? request.package.slice(0, request.package.lastIndexOf('@')).split('/').at(-1)!
+      const {content: _content, ...configured} = request
+      if (!this.#machine.selections.some(item => item.id === id)) packages.push({...configured, id})
+    }
+    const declaration = isReference(source.value) ? await this.#machine.value(source.value.$ref) : undefined
+    return {configuration: {packages, ...(isObject(declaration) && declaration.entry !== null ? {entry: declaration.entry!} : {})}, versions,
+      application: 'next-host-open'}
+  }
+  async send(input: Json, signal: AbortSignal): Promise<Json> {
+    signal.throwIfAborted()
+    if (!isObject(input) || !hasKeys(input, ['id', 'version', 'selection']) || typeof input.id !== 'string'
+      || !Number.isSafeInteger(input.version) || Number(input.version) < 0)
+      throw new Error('Select {id, version, selection}. Read the current instance version first; null removes it.')
+    const id = input.id, version = Number(input.version)
+    const current = await this.#components.read(id)
+    if (input.selection === null) {
+      if (current.version) await this.#components.select(id, version, null, signal)
+      else await this.#machine.selectInstallation(id, version, null)
+    } else if (isObject(input.selection) && typeof input.selection.package === 'string' && input.selection.package.startsWith('sha256:')) {
+      if (!hasKeys(input.selection, ['package'], ['preparation'])) throw new Error('Retained content selects package and optional exact preparation')
+      const root = input.selection.package, preparation = input.selection.preparation
+      if (preparation !== undefined && (typeof preparation !== 'string' || !this.#machine.installations.some(item => item.root === preparation
+        && (item.installation.package?.$ref ?? item.installation.composition.$ref) === root))) throw new Error('Preparation does not belong to the selected content')
+      await this.#machine.selectInstallation(id, version, preparation as string | undefined ?? root)
+    } else {
+      const request = readPackageRequests([input.selection])[0]!
+      if (request.id !== undefined && request.id !== id) throw new Error('Selection cannot change its instance identity')
+      const at = request.package.lastIndexOf('@'), published = distribution.component(request.package)?.package
+      const pkg = published ?? this.#components.packages.find(item => item.id === request.package.slice(0, at) && item.revision === request.package.slice(at + 1))
+      if (!pkg) throw new Error('Acquire the exact package and prepare behavioral content before selecting it')
+      await this.#components.select(id, version, {package: pkg.id, revision: pkg.revision, enabled: request.enabled ?? true,
+        ...(request.config === undefined ? {} : {configuration: request.config}),
+        ...(request.dependencies === undefined ? {} : {dependencies: request.dependencies}),
+        ...(request.trusted === undefined ? {} : {trusted: request.trusted})}, signal)
+    }
+    return this.read(signal)
+  }
+  async *subscribe(signal: AbortSignal) {
+    while (!signal.aborted) {yield await this.read(signal); await this.#clock.wait(1000, signal)}
+  }
+}

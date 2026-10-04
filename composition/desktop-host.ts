@@ -3,10 +3,11 @@ import { delimiter, dirname, join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { HostComponents } from './components.ts'
-import { assemblyComponents, buildAssembly, openAssembly, startAssembly } from './assembly.ts'
+import { assemblyConfiguration, buildAssembly, openAssembly, startAssembly } from './assembly.ts'
 import { Host } from './host.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { Reset } from './reset.ts'
+import {AssemblyStatus} from './assembly-status.ts'
 import {usageResource} from './usage.ts'
 import {hostConfiguration} from './host-configuration.ts'
 
@@ -41,18 +42,18 @@ try {
   do {
     await reset.complete()
     mkdirSync(workspace, { recursive: true })
-    const bytes = await buildAssembly(fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url)))
+    const bytes = await buildAssembly(process.env.BERRY_MACHINE_CONFIG ?? fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url)))
     progress('components')
-    installed = await new HostComponents({ workspace, state, environment, ...hostConfiguration(process.env), browser: {headless: false}, browserEndpoint: boot.browserEndpoint,
-      ...(boot.credentials.serper ? {web: {serperKey: boot.credentials.serper}} : {}) }, undefined, assemblyComponents(bytes)).open()
+    installed = await new HostComponents({ workspace, state, environment, ...hostConfiguration(process.env), browserEndpoint: boot.browserEndpoint,
+      credentials: ['openrouter', 'anthropic', 'serper'].flatMap(component => boot.credentials[component] ? [{component, name: 'imported.' + component, destination: (component === 'serper' ? 'search:' : 'model:') + component, value: boot.credentials[component]!}] : []) }, undefined, assemblyConfiguration(bytes)).open()
     progress('assembly')
     progress('history')
-    const { machine, assembly } = await openAssembly(state, bytes, installed, boot.credentials, fetch, installed.code, undefined, installed.files, process.env.BERRY_BUDGET_USD)
+    const { machine, assembly } = await openAssembly(state, bytes, installed, {}, fetch, installed.code, undefined, installed.files, process.env.BERRY_BUDGET_USD)
     try {
       progress('restoring')
       const executionId = await startAssembly(machine, assembly, Date.now(), true)
       host = new Host(machine, { entry: assembly.entry, limits: assembly.limits, token, clientOrigin: origin,
-        ...(executionId ? { executionId } : {}) }, new SystemClock(), [...installed.resources(machine), usageResource(assembly.usage)],
+        ...(executionId ? { executionId } : {}) }, new SystemClock(), [...installed.resources(machine), new AssemblyStatus(assembly, new SystemClock()), usageResource(assembly.usage)],
       () => reset.request(machine.id, machine.generation))
     } catch (error) { await machine.close(); throw error }
     progress('services')

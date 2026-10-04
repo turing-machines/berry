@@ -5,7 +5,7 @@ import type { Part } from '../../../../machine/ports/content.ts'
 import { MediaType } from '../../../../utils/media-type.ts'
 
 declare global {
-  interface Window { berry?: { connection(): Promise<Connection | null>; configure(key: string): Promise<Connection>
+  interface Window { berry?: { connection(): Promise<Connection | null>; reopen(machineId: string): Promise<Connection>
     view: {id: string; dedicated: boolean; destination?: Destination}
     savedConnection(): Promise<Connection | null>
     saveConnection(connection: Connection | null, identity?: {machineId: string; generation: number}): Promise<void>
@@ -38,7 +38,7 @@ export const environment: Environment = {
     })
     void claim().catch(reject)
   }),
-  ...(window.berry ? { local: { connection: () => window.berry!.connection(), configure: (key: string) => window.berry!.configure(key),
+  ...(window.berry ? { local: { connection: () => window.berry!.connection(), reopen: (machineId: string) => window.berry!.reopen(machineId),
     onStartup: (listener: (state: Startup) => void) => window.berry!.onStartup(listener) } } : {}),
   request: (url, init) => fetch(url, init),
   ...(window.berry ? {notify: (notice: {title: string; text: string}) => window.berry!.notify(notice)} : {}),

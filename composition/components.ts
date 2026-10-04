@@ -4,18 +4,7 @@ import type {Machine} from '../machine/machine.ts'
 import {ComponentScope, type Component, type ComponentInstance} from '../machine/component.ts'
 import {ComponentManager, type ComponentPackage, type ComponentPlan, type ComponentObservation} from '../machine/components.ts'
 import {MachinePermissions, type PermissionSelection} from '../machine/permissions.ts'
-import {ComputerComponent} from '../components/computer/component.ts'
-import {ContainerComponent} from '../components/container/component.ts'
-import type {SandboxConfiguration} from '../components/computer/sandbox.ts'
-import {BrowserComponent} from '../components/browser/component.ts'
-import {MCPComponent} from '../components/mcp/component.ts'
-import {MCPProfile} from '../components/mcp/profile.ts'
-import {MailComponent} from '../components/mail/component.ts'
-import {WebComponent} from '../components/web/component.ts'
-import {AnthropicComponent} from '../components/anthropic/component.ts'
-import {OpenRouterComponent} from '../components/openrouter/component.ts'
-import type {MCPOptions} from '../components/mcp/client.ts'
-import type {MailConfiguration} from '../components/mail/provider.ts'
+import type {SandboxConfiguration} from '../components/sandbox/contract.ts'
 import {Workspace} from '../adapters/workspace/workspace.ts'
 import {SecretVault} from '../adapters/secrets/vault.ts'
 import {JavaScript} from '../adapters/code/javascript.ts'
@@ -24,7 +13,6 @@ import {existsSync, realpathSync, statSync} from 'node:fs'
 import {resolve, dirname, basename, relative, sep} from 'node:path'
 import {workspaceBuildInput} from './build.ts'
 import {HttpServiceDriver} from './http-service.ts'
-import {ProcessServiceDriver} from '../components/computer/service.ts'
 import {htmlRenderer, a2uiRenderer, mcpAppRenderer, jsonRenderer, type UIRenderer} from './ui-renderers.ts'
 import {UIHost} from './ui-host.ts'
 import {Hosting} from './hosting.ts'
@@ -33,28 +21,29 @@ import {Notifications} from './notifications.ts'
 import {instanceTools} from './instance.ts'
 import {stateTools} from '../machine/state.ts'
 import {contextTool} from './context.ts'
+import {migrateComponentSelections} from './component-migrations.ts'
+import {importCredentials, type CredentialImport} from './credential-import.ts'
 import {ComponentAdministration} from './component-resource.ts'
+import {MachineConfiguration} from './configuration.ts'
+import {ComponentModule, type ComponentConstructor} from '../components/module.ts'
 import {PackageComponent} from '../components/package.ts'
-import {TranscriptionProfile} from '../components/model-server/profile.ts'
 import type {ComponentProfile} from '../components/profile.ts'
 import type {Services} from '../machine/services.ts'
 import type {ComponentHost, ComponentType} from '../components/host.ts'
-import type {Json} from '../machine/memory/value.ts'
 import type {InstalledComponentView} from '../machine/ui/components.ts'
 import type {ModelProvider} from '../machine/models/provider.ts'
 import type {MachineComponents} from './component-bindings.ts'
 import type {BoundComponent, ComponentContribution} from '../components/contracts.ts'
 import {ComponentAccess} from './component-access.ts'
-import {modelProviders} from './model-providers.ts'
+import {distribution, defaultConfiguration, type HostConfiguration} from './distribution.ts'
 import {readConnectionAccess, type ConnectionAccess} from './connection-access.ts'
 import type {Resource} from '../server/resource.ts'
 import {WordCount} from '../bundles/text/word-count.ts'
 import {definition as reportDefinition, report} from '../bundles/text/report.ts'
 
 export type HostOptions = Readonly<{workspace: string; environment: Readonly<Record<string, string>>; state: string;
-  sandbox?: SandboxConfiguration; dockerEnvironment?: Readonly<Record<string, string>>; mcp?: MCPOptions;
-  mail?: readonly MailConfiguration[]; access?: ConnectionAccess; web?: Readonly<{serperKey?: string}>;
-  browserEndpoint?: string; browser?: Readonly<{headless: boolean; executablePath?: string; cdpEndpoint?: string}>}>
+  sandbox?: SandboxConfiguration; dockerEnvironment?: Readonly<Record<string, string>>;
+  access?: ConnectionAccess; credentials?: readonly CredentialImport[]; browserEndpoint?: string}>
 export type ComponentRegistration = Readonly<{targets: readonly string[]; component: Component<ComponentContribution>;
   revision?: string; providers?: readonly ModelProvider[]; steps?: readonly string[]}>
 
@@ -103,7 +92,6 @@ export class HostComponents implements MachineComponents {
   readonly providers: readonly ModelProvider[]
   readonly #options: HostOptions | undefined
   readonly #renderers: readonly UIRenderer[]
-  readonly #selected: readonly string[] | undefined
   readonly #access: ConnectionAccess
   readonly #clock = new SystemClock()
   readonly #extensions: readonly ComponentRegistration[]
@@ -112,31 +100,29 @@ export class HostComponents implements MachineComponents {
   readonly #attachments = new Map<Machine, Attachment>()
   #registered: readonly ComponentRegistration[] = []
   #packages: readonly ComponentPackage[] = []
-  #defaults: ReadonlySet<string> = new Set()
   #host: ComponentScope | undefined
   #workspace: Workspace | undefined
   #secrets: SecretVault | undefined
   #code: JavaScript | undefined
   #context: ComponentHost | undefined
   readonly #types: readonly ComponentType[]
-  readonly #initial: Readonly<Record<string, Json>>
+  readonly #configuration: HostConfiguration
   #opening: Promise<this> | undefined
   #closing: Promise<void> | undefined
 
   constructor(options?: HostOptions, renderers: readonly UIRenderer[] = [htmlRenderer, a2uiRenderer, mcpAppRenderer, jsonRenderer],
-    selected?: readonly string[], registrations: readonly ComponentRegistration[] = [], profiles: readonly ComponentProfile[] = [new TranscriptionProfile(), new MCPProfile()], types: readonly ComponentType[] = []) {
-    this.#initial = {computer: {}, mcp: options?.mcp ?? {}, mail: options?.mail ?? [], browser: options?.browser ?? {headless: true}, web: {}}
-    this.#options = options; this.#renderers = renderers; this.#selected = selected && Object.freeze([...selected])
+    configuration: HostConfiguration = {packages: defaultConfiguration.packages}, registrations: readonly ComponentRegistration[] = [], profiles: readonly ComponentProfile[] = distribution.profiles, types: readonly ComponentType[] = []) {
+    this.#configuration = configuration
+    this.#options = options; this.#renderers = renderers
     this.#access = readConnectionAccess(options?.access ?? {})
     this.#extensions = Object.freeze([...registrations])
     this.#profiles = Object.freeze([...profiles])
     if (profiles.some(profile => !profile.id) || new Set(profiles.map(profile => profile.id)).size !== profiles.length) throw new Error('Component profile IDs must be unique')
-    this.#types = Object.freeze([ComputerComponent, ContainerComponent, MCPComponent, MailComponent, BrowserComponent, WebComponent, AnthropicComponent, OpenRouterComponent, ...types])
-    this.providers = Object.freeze([...modelProviders, ...types.flatMap(type => type.providers ?? []), ...registrations.flatMap(item => item.providers ?? [])])
+    this.#types = Object.freeze([...distribution.types, ...types])
+    this.providers = Object.freeze([...distribution.providers, ...types.flatMap(type => type.providers ?? []), ...registrations.flatMap(item => item.providers ?? [])])
   }
 
-  #wants(names: readonly string[]): boolean {return this.#selected === undefined || names.some(name => this.#selected!.includes(name))}
-  #scoped(id: string) {return Object.entries(this.#access).filter(([name, scope]) => scope.component === id && this.#wants([name]))}
+  #scoped(id: string) {return Object.entries(this.#access).filter(([, scope]) => scope.component === id)}
 
   open(): Promise<this> {
     if (this.#closing) return Promise.reject(new Error('Host components are closing'))
@@ -160,7 +146,6 @@ export class HostComponents implements MachineComponents {
           ...(this.#workspace ? {workspace: this.#workspace} : {}), ...(this.#secrets ? {secrets: this.#secrets} : {}),
           ...(statePath ? {state: statePath} : {}), ...(options?.sandbox ? {sandbox: options.sandbox} : {}),
           ...(options?.dockerEnvironment ? {dockerEnvironment: options.dockerEnvironment} : {}),
-          ...(options?.web?.serperKey ? {serperKey: options.web.serperKey} : {}),
           ...(options?.browserEndpoint ? {browserEndpoint: options.browserEndpoint} : {})}
         this.#registered = this.#extensions
         this.#packages = [...this.#types.map(type => type.package), ...this.#extensions.map(item => ({id: item.component.id,
@@ -168,7 +153,7 @@ export class HostComponents implements MachineComponents {
           .map(pkg => ({...pkg, capabilities: [...pkg.capabilities, ...this.#scoped(pkg.id).map(([id]) => id)]}))
         const offered = new Set(internalNames)
         for (const item of this.#packages) for (const name of item.capabilities.filter(name => !this.#access[name])) {
-          if (offered.has(name)) throw new Error('Duplicate component contribution: ' + name)
+          if (internalNames.includes(name)) throw new Error('Reserved machine contribution: ' + name)
           offered.add(name)
         }
         for (const [name, scope] of Object.entries(this.#access)) {
@@ -176,19 +161,6 @@ export class HostComponents implements MachineComponents {
           if (!this.#packages.some(item => item.id === scope.component)) throw new Error('Connection access names an unavailable component: ' + scope.component)
         }
         if (new Set(this.#packages.map(item => item.id)).size !== this.#packages.length) throw new Error('Duplicate component package identity')
-        const defaults = new Set(this.#packages.filter(item => !item.capabilities.length || this.#wants(item.capabilities)
-          || this.#scoped(item.id).length).map(item => item.id))
-        if (options && this.#wants(['start_service'])) defaults.add('computer')
-        const include = (id: string, visiting = new Set<string>()) => {
-          if (visiting.has(id)) throw new Error('Cyclic component package dependency: ' + id)
-          const item = this.#packages.find(item => item.id === id)
-          if (!item) throw new Error('Missing component package dependency: ' + id)
-          visiting.add(id)
-          for (const dependency of item.dependencies) {defaults.add(dependency); include(dependency, visiting)}
-          visiting.delete(id)
-        }
-        for (const id of defaults) include(id)
-        this.#defaults = defaults
         this.#host = new ComponentScope(this.#registered.map(item => item.component))
         return this
       } catch (error) {
@@ -201,23 +173,28 @@ export class HostComponents implements MachineComponents {
   get code(): JavaScript {if (!this.#code) throw new Error('Host bootstrap is not open'); return this.#code}
   get files() {return this.#workspace ? workspaceBuildInput(this.#workspace) : undefined}
 
-  #construct(id: string, plan: ReadonlyMap<string, ComponentPlan>, instances: Map<string, Component<ComponentContribution>>, machine: Machine, grants: readonly string[]): Component<ComponentContribution> {
+  async #construct(id: string, plan: ReadonlyMap<string, ComponentPlan>, instances: Map<string, Component<ComponentContribution>>, machine: Machine, grants: readonly string[], implementations: ReadonlyMap<string, ComponentConstructor>): Promise<Component<ComponentContribution>> {
     if (instances.has(id)) return instances.get(id)!
     const entry = plan.get(id)
     if (!entry?.available || !entry.record.selection) throw new Error('Component dependency is unavailable: ' + id)
     const selected = entry.record.selection
-    const Type = this.#types.find(type => type.package.id === selected.package.id)
+    const Type = implementations.get(id) ?? this.#types.find(type => type.package.id === selected.package.id && type.package.revision === selected.package.revision)
     if (!Type) throw new Error('Shipped component implementation is unavailable: ' + selected.package.id)
-    // Built-in capability names and host profiles are singleton resources.
-    // Acquired packages have namespaced instances through their own contract.
-    if (id !== Type.package.id) throw new Error('This shipped component requires its canonical installation ID: ' + Type.package.id)
-    const dependencies = new Map(Object.entries(selected.dependencies).map(([role, id]) => [role, this.#construct(id, plan, instances, machine, grants)]))
-    const component = new Type({...this.#context!, access: new ComponentAccess(machine, this.#clock, id, grants)}, entry.record, dependencies)
+    const dependencies = new Map<string, Component<ComponentContribution>>()
+    for (const [role, dependency] of Object.entries(selected.dependencies)) dependencies.set(role, await this.#construct(dependency, plan, instances, machine, grants, implementations))
+    const component = new Type({...this.#context!, permissions: grants, access: new ComponentAccess(machine, this.#clock, id, grants)}, entry.record, dependencies)
+    const expected = new Set(dependencies.values())
+    if (component.id !== id || component.dependencies.length !== expected.size || component.dependencies.some(dependency => !expected.has(dependency as Component<ComponentContribution>))) {
+      await component.close()
+      throw new Error('Component constructor changed its installation identity or declared dependencies')
+    }
     instances.set(id, component)
     return component
   }
 
-  async bind(machine: Machine, grants: readonly string[], configured: ConfiguredExecutions): Promise<readonly Binding[]> {
+  async bind(machine: Machine, grants: readonly string[], configured: ConfiguredExecutions, configuration = this.#configuration): Promise<readonly Binding[]> {
+    const wants = (names: readonly string[]) => configuration.capabilities === undefined || names.some(name => configuration.capabilities!.includes(name))
+    const connectionScopes = (id: string) => this.#scoped(id).filter(([name]) => wants([name]))
     await this.open()
     if (this.#closing) throw new Error('Host components are closing')
     if (this.#attachments.has(machine)) throw new Error('Machine components are already bound')
@@ -225,9 +202,30 @@ export class HostComponents implements MachineComponents {
     const permissions = await authority.initialize(grants)
     grants = permissions.permissions
     const manager = await new ComponentManager(machine.state!, this.#packages).open()
-    await manager.defaults(this.#packages.filter(item => this.#defaults.has(item.id))
-      .map(item => ({id: item.id, selection: {package: item.id, revision: item.revision, enabled: true,
-        ...(this.#initial[item.id] !== undefined ? {configuration: this.#initial[item.id]} : {})}})))
+    const initialization = await machine.state!.get('machine.configuration', 'components')
+    const selectedPreparations = new Set(machine.selections.map(selection => selection.preparation))
+    await migrateComponentSelections(manager, this.#options?.sandbox !== undefined,
+      machine.installations.filter(item => selectedPreparations.has(item.root)).flatMap(item => item.installation.bindings),
+      !initialization.version)
+    // Existing selections (including removals) do not require the original
+    // distribution to keep advertising every initially available release.
+    // Interrupted initialization is resumed from the manager's retained list.
+    const initial = initialization.version || (await manager.list()).length ? [] : configuration.packages
+    await manager.initialize(initial.flatMap(request => {
+      if (request.content) return []
+      const at = request.package.lastIndexOf('@')
+      const type = distribution.component(request.package)
+      const pkg = type?.package ?? this.#packages.find(pkg => pkg.id === request.package.slice(0, at) && pkg.revision === request.package.slice(at + 1))
+      if (!pkg) {
+        if (distribution.manifest(request.package) || /^[./]/.test(request.package)) return []
+        throw new Error('Configured component package is unavailable: ' + request.package)
+      }
+      return [{id: request.id ?? pkg.id, selection: {package: pkg.id, revision: pkg.revision, enabled: request.enabled ?? true,
+        ...(request.config === undefined ? {} : {configuration: request.config}),
+        ...(request.dependencies === undefined ? {} : {dependencies: request.dependencies}),
+        ...(request.trusted === undefined ? {} : {trusted: request.trusted})}}]
+    }))
+    if (this.#secrets) await importCredentials(machine.state!, manager, this.#secrets, this.#options?.credentials ?? [])
     const plan = await manager.plan()
     const observations: ComponentObservation[] = [...plan].map(([id, entry]) => ({id, revision: entry.record.selection?.package.revision ?? null,
       appliedVersion: entry.record.version, status: entry.available ? 'pending' : 'unavailable', ...(entry.reason ? {reason: entry.reason} : {})}))
@@ -237,12 +235,18 @@ export class HostComponents implements MachineComponents {
       observation.status = 'failed'; observation.reason = error instanceof Error ? error.message : 'Component activation failed'
     }
     const instances = new Map<string, Component<ComponentContribution>>()
-    for (const [id, entry] of plan) if (entry.available && this.#types.some(type => type.package.id === entry.record.selection?.package.id)) {
-      try {this.#construct(id, plan, instances, machine, grants)} catch (error) {failed(id, error)}
+    const modules: ComponentModule[] = [], implementations = new Map<string, ComponentConstructor>()
+    for (const [id, entry] of plan) if (entry.available && entry.record.selection?.package.execution === 'host-module-v1') {
+      const module = new ComponentModule(new ComponentAccess(machine, this.#clock, id, grants).content, entry.record)
+      modules.push(module)
+      try {implementations.set(id, await module.open(new AbortController().signal))} catch (error) {failed(id, error)}
+    }
+    for (const [id, entry] of plan) if (entry.available && (implementations.has(id) || this.#types.some(type => type.package.id === entry.record.selection?.package.id))) {
+      try {await this.#construct(id, plan, instances, machine, grants, implementations)} catch (error) {failed(id, error)}
     }
     const scope = new ComponentScope([...instances.values()])
     const registrations: ComponentRegistration[] = [...instances.values()].map(component => ({component,
-      targets: this.#types.find(type => type.package.id === component.id)!.package.capabilities}))
+      targets: plan.get(component.id)!.record.selection!.package.capabilities}))
     registrations.push(...this.#registered)
     for (const [id, entry] of plan) if (entry.available && !entry.record.selection?.package.release && !registrations.some(item => item.component.id === id))
       failed(id, new Error('No implementation is registered for this component installation'))
@@ -251,7 +255,7 @@ export class HostComponents implements MachineComponents {
     const contributions: {registration: ComponentRegistration; value: ComponentContribution; attached?: ComponentInstance<BoundComponent>; scoped: Binding[]}[] = []
     const attachments: {close(): Promise<void>}[] = []
     const resourceNames = new Set(['components', 'ui', 'services', 'schedules', 'notifications', 'observations'])
-    const driverNames = new Set(['http', 'process']), providerNames = new Set<string>()
+    const driverNames = new Set(['http']), providerNames = new Set<string>(), bindingNames = new Set(internalNames), environmentNames = new Set<string>()
     for (const registration of registrations) {
       if (!available(registration.component.id)) continue
       const owner = instances.has(registration.component.id) ? scope : this.#host!
@@ -269,7 +273,7 @@ export class HostComponents implements MachineComponents {
         }
         const declared = [...value.bindings ?? [], ...attached?.value.bindings ?? []]
         if (declared.some(binding => !registration.targets.includes(binding.id))) throw new Error('Undeclared component contribution: ' + registration.component.id)
-        const scoped = this.#scoped(registration.component.id).map(([id, view]) => {
+        const scoped = connectionScopes(registration.component.id).map(([id, view]) => {
           const scope = value.scope ?? attached?.value.scope
           if (!scope) throw new Error('Component does not provide connection scopes: ' + registration.component.id)
           const binding = scope(id, view.connections)
@@ -277,6 +281,9 @@ export class HostComponents implements MachineComponents {
           return binding
         })
         new Bindings([...declared, ...scoped])
+        const names = [...declared, ...scoped].map(binding => binding.id)
+        if (names.some(name => bindingNames.has(name))) throw new Error('Active capability name is already owned: ' + registration.component.id)
+        if (Object.keys(value.environment ?? {}).some(name => environmentNames.has(name))) throw new Error('Active environment value is already owned: ' + registration.component.id)
         const resources = [...value.resources ?? [], ...attached?.value.resources ?? []].map(resource => resource.name)
         const drivers = (value.drivers ?? []).map(driver => driver.name)
         const providers = [...value.providers ?? [], ...registration.providers ?? []].map(provider => provider.id)
@@ -284,6 +291,8 @@ export class HostComponents implements MachineComponents {
           if (names.some(name => !name || used.has(name)) || new Set(names).size !== names.length) throw new Error('Duplicate or reserved component contribution: ' + registration.component.id)
         if (value.drivers?.some(driver => !/^[a-z][a-z0-9_-]{0,63}$/.test(driver.name) || !driver.version)) throw new Error('Invalid component service driver')
         for (const [names, used] of [[resources, resourceNames], [drivers, driverNames], [providers, providerNames]] as const) for (const name of names) used.add(name)
+        for (const name of names) bindingNames.add(name)
+        for (const name of Object.keys(value.environment ?? {})) environmentNames.add(name)
         contributions.push({registration, value, ...(attached ? {attached} : {}), scoped})
       } catch (error) {
         failed(registration.component.id, error)
@@ -291,54 +300,50 @@ export class HostComponents implements MachineComponents {
         catch (cleanup) {failed(registration.component.id, new AggregateError([error, cleanup], 'Component admission failed and cleanup is unconfirmed'))}
       }
     }
-    const computer = available('computer') ? (instances.get('computer') as ComputerComponent | undefined)?.driver : undefined
     const bindings: Binding[] = []
-    const held: Attachment = {manager, authority, permissions, scope, resources: [], views: [], owners: [scope, ...attachments], providers: contributions.flatMap(({registration, value}) => [...value.providers ?? [], ...registration.providers ?? []]),
-      unavailable: [], environment: new Map(this.#workspace && computer ? [['host.platform', computer.platform],
-        ['host.runtime', computer.runtime], ['composition.workspace', this.#workspace.root]] : []), observations}
+    const held: Attachment = {manager, authority, permissions, scope, resources: [], views: [], owners: [...modules, scope, ...attachments], providers: contributions.flatMap(({registration, value}) => [...value.providers ?? [], ...registration.providers ?? []]),
+      unavailable: [], environment: new Map(contributions.flatMap(({value}) => Object.entries(value.environment ?? {}))), observations}
     this.#attachments.set(machine, held)
-    const add = (items: readonly Binding[]) => bindings.push(...items.filter(item => this.#wants([item.id])))
+    const add = (items: readonly Binding[]) => bindings.push(...items.filter(item => wants([item.id])))
     try {
       add([{id: 'word-count', version: '1', tool: new WordCount()}, {id: 'text-report', version: '1', definition: reportDefinition, step: report}])
       add(stateTools(machine.state!, 'user'))
       add([contextTool({atCall: machine.queries.atCall.bind(machine.queries), value: machine.value.bind(machine), describeState: machine.describeState.bind(machine)})])
       if (this.#secrets) add([{id: 'list_secrets', version: this.#secrets.version, tool: this.#secrets.tool}])
-      let ui: UIHost | undefined
-      if (this.#wants([...uiNames, ...instanceNames, ...hostingNames])) {
-        ui = new UIHost(machine, this.#clock, this.#renderers)
-        held.owners.push(ui)
-        add(ui.bindings)
-        if (this.#wants(uiNames)) held.resources.push(ui.resource)
-      }
+      const ui = new UIHost(machine, this.#clock, this.#renderers)
+      held.owners.push(ui)
+      add(ui.bindings)
+      held.resources.push(ui.resource)
       add(instanceTools(machine, ui?.instanceScope))
       const drivers = contributions.flatMap(({value}) => value.drivers ?? [])
       let hosting: Hosting | undefined
-      if (this.#wants(hostingNames) || drivers.length || [...plan.values()].some(item => item.record.selection?.package.release)) {
+      if (wants(hostingNames) || drivers.length || [...plan.values()].some(item => item.record.selection?.package.release && !item.record.selection.package.execution)) {
         hosting = new Hosting(machine, this.#clock,
-          [new HttpServiceDriver(machine, this.#clock), ...(this.#workspace && computer ? [new ProcessServiceDriver({export: machine.export.bind(machine)}, this.#clock, this.#workspace, computer, grants)] : []), ...drivers], grants, ui?.instanceScope,
+          [new HttpServiceDriver(machine, this.#clock), ...drivers], grants, ui?.instanceScope,
           owner => available(owner.id) && plan.get(owner.id)?.record.version === owner.version)
         held.owners.push(hosting)
         held.services = hosting.services
         add(hosting.bindings)
         held.resources.push(hosting.resource, hosting.scheduleResource)
       }
-      if (this.#wants(communicationNames)) {
+      if (wants(communicationNames)) {
         const communication = new Communication(machine, this.#clock, grants, configured)
         held.owners.push(communication.observations)
         add(communication.bindings); held.resources.push(communication.resource)
       }
-      if (this.#wants(['notify'])) {
+      if (wants(['notify'])) {
         const notifications = new Notifications(machine, this.#clock)
         add([notifications.binding]); held.resources.push(notifications.resource)
       }
       for (const {registration, value, attached, scoped} of contributions) {
-        add(value.bindings ?? [])
+        const publish = (items: readonly Binding[]) => bindings.push(...items.filter(item => !connectionScopes(registration.component.id).length || wants([item.id])))
+        publish(value.bindings ?? [])
         for (const resource of value.resources ?? []) {
           if (!this.#shared.has(resource)) this.#shared.set(resource, new BorrowedResource(resource))
           held.resources.push(this.#shared.get(resource)!)
         }
         if (attached) {
-          add(attached.value.bindings)
+          publish(attached.value.bindings)
           held.resources.push(...attached.value.resources ?? [])
         }
         const viewIds = new Set<string>()
@@ -354,7 +359,7 @@ export class HostComponents implements MachineComponents {
       }
       const packages = new Map<string, PackageComponent>()
       for (const [id, entry] of plan) {
-        if (!entry.available || !entry.record.selection?.package.release) continue
+        if (!entry.available || !entry.record.selection?.package.release || entry.record.selection.package.execution) continue
         if (!this.#secrets) {failed(id, new Error('Packaged components require configured credential custody')); continue}
         packages.set(id, new PackageComponent(new ComponentAccess(machine, this.#clock, id, grants).content, entry.record, this.#profiles, this.#secrets, this.#clock, hosting?.services))
       }
@@ -362,7 +367,7 @@ export class HostComponents implements MachineComponents {
       held.owners.push(packageScope)
       for (const [id, component] of packages) {
         const entry = plan.get(id)!
-        if (!entry.available || !entry.record.selection?.package.release) continue
+        if (!entry.available || !entry.record.selection?.package.release || entry.record.selection.package.execution) continue
         try {
           for (const dependency of Object.values(entry.record.selection.dependencies)) if (!available(dependency)) throw new Error('Required component activation failed: ' + dependency)
           const value = await packageScope.activate(component)
@@ -383,9 +388,9 @@ export class HostComponents implements MachineComponents {
       }
       for (const [id, entry] of plan) if (!available(id)) {
         const pkg = entry.record.selection?.package
-        held.unavailable.push(...(pkg?.capabilities ?? this.#packages.find(item => item.id === id)?.capabilities ?? []).map(name => pkg?.release ? id + '.' + name : name))
+        held.unavailable.push(...(pkg?.capabilities ?? this.#packages.find(item => item.id === id)?.capabilities ?? []).map(name => pkg?.release && !pkg.execution ? id + '.' + name : name))
       }
-      if (!computer) held.unavailable.push('start_service')
+      if (!drivers.some(driver => driver.definition?.name === 'start_service')) held.unavailable.push('start_service')
       return bindings
     } catch (error) {await this.release(machine); throw error}
   }
@@ -410,10 +415,10 @@ export class HostComponents implements MachineComponents {
   resources(machine: Machine): readonly Resource[] {
     const held = this.#attachments.get(machine)
     if (!held || this.#closing) throw new Error('Machine components are unavailable')
-    return [new ComponentAdministration(held.manager, machine, this.#clock, this.#profiles, held.authority, held.permissions, async signal => {
+    return [new MachineConfiguration(machine, held.manager, this.#clock), new ComponentAdministration(held.manager, machine, this.#clock, this.#profiles, held.authority, held.permissions, async signal => {
       signal.throwIfAborted()
       return {bindings: held.observations, views: held.views, services: held.services ? await held.services.list() : []}
-    }), ...held.resources]
+    }, this.#secrets), ...held.resources]
   }
   inspect() {
     return {host: [...this.#host?.inspect() ?? [], ...[...this.#attachments.values()].flatMap(held => held.scope.inspect())].filter(item => item.status !== 'configured'),

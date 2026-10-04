@@ -35,9 +35,10 @@ function schema(value: Record<string, unknown>): Schema {
   } as Schema
 }
 
-export class BrowserComponent extends Component<ComponentContribution> {
-  static readonly package = {id: 'browser', revision: '1', dependencies: [], capabilities: browserNames,
-    configuration: {type: 'object' as const, description: 'Browser connection settings. Changes apply when the machine is reopened.', properties: {
+export class PlaywrightBrowserComponent extends Component<ComponentContribution> {
+  static readonly package = {id: 'browser', revision: '1',
+    presentation: {name: 'Berry Playwright Browser', description: 'Chromium browser automation and observation through Playwright.', publisher: 'Berry', version: '1', family: 'browser'}, dependencies: [], capabilities: browserNames,
+    defaults: {headless: true}, configuration: {type: 'object' as const, description: 'Browser connection settings. Changes apply when the machine is reopened.', properties: {
       headless: {type: 'boolean' as const, description: 'Run a local browser without a separate window.'},
       executablePath: {type: 'string' as const, description: 'Optional path to an installed Chromium executable.'},
       cdpEndpoint: {type: 'string' as const, description: 'Optional connection to an existing browser. That browser retains its own lifetime.'},

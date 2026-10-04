@@ -1,7 +1,7 @@
 import {randomBytes} from 'node:crypto'
 import {join, isAbsolute, relative} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
-import {assemblyComponents, buildAssembly, openAssembly, startAssembly} from '../../composition/assembly.ts'
+import {assemblyConfiguration, buildAssembly, openAssembly, startAssembly} from '../../composition/assembly.ts'
 import {HostComponents} from '../../composition/components.ts'
 import {Host} from '../../composition/host.ts'
 import {SystemClock} from '../../adapters/clock/system.ts'
@@ -36,7 +36,7 @@ export class MachineDriver {
   async #open() {
     const state = join(this.#context.directory, 'machine.sqlite')
     this.#components = await new HostComponents({workspace: this.#context.workspace, state, environment: {PATH: process.env.PATH ?? ''},
-      ...(process.env.SERPER_API_KEY ? {web: {serperKey: process.env.SERPER_API_KEY}} : {})}, undefined, assemblyComponents(this.#bytes)).open()
+      ...(process.env.SERPER_API_KEY ? {credentials: [{component: 'serper', name: 'trial.serper', destination: 'search:serper', value: process.env.SERPER_API_KEY}]} : {})}, undefined, assemblyConfiguration(this.#bytes)).open()
     const keys = {...(process.env.OPENROUTER_API_KEY ? {openrouter: process.env.OPENROUTER_API_KEY} : {}),
       ...(process.env.ANTHROPIC_API_KEY ? {anthropic: process.env.ANTHROPIC_API_KEY} : {})}
     const resource = this.#components

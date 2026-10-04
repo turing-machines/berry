@@ -1,7 +1,3 @@
-components:
-  - web_search
-  - web_fetch
-  - web_preview
 entry: web
 permissions:
   - web_search
@@ -12,5 +8,12 @@ limits:
   steps: 32
   concurrency: 2
   timeout: 120000
-installations:
-  web: web/berry.yaml
+capabilities:
+  - web_search
+  - web_fetch
+  - web_preview
+packages:
+  - package: berry/web@2
+  - package: berry/serper@1
+  - id: web
+    package: ./web/berry.yaml

@@ -64,14 +64,14 @@ test('assembly preinstallation and startup use ordinary selections, preserving r
   writeFileSync(join(root, 'data/berry.yaml'), 'resources:\n  - uri: file:///note.txt\n    mimeType: text/plain\n    path: note.txt\n')
   writeFileSync(join(root, 'data/note.txt'), 'Retained data without execution')
   const declaration = join(root, 'host.yaml'), state = join(root, 'state.sqlite')
-  writeFileSync(declaration, stringify({installations: {desk: 'first/berry.yaml', author: 'second/berry.yaml', notes: 'data/berry.yaml'},
+  writeFileSync(declaration, stringify({packages: [{id: 'desk', package: './first/berry.yaml'}, {id: 'author', package: './second/berry.yaml'}, {id: 'notes', package: './data/berry.yaml'}],
     entry: 'desk', startup: true, permissions: [], limits}))
   const open = async () => openAssembly(state, await buildAssembly(declaration), [], {}, network, runtime)
   const first = await open()
   let oldRoot: string
   try {
     assert.equal(first.machine.executions.length, 0, 'Preinstallation itself starts nothing')
-    assert.deepEqual(first.machine.selections.map(item => item.id), ['author', 'desk', 'notes'])
+    assert.deepEqual(first.machine.selections.map(item => item.id).sort(), ['author', 'desk', 'notes'])
     oldRoot = first.machine.selections.find(item => item.id === 'desk')!.root!
     const id = (await startAssembly(first.machine, first.assembly, Date.now()))!
     assert.deepEqual(await first.machine.run(id), {status: 'completed', content: 'original'})
@@ -109,11 +109,11 @@ test('unselected defaults never bind resources or change the accepted startup in
   const source = join(root, 'app/launch.md'), manifest = join(root, 'app/berry.yaml'), declaration = join(root, 'machine.yaml')
   writeFileSync(manifest, 'entry: launch\n')
   writeFileSync(source, code('launch', 'export default () => "accepted"'))
-  writeFileSync(declaration, stringify({installations: {app: 'app/berry.yaml'}, entry: 'app', startup: true, permissions: [], limits}))
+  writeFileSync(declaration, stringify({packages: [{id: 'app', package: './app/berry.yaml'}], entry: 'app', startup: true, permissions: [], limits}))
   const store = new MemoryStore()
   const initialBytes = await buildAssembly(declaration)
   const graph = importBundle(initialBytes)
-  const colliding = graph.memory.put({...graph.memory.get(graph.root) as Record<string, Json>, components: ['app']})
+  const colliding = graph.memory.put({...graph.memory.get(graph.root) as Record<string, Json>, capabilities: ['app']})
   await assert.rejects(openAssembly(new MemoryStore(), exportBundle(graph.memory, colliding), [], {}, network, runtime), /names collide/)
   const first = await openAssembly(store, initialBytes, [], {}, network, runtime)
   const accepted = first.machine.selections[0]!

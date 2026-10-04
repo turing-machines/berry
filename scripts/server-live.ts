@@ -34,7 +34,7 @@ try {
   writeFileSync(join(directory, 'berry.yaml'), stringify({entry: 'server-check'}))
   writeFileSync(join(directory, 'assembly.yaml'), stringify({
     models: { catalog: resolve('assemblies/models.yaml'), connections: ['openrouter-haiku-stream'] },
-    components: ['word-count'], installations: {'server-check': 'berry.yaml'}, entry: 'server-check',
+    capabilities: ['word-count'], packages: [{id: 'server-check', package: './berry.yaml'}], entry: 'server-check',
     permissions: ['openrouter-haiku-stream', 'word-count'], limits: { calls: 6, steps: 16, concurrency: 2, timeout: 60000 },
   }))
   const bytes = await buildAssembly(join(directory, 'assembly.yaml'))

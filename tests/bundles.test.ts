@@ -163,7 +163,7 @@ test('native startup runs from built definitions after source removal, using rec
   writeFileSync(routine, '---\nname: greeting\ndescription: Greet the user.\nmodel:\n  select:\n    operation: generation\n---\nSay hello from the bundled instructions.\n')
   writeFileSync(join(dir, 'berry.yaml'), 'entry: greeting\n')
   writeFileSync(source, stringify({ models: { catalog: 'models.yaml', connections: ['openrouter-haiku'] },
-    installations: {greeting: 'berry.yaml'}, entry: 'greeting', startup: true, permissions: ['openrouter-haiku'], limits }))
+    packages: [{id: 'greeting', package: './berry.yaml'}], entry: 'greeting', startup: true, permissions: ['openrouter-haiku'], limits }))
   const bytes = await buildAssembly(source)
   assert.deepEqual(await buildAssembly(source), bytes)
   assert.equal(new TextDecoder().decode(bytes).includes(dir), false)
@@ -197,7 +197,7 @@ test('two bundle roots select different startup entries on the same machine impl
   const bindings: Binding[] = ['first', 'second'].map(id => ({ id, version: '1', definition: { name: id, description: id },
     step: () => ({ state: null, consume: [], calls: [], result: { status: 'completed', content: id } }) }))
   const bundles = await Promise.all(bindings.map(async binding => {
-    writeFileSync(path, stringify({ components: [binding.id], entry: binding.id, startup: true, permissions: [], limits }))
+    writeFileSync(path, stringify({ capabilities: [binding.id], entry: binding.id, startup: true, permissions: [], limits }))
     return await buildAssembly(path)
   }))
   unlinkSync(path)
@@ -239,7 +239,7 @@ test('valid bytes with an unsupported root or invalid native definition cannot b
     await assert.rejects(() => openAssembly(new MemoryStore(), exportBundle(memory, data), installed, {}, noNetwork), /not an assembly/)
     const invalid = memory.put({ source: { definition: { name: 'bad', description: 'Invalid instructions' }, model: { select: { operation: 'generation' } }, tools: [], instructions: '' }, references: [] })
     const composition = memory.put({ implementation: 'composition-v1', routines: [reference(invalid)], exports: [], requirements: [], entry: 'bad' })
-    const root = memory.put({ implementation: 'assembly-v1', components: [], installations: {app: reference(composition)}, entry: 'app', permissions: [], limits })
+    const root = memory.put({ implementation: 'assembly-v1', capabilities: [], packages: [{id: 'app', package: './berry.yaml', content: reference(composition)}], entry: 'app', permissions: [], limits })
     await assert.rejects(() => openAssembly(new MemoryStore(), exportBundle(memory, root), [], {}, noNetwork), /instructions are empty/)
     const history = await History.open(new MemoryStore(), () => 'wrong-root')
     await assert.rejects(async () => openAssembly(new MemoryStore(), (await history.export()), [], {}, noNetwork), /not an assembly/)

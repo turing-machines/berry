@@ -2,8 +2,6 @@ models:
   catalog: models.yaml
   connections:
     - openrouter-haiku-stream
-components:
-  - word-count
 entry: language-report
 permissions:
   - word-count
@@ -13,5 +11,9 @@ limits:
   steps: 16
   concurrency: 4
   timeout: 60000
-installations:
-  language-report: ../bundles/text/berry.yaml
+capabilities:
+  - word-count
+packages:
+  - package: berry/openrouter@2
+  - id: language-report
+    package: ../bundles/text/berry.yaml

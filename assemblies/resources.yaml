@@ -5,5 +5,7 @@ limits:
   steps: 8
   concurrency: 1
   timeout: 10000
-installations:
-  resource_report: ../bundles/resources/berry.yaml
+capabilities: []
+packages:
+  - id: resource_report
+    package: ../bundles/resources/berry.yaml

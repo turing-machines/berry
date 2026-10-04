@@ -144,6 +144,7 @@ test('the finite benchmark process exits after owned cleanup even when a transpo
       env: { PATH: process.env.PATH, OPENROUTER_API_KEY: 'fixture-not-a-key' } })
     assert.equal(result.error, undefined, 'An accepted terminal outcome must not wait for an unrelated handle')
     assert.equal(result.status, deadline ? 1 : 0, result.stderr)
+    assert.ok(existsSync(join(config.logs, 'summary.json')), 'The process must reach an admitted outcome: ' + result.stderr)
     const summary = JSON.parse(readFileSync(join(config.logs, 'summary.json'), 'utf8'))
     assert.equal(summary.outcome.status, deadline ? 'deadline' : 'completed')
     assert.equal(JSON.parse(result.stdout).outcome.status, summary.outcome.status)

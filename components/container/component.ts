@@ -7,8 +7,9 @@ import type {SecretVault} from '../../adapters/secrets/vault.ts'
 import {ContainerServiceDriver} from './driver.ts'
 import {isObject} from '../../utils/object.ts'
 
-export class ContainerComponent extends Component<ComponentContribution> {
-  static readonly package = {id: 'container', revision: '1', dependencies: [], capabilities: []}
+export class DockerContainerComponent extends Component<ComponentContribution> {
+  static readonly package = {id: 'container', revision: '1',
+    presentation: {name: 'Berry Docker Containers', description: 'Managed containers through the configured Docker daemon.', publisher: 'Berry', version: '1', family: 'container'}, dependencies: [], capabilities: []}
   readonly #docker: DockerClient
   readonly #access: BindingContext | undefined
   readonly #secrets: SecretVault | undefined

@@ -29,6 +29,7 @@ export default async function run(session: DesktopSession, input: {fixture: stri
   await session.evidence.save('before-reset.bundle', session.api.export(undefined, session.signal,
     {bytes: 1000000000, values: 2000000}), 'application/vnd.berry.bundle')
   await session.page.getByRole('button', {name: 'Settings', exact: true}).click()
+  await session.page.getByRole('button', {name: 'General', exact: true}).click()
   await session.page.getByRole('button', {name: 'Reset machine', exact: true}).click()
   const resetting = performance.now()
   await session.page.getByRole('button', {name: 'Erase and restart', exact: true}).click()

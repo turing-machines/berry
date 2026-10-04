@@ -76,7 +76,7 @@ export class DesktopSession {
     this.#application = await _electron.launch({executablePath: this.#config.runtime.executable,
       acceptDownloads: true,
       args: [`--user-data-dir=${this.profile}`, '--client-port=0'],
-      env: {...environment, USERPROFILE: this.profile, HOME: this.profile, APPDATA: join(this.profile, 'roaming'),
+      env: {...environment, ...this.#config.environment, USERPROFILE: this.profile, HOME: this.profile, APPDATA: join(this.profile, 'roaming'),
         LOCALAPPDATA: join(this.profile, 'local'), BERRY_SERVER_PORT: '0', ...(this.#hostConfiguration ? {BERRY_HOST_CONFIG: this.#hostConfiguration} : {})}, timeout: Math.min(60000, this.deadline - Date.now())})
     this.#launches++
     // Guest dialogs belong to Berry's browser owner. An observer must not dismiss them.
@@ -97,6 +97,14 @@ export class DesktopSession {
     page.on('response', response => {if (response.status() >= 400) add({type: 'http', at: Date.now(), url: response.url(), status: response.status()})})
   }
   async connectRemote(connection: {url: string; token: string}) {
+    // Fresh local machines now open without a model key. Disconnect the trial's
+    // local connection before explicitly selecting the remote destination.
+    await this.page.getByRole('button', {name: 'Agents', exact: true}).or(this.page.getByRole('button', {name: 'Connect to a remote machine', exact: true})).first().waitFor()
+    if (await this.page.getByRole('button', {name: 'Agents', exact: true}).isVisible()) {
+      await this.page.getByRole('button', {name: 'Settings', exact: true}).click()
+      await this.page.getByRole('button', {name: 'General', exact: true}).click()
+      await this.page.getByRole('button', {name: 'Disconnect', exact: true}).click()
+    }
     const remote = this.page.getByRole('button', {name: 'Connect to a remote machine', exact: true})
     await this.expect(remote).toBeVisible()
     await remote.click()
@@ -107,11 +115,6 @@ export class DesktopSession {
     await this.expect(this.page.getByRole('button', {name: 'Agents', exact: true})).toBeVisible()
   }
   async connectLocal() {
-    const key = this.#config.environment.OPENROUTER_API_KEY
-    if (!key) throw new Error('Local desktop requires OPENROUTER_API_KEY')
-    await this.page.getByRole('textbox', {name: 'OpenRouter API key', exact: true}).fill(key)
-    await this.page.getByRole('button', {name: 'Start machine', exact: true}).click()
-    await this.expect(this.page.getByRole('button', {name: 'Agents', exact: true})).toBeVisible({timeout: Math.max(1, this.deadline - Date.now())})
     await this.attachLocal()
   }
   async attachLocal() {

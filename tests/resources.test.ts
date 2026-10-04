@@ -134,7 +134,7 @@ test('source and built startup use identical resources after source removal, wit
   writeFileSync(join(path, 'main.md'), readFileSync('bundles/resources/main.md'))
   writeFileSync(join(path, 'table.json'), readFileSync('bundles/resources/table.json'))
   writeFileSync(join(path, 'berry.yaml'), stringify({entry: 'resource_report', resources: files}))
-  writeFileSync(join(path, 'assembly.yaml'), stringify({ installations: {resource_report: 'berry.yaml'}, entry: 'resource_report', permissions: [],
+  writeFileSync(join(path, 'assembly.yaml'), stringify({ packages: [{id: 'resource_report', package: './berry.yaml'}], entry: 'resource_report', permissions: [],
     limits: { calls: 4, steps: 8, concurrency: 1, timeout: 10000 } }))
   const bytes = await buildAssembly(join(path, 'assembly.yaml'))
   assert.deepEqual(bytes, await buildAssembly('assemblies/resources.yaml'), 'physical paths do not enter composition identity')

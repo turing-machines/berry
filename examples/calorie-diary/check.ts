@@ -20,7 +20,7 @@ const source=fileURLToPath(new URL('./berry.yaml',import.meta.url))
 const grants=['get_state','set_state','openrouter-deepseek-v4.1-flash','openrouter-deepseek-v4.1-flash-stream','openrouter-minimax-m3']
 const assemblyPath=join(directory,'machine.yaml')
 writeFileSync(assemblyPath,stringify({models:{catalog:resolve('assemblies/models.yaml'),connections:grants.slice(2)},
-  components:grants.slice(0,2),entry:null,permissions:grants,limits:{calls:64,steps:256,concurrency:2,timeout:300000}}))
+  capabilities:grants.slice(0,2),entry:null,permissions:grants,limits:{calls:64,steps:256,concurrency:2,timeout:300000}}))
 const installed=await new HostComponents().open()
 const {machine,assembly}=await openAssembly(join(directory,'machine.sqlite'),await buildAssembly(assemblyPath),installed,
   {openrouter:process.env.OPENROUTER_API_KEY??''},fetch,installed.code)

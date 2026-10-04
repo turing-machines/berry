@@ -61,8 +61,8 @@ if (mode === 'worker') {
     .replace('max_tokens: 120000', 'max_tokens: 1000'))
   writeFileSync(join(directory, 'berry.yaml'), stringify({entry: 'workspace-task', imports: [{name: 'compaction', manifest: resolve('bundles/compaction/berry.yaml'), export: 'compaction'}]}))
   writeFileSync(join(directory, 'assembly.yaml'), stringify({ models: { catalog: resolve('assemblies/models.yaml'), connections: ['openrouter-deepseek-flash'] },
-    components: ['create_directory', 'list_directory', 'read_text_file', 'read_media_file', 'write_file', 'edit_file', 'exec', 'write_stdin'],
-    installations: {'workspace-task': 'berry.yaml'}, entry: 'workspace-task',
+    capabilities: ['create_directory', 'list_directory', 'read_text_file', 'read_media_file', 'write_file', 'edit_file', 'exec', 'write_stdin'],
+    packages: [{package: 'berry/local-computer@2'}, {package: 'berry/openrouter@2'}, {id: 'workspace-task', package: './berry.yaml'}], entry: 'workspace-task',
     permissions: ['openrouter-deepseek-flash', 'create_directory', 'list_directory', 'read_text_file', 'read_media_file', 'write_file', 'edit_file', 'exec', 'write_stdin'],
     limits: { calls: 48, steps: 72, concurrency: 2, timeout } }))
   const run = (name: string, id?: string) => {

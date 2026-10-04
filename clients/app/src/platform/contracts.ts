@@ -30,6 +30,6 @@ export interface Environment {
   pick(): Promise<readonly Part[]>
   download(part: Exclude<Part, {text: string}>): Promise<void>
   notify?(notice: {title: string; text: string}): Promise<boolean>
-  local?: Readonly<{connection(): Promise<Connection | null>; configure(key: string): Promise<Connection>
+  local?: Readonly<{connection(): Promise<Connection | null>; reopen(machineId: string): Promise<Connection>
     onStartup(listener: (state: Startup) => void): () => void}>
 }

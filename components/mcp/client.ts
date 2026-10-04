@@ -11,7 +11,7 @@ import type {Binding} from '../../machine/control/step.ts'
 import {validateInput} from '../../machine/control/tool-definition.ts'
 import {isObject} from '../../utils/object.ts'
 import {SecretVault, SecretGuard} from '../../adapters/secrets/vault.ts'
-import type {Computer} from '../computer/computer.ts'
+import type {ProcessExecutor} from '../computer/contract.ts'
 import type {Workspace} from '../../adapters/workspace/workspace.ts'
 import {ProcessTransport} from './transport.ts'
 import {modelJson} from '../../adapters/models/json-text.ts'
@@ -42,7 +42,7 @@ export class MCP {
   readonly tool: Tool
   readonly #connections = new Map<string, Connection>()
   readonly #policy: MCPOptions['connect']
-  readonly #computer: Computer | undefined
+  readonly #computer: ProcessExecutor | undefined
   readonly #workspace: Workspace | undefined
   readonly #secrets: SecretVault
   readonly #send: typeof fetch
@@ -75,7 +75,7 @@ export class MCP {
       }}}
   }
 
-  constructor(options: MCPOptions, computer: Computer | undefined, workspace: Workspace | undefined, secrets: SecretVault, send: typeof fetch) {
+  constructor(options: MCPOptions, computer: ProcessExecutor | undefined, workspace: Workspace | undefined, secrets: SecretVault, send: typeof fetch) {
     options = mcpPolicy(options)
     if ((!computer || !workspace) && ((options.servers ?? []).some(server => server.transport === 'stdio') || options.connect?.transports.includes('stdio')))
       throw new Error('MCP stdio requires an explicitly supplied process host and workspace')

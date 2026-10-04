@@ -32,6 +32,7 @@ export type BindingContext = Readonly<{machineId: string; content: ComponentCont
 export type BoundComponent = Readonly<{bindings: readonly Binding[]; resources?: readonly Resource[];
   scope?(id: string, connections: readonly string[]): Binding}>
 export type ComponentContribution = Readonly<{
+  environment?: Readonly<Record<string, string>>
   views?: readonly ComponentView[]
   providers?: readonly ModelProvider[]
   bindings?: readonly Binding[]

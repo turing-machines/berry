@@ -18,7 +18,6 @@ function Client() {
   const [ready, setReady] = useState(false)
   const [error, setError] = useState(environment.presentation.error ?? '')
   const [remote, setRemote] = useState(!environment.local)
-  const [providerKey, setProviderKey] = useState('')
   const [starting, setStarting] = useState(false)
   const [startup, setStartup] = useState<StartupState>()
   const [localFailure, setLocalFailure] = useState(false)
@@ -77,25 +76,27 @@ function Client() {
     setLocalFailure(false)
     setError('')
     try {
-      const settings = providerKey ? await environment.local.configure(providerKey) : await environment.local.connection()
-      if (!settings) throw new Error('Enter your OpenRouter API key to start the local machine')
-      setProviderKey('')
+      const settings = await environment.local.connection()
+      if (!settings) throw new Error('Local machine connection is unavailable')
       await connect(settings)
     } catch (error) { setLocalFailure(true); setError(error instanceof Error ? error.message : 'Local machine could not start') }
     finally { setStarting(false) }
   }
   return <SafeAreaView style={{ flex: 1, backgroundColor: color.ground }}>
     {!ready || starting || localFailure && !remote ? <Startup state={startup} error={localFailure ? error : undefined}
-      retry={() => { void startLocal() }} remote={() => { setRemote(true); setLocalFailure(false); setError('') }} /> : conversation ? <Workspace conversation={conversation} api={api!} environment={environment} disconnect={disconnect} />
+      retry={() => { void startLocal() }} remote={() => { setRemote(true); setLocalFailure(false); setError('') }} /> : conversation ? <Workspace conversation={conversation} api={api!} environment={environment} disconnect={disconnect} {...(environment.local ? {reopen: async () => {
+        const id = current.current?.snapshot().machineId
+        if (!id) throw new Error('The connected machine identity is unavailable')
+        await connect(await environment.local!.reopen(id))
+      }} : {})} />
       : <View style={{ width: '100%', maxWidth: 420, alignSelf: 'center', padding: 28, gap: 18, marginVertical: 'auto' }}>
         <Text style={{ fontSize: 32, fontWeight: '600', color: color.ink }}>Berry</Text><Text style={{ color: color.secondary, fontSize: 15 }}>{remote ? 'Connect to your language machine.' : 'Start your language machine on this computer.'}</Text>
         {remote ? <><Text style={{ color: color.muted, fontSize: 12 }}>Machine address</Text><TextInput accessibilityLabel="Machine address" autoCapitalize="none" autoCorrect={false} value={connection.url}
           onChangeText={url => setConnection({ ...connection, url })} style={{ borderWidth: 1, borderColor: color.border, borderRadius: 10, padding: 13, backgroundColor: color.surface, fontSize: 15, color: color.ink }} />
         <Text style={{ color: color.muted, fontSize: 12 }}>Access token</Text><TextInput accessibilityLabel="Access token" secureTextEntry autoCapitalize="none" autoCorrect={false} value={connection.token}
           onChangeText={token => setConnection({ ...connection, token })} style={{ borderWidth: 1, borderColor: color.border, borderRadius: 10, padding: 13, backgroundColor: color.surface, fontSize: 15, color: color.ink }} /></>
-          : <><Text style={{ color: color.muted, fontSize: 12 }}>OpenRouter API key</Text><TextInput accessibilityLabel="OpenRouter API key" secureTextEntry autoCapitalize="none" autoCorrect={false} value={providerKey}
-            onChangeText={setProviderKey} style={{ borderWidth: 1, borderColor: color.border, borderRadius: 10, padding: 13, backgroundColor: color.surface, fontSize: 15, color: color.ink }} />
-            <Text style={{ color: color.muted, fontSize: 12 }}>Stored using your operating system's secret storage. Your machine and workspace stay on this computer.</Text></>}
+          : <Text style={{color: color.secondary}}>Start the machine, then configure model providers and other components in Settings.</Text>}
+
         {!!error && <Text accessibilityRole="alert" style={{ color: color.danger }}>{error}</Text>}
         {remote ? <Button label="Connect" primary onPress={() => { void connect(connection) }} /> : <Button label={starting ? 'Starting…' : 'Start machine'} primary disabled={starting} onPress={() => { void startLocal() }} />}
         {!!environment.local && <Button label={remote ? 'Use local machine' : 'Connect to a remote machine'} onPress={() => setRemote(!remote)} />}

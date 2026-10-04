@@ -1,0 +1,88 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {mkdtemp, mkdir, writeFile, rm} from 'node:fs/promises'
+import {join} from 'node:path'
+import {tmpdir} from 'node:os'
+import {createHash} from 'node:crypto'
+import {HostComponents} from '../composition/components.ts'
+import {compose} from '../composition/compose.ts'
+import {MemoryStore} from '../adapters/stores/memory.ts'
+import {buildDirectory} from '../adapters/workspace/directory.ts'
+import {importBundle, exportBundle} from '../machine/memory/bundle.ts'
+import {reference} from '../machine/memory/memory.ts'
+import {packageBundle} from '../machine/package.ts'
+import type {Binding} from '../machine/control/step.ts'
+import type {ComponentSnapshot} from '../machine/components.ts'
+
+test('independent host-code packages require exact trust, instantiate their real Component class and preserve old outcomes after update/removal', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-module-contract-')), workspace = join(directory, 'workspace')
+  await mkdir(workspace)
+  const source = (text: string) => `import {Component} from './berry-sdk.mjs';
+export default class IndependentComponent extends Component {
+  constructor(host, record) {super(record.id); this.settings = record.selection.configuration;}
+  start() {return {bindings: [{id: 'independent.read', version: '${text}', tool: {definition: {name: 'independent.read', description: 'Read independently implemented data'},
+    execute: async () => ({isError: false, content: {implementation: '${text}', label: this.settings.label}})}}]};}
+}`
+  const release = async (text: string) => {
+    const program = buildDirectory({type: 'directory', children: [{name: 'entry.mjs', value: {type: 'file', executable: false, blob: Buffer.from(source(text)).toString('base64')}}]})
+    const {memory, root} = importBundle(program)
+    const module = memory.put({implementation: 'host-module-v1', program: reference(root), entry: 'entry.mjs', capabilities: ['independent.read'], dependencies: [],
+      presentation: {name: 'Independent Reader', description: 'A separately authored host component.', publisher: 'Independent Vendor', version: text, family: 'data'},
+      configuration: {type: 'object', properties: {label: {type: 'string'}}, required: ['label'], additionalProperties: false}})
+    const bytes = packageBundle(exportBundle(memory, module), {name: 'independent/reader', version: text}), file = join(directory, text + '.bundle')
+    await writeFile(file, bytes)
+    return {source: file, integrity: 'sha256:' + createHash('sha256').update(bytes).digest('hex')}
+  }
+  let store = new MemoryStore(), host = await new HostComponents({workspace, state: join(directory, 'state'), environment: {}}, undefined, {packages: [], capabilities: ['word-count']}).open()
+  let machine = await compose(store, [], 1)
+  await host.bind(machine, [], {version: 'fixture', entries: () => []})
+  const admin = () => host.resources(machine).find(resource => resource.name === 'components')!
+  const signal = () => AbortSignal.timeout(15000)
+  const probe: Binding = {id: 'module-probe', version: '1', definition: {name: 'module-probe', description: 'Controlled component consumer'},
+    step: ({calls, results}) => calls.length ? {state: null, consume: results.map(result => result.id), calls: [], result: results[0]!.outcome}
+      : {state: null, consume: [], calls: [{target: 'independent.read'}]}}
+  const reopen = async () => {
+    const records = await Array.fromAsync(store.read())
+    await host.close(); await machine.close()
+    store = new MemoryStore(records)
+    host = await new HostComponents({workspace, state: join(directory, 'state'), environment: {}}, undefined, {packages: [], capabilities: ['word-count']}).open()
+    machine = await compose(store, async current => [probe, ...await host.bind(current, [], {version: 'fixture', entries: () => []})], 1)
+  }
+  t.after(async () => {await host.close(); await machine.close(); await rm(directory, {recursive: true, force: true})})
+  const acquired = await admin().send({action: 'acquire', ...await release('one')}, signal()) as {package: {id: string; revision: string}}
+  assert.ok(!machine.targets.some(target => target.id === 'independent.read'))
+  const request = {package: acquired.package.id, revision: acquired.package.revision, enabled: true, configuration: {label: 'Personal'}}
+  await assert.rejects(admin().send({id: 'reader', version: 0, selection: request}, signal()), /Explicitly trust/)
+  assert.ok(!(await admin().read(signal()) as ComponentSnapshot).selections.some(record => record.id === 'reader'))
+  await admin().send({id: 'reader', version: 0, selection: {...request, trusted: true}}, signal())
+  await reopen()
+  const snapshot = await admin().read(signal()) as ComponentSnapshot
+  assert.equal(snapshot.activation.bindings.find(record => record.id === 'reader')?.status, 'ready', JSON.stringify(snapshot.activation))
+  assert.ok(machine.targets.some(target => target.id === 'independent.read'), 'The downloaded implementation is published without editing the host distribution')
+  const execution = await machine.start('module-probe', undefined, ['independent.read'], {calls: 1, steps: 4, concurrency: 1, deadline: Date.now() + 10000})
+  const outcome = await machine.run(execution)
+  assert.deepEqual(outcome, {status: 'completed', content: {implementation: 'one', label: 'Personal'}})
+  const changed = await admin().send({action: 'acquire', ...await release('two')}, signal()) as {package: {id: string; revision: string}}
+  const held = snapshot.selections.find(record => record.id === 'reader')!
+  await assert.rejects(admin().send({id: 'reader', version: held.version, selection: {...request, revision: changed.package.revision}}, signal()), /Explicitly trust/)
+  await admin().send({id: 'reader', version: held.version, selection: {...request, revision: changed.package.revision, trusted: true}}, signal())
+  await reopen()
+  assert.deepEqual(machine.inspect(execution).outcome, outcome)
+  const updatedExecution = await machine.start('module-probe', undefined, ['independent.read'], {calls: 1, steps: 4, concurrency: 1, deadline: Date.now() + 10000})
+  assert.deepEqual(await machine.run(updatedExecution), {status: 'completed', content: {implementation: 'two', label: 'Personal'}})
+  let current = (await admin().read(signal()) as ComponentSnapshot).selections.find(record => record.id === 'reader')!
+  await admin().send({id: 'reader', version: current.version, selection: {...request, revision: changed.package.revision, enabled: false, trusted: true}}, signal())
+  await reopen()
+  assert.ok(!machine.targets.some(target => target.id === 'independent.read'))
+  current = (await admin().read(signal()) as ComponentSnapshot).selections.find(record => record.id === 'reader')!
+  await admin().send({id: 'reader', version: current.version, selection: {...request, trusted: true}}, signal())
+  await reopen()
+  const reverted = await machine.start('module-probe', undefined, ['independent.read'], {calls: 1, steps: 4, concurrency: 1, deadline: Date.now() + 10000})
+  assert.deepEqual(await machine.run(reverted), outcome)
+  assert.equal(machine.inspect(updatedExecution).outcome?.status, 'completed')
+  current = (await admin().read(signal()) as ComponentSnapshot).selections.find(record => record.id === 'reader')!
+  await admin().send({id: 'reader', version: current.version, selection: null}, signal())
+  await reopen()
+  assert.ok(!machine.targets.some(target => target.id === 'independent.read'))
+  assert.deepEqual(machine.inspect(execution).outcome, outcome)
+})

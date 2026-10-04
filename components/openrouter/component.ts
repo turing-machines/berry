@@ -1,8 +1,6 @@
-import {Component} from '../../machine/component.ts'
+import {ModelComponent} from '../models/component.ts'
 import type {ComponentRecord} from '../../machine/components.ts'
 import type {ComponentHost} from '../host.ts'
-import type {ComponentContribution} from '../contracts.ts'
-import type {ModelProvider} from '../../machine/models/provider.ts'
 import type {ModelDescriptor, ModelConnection} from '../../machine/models/catalog.ts'
 import type {Clock} from '../../machine/control/clock.ts'
 import {OpenRouterGeneration} from './generation.ts'
@@ -14,19 +12,16 @@ import {plainDialect} from '../../adapters/models/dialect.ts'
 import {generationSettings} from './settings.ts'
 import {isObject} from '../../utils/object.ts'
 
-export class OpenRouterComponent extends Component<ComponentContribution> implements ModelProvider {
-  static readonly package = {id: 'openrouter', revision: '1', dependencies: [], capabilities: []}
-  constructor(_host?: ComponentHost, installation?: ComponentRecord) {
-    super(installation?.id ?? 'openrouter')
-    const configuration = installation?.selection?.configuration ?? {}
-    if (!isObject(configuration) || Object.keys(configuration).length) throw new Error('OpenRouter connections use the model catalog and credential custody')
-  }
-  start(): ComponentContribution {return {providers: [this]}}
+export class OpenRouterComponent extends ModelComponent {
+  static readonly package = {id: 'openrouter', revision: '2',
+    presentation: {name: 'OpenRouter Models', description: 'OpenRouter generation and classification connections across model vendors.', publisher: 'Berry', version: '2', family: 'model-provider'}, dependencies: [], capabilities: [], configuration: ModelComponent.configuration, defaults: {}}
+  constructor(host?: ComponentHost, installation?: ComponentRecord) {super('openrouter', host, installation)}
   normalize(value: unknown): unknown {
     return isObject(value) && value.operation === 'generation' && (value.interaction === 'request' || value.interaction === 'stream') && isObject(value.settings)
       ? {...value, settings: generationSettings(value.settings, value.interaction)} : value
   }
   connect(descriptor: ModelDescriptor, credential: string | undefined, send: typeof fetch, clock: Clock): ModelConnection | undefined {
+    credential = this.credential(credential)
     if (!credential) return undefined
     return descriptor.operation === 'generation'
       ? {descriptor, generation: new OpenRouterGeneration(descriptor, credential, send, clock,

@@ -44,7 +44,8 @@ export async function runTask(config: Configuration, keys: Readonly<{ openrouter
     const declaration = parseYaml(readFileSync(resolve(root, 'assemblies/workspace.yaml'), 'utf8'), 'Invalid workspace assembly') as Record<string, unknown>
     const previous = declaration.models as { connections: string[] }
     declaration.models = { catalog: resolve(root, 'assemblies/models.yaml'), connections: [config.connection] }
-    declaration.installations = Object.fromEntries(Object.entries(declaration.installations as Record<string, string>).map(([id, path]) => [id, resolve(root, 'assemblies', path)]))
+    declaration.packages = (declaration.packages as {package: string}[]).map(item => ({...item,
+      package: item.package.startsWith('.') ? resolve(root, 'assemblies', item.package) : item.package}))
     declaration.permissions = [...(declaration.permissions as string[]).filter(id => !previous.connections.includes(id)), config.connection]
     declaration.limits = { calls: config.calls, steps: config.steps, concurrency: 2, timeout: Math.max(1, config.deadline - Date.now()) }
     const assemblyPath = resolve(config.logs, 'assembly.yaml')

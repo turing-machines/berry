@@ -9,7 +9,7 @@ import {compose} from '../composition/compose.ts'
 import {HostComponents} from '../composition/components.ts'
 import {TestComponent} from './fixtures/component.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
-import {assemblyComponents, buildAssembly, openAssembly} from '../composition/assembly.ts'
+import {assemblyConfiguration, buildAssembly, openAssembly} from '../composition/assembly.ts'
 import {reference} from '../machine/memory/memory.ts'
 import {importBundle, exportBundle} from '../machine/memory/bundle.ts'
 import {packageBundle} from '../machine/package.ts'
@@ -43,7 +43,7 @@ test('an acquired package uses retained programs, namespaced instances and the e
   const bytes = packageBundle(exportBundle(memory, release), {name: '@fixture/device', version: '1'})
   const source = join(directory, 'device.bundle'), declaration = join(directory, 'assembly.yaml')
   await writeFile(source, bytes)
-  await writeFile(declaration, stringify({components: ['word-count', 'start_service'], entry: null, permissions: ['word-count'],
+  await writeFile(declaration, stringify({capabilities: ['word-count', 'start_service'], packages: [{package: 'berry/local-computer@2'}], entry: null, permissions: ['word-count'],
     limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
   class ValueProfile implements ComponentProfile {
     readonly id = 'fixture.value'
@@ -57,7 +57,7 @@ test('an acquired package uses retained programs, namespaced instances and the e
   let store = new MemoryStore()
   const open = async () => {
     const host = await new HostComponents({workspace, state: join(directory, 'state.sqlite'), environment: {}}, undefined,
-      assemblyComponents(assembly), [], [new ValueProfile()]).open()
+      assemblyConfiguration(assembly), [], [new ValueProfile()]).open()
     const {machine} = await openAssembly(store, assembly, host, {}, network, host.code)
     return {host, machine}
   }
@@ -122,16 +122,16 @@ test('component selection preserves removals and exact revisions across distribu
   const first = {id: 'device', revision: '1', dependencies: [], capabilities: ['use_device']}
   const second = {...first, revision: '2'}
   const manager = new ComponentManager(machine.state!, [first, second])
-  await manager.defaults([{id: first.id, selection: {package: first.id, revision: first.revision, enabled: true}}])
+  await manager.initialize([{id: first.id, selection: {package: first.id, revision: first.revision, enabled: true}}])
   const original = await manager.read('device')
-  await manager.defaults([{id: second.id, selection: {package: second.id, revision: second.revision, enabled: true}}])
+  await manager.initialize([{id: second.id, selection: {package: second.id, revision: second.revision, enabled: true}}])
   assert.deepEqual(await manager.read('device'), original)
   const updated = await manager.select('device', original.version, {package: 'device', revision: '2', enabled: true})
   await assert.rejects(manager.select('device', original.version, null), /version conflict/)
   const missing = new ComponentManager(machine.state!, [first])
   assert.match((await missing.plan()).get('device')!.reason!, /revision is unavailable/)
   await manager.select('device', updated.version, null)
-  await manager.defaults([{id: second.id, selection: {package: second.id, revision: second.revision, enabled: true}}])
+  await manager.initialize([{id: second.id, selection: {package: second.id, revision: second.revision, enabled: true}}])
   assert.equal((await manager.read('device')).selection, null)
   assert.equal((await manager.plan()).get('device')!.available, false)
 })
@@ -142,14 +142,15 @@ test('removed preinstalled components never activate on reopening and independen
   await mkdir(workspace)
   t.after(() => rm(directory, {recursive: true, force: true}))
   const declaration = join(directory, 'assembly.yaml')
-  await writeFile(declaration, stringify({components: ['word-count', 'text-report', 'exec', 'write_stdin', 'start_service', 'use_device'],
+  await writeFile(declaration, stringify({capabilities: ['word-count', 'text-report', 'exec', 'write_stdin', 'start_service', 'use_device'],
+    packages: [{package: 'berry/local-computer@2'}, {package: 'berry/openrouter@2'}, {package: 'device@1'}],
     entry: 'text-report', permissions: ['word-count', 'exec', 'write_stdin', 'start_service', 'use_device'],
     limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
   const bytes = await buildAssembly(declaration)
   let opens = 0, closes = 0
   let store = new MemoryStore()
   const open = async () => {
-    const host = await new HostComponents({workspace, state: join(directory, 'state.sqlite'), environment: {}}, undefined, assemblyComponents(bytes), [
+    const host = await new HostComponents({workspace, state: join(directory, 'state.sqlite'), environment: {}}, undefined, assemblyConfiguration(bytes), [
       {targets: ['use_device'], component: new TestComponent('device', [], () => {
         opens++
         return {value: {bindings: [{id: 'use_device', version: '1', tool: {
@@ -194,7 +195,7 @@ test('dependency disablement blocks only dependent installations and keeps its r
     {id: 'remote-inference', revision: '1', dependencies: [], capabilities: ['generate']},
   ]
   const manager = new ComponentManager(machine.state!, packages)
-  await manager.defaults(packages.map(item => ({id: item.id, selection: {package: item.id, revision: item.revision, enabled: true}})))
+  await manager.initialize(packages.map(item => ({id: item.id, selection: {package: item.id, revision: item.revision, enabled: true}})))
   const computer = await manager.read('computer')
   await manager.select('computer', computer.version, {package: 'computer', revision: '1', enabled: false})
   const plan = await manager.plan()

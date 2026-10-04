@@ -108,7 +108,8 @@ for (const name of cases.filter(name => !selected.length || selected.includes(na
     const tools = name === 'workspace' ? ['create_directory', 'list_directory', 'read_text_file', 'read_media_file', 'write_file', 'edit_file', 'exec', 'write_stdin'] : []
   writeFileSync(join(path, 'berry.yaml'), stringify({entry: name === 'workspace' ? 'workspace-task' : 'media-task', ...(name === 'workspace' ? {imports: [{name: 'compaction', manifest: resolve('bundles/compaction/berry.yaml'), export: 'compaction'}]} : {})}))
     writeFileSync(join(path, 'assembly.yaml'), stringify({ models: { catalog: resolve('assemblies/models.yaml'), connections: [connection] },
-      components: tools, installations: {[name === 'workspace' ? 'workspace-task' : 'media-task']: 'berry.yaml'},
+      capabilities: tools, packages: [{package: 'berry/openrouter@2'}, ...(name === 'workspace' ? [{package: 'berry/local-computer@2'}] : []),
+        {id: name === 'workspace' ? 'workspace-task' : 'media-task', package: './berry.yaml'}],
       entry: name === 'workspace' ? 'workspace-task' : 'media-task',
       permissions: [connection, ...tools],
       limits: { calls: 24, steps: 48, concurrency: 2, timeout: 120000 } }))

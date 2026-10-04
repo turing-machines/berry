@@ -7,7 +7,7 @@ import {tmpdir} from 'node:os'
 import {stringify} from 'yaml'
 import {ComponentScope, Component} from '../machine/component.ts'
 import {HostComponents} from '../composition/components.ts'
-import {assemblyComponents, buildAssembly, openAssembly} from '../composition/assembly.ts'
+import {assemblyConfiguration, buildAssembly, openAssembly} from '../composition/assembly.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import type {Binding} from '../machine/control/step.ts'
 import {targetOf} from '../machine/control/step.ts'
@@ -106,9 +106,9 @@ test('a selected host omits browser activation and releases the preflight owner 
   const directory = await mkdtemp(join(tmpdir(), 'berry-components-')), workspace = join(directory, 'workspace')
   await mkdir(workspace)
   const path = join(directory, 'assembly.yaml')
-  await writeFile(path, stringify({components: ['word-count', 'text-report'], entry: 'text-report', permissions: ['word-count'], limits: {calls: 4, steps: 8, concurrency: 2, timeout: 10000}}))
+  await writeFile(path, stringify({capabilities: ['word-count', 'text-report'], entry: 'text-report', permissions: ['word-count'], limits: {calls: 4, steps: 8, concurrency: 2, timeout: 10000}}))
   const bytes = await buildAssembly(path)
-  const host = await new HostComponents({workspace, state: join(directory, 'state.sqlite'), environment: {}, browser: {headless: true, cdpEndpoint: 'http://127.0.0.1:1'}}, undefined, assemblyComponents(bytes)).open()
+  const host = await new HostComponents({workspace, state: join(directory, 'state.sqlite'), environment: {}, browserEndpoint: 'http://127.0.0.1:1'}, undefined, assemblyConfiguration(bytes)).open()
   t.after(async () => {await host.close(); await rm(directory, {recursive: true, force: true})})
   assert.ok(!host.inspect().host.some(item => item.id === 'browser'))
   const {machine, assembly} = await openAssembly(new MemoryStore(), bytes, host, {}, async () => {throw new Error('Unexpected network')}, host.code, undefined, host.files)
@@ -134,17 +134,18 @@ test('separately granted connection views retain identity when another account i
   await mkdir(workspace)
   t.after(() => rm(directory, {recursive: true, force: true}))
   const declaration = join(directory, 'assembly.yaml')
-  await writeFile(declaration, stringify({components: ['probe', 'mail.personal', 'mcp.docs', 'word-count'], entry: null, permissions: ['mail.personal', 'mcp.docs', 'word-count'], limits: {calls: 8, steps: 16, concurrency: 2, timeout: 10000}}))
-  const bytes = await buildAssembly(declaration)
   const registration = {targets: ['probe'], component: new TestComponent('probe', [], () => ({value: {bindings: [probe]}}))}
   const open = async (extra: boolean) => {
+    await writeFile(declaration, stringify({capabilities: ['probe', 'mail.personal', 'mcp.docs', 'word-count'],
+      packages: [{package: 'probe@1'}, {package: 'berry/resend@2', config: [{id: 'personal', address: 'personal@example.com', secret: 'PERSONAL'},
+        ...(extra ? [{id: 'other', address: 'other@example.com', secret: 'OTHER'}] : [])]},
+      {package: 'berry/mcp@2', config: {servers: [{id: 'docs', transport: 'http', url: 'https://docs.example.com/mcp', tools: ['read']},
+        ...(extra ? [{id: 'other', transport: 'http', url: 'https://other.example.com/mcp', tools: ['write']}] : [])]}}],
+      entry: null, permissions: ['mail.personal', 'mcp.docs', 'word-count'], limits: {calls: 8, steps: 16, concurrency: 2, timeout: 10000}}))
+    const bytes = await buildAssembly(declaration)
     const host = await new HostComponents({workspace, state: join(directory, 'state.sqlite'), environment: {},
-      mail: [{id: 'personal', provider: 'resend', address: 'personal@example.com', secret: 'PERSONAL'},
-        ...(extra ? [{id: 'other', provider: 'resend' as const, address: 'other@example.com', secret: 'OTHER'}] : [])],
-      mcp: {servers: [{id: 'docs', transport: 'http', url: 'https://docs.example.com/mcp', tools: ['read']},
-        ...(extra ? [{id: 'other', transport: 'http' as const, url: 'https://other.example.com/mcp', tools: ['write']}] : [])]},
       access: {'mail.personal': {component: 'mail', connections: ['personal']}, 'mcp.docs': {component: 'mcp', connections: ['docs']}},
-    }, undefined, assemblyComponents(bytes), [registration]).open()
+    }, undefined, assemblyConfiguration(bytes), [registration]).open()
     const {machine} = await openAssembly(new MemoryStore(), bytes, host, {}, async () => {throw new Error('Unexpected network')}, host.code)
     t.after(async () => {await host.close(); await machine.close()})
     return machine
@@ -171,10 +172,10 @@ test('two machines share host construction and retain separate bound resources a
   const directory = await mkdtemp(join(tmpdir(), 'berry-bound-component-'))
   t.after(() => rm(directory, {recursive: true, force: true}))
   const declaration = join(directory, 'assembly.yaml'), closed: string[] = []
-  await writeFile(declaration, stringify({components: ['probe'], entry: null, permissions: [], limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
+  await writeFile(declaration, stringify({capabilities: ['probe'], packages: [{package: 'shared-surface@1'}, {package: 'bound-probe@1'}], entry: null, permissions: [], limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
   const bytes = await buildAssembly(declaration)
   let sharedOpens = 0, sharedCloses = 0
-  const host = await new HostComponents(undefined, undefined, assemblyComponents(bytes), [{targets: [], component: new TestComponent('shared-surface', [], () => ({value: {
+  const host = await new HostComponents(undefined, undefined, assemblyConfiguration(bytes), [{targets: [], component: new TestComponent('shared-surface', [], () => ({value: {
     resources: [{name: 'shared', open: async () => {sharedOpens++}, close: async () => {sharedCloses++},
       read: async () => 'shared', send: async () => null, subscribe: async function* () {yield 'shared'}}],
     views: [{id: 'observation', title: 'Shared observation', profile: 'json', resource: 'shared'},
@@ -214,16 +215,16 @@ test('two accepted agents reuse a scoped mailbox across reopening and refuse rep
   const directory = await mkdtemp(join(tmpdir(), 'berry-scoped-agents-')), workspace = join(directory, 'workspace')
   await mkdir(workspace)
   const declaration = join(directory, 'assembly.yaml')
-  await writeFile(declaration, stringify({components: ['mail.personal'], entry: null, permissions: ['mail.personal'],
-    limits: {calls: 8, steps: 16, concurrency: 1, timeout: 10000}}))
-  const bytes = await buildAssembly(declaration)
   let store = new MemoryStore()
   const open = async (extra: boolean, replaced = false) => {
+    await writeFile(declaration, stringify({capabilities: ['mail.personal'], packages: [{package: 'berry/resend@2',
+      config: [{id: 'personal', address: replaced ? 'replacement@example.com' : 'personal@example.com', secret: 'PERSONAL'},
+        ...(extra ? [{id: 'other', address: 'other@example.com', secret: 'OTHER'}] : [])]}], entry: null, permissions: ['mail.personal'],
+      limits: {calls: 8, steps: 16, concurrency: 1, timeout: 10000}}))
+    const bytes = await buildAssembly(declaration)
     const host = await new HostComponents({workspace, state: join(directory, 'state.sqlite'), environment: {},
-      mail: [{id: 'personal', provider: 'resend', address: replaced ? 'replacement@example.com' : 'personal@example.com', secret: 'PERSONAL'},
-        ...(extra ? [{id: 'other', provider: 'resend' as const, address: 'other@example.com', secret: 'OTHER'}] : [])],
       access: {'mail.personal': {component: 'mail', connections: ['personal']}},
-    }, undefined, assemblyComponents(bytes)).open()
+    }, undefined, assemblyConfiguration(bytes)).open()
     try {
       const {machine} = await openAssembly(store, bytes, host, {}, async () => {throw new Error('Unexpected network')}, host.code)
       return {host, machine}
@@ -266,8 +267,8 @@ test('two accepted agents reuse a scoped mailbox across reopening and refuse rep
   const administration = owner.host.resources(owner.machine).find(resource => resource.name === 'components')!
   const snapshot = await administration.read(new AbortController().signal) as {selections: import('../machine/components.ts').ComponentRecord[]}
   const selected = snapshot.selections.find(item => item.id === 'mail')!
-  await administration.send({id: 'mail', version: selected.version, selection: {package: 'mail', revision: '1', enabled: true,
-    configuration: [{id: 'personal', provider: 'resend', address: 'replacement@example.com', secret: 'PERSONAL'}]}}, new AbortController().signal)
+  await administration.send({id: 'mail', version: selected.version, selection: {package: 'mail', revision: '2', enabled: true,
+    configuration: [{id: 'personal', address: 'replacement@example.com', secret: 'PERSONAL'}]}}, new AbortController().signal)
   await close()
   owner = await open(false)
   assert.ok(roots.every(root => owner.machine.installations.find(item => item.root === root)?.available === false))
@@ -288,12 +289,12 @@ test('a contributed model provider builds and binds without adding a branch to t
     return {descriptor, generation: {definition: {name: 'generate', description: 'Controlled local generation'}, prepare: () => null,
       execute: async () => ({isError: false, content: 'Local reply'})}}
   }}
-  const host = await new HostComponents(undefined, undefined, [], [{targets: [], providers: [provider], component: new TestComponent('local-provider', [], () => ({value: {}}))}]).open()
+  const host = await new HostComponents(undefined, undefined, {packages: [], capabilities: []}, [{targets: [], providers: [provider], component: new TestComponent('local-provider', [], () => ({value: {}}))}]).open()
   t.after(() => host.close())
   const catalog = {models: [descriptor], preference: ['local-model']}
   await writeFile(join(directory, 'models.yaml'), stringify(catalog))
   await writeFile(join(directory, 'assembly.yaml'), stringify({models: {catalog: 'models.yaml', connections: ['local-model']},
-    entry: null, permissions: ['local-model'], limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
+    packages: [{package: 'local-provider@1'}], entry: null, permissions: ['local-model'], limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
   const bytes = await buildAssembly(join(directory, 'assembly.yaml'), host.providers)
   const {machine, assembly} = await openAssembly(new MemoryStore(), bytes, host, {}, async () => {throw new Error('Unexpected network')}, host.code)
   t.after(() => machine.close())

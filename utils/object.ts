@@ -8,3 +8,12 @@ export function hasKeys(value: unknown, keys: readonly string[], optional: reado
   return isObject(value) && keys.every(key => Object.hasOwn(value, key))
     && Object.keys(value).every(key => keys.includes(key) || optional.includes(key))
 }
+
+// Objects merge by field. Arrays, scalars and explicit null replace the prior
+// value. Only absence inherits; false, zero and empty containers are values.
+export function mergeConfiguration<T>(defaults: T, overrides: T): T {
+  if (overrides === undefined) return defaults
+  if (!isObject(defaults) || !isObject(overrides)) return overrides
+  return Object.fromEntries([...new Set([...Object.keys(defaults), ...Object.keys(overrides)])]
+    .map(key => [key, mergeConfiguration(defaults[key], overrides[key])])) as T
+}

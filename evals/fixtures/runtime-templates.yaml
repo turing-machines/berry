@@ -3,10 +3,6 @@ models:
   connections:
     - openrouter-gpt-6-luna-routed
     - openrouter-jev
-components:
-  - get_context
-  - get_instance_state
-  - set_instance_state
 entry: template_trial
 permissions:
   - get_context
@@ -19,5 +15,11 @@ limits:
   steps: 64
   concurrency: 2
   timeout: 180000
-installations:
-  template_trial: runtime-templates/berry.yaml
+capabilities:
+  - get_context
+  - get_instance_state
+  - set_instance_state
+packages:
+  - package: berry/openrouter@2
+  - id: template_trial
+    package: ./runtime-templates/berry.yaml

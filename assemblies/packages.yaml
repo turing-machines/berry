@@ -1,0 +1,32 @@
+- package: berry/local-computer@2
+  module: ../components/computer/component.ts#LocalComputerComponent
+- package: berry/docker-sandbox@1
+  module: ../components/sandbox/component.ts#DockerSandbox
+- package: berry/docker-services@1
+  module: ../components/container/component.ts#DockerContainerComponent
+  profiles:
+    - ../components/model-server/profile.ts#TranscriptionProfile
+- package: berry/mcp@2
+  module: ../components/mcp/component.ts#MCPComponent
+  profiles:
+    - ../components/mcp/profile.ts#MCPProfile
+- package: berry/resend@2
+  module: ../components/mail/resend-component.ts#ResendComponent
+- package: berry/playwright-browser@1
+  module: ../components/browser/component.ts#PlaywrightBrowserComponent
+- package: berry/web@2
+  module: ../components/web/component.ts#WebComponent
+- package: berry/serper@1
+  module: ../components/web/search-component.ts#SerperComponent
+- package: berry/duckduckgo@1
+  module: ../components/web/search-component.ts#DuckDuckGoComponent
+- package: berry/anthropic@2
+  module: ../components/anthropic/component.ts#AnthropicComponent
+  provider: ../components/anthropic/component.ts#AnthropicComponent
+- package: berry/openrouter@2
+  module: ../components/openrouter/component.ts#OpenRouterComponent
+  provider: ../components/openrouter/component.ts#OpenRouterComponent
+- package: berry/assistant@1
+  manifest: ../bundles/assistant/berry.yaml
+- package: berry/agent-builder@1
+  manifest: ../bundles/agent-builder/berry.yaml

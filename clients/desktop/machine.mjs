@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
 const environmentKeys = ['PATH', 'SystemRoot', 'TEMP', 'TMP', 'PATHEXT', 'LANG', 'LC_ALL']
 // Host configuration reaches only the backend. It is never added to the
 // persistent environment inherited by authored programs.
-export const backendEnvironmentKeys = Object.freeze(['BERRY_SERVER_PORT', 'BERRY_HOST_CONFIG', 'BERRY_BUDGET_USD',
+export const backendEnvironmentKeys = Object.freeze(['BERRY_SERVER_PORT', 'BERRY_HOST_CONFIG', 'BERRY_MACHINE_CONFIG', 'BERRY_BUDGET_USD',
   'HOME', 'USERPROFILE', 'DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG', 'DOCKER_TLS_VERIFY', 'DOCKER_CERT_PATH'])
 
 async function hostEnvironment(directory, supplied) {
@@ -59,6 +59,12 @@ export class DesktopMachine {
     this.#options.changed?.(status)
   }
 
+  async reopen(machineId) {
+    if (!this.#connection || this.#connection.machineId !== machineId) throw new Error('Only the connected local machine can be reopened here')
+    await this.stop()
+    return this.ensure()
+  }
+
   ensure() {
     if (this.#stopping) return Promise.reject(new Error('The local machine is stopping'))
     this.#starting ??= this.#start(this.#epoch).catch(error => { this.#change('Failed'); throw error }).finally(() => { this.#starting = undefined })
@@ -100,9 +106,8 @@ export class DesktopMachine {
     active()
     // Optional search credentials travel over the existing private boot channel;
     // never persist them in host.json or grant them to workspace processes.
-    const credentials = configuredCredentials && {...configuredCredentials,
+    const credentials = {...configuredCredentials,
       ...(options.environment?.SERPER_API_KEY ? {serper: options.environment.SERPER_API_KEY} : {})}
-    if (!credentials?.openrouter) { this.#change('Setup required'); return null }
     this.#change('Starting', 'launching')
     await mkdir(options.directory, { recursive: true, mode: 0o700 })
     // Launchers can supply different PATH/TEMP spellings. The installation's
@@ -159,7 +164,8 @@ export class DesktopMachine {
             try {
               this.#connection = connection(message.connection)
               this.#change('Running')
-              finish(undefined, { url: this.#connection.url, token: this.#connection.token })
+              const connected = { url: this.#connection.url, token: this.#connection.token }
+              Promise.resolve(options.credentialsImported?.()).then(() => finish(undefined, connected), error => finish(error))
             } catch (error) { finish(error) }
           } else if (message?.type === 'progress' && ['components', 'assembly', 'history', 'restoring', 'services'].includes(message.phase)) {
             this.#change('Starting', message.phase)

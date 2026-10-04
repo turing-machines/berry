@@ -2,9 +2,6 @@ models:
   catalog: ../../assemblies/models.yaml
   connections:
     - openrouter-jev
-components:
-  - get_context
-  - install_agent
 entry: feedback_probe
 permissions:
   - get_context
@@ -15,6 +12,12 @@ limits:
   steps: 48
   concurrency: 1
   timeout: 60000
-installations:
-  feedback_probe: model-feedback/berry.yaml
-  delivered_sample: model-feedback/sample.yaml
+capabilities:
+  - get_context
+  - install_agent
+packages:
+  - package: berry/openrouter@2
+  - id: feedback_probe
+    package: ./model-feedback/berry.yaml
+  - id: delivered_sample
+    package: ./model-feedback/sample.yaml

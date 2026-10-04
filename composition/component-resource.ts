@@ -7,6 +7,7 @@ import type {ComponentProfile} from '../components/profile.ts'
 import type {MachinePermissions, PermissionSelection} from '../machine/permissions.ts'
 import {acquireComponent} from '../components/package.ts'
 import {hasKeys, isObject} from '../utils/object.ts'
+import type {SecretVault} from '../adapters/secrets/vault.ts'
 
 // The authenticated administration adapter uses the machine's one installation
 // owner. Selecting infrastructure never grants its operations to an agent.
@@ -19,27 +20,45 @@ export class ComponentAdministration implements Resource {
   readonly #observe: (signal: AbortSignal) => Promise<ComponentActivation>
   readonly #authority: MachinePermissions
   readonly #applied: PermissionSelection
+  readonly #credentials: SecretVault | undefined
   constructor(manager: ComponentManager, machine: Machine, clock: Clock, profiles: readonly ComponentProfile[],
     authority: MachinePermissions, applied: PermissionSelection,
-    observe: (signal: AbortSignal) => Promise<ComponentActivation>) {
+    observe: (signal: AbortSignal) => Promise<ComponentActivation>, credentials?: SecretVault) {
     this.#manager = manager; this.#machine = machine; this.#clock = clock
     this.#profiles = profiles; this.#observe = observe
     this.#authority = authority; this.#applied = applied
+    this.#credentials = credentials
   }
   async read(signal: AbortSignal): Promise<ComponentSnapshot> {
     signal.throwIfAborted()
     return {contract: 'components-v1', packages: this.#manager.packages, selections: await this.#manager.list(),
       permissions: {selected: await this.#authority.read(), applied: this.#applied},
+      ...(this.#credentials ? {credentials: await this.#credentials.list()} : {}),
       activation: await this.#observe(signal), application: 'next-host-open'}
   }
   async send(input: Json, signal: AbortSignal): Promise<Json> {
     signal.throwIfAborted()
+    if (isObject(input) && (input.action === 'credential.set' || input.action === 'credential.remove')) {
+      if (!this.#credentials) throw new Error('Credential custody is unavailable on this host')
+      if (typeof input.name !== 'string') throw new Error('Credential management requires a custody name')
+      if (input.action === 'credential.remove') {
+        if (!hasKeys(input, ['action', 'name'])) throw new Error('Credential removal requires action and name only')
+        await this.#credentials.remove(input.name)
+      } else {
+        if (!hasKeys(input, ['action', 'name', 'value', 'uses', 'hint']) || typeof input.value !== 'string' || !Array.isArray(input.uses)
+          || input.uses.some(use => typeof use !== 'string') || typeof input.hint !== 'string') throw new Error('Credential configuration requires name, value, exact destination uses and a hint')
+        await this.#credentials.set(input.name, input.value, input.uses as string[], input.hint)
+      }
+      // The administration channel is outside invocation History. Never return
+      // a submitted credential or include it in validation diagnostics.
+      return {credentials: await this.#credentials.list()}
+    }
     if (isObject(input) && input.action === 'permissions') {
       if (!hasKeys(input, ['action', 'version', 'permissions']) || !Number.isSafeInteger(input.version) || Number(input.version) < 0 || !Array.isArray(input.permissions))
         throw new Error('Select {action: "permissions", version, permissions}; read the current version first. Explicit authorization applies on the next host opening and does not change accepted call grants.')
       const selections = await this.#manager.list()
       const available = new Set([...this.#applied.permissions, ...this.#machine.targets.filter(target => target.kind === 'tool').map(target => target.id),
-        ...selections.flatMap(record => record.selection?.package.capabilities.map(name => record.selection!.package.release ? record.id + '.' + name : name) ?? [])])
+        ...selections.flatMap(record => record.selection?.package.capabilities.map(name => record.selection!.package.release && !record.selection!.package.execution ? record.id + '.' + name : name) ?? [])])
       if (input.permissions.some(id => typeof id !== 'string' || !available.has(id))) throw new Error('Permission names an unknown capability; install its component before authorization')
       const selected = await this.#authority.select(Number(input.version), input.permissions as string[], signal)
       return {selected, applied: this.#applied, application: 'next-host-open'}

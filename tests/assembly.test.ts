@@ -27,7 +27,7 @@ const installedBase = {code, close: () => code.close(), bindings: [
 ] as readonly Binding[]}
 after(()=>installedBase.close())
 
-const base = { components: ['text-report', 'word-count'], entry: 'text-report', permissions: ['word-count'],
+const base = { capabilities: ['text-report', 'word-count'], entry: 'text-report', permissions: ['word-count'],
   limits: { calls: 4, steps: 8, concurrency: 2, timeout: 60_000 } }
 function fixture(t: TestContext) {
   const directory = mkdtempSync(join(tmpdir(), 'berry-assembly-'))
@@ -66,7 +66,7 @@ test('two declarations use the same machine with different entries, permissions 
 
   const echo: Binding = { id: 'echo', version: '1', definition: { name: 'echo', description: 'Return the supplied input' },
     step: ({ input }) => ({ state: null, consume: [], calls: [], result: { status: 'completed', content: input ?? 'No input' } }) }
-  f.write({ components: ['echo'], entry: 'echo', permissions: [], limits: { calls: 0, steps: 1, concurrency: 1, timeout: 5000 } })
+  f.write({ capabilities: ['echo'], entry: 'echo', permissions: [], limits: { calls: 0, steps: 1, concurrency: 1, timeout: 5000 } })
   const second = await f.load([...installedBase.bindings, echo])
   const reopened = await compose(f.state, second.bindings, second.limits.concurrency)
   t.after(async () => await reopened.close())
@@ -86,7 +86,7 @@ test('assembly reopen retains bound content and resource readers without grantin
   writeFileSync(join(f.directory,'main.md'),'---\nname: main\ndescription: Read owned content when needed.\nlanguage: javascript\ntools: [load, read_resource]\n---\nexport default function(input) { return input }')
   writeFileSync(join(f.directory,'data.json'),'{}')
   writeFileSync(join(f.directory, 'berry.yaml'), stringify({entry:'main', resources:[{uri:'file:///data.json',mimeType:'application/json',path:'data.json'}]}))
-  f.write({components:['word-count'],installations:{main:'berry.yaml'},entry:'main',permissions:[],limits:base.limits})
+  f.write({capabilities:['word-count'],packages: [{id: 'main', package: './berry.yaml'}],entry:'main',permissions:[],limits:base.limits})
   const {machine: first, assembly} = await f.open(installedBase.bindings, {}, f.state)
   for(const name of ['load','read_resource']){
     const reader=first.targets.find(target=>target.definition.name===name)!
@@ -106,8 +106,8 @@ test('assembly reopen retains bound content and resource readers without grantin
 test('invalid assembly declarations fail before creating a history file', async t => {
   const f = fixture(t)
   const cases = [
-    { ...base, components: ['not-installed'] },
-    { ...base, components: ['word-count', 'word-count'] },
+    { ...base, capabilities: ['not-installed'] },
+    { ...base, capabilities: ['word-count', 'word-count'] },
     { ...base, entry: 'word-count' },
     { ...base, entry: 'missing' },
     { ...base, permissions: ['unavailable'] },
@@ -138,7 +138,7 @@ test('startup reuses recorded unfinished work without renewing limits and create
   const startup: Binding = { id: 'startup', version: '1', definition: { name: 'startup', description: 'Idle startup' },
     port: { input: true, output: false, limits: { messages: 2, bytes: 1024, pending: 1 } },
     step: () => ({ state: 'waiting', consume: [], calls: [], wait: true }) }
-  f.write({ components: ['startup'], entry: 'startup', startup: true, permissions: [], limits: base.limits })
+  f.write({ capabilities: ['startup'], entry: 'startup', startup: true, permissions: [], limits: base.limits })
   const assembly = await f.load([startup])
   const machine = await compose(f.state, assembly.bindings, 2)
   const now = Date.now(), id = (await startAssembly(machine, assembly, now))!
@@ -165,8 +165,8 @@ test('assembly paths are relative to their file; selected connections retain por
   writeFileSync(join(f.directory, 'models.yaml'), readFileSync('assemblies/models.yaml', 'utf8'))
   writeFileSync(join(f.directory, 'report.md'), readFileSync('bundles/text/report.md', 'utf8'))
   writeFileSync(join(f.directory, 'berry.yaml'), 'entry: language-report\n')
-  const data = { models: { catalog: 'models.yaml', connections: ['openrouter-haiku-stream'] }, components: ['word-count'],
-    installations: {'language-report': 'berry.yaml'}, entry: 'language-report', permissions: ['word-count', 'openrouter-haiku-stream'], limits: base.limits }
+  const data = { models: { catalog: 'models.yaml', connections: ['openrouter-haiku-stream'] }, capabilities: ['word-count'],
+    packages: [{id: 'language-report', package: './berry.yaml'}], entry: 'language-report', permissions: ['word-count', 'openrouter-haiku-stream'], limits: base.limits }
   f.write(data)
   const {assembly, machine} = await f.open(installedBase.bindings, {openrouter: 'fixture', anthropic: 'unselected'})
   assert.ok(machine.targets.some(target => target.definition.name === 'language-report'))
@@ -174,7 +174,7 @@ test('assembly paths are relative to their file; selected connections retain por
   assert.deepEqual(generation.port, { input: false, output: true, limits: { messages: 8192, bytes: 8388608, pending: 1 } })
   assert.deepEqual(assembly.entry!.permissions, ['openrouter-haiku-stream', 'word-count'])
   await assert.rejects(() => f.load(), /no credentials/)
-  f.write({ ...data, components: ['word-count', 'text-report'], entry: 'text-report',
+  f.write({ ...data, capabilities: ['word-count', 'text-report'], entry: 'text-report',
     permissions: [...data.permissions, 'text-report'] })
   const {assembly: mixed, machine: mixedMachine} = await f.open(installedBase.bindings, {openrouter: 'fixture'})
   assert.equal(mixed.entry!.target, 'text-report')
@@ -246,7 +246,7 @@ test('startup follows its own continuation when another instance of the same exp
   const chat: Binding = { id: 'chat', version: '1', definition: { name: 'chat', description: 'Independent conversation' },
     port: { input: true, output: true, limits: { messages: 8, bytes: 8192, pending: 4 } },
     step: () => ({ state: null, consume: [], calls: [], wait: true }), resume: ({ state }) => state }
-  f.write({ components: ['chat'], entry: 'chat', startup: true, permissions: [], limits: base.limits })
+  f.write({ capabilities: ['chat'], entry: 'chat', startup: true, permissions: [], limits: base.limits })
   const assembly = await f.load([chat]), machine = await compose(f.state, assembly.bindings, 1)
   t.after(() => machine.close())
   const initial = (await startAssembly(machine, assembly, Date.now()))!
@@ -266,7 +266,7 @@ test('desktop host Step replacement retires startup work without renewing it', a
   const chat: Binding = { id: 'chat', version: '1', definition: { name: 'chat', description: 'Conversation' },
     port: { input: true, output: true, limits: { messages: 8, bytes: 8192, pending: 4 } },
     step: () => ({ state: 'retained', consume: [], calls: [], wait: true }), resume: ({ state }) => state }
-  f.write({ components: ['chat'], entry: 'chat', startup: true, permissions: [], limits: base.limits })
+  f.write({ capabilities: ['chat'], entry: 'chat', startup: true, permissions: [], limits: base.limits })
   const original = await f.load([chat])
   const first = await compose(f.state, original.bindings, 1)
   const id = (await startAssembly(first, original, Date.now()))!
@@ -330,7 +330,7 @@ test('selected code ports remain usable through the public machine API', async t
     step: ({ messages }) => messages.length
       ? { state: 'done', consume: [], calls: [], consumeMessages: messages.map(message => message.id), result: { status: 'completed', content: messages[0]!.content } }
       : { state: 'waiting', consume: [], calls: [], wait: true, updates: [{ kind: 'message', content: 'Which format?' }] } }
-  f.write({ components: ['ask'], entry: 'ask', permissions: [], limits: base.limits })
+  f.write({ capabilities: ['ask'], entry: 'ask', permissions: [], limits: base.limits })
   const assembly = await f.load([binding])
   const control = (await Control.open((await History.open(new FileStore(f.state), () => 'port-test')), new Bindings(assembly.bindings), new SystemClock(), 2))
   const machine = new Machine(control)

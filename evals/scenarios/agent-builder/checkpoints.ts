@@ -27,7 +27,7 @@ export function checkpointSources(calls: number, directory: string, sources = pr
   }
   writeFileSync(assembly, readFileSync(shipped('assemblies/agent-builder.yaml'), 'utf8')
     .replace(/^  catalog: models\.yaml$/m, `  catalog: ${shipped('assemblies/models.yaml')}`)
-    .replace(/^  agent_builder: \.\.\/bundles\/agent-builder\/berry\.yaml$/m, `  agent_builder: ./agent-builder-${calls}/berry.yaml`))
+    .replace(/^    package: \.\.\/bundles\/agent-builder\/berry\.yaml$/m, `    package: ./agent-builder-${calls}/berry.yaml`))
   return {assembly, bundle}
 }
 

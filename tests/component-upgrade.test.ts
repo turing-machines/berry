@@ -1,0 +1,75 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {mkdtemp, writeFile, rm} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {stringify} from 'yaml'
+import {MemoryStore} from '../adapters/stores/memory.ts'
+import {JavaScript} from '../adapters/code/javascript.ts'
+import {SystemClock} from '../adapters/clock/system.ts'
+import {buildAssembly, openAssembly} from '../composition/assembly.ts'
+import {HostComponents} from '../composition/components.ts'
+import {ComponentManager} from '../machine/components.ts'
+import {DuckDuckGoComponent, SerperComponent} from '../components/web/search-component.ts'
+import {targetOf} from '../machine/control/step.ts'
+
+const legacyWeb = {id: 'web', revision: '1', dependencies: [], capabilities: ['web_search', 'web_fetch', 'web_preview']}
+const limits = {calls: 4, steps: 8, concurrency: 1, timeout: 10000}
+const noNetwork: typeof fetch = async () => {throw new Error('This upgrade witness dispatches no external work')}
+
+for (const Search of [DuckDuckGoComponent, SerperComponent]) test(`Web ownership migration preserves installed ${Search.package.id} agents and completed work`, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-component-upgrade-'))
+  const runtime = new JavaScript()
+  t.after(async () => {await runtime.close(); await rm(directory, {recursive: true, force: true})})
+  await writeFile(join(directory, 'berry.yaml'), 'entry: agent\n')
+  await writeFile(join(directory, 'agent.md'), '---\nname: agent\ndescription: Retained search-dependent agent\nlanguage: javascript\ntools: [web_search]\n---\nexport default () => "retained outcome"\n')
+  await writeFile(join(directory, 'assembly.yaml'), stringify({capabilities: ['web_search'], packages: [{id: 'agent', package: './berry.yaml'}],
+    entry: 'agent', permissions: ['web_search'], limits}))
+  const bytes = await buildAssembly(join(directory, 'assembly.yaml'))
+  const provider = new Search({clock: new SystemClock(), environment: {}}, {id: 'legacy-search', version: 0, selection: null})
+  const legacyBinding = provider.start().bindings![0]!
+  assert.equal(legacyBinding.version, Search === DuckDuckGoComponent
+    ? 'sha256:fbdf6537584268bd08bcebba62233adc3d90ff301538184f438bc7f003db29b4'
+    : 'sha256:9571d44f2c9df827aaf5cc402d022896af7e0b6d0d6da3722150a388f976541a', 'The migration recognizes the exact retired Tool revision')
+  let store = new MemoryStore()
+  const initial = await openAssembly(store, bytes, [legacyBinding], {}, noNetwork, runtime)
+  const manager = new ComponentManager(initial.machine.state!, [legacyWeb])
+  await manager.select('web', 0, {package: 'web', revision: '1', enabled: true, configuration: {}})
+  const selected = initial.machine.selections[0]!, prepared = initial.machine.installations[0]!
+  const execution = await initial.machine.invoke(selected.preparation!, 'agent', 'before-upgrade', {...limits, deadline: Date.now() + limits.timeout})
+  const outcome = await initial.machine.run(execution)
+  assert.deepEqual(outcome, {status: 'completed', content: 'retained outcome'})
+  let journal = await Array.fromAsync(store.read())
+  await initial.machine.close()
+  for (let opening = 0; opening < 2; opening++) {
+    store = new MemoryStore(journal)
+    const host = await new HostComponents(undefined, undefined, {packages: [{package: 'berry/serper@1'}], capabilities: ['web_search']}).open()
+    const reopened = await openAssembly(store, bytes, host, {}, noNetwork, runtime)
+    try {
+      assert.deepEqual(reopened.machine.selections, [selected], 'No application is re-prepared or re-selected')
+      assert.deepEqual(reopened.machine.installations[0]!.installation, prepared.installation)
+      assert.equal(reopened.machine.installations[0]!.available, true, reopened.machine.installations[0]!.reason)
+      assert.deepEqual(reopened.machine.targets.find(target => target.id === 'web_search'), targetOf(legacyBinding))
+      assert.deepEqual(reopened.machine.inspect(execution).outcome, outcome)
+      const components = new ComponentManager(reopened.machine.state!, [])
+      if (Search === DuckDuckGoComponent) {
+        assert.equal((await components.read('duckduckgo')).selection?.enabled, true)
+        assert.equal((await components.read('serper')).selection?.enabled, false)
+      } else assert.equal((await components.read('duckduckgo')).version, 0)
+      const next = await Array.fromAsync(store.read())
+      if (opening) assert.deepEqual(next, journal, 'Reopening does not repeat the migration')
+      journal = next
+    } finally {await host.release(reopened.machine); await reopened.machine.close(); await host.close()}
+  }
+  // An explicitly different resource still fails exact binding. Diagnosis names
+  // the changed capability, not merely a derived agent hash, and retains work.
+  const other = Search === DuckDuckGoComponent ? SerperComponent : DuckDuckGoComponent
+  const changed = new other({clock: new SystemClock(), environment: {}}, {id: 'other', version: 0, selection: null})
+  const incompatible = await openAssembly(new MemoryStore(journal), bytes, changed.start().bindings!, {}, noNetwork, runtime)
+  try {
+    assert.equal(incompatible.machine.installations[0]!.available, false)
+    assert.equal(incompatible.machine.installations[0]!.reason, 'Installed resource is unavailable or changed: web_search')
+    assert.deepEqual(incompatible.machine.selections, [selected])
+    assert.deepEqual(incompatible.machine.inspect(execution).outcome, outcome)
+  } finally {await incompatible.machine.close()}
+})

@@ -1,9 +1,10 @@
-import { assemblyComponents, buildAssembly, openAssembly, startAssembly } from './assembly.ts'
+import { assemblyConfiguration, buildAssembly, openAssembly, startAssembly } from './assembly.ts'
 import { HostComponents } from './components.ts'
 import { Host } from './host.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { fileURLToPath } from 'node:url'
 import { readFileSync } from 'node:fs'
+import {AssemblyStatus} from './assembly-status.ts'
 import {usageResource} from './usage.ts'
 import {hostConfiguration} from './host-configuration.ts'
 
@@ -22,20 +23,16 @@ try {
   const bytes = bundlePath ? readFileSync(bundlePath)
     : await buildAssembly(declaration ?? fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url)))
   installed = await new HostComponents({ workspace: workspace ?? process.cwd(), state, ...hostConfiguration(process.env),
-    ...(process.env.SERPER_API_KEY ? {web: {serperKey: process.env.SERPER_API_KEY}} : {}),
+    credentials: [['openrouter', process.env.OPENROUTER_API_KEY], ['anthropic', process.env.ANTHROPIC_API_KEY], ['serper', process.env.SERPER_API_KEY]].flatMap(([component, value]) => value ? [{component: component!, name: 'imported.' + component, destination: (component === 'serper' ? 'search:' : 'model:') + component, value}] : []),
     environment: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8',
-      ...Object.fromEntries(['SystemRoot', 'TEMP', 'TMP', 'PATHEXT'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : [])) } }, undefined, assemblyComponents(bytes)).open()
-  const keys = {
-    ...(process.env.OPENROUTER_API_KEY ? { openrouter: process.env.OPENROUTER_API_KEY } : {}),
-    ...(process.env.ANTHROPIC_API_KEY ? { anthropic: process.env.ANTHROPIC_API_KEY } : {}),
-  }
-  const { machine, assembly } = await openAssembly(state, bytes, installed, keys, fetch, installed.code, undefined, installed.files, process.env.BERRY_BUDGET_USD)
+      ...Object.fromEntries(['SystemRoot', 'TEMP', 'TMP', 'PATHEXT'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : [])) } }, undefined, assemblyConfiguration(bytes)).open()
+  const { machine, assembly } = await openAssembly(state, bytes, installed, {}, fetch, installed.code, undefined, installed.files, process.env.BERRY_BUDGET_USD)
   let executionId: string | undefined
   try {
     executionId = (await startAssembly(machine, assembly, Date.now()))
     host = new Host(machine, { entry: assembly.entry, limits: assembly.limits, token,
       ...(process.env.BERRY_CLIENT_ORIGIN === undefined ? {} : { clientOrigin: process.env.BERRY_CLIENT_ORIGIN }),
-      ...(executionId === undefined ? {} : { executionId }) }, new SystemClock(), [...installed.resources(machine), usageResource(assembly.usage)])
+      ...(executionId === undefined ? {} : { executionId }) }, new SystemClock(), [...installed.resources(machine), new AssemblyStatus(assembly, new SystemClock()), usageResource(assembly.usage)])
   } catch (error) {
     await machine.close()
     throw error

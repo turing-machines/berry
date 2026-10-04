@@ -9,14 +9,29 @@ import {address} from '../../machine/memory/value.ts'
 import {isObject} from '../../utils/object.ts'
 import {Refusal} from '../../adapters/workspace/workspace.ts'
 import {WorkspaceDisk} from '../../adapters/workspace/disk.ts'
-import type {Launch} from './process.ts'
+import type {Launch} from '../computer/contract.ts'
+import {Component} from '../../machine/component.ts'
+import type {ComponentContribution} from '../contracts.ts'
+import type {ComponentHost} from '../host.ts'
+import type {ComponentRecord} from '../../machine/components.ts'
 
-export type SandboxConfiguration = Readonly<{image: string; memoryMB?: number; cpus?: number; pids?: number; temporaryMB?: number; fileMB?: number; processes?: number; workspaceMB?: number}>
+import type {SandboxConfiguration} from './contract.ts'
+
 type Configuration = Required<Omit<SandboxConfiguration, 'workspaceMB'>> & Pick<SandboxConfiguration, 'workspaceMB'>
 
 // A configured Linux-container boundary. The one Workspace is bind mounted;
 // no copied workspace, secondary file API, daemon socket or host home is exposed.
-export class DockerSandbox {
+export class DockerSandbox extends Component<ComponentContribution> {
+  static readonly package = {id: 'docker-sandbox', revision: '1', dependencies: [], capabilities: [], contracts: ['docker-process-sandbox-v1'],
+    presentation: {name: 'Berry Docker Sandbox', description: 'Local Linux container isolation for Berry Local Computer. Requires an installed immutable image.', publisher: 'Berry', version: '1', family: 'sandbox'},
+    configuration: {type: 'object' as const, properties: {
+      image: {type: 'string' as const, description: 'Installed sha256 image ID or repository@sha256 digest. Acquisition does not pull images automatically.'},
+      memoryMB: {type: 'integer' as const, minimum: 1, maximum: 65536}, cpus: {type: 'number' as const, minimum: 0.1, maximum: 8},
+      pids: {type: 'integer' as const, minimum: 1, maximum: 65536}, temporaryMB: {type: 'integer' as const, minimum: 1, maximum: 65536},
+      fileMB: {type: 'integer' as const, minimum: 1, maximum: 65536}, processes: {type: 'integer' as const, minimum: 1, maximum: 8},
+      workspaceMB: {type: 'integer' as const, minimum: 1, description: 'Requires the host workspace filesystem to have this preconfigured limit.'},
+    }, required: ['image'], additionalProperties: false}}
+
   readonly version: string
   readonly configuration: Configuration
   readonly #workspace: string
@@ -26,29 +41,33 @@ export class DockerSandbox {
   #active = 0
   #inherited = 0
 
-  private constructor(configuration: Configuration, workspace: string, environment: Readonly<Record<string, string>>) {
-    this.configuration = Object.freeze(configuration)
-    this.#workspace = realpathSync(workspace)
-    this.#environment = Object.freeze({...environment})
-    this.#docker = new DockerClient(environment)
-    this.#disk = configuration.workspaceMB === undefined ? undefined : new WorkspaceDisk(this.#workspace, configuration.workspaceMB)
-    this.version = address({implementation: 'docker-sandbox-v1', configuration, workspace: this.#workspace})
-  }
-
-  static async open(input: SandboxConfiguration, workspace: string, environment: Readonly<Record<string, string>>) {
+  constructor(host: Pick<ComponentHost, 'environment' | 'dockerEnvironment' | 'sandbox'> & {workspace?: {root: string}}, installation: ComponentRecord) {
+    super(installation.id)
+    const input = installation.selection?.configuration as SandboxConfiguration
     if (!isObject(input) || Object.keys(input).some(key => !['image', 'memoryMB', 'cpus', 'pids', 'temporaryMB', 'fileMB', 'processes', 'workspaceMB'].includes(key))
       || typeof input.image !== 'string' || !/^(?:sha256:|[^\s@]+@sha256:)[a-f0-9]{64}$/.test(input.image)) throw new Error('Sandbox requires a local immutable image ID or repository@sha256 digest')
     const configuration = {memoryMB: 512, cpus: 1, pids: 64, temporaryMB: 64, fileMB: 64, processes: 4, ...input}
     for (const key of ['memoryMB', 'pids', 'temporaryMB', 'fileMB', 'processes'] as const)
       if (!Number.isSafeInteger(configuration[key]) || configuration[key] < 1 || configuration[key] > (key === 'processes' ? 8 : 65536)) throw new Error('Invalid sandbox resource allowance: ' + key)
     if (!Number.isFinite(configuration.cpus) || configuration.cpus < 0.1 || configuration.cpus > 8) throw new Error('Sandbox cpus must be from 0.1 through 8')
-    const sandbox = new DockerSandbox(configuration, workspace, environment)
-    await sandbox.#docker.local()
-    const system = JSON.parse(await sandbox.#docker.run(['info', '--format', '{{json .}}'])) as {OSType?: string; MemoryLimit?: boolean; PidsLimit?: boolean; CpuCfsQuota?: boolean}
+    if (!host.workspace) throw new Error('Docker sandbox requires a local workspace')
+    if (configuration.workspaceMB !== undefined && configuration.workspaceMB !== host.sandbox?.workspaceMB)
+      throw new Error('Sandbox workspace limit must match the host filesystem boundary')
+    this.configuration = Object.freeze(configuration)
+    this.#workspace = realpathSync(host.workspace.root)
+    this.#environment = Object.freeze({...host.dockerEnvironment ?? host.environment})
+    this.#docker = new DockerClient(this.#environment)
+    this.#disk = configuration.workspaceMB === undefined ? undefined : new WorkspaceDisk(this.#workspace, configuration.workspaceMB)
+    this.version = address({implementation: 'docker-sandbox-v1', configuration, workspace: this.#workspace})
+  }
+
+  async start(): Promise<ComponentContribution> {
+    await this.#docker.local()
+    const system = JSON.parse(await this.#docker.run(['info', '--format', '{{json .}}'])) as {OSType?: string; MemoryLimit?: boolean; PidsLimit?: boolean; CpuCfsQuota?: boolean}
     if (system.OSType !== 'linux' || !system.MemoryLimit || !system.PidsLimit || !system.CpuCfsQuota) throw new Error('Sandbox requires a Linux Docker engine with memory, PID and CPU quota enforcement')
-    const image = JSON.parse(await sandbox.#docker.run(['image', 'inspect', input.image, '--format', '{{json .}}'])) as {Id?: string; Os?: string}
+    const image = JSON.parse(await this.#docker.run(['image', 'inspect', this.configuration.image, '--format', '{{json .}}'])) as {Id?: string; Os?: string}
     if (image.Os !== 'linux' || typeof image.Id !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(image.Id)) throw new Error('Sandbox image must be an installed Linux image')
-    return sandbox
+    return {bindings: []}
   }
 
   get description(): string {

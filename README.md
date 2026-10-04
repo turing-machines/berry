@@ -225,20 +225,30 @@ describe its public surface and retained content. Source scope is the manifest
 directory; Tool requirements are derived against the connected machine's catalog
 (or `build --catalog @targets.json` offline). No `main.md` convention is required.
 
-Host assemblies choose resources and default installations separately:
+Host assemblies select components and preinstalled applications in one package list:
 
 ```yaml
-installations:
-  assistant: ../bundles/assistant/berry.yaml
-  agent-builder: ../bundles/agent-builder/berry.yaml
+packages:
+  - package: berry/openrouter@2
+  - package: berry/playwright-browser@1
+    config:
+      headless: false
+  - package: berry/assistant@1
+  - package: berry/agent-builder@1
 entry: assistant
 startup: true
 ```
 
-This is the shipped desktop selection. Both applications are installed on a fresh
-machine; only its declared startup is opened. Host startup never overwrites an
-existing selection, including a removal. Replacing source files does not update
-an accepted installation: build, prepare and explicitly select the new revision.
+This excerpt omits the remaining packages, callable declarations, models,
+permissions and limits; the complete default is `assemblies/assistant.yaml`.
+Package defaults apply unless `config` overrides them. `assemblies/packages.yaml`
+advertises available releases; only selected packages activate. Both applications
+are installed on a fresh machine; only its declared startup is opened. Existing
+machines retain their saved package set, including removal tombstones, across
+distribution changes. Replacing source files does not update an accepted
+installation: build, prepare and explicitly select the new revision. The
+authenticated `configuration` resource exposes current package selections and
+version-checked edits through their existing owners.
 
 | Operation | Effect |
 | --- | --- |

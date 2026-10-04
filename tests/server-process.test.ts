@@ -125,7 +125,7 @@ test('HTTP process death after an external effect restores unknown and never rep
 test('the composition entrypoint serves a built bundle after source removal without model credentials', async t => {
   const w = workspace(t)
   const assembly = join(w.directory, 'assembly.yaml')
-  writeFileSync(assembly, 'components: [text-report, word-count]\nentry: text-report\npermissions: [word-count]\nlimits:\n  calls: 4\n  steps: 8\n  concurrency: 2\n  timeout: 10000\n')
+  writeFileSync(assembly, 'capabilities: [text-report, word-count]\nentry: text-report\npermissions: [word-count]\nlimits:\n  calls: 4\n  steps: 8\n  concurrency: 2\n  timeout: 10000\n')
   const bundle = join(w.directory, 'startup.bundle')
   writeFileSync(bundle, await buildAssembly(assembly))
   unlinkSync(assembly)
@@ -158,7 +158,7 @@ test('server startup refuses an explicit ceiling change incompatible with an act
   await installed.close()
   const before = w.recorded()
   const changed = join(w.directory, 'changed.yaml')
-  writeFileSync(changed, 'components: [text-report, word-count]\nentry: text-report\npermissions: []\nlimits: {calls: 8, steps: 16, concurrency: 2, timeout: 10000}\n')
+  writeFileSync(changed, 'capabilities: [text-report, word-count]\nentry: text-report\npermissions: []\nlimits: {calls: 8, steps: 16, concurrency: 2, timeout: 10000}\n')
   await assert.rejects(launch(t, ['composition/serve.ts', w.state, changed], {
     BERRY_SERVER_TOKEN: token, BERRY_SERVER_PORT: '0',
   }), /permission is no longer granted/)
@@ -172,7 +172,7 @@ test('changed distribution defaults cannot revoke saved authority or prevent an 
     {calls: 8, steps: 16, concurrency: 2, deadline: Date.now() + 10000})
   await machine.close(); await installed.close()
   const changed = join(w.directory, 'changed.yaml')
-  writeFileSync(changed, 'components: [text-report, word-count]\nentry: text-report\npermissions: []\nlimits: {calls: 8, steps: 16, concurrency: 2, timeout: 10000}\n')
+  writeFileSync(changed, 'capabilities: [text-report, word-count]\nentry: text-report\npermissions: []\nlimits: {calls: 8, steps: 16, concurrency: 2, timeout: 10000}\n')
   const host = await launch(t, ['composition/serve.ts', w.state, changed], {BERRY_SERVER_TOKEN: token, BERRY_SERVER_PORT: '0'})
   let observed
   const deadline = Date.now() + 5000

@@ -29,9 +29,10 @@ These scenarios require no model credentials and do not grade model quality.
 `preinstalled` is a Windows product witness for a fresh packaged machine. It opens
 Agent Builder through Agents, removes its installation, reopens the desktop and
 checks that both opened instances survive while only Assistant remains installed.
-No message is sent and no inference is allowed. The local setup form still needs
-a value: use `OPENROUTER_API_KEY=fixture-no-inference` for this scenario and pass a
-completed `--desktop` distribution. State, credentials and windows remain inside
+No message is sent and no inference is allowed. The machine itself opens without
+a provider key. This scenario needs prepared model-dependent defaults: use
+`OPENROUTER_API_KEY=fixture-no-inference` and a completed `--desktop` distribution.
+The isolated launcher supplies the fixture through the normal one-time custody import. State, credentials and windows remain inside
 the evaluator's isolated profile.
 
 `evals/scenarios/host-capabilities.ts` checks a packaged Windows notification feed,
@@ -41,15 +42,33 @@ counts and full machine History. Use the same fixture credential and `--desktop`
 as `preinstalled`. It verifies a claimed OS presentation attempt, not toast
 visibility, and performs no inference or external correspondence.
 
-`evals/scenarios/components.ts` edits Mail configuration and Agent access through packaged Settings,
+`evals/scenarios/components.ts` sets a controlled credential through packaged Settings,
+selects it for OpenRouter, applies changes and observes the now-prepared default
+applications. It then edits Resend Mail configuration and Agent access,
 distinguishes pending selection from applied activation, reopens the same isolated
 machine, observes the configured mailbox without network access, and removes the
 component while preserving its earlier outcome. It also checks the optional
-Browser view. Use the same fixture credential and `--desktop` as `preinstalled`.
-This is a management and lifecycle witness, not real mail or model quality.
+Browser view. Supply a completed `--desktop` distribution; the scenario supplies
+its own non-provider fixture value through the UI. This is a management and
+lifecycle witness, not real mail delivery or model quality.
+
+
+`evals/scenarios/component-settings.ts` checks the actual web client without models:
+acquire an independent package, install it, edit nested settings, reopen and remove.
+Its input is `{"chromium": "/absolute/path/to/chrome"}`; the executable must be
+available inside the trial's isolation boundary. The trial records its digest,
+builds a copy of its frozen source, and retains screenshots plus full History.
+Run with `--resource eval-laptop`. It is separate from native Windows acceptance.
+
+`evals/scenarios/machine-configuration.ts` changes the flat package configuration,
+removes Serper, reopens and checks an exact prepared agent's visible warning. Its
+available branch still completes; its missing search operation refuses without
+external dispatch. Restoring the component clears the warning while preserving
+the accepted preparation and prior result. Browser overrides survive reopening.
+Supply `--desktop`; no provider credential or inference is needed.
 
 `evals/scenarios/mcp-connections.ts` checks dynamic MCP on a packaged Windows
-host with an isolated host configuration: denied authority before process start,
+host with MCP settings selected through component administration: denied authority before process start,
 exact catalog replacement, stale-call refusal and no automatic restart of a
 dynamic connection after reopening. It uses the fixture credential and `--desktop`
 without inference or external endpoints. Desktop journeys may pass an explicit
@@ -496,3 +515,12 @@ trace is independent of rerunning its subject and cannot erase earlier failures.
 Each session should report its source/artifact identity, trial directory,
 required grades, trajectory findings and proposed repair layer before changing
 machine policy.
+
+`evals/scenarios/component-upgrade.ts` checks a retained Web v1 search-dependent
+agent in the packaged Windows backend. The isolated fixture holds an accepted
+preparation and a separate completed observation. The journey checks unchanged
+selection, original search provider, availability and retained observation across
+two openings. Run without provider credentials and with `--desktop`. It does not
+send search requests or evaluate model quality. The ordinary controlled tests in
+`tests/component-upgrade.test.ts` additionally execute the retained native agent
+and cover both original search providers and an explicitly incompatible change.

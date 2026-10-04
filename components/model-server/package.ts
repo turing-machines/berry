@@ -15,7 +15,8 @@ export function modelServerPackage(program: Uint8Array | Readonly<{image: string
   const memory = captured?.memory ?? new Memory()
   const service = captured ? {driver: 'process', configuration: {name: 'Model server', program: {root: reference(captured.root), entry: 'server.py'}}}
     : {driver: 'container', configuration: {image: (program as {image: string}).image}}
-  const definition = memory.put({implementation: 'component-v1', dependencies: [captured ? 'computer' : 'container'],
+  const definition = memory.put({implementation: 'component-v1',
+    presentation: {name: 'Berry Local Model Server', description: 'A managed model service providing exact local transcription models.', publisher: 'Berry', version: '1', family: 'model-service'}, dependencies: [captured ? 'computer' : 'container'],
     services: {server: service},
     views: [{id: 'status', title: 'Model server', profile: 'json'}],
     configuration: {type: 'object', description: captured

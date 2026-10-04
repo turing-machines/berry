@@ -1,0 +1,134 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {mkdtemp, writeFile, mkdir, rm} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join, resolve} from 'node:path'
+import {pathToFileURL} from 'node:url'
+import {stringify} from 'yaml'
+import {buildAssembly, assemblyConfiguration, openAssembly} from '../composition/assembly.ts'
+import {HostComponents} from '../composition/components.ts'
+import {Distribution} from '../composition/distribution.ts'
+import {ComponentManager} from '../machine/components.ts'
+import {mergeConfiguration} from '../utils/object.ts'
+import {MemoryStore} from '../adapters/stores/memory.ts'
+import {compose} from '../composition/compose.ts'
+import type {Machine} from '../machine/machine.ts'
+
+const limits = {calls: 4, steps: 12, concurrency: 1, timeout: 10000}
+const noNetwork: typeof fetch = async () => {throw new Error('Configuration tests never dispatch external requests')}
+const signal = () => AbortSignal.timeout(10000)
+
+test('package defaults merge with overrides while State retains only the explicit values', async t => {
+  const machine = await compose(new MemoryStore(), [], 1)
+  t.after(() => machine.close())
+  const defaults = {network: {timeout: 30, secure: true}, enabled: true, ports: [80, 443], label: 'default'}
+  const pkg = {id: 'example/configurable', revision: '1', capabilities: [], dependencies: [], defaults,
+    configuration: {type: 'object' as const, properties: {network: {type: 'object' as const,
+      properties: {timeout: {type: 'number' as const}, secure: {type: 'boolean' as const}}, required: ['timeout', 'secure'], additionalProperties: false},
+    enabled: {type: 'boolean' as const}, ports: {type: 'array' as const, items: {type: 'number' as const}}, label: {type: 'string' as const}},
+    required: ['network', 'enabled', 'ports', 'label'], additionalProperties: false}}
+  const manager = new ComponentManager(machine.state!, [pkg])
+  const overrides = {network: {timeout: 0}, enabled: false, ports: []}
+  const selected = await manager.select('example', 0, {package: pkg.id, revision: '1', enabled: true, configuration: overrides})
+  assert.deepEqual(selected.selection!.configuration, overrides)
+  assert.deepEqual((await manager.plan()).get('example')!.record.selection!.configuration,
+    {network: {timeout: 0, secure: true}, enabled: false, ports: [], label: 'default'})
+  assert.deepEqual(mergeConfiguration<unknown>({object: {value: 1}}, {object: null}), {object: null})
+  await assert.rejects(manager.select('example', selected.version, {package: pkg.id, revision: '1', enabled: true, configuration: {network: {secure: null}}}))
+  assert.deepEqual(await manager.read('example'), selected, 'Rejected settings do not change the selected configuration')
+  await manager.select('example', selected.version, {package: pkg.id, revision: '1', enabled: true})
+  assert.equal((await manager.read('example')).selection!.configuration, undefined)
+  assert.deepEqual((await manager.plan()).get('example')!.record.selection!.configuration, defaults)
+})
+
+test('one package configuration survives edits, removal, changed defaults and reopening without replacing agent work', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-configuration-')), workspace = join(directory, 'workspace')
+  await mkdir(workspace)
+  const declaration = join(directory, 'machine.yaml'), manifest = join(directory, 'berry.yaml')
+  await writeFile(manifest, 'entry: agent\n')
+  await writeFile(join(directory, 'agent.md'), '---\nname: agent\ndescription: Configuration witness\nlanguage: javascript\n---\nexport default () => "retained"\n')
+  const initial = {packages: [{package: 'berry/web@2'}, {package: './berry.yaml', id: 'agent'}], capabilities: [], entry: 'agent', permissions: [], limits}
+  await writeFile(declaration, stringify({...initial, packages: [{package: manifest}]}))
+  await assert.rejects(buildAssembly(declaration), /local manifest package requires an explicit instance id/)
+  await writeFile(declaration, stringify({...initial, packages: [{package: 'berry/playwright-browser@1', config: {headless: 'invalid'}}]}))
+  await assert.rejects(buildAssembly(declaration), /headless/)
+  await writeFile(declaration, stringify(initial))
+  let store = new MemoryStore(), host: HostComponents, machine: Machine
+  const open = async () => {
+    const bytes = await buildAssembly(declaration)
+    host = await new HostComponents({workspace, state: join(directory, 'machine.sqlite'), environment: {}}, undefined, assemblyConfiguration(bytes)).open()
+    machine = (await openAssembly(store, bytes, host, {}, noNetwork, host.code)).machine
+  }
+  const close = async () => {
+    const retained = await Array.fromAsync(store.read())
+    await host.close(); await machine.close()
+    store = new MemoryStore(retained)
+  }
+  t.after(async () => {await host?.close(); await machine?.close(); await rm(directory, {recursive: true, force: true})})
+  await open()
+  const accepted = machine!.selections[0]!, identity = machine!.id
+  const work = await machine!.invoke(accepted.preparation!, 'agent', undefined, {...limits, deadline: Date.now() + 10000})
+  assert.deepEqual(await machine!.run(work), {status: 'completed', content: 'retained'})
+  const resource = () => host!.resources(machine!).find(item => item.name === 'configuration')!
+  let snapshot = await resource().read(signal()) as any
+  assert.deepEqual(snapshot.configuration.packages.map((item: any) => item.package), ['berry/web@2', accepted.root])
+  await resource().send({id: 'web', version: snapshot.versions.web, selection: null}, signal())
+  await resource().send({id: 'mail', version: 0, selection: {package: 'berry/resend@2'}}, signal())
+  snapshot = await resource().read(signal()) as any
+  assert.ok(snapshot.configuration.packages.some((item: any) => item.package === 'berry/resend@2' && !('config' in item)))
+  await assert.rejects(resource().send({id: 'mail', version: 0, selection: null}, signal()), /version conflict/)
+  await close()
+  await writeFile(declaration, stringify({...initial, packages: [...initial.packages, {package: 'berry/serper@1'}]}))
+  await writeFile(join(directory, 'agent.md'), '---\nname: agent\ndescription: Changed shipped source\nlanguage: javascript\n---\nexport default () => "changed"\n')
+  await open()
+  assert.equal(machine!.id, identity)
+  assert.deepEqual(machine!.selections, [accepted])
+  assert.deepEqual(machine!.inspect(work).outcome, {status: 'completed', content: 'retained'})
+  const manager = new ComponentManager(machine!.state!, [])
+  assert.equal((await manager.read('web')).selection, null)
+  assert.equal((await manager.read('serper')).version, 0, 'A later distribution never adds a new default to an existing machine')
+  assert.equal((await manager.read('mail')).selection!.enabled, true)
+  assert.ok(machine!.targets.some(target => target.id === 'mail'), 'An installed component publishes capabilities absent from the initial capability list')
+  await resource().send({id: accepted.id, version: accepted.version, selection: null}, signal())
+  await close(); await open()
+  snapshot = await resource().read(signal()) as any
+  assert.deepEqual(snapshot.configuration.packages, [{package: 'berry/resend@2'}])
+  assert.equal(machine!.selections[0]!.root, null)
+})
+
+test('a distribution loads an independent component through its declaration without editing host construction', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-distribution-'))
+  t.after(() => rm(directory, {recursive: true, force: true}))
+  const base = pathToFileURL(resolve('machine/component.ts')).href
+  await writeFile(join(directory, 'component.mjs'), `import {Component} from '${base}'\nexport class Independent extends Component {
+    static package = {id: 'example/independent', revision: '1', dependencies: [], capabilities: ['example_read']}
+    constructor(host, installation) {super(installation.id)}
+    start() {return {bindings: [{id: 'example_read', version: '1', tool: {
+      definition: {name: 'example_read', description: 'Read a controlled independent value'},
+      execute: async () => ({isError: false, content: 'independent'})
+    }}]}}
+  }\n`)
+  const index = join(directory, 'packages.yaml')
+  await writeFile(index, stringify([{package: 'example/independent@1', module: './component.mjs#Independent'}]))
+  const published = await new Distribution(index).open()
+  assert.equal(published.component('example/independent@1')!.package.id, 'example/independent')
+  const path = join(directory, 'machine.yaml')
+  await writeFile(path, stringify({packages: [{package: 'example/independent@1', id: 'independent'}], capabilities: ['example_read'], entry: null, permissions: [], limits}))
+  const bytes = await buildAssembly(path)
+  const host = await new HostComponents(undefined, undefined, assemblyConfiguration(bytes), [], [], published.types).open()
+  const store = new MemoryStore()
+  const {machine} = await openAssembly(store, bytes, host, {}, noNetwork, host.code)
+  t.after(async () => {await host.close(); await machine.close()})
+  assert.equal((await new ComponentManager(machine.state!, []).read('independent')).selection!.package.id, 'example/independent')
+  assert.ok(host.inspect().host.some(item => item.id === 'independent' && item.status === 'ready'))
+  const resource = host.resources(machine).find(item => item.name === 'configuration')!
+  const current = await resource.read(signal()) as any
+  await resource.send({id: 'independent', version: current.versions.independent, selection: null}, signal())
+  const records = await Array.fromAsync(store.read())
+  await host.close(); await machine.close()
+  const withoutVendor = await new HostComponents(undefined, undefined, assemblyConfiguration(bytes)).open()
+  const reopened = await openAssembly(new MemoryStore(records), bytes, withoutVendor, {}, noNetwork, withoutVendor.code)
+  t.after(async () => {await withoutVendor.close(); await reopened.machine.close()})
+  assert.equal((await new ComponentManager(reopened.machine.state!, []).read('independent')).selection, null,
+    'Removing a package never requires the old implementation to remain in the host distribution')
+})

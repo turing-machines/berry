@@ -1,19 +1,31 @@
 import type {State, StateValue} from './history/state.ts'
 import {address, immutable, type Json} from './memory/value.ts'
-import {hasKeys, isObject} from '../utils/object.ts'
+import {hasKeys, isObject, mergeConfiguration} from '../utils/object.ts'
 import {isReference, type Reference} from './memory/memory.ts'
 import {validateDefinition, validateSchema, validateValue, type Schema} from './control/tool-definition.ts'
 import {readPackageMetadata} from './package.ts'
 import type {PermissionSelection} from './permissions.ts'
 import type {InstalledComponentView} from './ui/components.ts'
 
+export type ComponentPresentation = Readonly<{
+  name: string
+  description: string
+  publisher: string
+  version: string
+  family: string
+}>
 export type ComponentPackage = Readonly<{
   id: string
   revision: string
   dependencies: readonly string[]
+  optionalDependencies?: readonly string[]
   capabilities: readonly string[]
   release?: Reference
   configuration?: Schema
+  presentation?: ComponentPresentation
+  contracts?: readonly string[]
+  defaults?: Json
+  execution?: 'host-module-v1'
 }>
 export type ComponentRequest = Readonly<{
   package: string
@@ -21,12 +33,14 @@ export type ComponentRequest = Readonly<{
   enabled: boolean
   configuration?: Json
   dependencies?: Readonly<Record<string, string>>
+  trusted?: boolean
 }>
 export type ComponentSelection = Readonly<{
   package: ComponentPackage
   enabled: boolean
   configuration?: Json
   dependencies: Readonly<Record<string, string>>
+  trusted?: boolean
 }>
 export type ComponentRecord = Readonly<{id: string; version: number; selection: ComponentSelection | null}>
 export type ComponentPlan = Readonly<{record: ComponentRecord; available: boolean; reason?: string}>
@@ -37,27 +51,54 @@ export type ComponentObservation = {id: string; revision: string | null; applied
 export type ComponentActivation = Readonly<{bindings: readonly ComponentObservation[]; views: readonly InstalledComponentView[]; services: readonly Json[]}>
 export type ComponentSnapshot = Readonly<{contract: 'components-v1'; packages: readonly ComponentPackage[]; selections: readonly ComponentRecord[];
   permissions: Readonly<{selected: PermissionSelection; applied: PermissionSelection}>;
+  credentials?: readonly Readonly<{name: string; uses: readonly string[]; hint: string}>[];
   activation: ComponentActivation; application: 'next-host-open'}>
 const namespace = 'machine.components'
 const name = (value: unknown): value is string => typeof value === 'string' && /^[a-zA-Z0-9._:/-]{1,128}$/.test(value)
 const names = (value: unknown): value is readonly string[] => Array.isArray(value) && value.every(name) && new Set(value).size === value.length
 
-function readPackage(value: unknown): ComponentPackage {
-  if (!isObject(value) || !hasKeys(value, ['id', 'revision', 'dependencies', 'capabilities', ...('release' in value ? ['release'] : []), ...('configuration' in value ? ['configuration'] : [])])
+export function readComponentDescriptor(value: unknown): ComponentPackage {
+  if (!isObject(value) || !hasKeys(value, ['id', 'revision', 'dependencies', 'capabilities',
+    ...['release', 'configuration', 'presentation', 'contracts', 'defaults', 'execution', 'optionalDependencies'].filter(key => key in value)])
     || typeof value.revision !== 'string' || !value.revision.length || value.revision.length > 256
     || !names(value.dependencies) || !names(value.capabilities)
     || value.release !== undefined && (!isReference(value.release as Json) || (value.release as Reference).$ref !== value.revision)) throw new Error('Invalid component package')
   readPackageMetadata({name: value.id, version: '1'})
   if (value.configuration !== undefined) validateSchema(value.configuration as Schema)
+  if (value.contracts !== undefined && !names(value.contracts)) throw new Error('Invalid component contract declarations')
+  if (value.optionalDependencies !== undefined && (!names(value.optionalDependencies) || value.optionalDependencies.some(role => (value.dependencies as string[]).includes(role))))
+    throw new Error('Optional component dependencies must be distinct from required dependencies')
+  if (value.execution !== undefined && (value.execution !== 'host-module-v1' || !value.release)) throw new Error('Unsupported acquired component execution profile')
+  if (value.presentation !== undefined) {
+    const fields = ['name', 'description', 'publisher', 'version', 'family']
+    if (!isObject(value.presentation) || !hasKeys(value.presentation, fields)
+      || fields.some(key => typeof (value.presentation as Record<string, unknown>)[key] !== 'string'
+        || !(value.presentation as Record<string, string>)[key]!.trim()
+        || (value.presentation as Record<string, string>)[key]!.length > (key === 'description' ? 4096 : 256)))
+      throw new Error('Component presentation requires a name, description, publisher, version and family')
+  }
+  if (value.defaults !== undefined) {
+    if (!value.configuration) throw new Error('Component defaults require a configuration schema')
+    validateValue(value.defaults, value.configuration as Schema, '$.defaults')
+  }
   return immutable(value) as ComponentPackage
 }
 
+// Presentation may improve without substituting an executable revision or
+// rewriting a retained selection. All behavioral declarations remain exact.
+export function componentMeaning(pkg: ComponentPackage): string {
+  const {presentation: _presentation, ...meaning} = pkg
+  return address(meaning)
+}
+
 function selection(value: unknown): ComponentSelection {
-  if (!isObject(value) || !hasKeys(value, ['package', 'enabled', 'dependencies', ...('configuration' in value ? ['configuration'] : [])])
-    || typeof value.enabled !== 'boolean' || !isObject(value.dependencies)) throw new Error('Invalid retained component selection')
-  const pkg = readPackage(value.package)
-  if (Object.keys(value.dependencies).length !== pkg.dependencies.length
-    || pkg.dependencies.some(role => !name((value.dependencies as Record<string, unknown>)[role]))) throw new Error('Component dependencies must bind every declared package requirement')
+  if (!isObject(value) || !hasKeys(value, ['package', 'enabled', 'dependencies', ...['configuration', 'trusted'].filter(key => key in value)])
+    || typeof value.enabled !== 'boolean' || !isObject(value.dependencies)
+    || value.trusted !== undefined && typeof value.trusted !== 'boolean') throw new Error('Invalid retained component selection')
+  const pkg = readComponentDescriptor(value.package)
+  if (Object.keys(value.dependencies).some(role => ![...pkg.dependencies, ...pkg.optionalDependencies ?? []].includes(role))
+    || Object.values(value.dependencies).some(id => !name(id))
+    || pkg.dependencies.some(role => !name((value.dependencies as Record<string, unknown>)[role]))) throw new Error('Component dependencies must bind every required role and only declared optional roles')
   return immutable(value) as ComponentSelection
 }
 
@@ -75,7 +116,7 @@ export class ComponentManager {
 
   constructor(state: State, packages: readonly ComponentPackage[]) {
     this.#state = state
-    this.#packages = packages.map(readPackage)
+    this.#packages = packages.map(readComponentDescriptor)
     const identities = new Set<string>()
     for (const item of this.#packages) {
       const key = address([item.id, item.revision])
@@ -90,7 +131,7 @@ export class ComponentManager {
       for (;;) {
         const keys = this.#state.keys('machine.component-packages', '', after, 256)
         for (const key of keys) {
-          const item = readPackage((await this.#state.get('machine.component-packages', key)).value)
+          const item = readComponentDescriptor((await this.#state.get('machine.component-packages', key)).value)
           if (!item.release || key !== address([item.id, item.revision])
             || this.#packages.some(pkg => pkg.id === item.id && !pkg.release)) throw new Error('Invalid acquired component package')
           if (!this.#packages.some(pkg => pkg.id === item.id && pkg.revision === item.revision)) this.#packages.push(item)
@@ -104,7 +145,7 @@ export class ComponentManager {
 
   async publish(input: ComponentPackage, signal?: AbortSignal): Promise<void> {
     await this.open()
-    const item = readPackage(input)
+    const item = readComponentDescriptor(input)
     if (!item.release || this.#packages.some(pkg => pkg.id === item.id && !pkg.release)) throw new Error('Acquired packages cannot replace a shipped component identity')
     const key = address([item.id, item.revision]), held = await this.#state.get('machine.component-packages', key)
     if (held.version) {
@@ -113,12 +154,22 @@ export class ComponentManager {
     if (!this.#packages.some(pkg => pkg.id === item.id && pkg.revision === item.revision)) this.#packages.push(item)
   }
 
-  async defaults(instances: readonly Readonly<{id: string; selection: ComponentRequest}>[]): Promise<void> {
-    for (const instance of instances) {
+  async initialize(instances: readonly Readonly<{id: string; selection: ComponentRequest}>[]): Promise<void> {
+    let initialization = await this.#state.get('machine.configuration', 'components')
+    if (initialization.value === true) return
+    if (!initialization.version) {
+      // Existing machines retain their exact installed set. For a new machine,
+      // retain an interrupted initialization before selecting any of its parts.
+      const pending = (await this.list()).length ? [] : instances
+      initialization = await this.#state.set('machine.configuration', 'components', 0, pending as Json)
+    }
+    if (!Array.isArray(initialization.value)) throw new Error('Invalid component initialization record')
+    for (const instance of initialization.value as unknown as typeof instances) {
       const current = await this.read(instance.id)
       // A removal is a real selection. A changed distribution never resurrects it.
       if (!current.version) await this.select(instance.id, 0, instance.selection)
     }
+    await this.#state.set('machine.configuration', 'components', initialization.version, true)
   }
 
   async read(id: string): Promise<ComponentRecord> {
@@ -140,19 +191,24 @@ export class ComponentManager {
   async select(id: string, version: number, request: ComponentRequest | null, signal?: AbortSignal): Promise<ComponentRecord> {
     await this.open()
     if (!name(id)) throw new Error('Invalid component installation identity')
+    if ((await this.#state.get('selected.installations', id)).version) throw new Error('Package instance identity belongs to a behavioral installation: ' + id)
     let value: ComponentSelection | null = null
     if (request !== null) {
       if (!isObject(request) || !hasKeys(request, ['package', 'revision', 'enabled',
-        ...('configuration' in request ? ['configuration'] : []), ...('dependencies' in request ? ['dependencies'] : [])])
+        ...['configuration', 'dependencies', 'trusted'].filter(key => key in request)])
         || typeof request.package !== 'string' || typeof request.revision !== 'string' || typeof request.enabled !== 'boolean'
-        || request.dependencies !== undefined && !isObject(request.dependencies)) throw new Error('Select an exact package, revision, enabled state and optional configuration and dependency bindings')
+        || request.dependencies !== undefined && !isObject(request.dependencies)
+        || request.trusted !== undefined && typeof request.trusted !== 'boolean') throw new Error('Select an exact package, revision, enabled state and optional configuration, trust and dependency bindings')
       const pkg = this.#packages.find(item => item.id === request.package && item.revision === request.revision)
       if (!pkg) throw new Error('Exact component package revision is not available')
-      if (pkg.release) for (const capability of pkg.capabilities) validateDefinition({name: id + '.' + capability, description: ''})
-      if (pkg.configuration) validateValue(request.configuration ?? null, pkg.configuration, '$.configuration')
+      if (pkg.execution && request.enabled && request.trusted !== true) throw new Error('This exact release executes host code. Explicitly trust it before enabling the installation')
+      if (pkg.release) for (const capability of pkg.capabilities) validateDefinition({name: pkg.execution ? capability : id + '.' + capability, description: ''})
+      const effective = mergeConfiguration(pkg.defaults, request.configuration)
+      if (pkg.configuration) validateValue(effective ?? null, pkg.configuration, '$.configuration')
       value = selection({package: pkg, enabled: request.enabled,
         dependencies: request.dependencies ?? Object.fromEntries(pkg.dependencies.map(role => [role, role])),
-        ...('configuration' in request ? {configuration: request.configuration} : {})})
+        ...(request.trusted === undefined ? {} : {trusted: request.trusted}),
+        ...(request.configuration !== undefined ? {configuration: request.configuration} : {})})
       if (Object.values(value.dependencies).includes(id)) throw new Error('A component installation cannot depend on itself')
     }
     return record(id, await this.#state.set(namespace, id, version, value as Json, signal))
@@ -169,16 +225,20 @@ export class ComponentManager {
       if (!record) return false
       const chosen = record.selection
       let reason = chosen === null ? 'Component was removed' : !chosen.enabled ? 'Component is disabled'
+        : chosen.package.execution && chosen.trusted !== true ? 'Selected host code is not trusted'
         : !this.#packages.some(item => item.id === chosen.package.id && item.revision === chosen.package.revision
-          && address(item) === address(chosen.package)) ? 'Selected package revision is unavailable' : undefined
+          && componentMeaning(item) === componentMeaning(chosen.package)) ? 'Selected package revision is unavailable' : undefined
       visiting.add(id)
       if (!reason) for (const [role, dependency] of Object.entries(chosen!.dependencies)) {
-        if (!visit(dependency) || selections.get(dependency)?.selection?.package.id !== role) {
+        const provider = selections.get(dependency)?.selection?.package
+        if (!visit(dependency) || provider?.id !== role && !provider?.contracts?.includes(role)) {
           reason = 'Required component is unavailable or incompatible: ' + dependency; break
         }
       }
       visiting.delete(id)
-      result.set(id, {record, available: reason === undefined, ...(reason ? {reason} : {})})
+      const configuration = chosen ? mergeConfiguration(chosen.package.defaults, chosen.configuration) : undefined
+      result.set(id, {record: chosen ? {...record, selection: {...chosen, ...(configuration === undefined ? {} : {configuration})}} : record,
+        available: reason === undefined, ...(reason ? {reason} : {})})
       return reason === undefined
     }
     for (const id of selections.keys()) visit(id)

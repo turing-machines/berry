@@ -1,6 +1,6 @@
 import {app, BrowserWindow, dialog, Menu, Tray, nativeImage, ipcMain, safeStorage, powerMonitor, shell, screen, Notification} from 'electron'
 import {join} from 'node:path'
-import {readFile, writeFile, rename, mkdir} from 'node:fs/promises'
+import {readFile, writeFile, mkdir, rm} from 'node:fs/promises'
 import {serveAssets} from './assets.mjs'
 import {DesktopMachine, backendEnvironmentKeys} from './machine.mjs'
 import {Resident} from './resident.mjs'
@@ -76,6 +76,7 @@ else {
       runtime: join(process.resourcesPath, 'runtime'), environment, browserEndpoint, changed: () => {
         resident?.refresh(); presentations.broadcast('machine:status', machine.startup)
       },
+      credentialsImported: () => rm(credentials, {force: true}),
       credentials: async () => {
         if (process.env.OPENROUTER_API_KEY) return {openrouter: process.env.OPENROUTER_API_KEY}
         try {return {openrouter: safeStorage.decryptString(await readFile(credentials))}}
@@ -146,16 +147,10 @@ else {
       return {status: 'presented', placement: 'independent'}
     })
     ipcMain.handle('browser:present', (event, bounds) => {const view = presentations.trusted(event); browser.present(bounds, view.window)})
-    ipcMain.handle('machine:configure', (event, key) => {
-      presentations.trusted(event)
-      return local(async () => {
-        if (typeof key !== 'string' || !/^[\x21-\x7e]{16,512}$/.test(key)) throw new Error('Enter a valid OpenRouter API key')
-        if (!safeStorage.isEncryptionAvailable() || process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text') throw new Error('An OS secret store is required to save a provider key')
-        await machine.stop()
-        await writeFile(credentials + '.tmp', safeStorage.encryptString(key), {mode: 0o600})
-        await rename(credentials + '.tmp', credentials)
-        return machine.ensure()
-      })
+    ipcMain.handle('machine:reopen', (event, machineId) => {
+      const view = presentations.trusted(event)
+      if (view.identity?.machineId !== machineId) throw new Error('Reopen belongs to another machine')
+      return local(() => machine.reopen(machineId))
     })
     resident = new Resident({app, window, Tray, Menu, machine, icon: icon.resize({width: process.platform === 'darwin' ? 18 : 32}),
       present: () => presentations.create(undefined),

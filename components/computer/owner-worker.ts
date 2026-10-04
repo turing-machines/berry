@@ -3,12 +3,12 @@ import {timingSafeEqual} from 'node:crypto'
 import {join} from 'node:path'
 import {rm, readFile} from 'node:fs/promises'
 import {Computer} from './computer.ts'
-import {DockerSandbox} from './sandbox.ts'
+import {DockerSandbox} from '../sandbox/component.ts'
 import {SecretVault} from '../../adapters/secrets/vault.ts'
 import {SystemClock} from '../../adapters/clock/system.ts'
 import {Refusal} from '../../adapters/workspace/workspace.ts'
 import {ownerRead, ownerWrite, type OwnerIdentity, type OwnerJournal, type OwnerStart} from './owner.ts'
-import type {ProcessHandle, ProcessObservation} from './process.ts'
+import type {ProcessHandle, ProcessObservation} from './contract.ts'
 
 // This executable owns one OS resource. Losing the machine backend's IPC does
 // not stop that resource. Only authenticated commands or its own limits do.
@@ -99,7 +99,9 @@ process.once('message', async (message: OwnerStart) => {
     await ownerWrite(join(directory, 'owner.json'), identity)
     await persist()
     const c = message.configuration
-    const sandbox = c.sandbox ? await DockerSandbox.open(c.sandbox.configuration, c.sandbox.workspace, c.sandbox.environment) : undefined
+    const sandbox = c.sandbox ? new DockerSandbox({environment: c.sandbox.environment, workspace: {root: c.sandbox.workspace}, sandbox: c.sandbox.configuration},
+      {id: 'owner-sandbox', version: 0, selection: {package: DockerSandbox.package, enabled: true, dependencies: {}, configuration: c.sandbox.configuration}}) : undefined
+    await sandbox?.start()
     const computer = new Computer(c.environment, new SystemClock(), c.secrets ? new SecretVault(c.secrets) : undefined, sandbox)
     if (computer.version !== identity.version) throw new Error('Process owner implementation differs from its admitted binding')
     subject = await computer.start({...message.launch, timeout: identity.context.deadline === null ? null : Math.max(0, identity.context.deadline - Date.now())}, message.added)

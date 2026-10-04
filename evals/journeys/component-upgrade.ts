@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict'
+import {mkdir, readFile, rm} from 'node:fs/promises'
+import {join} from 'node:path'
+import type {DesktopSession} from '../windows/session.ts'
+import {compose} from '../../composition/compose.ts'
+import {compositionLoader} from '../../composition/native.ts'
+import {ModelCatalog} from '../../machine/models/catalog.ts'
+import {ComponentManager, type ComponentSnapshot} from '../../machine/components.ts'
+import {JavaScript} from '../../adapters/code/javascript.ts'
+import {SystemClock} from '../../adapters/clock/system.ts'
+import {buildComposition} from '../../native/build.ts'
+import {DuckDuckGoComponent} from '../../components/web/search-component.ts'
+
+export default async function run(session: DesktopSession) {
+  // Seed only this evaluation machine. The fixture represents Web v1's
+  // accepted search binding; the measured upgrade runs in the packaged backend.
+  // Model-free startup can already create an empty machine before connecting.
+  // Retain that bootstrap, stop its owner, then replace only this trial's State.
+  await session.close()
+  const state = join(session.profile, 'machine', 'machine.sqlite')
+  const bootstrap = await readFile(state).catch(error => {if (error.code !== 'ENOENT') throw error})
+  if (bootstrap) await session.evidence.save('bootstrap.sqlite', bootstrap, 'application/octet-stream')
+  await rm(state, {force: true})
+  await mkdir(join(session.profile, 'machine'), {recursive: true})
+  const runtime = new JavaScript(), search = new DuckDuckGoComponent({clock: new SystemClock(), environment: {}},
+    {id: 'legacy', version: 0, selection: null})
+  const recorded = {id: 'prior-observation', version: 'controlled-v1', definition: {name: 'prior_observation', description: 'Controlled completed work before component migration'},
+    step: () => ({state: null, calls: [], consume: [], result: {status: 'completed' as const, content: 'retained before upgrade'}})}
+  const machine = await compose(state, [...search.start().bindings!, recorded], 1,
+    {load: compositionLoader(new ModelCatalog([]), ['web_search'], runtime)})
+  let execution: string, selection: typeof machine.selections[number], outcome: Awaited<ReturnType<typeof machine.inspect>>['outcome']
+  try {
+    const old = {id: 'web', revision: '1', dependencies: [], capabilities: ['web_search', 'web_fetch', 'web_preview']}
+    await new ComponentManager(machine.state!, [old]).select('web', 0, {package: 'web', revision: '1', enabled: true, configuration: {}})
+    const source = '---\nname: upgrade_witness\ndescription: Retained agent with the original search provider\nlanguage: javascript\ntools: [web_search]\n---\nexport default () => "retained before upgrade"\n'
+    const prepared = await machine.prepare(buildComposition([{path: 'agent.md', content: source}], 'upgrade_witness', [], ['web_search']), ['web_search'])
+    selection = await machine.selectInstallation('upgrade-witness', 0, prepared)
+    execution = await machine.start(recorded.id, undefined, [], {calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 30000})
+    outcome = await machine.run(execution)
+    assert.deepEqual(outcome, {status: 'completed', content: 'retained before upgrade'})
+    await session.evidence.save('before.bundle', await machine.export(), 'application/vnd.berry.bundle')
+  } finally {await machine.close(); await runtime.close()}
+  await session.launch(); await session.connectLocal()
+  for (let opening = 0; opening < 2; opening++) {
+    const info = await session.api.info(session.signal)
+    const agent = info.agents.find(item => item.name === 'upgrade_witness')!
+    assert.ok(agent?.available, agent?.reason)
+    assert.deepEqual(agent.selection, selection)
+    const components = await session.api.resource('components', session.signal) as ComponentSnapshot
+    assert.equal(components.selections.find(item => item.id === 'duckduckgo')?.selection?.enabled, true)
+    assert.equal(components.selections.find(item => item.id === 'serper')?.selection?.enabled, false)
+    assert.deepEqual((await session.api.inspect(execution, session.signal)).outcome, outcome)
+    await session.evidence.save('opening/' + opening, Buffer.from(JSON.stringify({agent, selections: components.selections})), 'application/json')
+    await session.page.getByRole('button', {name: 'Agents', exact: true}).click()
+    await session.expect(session.page.getByText('Retained agent with the original search provider', {exact: true})).toBeVisible()
+    await session.expect(session.page.getByText(/Unavailable:/)).toHaveCount(0)
+    if (!opening) {await session.close(); await session.launch(); await session.attachLocal()}
+  }
+  let inferenceCalls = 0
+  for (const instance of await session.api.instances(session.signal))
+    inferenceCalls += (await session.api.inspect(instance.executionId, session.signal)).calls.length
+  assert.equal(inferenceCalls, 0)
+  await session.evidence.json('result', {available: true, selectionRetained: true, outcomeRetained: true, reopenings: 2, inferenceCalls})
+}

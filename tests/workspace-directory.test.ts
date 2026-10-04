@@ -144,7 +144,7 @@ export default async function(input, tools) { return tools[input.tool](input.arg
 `)
   await writeFile(join(f.directory, 'berry.yaml'), 'entry: snapshot\n')
   const declaration = join(f.directory, 'assembly.yaml'), state = join(f.directory, 'machine.sqlite')
-  await writeFile(declaration, 'components: [import_directory, export_directory]\ninstallations: {snapshot: berry.yaml}\nentry: snapshot\npermissions: [import_directory, export_directory]\nlimits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}\n')
+  await writeFile(declaration, 'capabilities: [import_directory, export_directory]\npackages: [{package: berry/local-computer@2}, {id: snapshot, package: ./berry.yaml}]\nentry: snapshot\npermissions: [import_directory, export_directory]\nlimits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}\n')
   const installed = f.own(await new HostComponents({ workspace: f.root, state, environment: {} }).open()), bytes = await buildAssembly(declaration)
   const open = () => openAssembly(state, bytes, installed, {}, () => { throw new Error('No network') }, installed.code)
   let { machine, assembly } = await open()
@@ -203,13 +203,13 @@ test('host validation precedes storage and denied application grants publish no 
   const f = await fixture(t), state = join(f.directory, 'machine.sqlite'), declaration = join(f.directory, 'assembly.yaml')
   const installed = f.own(await new HostComponents({ workspace: f.root, state, environment: {} }).open())
   for (const component of ['missing', 'import_directory']) {
-    await writeFile(declaration, `components: [${component}]\nentry: ${component}\npermissions: []\nlimits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}\n`)
+    await writeFile(declaration, `capabilities: [${component}]\nentry: ${component}\npermissions: []\nlimits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}\n`)
     await assert.rejects(async () => openAssembly(state, await buildAssembly(declaration), installed, {}, fetch, installed.code), /not installed|entry/)
     assert.equal(existsSync(state), false)
   }
   await writeFile(join(f.directory, 'main.md'), '---\nname: snapshot\ndescription: Snapshot tool grant witness\nlanguage: javascript\ntools: [import_directory]\n---\nexport default function(input) { return null }\n')
   await writeFile(join(f.directory, 'berry.yaml'), 'entry: snapshot\n')
-  await writeFile(declaration, 'components: [import_directory]\ninstallations: {snapshot: berry.yaml}\nentry: snapshot\npermissions: []\nlimits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}\n')
+  await writeFile(declaration, 'capabilities: [import_directory]\npackages: [{package: berry/local-computer@2}, {id: snapshot, package: ./berry.yaml}]\nentry: snapshot\npermissions: []\nlimits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}\n')
   await assert.rejects(openAssembly(state, await buildAssembly(declaration), installed, {}, fetch, installed.code), /grant|permission/)
   // Application admission must consult retained selections first. Opening
   // History is not acceptance, and a refused preparation cannot publish work.

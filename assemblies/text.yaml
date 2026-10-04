@@ -1,4 +1,12 @@
-components: [text-report, word-count]
 entry: text-report
-permissions: [word-count]
-limits: {calls: 8, steps: 16, concurrency: 4, timeout: 60000}
+permissions:
+  - word-count
+limits:
+  calls: 8
+  steps: 16
+  concurrency: 4
+  timeout: 60000
+capabilities:
+  - text-report
+  - word-count
+packages: []

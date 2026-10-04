@@ -2,7 +2,7 @@ import {readFile} from 'node:fs/promises'
 import {dirname, join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {Site} from '../../server/site.ts'
-import type {ProcessHandle} from './process.ts'
+import type {ProcessHandle} from './contract.ts'
 import {isObject} from '../../utils/object.ts'
 
 // A scoped view of an already owned terminal. Human input and recorded Tool

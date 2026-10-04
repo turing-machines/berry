@@ -11,7 +11,7 @@ import {Host} from '../composition/host.ts'
 const directory=mkdtempSync(join(tmpdir(),'berry-a2ui-ui-'))
 console.log(`A2UI browser witness: ${directory}`)
 const fixture=await a2uiFixture([...messages,
-  {version:'v0.9.1',updateComponents:{surfaceId:'notes',components:[
+  {version:'v0.9.1',updateComponents:{surfaceId:'notes',capabilities:[
     {id:'form',component:'Column',children:['title','note','confirm','choice','tags','save','hostile']},
     {id:'choice',component:'ChoicePicker',variant:'mutuallyExclusive',value:{path:'/choice'},options:[{label:'Short',value:'short'},{label:'Detailed',value:'detailed'}]},
     {id:'tags',component:'ChoicePicker',variant:'multipleSelection',value:{path:'/tags'},options:[{label:'Work',value:'work'},{label:'Home',value:'home'}]},

@@ -1,4 +1,3 @@
-components: []
 entry: counter
 permissions: []
 limits:
@@ -6,5 +5,7 @@ limits:
   steps: 256
   concurrency: 4
   timeout: 120000
-installations:
-  counter: resident/berry.yaml
+capabilities: []
+packages:
+  - id: counter
+    package: ./resident/berry.yaml

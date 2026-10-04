@@ -14,7 +14,7 @@ import { resolveName } from './names.ts'
 import type { CompiledSource } from './compile.ts'
 import type { Content } from '../machine/content.ts'
 import type { Dependency } from './content.ts'
-import { UnavailableBinding } from '../machine/control/bindings.ts'
+import { UnavailableBinding, UnavailableResource } from '../machine/control/bindings.ts'
 import { modelRetryPolicy, generationFeedbackPolicy } from './retry.ts'
 import { renderTemplate } from '../utils/template.ts'
 import { bundleLimits } from '../machine/memory/bundle.ts'
@@ -81,17 +81,15 @@ export function composeRoutines(management: ContextManagement, definitions: read
     }
   }
   const grants = new Set(permissions)
-  const importedPermissions = new Set([...imports.values()].flatMap(item => [item.binding.id, ...item.permissions]))
   if (grants.size !== permissions.length) throw new Error('Duplicate composition permissions')
-  if (permissions.some(id => !targets.has(id) && !names.has(id) && !importedPermissions.has(id))) throw new UnavailableBinding('Composition permission names an unavailable binding')
   if (environment.has('machine.models')) throw new Error('env.machine.models is supplied by the model catalog, not an environment override')
   if (environment.has('native.format')) throw new Error('env.native.format is supplied by the native implementation, not an environment override')
   if (environment.has('machine.tools')) throw new Error('env.machine.tools is supplied by accepted Tool definitions, not an environment override')
   const snapshot = new Map(environment)
   const nodes = sources.map(source => {
-    for (const id of [...toolNames(source), ...nextNames(source.next), ...readable(source)]) if (!names.has(id) && !targets.has(id)) throw new UnavailableBinding(`ModelRoutine tool is unavailable: ${id}`)
+    for (const id of [...toolNames(source), ...nextNames(source.next), ...readable(source)]) if (!names.has(id) && !targets.has(id)) throw new UnavailableResource(`ModelRoutine tool is unavailable: ${id}`)
     if ('code' in source) {
-      if (!code) throw new UnavailableBinding('JavaScript runtime is unavailable')
+      if (!code) throw new UnavailableResource('JavaScript runtime is unavailable')
       if (policies.has(source.definition.name)) throw new Error('Generation context policy cannot be used for code')
       const tools = new Set(toolNames(source))
       for (const id of toolNames(source)) {
@@ -236,7 +234,7 @@ export function composeRoutines(management: ContextManagement, definitions: read
   for (const [ref, value] of content?.sources ?? []) {
     const tools = toolNames(value.source).map(id => {
       const target = targets.get(id)
-      if (!target) throw new UnavailableBinding(`Content tool is unavailable: ${id}`)
+      if (!target) throw new UnavailableResource(`Content tool is unavailable: ${id}`)
       return { target, permissions: granted(id), ...connection(value.source, id) }
     })
     if (interfaces.has(ref) && address(interfaces.get(ref)) !== address(tools)) throw new Error('Ambiguous content interface')

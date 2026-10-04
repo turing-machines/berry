@@ -6,6 +6,7 @@ import { address, immutable, type Json } from './memory/value.ts'
 import { reference, isReference, type Reference } from './memory/memory.ts'
 import { importBundle } from './memory/bundle.ts'
 import { Bindings, UnavailableBinding } from './control/bindings.ts'
+import {UnavailableTool} from './control/unavailable.ts'
 import { targetOf, type Binding } from './control/step.ts'
 import type { Target } from './control/call.ts'
 import { validateDefinition } from './control/tool-definition.ts'
@@ -31,7 +32,12 @@ export type Installation = Readonly<{
   package?: Reference
 }>
 type Installed = Readonly<{ root: string; installation: Installation; package?: PackageDefinition; entry?: string; description: CompositionDescription; available: boolean; reason?: string }>
-type Observed = Readonly<{ installation: Installation; package?: PackageDefinition; description?: CompositionDescription; reason?: string }>
+type Observed = Readonly<{ installation: Installation; package?: PackageDefinition; description?: CompositionDescription; reason?: string; warning?: string }>
+
+function resourceWarning(bindings: readonly Binding[]): string | undefined {
+  const absent = bindings.flatMap(binding => 'tool' in binding && binding.tool.unavailable ? [binding.id] : [])
+  return absent.length ? 'Work may be incomplete. Unavailable resources: ' + absent.join(', ') + '. Available capabilities remain usable; missing operations refuse before dispatch.' : undefined
+}
 
 function describe(load: CompositionLoader, read: (ref: string) => Json, installation: Installation): {description: CompositionDescription} {
   const description = immutable(load.describe?.(read, installation.composition.$ref) ?? {})
@@ -130,14 +136,20 @@ export class Installations {
         const content = await this.#history.load(installation.composition.$ref)
         const projection = describe(load, ref => content.get(ref), installation)
         try {
-          const bound = load(ref => content.get(ref), installation.composition.$ref, installation.permissions, Object.freeze(candidates.implementations))
+          const missing = installation.bindings.filter(target => target.kind === 'tool' && installation.permissions.includes(target.id) && !candidates.has(target.id))
+            .map(target => ({id: target.id, version: target.version, ...(target.port ? {port: target.port} : {}), tool: new UnavailableTool(target)}))
+          const bound = load(ref => content.get(ref), installation.composition.$ref, installation.permissions, Object.freeze([...candidates.implementations, ...missing]))
           const rebound = new Map(bound.bindings.map(binding => [binding.id, targetOf(binding)]))
-          for (const target of installation.bindings) {
-            if (!rebound.has(target.id) || address(rebound.get(target.id)) !== address(target)) throw new UnavailableBinding(`Installed resource is unavailable or changed: ${target.id}`)
-          }
+          const changed = installation.bindings.filter(target => !rebound.has(target.id) || address(rebound.get(target.id)) !== address(target))
+          // A derived Step identity can change with its dependencies. Prefer a
+          // replaced Tool that still has the same ID over the derived mismatch.
+          const unavailable = changed.find(target => target.kind === 'tool' && rebound.has(target.id)) ?? changed[0]
+          if (unavailable) throw new UnavailableBinding(`Installed resource is unavailable or changed: ${unavailable.id}`)
           if (address(description(installation.composition.$ref, installation.permissions, bound, installation.package?.$ref)) !== root) throw new UnavailableBinding('Installed composition bindings are unavailable or changed')
           candidates.prepare(bound.bindings)()
-          observations.set(root, { installation, ...(observed.package ? {package: observed.package} : {}), ...projection })
+          const warning = resourceWarning(bound.bindings)
+          observations.set(root, { installation, ...(observed.package ? {package: observed.package} : {}), ...projection,
+            ...(warning ? {warning} : {}) })
         } catch (error) {
           if (!(error instanceof UnavailableBinding)) throw error
           observations.set(root, { installation, ...(observed.package ? {package: observed.package} : {}), ...projection, reason: error.message })
@@ -153,9 +165,10 @@ export class Installations {
   get entries() {
     return this.#entries ??= Object.freeze([...this.#installed].map(([root, observed]) => {
       const reason = this.#load ? observed.reason : 'Composition loader is not configured'
+      const message = reason ?? observed.warning
       const description = observed.description ?? {}
       return Object.freeze({ root, installation: observed.installation, description, ...(observed.package ? {package: observed.package} : {}), ...(description.entry === undefined ? {} : {entry: description.entry}),
-        available: reason === undefined, ...(reason === undefined ? {} : { reason }) })
+        available: reason === undefined, ...(message === undefined ? {} : { reason: message }) })
     }))
   }
 
@@ -190,6 +203,7 @@ export class Installations {
   // `check` share them, so a checked selection is refused for the same reasons
   // an installation would be.
   async #target(id: string, root: string | null): Promise<Readonly<{root: string | null; preparation?: string}>> {
+    if ((await this.#state.get('machine.components', id)).version) throw new Error('Package instance identity belongs to a component installation: ' + id)
     const target = root !== null && this.#installed.has(root) ? this.#selectedPreparation(root) : {root}
     if (target.root !== null) reference(target.root)
     const packaged = target.root === null ? undefined : await this.#package(target.root)
@@ -242,7 +256,9 @@ export class Installations {
       if (!this.#installed.has(id)) await this.#state.commit(transaction, 'installations', id, 0, reference(id),
         Array.from(memory.closure(id), ref => memory.get(ref)))
       publish()
-      this.#installed.set(id, { installation: installed, ...(content.package ? {package: content.package} : {}), ...projection })
+      const warning = resourceWarning(bound.bindings)
+      this.#installed.set(id, { installation: installed, ...(content.package ? {package: content.package} : {}), ...projection,
+        ...(warning ? {warning} : {}) })
       this.#entries = undefined
       return id
     })

@@ -10,5 +10,8 @@ limits:
   steps: 24
   concurrency: 2
   timeout: 60000
-installations:
-  report_assistant: ../bundles/loading/berry.yaml
+capabilities: []
+packages:
+  - package: berry/openrouter@2
+  - id: report_assistant
+    package: ../bundles/loading/berry.yaml

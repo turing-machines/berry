@@ -12,5 +12,8 @@ limits:
   steps: 24
   concurrency: 2
   timeout: 60000
-installations:
-  revise: ../bundles/revision/berry.yaml
+capabilities: []
+packages:
+  - package: berry/openrouter@2
+  - id: revise
+    package: ../bundles/revision/berry.yaml

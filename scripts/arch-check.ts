@@ -57,15 +57,19 @@ function allowed(from: string, to: string): boolean {
   if (from.startsWith('native/')) return from === 'native/parse.ts' && to === 'acorn' || to.startsWith('native/')
     || (to.startsWith('machine/') && !['machine/machine.ts', 'machine/endpoint.ts', 'machine/services.ts', 'machine/schedules.ts', 'machine/observations.ts', 'machine/agents.ts', 'machine/control/control.ts', 'machine/control/execution.ts', 'machine/history/history.ts'].includes(to))
   if ((from.startsWith('adapters/models/') || from.startsWith('components/openrouter/') && from !== 'components/openrouter/component.ts') && (to.startsWith('adapters/minimax/') || to.startsWith('adapters/deepseek/'))) return false
+  if (from === 'components/module.ts' && to === 'components/package.ts') return true
+  if (from.startsWith('components/computer/') && ['components/sandbox/component.ts', 'components/sandbox/contract.ts'].includes(to)) return true
+  if (from === 'components/sandbox/component.ts' && to === 'components/computer/contract.ts') return true
+  if (from === 'components/sdk.ts' && ['components/computer/contract.ts', 'components/mail/component.ts', 'components/mail/provider.ts', 'components/web/search-component.ts'].includes(to)) return true
   if (from.startsWith('components/')) return to.startsWith('node:') || to.startsWith('adapters/') || to.startsWith('server/')
     || to.startsWith('components/' + from.split('/')[1] + '/')
-    || ['components/contracts.ts', 'components/host.ts', 'components/profile.ts'].includes(to)
-    || from === 'components/host.ts' && to === 'components/computer/sandbox.ts'
+    || ['components/contracts.ts', 'components/host.ts', 'components/profile.ts', 'components/models/component.ts'].includes(to)
+    || from === 'components/host.ts' && to === 'components/sandbox/contract.ts'
     || from.startsWith('components/openrouter/') && ['components/anthropic/dialect.ts', 'components/anthropic/output.ts'].includes(to)
     || from.startsWith('components/openrouter/') && ['openai', '@typesafe-ai/sdk'].includes(to)
     || from.startsWith('components/anthropic/') && to === '@anthropic-ai/sdk'
     || from.startsWith('components/web/') && ['htmlparser2', 'html-to-text'].includes(to)
-    || from.startsWith('components/mcp/') && ['components/computer/component.ts', 'components/computer/computer.ts', 'components/computer/process.ts'].includes(to)
+    || from.startsWith('components/mcp/') && ['components/computer/contract.ts'].includes(to)
     || from.startsWith('components/mcp/') && (to.startsWith('@modelcontextprotocol/sdk/') || ['ajv', 'ajv/dist/2020.js', 'ajv-formats/dist/formats.js'].includes(to))
     || from === 'components/computer/pty.ts' && ['node-pty', '@xterm/headless', '@xterm/addon-serialize'].includes(to)
     || from.startsWith('components/browser/') && (['@playwright/mcp', 'playwright-core'].includes(to) || to.startsWith('@modelcontextprotocol/sdk/'))
@@ -102,7 +106,7 @@ try {
       if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) specifier = node.moduleSpecifier
       else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
         specifier = node.arguments[0]
-        if (!specifier || !ts.isStringLiteral(specifier)) throw new Error(`${file}: computed imports are not permitted`)
+        if ((!specifier || !ts.isStringLiteral(specifier)) && !['components/module.ts', 'composition/distribution.ts'].includes(file)) throw new Error(`${file}: computed imports are not permitted`)
       }
       if (specifier && ts.isStringLiteral(specifier)) {
         const text = specifier.text

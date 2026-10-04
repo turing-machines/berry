@@ -77,11 +77,11 @@ test('a self-contained model image installs through the common package and execu
   const bytes = modelServerPackage({image}, [{capability: 'transcribe', model: 'speech', revision}])
   const source = join(directory, 'model.bundle'), manifest = join(directory, 'assembly.yaml')
   await writeFile(source, bytes)
-  await writeFile(manifest, stringify({components: [], entry: null, permissions: [], limits: {calls: 4, steps: 12, concurrency: 1, timeout: 60000}}))
+  await writeFile(manifest, stringify({capabilities: [], entry: null, permissions: [], limits: {calls: 4, steps: 12, concurrency: 1, timeout: 60000}}))
   const assembly = await buildAssembly(manifest)
   let store = new MemoryStore()
   const open = async () => {
-    const host = new HostComponents({workspace, state, environment}, undefined, [])
+    const host = new HostComponents({workspace, state, environment}, undefined, {packages: [], capabilities: []})
     await host.open()
     const {machine} = await openAssembly(store, assembly, host, {}, async () => {throw new Error('Unexpected external model')}, host.code)
     return {host, machine}

@@ -4,7 +4,7 @@ import type {ComponentContribution} from './contracts.ts'
 import type {Workspace} from '../adapters/workspace/workspace.ts'
 import type {SecretVault} from '../adapters/secrets/vault.ts'
 import type {Clock} from '../machine/control/clock.ts'
-import type {SandboxConfiguration} from './computer/sandbox.ts'
+import type {SandboxConfiguration} from './sandbox/contract.ts'
 import type {ModelProvider} from '../machine/models/provider.ts'
 import type {BindingContext} from './contracts.ts'
 
@@ -18,8 +18,8 @@ export type ComponentHost = Readonly<{
   state?: string
   sandbox?: SandboxConfiguration
   dockerEnvironment?: Readonly<Record<string, string>>
-  serperKey?: string
   browserEndpoint?: string
+  permissions?: readonly string[]
   access?: BindingContext
 }>
 

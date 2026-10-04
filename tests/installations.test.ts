@@ -276,7 +276,7 @@ export default function(input) { return 'Healthy' }
     // Real startup preflight still verifies the current assembly, while the
     // incompatible installed root is left to Control's terminal transition.
     const yaml = join(dir, 'assembly.yaml')
-    writeFileSync(yaml, 'components: [echo]\nentry: echo\npermissions: []\nlimits: {calls: 0, steps: 1, concurrency: 1, timeout: 10000}\n')
+    writeFileSync(yaml, 'capabilities: [echo]\nentry: echo\npermissions: []\nlimits: {calls: 0, steps: 1, concurrency: 1, timeout: 10000}\n')
     const echo = { id: 'echo', version: '1', definition: { name: 'echo', description: 'Startup' },
       step: () => ({ state: null, consume: [], calls: [], result: { status: 'completed' as const, content: 'Startup' } }) }
     await reopened.close()

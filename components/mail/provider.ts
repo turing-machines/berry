@@ -1,7 +1,5 @@
 import type {Json} from '../../machine/memory/value.ts'
 import type {Content} from '../../machine/ports/content.ts'
-import type {SecretVault} from '../../adapters/secrets/vault.ts'
-import type {Workspace} from '../../adapters/workspace/workspace.ts'
 
 export type MailConfiguration = Readonly<{id: string; provider: string; address: string; secret?: string; settings?: Json}>
 export type Letter = Readonly<{to: readonly string[]; cc?: readonly string[]; subject: string; text: string; inReplyTo?: string;
@@ -24,9 +22,4 @@ export abstract class MailProvider {
   abstract readonly sender: MailSender | undefined
   abstract readonly inbox: MailInbox | undefined
   async close(): Promise<void> {}
-}
-
-export interface MailProviderType {
-  readonly id: string
-  new(configuration: MailConfiguration, secrets: SecretVault, workspace: Workspace): MailProvider
 }

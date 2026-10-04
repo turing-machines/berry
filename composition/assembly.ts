@@ -1,15 +1,16 @@
 import { developmentAccess } from './development.ts'
-import { hasKeys, isObject } from '../utils/object.ts'
+import { hasKeys, isObject, mergeConfiguration } from '../utils/object.ts'
 import { readFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { dirname, resolve, isAbsolute } from 'node:path'
 import { parseYaml } from '../utils/yaml.ts'
 import { address, immutable } from '../machine/memory/value.ts'
 import { Memory, reference, isReference, type Reference } from '../machine/memory/memory.ts'
 import { exportBundle, importBundle } from '../machine/memory/bundle.ts'
 import { targetOf, type Binding } from '../machine/control/step.ts'
-import { Bindings } from '../machine/control/bindings.ts'
+import { Bindings, UnavailableResource } from '../machine/control/bindings.ts'
+import {MachinePermissions} from '../machine/permissions.ts'
 import type { Target } from '../machine/control/call.ts'
-import { validateInput } from '../machine/control/tool-definition.ts'
+import { validateInput, validateValue } from '../machine/control/tool-definition.ts'
 import { validateLimits, type Limits } from '../machine/control/limits.ts'
 import type { Machine } from '../machine/machine.ts'
 import { ModelCatalog } from '../machine/models/catalog.ts'
@@ -27,12 +28,13 @@ import type {ConfiguredExecutions} from './communication.ts'
 import {Usage} from '../machine/usage.ts'
 import type {MachineComponents} from './component-bindings.ts'
 import type {ModelProvider} from '../machine/models/provider.ts'
-import {modelProviders} from './model-providers.ts'
+import {readPackageMetadata} from '../machine/package.ts'
+import {distribution, readPackageRequests, type PackageRequest, type HostConfiguration} from './distribution.ts'
 
 type Declaration = Readonly<{
   models?: Readonly<{ catalog: string; connections: readonly string[] }>
-  components?: readonly string[]
-  installations?: Readonly<Record<string, string>>
+  capabilities?: readonly string[]
+  packages?: readonly PackageRequest[]
   entry: string | null
   startup?: true
   permissions: readonly string[]
@@ -52,13 +54,14 @@ export type Assembly = Readonly<{
   installations: readonly Readonly<{id: string; bundle: Uint8Array}>[]
   grants: readonly string[]
   entrySelection?: string
+  pending?: readonly Readonly<{id: string; reason: string}>[]
 }>
 
 type AssemblyDefinition = Readonly<{
   implementation: 'assembly-v1'
   models?: Reference
-  components: readonly string[]
-  installations: Readonly<Record<string, Reference>>
+  capabilities: readonly string[]
+  packages: readonly (PackageRequest & Readonly<{id: string; content?: Reference}>)[]
   entry: string | null
   startup?: true
   permissions: readonly string[]
@@ -68,8 +71,8 @@ type AssemblyDefinition = Readonly<{
 const strings = (value: unknown): value is readonly string[] => Array.isArray(value)
   && value.every(item => typeof item === 'string' && item.trim()) && new Set(value).size === value.length
 
-function validateConfiguration(data: Pick<Declaration, 'entry' | 'startup' | 'permissions' | 'limits' | 'components'> & {
-  installations?: Readonly<Record<string, unknown>>
+function validateConfiguration(data: Pick<Declaration, 'entry' | 'startup' | 'permissions' | 'limits' | 'capabilities'> & {
+  packages?: readonly Readonly<{id?: string; content?: Reference}>[]
 }): void {
   if (data.entry !== null && (typeof data.entry !== 'string' || !data.entry.trim()) || !strings(data.permissions)
     || data.startup !== undefined && data.startup !== true
@@ -77,17 +80,18 @@ function validateConfiguration(data: Pick<Declaration, 'entry' | 'startup' | 'pe
     || !data.limits || !hasKeys(data.limits, ['calls', 'concurrency', 'steps', 'timeout'])) throw new Error('Invalid assembly declaration')
   const { timeout, ...limits } = data.limits
   validateLimits({ ...limits, deadline: timeout }, 0)
-  for (const id of Object.keys(data.installations ?? {})) if (data.components?.includes(id))
+  for (const {id, content} of data.packages ?? []) if (content && id && data.capabilities?.includes(id))
     throw new Error('Assembly installation and component names collide: ' + id)
+  const ids = data.packages?.flatMap(item => item.id ? [item.id] : []) ?? []
+  if (new Set(ids).size !== ids.length) throw new Error('Duplicate machine package instance')
 }
 
-export async function buildAssembly(path: string, providers: readonly ModelProvider[] = modelProviders): Promise<Uint8Array> {
+export async function buildAssembly(path: string, providers: readonly ModelProvider[] = distribution.providers): Promise<Uint8Array> {
   const data = immutable(parseYaml(readFileSync(path, 'utf8'), 'Invalid assembly YAML')) as Declaration
   if (!isObject(data)
-    || Object.keys(data).some(key => !['models', 'components', 'installations', 'entry', 'startup', 'permissions', 'limits'].includes(key))
-    || data.components !== undefined && !strings(data.components)
-    || data.installations !== undefined && (!isObject(data.installations) || Object.entries(data.installations).some(([id, path]) =>
-      !id.trim() || typeof path !== 'string' || !path.trim()))) throw new Error('Invalid assembly declaration')
+    || Object.keys(data).some(key => !['models', 'capabilities', 'packages', 'entry', 'startup', 'permissions', 'limits'].includes(key))
+    || data.capabilities !== undefined && !strings(data.capabilities)) throw new Error('Invalid assembly declaration')
+  const requests = readPackageRequests(data.packages ?? [])
   validateConfiguration(data)
   if (data.models !== undefined && (!data.models || !hasKeys(data.models, ['catalog', 'connections'])
     || typeof data.models.catalog !== 'string' || !data.models.catalog.trim()
@@ -96,15 +100,35 @@ export async function buildAssembly(path: string, providers: readonly ModelProvi
   const memory = new Memory()
   const relative = (file: string) => resolve(dirname(path), file)
   const catalog = data.models ? parseModelCatalog(readFileSync(relative(data.models.catalog), 'utf8'), data.models.connections, providers) : undefined
-  const installations: Record<string, Reference> = Object.create(null)
-  for (const [id, manifest] of Object.entries(data.installations ?? {})) {
-    const content = importBundle(await buildFile(relative(manifest), data.components ?? []))
+  const packages: AssemblyDefinition['packages'][number][] = []
+  for (const request of requests) {
+    const component = distribution.component(request.package)
+    if (component) {
+      if (component.package.configuration) validateValue(mergeConfiguration(component.package.defaults, request.config) ?? null,
+        component.package.configuration, '$.packages.' + (request.id ?? component.package.id) + '.config')
+      packages.push({...request, id: request.id ?? component.package.id})
+      continue
+    }
+    const published = distribution.manifest(request.package)
+    const manifest = published ?? (request.package.startsWith('.') || isAbsolute(request.package) ? relative(request.package) : undefined)
+    if (!manifest) {
+      const at = request.package.lastIndexOf('@')
+      const metadata = readPackageMetadata({name: request.package.slice(0, at), version: request.package.slice(at + 1)})
+      packages.push({...request, id: request.id ?? metadata.name})
+      continue
+    }
+    if (request.config !== undefined || request.dependencies !== undefined || request.trusted !== undefined || request.enabled !== undefined)
+      throw new Error('Behavioral package settings are declared by its manifest; component activation fields do not apply')
+    const content = importBundle(await buildFile(manifest, data.capabilities ?? []))
     memory.prepare(Array.from(content.memory.closure(content.root), ref => content.memory.get(ref))).publish()
-    installations[id] = reference(content.root)
+    const id = request.id ?? (published ? request.package.slice(0, request.package.lastIndexOf('@')).split('/').at(-1) : undefined)
+    if (!id) throw new Error('A local manifest package requires an explicit instance id')
+    packages.push({...request, package: published ? request.package : content.root, id, content: reference(content.root)})
   }
+  validateConfiguration({...data, packages})
   const root = memory.put({ implementation: 'assembly-v1',
     ...(catalog ? { models: reference(memory.put(catalog)) } : {}),
-    components: data.components ?? [], installations, entry: data.entry,
+    capabilities: data.capabilities ?? [], packages, entry: data.entry,
     ...(data.startup ? { startup: true } : {}), permissions: data.permissions, limits: data.limits })
   return exportBundle(memory, root)
 }
@@ -113,37 +137,66 @@ function readAssembly(bytes: Uint8Array) {
   const { memory, root } = importBundle(bytes)
   const data = memory.get(root) as AssemblyDefinition
   if (!isObject(data) || data.implementation !== 'assembly-v1'
-    || Object.keys(data).some(key => !['implementation', 'models', 'components', 'installations', 'entry', 'startup', 'permissions', 'limits'].includes(key))
-    || !strings(data.components) || !isObject(data.installations)
-    || Object.entries(data.installations).some(([id, ref]) => !id.trim() || !isReference(ref))
+    || Object.keys(data).some(key => !['implementation', 'models', 'capabilities', 'packages', 'entry', 'startup', 'permissions', 'limits'].includes(key))
+    || !strings(data.capabilities) || !Array.isArray(data.packages)
+    || data.packages.some(item => !item.id || item.content !== undefined && !isReference(item.content))
     || data.models !== undefined && !isReference(data.models)) throw new Error('Bundle root is not an assembly')
+  readPackageRequests(data.packages.map(({content: _content, ...request}) => request))
   validateConfiguration(data)
   return { memory, data }
 }
 
 // Host construction uses the retained declaration before activating facilities.
 // These names select contributions; they do not grant execution authority.
-export function assemblyComponents(bytes: Uint8Array): readonly string[] {
-  return Object.freeze([...readAssembly(bytes).data.components])
+export function assemblyConfiguration(bytes: Uint8Array): HostConfiguration {
+  const {data} = readAssembly(bytes)
+  return {capabilities: data.capabilities, packages: data.packages}
 }
 
 // Machine-bound capabilities receive the actual owner before native binding or
 // installation recovery. No placeholder Tool can enter an accepted composition.
 export async function openAssembly(path: string | Store, bytes: Uint8Array, installed: readonly Binding[] | MachineComponents, keys: Parameters<typeof models>[1], send: typeof fetch, runtime?: CodeRuntime,
   environment: ReadonlyMap<string, string> = new Map(), files?: BuildFiles, budgetUSD?: string) {
-  const content = readAssembly(bytes), { data, memory } = content
+  let content = readAssembly(bytes), { data, memory } = content
   const snapshot = new Map(environment)
-  const providers = 'bind' in installed ? installed.providers ?? modelProviders : modelProviders
+  const providers = 'bind' in installed ? installed.providers ?? distribution.providers : distribution.providers
   const managed = 'bind' in installed && installed.managed === true
-  if ('bind' in installed) installed.validate?.(data.components,
-    data.entry === null || Object.hasOwn(data.installations, data.entry) ? undefined : data.entry)
+  if ('bind' in installed) installed.validate?.(data.capabilities,
+    data.entry === null || data.packages.some(item => item.content && item.id === data.entry) ? undefined : data.entry)
   let assembly!: Assembly
   const bind = async (machine: Machine) => {
+    if (managed) {
+      // Refuse a revoked host execution before component migrations or setup
+      // imports append State. Installed applications retain their own grants.
+      const saved = await new MachinePermissions(machine.state!).read()
+      const granted = new Set(saved.version ? saved.permissions : data.permissions)
+      for (const execution of activeExecutions(machine)) {
+        const root = machine.inspect(execution.rootId)
+        if (!machine.installations.some(item => item.installation.bindings.some(target => target.id === root.target.id && address(target) === address(root.target))))
+          checkPermissions(execution.permissions, granted)
+      }
+      // Pin the initialization source once. Later distributions may advertise
+      // other defaults, but cannot add packages or replace pending application
+      // content in an existing machine. Current selections remain domain-owned.
+      const source = await machine.state!.get('machine.configuration', 'source')
+      if (source.version) {
+        if (!isReference(source.value)) throw new Error('Invalid retained machine configuration source')
+        bytes = await machine.export(source.value.$ref)
+        content = readAssembly(bytes)
+        data = content.data
+        memory = content.memory
+      } else {
+        const root = await machine.admit(bytes)
+        await machine.state!.set('machine.configuration', 'source', 0, reference(root))
+      }
+    }
+    if ('bind' in installed) installed.validate?.(data.capabilities,
+      data.entry === null || data.packages.some(item => item.content && item.id === data.entry) ? undefined : data.entry)
     // Only host Steps need a configured entry. Prepared applications are
     // discovered through selections by the ordinary communication owner.
     const configured: ConfiguredExecutions = {version: address({entry: data.entry, permissions: data.permissions}),
       entries: () => assembly?.entrySelection === undefined && assembly?.entry ? [{name: data.entry!, ...assembly.entry}] : []}
-    const supplied = 'bind' in installed ? await installed.bind(machine, data.permissions, configured) : installed
+    const supplied = 'bind' in installed ? await installed.bind(machine, data.permissions, configured, assemblyConfiguration(bytes)) : installed
     const ceiling = 'bind' in installed ? installed.permissions?.(machine) ?? data.permissions : data.permissions
     const unavailable = 'bind' in installed ? installed.unavailable?.(machine) ?? [] : []
     const activeProviders = 'bind' in installed ? installed.activeProviders?.(machine) ?? providers : providers
@@ -151,7 +204,7 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
     const external = new Set([...supplied.filter(binding => 'tool' in binding).map(binding => binding.id),
       ...(data.models ? readModelCatalog(memory.get(data.models.$ref), undefined, providers).models.map(model => model.connection) : [])])
     const permissions = ceiling.filter(id => external.has(id) && !developmentNames.includes(id))
-    const tools = data.components.some(id => developmentNames.includes(id))
+    const tools = data.capabilities.some(id => developmentNames.includes(id))
       ? developmentTools(developmentAccess(machine), permissions, data.limits, new SystemClock(), permissions, files) : []
     const usage = new Usage(machine.state!, machine.revision, budgetUSD)
     assembly = bindAssembly(bytes, content, [...supplied, ...tools], usage, keys, send, runtime, currentEnvironment, providers, activeProviders, unavailable, managed, ceiling)
@@ -177,7 +230,7 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
   }
   const machine = await open(path)
   try {
-    assembly = await initializeAssembly(machine, assembly)
+    assembly = await initializeAssembly(machine, assembly, managed)
     return { machine, assembly }
   } catch (error) {
     try {await release(machine)} catch (cleanup) {throw new AggregateError([error, cleanup], 'Assembly initialization and cleanup failed')}
@@ -188,12 +241,12 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
 function bindAssembly(bytes: Uint8Array, { memory, data }: ReturnType<typeof readAssembly>, installed: readonly Binding[],
   usage: Usage,
   keys: Parameters<typeof models>[1], send: typeof fetch, runtime?: CodeRuntime,
-  environment: ReadonlyMap<string, string> = new Map(), providers: readonly ModelProvider[] = modelProviders,
+  environment: ReadonlyMap<string, string> = new Map(), providers: readonly ModelProvider[] = distribution.providers,
   activeProviders = providers, unavailable: readonly string[] = [], managed = false, ceiling: readonly string[] = data.permissions): Assembly {
 
   const supplied = new Map(installed.map(binding => [binding.id, binding]))
   if (supplied.size !== installed.length) throw new Error('Duplicate installed component ID')
-  const requested = (data.components ?? []).flatMap(id => {
+  const requested = managed ? [] : data.capabilities.flatMap(id => {
     const binding = supplied.get(id)
     if (!binding && unavailable.includes(id)) return []
     if (!binding) throw new Error(`Component is not installed: ${id}`)
@@ -202,10 +255,11 @@ function bindAssembly(bytes: Uint8Array, { memory, data }: ReturnType<typeof rea
   // Managed installations publish their current catalog independently of the
   // distribution's initial contribution list. Existing execution grants stay exact.
   const code = managed ? installed : requested
-  const declaredModels = data.models ? readModelCatalog(memory.get(data.models.$ref), undefined, providers) : undefined
+  const catalogProviders = [...new Map([...providers, ...activeProviders].map(provider => [provider.id, provider])).values()]
+  const declaredModels = data.models ? readModelCatalog(memory.get(data.models.$ref), undefined, catalogProviders) : undefined
   const missingModels = declaredModels?.models.filter(model => !activeProviders.some(provider => provider.id === model.provider)).map(model => model.connection) ?? []
   const catalog = declaredModels ? connectModels({...declaredModels, models: declaredModels.models.filter(model => !missingModels.includes(model.connection)),
-    preference: declaredModels.preference.filter(id => !missingModels.includes(id))}, keys, send, true, usage, activeProviders) : new ModelCatalog([])
+    preference: declaredModels.preference.filter(id => !missingModels.includes(id))}, keys, send, !managed, usage, activeProviders) : new ModelCatalog([])
   // Content is prepared under the same scoped loader used by ordinary installs.
   // Host entry selection does not change a bundle's declared launcher or flow.
   const steps = new Set(code.filter(binding => !('tool' in binding)).map(binding => binding.id))
@@ -213,26 +267,35 @@ function bindAssembly(bytes: Uint8Array, { memory, data }: ReturnType<typeof rea
   const load = compositionLoader(catalog, ceiling, runtime, environment)
   const configured = new Bindings([...code, ...catalog.bindings])
   if (!managed && ceiling.some(id => !configured.has(id) && !unavailable.includes(id) && !missingModels.includes(id))) throw new Error('Assembly permission names an unavailable binding')
-  const selected = data.entry !== null && Object.hasOwn(data.installations, data.entry)
+  const selected = data.entry !== null && data.packages.some(item => item.content && item.id === data.entry)
   const entry = data.entry === null || selected ? undefined : configured.get(data.entry)?.target
   if (data.entry !== null && !selected && entry?.kind !== 'step') throw new Error('Assembly entry must name an installation or configured step')
   if (data.startup && entry) validateInput(entry.definition, undefined)
   return Object.freeze({ bundle: bytes.slice(), catalog, usage,
     load, grants, bindings: Object.freeze(configured.implementations),
-    installations: Object.entries(data.installations).map(([id, ref]) => ({id, bundle: exportBundle(memory, ref.$ref)})),
+    installations: data.packages.flatMap(item => item.content ? [{id: item.id, bundle: exportBundle(memory, item.content.$ref)}] : []),
     ...(selected ? {entrySelection: data.entry!} : {}),
     entry: entry === undefined ? undefined : immutable({target: entry.id, permissions: ceiling}),
     permissions: ceiling, limits: data.limits, ...(data.startup ? { startup: true as const } : {}) })
 }
 
-async function initializeAssembly(machine: Machine, assembly: Assembly): Promise<Assembly> {
+async function initializeAssembly(machine: Machine, assembly: Assembly, managed = false): Promise<Assembly> {
   try {
+    const pending: {id: string; reason: string}[] = []
     for (const item of assembly.installations) {
       // A selection (including a removal tombstone) is user-owned. Defaults only
       // initialize absent selections; opening a host never overwrites that choice.
       if (machine.selections.some(selection => selection.id === item.id)) continue
-      const root = await machine.prepare(item.bundle, assembly.grants)
-      await machine.selectInstallation(item.id, 0, root)
+      try {
+        const root = await machine.prepare(item.bundle, assembly.grants)
+        await machine.selectInstallation(item.id, 0, root)
+      } catch (error) {
+        // A missing optional resource must not hide machine administration.
+        // Preparation is refused before acceptance; a later configured opening
+        // can initialize this still-absent default. Existing selections stay exact.
+        if (!managed || !(error instanceof UnavailableResource)) throw error
+        pending.push({id: item.id, reason: error.message})
+      }
     }
     const selected = assembly.entrySelection === undefined ? undefined
       : machine.selections.find(item => item.id === assembly.entrySelection)
@@ -241,7 +304,7 @@ async function initializeAssembly(machine: Machine, assembly: Assembly): Promise
       : prepared?.available ? prepared.installation.exports.find(entry => entry.name === prepared.entry) : undefined
     if (prepared?.available && !entry) throw new Error('Assembly entry installation has no launcher')
     if (assembly.startup && entry) validateInput(machine.targets.find(target => target.id === entry.target)!.definition, undefined)
-    return Object.freeze({...assembly, entry})
+    return Object.freeze({...assembly, entry, pending: Object.freeze(pending)})
   } catch (error) { await machine.close(); throw error }
 }
 
@@ -300,11 +363,13 @@ export function checkAssembly(machine: Machine, assembly: Assembly): void {
     const installed = machine.installations.find(item => item.installation.bindings.some(target =>
       target.id === execution.target.id && address(target) === address(execution.target)))?.installation
     const permitted = installed ? new Set(installed.bindings.map(target => target.id)) : granted
-    for (const id of execution.permissions) {
-      if (!targets.has(id) || !permitted.has(id)) throw new Error(`Active execution permission is no longer granted: ${id}`)
-    }
+    checkPermissions(execution.permissions, permitted, targets)
     for (const call of execution.calls) if (!call.outcome && call.target) check(call.target)
   }
+}
+
+function checkPermissions(permissions: readonly string[], permitted: ReadonlySet<string>, targets?: ReadonlyMap<string, string>): void {
+  for (const id of permissions) if (!permitted.has(id) || targets && !targets.has(id)) throw new Error(`Active execution permission is no longer granted: ${id}`)
 }
 
 function* activeExecutions(machine: Machine) {

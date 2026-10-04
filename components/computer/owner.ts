@@ -6,8 +6,8 @@ import {fileURLToPath} from 'node:url'
 import {address} from '../../machine/memory/value.ts'
 import type {Clock} from '../../machine/control/clock.ts'
 import type {Environment} from '../../adapters/secrets/vault.ts'
-import type {SandboxConfiguration} from './sandbox.ts'
-import type {Launch, ProcessHandle, ProcessObservation} from './process.ts'
+import type {SandboxConfiguration} from '../sandbox/contract.ts'
+import type {Launch, ProcessHandle, ProcessObservation} from './contract.ts'
 import {Refusal} from '../../adapters/workspace/workspace.ts'
 
 export type OwnerConfiguration = {version: string; environment: Readonly<Record<string, string>>; secrets?: string;

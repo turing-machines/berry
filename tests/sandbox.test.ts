@@ -5,7 +5,7 @@ import {promisify} from 'node:util'
 import {mkdtemp, mkdir, readFile, rm, writeFile, stat} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {DockerSandbox} from '../components/computer/sandbox.ts'
+import {DockerSandbox} from '../components/sandbox/component.ts'
 import {Computer} from '../components/computer/computer.ts'
 import {Processes} from '../components/computer/processes.ts'
 import {Workspace} from '../adapters/workspace/workspace.ts'
@@ -13,8 +13,8 @@ import {SystemClock} from '../adapters/clock/system.ts'
 import {SecretVault} from '../adapters/secrets/vault.ts'
 
 test('sandbox configuration refuses mutable images and unsupported quotas before host effects', async () => {
-  await assert.rejects(DockerSandbox.open({image: 'node:latest'}, '.', {}), /immutable/)
-  await assert.rejects(DockerSandbox.open({image: 'sha256:' + 'a'.repeat(64), cpus: 0}, '.', {}), /cpus/)
+  assert.throws(() => new DockerSandbox({environment: {}, workspace: {root: '.'}}, {id: 'sandbox', version: 0, selection: {package: DockerSandbox.package, enabled: true, dependencies: {}, configuration: {image: 'node:latest'}}}), /immutable/)
+  assert.throws(() => new DockerSandbox({environment: {}, workspace: {root: '.'}}, {id: 'sandbox', version: 0, selection: {package: DockerSandbox.package, enabled: true, dependencies: {}, configuration: {image: 'sha256:' + 'a'.repeat(64), cpus: 0}}}), /cpus/)
 })
 
 // Explicit local infrastructure witness, never downloads images or changes an
@@ -25,7 +25,8 @@ test('Docker enforces isolation, shared files, quotas, secret custody and owned-
   await writeFile(join(root, 'host-private'), 'host-only')
   const environment = Object.fromEntries(['PATH', 'HOME', 'DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG', 'SystemRoot', 'USERPROFILE']
     .flatMap(name => process.env[name] ? [[name, process.env[name]!]] : []))
-  const sandbox = await DockerSandbox.open({image: process.env.BERRY_TEST_SANDBOX_IMAGE!, memoryMB: 128, cpus: 0.5, pids: 32, temporaryMB: 8, fileMB: 2, processes: 1}, path, environment)
+  const sandbox = new DockerSandbox({environment, workspace: {root: path}}, {id: 'sandbox', version: 0, selection: {package: DockerSandbox.package, enabled: true, dependencies: {}, configuration: {image: process.env.BERRY_TEST_SANDBOX_IMAGE!, memoryMB: 128, cpus: 0.5, pids: 32, temporaryMB: 8, fileMB: 2, processes: 1}}})
+  await sandbox.start()
   const names: string[] = [], prepare = sandbox.prepare.bind(sandbox)
   sandbox.prepare = async (...args) => {const result = await prepare(...args); names.push(result.launch.args.at(-1)!); return result}
   const vault = new SecretVault(join(root, 'custody'))

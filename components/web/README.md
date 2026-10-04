@@ -1,5 +1,5 @@
 
-# Public web adapters
+# Web and search components
 
 `web_search`, `web_fetch` and `web_preview` are ordinary granted Tools.
 They return values; Control owns call admission, recording and recovery. They do
@@ -29,15 +29,16 @@ both text and binary files. HTTP errors/challenges are never written as files.
 `format: media` returns native media parts; binary without it returns metadata.
 HEAD does not consume or save a body. There is no PDF/document parsing claim.
 
-Search implements a small provider contract with a stable result shape. Serper is
-selected when the host receives `SERPER_API_KEY`; otherwise DuckDuckGo's documented
-HTML interface is used. Failure never silently selects another provider. DDG
-challenges or unexpected HTML are errors, not successful empty searches. Search
-snippets are discovery evidence; the caller should fetch sources to verify claims.
-Serper's key remains host-owned and goes only to its pinned HTTPS endpoint;
-redirects are disabled. Raw provider exceptions and error bodies are not exposed.
-The desktop passes this optional environment credential over its existing private
-boot IPC, without writing it to `host.json` or passing it to workspace processes.
+SearchComponent owns the search Tool contract. SerperComponent is the shipped
+search implementation; WebComponent independently owns fetch and preview. Serper
+settings select a SecretVault name authorized for `search:<instance ID>`. Initial
+`SERPER_API_KEY` values are imported once by production host setup. A missing
+credential reports failure before dispatch and never selects another vendor.
+DuckDuckGoComponent is an explicitly installable distribution alternative.
+Its challenges or unexpected HTML are errors, not successful empty searches.
+Search snippets are discovery evidence; fetch sources to verify claims. Serper's
+credential goes only to its pinned HTTPS endpoint with redirects disabled. Raw
+provider errors and request-header values are never returned as diagnostics.
 
 Preview metadata supports Open Graph, Twitter metadata, title/description, JSON
 oEmbed HTML-link discovery and YouTube's known oEmbed endpoint. Only title, author
@@ -82,3 +83,11 @@ npm run eval -- run evals/scenarios/web-adapters.ts --resource eval-laptop
 The witness creates an isolated machine/workspace, uses the ordinary owner API,
 retains full History and consumes one configured search request. It does not
 establish model research quality or universal website availability.
+
+The Web v1 ownership migration preserves the exact search provider recorded in
+selected agent preparations. A retained DuckDuckGo binding initializes an explicit
+DuckDuckGo installation and disables the Serper default; it never guesses from
+the presence of a credential. Existing search selections remain authoritative.
+Changing the provider is a resource change: accepted agents retain their exact
+bindings and report `web_search` as unavailable until those bindings are restored
+or an explicitly prepared replacement is selected.

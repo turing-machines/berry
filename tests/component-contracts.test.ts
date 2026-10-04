@@ -8,7 +8,7 @@ import {join} from 'node:path'
 import {stringify} from 'yaml'
 import {ComponentAccess} from '../composition/component-access.ts'
 import {HostComponents} from '../composition/components.ts'
-import {assemblyComponents, buildAssembly, openAssembly} from '../composition/assembly.ts'
+import {assemblyConfiguration, buildAssembly, openAssembly} from '../composition/assembly.ts'
 import {compose} from '../composition/compose.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
@@ -49,10 +49,11 @@ test('independent component classes use public contracts and rejected contributi
     start(): ComponentContribution {throw new Error('Rejected dependency was used')}
   }
   const manifest = join(directory, 'assembly.yaml')
-  await writeFile(manifest, stringify({components: ['independent_read', 'invalid_read'], entry: null, permissions: ['independent_read'],
+  await writeFile(manifest, stringify({capabilities: ['independent_read', 'invalid_read'], entry: null, permissions: ['independent_read'],
+    packages: [{package: 'independent@1'}, {package: 'rejected@1'}, {package: 'dependent@1'}],
     limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
   const bytes = await buildAssembly(manifest)
-  const host = new HostComponents(undefined, undefined, assemblyComponents(bytes), [], [], [Dependent, Rejected, Working])
+  const host = new HostComponents(undefined, undefined, assemblyConfiguration(bytes), [], [], [Dependent, Rejected, Working])
   await host.open()
   const {machine} = await openAssembly(new MemoryStore(), bytes, host, {}, async () => {throw new Error('Unexpected inference')}, host.code)
   t.after(async () => {await host.close(); await machine.close()})
@@ -119,11 +120,11 @@ test('independent MCP implementations install as packages with optional UI and s
   const bytes = packageBundle(exportBundle(memory, root), {name: '@independent/provider', version: '1'})
   const source = join(directory, 'provider.bundle'), manifest = join(directory, 'assembly.yaml')
   await writeFile(source, bytes)
-  await writeFile(manifest, stringify({components: ['word-count'], entry: null, permissions: ['word-count'], limits: {calls: 8, steps: 24, concurrency: 1, timeout: 15000}}))
+  await writeFile(manifest, stringify({capabilities: ['word-count'], entry: null, permissions: ['word-count'], limits: {calls: 8, steps: 24, concurrency: 1, timeout: 15000}}))
   const assembly = await buildAssembly(manifest)
   let store = new MemoryStore()
   const open = async () => {
-    const host = new HostComponents({workspace, state: join(directory, 'state.sqlite'), environment: {}}, undefined, assemblyComponents(assembly))
+    const host = new HostComponents({workspace, state: join(directory, 'state.sqlite'), environment: {}}, undefined, assemblyConfiguration(assembly))
     const {machine} = await openAssembly(store, assembly, host, {}, async () => {throw new Error('Unexpected model inference')}, (await host.open()).code)
     return {host, machine}
   }

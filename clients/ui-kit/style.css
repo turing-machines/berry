@@ -1,4 +1,5 @@
-@import "tailwindcss";
+@import "tailwindcss" source(none);
+@source "./client.jsx";
 @source "./node_modules/@json-render/shadcn/dist/index.mjs";
 @custom-variant dark (&:where(.dark, .dark *));
 @theme inline {

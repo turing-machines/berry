@@ -10,6 +10,7 @@ import {PublicHttp, publicAddress, webFailure, type WebReader, type WebResponse,
 import {DuckDuckGoSearch, SerperSearch, duckResults} from '../components/web/search.ts'
 import {readableHTML, pageMetadata} from '../components/web/html.ts'
 import {LinkPreviews} from '../components/web/preview.ts'
+import {SearchComponent} from '../components/web/search-component.ts'
 import {webTools, webLimits} from '../components/web/tools.ts'
 import {Workspace} from '../adapters/workspace/workspace.ts'
 import {compose} from '../composition/compose.ts'
@@ -28,7 +29,14 @@ const directory = (t: TestContext): string => {
   const path = mkdtempSync(join(tmpdir(), 'berry-web-'))
   t.after(() => rmSync(path, {recursive: true, force: true})); return path
 }
-const bindings = (http: WebReader, workspace?: Workspace) => webTools(http, new DuckDuckGoSearch(http), workspace)
+const bindings = (http: WebReader, workspace?: Workspace) => {
+  class ControlledSearch extends SearchComponent {
+    readonly provider = 'duckduckgo'
+    readonly #search = new DuckDuckGoSearch(http)
+    search(query: string, limit: number, signal: AbortSignal) {return this.#search.search(query, limit, signal)}
+  }
+  return [...webTools(http, workspace), ...new ControlledSearch('search').start().bindings!]
+}
 async function call(http: WebReader, name: string, args: Json, workspace?: Workspace) {
   const binding = bindings(http, workspace).find(item => item.id === name)!
   assert.ok('tool' in binding)

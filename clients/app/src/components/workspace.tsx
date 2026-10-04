@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { useTheme, type ThemeMode } from '../theme.tsx'
@@ -22,13 +22,16 @@ import {ComponentSettings, ComponentViewPane} from './component-settings.tsx'
 import type {ComponentSnapshot} from '../../../../machine/components.ts'
 import type {InstalledComponentView} from '../../../../machine/ui/components.ts'
 
-export function Workspace({ conversation, api, environment, disconnect }: { conversation: Conversation; api: Api; environment: Environment; disconnect(): void }) {
+export function Workspace({ conversation, api, environment, disconnect, reopen }: { conversation: Conversation; api: Api; environment: Environment; disconnect(): void; reopen?(): Promise<void> }) {
   const state = useSyncExternalStore(conversation.subscribe, conversation.snapshot)
   const dedicated = environment.presentation.dedicated
   const { color, mode, setMode, error: themeError } = useTheme()
   const [place, setPlace] = useState<'instance' | 'agents' | 'settings' | 'service' | 'resources' | 'surface' | 'notifications' | 'component'>('instance')
   const [componentView, setComponentView] = useState<InstalledComponentView>()
+  const [settingsTab, setSettingsTab] = useState<'components' | 'general'>('components')
+  const settingsScroll = useRef<ScrollView>(null)
   const components = useResource<ComponentSnapshot>(api, 'components', !dedicated && (state.resources?.includes('components') ?? false))
+  const assembly = useResource<{pending: {id: string; reason: string}[]}>(api, 'assembly', !dedicated && (state.resources?.includes('assembly') ?? false))
   const [surface, setSurface] = useState<SurfaceReference>()
   const [offer, setOffer] = useState<InterfaceOffer>()
   const surfaces = useResource<{items: SurfaceView[]; offers?: InterfaceOffer[]; pending: {id: string; error: string}[]}>(api, 'ui', !dedicated && (state.resources?.includes('ui') ?? false))
@@ -165,6 +168,7 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
         <Text style={{ color: color.secondary, lineHeight: 21 }}>{item.description}</Text>
         {peers.length > 1 && <Text selectable style={{ color: color.muted, fontSize: 12 }}>Installation · {item.selection?.id ?? item.name}</Text>}
         {!item.available && <Text style={{ color: color.danger, lineHeight: 21 }}>Unavailable: {item.reason}</Text>}
+        {item.available && !!item.reason && <Text style={{color: color.secondary, lineHeight: 21}}>{item.reason}</Text>}
         {item.conversation ? <View style={{ flexDirection: 'row', gap: 8 }}><Button label={`Open ${label}`} icon="chatbubble-ellipses-outline" disabled={!item.available || state.status !== 'connected' || !!state.resetting || !!state.launching}
           onPress={() => { void showInstance(conversation.select(item.id)) }} />
           {item.id !== state.entry && <Button label={`New instance of ${label}`} icon="add-outline" disabled={!item.available || state.status !== 'connected' || !!state.resetting || !!state.launching}
@@ -190,14 +194,25 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
           {...(attachedInstance ? {onInstance: () => {void showInstance(conversation.selectInstance(attachedInstance.id))}} : {})} />
       </ScrollView>}
     </WorkArea> : place === 'service' ? <ServicePane key={serviceId} service={services.value?.items.find(item => item.id === serviceId)} api={api} connected={services.connected}
-      close={() => { if (serviceId) void views.close(serviceId); setPlace('resources') }} /> : place === 'settings' ? <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 28, gap: 24 }}>
+      close={() => { if (serviceId) void views.close(serviceId); setPlace('resources') }} /> : place === 'settings' ? <ScrollView ref={settingsScroll} style={{ flex: 1 }} contentContainerStyle={{ padding: 24, gap: 24, width: '100%', maxWidth: 880, alignSelf: 'center' }}>
       <Text style={{ color: color.ink, fontSize: 24, fontWeight: '600' }}>Settings</Text>
+      <View style={{flexDirection: 'row', gap: 6, paddingBottom: 14, borderBottomColor: color.border, borderBottomWidth: 1}}>
+        {state.resources?.includes('components') && <Button label="Components" icon="cube-outline" selected={settingsTab === 'components'} onPress={() => setSettingsTab('components')} />}
+        <Button label="General" icon="options-outline" selected={settingsTab === 'general' || !state.resources?.includes('components')} onPress={() => setSettingsTab('general')} />
+      </View>
+      {settingsTab === 'components' && state.resources?.includes('components') ? <>
+        {!!assembly.value?.pending.length && <View style={{gap: 8, padding: 16, borderRadius: 14, backgroundColor: color.notice}}>
+          <Text style={{color: color.noticeInk, fontWeight: '600'}}>Finish setup to use your agents</Text>
+          <Text style={{color: color.noticeInk, lineHeight: 21}}>Some agents need a configured connection. Open the relevant component below, then apply your changes.</Text>
+          {assembly.value.pending.map(item => <Text key={item.id} style={{color: color.noticeInk, fontSize: 12}}>{item.id}: {item.reason}</Text>)}
+        </View>}
+        <ComponentSettings api={api} onNavigate={() => settingsScroll.current?.scrollTo({y: 0, animated: false})} {...(reopen ? {apply: reopen} : {})} />
+      </> : <>
       <View style={{ gap: 12 }}><Text style={{ color: color.secondary, fontSize: 13 }}>Appearance</Text>
         <View style={{ flexDirection: 'row', gap: 8 }}>{(['system', 'light', 'dark'] as ThemeMode[]).map(value => <Button key={value} label={value[0]!.toUpperCase() + value.slice(1)} selected={mode === value} onPress={() => setMode(value)} />)}</View>
         {!!themeError && <Text style={{ color: color.danger }}>{themeError}</Text>}
       </View>
       <View style={{ gap: 8 }}><Text style={{ color: color.secondary, fontSize: 13 }}>Machine</Text><Text selectable style={{ color: color.muted, fontSize: 12 }}>{state.machineId ?? 'Not connected'}</Text></View>
-      {state.resources?.includes('components') && <ComponentSettings api={api} />}
       <View style={{ alignItems: 'flex-start' }}><Button label="Disconnect" icon="log-out-outline" disabled={!!state.resetting} onPress={disconnect} /></View>
       {state.resettable && <View style={{ gap: 10, maxWidth: 560, borderTopWidth: 1, borderColor: color.border, paddingTop: 24 }}>
         <Text style={{ color: color.danger, fontSize: 16, fontWeight: '600' }}>Reset machine</Text>
@@ -212,6 +227,7 @@ export function Workspace({ conversation, api, environment, disconnect }: { conv
         {!!state.error && <Text accessibilityRole="alert" style={{ color: color.danger }}>{state.error}</Text>}
         {state.status === 'offline' && !!state.error && <Button label="Reconnect" onPress={() => { void conversation.connect() }} />}
       </View>}
+      </>}
     </ScrollView> : <InstanceView key={`${state.machineId}/${state.generation}/${state.instanceId??''}`} api={api} state={state} environment={environment} services={services.value?.items ?? []}
       {...(dedicated ? environment.presentation.close ? {close:()=>{void environment.presentation.close!()}} : {}
         : state.instanceId ? {close:()=>{void views.close(state.instanceId!);setPlace('resources')}} : {})}>

@@ -2,7 +2,7 @@ import type { Clock } from '../../machine/control/clock.ts'
 import type { Tool, ToolResult } from '../../machine/control/tool.ts'
 import { address, digest, encode } from '../../machine/memory/value.ts'
 import { Workspace, Refusal } from '../../adapters/workspace/workspace.ts'
-import type { ProcessHandle } from './process.ts'
+import type { ProcessHandle } from './contract.ts'
 import {Computer} from './computer.ts'
 import type {Environment} from '../../adapters/secrets/vault.ts'
 

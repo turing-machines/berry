@@ -6,8 +6,14 @@ import {buildComposition} from '../../native/build.ts'
 import type {Json} from '../../machine/memory/value.ts'
 
 export default async function run(session: DesktopSession) {
+  await session.connectLocal()
+  const components = await session.api.resource('components', session.signal) as any
+  const selected = components.selections.find((item: any) => item.id === 'mcp')
+  await session.api.resource('components', session.signal, {id: selected.id, version: selected.version,
+    selection: {package: 'mcp', revision: '2', enabled: true, dependencies: selected.selection.dependencies,
+      configuration: {connect: {transports: ['stdio'], tools: ['echo']}}}})
   await session.close()
-  await session.launch({mcp: {connect: {transports: ['stdio'], tools: ['echo']}}})
+  await session.launch()
   await session.connectLocal()
   const source = `---
 name: witness
