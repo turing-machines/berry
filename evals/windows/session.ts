@@ -105,8 +105,8 @@ export class DesktopSession {
   #observe(page: Page, add: (value: unknown) => void) {
     page.setDefaultTimeout(30000)
     page.on('pageerror', error => add({type: 'pageerror', at: Date.now(), message: error.message}))
-    page.on('console', message => {if (['error', 'warning'].includes(message.type())) add({type: message.type(), at: Date.now(), message: message.text()})})
-    page.on('requestfailed', request => add({type: 'requestfailed', at: Date.now(), url: request.url(), error: request.failure()?.errorText}))
+    page.on('console', message => {if (['error', 'warning'].includes(message.type())) add({type: message.type(), at: Date.now(), message: message.text(), url: message.location().url})})
+    page.on('requestfailed', request => add({type: 'requestfailed', at: Date.now(), url: request.url(), method: request.method(), error: request.failure()?.errorText}))
     page.on('response', response => {if (response.status() >= 400) add({type: 'http', at: Date.now(), url: response.url(), status: response.status()})})
   }
   async connectRemote(connection: {url: string; token: string}) {
@@ -150,8 +150,9 @@ export class DesktopSession {
     const usage = this.#accountedApi && this.#config.executionProfile ? await this.#accountedApi.resource('usage', AbortSignal.timeout(5000)).catch(() => undefined) : undefined
     const app = this.#application; this.#application = undefined; this.#page = undefined
     if (app) {
-      await this.evidence.json(`close/${this.#launches}`, {at: Date.now(), pid: app.process().pid})
+      await this.evidence.json(`close/${this.#launches}`, {at: Date.now(), pid: app.process().pid, machineUrl: this.#api?.url})
       await app.close()
+      await this.evidence.json(`closed/${this.#launches}`, {at: Date.now(), pid: app.process().pid})
     }
     if (usage) await writeJson(join(this.#config.directory, 'usage.json'), {at: new Date().toISOString(), finalized: true, usage})
   }
