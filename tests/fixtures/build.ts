@@ -24,7 +24,7 @@ export function buildFixture() {
     },
   }
   const capture = (input: Record<string, Json>) => {
-    const {sources = [], resources = [], requirements: _requirements, ...manifest} = input
+    const {sources = [], resources = [], requirements: _requirements, entry, ...manifest} = input
     const base = `fixture-${++sequence}`
     for (const source of sources as {path: string; content: string}[]) entries.set(posix.join(base, source.path), Buffer.from(source.content))
     const retained = (resources as {uri: string; mimeType: string; text?: string; blob?: string}[]).map((item, index) => {
@@ -32,8 +32,11 @@ export function buildFixture() {
       entries.set(`${base}/${path}`, item.text === undefined ? Buffer.from(item.blob!, 'base64') : Buffer.from(item.text))
       return {uri: item.uri, mimeType: item.mimeType, path}
     })
-    entries.set(`${base}/berry.yaml`, Buffer.from(stringify({...manifest, ...(retained.length ? {resources: retained} : {})})))
-    return {manifest: `${base}/berry.yaml`}
+    entries.set(`${base}/manifest.yaml`, Buffer.from(stringify({...manifest,
+      ...(typeof entry === 'string' ? {package: {name: 'test/' + entry.replaceAll('_', '-').toLowerCase(), version: '1'},
+        agents: {[entry]: {title: entry, description: 'Controlled application fixture', entry}}} : {}),
+      ...(retained.length ? {resources: retained} : {})})))
+    return {manifest: `${base}/manifest.yaml`}
   }
   return {files, capture, entries}
 }

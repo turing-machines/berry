@@ -1,0 +1,13 @@
+package:
+  name: berry/authoring
+  version: "1"
+agents:
+  choose_pattern:
+    title: Pattern chooser
+    description: Choose a suitable design pattern for an agent workflow.
+    entry: choose_pattern
+exports:
+  - native_authoring
+  - application_authoring
+  - model_composition
+  - choose_pattern

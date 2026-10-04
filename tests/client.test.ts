@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { Api, ApiError, TransportError } from '../clients/shared/api.ts'
 import { Conversation, type Storage } from '../clients/app/src/conversation.ts'
 import { Host } from '../composition/host.ts'
-import { Machine } from '../machine/machine.ts'
+import {Agents} from '../machine/agents.ts'
 import { History } from '../machine/history/history.ts'
 import { Control } from '../machine/control/control.ts'
 import { Bindings } from '../machine/control/bindings.ts'
@@ -12,6 +12,7 @@ import { MemoryStore } from '../adapters/stores/memory.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import type { Binding } from '../machine/control/step.ts'
 import type { Json } from '../machine/memory/value.ts'
+import {hostAgentId, hostAgentMachine} from './fixtures/host-agent.ts'
 
 const token = 'client-test-token-at-least-32-characters'
 
@@ -98,11 +99,14 @@ async function until(condition: () => boolean, timeout = 2000) {
 async function fixture(t: TestContext, request: typeof fetch = fetch, program: Binding = chat, connected: readonly Binding[] = []) {
   const clock = new SystemClock()
   const history = await History.open(new MemoryStore(), () => 'client-machine')
-  const machine = new Machine((await Control.open(history, new Bindings([program, ...connected]), clock, 2)))
+  const bindings = new Bindings([program, ...connected])
+  const control = await Control.open(history, bindings, clock, 2)
   const permissions = connected.map(binding => binding.id)
-  const id = await machine.start('chat', undefined, permissions, { calls: 4, steps: 32, concurrency: 2, deadline: clock.now() + 60_000 })
-  const server = new Host(machine, { token, executionId: id, entry: { target: 'chat', permissions, conversation: true },
-    limits: { calls: 4, steps: 32, concurrency: 2, timeout: 60_000 } }, clock)
+  const entry = {target: 'chat', permissions, conversation: true as const}
+  const limits = {calls: 4, steps: 32, concurrency: 2, timeout: 60_000}
+  const machine = await hostAgentMachine({history, control, bindings}, entry)
+  const id = await new Agents(machine, {entry, limits}, clock).start(hostAgentId('chat'), undefined, 'client-startup')
+  const server = new Host(machine, {token, executionId: id, entry, limits}, clock)
   const url = await server.listen()
   const values = new Map<string, string>()
   const storage: Storage = { read: async key => values.get(key) ?? null, write: async (key, value) => { values.set(key, value) } }

@@ -158,7 +158,8 @@ test('development build imports an accepted installation without copying its gra
     const installed = await execute('prepare_agent', { root: built.root! })
     const started = await execute('start_agent', { root: installed.root!, entry: 'agent', input: 'Development' })
     assert.deepEqual(await machine.run(started.executionId as string), { status: 'completed', content: 'Development installed' })
-    const accepted = (await machine.value(built.root as string)) as { imports: { composition: { $ref: string } }[] }
+    const packaged = (await machine.value(built.root as string)) as {content: {$ref: string}}
+    const accepted = (await machine.value(packaged.content.$ref)) as { imports: { composition: { $ref: string } }[] }
     assert.equal(accepted.imports[0]!.composition.$ref, importBundle(library(' installed')).root)
   } finally { await machine.close() }
 })
@@ -167,8 +168,8 @@ test('startup loads the same imported code closure after all original source and
   const path = directory(t)
   writeFileSync(join(path, 'library.bundle'), library(' startup'))
   writeFileSync(join(path, 'main.md'), delegate('main', 'validate').content)
-  writeFileSync(join(path, 'berry.yaml'), stringify({entry: 'main', imports: [{name: 'validate', bundle: 'library.bundle', export: 'check'}]}))
-  writeFileSync(join(path, 'machine.yaml'), stringify({ packages: [{id: 'main', package: './berry.yaml'}], entry: 'main', permissions: [],
+  writeFileSync(join(path, 'manifest.yaml'), stringify({package: {name: 'test/main', version: '1'}, agents: {'main': {title: 'Test agent', description: 'Controlled application fixture', entry: 'main'}}, imports: [{name: 'validate', bundle: 'library.bundle', export: 'check'}]}))
+  writeFileSync(join(path, 'machine.yaml'), stringify({ packages: [{id: 'main', package: './manifest.yaml'}], entry: 'main', permissions: [],
     limits: { calls: 12, steps: 20, concurrency: 2, timeout: 20000 } }))
   const bytes = await buildAssembly(join(path, 'machine.yaml'))
   for (const name of ['main.md', 'library.bundle', 'machine.yaml']) rmSync(join(path, name))

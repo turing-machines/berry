@@ -61,7 +61,7 @@ test('shipped Agent Builder creates, tests and revises mixed agents through shar
   const first = client.snapshot().agents!.find(agent => agent.name === 'notebook')!
   assert.ok(first.conversation && first.available)
   assert.equal(fixture.machine.installations.length, 3, 'Two ordinary preinstalled agents plus the authored candidate')
-  const candidate = fixture.machine.installations.find(item => item.entry === 'notebook')!
+  const candidate = fixture.machine.installations.find(item => Object.hasOwn(item.agents, 'notebook'))!
   assert.ok(candidate.installation.permissions.every(id => !developmentNames.includes(id)))
   assert.ok(fixture.machine.executions.some(execution => execution.target.definition.name === 'format_note' && execution.outcome?.content === 'first: TRIAL'))
   const trial = fixture.machine.executions.find(execution => execution.requestId?.startsWith('agent:'))!

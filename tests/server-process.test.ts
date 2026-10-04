@@ -125,10 +125,23 @@ test('HTTP process death after an external effect restores unknown and never rep
 test('the composition entrypoint serves a built bundle after source removal without model credentials', async t => {
   const w = workspace(t)
   const assembly = join(w.directory, 'assembly.yaml')
-  writeFileSync(assembly, 'capabilities: [text-report, word-count]\nentry: text-report\npermissions: [word-count]\nlimits:\n  calls: 4\n  steps: 8\n  concurrency: 2\n  timeout: 10000\n')
+  const source = join(w.directory, 'report')
+  mkdirSync(source)
+  writeFileSync(join(source, 'manifest.yaml'), 'package: {name: test/report, version: "1"}\nagents:\n  report:\n    title: Word Report\n    description: Count the words in supplied text.\n    entry: count_report\n')
+  writeFileSync(join(source, 'count_report.md'), `---
+name: count_report
+description: Call the word counter and format its result.
+language: javascript
+input: {type: string}
+output: {type: string}
+tools: [word-count]
+---
+export default async function(input, tools) { return 'Words: ' + await tools['word-count'](input) }`)
+  writeFileSync(assembly, 'capabilities: [word-count]\npackages: [{id: report, package: ./report/manifest.yaml}]\nentry: report\npermissions: [word-count]\nlimits:\n  calls: 4\n  steps: 8\n  concurrency: 2\n  timeout: 10000\n')
   const bundle = join(w.directory, 'startup.bundle')
   writeFileSync(bundle, await buildAssembly(assembly))
   unlinkSync(assembly)
+  rmSync(source, {recursive: true})
   const host = await launch(t, [resolve('composition/serve.ts'), w.state, '--bundle', bundle], {
     BERRY_SERVER_TOKEN: token, BERRY_SERVER_PORT: '0', OPENROUTER_API_KEY: '', ANTHROPIC_API_KEY: '',
   })
@@ -141,7 +154,7 @@ test('the composition entrypoint serves a built bundle after source removal with
     await new Promise(resolve => setTimeout(resolve, 20))
   } while (Date.now() < until)
   assert.equal(view.outcome?.status, 'completed')
-  assert.equal(JSON.stringify(view.outcome.content).includes('3'), true)
+  assert.equal(view.outcome.content, 'Words: 3')
   host.child.kill('SIGTERM')
   assert.equal((await host.exited)[0], 0)
 })

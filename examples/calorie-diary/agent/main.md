@@ -1,7 +1,6 @@
 ---
 name: calorie_tracker
-title: Plate · Food diary
-description: A personal food diary with photo analysis, editable nutrition estimates and a web interface.
+description: Process a food diary request, inspect meal evidence, and coordinate the diary's data and interface operations.
 conversation: true
 model:
   select:

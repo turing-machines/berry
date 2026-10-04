@@ -1,0 +1,27 @@
+package:
+  name: berry/assistant
+  version: "1"
+agents:
+  assistant:
+    title: Assistant
+    description: Help with ongoing work, questions, notes, and files in the configured workspace.
+    entry: assistant
+exports:
+  - remind
+  - receive_mail
+imports:
+  - name: publish_reminder
+    manifest: ../reminders/manifest.yaml
+    export: reminders.publish
+  - name: poll_mail
+    manifest: ../mail/manifest.yaml
+    export: mail.receive
+  - name: environment
+    manifest: ../environment/manifest.yaml
+    export: environment
+  - name: gen_ui
+    manifest: ../ui/manifest.yaml
+    export: gen_ui
+  - name: task
+    manifest: ../task/manifest.yaml
+    export: task

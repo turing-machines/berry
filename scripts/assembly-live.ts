@@ -106,10 +106,13 @@ for (const name of cases.filter(name => !selected.length || selected.includes(na
     const connection = name === 'workspace' ? 'openrouter-haiku-stream' : name === 'image' || name === 'pdf' ? 'openrouter-haiku' : 'openrouter-gemini'
     writeFileSync(join(path, 'main.md'), prompt)
     const tools = name === 'workspace' ? ['create_directory', 'list_directory', 'read_text_file', 'read_media_file', 'write_file', 'edit_file', 'exec', 'write_stdin'] : []
-  writeFileSync(join(path, 'berry.yaml'), stringify({entry: name === 'workspace' ? 'workspace-task' : 'media-task', ...(name === 'workspace' ? {imports: [{name: 'compaction', manifest: resolve('bundles/compaction/berry.yaml'), export: 'compaction'}]} : {})}))
+    const entry = name === 'workspace' ? 'workspace-task' : 'media-task'
+    writeFileSync(join(path, 'manifest.yaml'), stringify({package: {name: `test/assembly-${name}`, version: '1'},
+      agents: {[entry]: {title: name === 'workspace' ? 'Workspace task' : 'Media task', description: `Exercise the ${name} assembly.`, entry}},
+      ...(name === 'workspace' ? {imports: [{name: 'compaction', manifest: resolve('bundles/compaction/manifest.yaml'), export: 'compaction'}]} : {})}))
     writeFileSync(join(path, 'assembly.yaml'), stringify({ models: { catalog: resolve('assemblies/models.yaml'), connections: [connection] },
       capabilities: tools, packages: [{package: 'berry/openrouter@2'}, ...(name === 'workspace' ? [{package: 'berry/local-computer@2'}] : []),
-        {id: name === 'workspace' ? 'workspace-task' : 'media-task', package: './berry.yaml'}],
+        {id: name === 'workspace' ? 'workspace-task' : 'media-task', package: './manifest.yaml'}],
       entry: name === 'workspace' ? 'workspace-task' : 'media-task',
       permissions: [connection, ...tools],
       limits: { calls: 24, steps: 48, concurrency: 2, timeout: 120000 } }))

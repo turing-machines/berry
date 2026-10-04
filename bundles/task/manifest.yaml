@@ -1,0 +1,6 @@
+imports:
+  - name: environment
+    manifest: ../environment/manifest.yaml
+    export: environment
+exports:
+  - task

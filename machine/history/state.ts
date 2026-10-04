@@ -98,6 +98,11 @@ export class State {
     return (await this.#commit(transaction, [{namespace, key, version, value}], values, signal))[0]!
   }
 
+  // The same atomic batch contract for a domain owner already holding History.
+  commitBatch(transaction: Transaction, writes: readonly StateWrite[], values: readonly Json[] = []): Promise<readonly StateValue[]> {
+    return this.#commit(transaction, writes, values)
+  }
+
   async #commit(transaction: Transaction, writes: readonly StateWrite[], values: readonly Json[], signal?: AbortSignal, conditions: readonly StateCondition[] = []): Promise<readonly StateValue[]> {
     this.#history.assertTransaction(transaction)
     if (!writes.length || writes.length > 32) throw new Error('Invalid state transaction size')

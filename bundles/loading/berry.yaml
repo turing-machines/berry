@@ -1,5 +1,0 @@
-entry: report_assistant
-imports:
-  - name: resource_report
-    manifest: ../resources/berry.yaml
-    export: resource_report

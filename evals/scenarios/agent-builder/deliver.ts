@@ -33,7 +33,7 @@ export function developmentOutcome(calls: readonly Work[]): Work['outcome'] | un
 // receipt is a claim until the machine lists that preparation under the launcher.
 // Long work may pass through checkpoints: a call that ended at its allowance is
 // continued by a resume call at the same position; the last call carries the result.
-export async function deliver(context: TrialContext, driver: MachineDriver, conversation: string, id: string, goal: string, launcher: string): Promise<Delivery> {
+export async function deliver(context: TrialContext, driver: MachineDriver, conversation: string, id: string, goal: string, agent: string): Promise<Delivery> {
   const prior = new Set((await driver.api.calls(conversation, context.signal)).calls.map(call => call.id))
   await context.evidence.json(id + '/input', {goal})
   await driver.api.send(conversation, {id, content: goal}, context.signal)
@@ -50,9 +50,9 @@ export async function deliver(context: TrialContext, driver: MachineDriver, conv
   const outcome = developmentOutcome(trace.calls.filter(call => !prior.has(call.id)))
   assert.equal(outcome?.status, 'completed', JSON.stringify(work?.outcome))
   assert.ok(!trace.calls.some(call => call.name === 'task'), 'Builder must own its focused workflow')
-  const receipt = outcome!.content as {id: string; version: number; root: string; preparation: string; launcher: string | null}
-  assert.equal(receipt.launcher, launcher, JSON.stringify(outcome!.content))
-  const listed = (await driver.api.info(context.signal)).agents.filter(item => item.name === launcher)
+  const receipt = outcome!.content as {id: string; version: number; root: string; preparation: string; agents: string[]}
+  assert.ok(receipt.agents?.includes(agent), JSON.stringify(outcome!.content))
+  const listed = (await driver.api.info(context.signal)).agents.filter(item => item.name === agent && item.selection?.id === receipt.id)
   await context.evidence.json(id + '/agents', listed)
   assert.deepEqual(listed.map(item => item.selection?.preparation), [receipt.preparation], 'The delivered preparation is the one installed launcher entry')
   return {id: receipt.id, version: receipt.version, root: receipt.preparation, checkpoints: continuations.length - 1}

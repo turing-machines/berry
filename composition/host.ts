@@ -24,7 +24,6 @@ export class Host {
   constructor(machine: Machine, configuration: AgentConfiguration & ServerConfiguration, clock: Clock, resources: readonly Resource[] = [], reset?: () => void) {
     this.#machine = machine
     const agents = new Agents(machine, { ...(configuration.entry ? {entry: configuration.entry} : {}), limits: configuration.limits,
-      ...(configuration.exports ? { exports: configuration.exports } : {}),
       ...(configuration.executionId ? { executionId: configuration.executionId } : {}) }, clock)
     this.#resources = [...resources, agUI(machine, agents)]
     this.server = new Server(machine, agents, { token: configuration.token, limits: configuration.limits,

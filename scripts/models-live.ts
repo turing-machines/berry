@@ -63,7 +63,7 @@ if (filter.some(id => !descriptors.some(d => d.connection === id))) throw new Er
 const selected = descriptors.filter(d => !filter.length || filter.includes(d.connection))
 const available = new Set(catalog.bindings.map(b => b.id))
 const blocked = new Set<string>()
-const childSource = readFileSync('bundles/text/classify.md', 'utf8')
+const childSource = readFileSync('bundles/classify/classify.md', 'utf8')
 const child = available.has('openrouter-jev') ? parseRoutine(childSource) : undefined
 const text = 'My payment failed today. Customers cannot complete checkout and need help immediately.'
 const wordCount: Binding = { id: 'word-count', version: '1', tool: new WordCount() }

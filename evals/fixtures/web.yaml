@@ -16,4 +16,4 @@ packages:
   - package: berry/web@2
   - package: berry/serper@1
   - id: web
-    package: ./web/berry.yaml
+    package: ./web/manifest.yaml

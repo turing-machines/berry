@@ -436,7 +436,7 @@ Return exactly READY.
   await assert.rejects(reconnected.accept({id: 'one', content: 'changed'}), /Conflicting/)
   assert.equal(requests.length, 2)
   await f.hosting.services.stop(service)
-  const classify = {path: 'classify.md', content: readFileSync(new URL('../bundles/text/classify.md', import.meta.url), 'utf8')}
+  const classify = {path: 'classify.md', content: readFileSync(new URL('../bundles/classify/classify.md', import.meta.url), 'utf8')}
   const classified = await f.machine.prepare(buildComposition([classify], 'classify-text'), ['openrouter-jev'])
   const next = await f.start(requestProcess([{id: 'decision', content: 'A duplicate charge needs attention now.'}]))
   await f.connect(next, {root: classified, entry: 'classify-text', limits: {calls: 8, steps: 16, concurrency: 1, timeout: 10000}})

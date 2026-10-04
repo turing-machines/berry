@@ -147,7 +147,7 @@ Evaluated behavior, not guaranteed:
 
 The conversation receives an installation receipt (delivered), a report with
 `done`, or a failed outcome. It names running services from `inspect_services`
-and the launcher from the receipt. The observer's limitations are not part of a
+and the public agent IDs from the receipt's agents array. The observer's limitations are not part of a
 receipt; they remain in History.
 
 ## Witnesses

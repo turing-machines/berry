@@ -8,6 +8,7 @@ import {buildFile} from '../composition/build.ts'
 import {buildAssembly, openAssembly, startAssembly} from '../composition/assembly.ts'
 import {exportBundle, importBundle} from '../machine/memory/bundle.ts'
 import {readComposition} from '../native/build.ts'
+import {packageContent} from '../machine/package.ts'
 import {JavaScript} from '../adapters/code/javascript.ts'
 import {Agents} from '../machine/agents.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
@@ -17,39 +18,41 @@ import type {Json} from '../machine/memory/value.ts'
 const limits = {calls: 16, steps: 32, concurrency: 2, timeout: 30000}
 const code = (name: string, body: string, tools: string[] = []) => `---\n${stringify({name, description: 'Manifest witness', language: 'javascript', ...(tools.length ? {tools} : {})})}---\n${body}`
 const network: typeof fetch = async () => {throw new Error('No inference or dependency download is required')}
-const graph = (bytes: Uint8Array) => {const found = importBundle(bytes); return readComposition(ref => found.memory.get(ref), found.root)}
+const graph = (bytes: Uint8Array) => {const found = importBundle(bytes), read = (ref: string) => found.memory.get(ref); return readComposition(read, packageContent(read, found.root).root)}
+const manifest = (entry: string, extra: Record<string, unknown> = {}) => stringify({package: {name: 'test/application', version: '1'},
+  agents: {[entry]: {title: entry, description: 'Manifest witness', entry}}, ...extra})
 
 test('source imports, private definitions and Tool contracts produce an exact portable closure', async t => {
   const root = mkdtempSync(join(tmpdir(), 'berry-manifests-'))
   t.after(() => rmSync(root, {recursive: true, force: true}))
   const write = (path: string, text: string) => {mkdirSync(join(root, path, '..'), {recursive: true}); writeFileSync(join(root, path), text)}
-  write('library/berry.yaml', 'exports: [double]\n')
+  write('library/manifest.yaml', 'exports: [double]\n')
   write('library/arbitrary.md', code('double', 'export default input => input * 2'))
   write('library/private.md', code('hidden', 'export default () => null'))
-  write('app/berry.yaml', stringify({entry: 'calculate', imports: [{name: 'twice', manifest: '../library/berry.yaml', export: 'double'}]}))
+  write('app/manifest.yaml', manifest('calculate', {imports: [{name: 'twice', manifest: '../library/manifest.yaml', export: 'double'}]}))
   write('app/unusual.md', code('calculate', 'export default async (input, tools) => tools.twice(input)', ['twice']))
   write('app/unused.md', code('unused', 'export default () => null', ['unknown_unused']))
   write('app/README.md', '# Not a definition')
   write('app/dangerous.mjs', 'throw new Error("Build must not execute source modules")')
-  const bytes = await buildFile(join(root, 'app/berry.yaml'))
+  const bytes = await buildFile(join(root, 'app/manifest.yaml'))
   assert.deepEqual(graph(bytes).routines.map(item => item.definition.name), ['calculate'])
   assert.deepEqual(graph(bytes).definition.requirements, [])
   renameSync(join(root, 'app/unusual.md'), join(root, 'app/renamed.md'))
-  assert.deepEqual(await buildFile(join(root, 'app/berry.yaml'), ['unused_host_tool']), bytes)
-  write('app/berry.yaml', stringify({entry: 'calculate', imports: [{name: 'twice', manifest: '../library/berry.yaml', export: 'hidden'}]}))
-  await assert.rejects(buildFile(join(root, 'app/berry.yaml')), /not a public export/)
-  write('app/berry.yaml', 'entry: calculate\n')
-  await assert.rejects(buildFile(join(root, 'app/berry.yaml')), /build catalog/)
-  assert.deepEqual(graph(await buildFile(join(root, 'app/berry.yaml'), ['twice'])).definition.requirements, ['twice'])
-  write('app/berry.yaml', 'entry: external_tool\n')
-  await assert.rejects(buildFile(join(root, 'app/berry.yaml'), ['external_tool']), /entry requires a callable local/)
-  write('app/berry.yaml', stringify({entry: 'twice', imports: [{name: 'twice', manifest: '../library/berry.yaml', export: 'double'}]}))
-  await assert.rejects(buildFile(join(root, 'app/berry.yaml')), /entry requires a callable local/)
-  write('app/berry.yaml', stringify({imports: [{name: 'cycle', manifest: 'berry.yaml'}]}))
-  await assert.rejects(buildFile(join(root, 'app/berry.yaml')), /import cycle/)
+  assert.deepEqual(await buildFile(join(root, 'app/manifest.yaml'), ['unused_host_tool']), bytes)
+  write('app/manifest.yaml', manifest('calculate', {imports: [{name: 'twice', manifest: '../library/manifest.yaml', export: 'hidden'}]}))
+  await assert.rejects(buildFile(join(root, 'app/manifest.yaml')), /not a public export/)
+  write('app/manifest.yaml', manifest('calculate'))
+  await assert.rejects(buildFile(join(root, 'app/manifest.yaml')), /build catalog/)
+  assert.deepEqual(graph(await buildFile(join(root, 'app/manifest.yaml'), ['twice'])).definition.requirements, ['twice'])
+  write('app/manifest.yaml', manifest('external_tool'))
+  await assert.rejects(buildFile(join(root, 'app/manifest.yaml'), ['external_tool']), /exports require local/)
+  write('app/manifest.yaml', manifest('twice', {imports: [{name: 'twice', manifest: '../library/manifest.yaml', export: 'double'}]}))
+  await assert.rejects(buildFile(join(root, 'app/manifest.yaml')), /exports require local/)
+  write('app/manifest.yaml', stringify({imports: [{name: 'cycle', manifest: 'manifest.yaml'}]}))
+  await assert.rejects(buildFile(join(root, 'app/manifest.yaml')), /import cycle/)
   for (const invalid of [{entry: null}, {routines: ['renamed.md']}, {requirements: ['twice']}, {entry: 'calculate', onStart: []}]) {
-    write('app/berry.yaml', stringify(invalid))
-    await assert.rejects(buildFile(join(root, 'app/berry.yaml')), /manifest|Manifest/)
+    write('app/manifest.yaml', stringify(invalid))
+    await assert.rejects(buildFile(join(root, 'app/manifest.yaml')), /manifest|Manifest/)
   }
 })
 
@@ -57,14 +60,14 @@ test('assembly preinstallation and startup use ordinary selections, preserving r
   const root = mkdtempSync(join(tmpdir(), 'berry-preinstalled-')), runtime = new JavaScript()
   t.after(async () => {await runtime.close(); rmSync(root, {recursive: true, force: true})})
   for (const name of ['first', 'second', 'data']) mkdirSync(join(root, name))
-  writeFileSync(join(root, 'first/berry.yaml'), 'entry: welcome\n')
+  writeFileSync(join(root, 'first/manifest.yaml'), manifest('welcome'))
   writeFileSync(join(root, 'first/not-main.md'), code('welcome', 'export default () => "original"'))
-  writeFileSync(join(root, 'second/berry.yaml'), 'entry: worker\n')
+  writeFileSync(join(root, 'second/manifest.yaml'), manifest('worker'))
   writeFileSync(join(root, 'second/other.md'), code('worker', 'export default () => "worker"'))
-  writeFileSync(join(root, 'data/berry.yaml'), 'resources:\n  - uri: file:///note.txt\n    mimeType: text/plain\n    path: note.txt\n')
+  writeFileSync(join(root, 'data/manifest.yaml'), 'resources:\n  - uri: file:///note.txt\n    mimeType: text/plain\n    path: note.txt\n')
   writeFileSync(join(root, 'data/note.txt'), 'Retained data without execution')
   const declaration = join(root, 'host.yaml'), state = join(root, 'state.sqlite')
-  writeFileSync(declaration, stringify({packages: [{id: 'desk', package: './first/berry.yaml'}, {id: 'author', package: './second/berry.yaml'}, {id: 'notes', package: './data/berry.yaml'}],
+  writeFileSync(declaration, stringify({packages: [{id: 'desk', package: './first/manifest.yaml'}, {id: 'author', package: './second/manifest.yaml'}, {id: 'notes', package: './data/manifest.yaml'}],
     entry: 'desk', startup: true, permissions: [], limits}))
   const open = async () => openAssembly(state, await buildAssembly(declaration), [], {}, network, runtime)
   const first = await open()
@@ -115,10 +118,10 @@ test('unselected defaults never bind resources or change the accepted startup in
   const root = mkdtempSync(join(tmpdir(), 'berry-default-authority-')), runtime = new JavaScript()
   t.after(async () => {await runtime.close(); rmSync(root, {recursive: true, force: true})})
   mkdirSync(join(root, 'app'))
-  const source = join(root, 'app/launch.md'), manifest = join(root, 'app/berry.yaml'), declaration = join(root, 'machine.yaml')
-  writeFileSync(manifest, 'entry: launch\n')
+  const source = join(root, 'app/launch.md'), manifest = join(root, 'app/manifest.yaml'), declaration = join(root, 'machine.yaml')
+  writeFileSync(manifest, stringify({package: {name: 'test/launch', version: '1'}, agents: {launch: {title: 'Launch', description: 'Startup witness', entry: 'launch'}}}))
   writeFileSync(source, code('launch', 'export default () => "accepted"'))
-  writeFileSync(declaration, stringify({packages: [{id: 'app', package: './app/berry.yaml'}], entry: 'app', startup: true, permissions: [], limits}))
+  writeFileSync(declaration, stringify({packages: [{id: 'app', package: './app/manifest.yaml'}], entry: 'app', startup: true, permissions: [], limits}))
   const store = new MemoryStore()
   const initialBytes = await buildAssembly(declaration)
   const graph = importBundle(initialBytes)

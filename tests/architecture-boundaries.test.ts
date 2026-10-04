@@ -17,6 +17,7 @@ import { SystemClock } from '../adapters/clock/system.ts'
 import type { Binding } from '../machine/control/step.ts'
 import { limits, program, setup } from './helpers.ts'
 import { token } from './fixtures/server-bindings.ts'
+import {hostAgentId, hostAgentMachine} from './fixtures/host-agent.ts'
 
 const chat: Binding = {
   id: 'chat', version: '1', definition: { name: 'chat', description: 'Independent retained conversation' },
@@ -35,8 +36,9 @@ async function until(predicate: () => boolean) {
 
 test('host drives non-HTTP starts and survives independent listener restart; shutdown joins listeners and storage', async t => {
   const clock = new SystemClock(), store = new MemoryStore()
-  const control = await Control.open(await History.open(store, () => 'hosting'), new Bindings([chat]), clock, 2)
-  const machine = new Machine(control), agents = new Agents(machine, configuration, clock)
+  const history = await History.open(store, () => 'hosting'), bindings = new Bindings([chat])
+  const control = await Control.open(history, bindings, clock, 2)
+  const machine = await hostAgentMachine({history, control, bindings}, entry), agents = new Agents(machine, configuration, clock)
   Object.defineProperty(machine, 'executions', { get() { throw new Error('Unbounded enumeration is forbidden') } })
   const host = new Host(machine, configuration, clock)
   t.after(() => host.close())
@@ -44,7 +46,7 @@ test('host drives non-HTTP starts and survives independent listener restart; shu
   host.attach(other)
   const url = await other.listen()
   await host.listen()
-  const id = await agents.open('chat')
+  const id = await agents.open(hostAgentId('chat'))
   await until(() => machine.inspect(id).waitingInput)
   await host.server.close()
   assert.equal(machine.available, true)
@@ -64,7 +66,9 @@ test('host drives non-HTTP starts and survives independent listener restart; shu
 
 test('two instances keep independent input, cancellation and continuation through HTTP and recovery', async t => {
   const clock = new SystemClock(), store = new MemoryStore()
-  const machine = new Machine(await Control.open(await History.open(store, () => 'instances'), new Bindings([chat]), clock, 2))
+  const history = await History.open(store, () => 'instances'), bindings = new Bindings([chat])
+  const control = await Control.open(history, bindings, clock, 2)
+  const machine = await hostAgentMachine({history, control, bindings}, entry)
   const host = new Host(machine, configuration, clock), url = await host.listen()
   t.after(() => host.close())
   const request = async (path: string, body?: unknown) => {
@@ -74,10 +78,11 @@ test('two instances keep independent input, cancellation and continuation throug
     assert.ok(response.ok, `${path}: ${response.status}`)
     return response.json()
   }
-  const first = await request('/agents/chat/start', { requestId: 'first' })
-  const second = await request('/agents/chat/start', { requestId: 'second' })
+  const startPath = `/agents/${encodeURIComponent(hostAgentId('chat'))}/start`
+  const first = await request(startPath, { requestId: 'first' })
+  const second = await request(startPath, { requestId: 'second' })
   assert.notEqual(first.instanceId, second.instanceId)
-  assert.deepEqual(await request('/agents/chat/start', { requestId: 'first' }), first)
+  assert.deepEqual(await request(startPath, { requestId: 'first' }), first)
   await machine.send(first.executionId, { id: 'input', content: 'First input' })
   await machine.send(second.executionId, { id: 'input', content: 'Second input' })
   await until(() => [first, second].every(item => machine.inspect(item.executionId).ports[item.executionId]!.records.some(record => record.direction === 'output')))
@@ -92,7 +97,9 @@ test('two instances keep independent input, cancellation and continuation throug
   assert.equal(opened.executionId, resumed.executionId)
   await host.close()
   const records = await Array.fromAsync(store.read())
-  const restored = new Machine(await Control.open(await History.open(new MemoryStore(records), () => 'unused'), new Bindings([chat]), clock, 2))
+  const restoredHistory = await History.open(new MemoryStore(records), () => 'unused'), restoredBindings = new Bindings([chat])
+  const restoredControl = await Control.open(restoredHistory, restoredBindings, clock, 2)
+  const restored = await hostAgentMachine({history: restoredHistory, control: restoredControl, bindings: restoredBindings}, entry)
   t.after(() => restored.close())
   const agents = new Agents(restored, configuration, clock)
   assert.equal(agents.instance(first.instanceId).executionId, resumed.executionId)
@@ -106,10 +113,11 @@ test('two instances keep independent input, cancellation and continuation throug
 
 test('finite exports create instances independently of conversation support', async t => {
   const f = await setup([program(() => ({ state: null, calls: [], consume: [], result: { status: 'completed', content: [] } }))])
-  const machine = new Machine(f.control), agents = new Agents(machine, { ...configuration, entry: { target: 'main', permissions: [] } }, f.clock)
+  const entry = { target: 'main', permissions: [] }
+  const machine = await hostAgentMachine(f, entry), agents = new Agents(machine, { ...configuration, entry }, f.clock)
   t.after(() => machine.close())
-  await assert.rejects(agents.open('main'), /conversation/)
-  const id = await agents.start('main', undefined, 'finite')
+  await assert.rejects(agents.open(hostAgentId('main')), /conversation/)
+  const id = await agents.start(hostAgentId('main'), undefined, 'finite')
   assert.equal(agents.instance(id).conversation, false)
   assert.equal((await machine.run(id)).status, 'completed')
   assert.equal(agents.instance(id).outcome!.status, 'completed')

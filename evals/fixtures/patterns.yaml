@@ -14,4 +14,4 @@ capabilities: []
 packages:
   - package: berry/openrouter@2
   - id: choose_pattern
-    package: ../../bundles/authoring/patterns.yaml
+    package: ../../bundles/authoring/manifest.yaml

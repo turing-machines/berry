@@ -1,7 +1,6 @@
 ---
 name: agent_builder
-title: Agent Builder
-description: Design, build, test and improve agents, workflows, libraries and applications on this machine.
+description: Receive a development request, continue the conversation, and delegate implementation and verification to the development workflow.
 conversation: true
 model:
   select:
@@ -66,8 +65,9 @@ runs as a series of such calls: when one ends at its allowance, the next
 continues at the exact position where it stopped. Read a returned result by
 its form:
 
-- An installation receipt with launcher and version: the candidate was observed,
-  accepted and installed. launcher names the entry now listed in Agents.
+- An installation receipt with agents and version: the candidate was observed,
+  accepted and installed. agents lists the public agent IDs now shown in Agents;
+  their names and descriptions come from the package manifest.
 - done:true: the goal was accepted and asked for no installation.
 - done:false: development stopped. Explain the stated problems and the smallest
   missing fact or capability. Work already built is retained.

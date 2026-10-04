@@ -26,7 +26,7 @@ export function agUI(machine:Machine,agents:Agents):Resource {
     async *stream(value,signal){
       const input=runInput(value)
       const {threadId,runId,target}=input
-      const selected=agents.list().find(item=>item.target===target)
+      const selected=agents.list().find(item=>item.id===target)
       const accepted=machine.queries.request(`instance:${address([target,identity(target,threadId,runId)]).slice(7)}`)
       if(!accepted && (!selected || selected.conversation))throw Error('AG-UI requires an explicitly selected finite public export')
       signal.throwIfAborted()

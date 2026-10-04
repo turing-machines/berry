@@ -85,8 +85,8 @@ test('assembly reopen retains bound content and resource readers without grantin
   const f=fixture(t)
   writeFileSync(join(f.directory,'main.md'),'---\nname: main\ndescription: Read owned content when needed.\nlanguage: javascript\ntools: [load, read_resource]\n---\nexport default function(input) { return input }')
   writeFileSync(join(f.directory,'data.json'),'{}')
-  writeFileSync(join(f.directory, 'berry.yaml'), stringify({entry:'main', resources:[{uri:'file:///data.json',mimeType:'application/json',path:'data.json'}]}))
-  f.write({capabilities:['word-count'],packages: [{id: 'main', package: './berry.yaml'}],entry:'main',permissions:[],limits:base.limits})
+  writeFileSync(join(f.directory, 'manifest.yaml'), stringify({package:{name:'test/main',version:'1'}, agents:{main:{title:'Test agent',description:'Controlled application fixture',entry:'main'}}, resources:[{uri:'file:///data.json',mimeType:'application/json',path:'data.json'}]}))
+  f.write({capabilities:['word-count'],packages: [{id: 'main', package: './manifest.yaml'}],entry:'main',permissions:[],limits:base.limits})
   const {machine: first, assembly} = await f.open(installedBase.bindings, {}, f.state)
   for(const name of ['load','read_resource']){
     const reader=first.targets.find(target=>target.definition.name===name)!
@@ -164,9 +164,9 @@ test('assembly paths are relative to their file; selected connections retain por
   const f = fixture(t)
   writeFileSync(join(f.directory, 'models.yaml'), readFileSync('assemblies/models.yaml', 'utf8'))
   writeFileSync(join(f.directory, 'report.md'), readFileSync('bundles/text/report.md', 'utf8'))
-  writeFileSync(join(f.directory, 'berry.yaml'), 'entry: language-report\n')
+  writeFileSync(join(f.directory, 'manifest.yaml'), 'package: {name: test/language-report, version: "1"}\nagents: {language-report: {title: Test agent, description: Controlled application fixture, entry: language-report}}\n')
   const data = { models: { catalog: 'models.yaml', connections: ['openrouter-haiku-stream'] }, capabilities: ['word-count'],
-    packages: [{id: 'language-report', package: './berry.yaml'}], entry: 'language-report', permissions: ['word-count', 'openrouter-haiku-stream'], limits: base.limits }
+    packages: [{id: 'language-report', package: './manifest.yaml'}], entry: 'language-report', permissions: ['word-count', 'openrouter-haiku-stream'], limits: base.limits }
   f.write(data)
   const {assembly, machine} = await f.open(installedBase.bindings, {openrouter: 'fixture', anthropic: 'unselected'})
   assert.ok(machine.targets.some(target => target.definition.name === 'language-report'))

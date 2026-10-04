@@ -1,0 +1,31 @@
+package:
+  name: berry/agent-builder
+  version: "1"
+agents:
+  agent_builder:
+    title: Agent Builder
+    description: Design, build, test and improve agents, workflows, libraries and applications on this machine.
+    entry: agent_builder
+exports:
+  - continue_development
+  - resume
+  - handoff
+imports:
+  - name: environment
+    manifest: ../environment/manifest.yaml
+    export: environment
+  - name: gen_ui
+    manifest: ../ui/manifest.yaml
+    export: gen_ui
+  - name: native_authoring
+    manifest: ../authoring/manifest.yaml
+    export: native_authoring
+  - name: application_authoring
+    manifest: ../authoring/manifest.yaml
+    export: application_authoring
+  - name: model_composition
+    manifest: ../authoring/manifest.yaml
+    export: model_composition
+  - name: choose_pattern
+    manifest: ../authoring/manifest.yaml
+    export: choose_pattern

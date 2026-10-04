@@ -36,19 +36,19 @@ test('CLI and workspace manifests capture identical closures without copying, fi
   writeFileSync(join(workspace.root, 'project/data.bin'), bytes)
   await workspace.write('project/README.md', '# Not a native definition', undefined, signal)
   await workspace.write('project/unused.md', source.replace('answer', 'unused'), undefined, signal)
-  const manifest = {entry: 'answer', resources: [
+  const manifest = {exports: ['answer'], resources: [
     {uri: 'file:///index.html', mimeType: 'text/html', path: 'public/index.html'},
     {uri: 'file:///data.bin', mimeType: 'application/octet-stream', path: 'data.bin'},
   ]}
-  const saved = await workspace.write('project/berry.yaml', stringify(manifest), undefined, signal)
+  const saved = await workspace.write('project/manifest.yaml', stringify(manifest), undefined, signal)
   const build = developmentTools(developmentAccess(machine), [], {calls: 4, steps: 8, concurrency: 1, timeout: 10000},
     new TestClock(), [], capture(workspace))[0]!
   assert.ok('tool' in build)
   const execute = (args: Json) => build.tool.execute(args, {id: 'build', signal})
-  const built = await execute({manifest: 'project/berry.yaml'})
+  const built = await execute({manifest: 'project/manifest.yaml'})
   assert.equal(built.isError, false, JSON.stringify(built.content))
   const root = (built.content as {root: string}).root
-  assert.equal(root, importBundle(await buildFile(join(workspace.root, 'project/berry.yaml'))).root)
+  assert.equal(root, importBundle(await buildFile(join(workspace.root, 'project/manifest.yaml'))).root)
   const retained = importBundle(await machine.export(root)), read = (ref: string) => retained.memory.get(ref)
   const definition = readComposition(read, root)
   assert.deepEqual(definition.routines.map(item => item.definition.name), ['answer'])
@@ -59,29 +59,29 @@ test('CLI and workspace manifests capture identical closures without copying, fi
   assert.equal(Buffer.from(resources.find(item => item.uri.endsWith('index.html'))!.blob, 'base64').toString(), text)
   assert.deepEqual(Buffer.from(resources.find(item => item.uri.endsWith('data.bin'))!.blob, 'base64'), bytes)
   const before = machine.revision
-  assert.equal((await execute({manifest: 'project/berry.yaml', version: 'stale'})).isError, true)
+  assert.equal((await execute({manifest: 'project/manifest.yaml', version: 'stale'})).isError, true)
   assert.equal((await execute({manifest: '../private.yaml'})).isError, true)
   assert.equal((await execute({sources: [], entry: 'answer'})).isError, true, 'The former inline authoring API is removed')
-  await workspace.write('project/berry.yaml', stringify({...manifest, routines: ['unusual-name.md']}), saved.version, signal)
-  assert.equal((await execute({manifest: 'project/berry.yaml'})).isError, true)
+  await workspace.write('project/manifest.yaml', stringify({...manifest, routines: ['unusual-name.md']}), saved.version, signal)
+  assert.equal((await execute({manifest: 'project/manifest.yaml'})).isError, true)
   assert.equal(machine.revision, before, 'Capture and declaration failures cannot publish partial content')
   const unavailable = developmentTools(developmentAccess(machine), [], {calls: 4, steps: 8, concurrency: 1, timeout: 10000}, new TestClock())[0]!
   assert.ok('tool' in unavailable)
-  assert.equal((await unavailable.tool.execute({manifest: 'project/berry.yaml'}, {id: 'missing-files', signal})).isError, true)
+  assert.equal((await unavailable.tool.execute({manifest: 'project/manifest.yaml'}, {id: 'missing-files', signal})).isError, true)
   assert.notEqual(unavailable.version, build.version)
-  await workspace.write('invalid/berry.yaml', 'entry: broken', undefined, signal)
+  await workspace.write('invalid/manifest.yaml', 'exports: [broken]', undefined, signal)
   await workspace.write('invalid/broken.md', '---\nname: broken\nmodel: {invalid: yes}\n---\nBroken model.', undefined, signal)
   await workspace.write('invalid/bad-yaml.md', '---\nname: bad\nmodel: [\n---\nBroken YAML.', undefined, signal)
-  const malformed = await execute({manifest: 'invalid/berry.yaml'})
+  const malformed = await execute({manifest: 'invalid/manifest.yaml'})
   assert.equal(malformed.isError, true)
   assert.match(JSON.stringify(malformed.content), /bad-yaml.md/)
   assert.match(JSON.stringify(malformed.content), /broken.md/)
   assert.equal(machine.revision, before)
   if (process.platform !== 'win32') {
-    writeFileSync(join(workspace.root, 'project/berry.yaml'), stringify(manifest))
+    writeFileSync(join(workspace.root, 'project/manifest.yaml'), stringify(manifest))
     writeFileSync(join(directory, 'private.md'), source)
     symlinkSync(join(directory, 'private.md'), join(workspace.root, 'project/link.md'))
-    assert.equal((await execute({manifest: 'project/berry.yaml'})).isError, true)
+    assert.equal((await execute({manifest: 'project/manifest.yaml'})).isError, true)
     assert.equal(machine.revision, before)
   }
 })

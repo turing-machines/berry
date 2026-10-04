@@ -96,9 +96,9 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
       tool: {definition, execute: invoke, ...(name !== 'install_agent' ? {recover: invoke} : {})}}
   }
   return [
-    binding('build_agent', 'Compile and retain a native bundle from its workspace manifest. The manifest directory owns its sources; declared names select the entry and exports. Imports capture exact dependencies, resources capture files, and interfaces use the shared interface contract. External Tool names are resolved against the granted build catalog; requirements are derived. Returns a content root without preparation, installation or execution. Reuse unchanged successful artifacts.'
+    binding('build_agent', 'Compile and retain a native bundle from its workspace manifest. The manifest owns public agent IDs, titles and descriptions, independently of technical routine names; it may supply agents and reusable exports together. Imports capture exact dependencies, resources capture files, and interfaces use the shared interface contract. External Tool names are resolved against the granted build catalog; requirements are derived. Returns a content root without preparation, installation or execution. Reuse unchanged successful artifacts.'
       + (files ? ` Each captured workspace file is limited to ${files.maxBytes} bytes.` : ' Workspace capture is unavailable on this host.'), {
-      manifest: {type: 'string', description: 'Workspace path to the YAML manifest, usually app/berry.yaml. Minimal agent: entry: declared_name. Omit entry for a library or data. Optional fields: exports, imports, resources, interfaces, package. No routines, requirements, models or permissions fields. Source/resource paths are relative to this file.'},
+      manifest: {type: 'string', description: 'Workspace path to manifest.yaml. For an agent declare package: {name: vendor/bundle, version: "1"} and agents: {public_id: {title: "Agent title", description: "What it does", entry: routine_name}}. IDs stay stable when routines change. Libraries omit agents and use exports. Other fields: imports, resources, interfaces. No root entry, routines, requirements, models or permissions fields. The manifest directory owns source discovery; source/resource paths are relative to it.'},
       version: {type: 'string', description: 'Optional expected manifest file version. A mismatch refuses capture; source and resource files are captured as they are read.'},
     }, ['manifest'], async (args, call) => {
       if (!files) throw new Error('Workspace manifest capture is unavailable')
@@ -136,7 +136,7 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
         exports: machine.installations.find(item => item.root === root)!.installation.exports,
         content: values, ...(source.definition.interfaces ? {interfaces: source.definition.interfaces} : {}) }
     }),
-    binding('install_agent', 'Select retained content in the user environment, replace an explicitly identified installation, or remove it with root:null. A content or package root installs without binding or execution, and is refused when that content is a runnable composition (one that declares an entry): the refusal names the accepted preparation to select instead. An exact accepted prepared root, the root of a prepare_agent receipt, pins its existing capabilities; Agents lists its declared launcher entry. Returns the selected content root and optional preparation identity separately, plus launcher: the entry name Agents now lists for this selection, or null when the selection has no launcher (content selected without a preparation, a library without an entry, or a removal). To install an agent, select its prepared root and check that launcher is not null. Package updates retain their distribution name. New installations use version:0. Does not start, stop or modify instances or data.', {
+    binding('install_agent', 'Select retained content, replace an explicitly identified installation, or remove it with root:null. A package declaring public agents requires the exact prepared root returned by prepare_agent. Its accepted capabilities stay pinned. The receipt returns the selected content root, optional preparation identity, and agents: the public agent IDs now listed for this selection. Libraries, data and removals return agents:[]. To deliver an agent, select its prepared root and check that agents includes the requested manifest ID. Package updates retain their distribution name. New installations use version:0. Selection never starts, stops or modifies existing work or data.', {
       id: {type: 'string', description: 'Stable local selection ID. For a new selection, use a short stable name or its first installation root; updates retain the inspected ID.'},
       version: {type: 'integer', minimum: 0, description: 'Expected version returned by inspection or prior selection; 0 creates a selection.'},
       root: {description: 'Retained content/package root, exact accepted prepared root to also expose its capabilities, or null to remove the selection.'},
@@ -146,35 +146,37 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
       if (previous?.preparation) authorized(previous.preparation)
       if (args.root !== null && machine.installations.some(item => item.root === args.root)) authorized(args.root)
       const selection = await machine.selectInstallation(args.id as string, args.version as number, args.root)
-      // The same projection Agents uses: only a pinned preparation with a declared entry is listed.
-      const launcher = selection.preparation === undefined ? null
-        : machine.installations.find(item => item.root === selection.preparation)?.entry ?? null
-      return {...selection, launcher}
+      const agents = Object.keys(machine.installations.find(item => item.root === selection.preparation)?.agents ?? {})
+      return {...selection, agents}
     }),
-    binding('check_installation', 'Check a selection by the rules of install_agent without changing anything: the root must be retained, a runnable composition is selected by its prepared root, a package update keeps its distribution name, and version must be the current version of that selection ID (0 for a new one). Returns selection: the checked {id, version, root} exactly as given, which is what an installation takes; recorded: the content root and, for an accepted prepared root, the preparation it would pin; and launcher: the entry Agents would list, or null. A refusal says what to use instead. Nothing is installed, selected or started; use it to settle a selection that another step will install.', {
+    binding('check_installation', 'Check the exact proposed install_agent selection without changing membership. Packages declaring agents require an accepted prepared root; updates keep the distribution name and the current selection version (0 for a new ID). Returns selection: the unchanged {id, version, root} arguments to install; recorded: its selected content root and optional preparation; and agents: the public manifest IDs it would list, or [] for library/data content. Use this receipt to verify that the intended agent will be installed. No work is started and no selection is changed.', {
       id: {type: 'string', description: 'Stable local selection ID, as for install_agent.'},
       version: {type: 'integer', minimum: 0, description: 'Expected current version of that selection; 0 for a selection that does not exist yet.'},
       root: {type: 'string', description: 'Retained content/package root or exact accepted prepared root, copied unchanged from its receipt.'},
     }, ['id', 'version', 'root'], async args => {
       if (machine.installations.some(item => item.root === args.root)) authorized(args.root as string)
       const checked = await machine.checkInstallation(args.id as string, args.version as number, args.root as string)
-      const launcher = checked.preparation === undefined ? null
-        : machine.installations.find(item => item.root === checked.preparation)?.entry ?? null
+      const agents = Object.keys(machine.installations.find(item => item.root === checked.preparation)?.agents ?? {})
       // The receipt of an installation names the content root as root. A
       // selection to report is the checked arguments, so they are returned
       // apart from what would be recorded and cannot be confused with it.
       return {selection: {id: args.id as string, version: args.version as number, root: args.root as string},
-        recorded: {root: checked.root, ...(checked.preparation === undefined ? {} : {preparation: checked.preparation})}, launcher, installed: false}
+        recorded: {root: checked.root, ...(checked.preparation === undefined ? {} : {preparation: checked.preparation})}, agents, installed: false}
     }),
     binding('start_agent', 'Start an export from a built composition or exact prepared root as separate bounded work. Resource binding is recorded before execution; no installation in Agents is required or created. Returns the prepared root and execution receipt immediately. Inspect that executionId for its result; admission does not mean the application has finished or passed verification. Do not start another invocation merely to wait for this one. Set open:true to expose this instance in the sidebar; it remains independently inspectable after completion.', {
       root: { type: 'string' }, entry: { type: 'string' }, permissions: permissionSchema,
+      agent: {type: 'string', description: 'Public manifest agent ID for this opening. Its declared entry must match entry. Omit when exactly one agent declares this entry, or when testing a technical export without an agent declaration.'},
       open: {type: 'boolean', description: 'Open this instance in the shared UI, independently of installation. Defaults to false for execution-only calls. Conversation support comes from the export; finite work is inspectable in Activity.'},
       input: { description: 'Invocation argument: pass the actual JSON value matching the export input schema. Do not stringify an object. Omit only when the export accepts no argument.' },
     }, ['root', 'entry'], async (args, call) => {
       const root = await prepare(args.root as string, args.permissions as readonly string[] | undefined)
+      const declarations = machine.installations.find(item => item.root === root)!.agents
+      const matches = Object.entries(declarations).filter(([id, agent]) => agent.entry === args.entry && (args.agent === undefined || id === args.agent))
+      if (args.agent !== undefined && matches.length !== 1 || matches.length > 1) throw new Error('Choose the public manifest agent ID whose declared entry matches this invocation')
+      const origin = matches.length ? {preparation: reference(root), agent: matches[0]![0]} : undefined
       const { timeout, ...budget } = limits
       const executionId = await machine.invoke(root, args.entry as string, args.input,
-        { ...budget, deadline: clock.now() + timeout }, `${args.open === true ? 'instance' : 'agent'}:${address(call.id).slice(7)}`)
+        { ...budget, deadline: clock.now() + timeout }, `${args.open === true ? 'instance' : 'agent'}:${address(call.id).slice(7)}`, origin)
       return { root, compositionRoot: authorized(root).composition.$ref, ...packageInfo(root), executionId, ...(args.open === true ? {instanceId: executionId} : {}) }
     }),
     binding('inspect_agent', 'Inspect an installation for retained sources/resources, a started execution for recorded tests, or your own child execution for its recorded work. Execution inspection waits up to 30 seconds for active IO and releases its slot for queued work. Reading never restarts work. Preserve the inspected identity across pages and follow cursor while more is true. A receipt, partial evidence page or implementation summary alone cannot certify the candidate; compare actual outcomes against the specific requirement.', {

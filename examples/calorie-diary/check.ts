@@ -16,7 +16,7 @@ import type {Json} from '../../machine/memory/value.ts'
 // Real UI, real State and optional paid vision inference on an isolated ordinary
 // machine. Nothing is written to the user's personal diary by this witness.
 const directory=mkdtempSync(join(tmpdir(),'berry-plate-'))
-const source=fileURLToPath(new URL('./berry.yaml',import.meta.url))
+const source=fileURLToPath(new URL('./manifest.yaml',import.meta.url))
 const grants=['get_state','set_state','openrouter-deepseek-v4.1-flash','openrouter-deepseek-v4.1-flash-stream','openrouter-minimax-m3']
 const assemblyPath=join(directory,'machine.yaml')
 writeFileSync(assemblyPath,stringify({models:{catalog:resolve('assemblies/models.yaml'),connections:grants.slice(2)},

@@ -1,2 +1,2 @@
 # Independent completion evaluation over the same source definitions.
-entry: task_check
+exports: [task_check]

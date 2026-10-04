@@ -22,4 +22,4 @@ capabilities:
 packages:
   - package: berry/openrouter@2
   - id: template_trial
-    package: ./runtime-templates/berry.yaml
+    package: ./runtime-templates/manifest.yaml

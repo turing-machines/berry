@@ -2,10 +2,28 @@ import {hasKeys, isObject} from '../utils/object.ts'
 import {immutable, type Json} from './memory/value.ts'
 import {isReference, reference, type Reference} from './memory/memory.ts'
 import {exportBundle, importBundle} from './memory/bundle.ts'
-import {validateValue} from './control/tool-definition.ts'
+import {validateDefinition, validateValue} from './control/tool-definition.ts'
 
 export type PackageMetadata = Readonly<{name: string; version: string; description?: string}>
-export type PackageDefinition = PackageMetadata & Readonly<{implementation: 'package-v1'; content: Reference}>
+export type AgentDeclaration = Readonly<{title: string; description: string; entry: string}>
+export type AgentDeclarations = Readonly<Record<string, AgentDeclaration>>
+export type PackageDefinition = PackageMetadata & Readonly<{implementation: 'package-v1'; content: Reference; agents?: AgentDeclarations}>
+
+export function readAgents(value: unknown): AgentDeclarations {
+  if (!isObject(value) || !Object.keys(value).length || Object.keys(value).length > 64) throw new Error('Agents must be a nonempty map of at most 64 public agent declarations')
+  for (const [id, item] of Object.entries(value)) {
+    if (!isObject(item) || !hasKeys(item, ['title', 'description', 'entry'])
+      || typeof item.title !== 'string' || typeof item.description !== 'string'
+      || typeof item.entry !== 'string' || !item.entry || item.entry.length > 128) {
+      throw new Error('Each agent requires a stable ID, a title, a description and a callable export entry')
+    }
+    // Public names and labels follow the same published metadata law as other
+    // machine definitions. Historical accepted descriptions remain complete.
+    try { validateDefinition({name: id, title: item.title, description: item.description}) }
+    catch (error) { throw new Error(`Invalid agent ${JSON.stringify(id)}: ${error instanceof Error ? error.message : String(error)}`) }
+  }
+  return immutable(value) as AgentDeclarations
+}
 
 export const packageMetadataSchema = immutable({
   type: 'object' as const,
@@ -29,10 +47,10 @@ export function readPackageMetadata(value: unknown): PackageMetadata {
 // Packaging gives content a distribution identity, never executable authority.
 // The root remains an ordinary addressed value over the existing bundle codec.
 export function readPackage(value: Json): PackageDefinition {
-  if (!isObject(value) || !hasKeys(value, ['implementation', 'content', 'name', 'version', ...('description' in value ? ['description'] : [])])
+  if (!isObject(value) || !hasKeys(value, ['implementation', 'content', 'name', 'version'], ['description', 'agents'])
     || value.implementation !== 'package-v1' || !isReference(value.content!)) throw new Error('Invalid package root')
-  const {implementation, content, ...metadata} = value
-  return immutable({...readPackageMetadata(metadata), implementation, content}) as PackageDefinition
+  const {implementation, content, agents, ...metadata} = value
+  return immutable({...readPackageMetadata(metadata), implementation, content, ...(agents === undefined ? {} : {agents: readAgents(agents)})}) as PackageDefinition
 }
 
 export function packageContent(read: (ref: string) => Json, root: string): Readonly<{root: string; package?: PackageDefinition}> {
@@ -43,9 +61,10 @@ export function packageContent(read: (ref: string) => Json, root: string): Reado
   return {root: definition.content.$ref, package: definition}
 }
 
-export function packageBundle(bytes: Uint8Array, metadata: PackageMetadata): Uint8Array {
+export function packageBundle(bytes: Uint8Array, metadata: PackageMetadata, agents?: AgentDeclarations): Uint8Array {
   const {memory, root} = importBundle(bytes)
   if (packageContent(ref => memory.get(ref), root).package) throw new Error('Content is already packaged; build a new release from its content root')
-  const packaged = memory.put({...readPackageMetadata(metadata), implementation: 'package-v1', content: reference(root)})
+  const packaged = memory.put({...readPackageMetadata(metadata), implementation: 'package-v1', content: reference(root),
+    ...(agents === undefined ? {} : {agents: readAgents(agents)})})
   return exportBundle(memory, packaged)
 }

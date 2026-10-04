@@ -7,6 +7,7 @@ import {compose} from '../composition/compose.ts'
 import {compositionLoader} from '../composition/native.ts'
 import {ModelCatalog} from '../machine/models/catalog.ts'
 import {buildComposition} from '../native/build.ts'
+import {packageBundle} from '../machine/package.ts'
 import {Agents} from '../machine/agents.ts'
 import type {Binding} from '../machine/control/step.ts'
 import type {ToolResult} from '../machine/control/tool.ts'
@@ -25,7 +26,7 @@ test('missing optional operations warn without blocking available work or replay
   const bytes = buildComposition([{path: 'agent.md', content: '---\nname: agent\ndescription: Works with available capabilities\nlanguage: javascript\ntools: [ready, optional]\n---\nexport default (input, tools) => input === "optional" ? tools.optional() : tools.ready()\n'}], 'agent', [], ['ready', 'optional'])
   const initial = await compose(store, [ready, absent], 1, {load})
   t.after(() => initial.close())
-  const preparation = await initial.prepare(bytes, ['ready', 'optional', 'unused-grant'])
+  const preparation = await initial.prepare(packageBundle(bytes, {name:'test/partial',version:'1'}, {agent:{title:'Partial agent',description:'Works with available capabilities',entry:'agent'}}), ['ready', 'optional', 'unused-grant'])
   const selected = await initial.selectInstallation('agent', 0, preparation)
   const interrupted = await initial.invoke(preparation, 'agent', 'optional', limits())
   const running = initial.run(interrupted)

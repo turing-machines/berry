@@ -12,7 +12,7 @@ import {acquirePackage, type PackageInput} from '../../composition/package.ts'
 import {captureCheckpoint, restoreCheckpoint, checkpointLimits} from '../../composition/checkpoint.ts'
 
 const usage = `Usage: cli <command> [arguments]
-  build <berry.yaml> <bundle>              Compile native content locally
+  build <manifest.yaml> <bundle>              Compile native content locally
   build-assembly <assembly.yaml> <bundle>  Compile machine configuration locally
   pack <file-or-https-url> <bundle>        Capture content into a portable package
   restore <archive> <empty-state>          Restore offline into empty storage

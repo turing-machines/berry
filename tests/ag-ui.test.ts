@@ -9,6 +9,7 @@ import {SystemClock} from '../adapters/clock/system.ts'
 import type {Binding} from '../machine/control/step.ts'
 import type {Json} from '../machine/memory/value.ts'
 import {runInput,TextProjection} from '../adapters/ag-ui/protocol.ts'
+import {hostAgentId, hostAgentLoader, installHostAgent} from './fixtures/host-agent.ts'
 
 const token='agui-test-token-at-least-thirty-two-characters'
 async function fixture(store=new MemoryStore(),held?:Promise<void>){
@@ -20,12 +21,14 @@ async function fixture(store=new MemoryStore(),held?:Promise<void>){
     step:({state,input,results})=>state===null?{state:1,consume:[],calls:[{target:'prepare'}],updates:[{kind:'message',content:{type:'response.completed',response:{content:'Before effect'}}}]}:
       state===1?{state:2,consume:results.map(r=>r.id),calls:[{target:'effect',args:input!}]}:
       {state,consume:results.map(r=>r.id),calls:[],updates:[{kind:'message',content:'Retained '},{kind:'message',content:'answer'},{kind:'message',content:{type:'response.completed',response:{id:'answer',content:'Retained answer'}}}],result:{status:'completed',content:results[0]!.outcome.content}}}
-  const machine=await compose(store,()=>[worker,effect,prepare],2)
-  const host=new Host(machine,{entry:{target:'finite',permissions:['effect','prepare']},token,limits:{calls:8,steps:16,concurrency:1,timeout:30000}},new SystemClock())
+  const machine=await compose(store,()=>[worker,effect,prepare],2,{load:hostAgentLoader})
+  const entry={target:'finite',permissions:['effect','prepare']}
+  await installHostAgent(machine,entry)
+  const host=new Host(machine,{entry,token,limits:{calls:8,steps:16,concurrency:1,timeout:30000}},new SystemClock())
   const url=await host.listen()
   return {machine,host,url,store,effects:()=>effects,close:()=>host.close()}
 }
-const input={threadId:'thread',runId:'run',protocolVersion:'1.0',messages:[{id:'user',role:'user',content:'Remember this'}],state:{note:'explicit'},tools:[],context:[],forwardedProps:{target:'finite'}}
+const input={threadId:'thread',runId:'run',protocolVersion:'1.0',messages:[{id:'user',role:'user',content:'Remember this'}],state:{note:'explicit'},tools:[],context:[],forwardedProps:{target:hostAgentId('finite')}}
 const post=(url:string,body:Json,auth=token)=>fetch(url+'/resources/ag-ui/events',{method:'POST',headers:{authorization:`Bearer ${auth}`,'content-type':'application/json'},body:JSON.stringify(body)})
 const events=async(response:Response)=>(await response.text()).trim().split('\n\n').filter(Boolean).map(line=>JSON.parse(line.slice(6)))
 
@@ -33,7 +36,7 @@ test('official HttpAgent drives native bounded work, receives tool and text even
   const f=await fixture();t.after(f.close)
   const agent=new HttpAgent({url:f.url+'/resources/ag-ui/events',headers:{authorization:`Bearer ${token}`},threadId:'official',initialMessages:[{id:'u',role:'user',content:'Hello'}],initialState:{kept:true}})
   const observed:string[]=[]
-  const result=await agent.runAgent({runId:'official-run',forwardedProps:{target:'finite'}},{onEvent:({event})=>{observed.push(event.type)}})
+  const result=await agent.runAgent({runId:'official-run',forwardedProps:{target:hostAgentId('finite')}},{onEvent:({event})=>{observed.push(event.type)}})
   assert.ok(agent.messages.some(message=>message.role==='assistant' && message.content==='Retained answer'))
   assert.equal(f.effects(),1)
   assert.ok(observed.includes('TOOL_CALL_RESULT'))
@@ -62,7 +65,7 @@ test('exact full-input retry and backend restart replay one admitted run without
 test('protocol data cannot install client tools, acquire target grants or bypass HTTP authority',async t=>{
   const f=await fixture();t.after(f.close)
   assert.equal((await post(f.url,input,'wrong')).status,401)
-  for(const value of [ {...input,forwardedProps:{target:'effect'}}, {...input,protocolVersion:'2.0'}, {...input,tools:[{name:'exec',description:'escape',parameters:{}}]}, {...input,resume:[{}]} ]){
+  for(const value of [ {...input,forwardedProps:{target:'finite'}}, {...input,forwardedProps:{target:'effect'}}, {...input,protocolVersion:'2.0'}, {...input,tools:[{name:'exec',description:'escape',parameters:{}}]}, {...input,resume:[{}]} ]){
     const response=await post(f.url,value)
     assert.equal(response.status,409);await response.text()
   }
@@ -80,7 +83,7 @@ test('disconnect only closes observation; explicit cancellation preserves the ad
   const id=f.machine.executions[0]!.id
   assert.equal(f.machine.inspect(id).outcome,null)
   const cancelled=await fetch(f.url+'/resources/ag-ui',{method:'POST',headers:{authorization:`Bearer ${token}`,'content-type':'application/json'},
-    body:JSON.stringify({operation:'cancel',threadId:input.threadId,runId:input.runId,target:'finite'})})
+    body:JSON.stringify({operation:'cancel',threadId:input.threadId,runId:input.runId,target:hostAgentId('finite')})})
   assert.equal(cancelled.status,200)
   held.resolve()
   const replay=await events(await post(f.url,input))

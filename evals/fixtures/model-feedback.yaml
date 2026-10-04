@@ -18,6 +18,6 @@ capabilities:
 packages:
   - package: berry/openrouter@2
   - id: feedback_probe
-    package: ./model-feedback/berry.yaml
+    package: ./model-feedback/manifest.yaml
   - id: delivered_sample
     package: ./model-feedback/sample.yaml

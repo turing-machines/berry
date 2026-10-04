@@ -110,7 +110,7 @@ test('concurrent children read exact caller inputs and completed outputs without
 
 test('next changes the active input; nested caller selection and classifier rendering use the same reader', async t => {
   const f = await fixture(t, body => body.questions ? Response.json(nativeClassification) : answer())
-  const classifier = readFileSync('bundles/text/classify.md', 'utf8') + '\nORIGINAL={{ $.parent.parent.input.goal }}\nTRANSFER={{ $.parent.input }}'
+  const classifier = readFileSync('bundles/classify/classify.md', 'utf8') + '\nORIGINAL={{ $.parent.parent.input.goal }}\nTRANSFER={{ $.parent.input }}'
   const root = await f.prepare([
     code('root', ['bridge'], 'export default (input, tools) => tools.bridge("old input")'),
     code('bridge', [], 'export default () => "new input"', 'next: transferred\n'),

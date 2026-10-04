@@ -220,10 +220,10 @@ export class Control {
     }, options.signal, after).stream
   }
 
-  async start(targetId: string, input: Json | undefined, permissions: readonly string[], limits: Limits, requestId?: string): Promise<string> {
-    const held = immutable({ permissions, limits })
+  async start(targetId: string, input: Json | undefined, permissions: readonly string[], limits: Limits, requestId?: string, origin?: Json): Promise<string> {
+    const held = immutable({ permissions, limits, ...(origin === undefined ? {} : {origin}) })
     const value = input === undefined ? undefined : immutable(input)
-    return this.#history.transaction(transaction => this.#start(transaction, targetId, value, held.permissions, held.limits, requestId))
+    return this.#history.transaction(transaction => this.#start(transaction, targetId, value, held.permissions, held.limits, requestId, held.origin))
   }
 
   async resume(id: string, limits: Limits, permissions?: readonly string[]): Promise<string> {
@@ -231,7 +231,7 @@ export class Control {
     return this.#history.transaction(transaction => this.#resume(transaction, id, held, grants))
   }
 
-  async #start(transaction: Transaction, targetId: string, input: Json | undefined, permissions: readonly string[], limits: Limits, requestId?: string): Promise<string> {
+  async #start(transaction: Transaction, targetId: string, input: Json | undefined, permissions: readonly string[], limits: Limits, requestId?: string, origin?: Json): Promise<string> {
     this.#available()
     const target = this.#bindings.get(targetId)?.target
     if (!target || target.kind !== 'step') throw new Error('Startup requires a configured step binding')
@@ -242,7 +242,7 @@ export class Control {
       if (prior) {
         const execution = this.view(prior)
         if (address(execution.target) !== address(target) || execution.input !== (input === undefined ? null : address(input))
-          || address(execution.permissions) !== address(permissions)
+          || address(execution.permissions) !== address(permissions) || address(execution.origin ?? null) !== address(origin ?? null)
           || (['calls', 'steps', 'concurrency'] as const).some(key => execution.limits[key] !== limits[key])) {
           throw new Error('Conflicting start request identity')
         }
@@ -257,7 +257,7 @@ export class Control {
     const id = `${this.machineId}/execution/${this.revision}`
     await this.#commit(transaction, [{ type: 'execution.started', executionId: id, at: now, target, input: input === undefined ? null : address(input),
       rootId: id, parentCallId: null, permissions, limits,
-      ...(requestId === undefined ? {} : { requestId }) }], input === undefined ? [] : [input])
+      ...(requestId === undefined ? {} : { requestId }), ...(origin === undefined ? {} : {origin}) }], input === undefined ? [] : [input])
     return id
   }
 
@@ -891,6 +891,7 @@ export class Control {
       if ('outcome' in event) this.#validateOutcome(event.outcome)
       if (event.type === 'execution.started') {
         if (this.#executions.has(event.executionId) || changed.has(event.executionId)) throw new Error('Duplicate execution')
+        if (event.origin !== undefined && (event.parentCallId !== null || event.previousExecutionId !== undefined)) throw new Error('Only a root opening may declare origin')
         if (event.previousExecutionId !== undefined) {
           const previous = this.#executions.get(event.previousExecutionId)?.view
           if (!previous?.outcome || previous.parentCallId !== null || event.parentCallId !== null

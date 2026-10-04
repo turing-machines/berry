@@ -13,7 +13,7 @@ const [mode, path, endpoint, executionId] = process.argv.slice(2)
 if (!path || !endpoint) throw new Error('Missing witness arguments')
 const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'), { openrouter: 'fixture-key' },
   (url, init) => fetch(new URL(new URL(String(url)).pathname, endpoint), init))
-const childSource = parseRoutine(readFileSync('bundles/text/classify.md', 'utf8'))
+const childSource = parseRoutine(readFileSync('bundles/classify/classify.md', 'utf8'))
 const source = `---
 name: triage
 description: Classify a support request and explain its topic.

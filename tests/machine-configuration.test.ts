@@ -75,10 +75,10 @@ export class Valid extends Component {
 test('one package configuration survives edits, removal, changed defaults and reopening without replacing agent work', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-configuration-')), workspace = join(directory, 'workspace')
   await mkdir(workspace)
-  const declaration = join(directory, 'machine.yaml'), manifest = join(directory, 'berry.yaml')
-  await writeFile(manifest, 'entry: agent\n')
+  const declaration = join(directory, 'machine.yaml'), manifest = join(directory, 'manifest.yaml')
+  await writeFile(manifest, 'package: {name: test/agent, version: "1"}\nagents: {agent: {title: Test agent, description: Controlled application fixture, entry: agent}}\n')
   await writeFile(join(directory, 'agent.md'), '---\nname: agent\ndescription: Configuration witness\nlanguage: javascript\n---\nexport default () => "retained"\n')
-  const initial = {packages: [{package: 'berry/web@2'}, {package: './berry.yaml', id: 'agent'}], capabilities: [], entry: 'agent', permissions: [], limits}
+  const initial = {packages: [{package: 'berry/web@2'}, {package: './manifest.yaml', id: 'agent'}], capabilities: [], entry: 'agent', permissions: [], limits}
   await writeFile(declaration, stringify({...initial, packages: [{package: manifest}]}))
   await assert.rejects(buildAssembly(declaration), /local manifest package requires an explicit instance id/)
   await writeFile(declaration, stringify({...initial, packages: [{package: 'berry/playwright-browser@1', config: {headless: 'invalid'}}]}))

@@ -16,12 +16,30 @@ and use the actual definition of each Tool. Never infer an API from its name.
 Generated applications use granted Berry model routines, not direct provider
 credentials or the owner API token.
 
-Create one YAML manifest beside each application's or library's sources, normally
-berry.yaml. Its directory is the source scope; there is no required main.md.
-The minimal application is `entry: declared_name`. Omit entry for a library or
-data. The optional exports list names additional public definitions; helpers
-remain private and the entry is already public. Names come from frontmatter,
-not paths. Source links determine the retained routine closure.
+Create one manifest.yaml beside each application's or library's sources. Its
+directory bounds source discovery; no main.md is required. An agent package
+declares its distribution name/version and an agents map:
+
+```yaml
+package: {name: example/notebook, version: "1"}
+agents:
+  notebook:
+    title: Notebook
+    description: Organize notes and answer questions about them.
+    entry: converse
+```
+
+The map key is the stable public agent ID. title and description are its product
+metadata; entry names a local callable routine by frontmatter name, independent
+of its filename. Routine frontmatter describes that technical callable contract,
+not the agent's product identity. Several agents may share one routine. Changing
+the routine name need not change the public agent ID.
+
+Agents' entries are public callable exports automatically. The optional exports
+list exposes additional reusable definitions without listing them as agents;
+other helpers stay private. Omit agents for a library or data package. A package
+may combine agents, library exports, skills and retained resources. Source links
+determine the retained routine closure. There is no root entry field.
 
 Optional manifest fields:
 
@@ -35,10 +53,11 @@ Optional manifest fields:
   relative to the manifest. URI labels the retained resource; it does not fetch it.
 - interfaces: existing InterfaceOffer records. Follow the application guide and
   actual interface contract; do not duplicate Conversation UI or service views.
-- package: optional `{name, version, description}` distribution metadata. Only
-  name and version are required when this section is present.
+- package: `{name, version, description}` distribution metadata; name and version
+  are required when present. Agent declarations require package metadata; library
+  metadata remains optional. Product agent descriptions belong in agents.
 
-Call build_agent with `{manifest: "app/berry.yaml"}` after writing the files.
+Call build_agent with `{manifest: "app/manifest.yaml"}` after writing the files.
 Optional version checks the manifest file version. There are no inline sources,
 routines, requirements, models or permissions arguments. Tool requirements are
 derived against the receiving build catalog. Unknown names fail compilation;

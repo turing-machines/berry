@@ -128,8 +128,8 @@ try {
           const resources = authored.files.map(file => ({uri: `file:///${file.path}`, mimeType: file.mimeType, path: '../' + file.path}))
           for (const file of authored.files) await workspace.write(file.path, file.text, undefined, new AbortController().signal)
           for (const source of authored.sources) await workspace.write('native/' + source.path, source.content, undefined, new AbortController().signal)
-          await workspace.write('native/berry.yaml', stringify({...(authored.entry ? {entry: authored.entry} : {}), resources}), undefined, new AbortController().signal)
-          const built = await call('build_agent', {manifest: 'native/berry.yaml'})
+          await workspace.write('native/manifest.yaml', stringify({exports: authored.entry ? [authored.entry] : [], resources}), undefined, new AbortController().signal)
+          const built = await call('build_agent', {manifest: 'native/manifest.yaml'})
           installation = (await call('prepare_agent', {root: built.root, permissions: authored.requirements})).root
         }
         let port = 0

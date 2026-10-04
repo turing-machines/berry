@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {setTimeout as delay} from 'node:timers/promises'
 import {setup, program, tool, TestClock} from './helpers.ts'
-import {Machine} from '../machine/machine.ts'
+import {hostAgentId, hostAgentMachine} from './fixtures/host-agent.ts'
 import {Host} from '../composition/host.ts'
 import {Api} from '../clients/shared/api.ts'
 import {activityRows, outcomeText} from '../clients/app/src/activity.ts'
@@ -29,14 +29,14 @@ test('HTTP activity observes live nested and parallel calls across pages without
     tool(async input => { if (++running === 4) started.resolve(); await gate.promise; return {isError: input === '129', content: input === '129' ? 'Observed failure' : 'READY'} }, 'probe')]
   const clock = new TestClock()
   clock.time = Date.now()
-  const {control} = await setup(bindings, undefined, clock)
-  const machine = new Machine(control), permissions = bindings.map(binding => binding.id)
+  const fixture = await setup(bindings, undefined, clock), permissions = bindings.map(binding => binding.id)
+  const machine = await hostAgentMachine(fixture, {target: 'main', permissions})
   const token = 'activity-test-token-at-least-32-characters'
   const server = new Host(machine, {entry: {target: 'main', permissions}, token,
     limits: {calls: 256, steps: 512, concurrency: 4, timeout: 60000}}, clock)
   const url = await server.listen(), api = new Api({url, token}, fetch), signal = AbortSignal.timeout(15000)
   t.after(async () => { gate.resolve(); await server.close() })
-  const id = await api.startAgent('main', 'nested', signal)
+  const id = await api.startAgent(hostAgentId('main'), 'nested', signal)
   await started.promise
   const revision = machine.revision
   const live = await api.calls(id, signal)

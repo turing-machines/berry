@@ -117,10 +117,10 @@ test('a managed machine opens without model credentials and installs its absent 
   const {buildAssembly, openAssembly} = await import('../composition/assembly.ts')
   const {stringify} = await import('yaml')
   const directory = await mkdtemp(join(tmpdir(), 'berry-no-provider-'))
-  await writeFile(join(directory, 'berry.yaml'), 'entry: reply\n')
+  await writeFile(join(directory, 'manifest.yaml'), 'package: {name: test/reply, version: "1"}\nagents: {reply: {title: Test agent, description: Controlled application fixture, entry: reply}}\n')
   await writeFile(join(directory, 'reply.md'), '---\nname: reply\ndescription: Controlled optional-model default\nmodel: {provider: openrouter, id: openai/gpt-6-luna}\n---\nReply to the supplied input.\n')
   await writeFile(join(directory, 'assembly.yaml'), stringify({models: {catalog: resolve('assemblies/models.yaml'), connections: ['openrouter-gpt-6-luna-routed']},
-    capabilities: [], packages: [{package: 'berry/openrouter@2'}, {id: 'assistant', package: './berry.yaml'}], entry: 'assistant', permissions: ['openrouter-gpt-6-luna-routed'],
+    capabilities: [], packages: [{package: 'berry/openrouter@2'}, {id: 'assistant', package: './manifest.yaml'}], entry: 'assistant', permissions: ['openrouter-gpt-6-luna-routed'],
     limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
   const bytes = await buildAssembly(join(directory, 'assembly.yaml'))
   const store = new MemoryStore(), host = await new HostComponents(undefined, undefined, {packages: [], capabilities: []}).open()

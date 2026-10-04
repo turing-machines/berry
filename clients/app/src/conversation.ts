@@ -146,10 +146,10 @@ export class Conversation {
       const selected = this.#selected ?? await this.#storage.read(`${scope}/selected-agent`) ?? info.entry
       lifetime.signal.throwIfAborted()
       let instance = instances.find(item => item.id === selected)
-      const listed = info.agents.find(agent => instance ? agent.instanceId === instance.id || agent.target === instance.target : agent.id === selected)
+      const listed = info.agents.find(agent => instance ? agent.instanceId === instance.id || agent.id === instance.agentId : agent.id === selected)
       if (this.#expected && !instance && !listed) throw new Error('Agent instance was not found')
       instance ??= instances.find(item => item.id === listed?.instanceId)
-      const agent: Agent | undefined = instance ? {...instance, id: listed?.id ?? instance.target,
+      const agent: Agent | undefined = instance ? {...instance, id: instance.agentId ?? listed?.id ?? instance.id,
         ...(listed?.instanceId === instance.id ? {instanceId: instance.id} : {})} : listed ?? info.agents.find(agent => agent.id === info.entry)
       if (!agent) {
         this.#selected = undefined

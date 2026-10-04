@@ -19,7 +19,7 @@ successful inference.
 Build and run through the common machine API:
 
 ```sh
-node clients/cli/main.ts build examples/calorie-diary/berry.yaml /tmp/plate.bundle
+node clients/cli/main.ts build examples/calorie-diary/manifest.yaml /tmp/plate.bundle
 node clients/cli/main.ts admit /tmp/plate.bundle
 node clients/cli/main.ts prepare <content-root> --permissions '["get_state","set_state","openrouter-deepseek-v4.1-flash-stream","openrouter-minimax-m3"]'
 node clients/cli/main.ts select plate 0 <prepared-root>

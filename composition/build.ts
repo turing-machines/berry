@@ -1,20 +1,22 @@
 import { lstat, readdir, open } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { dirname, isAbsolute, join, normalize, relative, resolve } from 'node:path'
-import { buildComposition, type BuildImport } from '../native/build.ts'
+import { buildComposition, readComposition, type BuildImport } from '../native/build.ts'
+import { isRoutine } from '../native/definition.ts'
+import { importBundle } from '../machine/memory/bundle.ts'
 import type { Source } from '../native/compile.ts'
 import { readFrontmatter } from '../native/references.ts'
 import { bundleLimits } from '../machine/memory/bundle.ts'
 import { readInterfaces, type InterfaceOffer } from '../machine/interfaces.ts'
 import { immutable } from '../machine/memory/value.ts'
-import { packageBundle, readPackageMetadata, type PackageMetadata } from '../machine/package.ts'
+import { packageBundle, readPackageMetadata, readAgents, type AgentDeclarations, type PackageMetadata } from '../machine/package.ts'
 import { hasKeys, isObject } from '../utils/object.ts'
 import { compare } from '../utils/string.ts'
 import { parseYaml } from '../utils/yaml.ts'
 import type { Workspace } from '../adapters/workspace/workspace.ts'
 
 export type Manifest = Readonly<{
-  entry?: string
+  agents?: AgentDeclarations
   exports?: readonly string[]
   imports?: readonly (Readonly<{name: string; export?: string}> & (
     Readonly<{manifest: string}> | Readonly<{bundle: string}> | Readonly<{root: string}>))[]
@@ -42,9 +44,13 @@ export function workspaceBuildInput(workspace: Workspace) {
 }
 
 export function readManifest(value: unknown): Manifest {
-  if (!isObject(value) || !hasKeys(value, [], ['entry', 'exports', 'imports', 'resources', 'interfaces', 'package']))
-    throw new Error('Invalid manifest: expected entry, exports, imports, resources, interfaces or package. Source scope is the manifest directory; Tool requirements are derived against the build catalog.')
-  if (value.entry !== undefined && (typeof value.entry !== 'string' || !value.entry.trim())) throw new Error('Manifest entry must be a declared name; omit it for content without a launcher')
+  if (!isObject(value) || !hasKeys(value, [], ['agents', 'exports', 'imports', 'resources', 'interfaces', 'package']))
+    throw new Error('Invalid manifest: expected agents, exports, imports, resources, interfaces or package. Declare public agents with title, description and entry; routine metadata never creates a launcher.')
+  if (value.agents !== undefined) {
+    const agents = readAgents(value.agents)
+    if (Object.values(agents).some(agent => !agent.description.trim())) throw new Error('Manifest agents require a meaningful description')
+    if (value.package === undefined) throw new Error('A manifest declaring agents requires package name and version')
+  }
   if (value.exports !== undefined && (!Array.isArray(value.exports) || value.exports.some(name => typeof name !== 'string' || !name.trim())
     || new Set(value.exports).size !== value.exports.length)) throw new Error('Manifest exports must be distinct declared names')
   if (value.imports !== undefined && (!Array.isArray(value.imports) || value.imports.some(item => !isObject(item)
@@ -98,7 +104,7 @@ export class SourceCapture {
       this.#entries += children.length
       if (this.#entries > bundleLimits.values) throw new Error('Source discovery exceeds bundle entry limit')
       // A nested project owns its own source namespace and must be imported.
-      if (depth && children.some(entry => entry.name === 'berry.yaml')) return
+      if (depth && children.some(entry => entry.name === 'manifest.yaml')) return
       for (const entry of children) {
         if (!entry.name || entry.name === '.' || entry.name === '..' || /[\\/\0]/.test(entry.name)) throw new Error('Invalid source directory entry')
         if (entry.name.startsWith('.') || entry.name === 'node_modules') continue
@@ -155,8 +161,15 @@ export async function buildManifest(path: string, input: BuildInput, external: r
     for (const resource of manifest.resources ?? []) resources.push({uri: resource.uri, mimeType: resource.mimeType,
       blob: Buffer.from((await capture.read(filePath(resource.path))).content).toString('base64')})
     signal.throwIfAborted()
-    const bytes = buildComposition(sources, manifest.entry ?? null, manifest.exports ?? [], external, imports, resources, manifest.interfaces ?? [])
-    const result = manifest.package === undefined ? bytes : packageBundle(bytes, manifest.package)
+    const entries = Object.values(manifest.agents ?? {}).map(agent => agent.entry)
+    const bytes = buildComposition(sources, null, [...new Set([...entries, ...manifest.exports ?? []])], external, imports, resources, manifest.interfaces ?? [])
+    if (entries.length) {
+      const built = importBundle(bytes), composition = readComposition(ref => built.memory.get(ref), built.root)
+      for (const entry of entries) if (!composition.exports.some(source => source.definition.name === entry && isRoutine(source))) {
+        throw new Error(`Agent entry ${JSON.stringify(entry)} requires a callable local export`)
+      }
+    }
+    const result = manifest.package === undefined ? bytes : packageBundle(bytes, manifest.package, manifest.agents)
     built.set(path, result)
     active.delete(path)
     return result

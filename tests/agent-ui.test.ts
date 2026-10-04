@@ -8,7 +8,9 @@ import { agentFixture } from './fixtures/agent-ui.ts'
 import { Host } from '../composition/host.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { Api } from '../clients/shared/api.ts'
-import { Conversation } from '../clients/app/src/conversation.ts'
+import { Conversation, selectedAgent } from '../clients/app/src/conversation.ts'
+import {buildComposition} from '../native/build.ts'
+import {packageBundle} from '../machine/package.ts'
 
 const token = 'agent-ui-owner-token-at-least-32-characters'
 const limits = { calls: 16, steps: 64, concurrency: 2, timeout: 60000 }
@@ -256,4 +258,71 @@ test('a concurrent continuation cannot move the default instance to a different 
   await client.selectInstance(initial)
   assert.equal(client.snapshot().executionId, next)
   assert.equal(client.snapshot().draft.text, 'Keep this instance draft')
+})
+
+test('agents sharing one routine retain distinct names, drafts and selection across client and backend reopening', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'berry-shared-agent-ui-')), path = join(directory, 'machine.sqlite')
+  let fixture = await agentFixture(path)
+  const bytes = packageBundle(buildComposition([{path: 'conversation.md', content: `---
+name: shared_conversation
+description: Process a conversation turn through the configured model.
+model: {select: {operation: generation}}
+conversation: true
+port: {input: true, output: true, limits: {messages: 64, bytes: 1048576, pending: 8}}
+---
+shared_conversation`}], null, ['shared_conversation']), {name: 'test/shared-agents', version: '1'}, {
+    coach: {title: 'Writing Coach', description: 'Discuss the next draft.', entry: 'shared_conversation'},
+    editor: {title: 'Copy Editor', description: 'Review a finished draft.', entry: 'shared_conversation'},
+  })
+  const prepared = await fixture.machine.prepare(bytes, ['openrouter-haiku'])
+  await fixture.machine.selectInstallation('shared', 0, prepared)
+  let server = new Host(fixture.machine, {entry: fixture.entry, token, limits}, new SystemClock())
+  const url = await server.listen(), api = new Api({url, token}, fetch), signal = AbortSignal.timeout(10000)
+  const saved = new Map<string, string>()
+  const create = () => new Conversation(api, {read: async key => saved.get(key) ?? null,
+    write: async (key, value) => {saved.set(key, value)}}, () => 'unused')
+  let client = create()
+  t.after(async () => {client.close(); await server.close(); rmSync(directory, {recursive: true, force: true})})
+  const agents = (await api.info(signal)).agents.filter(agent => agent.selection?.id === 'shared')
+  const coach = agents.find(agent => agent.name === 'coach')!, editor = agents.find(agent => agent.name === 'editor')!
+  assert.equal(coach.target, editor.target, 'Public agents deliberately share the exact executable binding')
+  assert.notEqual(coach.id, editor.id)
+  await client.connect()
+  await client.select(coach.id)
+  const coachInstance = client.snapshot().instanceId!
+  assert.equal(selectedAgent(client.snapshot())!.title, 'Writing Coach')
+  await client.edit({text: 'Coach draft', attachments: []})
+  await client.select(editor.id)
+  const editorInstance = client.snapshot().instanceId!
+  assert.notEqual(coachInstance, editorInstance)
+  assert.equal(client.snapshot().draft.text, '')
+  assert.equal(selectedAgent(client.snapshot())!.title, 'Copy Editor')
+  await client.edit({text: 'Editor draft', attachments: []})
+  await client.selectInstance(coachInstance)
+  assert.equal(client.snapshot().agentId, coach.id)
+  assert.equal(client.snapshot().draft.text, 'Coach draft')
+  await client.selectInstance(editorInstance)
+  assert.equal(client.snapshot().agentId, editor.id)
+  assert.equal(client.snapshot().draft.text, 'Editor draft')
+  assert.equal(selectedAgent(client.snapshot())!.title, 'Copy Editor')
+  assert.equal(fixture.requests.length, 0, 'Opening and identifying agents performs no inference')
+
+  client.close()
+  await server.close()
+  fixture = await agentFixture(path)
+  server = new Host(fixture.machine, {entry: fixture.entry, token, limits}, new SystemClock())
+  await server.listen(Number(new URL(url).port))
+  client = create()
+  await client.connect()
+  assert.equal(client.snapshot().instanceId, editorInstance)
+  assert.equal(client.snapshot().agentId, editor.id)
+  assert.equal(client.snapshot().draft.text, 'Editor draft')
+  assert.equal(selectedAgent(client.snapshot())!.title, 'Copy Editor')
+  const before = fixture.machine.revision
+  await client.selectInstance(coachInstance)
+  assert.equal(client.snapshot().agentId, coach.id)
+  assert.equal(client.snapshot().draft.text, 'Coach draft')
+  assert.equal(selectedAgent(client.snapshot())!.title, 'Writing Coach')
+  assert.equal(fixture.machine.revision, before, 'Saved work selection only reads retained identities')
+  assert.equal(fixture.requests.length, 0)
 })

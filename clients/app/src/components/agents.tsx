@@ -25,6 +25,9 @@ export function Agents({api, state, offers, renderOffer, open, launch, remove, r
   }
   if (agent) {
     const label = agent.title ?? agent.name
+    const siblings = agents.filter(item => item.selection?.id === agent.selection?.id && item.id !== agent.id)
+    const bundled = siblings.length > 0
+    const removeLabel = bundled ? 'Remove bundle' : 'Remove agent'
     return <CollectionPage key={agent.id} title={displayName(agent)} description={agent.description}>
       <View style={{alignItems: 'flex-start'}}><Button label="Back to agents" icon="arrow-back" onPress={() => navigate()} /></View>
       <View style={{padding: 24, gap: 18, borderRadius: 18, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface}}>
@@ -46,6 +49,7 @@ export function Agents({api, state, offers, renderOffer, open, launch, remove, r
       {agent.selection && <View style={{padding: 24, gap: 12, borderRadius: 18, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface}}>
         <Text style={{color: color.ink, fontSize: 16, fontWeight: '600'}}>Connections & tools</Text>
         <Text style={{color: color.secondary, lineHeight: 22}}>After changing components, check whether this agent can use the updated setup.</Text>
+        {bundled && <Text style={{color: color.secondary, lineHeight: 22}}>Installed together with {siblings.map(displayName).join(', ')}. Updates apply to all agents in this bundle.</Text>}
         <AgentUpdate api={api} agent={agent} connected={!!connected} updated={refresh} {...(agent.conversation ? {launch: () => launch(agent.id)} : {})} />
       </View>}
       <Details><Text selectable style={{color: color.secondary, fontSize: 12}}>Agent: {agent.id}</Text>
@@ -53,15 +57,17 @@ export function Agents({api, state, offers, renderOffer, open, launch, remove, r
         {!!agent.reason && <Text selectable style={{color: color.secondary, fontSize: 12}}>{agent.reason}</Text>}
       </Details>
       {agent.selection && <View style={{gap: 12, paddingTop: 20, borderTopWidth: 1, borderColor: color.border}}>
-        <Text style={{color: color.ink, fontWeight: '600'}}>Remove agent</Text>
-        <Text style={{color: color.secondary, lineHeight: 22}}>Remove it from Agents. Saved work and open conversations stay in My work.</Text>
-        {confirmRemove && <Text style={{color: color.ink}}>Remove {displayName(agent)} from your agents?</Text>}
+        <Text style={{color: color.ink, fontWeight: '600'}}>{removeLabel}</Text>
+        <Text style={{color: color.secondary, lineHeight: 22}}>{bundled ? 'Remove all agents installed in this bundle.' : 'Remove it from Agents.'} Saved work and open conversations stay in My work.</Text>
+        {confirmRemove && <Text style={{color: color.ink}}>{bundled
+          ? `Remove ${[agent, ...siblings].map(displayName).join(', ')} from your agents?`
+          : `Remove ${displayName(agent)} from your agents?`}</Text>}
         <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>{confirmRemove ? <>
           <Button label="Confirm removal" disabled={!connected || removing} onPress={() => {
             setRemoving(true)
             void remove(agent.id).finally(() => setRemoving(false))
           }} /><Button label="Keep agent" disabled={removing} onPress={() => setConfirmRemove(false)} />
-        </> : <Button label="Remove agent" accessibilityLabel={`Remove ${label}`} icon="trash-outline" disabled={!connected} onPress={() => setConfirmRemove(true)} />}</View>
+        </> : <Button label={removeLabel} accessibilityLabel={`Remove ${label}${bundled ? ' bundle' : ''}`} icon="trash-outline" disabled={!connected} onPress={() => setConfirmRemove(true)} />}</View>
       </View>}
       {!!state.error && <View accessibilityRole="alert"><Text style={{color: color.danger}}>This change could not be completed.</Text><Details><Text selectable style={{color: color.secondary}}>{state.error}</Text></Details></View>}
     </CollectionPage>
@@ -87,7 +93,7 @@ export function Agents({api, state, offers, renderOffer, open, launch, remove, r
         <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center', justifyContent: 'space-between'}}>
           {actions(item)}
           {!item.available && <Button label="Review setup" accessibilityLabel={`Review setup for ${item.title ?? item.name}`} onPress={() => navigate(item.id)} />}
-          {!item.conversation && !offers.some(offer => offer.target === item.target) && <Text style={{color: color.muted, fontSize: 12}}>Used by other agents</Text>}
+          {!item.conversation && !offers.some(offer => offer.target === item.target) && <Text style={{color: color.muted, fontSize: 12}}>Available through its supported interfaces</Text>}
         </View>
       </View>)}
     </View>

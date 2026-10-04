@@ -36,8 +36,8 @@ export class Machine {
   watch(notify: (error?: Error) => void): () => void { return this.#control.watch(notify) }
   get targets() { return this.#control.targets }
   get unresolvedCalls() { return this.#control.unresolvedCalls }
-  start(target: string, input: Json | undefined, permissions: readonly string[], limits: Limits, requestId?: string): Promise<string> {
-    return this.#control.start(target, input, permissions, limits, requestId)
+  start(target: string, input: Json | undefined, permissions: readonly string[], limits: Limits, requestId?: string, origin?: Json): Promise<string> {
+    return this.#control.start(target, input, permissions, limits, requestId, origin)
   }
   run(id: string, signal?: AbortSignal) { return this.#control.run(id, signal) }
   cancel(id: string): Promise<void> { return this.#control.cancel(id) }
@@ -67,9 +67,9 @@ export class Machine {
   selectInstallation(id: string, version: number, root: string | null) { return this.#installed().select(id, version, root) }
   checkInstallation(id: string, version: number, root: string) { return this.#installed().check(id, version, root) }
   prepare(bytes: Uint8Array, permissions: readonly string[]): Promise<string> { return this.#installed().prepare(bytes, permissions) }
-  invoke(root: string, entry: string, input: Json | undefined, limits: Limits, requestId?: string): Promise<string> {
+  invoke(root: string, entry: string, input: Json | undefined, limits: Limits, requestId?: string, origin?: Json): Promise<string> {
     const accepted = this.#installed().entry(root, entry)
-    return this.start(accepted.target, input, accepted.permissions, limits, requestId)
+    return this.start(accepted.target, input, accepted.permissions, limits, requestId, origin)
   }
   close(): Promise<void> { return this.#control.close() }
   #installed(): Installations {

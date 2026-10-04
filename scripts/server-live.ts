@@ -31,10 +31,11 @@ try {
     input: { type: 'object' }, model: { select: { operation: 'generation', interaction: 'stream', input_modalities: ['image'] }, max_output_tokens: 512 },
     tools: ['word-count'], port: { input: true, output: true, limits: { messages: 128, bytes: 1_048_576, pending: 4 } },
   })}---\nIdentify the tallest bar from the supplied image. Before calling a tool, briefly describe what you will check. Call word-count exactly once with the text "one two three". Report the observed color and the returned count in one sentence.\n`)
-  writeFileSync(join(directory, 'berry.yaml'), stringify({entry: 'server-check'}))
+  writeFileSync(join(directory, 'manifest.yaml'), stringify({package: {name: 'test/server-check', version: '1'},
+    agents: {'server-check': {title: 'Server check', description: 'Check HTTP media, tools and streaming.', entry: 'server-check'}}}))
   writeFileSync(join(directory, 'assembly.yaml'), stringify({
     models: { catalog: resolve('assemblies/models.yaml'), connections: ['openrouter-haiku-stream'] },
-    capabilities: ['word-count'], packages: [{id: 'server-check', package: './berry.yaml'}], entry: 'server-check',
+    capabilities: ['word-count'], packages: [{id: 'server-check', package: './manifest.yaml'}], entry: 'server-check',
     permissions: ['openrouter-haiku-stream', 'word-count'], limits: { calls: 6, steps: 16, concurrency: 2, timeout: 60000 },
   }))
   const bytes = await buildAssembly(join(directory, 'assembly.yaml'))

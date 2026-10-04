@@ -146,4 +146,4 @@ packages:
   - package: berry/serper@1
   - package: berry/openrouter@2
   - id: agent_builder
-    package: ../bundles/agent-builder/berry.yaml
+    package: ../bundles/agent-builder/manifest.yaml

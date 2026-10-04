@@ -609,7 +609,7 @@ address; references shown in inline code or fenced examples remain literal.
 A standalone `{{name}}` includes small unconditional instructions during build.
 Neither reading nor inclusion executes a routine or expands grants.
 
-A library uses entry:null and explicit exports. Imports pin exact public
+A library omits agents and declares explicit exports. Imports pin exact public
 definitions; private routines stay behind their interfaces. Changes produce
 another immutable revision, while accepted consumers keep their exact bindings.
 

@@ -135,13 +135,15 @@ candidate.selection only when the delivery decision accepts, so nothing is
 installed while you observe and no Tool of yours installs. Cover a requirement
 to install or update with one row about the proposal: passed when
 candidate.selection names a prepared root listed in candidate.artifacts,
-check_installation accepts that selection unchanged, and the launcher it
-returns is exactly the name the goal gives the agent or workflow, character
-for character. It is failed when selection is null, when check_installation
-refuses it, such as a content or program root or a stale version, or when the
-launcher has another name: a package name, title or selection ID that matches
-does not make a differently named entry the requested one. Never mark it
-not_observed because the installation is still pending.
+check_installation accepts that selection unchanged, and its agents array
+contains the public agent ID required by the goal. Inspect the retained package
+declaration for the requested title and description; these belong in
+manifest.agents, while entry names a callable implementation routine. It is
+failed when selection is null, when check_installation refuses it, or when the
+public identity or display name differs from the request. A content-only root,
+an empty agents array, or a matching distribution package/selection name does
+not deliver a requested agent. A technical routine may have a different name.
+Never mark it not_observed because installation is still pending.
 
 ## How to observe
 

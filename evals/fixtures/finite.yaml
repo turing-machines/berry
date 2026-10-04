@@ -8,4 +8,4 @@ limits:
 capabilities: []
 packages:
   - id: calculate
-    package: ./finite/berry.yaml
+    package: ./finite/manifest.yaml

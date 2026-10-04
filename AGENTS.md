@@ -104,6 +104,28 @@ rationale, primary evidence, and decision criteria.
 
 ## Current development decision: a fresh implementation
 
+Public agent manifests (2026-10-04): `manifest.yaml` owns a bundle's optional
+`agents` map. Each stable public ID declares `title`, `description` and a callable
+`entry`; packages may provide several agents and reusable exports together.
+Agents require package name/version. Routine frontmatter remains the technical
+call contract, never the public launcher identity. Root manifest `entry` and
+`berry.yaml` authoring paths are removed. Native compiler entry metadata remains
+a technical captured-content contract; normal manifest builds export declared
+agent entries without a competing composition launcher. Package declarations,
+accepted preparations, State selections and root-opening provenance in History
+are the owners; there is no agent registry or host-Step publication fallback.
+Assembly startup selects an installation's sole agent or `installation#agent`.
+Install/check receipts expose `agents`, not a singular `launcher`. Opened work
+retains its original package metadata, target and grants through update/removal;
+the client associates instances by public agent ID, never a shared routine target.
+Removing a multi-agent bundle names all affected agents before confirmation.
+One bounded, resumable upgrade preserves existing selections and pending default
+content without changing compiled behavior, grants, documents or original History.
+Exact migration witnesses allow previously unnamed packages to adopt their first
+distribution name explicitly; subsequent updates retain that name. See the local
+docs/MANIFESTS.md contract and tests/agent-manifests.test.ts. Existing legacy
+comparison sources and the protected `berry/` remain historical references.
+
 Client navigation (2026-10-04): Agents is the installed launcher; its management
 page owns explicit new-work, connection-update and removal controls. My work is
 the user-facing destination for existing instance, view, service and schedule

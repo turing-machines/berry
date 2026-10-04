@@ -1,4 +1,11 @@
-entry: calorie_tracker
+package:
+  name: example/calorie-diary
+  version: "1"
+agents:
+  calorie_tracker:
+    title: Plate · Food diary
+    description: A personal food diary with photo analysis, editable nutrition estimates and a web interface.
+    entry: calorie_tracker
 exports:
   - diary
 resources:

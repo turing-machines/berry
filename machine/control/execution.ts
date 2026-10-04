@@ -27,6 +27,8 @@ export type ExecutionView = Readonly<{
   waitingInput: boolean
   again?: boolean
   requestId?: string
+  // Opaque host provenance retained with the opening, independently of code.
+  origin?: Json
   previousExecutionId?: string
   position?: Readonly<{target: Target; input: string | null; permissions: readonly string[]; offset: number}>
 }>
@@ -55,6 +57,7 @@ export class Execution {
       calls: [], inbox: [], steps: 0, outcome: null,
       ports: start.target.port ? { [start.executionId]: emptyPort() } : {}, waitingInput: false,
       ...(start.requestId === undefined ? {} : { requestId: start.requestId }),
+      ...(start.origin === undefined ? {} : {origin: start.origin}),
       ...(start.previousExecutionId === undefined ? {} : { previousExecutionId: start.previousExecutionId }),
     } : start)
     if (replay) {

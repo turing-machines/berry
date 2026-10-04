@@ -1,0 +1,8 @@
+package:
+  name: berry/text
+  version: "1"
+agents:
+  language-report:
+    title: Language Report
+    description: Count the supplied words and report the result.
+    entry: language-report

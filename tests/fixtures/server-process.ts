@@ -4,6 +4,7 @@ import { Host } from '../../composition/host.ts'
 import { SystemClock } from '../../adapters/clock/system.ts'
 import type { Binding } from '../../machine/control/step.ts'
 import { ask, configuration } from './server-bindings.ts'
+import {hostAgentLoader, installHostAgent} from './host-agent.ts'
 
 const [path, mode, effects] = process.argv.slice(2)
 if (!path || !mode || !effects) throw new Error('Missing server witness arguments')
@@ -22,9 +23,10 @@ const main: Binding = { id: 'main', version: '1', port: ask.port!,
     ? { state: 'waiting', calls: [{ target: 'worker', output: true }], consume: [] }
     : { state: 'done', calls: [], consume: results.map(result => result.id), result: results[0]!.outcome },
 }
-const machine = await compose(path, [ask, worker, main], 2)
-const server = new Host(machine, { ...configuration,
-  entry: mode === 'native' ? configuration.entry : { target: 'main', permissions: ['worker'] } }, new SystemClock())
+const machine = await compose(path, [ask, worker, main], 2, {load: hostAgentLoader})
+const entry = mode === 'native' ? configuration.entry : { target: 'main', permissions: ['worker'] }
+await installHostAgent(machine, entry)
+const server = new Host(machine, { ...configuration, entry }, new SystemClock())
 process.once('SIGTERM', () => { void server.close() })
 console.log(JSON.stringify({ url: await server.listen(), machineId: machine.id }))
 await server.closed

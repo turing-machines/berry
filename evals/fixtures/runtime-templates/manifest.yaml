@@ -1,0 +1,8 @@
+package:
+  name: eval/runtime-templates
+  version: "1"
+agents:
+  template_trial:
+    title: Template Trial
+    description: Retain invocation data, publish a plan and delegate generation and independent classification.
+    entry: template_trial

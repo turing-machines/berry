@@ -161,9 +161,9 @@ test('native startup runs from built definitions after source removal, using rec
   const dir = directory(t), source = join(dir, 'assembly.yaml'), routine = join(dir, 'entry.md'), catalog = join(dir, 'models.yaml')
   writeFileSync(catalog, readFileSync('assemblies/models.yaml'))
   writeFileSync(routine, '---\nname: greeting\ndescription: Greet the user.\nmodel:\n  select:\n    operation: generation\n---\nSay hello from the bundled instructions.\n')
-  writeFileSync(join(dir, 'berry.yaml'), 'entry: greeting\n')
+  writeFileSync(join(dir, 'manifest.yaml'), 'package: {name: test/greeting, version: "1"}\nagents: {greeting: {title: Test agent, description: Controlled application fixture, entry: greeting}}\n')
   writeFileSync(source, stringify({ models: { catalog: 'models.yaml', connections: ['openrouter-haiku'] },
-    packages: [{id: 'greeting', package: './berry.yaml'}], entry: 'greeting', startup: true, permissions: ['openrouter-haiku'], limits }))
+    packages: [{id: 'greeting', package: './manifest.yaml'}], entry: 'greeting', startup: true, permissions: ['openrouter-haiku'], limits }))
   const bytes = await buildAssembly(source)
   assert.deepEqual(await buildAssembly(source), bytes)
   assert.equal(new TextDecoder().decode(bytes).includes(dir), false)
@@ -212,7 +212,8 @@ test('two bundle roots select different startup entries on the same machine impl
 test('CLI archive export is atomic and bounded; restore requires empty offline storage', async t => {
   const dir = directory(t), state = join(dir, 'state.sqlite'), exported = join(dir, 'history.bundle'), restored = join(dir, 'restored.sqlite')
   const host = await machineClient(t, state, 'assemblies/text.yaml')
-  const receipt = await host.run('start', '--request-id', 'archive', '--input', JSON.stringify('One two three'))
+  const receipt = {executionId: await host.machine.start('text-report', 'One two three', ['word-count'],
+    {...limits, deadline: Date.now() + limits.timeout}, 'archive')}
   const completed = await host.run('wait', receipt.executionId)
   assert.deepEqual(completed.outcome, {status: 'completed', content: 'Words: 3'})
   await host.run('export', exported)
@@ -239,7 +240,7 @@ test('valid bytes with an unsupported root or invalid native definition cannot b
     await assert.rejects(() => openAssembly(new MemoryStore(), exportBundle(memory, data), installed, {}, noNetwork), /not an assembly/)
     const invalid = memory.put({ source: { definition: { name: 'bad', description: 'Invalid instructions' }, model: { select: { operation: 'generation' } }, tools: [], instructions: '' }, references: [] })
     const composition = memory.put({ implementation: 'composition-v1', routines: [reference(invalid)], exports: [], requirements: [], entry: 'bad' })
-    const root = memory.put({ implementation: 'assembly-v1', capabilities: [], packages: [{id: 'app', package: './berry.yaml', content: reference(composition)}], entry: 'app', permissions: [], limits })
+    const root = memory.put({ implementation: 'assembly-v1', capabilities: [], packages: [{id: 'app', package: './manifest.yaml', content: reference(composition)}], entry: 'app', permissions: [], limits })
     await assert.rejects(() => openAssembly(new MemoryStore(), exportBundle(memory, root), [], {}, noNetwork), /instructions are empty/)
     const history = await History.open(new MemoryStore(), () => 'wrong-root')
     await assert.rejects(async () => openAssembly(new MemoryStore(), (await history.export()), [], {}, noNetwork), /not an assembly/)

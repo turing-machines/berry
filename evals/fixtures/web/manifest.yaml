@@ -1,0 +1,8 @@
+package:
+  name: eval/web
+  version: "1"
+agents:
+  web:
+    title: Web
+    description: Exercise a granted web operation through ordinary native execution.
+    entry: web

@@ -3,8 +3,11 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { stringify } from 'yaml'
 import { JavaScript } from '../adapters/code/javascript.ts'
+import { Workspace } from '../adapters/workspace/workspace.ts'
 import { compose } from '../composition/compose.ts'
+import { workspaceBuildInput } from '../composition/build.ts'
 import { models } from '../composition/models.ts'
 import { buildComposition } from '../native/build.ts'
 import { compositionLoader } from '../composition/native.ts'
@@ -35,11 +38,15 @@ try {
     ], null, ['guide'], [], [], [{ uri: 'file:///table.json', mimeType: 'application/json',
       blob: readFileSync('bundles/resources/table.json').toString('base64') }])
     const installedLibrary = await machine.prepare(library, grants)
-    const tools = developmentTools(developmentAccess(machine), grants, { calls: 12, steps: 24, concurrency: 2, timeout: 60000 }, new SystemClock())
+    const workspace = new Workspace(directory)
+    const tools = developmentTools(developmentAccess(machine), grants, { calls: 12, steps: 24, concurrency: 2, timeout: 60000 },
+      new SystemClock(), undefined, workspaceBuildInput(workspace))
     const build = tools.find(tool => tool.id === 'build_agent')!
     assert.ok('tool' in build)
-    const built = await build.tool.execute({ sources: [{ path: 'main.md', content: readFileSync('bundles/loading/main.md', 'utf8').replace('max_output_tokens: 512', 'max_output_tokens: 4096') }],
-      entry: 'report_assistant', imports: [{ name: 'guide', root: installedLibrary, export: 'guide' }] },
+    writeFileSync(join(directory, 'main.md'), readFileSync('bundles/loading/main.md', 'utf8').replace('max_output_tokens: 512', 'max_output_tokens: 4096'))
+    writeFileSync(join(directory, 'manifest.yaml'), stringify({exports: ['report_assistant'],
+      imports: [{name: 'guide', root: installedLibrary, export: 'guide'}]}))
+    const built = await build.tool.execute({manifest: 'manifest.yaml'},
     { id: 'build-live-content', signal: new AbortController().signal })
     assert.equal(built.isError, false, JSON.stringify(built.content))
     const consumer = await machine.export((built.content as { root: string }).root)

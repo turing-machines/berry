@@ -29,6 +29,6 @@
   module: ../components/openrouter/component.ts#OpenRouterComponent
   provider: ../components/openrouter/component.ts#OpenRouterComponent
 - package: berry/assistant@1
-  manifest: ../bundles/assistant/berry.yaml
+  manifest: ../bundles/assistant/manifest.yaml
 - package: berry/agent-builder@1
-  manifest: ../bundles/agent-builder/berry.yaml
+  manifest: ../bundles/agent-builder/manifest.yaml

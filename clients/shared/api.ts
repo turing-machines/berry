@@ -171,6 +171,7 @@ export class Api {
       if (!Array.isArray(page.items) || !Number.isSafeInteger(page.cursor) || page.cursor < after
         || typeof page.more !== 'boolean' || page.more && page.cursor <= after
         || page.items.some(item => !item || typeof item.id !== 'string' || typeof item.target !== 'string' || typeof item.name !== 'string'
+          || item.agentId !== undefined && typeof item.agentId !== 'string'
           || typeof item.description !== 'string' || item.title !== undefined && typeof item.title !== 'string'
           || typeof item.executionId !== 'string' || typeof item.conversation !== 'boolean' || typeof item.available !== 'boolean'
           || typeof item.preview !== 'string' || typeof item.acceptsInput !== 'boolean'

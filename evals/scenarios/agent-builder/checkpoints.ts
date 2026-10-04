@@ -23,11 +23,11 @@ export function checkpointSources(calls: number, directory: string, sources = pr
   for (const name of readdirSync(shipped('bundles/agent-builder'))) {
     const content = readFileSync(shipped(join('bundles/agent-builder', name)), 'utf8')
     writeFileSync(join(bundle, name), name.endsWith('.md') ? scaleAllowances(content, calls)
-      : name === 'berry.yaml' ? content.replaceAll('manifest: ../', `manifest: ${shipped('bundles')}/`) : content)
+      : name === 'manifest.yaml' ? content.replaceAll('manifest: ../', `manifest: ${shipped('bundles')}/`) : content)
   }
   writeFileSync(assembly, readFileSync(shipped('assemblies/agent-builder.yaml'), 'utf8')
     .replace(/^  catalog: models\.yaml$/m, `  catalog: ${shipped('assemblies/models.yaml')}`)
-    .replace(/^    package: \.\.\/bundles\/agent-builder\/berry\.yaml$/m, `    package: ./agent-builder-${calls}/berry.yaml`))
+    .replace(/^    package: \.\.\/bundles\/agent-builder\/manifest\.yaml$/m, `    package: ./agent-builder-${calls}/manifest.yaml`))
   return {assembly, bundle}
 }
 

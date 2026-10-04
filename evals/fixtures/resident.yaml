@@ -8,4 +8,4 @@ limits:
 capabilities: []
 packages:
   - id: counter
-    package: ./resident/berry.yaml
+    package: ./resident/manifest.yaml

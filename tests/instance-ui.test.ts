@@ -5,6 +5,7 @@ import { instanceUIFixture } from './fixtures/instance-ui.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import { buildComposition } from '../native/build.ts'
 import { Surfaces } from '../machine/ui/surfaces.ts'
+import {packageBundle} from '../machine/package.ts'
 
 test('instance discovery includes shared associated interfaces without inventing instance attachment', async t => {
   const f=await instanceUIFixture();t.after(f.close)
@@ -57,9 +58,9 @@ test('attachment survives selection replacement/restart without switching handle
   const id = await f.start('old')
   const source = await f.ui.launch(f.root, 'notes', 'launcher', undefined, id)
   const initial = await f.ui.surfaces.resolve(source)
-  const selection = await f.machine.selectInstallation('notebook', 0, f.root)
-  const revised = await f.machine.prepare(buildComposition(f.sources, 'notebook', ['save', 'read_notes'], ['get_instance_context', 'get_state', 'set_state'], [], f.resources,
-    [{...f.offer, title: 'Changed instance notes'}]), f.grants)
+  const selection = f.machine.selections.find(item => item.id === 'notebook')!
+  const revised = await f.machine.prepare(packageBundle(buildComposition(f.sources, 'notebook', ['save', 'read_notes'], ['get_instance_context', 'get_state', 'set_state'], [], f.resources,
+    [{...f.offer, title: 'Changed instance notes'}]), {name:'test/notebook',version:'2'}, f.machine.installations.find(item => item.root === f.root)!.agents), f.grants)
   await f.machine.selectInstallation('notebook', selection.version, revised)
   assert.equal((await f.ui.offers())[0]!.root, revised)
   assert.equal((await f.ui.instanceOffers(id))[0]!.root, f.root)

@@ -9,6 +9,7 @@ import { UIHost } from '../../composition/ui-host.ts'
 import {Hosting} from '../../composition/hosting.ts'
 import { buildComposition } from '../../native/build.ts'
 import { compositionLoader } from '../../composition/native.ts'
+import {packageBundle} from '../../machine/package.ts'
 import { Agents } from '../../machine/agents.ts'
 import { stateTools } from '../../machine/state.ts'
 import { MemoryStore } from '../../adapters/stores/memory.ts'
@@ -18,7 +19,6 @@ import type { Store } from '../../machine/history/store.ts'
 import { html } from './presentation.ts'
 import { isObject } from '../../utils/object.ts'
 import {developmentTools, developmentAccess} from '../../composition/development.ts'
-import {address} from '../../machine/memory/value.ts'
 
 // Actual native conversation + code handlers. Only provider replies are
 // controlled; both interfaces reach the same retained domain state through Tools.
@@ -74,11 +74,11 @@ export default async function(input, tools) { const instance=await tools.get_ins
   const offer = {name: 'notes', title: 'Instance notes', fallback: 'Notes shared with this agent instance.', format: 'html' as const, scope: 'instance' as const,
     entry: 'notebook', index: 'file:///index.html', actions: ['save', 'load'].map(name => ({name, entry: name === 'save' ? 'save' : 'read_notes', uses: 32,
       limits: {calls: 8, steps: 24, concurrency: 1, timeout: 30000}}))}
-  const root = await machine.prepare(buildComposition(sources, 'notebook', ['save', 'read_notes'], ['get_instance_context', 'get_state', 'set_state'], [], resources, [offer]), grants)
+  const root = await machine.prepare(packageBundle(buildComposition(sources, 'notebook', ['save', 'read_notes'], ['get_instance_context', 'get_state', 'set_state'], [], resources, [offer]), {name:'test/notebook',version:'1'}, {notebook:{title:'Notebook',description:'Conversation and graphical notes',entry:'notebook'}}), grants)
+  if (!machine.selections.some(item => item.id === 'notebook')) await machine.selectInstallation('notebook', 0, root)
   const entry = machine.installations.find(item => item.root === root)!.installation.exports.find(item => item.name === 'notebook')!
   const agents = new Agents(machine, {entry, limits: {calls: 32, steps: 96, concurrency: 2, timeout: 180000}}, clock)
-  const start = (id: string) => machine.invoke(root, 'notebook', undefined,
-    {calls: 32, steps: 96, concurrency: 2, deadline: clock.now() + 180000}, `instance:${address(id).slice(7)}`)
+  const start = (id: string) => agents.start(agents.entry!, undefined, id)
   const chat = async (instanceId: string, content: string, id: string) => {
     let latest = machine.queries.latest(instanceId)
     if (machine.inspect(latest).outcome) latest = await agents.resume(latest)

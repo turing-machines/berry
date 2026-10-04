@@ -8,4 +8,4 @@ limits:
 capabilities: []
 packages:
   - id: resource_report
-    package: ../bundles/resources/berry.yaml
+    package: ../bundles/resources/manifest.yaml

@@ -1,13 +1,13 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {MemoryStore} from '../adapters/stores/memory.ts'
-import {Machine} from '../machine/machine.ts'
 import {Agents} from '../machine/agents.ts'
 import {State} from '../machine/history/state.ts'
 import {Services} from '../machine/services.ts'
 import type {Binding} from '../machine/control/step.ts'
 import type {ToolResult} from '../machine/control/tool.ts'
 import {flush, program, setup, tool} from './helpers.ts'
+import {hostAgentId, hostAgentMachine} from './fixtures/host-agent.ts'
 
 const port = {input: true, output: true, limits: {messages: 64, bytes: 65536, pending: 8}}
 const allowance = {calls: 16, steps: 64, concurrency: 2, timeout: 60000}
@@ -21,11 +21,11 @@ test('instance lifetime follows continuation capability independently of convers
   })), port, resume: ({state}) => state}
   const bindings = [resident, tool(async () => reply.promise)]
   const first = await setup(bindings)
-  const machine = new Machine(first.control)
   const configuration = {entry: {target: 'main', permissions: ['echo']}, limits: allowance}
+  const machine = await hostAgentMachine(first, configuration.entry)
   const agents = new Agents(machine, configuration, first.clock)
   t.after(async () => { reply.resolve({isError: false, content: 'done'}); await machine.close() })
-  const id = await agents.start('main', undefined, 'resident')
+  const id = await agents.start(hostAgentId('main'), undefined, 'resident')
   assert.equal(agents.instance(id).conversation, false)
   assert.equal(agents.instance(id).status, 'running')
   await first.control.pump()
@@ -57,7 +57,7 @@ test('instance lifetime follows continuation capability independently of convers
   const records = await Array.fromAsync(first.store.read())
   await machine.close()
   const missing = await setup([], new MemoryStore(records), first.clock)
-  const unavailable = new Machine(missing.control)
+  const unavailable = await hostAgentMachine(missing, configuration.entry)
   const missingAgents = new Agents(unavailable, configuration, first.clock)
   assert.equal(missingAgents.instance(id).available, false)
   assert.equal(missingAgents.instance(id).acceptsInput, false)
@@ -65,7 +65,7 @@ test('instance lifetime follows continuation capability independently of convers
   assert.equal(missingAgents.instance(id).status, 'unknown', 'Missing bindings cannot prove termination or continuation')
   await unavailable.close()
   const restored = await setup(bindings, new MemoryStore(records), first.clock)
-  const reopened = new Machine(restored.control), restoredAgents = new Agents(reopened, configuration, first.clock)
+  const reopened = await hostAgentMachine(restored, configuration.entry), restoredAgents = new Agents(reopened, configuration, first.clock)
   t.after(() => reopened.close())
   assert.equal(restoredAgents.instance(id).status, 'idle')
   assert.equal(reopened.canResume(id), true)
@@ -78,11 +78,12 @@ test('instance lifetime follows continuation capability independently of convers
 })
 
 test('conversation metadata cannot keep a finite instance alive or authorize continuation', async t => {
-  const fixture = await setup([program(() => ({state: null, consume: [], calls: [], result: {status: 'completed', content: []}}))])
-  const machine = new Machine(fixture.control)
-  const agents = new Agents(machine, {entry: {target: 'main', permissions: [], conversation: true}, limits: allowance}, fixture.clock)
+  const fixture = await setup([{...program(() => ({state: null, consume: [], calls: [], result: {status: 'completed', content: []}})), port}])
+  const entry = {target: 'main', permissions: [], conversation: true as const}
+  const machine = await hostAgentMachine(fixture, entry)
+  const agents = new Agents(machine, {entry, limits: allowance}, fixture.clock)
   t.after(() => machine.close())
-  const id = await agents.start('main', undefined, 'finite')
+  const id = await agents.start(hostAgentId('main'), undefined, 'finite')
   await machine.run(id)
   assert.equal(agents.instance(id).conversation, true)
   assert.equal(agents.instance(id).status, 'terminated')
@@ -111,10 +112,11 @@ test('a detached service retains its own lifecycle after its initiating instance
   ])
   services = new Services(new State(fixture.history), [{name: 'process', version: 'test', recoverable: false,
     validate: async () => {}, start: async () => ({read: () => ({listening: true}), close: async () => {}})}])
-  const machine = new Machine(fixture.control)
-  const agents = new Agents(machine, {entry: {target: 'main', permissions: ['echo']}, limits: allowance}, fixture.clock)
+  const entry = {target: 'main', permissions: ['echo']}
+  const machine = await hostAgentMachine(fixture, entry)
+  const agents = new Agents(machine, {entry, limits: allowance}, fixture.clock)
   t.after(async () => { await services.close(); await machine.close() })
-  const id = await agents.start('main', undefined, 'launcher')
+  const id = await agents.start(hostAgentId('main'), undefined, 'launcher')
   await machine.run(id)
   assert.equal(agents.instance(id).status, 'terminated')
   assert.equal((await services.list() as any[])[0].status, 'running')
@@ -130,10 +132,11 @@ test('retained work derives bounded previews and descendant activity from histor
     : {state, consume: results.map(item => item.id), calls: [], wait: true}), port, resume: ({state}: {state: import('../machine/memory/value.ts').Json}) => state}
   const child = program(() => ({state: null, consume: [], calls: [], result: {status: 'completed', content: []}}), 'child')
   const first = await setup([root, child])
-  const machine = new Machine(first.control), config = {entry: {target: 'main', permissions: ['child']}, limits: allowance}
+  const config = {entry: {target: 'main', permissions: ['child']}, limits: allowance}
+  const machine = await hostAgentMachine(first, config.entry)
   const agents = new Agents(machine, config, first.clock)
   t.after(() => machine.close())
-  const id = await agents.start('main', undefined, 'activity')
+  const id = await agents.start(hostAgentId('main'), undefined, 'activity')
   await machine.send(id, {id: 'photo', content: {parts: [{text: 'Build  my\nphoto diary'}, {mediaType: 'image/png', raw: 'AAAA'.repeat(2000), filename: 'meal.png'}]}})
   const beforeChild = agents.instance(id)
   first.clock.time += 50
@@ -150,7 +153,7 @@ test('retained work derives bounded previews and descendant activity from histor
   await machine.cancel(id)
   const final = await agents.describe(id), records = await Array.fromAsync(first.store.read())
   const restored = await setup([root, child], new MemoryStore(records), first.clock)
-  const reopened = new Machine(restored.control)
+  const reopened = await hostAgentMachine(restored, config.entry)
   t.after(() => reopened.close())
   assert.deepEqual(await new Agents(reopened, config, first.clock).describe(id), final, 'Replayed projection is identical')
 })

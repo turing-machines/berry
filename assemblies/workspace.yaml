@@ -34,4 +34,4 @@ packages:
   - package: berry/local-computer@2
   - package: berry/openrouter@2
   - id: workspace-task
-    package: ../bundles/workspace/berry.yaml
+    package: ../bundles/workspace/manifest.yaml

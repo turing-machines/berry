@@ -188,7 +188,7 @@ test('classification uses the same retry admission without sending retry metadat
     return requests.length === 1 ? Response.json({ error: 'fixture-key' }, { status: 503, headers: { 'retry-after': '0' } })
       : Response.json(classification)
   })
-  const definition = parseRoutine(readFileSync(new URL('../bundles/text/classify.md', import.meta.url), 'utf8'))
+  const definition = parseRoutine(readFileSync(new URL('../bundles/classify/classify.md', import.meta.url), 'utf8'))
   const [routine] = composeRoutines([definition], catalog, [], ['openrouter-jev']).routines
   const { control } = await setup([...catalog.bindings, routine!.binding])
   t.after(() => control.close())

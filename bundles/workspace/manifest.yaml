@@ -1,0 +1,12 @@
+package:
+  name: berry/workspace
+  version: "1"
+agents:
+  workspace-task:
+    title: Workspace Task
+    description: Inspect, change and verify a project in the host-supplied workspace.
+    entry: workspace-task
+imports:
+  - name: compaction
+    manifest: ../compaction/manifest.yaml
+    export: compaction

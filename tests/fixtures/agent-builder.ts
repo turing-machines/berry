@@ -123,9 +123,9 @@ export async function builderMachine(t: TestContext, script: Script, options: Re
   const sample = async () => {
     const source = join(directory, 'sample')
     mkdirSync(source, {recursive: true})
-    writeFileSync(join(source, 'berry.yaml'), 'entry: delivered_sample\n')
+    writeFileSync(join(source, 'manifest.yaml'), 'package: {name: test/delivered-sample, version: "1"}\nagents:\n  delivered_sample:\n    title: Delivered sample\n    description: Echo the supplied text.\n    entry: delivered_sample\n')
     writeFileSync(join(source, 'delivered_sample.md'), '---\nname: delivered_sample\ndescription: Return the supplied text.\nlanguage: javascript\ninput:\n  type: string\n---\nexport default function(input) { return input }\n')
-    return machine.prepare(await buildFile(join(source, 'berry.yaml')), [])
+    return machine.prepare(await buildFile(join(source, 'manifest.yaml')), [])
   }
   const installs = () => machine.executions.flatMap(execution => machine.inspect(execution.id).calls)
     .filter(call => call.target?.definition.name === 'install_agent')

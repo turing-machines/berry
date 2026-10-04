@@ -1,2 +1,7 @@
 # A minimal installable composition: the delivery gate selects it when a fixture case is accepted.
-entry: delivered_sample
+package: {name: eval/feedback-sample, version: "1"}
+agents:
+  delivered_sample:
+    title: Sample agent
+    description: A controlled delivery witness.
+    entry: delivered_sample

@@ -12,7 +12,7 @@ import { setup, limits, flush, modelRequest } from './helpers.ts'
 import { answers, classification, questions, nativeClassification, nativeOutput } from './fixtures/classification.ts'
 
 const declaration = readFileSync(new URL('../assemblies/models.yaml', import.meta.url), 'utf8')
-const source = readFileSync(new URL('../bundles/text/classify.md', import.meta.url), 'utf8')
+const source = readFileSync(new URL('../bundles/classify/classify.md', import.meta.url), 'utf8')
 const definition = parseRoutine(source)
 assert.ok('model' in definition)
 const result = { answers, usage: classification.usage, metadata: { model: classification.model } }

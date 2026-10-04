@@ -21,9 +21,9 @@ for (const Search of [DuckDuckGoComponent, SerperComponent]) test(`Web ownership
   const directory = await mkdtemp(join(tmpdir(), 'berry-component-upgrade-'))
   const runtime = new JavaScript()
   t.after(async () => {await runtime.close(); await rm(directory, {recursive: true, force: true})})
-  await writeFile(join(directory, 'berry.yaml'), 'entry: agent\n')
+  await writeFile(join(directory, 'manifest.yaml'), 'package: {name: test/agent, version: "1"}\nagents: {agent: {title: Test agent, description: Controlled application fixture, entry: agent}}\n')
   await writeFile(join(directory, 'agent.md'), '---\nname: agent\ndescription: Retained search-dependent agent\nlanguage: javascript\ntools: [web_search]\n---\nexport default () => "retained outcome"\n')
-  await writeFile(join(directory, 'assembly.yaml'), stringify({capabilities: ['web_search'], packages: [{id: 'agent', package: './berry.yaml'}],
+  await writeFile(join(directory, 'assembly.yaml'), stringify({capabilities: ['web_search'], packages: [{id: 'agent', package: './manifest.yaml'}],
     entry: 'agent', permissions: ['web_search'], limits}))
   const bytes = await buildAssembly(join(directory, 'assembly.yaml'))
   const provider = new Search({clock: new SystemClock(), environment: {}}, {id: 'legacy-search', version: 0, selection: null})

@@ -200,9 +200,13 @@ what you are doing"; a tool call needs no preface.
 
 input.goal is the whole request. Every explicit capability, constraint and
 named interface in it is a requirement; do not drop, soften or reinterpret one.
-A name the goal gives to the agent or workflow is the name its user will call:
-write it, character for character, as the name of the entry routine and as the
-manifest entry. A package name, a title or a selection ID does not carry it.
+A name the goal gives to the agent or workflow is its public identity. If it is
+an identifier, preserve it as the key in manifest.agents. Put a requested display
+name in that agent's title, and describe its purpose in description. The entry
+field points to the technical routine; its frontmatter name may differ. Keep
+the public agent ID stable during updates even when the implementation changes.
+A distribution package name or an installation selection ID does not replace
+the public agent declaration.
 Call get_context with {} once to read the user's conversation: earlier messages,
 earlier development results and their receipts. Use them to find existing work
 to revise; they do not replace the goal.

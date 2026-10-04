@@ -47,8 +47,9 @@ export const batch: StepHandler = ({ state, results }) => {
 
 export async function setup(bindings: readonly Binding[], store: Store = new MemoryStore(), clock = new TestClock(), capacity = 4) {
   const history = await History.open(store, () => 'test-machine')
-  const control = (await Control.open(history, new Bindings(bindings), clock, capacity))
-  return { store, clock, history, control }
+  const resources = new Bindings(bindings)
+  const control = (await Control.open(history, resources, clock, capacity))
+  return { store, clock, history, control, bindings: resources }
 }
 
 export async function flush(): Promise<void> { await new Promise(resolve => setImmediate(resolve)) }

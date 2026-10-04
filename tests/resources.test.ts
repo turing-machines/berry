@@ -133,15 +133,15 @@ test('source and built startup use identical resources after source removal, wit
   const path = directory(t), files = [{ uri: 'file:///table.json', mimeType: 'application/json', path: 'table.json' }]
   writeFileSync(join(path, 'main.md'), readFileSync('bundles/resources/main.md'))
   writeFileSync(join(path, 'table.json'), readFileSync('bundles/resources/table.json'))
-  writeFileSync(join(path, 'berry.yaml'), stringify({entry: 'resource_report', resources: files}))
-  writeFileSync(join(path, 'assembly.yaml'), stringify({ packages: [{id: 'resource_report', package: './berry.yaml'}], entry: 'resource_report', permissions: [],
+  writeFileSync(join(path, 'manifest.yaml'), readFileSync('bundles/resources/manifest.yaml'))
+  writeFileSync(join(path, 'assembly.yaml'), stringify({ packages: [{id: 'resource_report', package: './manifest.yaml'}], entry: 'resource_report', permissions: [],
     limits: { calls: 4, steps: 8, concurrency: 1, timeout: 10000 } }))
   const bytes = await buildAssembly(join(path, 'assembly.yaml'))
   assert.deepEqual(bytes, await buildAssembly('assemblies/resources.yaml'), 'physical paths do not enter composition identity')
   symlinkSync(join(path, 'table.json'), join(path, 'link.json'))
   for (const resource of ['link.json', '.']) {
-    writeFileSync(join(path, 'berry.yaml'), stringify({resources: [{...files[0]!, path: resource}]}))
-    await assert.rejects(buildFile(join(path, 'berry.yaml')), /regular file/)
+    writeFileSync(join(path, 'manifest.yaml'), stringify({resources: [{...files[0]!, path: resource}]}))
+    await assert.rejects(buildFile(join(path, 'manifest.yaml')), /regular file/)
   }
   for (const file of ['main.md', 'table.json', 'assembly.yaml']) rmSync(join(path, file))
   const {machine, assembly} = await openAssembly(join(path, 'state.sqlite'), bytes, [], {}, noNetwork, javascript)

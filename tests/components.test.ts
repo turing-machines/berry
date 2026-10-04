@@ -246,7 +246,7 @@ test('two accepted agents reuse a scoped mailbox across reopening and refuse rep
   }
   const invoke = async (index: number) => {
     const installation = owner.machine.installations.find(item => item.root === roots[index])!
-    const id = await owner.machine.invoke(roots[index]!, installation.entry!, {action: 'addresses'},
+    const id = await owner.machine.invoke(roots[index]!, installation.installation.exports[0]!.name, {action: 'addresses'},
       {calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 10000})
     const result = await owner.machine.run(id)
     assert.match(JSON.stringify(result), /personal@example.com/)

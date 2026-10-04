@@ -115,7 +115,7 @@ test('classification receives rendered instructions through the same native bind
     requests.push(JSON.parse(String(init?.body)))
     return Response.json(classification)
   })
-  const source = readFileSync('bundles/text/classify.md', 'utf8') + '\n{{env.machine.policy}}'
+  const source = readFileSync('bundles/classify/classify.md', 'utf8') + '\n{{env.machine.policy}}'
   const name = parseSource(source).definition.name
   const path = mkdtempSync(join(tmpdir(), 'berry-template-classify-'))
   const machine = await compose(join(path, 'state.sqlite'), catalog.bindings, 2,

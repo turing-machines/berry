@@ -1,0 +1,12 @@
+package:
+  name: berry/loading
+  version: "1"
+agents:
+  report_assistant:
+    title: Report Assistant
+    description: Calculate a report using the referenced routine's instructions and interfaces.
+    entry: report_assistant
+imports:
+  - name: resource_report
+    manifest: ../resources/manifest.yaml
+    export: resource_report

@@ -17,4 +17,4 @@ packages:
   - package: berry/vault@1
   - package: berry/openrouter@2
   - id: support
-    package: ../bundles/support/berry.yaml
+    package: ../bundles/support/manifest.yaml

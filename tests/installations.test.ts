@@ -583,15 +583,14 @@ test('an agent builds, starts and opens uninstalled work through ordinary calls,
   assert.ok('tool' in install)
   const installed = await install.tool.execute({id: 'created', version: 0, root: created.root}, {id: 'publish-created', signal: new AbortController().signal})
   assert.equal(installed.isError, false)
-  assert.equal((installed.content as {launcher: string | null}).launcher, 'created', 'a prepared root reports the launcher entry Agents lists')
+  assert.deepEqual((installed.content as {agents: string[]}).agents, ['created'], 'a prepared root reports all declared public agents')
   assert.equal(reopenedAgents.list().filter(agent => agent.name === 'created').length, 1)
   assert.equal((await reopenedAgents.instances()).items.length, 1, 'installation starts no new work')
-  // The same composition selected by its content root would be data-only, listing no launcher although it
-  // declares an entry: a builder once did that with a preparation's composition root. The selection is refused
-  // and names the accepted preparation to install instead; nothing is selected.
-  const content = await install.tool.execute({id: 'created-content', version: 0, root: created.installation.composition.$ref}, {id: 'publish-content', signal: new AbortController().signal})
+  // A package declaring agents must select its exact accepted preparation.
+  // The raw composition remains reusable technical content without public identity.
+  const content = await install.tool.execute({id: 'created-content', version: 0, root: created.installation.package!.$ref}, {id: 'publish-content', signal: new AbortController().signal})
   assert.equal(content.isError, true)
-  assert.match(JSON.stringify(content.content), /runnable composition with entry \\"created\\"; selecting content installs no launcher\. Install its accepted preparation instead: sha256:[0-9a-f]{64}\./)
+  assert.match(JSON.stringify(content.content), /declares public agents; selecting content installs no launcher\. Install its accepted preparation instead: sha256:[0-9a-f]{64}\./)
   assert.equal(reopened.selections.some(item => item.id === 'created-content'), false, 'a refused selection records nothing')
   // A position that may not install settles its selection with the same rules and no effect. A builder
   // with no such act spent a dozen turns on substitute calls while intending install_agent.
@@ -602,7 +601,7 @@ test('an agent builds, starts and opens uninstalled work through ordinary calls,
   const fresh = await checking({id: 'second', version: 0, root: created.root}, 'check-new')
   assert.equal(fresh.isError, false, JSON.stringify(fresh.content))
   assert.deepEqual(fresh.content, {selection: {id: 'second', version: 0, root: created.root},
-    recorded: {root: created.installation.composition.$ref, preparation: created.root}, launcher: 'created', installed: false},
+    recorded: {root: created.installation.package!.$ref, preparation: created.root}, agents: ['created'], installed: false},
     'The selection to report is the checked arguments, apart from what an installation would record')
   const current = (installed.content as {version: number}).version
   assert.equal((await checking({id: 'created', version: current, root: created.root}, 'check-update')).isError, false)
@@ -611,7 +610,7 @@ test('an agent builds, starts and opens uninstalled work through ordinary calls,
   assert.ok(JSON.stringify(stale.content).includes(`is at version ${current}, not 0; an update names the current version`), JSON.stringify(stale.content))
   const premature = await checking({id: 'second', version: 3, root: created.root}, 'check-premature')
   assert.ok(JSON.stringify(premature.content).includes('is at version 0, not 3; it does not exist yet'), JSON.stringify(premature.content))
-  const runnable = await checking({id: 'second', version: 0, root: created.installation.composition.$ref}, 'check-content')
+  const runnable = await checking({id: 'second', version: 0, root: created.installation.package!.$ref}, 'check-content')
   assert.equal(runnable.isError, true)
   assert.match(JSON.stringify(runnable.content), /selecting content installs no launcher\. Install its accepted preparation instead: sha256:[0-9a-f]{64}\./)
   assert.equal(JSON.stringify(reopened.selections), selectedBefore, 'Checking selects nothing')
@@ -668,7 +667,7 @@ test('an agent builds, starts and opens uninstalled work through ordinary calls,
   assert.match(JSON.stringify(narrowed.content), /outside the supplied permissions.*supplied permissions \[\] are the complete grant set.*Omit permissions to prepare under the host defaults.*Nothing was prepared or started/)
   const removed = await install.tool.execute({id: 'created', version: (installed.content as {version: number}).version, root: null}, {id: 'remove-created', signal: new AbortController().signal})
   assert.equal(removed.isError, false)
-  assert.equal((removed.content as {launcher: string | null}).launcher, null)
+  assert.deepEqual((removed.content as {agents: string[]}).agents, [])
   assert.equal(reopenedAgents.list().some(agent => agent.name === 'created'), false)
   assert.equal(reopenedAgents.instance(started[0]!.id).outcome?.status, 'completed', 'removal retains the uninstalled instance and outcome')
   const next = await reopened.invoke(created.root, 'created', 'Again', liveLimits())

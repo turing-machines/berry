@@ -55,7 +55,7 @@ export async function agentBuilderFixture(path: string, bytes?: Uint8Array) {
       if (names.includes('develop')) {
         if (last.role !== 'tool') return call('develop', {goal: text}, 'Checking the requested agent.')
         const receipt = JSON.parse(last.content)
-        assert.equal(receipt.launcher, 'notebook', 'The delivered result is the installation receipt naming its launcher')
+        assert.deepEqual(receipt.agents, ['notebook'], 'The delivered receipt names the public agents in the selected package')
         assert.ok(receipt.preparation)
         return answer('Verified and selected the requested revision.')
       }
@@ -128,8 +128,9 @@ export default function(input) { return '${revision}: ' + input.toUpperCase() }`
         const project = join(workspace, revision)
         mkdirSync(project, {recursive: true})
         for (const source of sources) writeFileSync(join(project, source.path), source.content)
-        writeFileSync(join(project, 'berry.yaml'), stringify({entry: 'notebook'}))
-        return call('build_agent', {manifest: revision + '/berry.yaml'})
+        writeFileSync(join(project, 'manifest.yaml'), stringify({package: {name: 'test/notebook', version: revision},
+          agents: {notebook: {title: 'Notebook', description: `Notebook ${revision} revision.`, entry: 'notebook'}}}))
+        return call('build_agent', {manifest: revision + '/manifest.yaml'})
       }
       if (previousTool === 'build_agent') return call('prepare_agent', { root: result.root })
       if (previousTool === 'prepare_agent') {

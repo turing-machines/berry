@@ -1,0 +1,18 @@
+package:
+  name: eval/model-feedback
+  version: "1"
+agents:
+  feedback_probe:
+    title: Feedback Probe
+    description: Invoke an unchanged shipped classifier with the complete supplied evaluation case.
+    entry: feedback_probe
+imports:
+  - name: route_choice
+    manifest: ../../../bundles/assistant/routing.yaml
+    export: route_choice
+  - name: task_check
+    manifest: ../../../bundles/task/review.yaml
+    export: task_check
+  - name: gen_ui
+    manifest: ../../../bundles/ui/manifest.yaml
+    export: gen_ui

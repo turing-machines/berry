@@ -17,7 +17,9 @@ then a body. Use expanded mappings/sequences with two-space indentation. Keep
 empty mappings/sequences as {} and []; null is data, not an empty declaration.
 Quote YAML strings containing colon-space. Duplicate keys and unknown fields fail.
 Every source requires name and description. Names: 1-128 letters, digits, _, . or -;
-env. is reserved. Optional title is a nonempty display label of at most 256 characters.
+env. is reserved. Optional title is a nonempty callable label of at most 256 characters.
+These fields describe a technical routine or reusable instructions. Public agent
+identity, title and description belong to the bundle's manifest.yaml declarations.
 name is the full logical identity, including any explicit namespace, e.g. patterns.react.
 Use react.md as the filename and conventionally patterns/react.md as its location.
 Directories never assign names; moving Markdown files does not rename definitions.
@@ -162,21 +164,29 @@ composition guide before authoring it. Configuration cannot alter authority,
 connections, ports, contracts or deadlines.
 
 Build, bind, run and install
-Use the actual offered build_agent input schema for file capture, resources,
-imports, packages and interface offers. Markdown sources and captured JS modules
-are sources; HTML/CSS/server code/media are resources. Resource URI and source path
-are different identities. Package every authored runtime file. requirements lists
-external Tool IDs, not local routine names or model IDs; it grants no permission.
-entry is a routine name; omit it in build_agent for a library with exports.
-A local composition YAML manifest instead requires entry (name or null) and uses
-routines paths; it is not a build_agent argument object. Imports capture exact
-prepared library exports; no ambient package lookup or dependency installation.
-Build returns immutable content. prepare_agent binds exact resources and grants;
-start_agent can prepare a content root itself, then returns prepared root and
-executionId. An existing prepared root retains its accepted permissions. Explicit
+Write manifest.yaml and ordinary source files, then call build_agent with its
+workspace manifest path and optional file version. The manifest directory bounds
+source discovery. There is no inline sources API or root-level entry field.
+The manifest accepts package, agents, exports, imports, resources and interfaces.
+package supplies name and version. agents is a map keyed by stable public IDs;
+each value supplies title, description and entry (a local callable routine name).
+Public agents require package metadata. Several agents may share one routine.
+Agent entries are exported automatically. Libraries omit agents and declare exports;
+exports alone never publish agents. Routine names and descriptions describe their
+technical call contracts, independently of public agent presentation.
+Markdown and captured JS modules are sources; HTML/CSS/server code/media are
+resources. Resource URI and source path are different identities. Capture every
+authored runtime file. Requirements are derived from source, never a second list.
+Imports select an exact source manifest, bundle or retained root, with an optional
+public export. Loading never downloads or executes dependencies.
+Build returns retained content without preparation or installation. prepare_agent binds
+exact resources and grants; start_agent invokes a prepared export and returns its
+executionId. An existing preparation retains its accepted permissions. Explicit
 permissions must include required model connections; omission uses host defaults.
-install_agent selects launcher membership only after acceptance. An export is
-not another launcher entry. Copy roots, versions and execution IDs unchanged.
+When multiple public agents share an entry, start_agent must select their agent ID
+to retain the intended identity. install_agent selects package membership after
+acceptance; its agents array names the declared public agents. Copy roots, versions
+and execution IDs unchanged.
 Read/inspect never starts work; invocation receipt never proves application success.
 A running process uses start_service, not start_agent. A service recipient uses an
 exact prepared finite export. A conversational or graphical application can compose

@@ -3,7 +3,7 @@ import { hasKeys, isObject, mergeConfiguration } from '../utils/object.ts'
 import { readFileSync } from 'node:fs'
 import { dirname, resolve, isAbsolute } from 'node:path'
 import { parseYaml } from '../utils/yaml.ts'
-import { address, immutable } from '../machine/memory/value.ts'
+import { address, immutable, type Json } from '../machine/memory/value.ts'
 import { Memory, reference, isReference, type Reference } from '../machine/memory/memory.ts'
 import { exportBundle, importBundle } from '../machine/memory/bundle.ts'
 import { targetOf, type Binding } from '../machine/control/step.ts'
@@ -14,8 +14,8 @@ import { validateInput, validateValue } from '../machine/control/tool-definition
 import { validateLimits, type Limits } from '../machine/control/limits.ts'
 import type { Machine } from '../machine/machine.ts'
 import { ModelCatalog } from '../machine/models/catalog.ts'
-import { compositionLoader } from './native.ts'
-import type { CompositionLoader } from '../machine/installations.ts'
+import { compositionLoader, historicalAgents } from './native.ts'
+import { readAgentManifestMigration, type CompositionLoader } from '../machine/installations.ts'
 import type { CodeRuntime } from '../machine/code.ts'
 import { buildFile } from './build.ts'
 import { models, parseModelCatalog, readModelCatalog, connectModels } from './models.ts'
@@ -28,7 +28,7 @@ import type {ConfiguredExecutions} from './communication.ts'
 import {Usage} from '../machine/usage.ts'
 import type {MachineComponents} from './component-bindings.ts'
 import type {ModelProvider} from '../machine/models/provider.ts'
-import {readPackageMetadata} from '../machine/package.ts'
+import {packageContent, readPackage, readPackageMetadata} from '../machine/package.ts'
 import {distribution, readPackageRequests, type PackageRequest, type HostConfiguration} from './distribution.ts'
 
 type Declaration = Readonly<{
@@ -47,13 +47,13 @@ export type Assembly = Readonly<{
   usage: Usage
   load: CompositionLoader
   bindings: readonly Binding[]
-  entry: Readonly<{ target: string; permissions: readonly string[]; conversation?: true }> | undefined
+  entry: Readonly<{ target: string; permissions: readonly string[]; conversation?: true; origin?: Json }> | undefined
   startup?: true
   permissions: readonly string[]
   limits: Declaration['limits']
   installations: readonly Readonly<{id: string; bundle: Uint8Array}>[]
   grants: readonly string[]
-  entrySelection?: string
+  entrySelection?: Readonly<{id: string; agent?: string}>
   pending?: readonly Readonly<{id: string; reason: string}>[]
 }>
 
@@ -120,6 +120,10 @@ export async function buildAssembly(path: string, providers: readonly ModelProvi
     if (request.config !== undefined || request.dependencies !== undefined || request.trusted !== undefined || request.enabled !== undefined)
       throw new Error('Behavioral package settings are declared by its manifest; component activation fields do not apply')
     const content = importBundle(await buildFile(manifest, data.capabilities ?? []))
+    if (published) {
+      const metadata = packageContent(ref => content.memory.get(ref), content.root).package
+      if (!metadata || `${metadata.name}@${metadata.version}` !== request.package) throw new Error('Distribution release does not match the package manifest: ' + request.package)
+    }
     memory.prepare(Array.from(content.memory.closure(content.root), ref => content.memory.get(ref))).publish()
     const id = request.id ?? (published ? request.package.slice(0, request.package.lastIndexOf('@')).split('/').at(-1) : undefined)
     if (!id) throw new Error('A local manifest package requires an explicit instance id')
@@ -153,6 +157,14 @@ export function assemblyConfiguration(bytes: Uint8Array): HostConfiguration {
   return {capabilities: data.capabilities, packages: data.packages}
 }
 
+function applicationEntry(data: AssemblyDefinition): Assembly['entrySelection'] {
+  if (data.entry === null) return
+  const [id, agent, extra] = data.entry.split('#')
+  if (!data.packages.some(item => item.content && item.id === id)) return
+  if (extra !== undefined || agent === '') throw new Error('Assembly agent entry must be installation#agent, or a single-agent installation')
+  return {id: id!, ...(agent === undefined ? {} : {agent})}
+}
+
 // Machine-bound capabilities receive the actual owner before native binding or
 // installation recovery. No placeholder Tool can enter an accepted composition.
 export async function openAssembly(path: string | Store, bytes: Uint8Array, installed: readonly Binding[] | MachineComponents, keys: Parameters<typeof models>[1], send: typeof fetch, runtime?: CodeRuntime,
@@ -162,7 +174,7 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
   const providers = 'bind' in installed ? installed.providers ?? distribution.providers : distribution.providers
   const managed = 'bind' in installed && installed.managed === true
   if ('bind' in installed) installed.validate?.(data.capabilities,
-    data.entry === null || data.packages.some(item => item.content && item.id === data.entry) ? undefined : data.entry)
+    data.entry === null || applicationEntry(data) ? undefined : data.entry)
   let assembly!: Assembly
   const bind = async (machine: Machine) => {
     if (managed) {
@@ -184,6 +196,42 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
         bytes = await machine.export(source.value.$ref)
         content = readAssembly(bytes)
         data = content.data
+        // The installation upgrade cannot see defaults that were never
+        // preparable. Upgrade this previously pinned source before its common
+        // marker is accepted, retaining the original code and source evidence.
+        const migrationRecord = await machine.state!.get('machine.migrations', 'agent-manifests')
+        const migration = readAgentManifestMigration(migrationRecord.value)
+        if (!migration.completed) {
+          const {memory} = content, read = (ref: string) => memory.get(ref)
+          const unnamed = new Set(migration.unnamed.map(item => item.$ref))
+          let changed = false
+          const packages = data.packages.map(item => {
+            if (!item.content) return item
+            const captured = packageContent(read, item.content.$ref)
+            if (captured.package?.agents) return item
+            const agents = historicalAgents(read, captured.root)
+            if (!agents) return item
+            const packaged = readPackage({...captured.package,
+              name: captured.package?.name ?? `local/agent-${address(item.id).slice(7, 23)}`,
+              version: captured.package?.version ?? '1', implementation: 'package-v1', content: reference(captured.root), agents})
+            const root = memory.put(packaged)
+            if (!captured.package) unnamed.add(root)
+            changed = true
+            return {...item, ...(item.package === item.content.$ref ? {package: root} : {}), content: reference(root)}
+          })
+          if (changed) {
+            const root = memory.put({...data, packages})
+            bytes = exportBundle(memory, root)
+            await machine.admit(bytes)
+            await machine.state!.setBatch([
+              {namespace: 'machine.configuration', key: 'source', version: source.version, value: reference(root)},
+              {namespace: 'machine.migrations', key: 'agent-manifests', version: migrationRecord.version,
+                value: {completed: false, unnamed: [...unnamed].sort().map(reference)}},
+            ])
+            content = readAssembly(bytes)
+            data = content.data
+          }
+        }
         memory = content.memory
       } else {
         const root = await machine.admit(bytes)
@@ -191,7 +239,7 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
       }
     }
     if ('bind' in installed) installed.validate?.(data.capabilities,
-      data.entry === null || data.packages.some(item => item.content && item.id === data.entry) ? undefined : data.entry)
+      data.entry === null || applicationEntry(data) ? undefined : data.entry)
     // Only host Steps need a configured entry. Prepared applications are
     // discovered through selections by the ordinary communication owner.
     const configured: ConfiguredExecutions = {version: address({entry: data.entry, permissions: data.permissions}),
@@ -267,14 +315,14 @@ function bindAssembly(bytes: Uint8Array, { memory, data }: ReturnType<typeof rea
   const load = compositionLoader(catalog, ceiling, runtime, environment)
   const configured = new Bindings([...code, ...catalog.bindings])
   if (!managed && ceiling.some(id => !configured.has(id) && !unavailable.includes(id) && !missingModels.includes(id))) throw new Error('Assembly permission names an unavailable binding')
-  const selected = data.entry !== null && data.packages.some(item => item.content && item.id === data.entry)
+  const selected = applicationEntry(data)
   const entry = data.entry === null || selected ? undefined : configured.get(data.entry)?.target
   if (data.entry !== null && !selected && entry?.kind !== 'step') throw new Error('Assembly entry must name an installation or configured step')
   if (data.startup && entry) validateInput(entry.definition, undefined)
   return Object.freeze({ bundle: bytes.slice(), catalog, usage,
     load, grants, bindings: Object.freeze(configured.implementations),
     installations: data.packages.flatMap(item => item.content ? [{id: item.id, bundle: exportBundle(memory, item.content.$ref)}] : []),
-    ...(selected ? {entrySelection: data.entry!} : {}),
+    ...(selected ? {entrySelection: selected} : {}),
     entry: entry === undefined ? undefined : immutable({target: entry.id, permissions: ceiling}),
     permissions: ceiling, limits: data.limits, ...(data.startup ? { startup: true as const } : {}) })
 }
@@ -298,10 +346,15 @@ async function initializeAssembly(machine: Machine, assembly: Assembly, managed 
       }
     }
     const selected = assembly.entrySelection === undefined ? undefined
-      : machine.selections.find(item => item.id === assembly.entrySelection)
+      : machine.selections.find(item => item.id === assembly.entrySelection!.id)
     const prepared = selected?.preparation ? machine.installations.find(item => item.root === selected.preparation) : undefined
+    const names = Object.keys(prepared?.agents ?? {})
+    const name = assembly.entrySelection?.agent ?? (names.length === 1 ? names[0] : undefined)
+    if (prepared?.available && !name && names.length > 1) throw new Error('Assembly entry must choose installation#agent for a package with multiple agents')
+    const agent = name !== undefined && prepared && Object.hasOwn(prepared.agents, name) ? prepared.agents[name] : undefined
+    const callable = agent && prepared!.installation.exports.find(entry => entry.name === agent.entry)
     const entry = assembly.entrySelection === undefined ? assembly.entry
-      : prepared?.available ? prepared.installation.exports.find(entry => entry.name === prepared.entry) : undefined
+      : prepared?.available && callable ? {...callable, origin: {preparation: reference(prepared.root), agent: name!, selection: selected!.id}} : undefined
     if (prepared?.available && !entry) throw new Error('Assembly entry installation has no launcher')
     if (assembly.startup && entry) validateInput(machine.targets.find(target => target.id === entry.target)!.definition, undefined)
     return Object.freeze({...assembly, entry, pending: Object.freeze(pending)})
@@ -328,7 +381,9 @@ export async function startAssembly(machine: Machine, assembly: Assembly, now: n
   let initial: string | undefined, cursor = 0
   for (;;) {
     const page = machine.queries.list({ target: assembly.entry.target, roots: true, after: cursor, limit: 128 })
-    for (const execution of page.items) if (execution.requestId?.startsWith('startup:')) initial = execution.id
+    for (const execution of page.items) if (execution.requestId?.startsWith('startup:') && (execution.origin === undefined
+      || isObject(execution.origin) && isObject(assembly.entry.origin) && execution.origin.agent === assembly.entry.origin.agent
+        && execution.origin.selection === assembly.entry.origin.selection)) initial = execution.id
     if (!page.more) break
     cursor = page.cursor
   }
@@ -340,7 +395,7 @@ export async function startAssembly(machine: Machine, assembly: Assembly, now: n
   if (existing && !existing.outcome && existing.limits.deadline > now) return existing.id
   const { timeout, ...limits } = assembly.limits
   return await machine.start(assembly.entry.target, undefined, assembly.entry.permissions,
-    { ...limits, deadline: now + timeout }, `startup:${machine.revision}`)
+    { ...limits, deadline: now + timeout }, `startup:${machine.revision}`, assembly.entry.origin)
 }
 
 // Check before the first reconciliation pass. Refusal must leave history intact.

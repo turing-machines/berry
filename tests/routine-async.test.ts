@@ -11,11 +11,11 @@ import {MemoryStore} from '../adapters/stores/memory.ts'
 import {setup, flush, limits, tool, modelState} from './helpers.ts'
 import {Context} from '../machine/context/context.ts'
 import {contextPolicy} from '../composition/context-policy.ts'
-import {Machine} from '../machine/machine.ts'
 import {Host} from '../composition/host.ts'
 import {Api} from '../clients/shared/api.ts'
 import {Conversation} from '../clients/app/src/conversation.ts'
 import {TestClock} from './helpers.ts'
+import {hostAgentMachine} from './fixtures/host-agent.ts'
 
 const answer = (text: string): GenerationResult => ({status:'completed',text,calls:[],continuation:null,usage:null,metadata:null})
 const descriptor: GenerationDescriptor = {connection:'model',version:'1',provider:'test',id:'async',operation:'generation',
@@ -61,7 +61,7 @@ async function fixture(depth: number, resident = false) {
     for(let n=0;n<150;n++) {if(condition())return;await current.control.pump();await flush();assert.equal(current.control.view(root).outcome,null)}
     assert.fail('Async scenario did not reach its boundary')
   }
-  return {model,root,until,get control(){return current.control},get invocations(){return invocations},finish:()=>finish(),
+  return {model,root,until,get control(){return current.control},get history(){return current.history},get bindings(){return current.bindings},get invocations(){return invocations},finish:()=>finish(),
     async reopen(){const records=await Array.fromAsync(current.store.read());await current.control.close();current=await setup(bindings,new MemoryStore(records),current.clock)},
     async close(){await current.control.close()}}
 }
@@ -184,8 +184,9 @@ test('reactive context repair preserves the undelivered child outcome and never 
 test('the shared Conversation client sends and displays another answer while an attached child remains running',async()=>{
   const f=await fixture(3,true)
   const token='async-conversation-token-at-least-32-characters'
-  const host=new Host(new Machine(f.control),{token,executionId:f.root,
-    entry:{target:'main',permissions:f.control.view(f.root).permissions,conversation:true},
+  const entry={target:'main',permissions:f.control.view(f.root).permissions,conversation:true as const}
+  const machine=await hostAgentMachine(f,entry)
+  const host=new Host(machine,{token,executionId:f.root,entry,
     limits:{calls:100,steps:200,concurrency:4,timeout:9000}},new TestClock())
   const storage=new Map<string,string>()
   let sequence=0

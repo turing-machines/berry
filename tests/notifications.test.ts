@@ -19,7 +19,7 @@ test('a scheduled literal notification survives reopening, makes one presentatio
   }, 1, {clock, load: compositionLoader(new ModelCatalog([]), ['notify'], code)})
   const machine = await open(store), schedules = new Schedules(machine, clock)
   try {
-    const root = await machine.prepare(await buildFile('bundles/reminders/berry.yaml', ['notify']), ['notify'])
+    const root = await machine.prepare(await buildFile('bundles/reminders/manifest.yaml', ['notify']), ['notify'])
     await schedules.create({name: 'Literal reminder', root, entry: 'reminders.publish', input: {title: 'Call Sam', text: 'The original text stays exact.'},
       start: 1000, interval: 10000, until: 11000, maxRuns: 1, missed: 'latest', limits: {calls: 1, steps: 8, concurrency: 1, timeout: 5000}}, 'reminder', {kind: 'host', permissions: ['notify']})
     clock.time = 2000

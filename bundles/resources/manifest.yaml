@@ -1,0 +1,12 @@
+package:
+  name: berry/resources
+  version: "1"
+agents:
+  resource_report:
+    title: Resource Report
+    description: Calculate a report from the immutable table packaged with this agent.
+    entry: resource_report
+resources:
+  - uri: file:///table.json
+    mimeType: application/json
+    path: table.json

@@ -22,7 +22,7 @@ test('Agent Builder is a generator, observer and classifier loop whose only code
   // Five loop routines, one shared instructions source, and three continuation
   // routines with their shared module: the loop decides, the code only carries
   // a checkpoint to the position it names without any model copying it.
-  assert.deepEqual(files.sort(), ['agent_builder.md', 'berry.yaml', 'boundaries.md', 'conclude.md', 'continuation.mjs', 'continue_development.md', 'develop.md', 'evaluate.md', 'handoff.md', 'resume.md', 'verify.md'])
+  assert.deepEqual(files.sort(), ['agent_builder.md', 'boundaries.md', 'conclude.md', 'continuation.mjs', 'continue_development.md', 'develop.md', 'evaluate.md', 'handoff.md', 'manifest.yaml', 'resume.md', 'verify.md'])
   const continuation = ['continue_development', 'handoff', 'resume']
   for (const file of files) {
     if (!file.endsWith('.md') || file === 'boundaries.md') continue
@@ -61,7 +61,7 @@ test('Agent Builder is a generator, observer and classifier loop whose only code
   // Scheduling an export requires its transitive authority, just like invoking it.
   assert.deepEqual(tools('handoff'), ['get_context', 'get_state', 'set_state', 'get_instance_context', 'inspect_schedules', 'create_schedule', 'continue_development'])
   for (const name of continuation) assert.equal(source(name).next, undefined)
-  assert.deepEqual(parse(readFileSync('bundles/agent-builder/berry.yaml', 'utf8')).exports, ['continue_development', 'resume', 'handoff'])
+  assert.deepEqual(parse(readFileSync('bundles/agent-builder/manifest.yaml', 'utf8')).exports, ['continue_development', 'resume', 'handoff'])
   // Every position connection of the continuation code gives the position its own allowance.
   for (const name of ['resume', 'continue_development']) for (const tool of source(name).tools as any[]) {
     if (typeof tool === 'string') continue
@@ -87,7 +87,7 @@ test('Agent Builder is a generator, observer and classifier loop whose only code
 
 test('the retained previous builder and the shared authoring library still compile', async () => {
   const catalog = parse(readFileSync('assemblies/agent-builder.yaml', 'utf8')).capabilities as string[]
-  for (const manifest of ['bundles/agent-builder-old/berry.yaml', 'bundles/authoring/berry.yaml', 'bundles/authoring/patterns.yaml'])
+  for (const manifest of ['bundles/agent-builder-old/manifest.yaml', 'bundles/authoring/manifest.yaml'])
     assert.ok((await buildFile(manifest, catalog)).length > 0, manifest)
 })
 
@@ -114,10 +114,10 @@ test('the checkpoint evaluation sources are the shipped builder with scaled conn
   const {assembly, bundle} = checkpointSources(64, directory)
   const shipped = parse(readFileSync('assemblies/agent-builder.yaml', 'utf8')), generated = parse(readFileSync(assembly, 'utf8'))
   assert.deepEqual({...generated, models: {...generated.models, catalog: shipped.models.catalog}, packages: shipped.packages}, shipped)
-  assert.equal(generated.packages.find((item: {id?: string}) => item.id === 'agent_builder').package, './agent-builder-64/berry.yaml')
+  assert.equal(generated.packages.find((item: {id?: string}) => item.id === 'agent_builder').package, './agent-builder-64/manifest.yaml')
   for (const file of readdirSync('bundles/agent-builder')) {
     const original = readFileSync(join('bundles/agent-builder', file), 'utf8'), copy = readFileSync(join(bundle, file), 'utf8')
-    if (file === 'berry.yaml') { assert.equal(copy.replaceAll(`manifest: ${resolve('bundles')}/`, 'manifest: ../'), original); continue }
+    if (file === 'manifest.yaml') { assert.equal(copy.replaceAll(`manifest: ${resolve('bundles')}/`, 'manifest: ../'), original); continue }
     assert.equal(scaleAllowances(original, 64), copy)
     assert.equal(copy.replace(/\b(calls|steps): \d+\b/g, 'N'), original.replace(/\b(calls|steps): \d+\b/g, 'N'), file + ' differs beyond its allowances')
   }

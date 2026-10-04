@@ -1,0 +1,8 @@
+package:
+  name: berry/support
+  version: "1"
+agents:
+  support:
+    title: Support
+    description: Classify a support request and prepare an appropriate response.
+    entry: support

@@ -4,7 +4,6 @@ import { request as httpRequest } from 'node:http'
 import { connect } from 'node:net'
 import { once } from 'node:events'
 import { Host } from '../composition/host.ts'
-import { Machine } from '../machine/machine.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { FaultStore } from './helpers.ts'
 import { Control } from '../machine/control/control.ts'
@@ -12,13 +11,15 @@ import { Bindings } from '../machine/control/bindings.ts'
 import { History } from '../machine/history/history.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import { ask, configuration, token } from './fixtures/server-bindings.ts'
+import {hostAgentMachine} from './fixtures/host-agent.ts'
 import type { Json } from '../machine/memory/value.ts'
 import type { Resource } from '../server/resource.ts'
 
 async function fixture(t: TestContext, store?: FaultStore, clientOrigin?: string, resources: readonly Resource[] = []) {
   const history = await History.open(store ?? new MemoryStore(), () => 'server-test')
-  const control = (await Control.open(history, new Bindings([ask]), new SystemClock(), 2))
-  const machine = new Machine(control)
+  const bindings = new Bindings([ask])
+  const control = await Control.open(history, bindings, new SystemClock(), 2)
+  const machine = await hostAgentMachine({history, control, bindings}, configuration.entry)
   const server = new Host(machine, { ...configuration, ...(clientOrigin ? { clientOrigin } : {}) }, new SystemClock(), resources)
   const url = await server.listen()
   t.after(async () => await server.close())
@@ -278,10 +279,11 @@ test('an uncertain HTTP start stops the server and does not dispatch unacknowled
 for (const method of ['GET', 'POST']) test(`a stalled ${method} resource stream releases its observer without cancelling computation`, { timeout: 16000 }, async t => {
   const content = 'x'.repeat(1_048_576)
   const history = await History.open(new MemoryStore(), () => 'slow-observer')
-  const control = await Control.open(history, new Bindings([{ ...ask,
+  const bindings = new Bindings([{ ...ask,
     step: () => ({ state: 'done', consume: [], calls: [], result: { status: 'completed', content: [] } }),
-  }]), new SystemClock(), 2)
-  const machine = new Machine(control)
+  }])
+  const control = await Control.open(history, bindings, new SystemClock(), 2)
+  const machine = await hostAgentMachine({history, control, bindings}, configuration.entry)
   let emitted = 0, disposed = false
   // A finite 12 MiB page can fit entirely in Windows TCP buffers. Produce on
   // demand until the transport really stalls, without accumulating a payload.

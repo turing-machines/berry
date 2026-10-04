@@ -1,6 +1,6 @@
 ---
 name: assistant
-description: Help with ongoing work, questions, notes, and files in the configured workspace.
+description: Process a conversation turn, select the appropriate tools or delegated task, and return a response through the conversation port.
 conversation: true
 model:
   select:

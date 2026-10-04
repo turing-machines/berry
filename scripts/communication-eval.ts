@@ -59,7 +59,7 @@ const open = async () => {
   const entry = native.exports.find(entry => entry.target === 'coordinator')!
   coordinator ??= await machine.start(entry.target, undefined, entry.permissions, limits)
   host = new Host(machine, {token, executionId: coordinator, entry,
-    exports: native.exports, limits: {calls: limits.calls, steps: limits.steps, concurrency: limits.concurrency, timeout: 3600000}}, clock, [communication.resource])
+    limits: {calls: limits.calls, steps: limits.steps, concurrency: limits.concurrency, timeout: 3600000}}, clock, [communication.resource])
   api = new Api({url: await host.listen(), token}, fetch)
 }
 // Event-driven completion: no inference polling and no repeated trace scraping.

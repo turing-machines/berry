@@ -1,5 +1,0 @@
-entry: task
-imports:
-  - name: environment
-    manifest: ../environment/berry.yaml
-    export: environment

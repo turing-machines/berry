@@ -8,6 +8,7 @@ import { Reset } from '../composition/reset.ts'
 import { History } from '../machine/history/history.ts'
 import { FileStore } from '../adapters/stores/file.ts'
 import { Machine } from '../machine/machine.ts'
+import {Agents} from '../machine/agents.ts'
 import { Control } from '../machine/control/control.ts'
 import { Bindings } from '../machine/control/bindings.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
@@ -16,6 +17,7 @@ import { ask, configuration, token } from './fixtures/server-bindings.ts'
 import { Api } from '../clients/shared/api.ts'
 import { Conversation } from '../clients/app/src/conversation.ts'
 import { address } from '../machine/memory/value.ts'
+import {hostAgentId, hostAgentMachine} from './fixtures/host-agent.ts'
 
 test('reset validates its machine before cleanup and releases the discarded database pages', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'berry-reset-pages-')), path = join(directory, 'machine.sqlite')
@@ -128,10 +130,13 @@ test('client reconciles a lost reset acknowledgement, clears its draft, and reje
   const chat = { ...ask, resume: () => null, step: () => ({ state: null, consume: [], calls: [], wait: true as const }) }
   let server: Host, url: string, generation = 0, posts = 0
   const start = async (port = 0) => {
-    const machine = new Machine((await Control.open((await History.open(new FileStore(state), () => 'http-reset')), new Bindings([chat]), clock, 2)))
+    const history = await History.open(new FileStore(state), () => 'http-reset'), bindings = new Bindings([chat])
+    const control = await Control.open(history, bindings, clock, 2)
+    const entry = {...configuration.entry, conversation: true as const}
+    const machine = await hostAgentMachine({history, control, bindings}, entry)
     generation = machine.generation
-    const executionId = await machine.start('ask', {}, [], { ...configuration.limits, deadline: clock.now() + 60000 })
-    server = new Host(machine, { ...configuration, entry: { ...configuration.entry, conversation: true }, executionId }, clock, [], () => reset.request(machine.id, machine.generation))
+    const executionId = await new Agents(machine, {entry, limits: {...configuration.limits, timeout: 60000}}, clock).start(hostAgentId('ask'), {}, 'reset-startup')
+    server = new Host(machine, {...configuration, entry, executionId}, clock, [], () => reset.request(machine.id, machine.generation))
     url = await server.listen(port)
   }
   await start()

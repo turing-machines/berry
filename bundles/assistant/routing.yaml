@@ -1,2 +1,2 @@
 # Independent routing evaluation; does not widen the application's public exports.
-entry: route_choice
+exports: [route_choice]

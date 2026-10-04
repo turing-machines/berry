@@ -208,7 +208,7 @@ prints a readiness JSON containing its URL. In another terminal:
 export BERRY_MACHINE_URL=http://127.0.0.1:8080
 npm run cli -- info
 npm run cli -- targets
-npm run cli -- build examples/echo/berry.yaml /tmp/echo-v1.bundle
+npm run cli -- build examples/echo/manifest.yaml /tmp/echo-v1.bundle
 npm run cli -- admit /tmp/echo-v1.bundle
 npm run cli -- prepare <content-root> --permissions '[]'
 npm run cli -- invoke <prepared-root> echo --request-id echo-v1-1 --input '{"name":"Ada"}'
@@ -226,12 +226,29 @@ The same machine operations serve external clients and its own development
 composition. CLI execution and observation never reopen the server's database.
 The graph, grants, journal and scheduler retain one owner.
 
-Native authoring starts with a YAML manifest beside the source files. The minimal
-application is `entry: echo`, where `echo` is a declared frontmatter name, not a
-filename. Optional `exports`, `imports`, `resources`, `interfaces` and `package`
-describe its public surface and retained content. Source scope is the manifest
-directory; Tool requirements are derived against the connected machine's catalog
-(or `build --catalog @targets.json` offline). No `main.md` convention is required.
+Native authoring starts with `manifest.yaml` beside the source files:
+
+```yaml
+package:
+  name: example/notebook
+  version: "1"
+agents:
+  notebook:
+    title: Notebook
+    description: Organize notes and answer questions about them.
+    entry: converse
+exports: [summarize]
+```
+
+The package owns public agent IDs, titles and descriptions. Each agent's `entry`
+names a local callable routine by its technical frontmatter name; the file may
+have any name. Public IDs stay stable when implementations change, and multiple
+agents may share a routine. `exports` exposes additional reusable definitions
+without listing them as agents. A package can contain agents, library exports,
+skills and resources together; omit `agents` for a library or data bundle.
+Source discovery stays inside the manifest directory. Tool requirements are
+derived against the connected machine's catalog (or `build --catalog
+@targets.json` offline). No `main.md` convention is required.
 
 Host assemblies select components and preinstalled applications in one package list:
 
@@ -251,7 +268,8 @@ This excerpt omits the remaining packages, callable declarations, models,
 permissions and limits; the complete default is `assemblies/assistant.yaml`.
 Package defaults apply unless `config` overrides them. `assemblies/packages.yaml`
 advertises available releases; only selected packages activate. Both applications
-are installed on a fresh machine; only its declared startup is opened. Existing
+are installed on a fresh machine; only its declared startup is opened. An assembly
+selects one of several agents with `entry: installation_id#agent_id`. Existing
 machines retain their saved package set, including removal tombstones, across
 distribution changes. Replacing source files does not update an accepted
 installation: build, prepare and explicitly select the new revision. The
@@ -268,11 +286,12 @@ version-checked edits through their existing owners.
 | `inspect`, `calls`, `read`, `value` | Observe execution, nested calls, port records and retained values. |
 | `select` | Version-checked installation selection for continued use in the launcher. |
 
-A source manifest names `routines`, `entry` (or null for a library), optional
-`exports`, external `requirements`, `imports`, `resources`, `interfaces` and
-distribution `package` metadata (`name`, `version`, optional `description`).
-Paths are relative to that manifest. Credentials, machine models, grants and
-execution budgets belong to the receiving environment.
+A source manifest may additionally declare `imports`, `resources` and
+`interfaces`. Paths are relative to it. Agent declarations require distribution
+`package` metadata (`name`, `version`, optional `description`); library metadata
+is optional. No root `entry`, source list or manual requirements list duplicates
+the declared agents and discovered source graph. Credentials, machine models,
+grants and execution budgets belong to the receiving environment.
 
 `pack` and `admit` accept a local file or HTTPS URL, `--format
 bundle|skill|agent-plugin`, optional `--package <JSON>` and `--integrity

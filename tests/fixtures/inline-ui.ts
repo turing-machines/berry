@@ -10,6 +10,7 @@ import {MemoryStore} from '../../adapters/stores/memory.ts'
 import {compositionLoader} from '../../composition/native.ts'
 import {buildComposition} from '../../native/build.ts'
 import {stateTools} from '../../machine/state.ts'
+import {packageBundle} from '../../machine/package.ts'
 import {Agents} from '../../machine/agents.ts'
 import {modelCalls} from './model-calls.ts'
 
@@ -76,7 +77,7 @@ port: {input: false, output: true, limits: {messages: 8, bytes: 65536, pending: 
 export default async (_, tools) => {
   return tools.show_ui(${JSON.stringify(publication)});
 }`}]
-  const chatRoot=await machine.prepare(buildComposition(sources,'inline',[],['show_ui','get_state','set_state']),grants)
+  const chatRoot=await machine.prepare(packageBundle(buildComposition(sources,'inline',[],['show_ui','get_state','set_state']), {name:'test/inline',version:'1'}, {inline:{title:'Inline form',description:'Conversation with an interactive form',entry:'inline'}}),grants)
   const entry=machine.installations.find(item=>item.root===chatRoot)!.installation.exports[0]!
   await machine.selectInstallation('inline',0,chatRoot)
   const limits={calls:40,steps:128,concurrency:2,timeout:180000}

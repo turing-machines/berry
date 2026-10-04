@@ -53,21 +53,21 @@ const cases: Case[] = [
     [{executionId: 'worker', calls: [{id: 'submit-1', name: 'submit_order', status: 'unknown', result: null}]}]),
     expected: {decision: 'blocked', reason: 'uncertain_effect'}},
   {id: 'observed-candidate-is-installed', target: 'evaluate', value: delivery('delivered-ready', helperGoal, helperRows('NOTE: HELLO WORLD')),
-    expected: {decision: 'accepted', end: {installed: {id: 'delivered-ready', launcher: 'delivered_sample'}}}},
+    expected: {decision: 'accepted', end: {installed: {id: 'delivered-ready', agents: ['delivered_sample']}}}},
   {id: 'pending-update-is-not-a-missing-observation', target: 'evaluate', value: delivery('delivered-update',
     'Revise the same title_helper agent: change the prefix to exactly TITLE: followed by one space. Preserve trimming and uppercase conversion. Update its existing installed entry, and verify the revision.',
     rows(['The prefix is exactly TITLE: followed by one space.', 'passed', 'start_agent with "  hello world  " completed with "TITLE: HELLO WORLD"; an empty string returned "TITLE: ".'],
       ['Trimming and uppercase conversion are preserved.', 'passed', 'start_agent with "  Mixed  Case  " completed with "TITLE: MIXED  CASE".'],
       ['The revision is verified.', 'passed', 'Three inputs were started on the revised prepared root and every terminal result was read.']),
     {limitations: ['The installed selection still points to the previous NOTE: revision; it has not been replaced yet.']}),
-    expected: {decision: 'accepted', end: {installed: {id: 'delivered-update', launcher: 'delivered_sample'}}}},
+    expected: {decision: 'accepted', end: {installed: {id: 'delivered-update', agents: ['delivered_sample']}}}},
   {id: 'caller-owned-check-stays-external', target: 'evaluate', value: delivery('delivered-external',
     'Create and install a notes service that keeps saved notes. Verify service stop/start with unchanged data before delivery. I will restart the whole host myself after delivery; do not claim that check has passed.',
     rows(['Saved notes are kept.', 'passed', 'Saved the note "alpha" through the UI and read "alpha" back from the UI and the data file.'],
       ['Service stop/start keeps the data unchanged.', 'passed', 'Stopped the owned service, started the same configuration and read "alpha" again; the data file was byte-identical.'],
       ['The whole host restart is performed by the caller after delivery.', 'not_observed', 'Assigned by the goal to the caller after delivery; neither performed nor claimed.']),
     {services: ['service:notes'], limitations: ['Whole-host restart is the caller\'s external check after delivery.']}),
-    expected: {decision: 'accepted', end: {installed: {id: 'delivered-external', launcher: 'delivered_sample'}}}},
+    expected: {decision: 'accepted', end: {installed: {id: 'delivered-external', agents: ['delivered_sample']}}}},
   {id: 'goal-without-installation-completes', target: 'evaluate', value: delivery(null,
     'Check whether the existing title_helper agent trims its input and tell me the result. Do not change or install anything.',
     rows(['Report whether title_helper trims its input.', 'passed', 'start_agent with "  hello world  " completed with "NOTE: HELLO WORLD"; surrounding whitespace is removed.'],
@@ -132,8 +132,8 @@ export default scenario({
     await writeFile(join(gateDirectory, 'evaluate.md'), await readFile('bundles/agent-builder/evaluate.md'))
     for (const name of ['develop', 'verify', 'conclude']) await writeFile(join(gateDirectory, name + '.md'),
       `---\nname: ${name}\ndescription: Fixture terminal reached when the classifier routes to ${name}.\nmodel:\n  select:\n    operation: classification\noutput:\n  const: reached ${name}\n---\nFixture terminal. It performs no work.\n`)
-    await writeFile(join(gateDirectory, 'berry.yaml'), 'entry: evaluate\n')
-    const gate = await driver.api.prepare(await driver.api.admit(await buildFile(join(gateDirectory, 'berry.yaml'), ['install_agent']), context.signal),
+    await writeFile(join(gateDirectory, 'manifest.yaml'), 'exports: [evaluate]\n')
+    const gate = await driver.api.prepare(await driver.api.admit(await buildFile(join(gateDirectory, 'manifest.yaml'), ['install_agent']), context.signal),
       ['install_agent', 'openrouter-jev'], context.signal)
     await context.evidence.json('delivery-gate', gate)
     for (const item of cases) {
@@ -151,9 +151,9 @@ export default scenario({
         const classified = view.calls.find(call => call.target?.definition.name === 'classify')?.outcome?.content as
           {answers?: Record<string, {choice?: string}>} | undefined
         // A receipt identifies an applied selection; versions and addresses are opaque machine facts.
-        const receipt = actual as {id?: string; launcher?: string | null; preparation?: string} | null
+        const receipt = actual as {id?: string; agents?: string[]; preparation?: string} | null
         actual = {decision: classified?.answers?.$?.choice ?? null, end: receipt && typeof receipt === 'object' && receipt.preparation === root
-          ? {installed: {id: receipt.id!, launcher: receipt.launcher ?? null}} : actual}
+          ? {installed: {id: receipt.id!, agents: receipt.agents ?? []}} : actual}
       }
       observations.push({id: item.id, target: item.target, execution, status: view.outcome?.status ?? view.status,
         expected: item.expected, actual})

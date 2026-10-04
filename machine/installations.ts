@@ -1,6 +1,6 @@
 import { compare } from '../utils/string.ts'
 import { hasKeys, isObject } from '../utils/object.ts'
-import { History } from './history/history.ts'
+import { History, type Transaction } from './history/history.ts'
 import { State, stateChange } from './history/state.ts'
 import { address, immutable, type Json } from './memory/value.ts'
 import { reference, isReference, type Reference } from './memory/memory.ts'
@@ -11,7 +11,7 @@ import { targetOf, type Binding } from './control/step.ts'
 import type { Target } from './control/call.ts'
 import { validateDefinition } from './control/tool-definition.ts'
 import { validatePort } from './ports/port.ts'
-import {packageContent, readPackage, type PackageDefinition} from './package.ts'
+import {packageContent, readPackage, type AgentDeclarations, type PackageDefinition} from './package.ts'
 import type {Resource} from './resources.ts'
 import type {InterfaceOffer} from './interfaces.ts'
 
@@ -31,7 +31,7 @@ export type Installation = Readonly<{
   exports: readonly Entry[]
   package?: Reference
 }>
-type Installed = Readonly<{ root: string; installation: Installation; package?: PackageDefinition; entry?: string; description: CompositionDescription; available: boolean; reason?: string }>
+type Installed = Readonly<{ root: string; installation: Installation; package?: PackageDefinition; agents: AgentDeclarations; description: CompositionDescription; available: boolean; reason?: string }>
 type Observed = Readonly<{ installation: Installation; package?: PackageDefinition; description?: CompositionDescription; reason?: string; warning?: string }>
 
 function resourceWarning(bindings: readonly Binding[]): string | undefined {
@@ -39,12 +39,22 @@ function resourceWarning(bindings: readonly Binding[]): string | undefined {
   return absent.length ? 'Work may be incomplete. Unavailable resources: ' + absent.join(', ') + '. Available capabilities remain usable; missing operations refuse before dispatch.' : undefined
 }
 
-function describe(load: CompositionLoader, read: (ref: string) => Json, installation: Installation): {description: CompositionDescription} {
+function describe(load: CompositionLoader, read: (ref: string) => Json, installation: Installation, packaged?: PackageDefinition): {description: CompositionDescription} {
   const description = immutable(load.describe?.(read, installation.composition.$ref) ?? {})
   if (description.entry !== undefined && !installation.exports.some(entry => entry.name === description.entry)) throw new Error('Composition entry is not a prepared export')
+  for (const [id, agent] of Object.entries(packaged?.agents ?? {})) if (!installation.exports.some(entry => entry.name === agent.entry)) {
+    throw new Error(`Agent ${JSON.stringify(id)} requires a prepared callable export: ${agent.entry}`)
+  }
   return {description}
 }
 export type InstallationSelection = Readonly<{ id: string; version: number; root: string | null; preparation?: string }>
+
+export function readAgentManifestMigration(value: Json): Readonly<{completed: boolean; unnamed: readonly Reference[]}> {
+  if (value === null) return {completed: false, unnamed: []}
+  if (!isObject(value) || !hasKeys(value, ['completed', 'unnamed']) || typeof value.completed !== 'boolean'
+    || !Array.isArray(value.unnamed) || value.unnamed.some(item => !isReference(item))) throw new Error('Invalid agent manifest migration record')
+  return immutable(value) as Readonly<{completed: boolean; unnamed: readonly Reference[]}>
+}
 
 function readInstallation(value: Json): Installation {
   const data = immutable(value) as Installation
@@ -127,14 +137,14 @@ export class Installations {
   }
 
   async bind(load: CompositionLoader): Promise<void> {
-    await this.#history.transaction(async () => {
+    await this.#history.transaction(async transaction => {
       if (this.#load) throw new Error('Composition loader is already configured')
       const candidates = new Bindings(this.#bindings.implementations)
       const observations = new Map<string, Observed>()
       for (const [root, observed] of this.#installed) {
         const {installation} = observed
         const content = await this.#history.load(installation.composition.$ref)
-        const projection = describe(load, ref => content.get(ref), installation)
+        const projection = describe(load, ref => content.get(ref), installation, observed.package)
         try {
           const missing = installation.bindings.filter(target => target.kind === 'tool' && installation.permissions.includes(target.id) && !candidates.has(target.id))
             .map(target => ({id: target.id, version: target.version, ...(target.port ? {port: target.port} : {}), tool: new UnavailableTool(target)}))
@@ -157,6 +167,7 @@ export class Installations {
       }
       this.#bindings.prepare(candidates.implementations)()
       for (const [root, observed] of observations) this.#installed.set(root, observed)
+      await this.#migrateAgentDeclarations(transaction)
       this.#load = load
       this.#entries = undefined
     })
@@ -167,12 +178,53 @@ export class Installations {
       const reason = this.#load ? observed.reason : 'Composition loader is not configured'
       const message = reason ?? observed.warning
       const description = observed.description ?? {}
-      return Object.freeze({ root, installation: observed.installation, description, ...(observed.package ? {package: observed.package} : {}), ...(description.entry === undefined ? {} : {entry: description.entry}),
+      return Object.freeze({ root, installation: observed.installation, description, agents: observed.package?.agents ?? {}, ...(observed.package ? {package: observed.package} : {}),
         available: reason === undefined, ...(message === undefined ? {} : { reason: message }) })
     }))
   }
 
   get selections(): readonly InstallationSelection[] { return this.#selected ??= Object.freeze([...this.#selections.values()]) }
+
+  // Upgrade only selections present at the first opening of this contract.
+  // The original content, accepted bindings, grants and executions stay exact;
+  // subsequent builds and selections have no routine-to-agent fallback.
+  async #migrateAgentDeclarations(transaction: Transaction): Promise<void> {
+    let marker = await this.#state.get('machine.migrations', 'agent-manifests')
+    const progress = readAgentManifestMigration(marker.value)
+    if (progress.completed) return
+    const unnamed = [...progress.unnamed]
+    // Validate every deterministic conversion before admitting the first one.
+    const upgrades = [...this.#selections.values()].flatMap(selection => {
+      const previous = selection.preparation && this.#installed.get(selection.preparation)
+      if (!previous || previous.package?.agents || !previous.description?.entry) return []
+      const entry = previous.installation.exports.find(entry => entry.name === previous.description!.entry)!
+      const definition = previous.installation.bindings.find(binding => binding.id === entry.target)!.definition
+      const packaged = readPackage({...previous.package,
+        name: previous.package?.name ?? `local/agent-${address(selection.id).slice(7, 23)}`,
+        version: previous.package?.version ?? '1', implementation: 'package-v1', content: previous.installation.composition,
+        agents: {[entry.name]: {title: definition.title ?? definition.name, description: definition.description, entry: entry.name}}})
+      const packageRoot = address(packaged), installation = readInstallation({...previous.installation, package: reference(packageRoot)} as Json)
+      const preparation = address(installation)
+      return [{selection, previous, packaged, packageRoot, installation, preparation}]
+    })
+    for (const {selection, previous, packaged, packageRoot, installation, preparation} of upgrades) {
+      if (!previous.package && !unnamed.some(item => isReference(item) && item.$ref === packageRoot)) unnamed.push(reference(packageRoot))
+      const accepted = this.#installed.has(preparation)
+      const writes = [
+        ...(!accepted ? [{namespace: 'installations', key: preparation, version: 0, value: reference(preparation)}] : []),
+        {namespace: 'selected.installations', key: selection.id, version: selection.version,
+          value: {content: reference(packageRoot), preparation: reference(preparation)}},
+        {namespace: 'machine.migrations', key: 'agent-manifests', version: marker.version, value: {completed: false, unnamed}},
+      ]
+      const results = await this.#state.commitBatch(transaction, writes, [packaged, installation] as Json[])
+      marker = results.at(-1)!
+      const selected = results.at(-2)!
+      this.#installed.set(preparation, {...previous, installation, package: packaged})
+      this.#selections.set(selection.id, immutable({id: selection.id, version: selected.version, root: packageRoot, preparation}))
+    }
+    await this.#state.commit(transaction, 'machine.migrations', 'agent-manifests', marker.version, {completed: true, unnamed})
+    this.#selected = undefined
+  }
 
   #selectedPreparation(root: string): Readonly<{root: string; preparation: string}> {
     const prepared = this.#installed.get(root)
@@ -180,18 +232,15 @@ export class Installations {
     return {root: prepared.installation.package?.$ref ?? prepared.installation.composition.$ref, preparation: root}
   }
 
-  // A composition that declares an entry is runnable; selected as content it
-  // would list no launcher, which a builder once did by naming a preparation's
-  // composition root instead of the preparation. Content-only selection is
-  // for libraries and data, which declare no entry.
-  async #refuseRunnableContent(root: string, packaged: PackageDefinition | undefined): Promise<void> {
-    const content = packaged?.content.$ref ?? root
-    const value = await this.#history.value(content).catch(() => undefined)
-    if (!isObject(value) || value.implementation !== 'composition-v1' || typeof value.entry !== 'string') return
-    const prepared = [...this.#installed].filter(([, item]) => item.installation.composition.$ref === content).map(([id]) => id)
-    throw new Error(`Root ${root} is the composition content of a runnable composition with entry "${value.entry}"; selecting content installs no launcher. `
+  // Declaring public agents requires an accepted preparation. Ordinary callable
+  // libraries remain selectable content and never acquire an inferred launcher.
+  #refuseRunnableContent(packaged: PackageDefinition | undefined): void {
+    if (!packaged?.agents) return
+    const root = address(packaged)
+    const prepared = [...this.#installed].filter(([, item]) => item.installation.package?.$ref === root).map(([id]) => id)
+    throw new Error(`Package ${packaged.name} declares public agents; selecting content installs no launcher. `
       + (prepared.length ? `Install its accepted preparation instead: ${prepared.join(', ')}.` : 'Prepare it first and install the prepared root from that receipt.')
-      + ' A content-only library declares entry: null.')
+      + ' Libraries expose exports without declaring agents.')
   }
 
   async #package(root: string): Promise<PackageDefinition | undefined> {
@@ -207,11 +256,18 @@ export class Installations {
     const target = root !== null && this.#installed.has(root) ? this.#selectedPreparation(root) : {root}
     if (target.root !== null) reference(target.root)
     const packaged = target.root === null ? undefined : await this.#package(target.root)
-    if (target.root !== null && !('preparation' in target)) await this.#refuseRunnableContent(target.root, packaged)
+    if (target.root !== null && !('preparation' in target)) this.#refuseRunnableContent(packaged)
     const current = this.#selections.get(id)
     if (target.root !== null && current?.root) {
       const previous = await this.#package(current.root)
-      if (previous && packaged?.name !== previous.name) throw new Error('An installed package update must retain its distribution name; use a separate selection for another package')
+      if (previous && packaged?.name !== previous.name) {
+        const migration = await this.#state.get('machine.migrations', 'agent-manifests')
+        const unnamed = readAgentManifestMigration(migration.value).unnamed.some(root => root.$ref === current.root)
+        // A historical unnamed installation can adopt its first distribution
+        // identity explicitly. The exact retained migration witness limits this
+        // exception; selecting a named release restores ordinary name checking.
+        if (!packaged || !unnamed) throw new Error('An installed package update must retain its distribution name; use a separate selection for another package')
+      }
     }
     return target
   }
@@ -251,7 +307,7 @@ export class Installations {
       const content = packageContent(ref => memory.get(ref), root)
       const bound = this.#load(ref => memory.get(ref), content.root, grants, Object.freeze(this.#bindings.implementations))
       const installed = description(content.root, grants, bound, content.package ? root : undefined), id = memory.put(installed)
-      const projection = describe(this.#load, ref => memory.get(ref), installed)
+      const projection = describe(this.#load, ref => memory.get(ref), installed, content.package)
       const publish = this.#bindings.prepare(bound.bindings)
       if (!this.#installed.has(id)) await this.#state.commit(transaction, 'installations', id, 0, reference(id),
         Array.from(memory.closure(id), ref => memory.get(ref)))

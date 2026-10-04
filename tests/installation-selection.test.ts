@@ -7,6 +7,7 @@ import {History} from '../machine/history/history.ts'
 import {State} from '../machine/history/state.ts'
 import {Memory, reference} from '../machine/memory/memory.ts'
 import {exportBundle} from '../machine/memory/bundle.ts'
+import {packageBundle} from '../machine/package.ts'
 import {Control} from '../machine/control/control.ts'
 import {Bindings, UnavailableBinding} from '../machine/control/bindings.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
@@ -18,7 +19,8 @@ const clock = new TestClock()
 const limits = {calls: 16, steps: 64, concurrency: 2, timeout: 60000}
 const bytes = (revision: string) => {
   const memory = new Memory(), root = memory.put({revision})
-  return exportBundle(memory, root)
+  return packageBundle(exportBundle(memory, root), {name: 'test/diary', version: '1'}, revision === 'library' ? undefined
+    : {entry: {title: 'Calorie Diary', description: revision, entry: 'entry'}})
 }
 // A small independent root interpreter; no native format, code worker or model.
 const load: CompositionLoader = (read, root) => {
@@ -38,7 +40,7 @@ test('historical preparation selections reopen as separate content and preparati
   const machine = await compose(new MemoryStore(), [], 1, {load, clock})
   t.after(() => machine.close())
   const prepared = await machine.prepare(bytes('historical'), [])
-  const content = machine.installations[0]!.installation.composition.$ref
+  const content = machine.installations[0]!.installation.package!.$ref
   const saved = await machine.state!.set('selected.installations', 'historical', 0, reference(prepared))
   const snapshot = await machine.export()
   const restored = await compose(new MemoryStore(), [], 1, {load, clock, bundle: snapshot})
@@ -159,7 +161,7 @@ test('competing and failed selection commits never silently replace a chosen rev
     await machine.close()
     const restored = await compose(new MemoryStore(await Array.fromAsync(store.read())), [], 1, {load, clock})
     t.after(() => restored.close())
-    assert.equal(restored.selections.find(item => item.id === 'diary')!.root, after ? machine.installations.find(item => item.root === first)!.installation.composition.$ref : current.root)
+    assert.equal(restored.selections.find(item => item.id === 'diary')!.root, after ? machine.installations.find(item => item.root === first)!.installation.package!.$ref : current.root)
   }
 })
 

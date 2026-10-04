@@ -3,13 +3,14 @@ import type { Clock } from './control/clock.ts'
 import type { Limits } from './control/limits.ts'
 import type { ExecutionView } from './control/execution.ts'
 import { address, immutable, type Json } from './memory/value.ts'
-import { isObject } from '../utils/object.ts'
+import { hasKeys, isObject } from '../utils/object.ts'
+import { isReference, reference } from './memory/memory.ts'
+import type { AgentDeclaration } from './package.ts'
 
-type PublicEntry = Readonly<{ target: string; permissions: readonly string[]; conversation?: true }>
-type ListedEntry = PublicEntry & Readonly<{ definition: Machine['targets'][number]['definition']; available: boolean; reason?: string; selection?: Machine['selections'][number] }>
+type PublicEntry = Readonly<{ target: string; permissions: readonly string[]; conversation?: true; origin?: Json }>
+type ListedEntry = PublicEntry & AgentDeclaration & Readonly<{name: string; origin: Json; available: boolean; reason?: string; selection: Machine['selections'][number]}>
 export type Configuration = Readonly<{
   entry?: PublicEntry | undefined
-  exports?: readonly PublicEntry[]
   limits: Omit<Limits, 'deadline'> & Readonly<{ timeout: number }>
   executionId?: string
 }>
@@ -20,7 +21,6 @@ export class Agents {
   readonly #machine: Machine
   readonly #clock: Clock
   readonly #configuration: Configuration
-  #targets: Machine['targets'] | undefined
   #installations: Machine['installations'] | undefined
   #selections: Machine['selections'] | undefined
   #entries = new Map<string, ListedEntry>()
@@ -35,32 +35,26 @@ export class Agents {
     this.#clock = clock
   }
   get entry(): string | undefined {
-    const target = this.#configuration.entry?.target
-    return target === undefined ? undefined : [...this.#public()].find(([, entry]) => entry.target === target)?.[0]
+    const configured = this.#configuration.entry
+    return configured === undefined ? undefined : [...this.#public()].find(([, entry]) => configured.origin === undefined
+      ? entry.target === configured.target : address(entry.origin) === address(configured.origin))?.[0]
   }
 
   #public() {
-    const configured = this.#machine.targets, installed = this.#machine.installations, selections = this.#machine.selections
-    if (this.#targets === configured && this.#installations === installed && this.#selections === selections) return this.#entries
-    const targets = new Map(configured.map(target => [target.id, target]))
+    const installed = this.#machine.installations, selections = this.#machine.selections
+    if (this.#installations === installed && this.#selections === selections) return this.#entries
     const entries = new Map<string, ListedEntry>()
-    for (const entry of [...(this.#configuration.entry ? [this.#configuration.entry] : []), ...(this.#configuration.exports ?? [])]) {
-      // Prepared applications derive membership from selections. A startup
-      // pointer cannot keep an application installed after its removal.
-      if (installed.some(item => item.installation.exports.some(candidate => candidate.target === entry.target))) continue
-      const target = targets.get(entry.target)
-      if (target) entries.set(target.id, { ...entry, definition: target.definition, available: true })
-    }
     for (const selection of selections) {
       const selected = installed.find(item => item.root === selection.preparation)
       if (!selected) continue
       const {installation, available, reason} = selected
-      const entry = installation.exports.find(entry => entry.name === selected.entry)
-      if (entry) entries.set(`installation:${address([selection.id, entry.name]).slice(7)}`, {...entry, selection,
-        definition: installation.bindings.find(target => target.id === entry.target)!.definition, available,
-        ...(reason === undefined ? {} : { reason })})
+      for (const [name, agent] of Object.entries(selected.agents)) {
+        const entry = installation.exports.find(entry => entry.name === agent.entry)!
+        entries.set(`installation:${address([selection.id, name]).slice(7)}`, {...entry, ...agent, name, selection,
+          origin: {preparation: reference(selected.root), agent: name, selection: selection.id}, available,
+          ...(reason === undefined ? {} : { reason })})
+      }
     }
-    this.#targets = configured
     this.#installations = installed
     this.#selections = selections
     this.#entries = entries
@@ -68,7 +62,7 @@ export class Agents {
   }
 
   current(target: string): string | undefined {
-    const initial = (this.#public().get(target)?.target === this.#configuration.entry?.target ? this.#configuration.executionId : undefined)
+    const initial = (target === this.entry ? this.#configuration.executionId : undefined)
       ?? this.#machine.queries.request(`conversation:${address(target).slice(7)}`)
     return initial === undefined ? undefined : this.#machine.queries.latest(initial)
   }
@@ -76,7 +70,7 @@ export class Agents {
   list() {
     return [...this.#public()].map(([id, entry]) => {
       const executionId = this.current(id)
-      return { id, target: entry.target, name: entry.definition.name, ...(entry.definition.title === undefined ? {} : {title: entry.definition.title}), description: entry.definition.description,
+      return { id, target: entry.target, name: entry.name, title: entry.title, description: entry.description,
         ...(entry.selection ? {selection: entry.selection} : {}),
         available: entry.available, ...(entry.reason === undefined ? {} : { reason: entry.reason }),
         conversation: entry.conversation === true, ...(executionId ? { executionId, instanceId: this.#machine.queries.first(executionId) } : {}) }
@@ -93,21 +87,40 @@ export class Agents {
       || /^(conversation|instance):[a-f0-9]{64}$/.test(execution.requestId ?? '')
   }
 
-  #retained(target: string) {
-    for (const {installation, available, reason} of this.#machine.installations) {
-      const entry = installation.exports.find(entry => entry.target === target)
-      if (entry) return {...entry, available, ...(reason === undefined ? {} : {reason})}
+  #retained(initial: ExecutionView) {
+    const target = initial.target.id, origin = initial.origin
+    if (origin !== undefined) {
+      if (!isObject(origin) || !hasKeys(origin, ['preparation', 'agent'], ['selection']) || !isReference(origin.preparation!)
+        || typeof origin.agent !== 'string' || origin.selection !== undefined && typeof origin.selection !== 'string') return
+      const preparation = origin.preparation
+      const installed = this.#machine.installations.find(item => item.root === preparation.$ref)
+      const agent = installed && Object.hasOwn(installed.agents, origin.agent) ? installed.agents[origin.agent] : undefined
+      const entry = agent && installed!.installation.exports.find(entry => entry.name === agent.entry)
+      const binding = installed?.installation.bindings.find(binding => binding.id === target)
+      if (!entry || entry.target !== target || address(binding) !== address(initial.target)
+        || address(entry.permissions) !== address(initial.permissions)) return
+      return {...entry, name: origin.agent, title: agent!.title, description: agent!.description,
+        available: installed!.available, ...(installed!.reason === undefined ? {} : {reason: installed!.reason})}
     }
-    const configured = [this.#configuration.entry, ...(this.#configuration.exports ?? [])].find(entry => entry?.target === target)
-    return configured ? {...configured, available: this.#machine.targets.some(item => item.id === target)} : undefined
+    // Older openings and explicitly opened technical exports retain their own
+    // recorded definition. Never borrow presentation from a newer package.
+    for (const {installation, available, reason} of this.#machine.installations) {
+      const entry = installation.exports.find(entry => entry.target === target
+        && address(entry.permissions) === address(initial.permissions)
+        && address(installation.bindings.find(binding => binding.id === target)) === address(initial.target))
+      if (entry) return {...entry, ...initial.target.definition, available, ...(reason === undefined ? {} : {reason})}
+    }
+    const configured = this.#configuration.entry?.target === target ? this.#configuration.entry : undefined
+    return configured ? {...configured, permissions: initial.permissions, ...initial.target.definition,
+      available: this.#machine.targets.some(item => address(item) === address(initial.target))} : undefined
   }
 
   instance(id: string) {
     const initial = this.#machine.inspect(id)
-    const entry = this.#retained(initial.target.id)
+    const entry = this.#retained(initial)
     if (!this.#opened(initial)) throw new Error('Unknown public agent instance')
     const execution = this.#machine.inspect(this.#machine.queries.latest(id))
-    const definition = initial.target.definition
+    const definition = entry ?? initial.target.definition
     const available = entry?.available === true
     const continuable = available && this.#machine.canResume(execution.id)
     const reason = !available ? (entry && 'reason' in entry ? entry.reason : undefined) ?? 'Recorded agent binding is unavailable'
@@ -118,7 +131,11 @@ export class Agents {
     const status = !execution.outcome ? execution.status as 'running' | 'idle'
       : !available ? 'unknown' as const
       : continuable ? 'idle' as const : 'terminated' as const
+    const origin = initial.origin
+    const agentId = entry && isObject(origin) && typeof origin.selection === 'string' && typeof origin.agent === 'string'
+      ? `installation:${address([origin.selection, origin.agent]).slice(7)}` : undefined
     return immutable({ id, target: initial.target.id, name: definition.name, description: definition.description,
+      ...(agentId === undefined ? {} : {agentId}),
       ...(definition.title === undefined ? {} : {title: definition.title}),
       executionId: execution.id, conversation: entry?.conversation === true,
       ...(reason === undefined ? {} : {reason}),
@@ -172,7 +189,7 @@ export class Agents {
   async open(target: string): Promise<string> {
     const entry = this.#accepted(target)
     if (!entry.conversation) throw new Error('Agent does not expose a conversation')
-    return this.current(target) ?? this.#machine.start(entry.target, undefined, entry.permissions, this.#limits(), `conversation:${address(target).slice(7)}`)
+    return this.current(target) ?? this.#machine.start(entry.target, undefined, entry.permissions, this.#limits(), `conversation:${address(target).slice(7)}`, entry.origin)
   }
   async start(target: string, input: Json | undefined, requestId: string): Promise<string> {
     if (!/^[a-zA-Z0-9._:-]{1,128}$/.test(requestId)) throw new Error('Invalid instance request ID')
@@ -184,14 +201,14 @@ export class Agents {
       return initial.id
     }
     const entry = this.#accepted(target)
-    return this.#machine.start(entry.target, input, entry.permissions, this.#limits(), request)
+    return this.#machine.start(entry.target, input, entry.permissions, this.#limits(), request, entry.origin)
   }
   startEntry(input: Json | undefined, requestId: string): Promise<string> {
     if (!this.entry) throw new Error('No default entry is selected; invoke an explicit prepared export')
     return this.start(this.entry, input, requestId)
   }
   resume(id: string): Promise<string> {
-    const previous = this.#machine.inspect(id), entry = this.#retained(previous.target.id)
+    const entry = this.#retained(this.#machine.inspect(this.#machine.queries.first(id)))
     this.instance(this.#machine.queries.first(id))
     if (!entry || !this.#machine.canResume(id)) throw new Error('Instance does not support continuation')
     if (!entry.available) throw new Error('Agent is unavailable')

@@ -1,5 +1,0 @@
-entry: workspace-task
-imports:
-  - name: compaction
-    manifest: ../compaction/berry.yaml
-    export: compaction
