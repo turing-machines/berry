@@ -150,9 +150,10 @@ export class DesktopSession {
     const usage = this.#accountedApi && this.#config.executionProfile ? await this.#accountedApi.resource('usage', AbortSignal.timeout(5000)).catch(() => undefined) : undefined
     const app = this.#application; this.#application = undefined; this.#page = undefined
     if (app) {
-      await this.evidence.json(`close/${this.#launches}`, {at: Date.now(), pid: app.process().pid, machineUrl: this.#api?.url})
+      const pid = app.process().pid
+      await this.evidence.json(`close/${this.#launches}`, {at: Date.now(), pid, machineUrl: this.#api?.url})
       await app.close()
-      await this.evidence.json(`closed/${this.#launches}`, {at: Date.now(), pid: app.process().pid})
+      await this.evidence.json(`closed/${this.#launches}`, {at: Date.now(), pid})
     }
     if (usage) await writeJson(join(this.#config.directory, 'usage.json'), {at: new Date().toISOString(), finalized: true, usage})
   }
