@@ -318,6 +318,9 @@ shared_conversation`}], null, ['shared_conversation']), {name: 'test/shared-agen
   assert.equal(client.snapshot().agentId, editor.id)
   assert.equal(client.snapshot().draft.text, 'Editor draft')
   assert.equal(selectedAgent(client.snapshot())!.title, 'Copy Editor')
+  // Reopening drives retained positions before they wait for input again.
+  // Observe read-only selection only after that independent work has settled.
+  await until(() => [coachInstance, editorInstance].every(id => fixture.machine.inspect(id).status === 'idle'))
   const before = fixture.machine.revision
   await client.selectInstance(coachInstance)
   assert.equal(client.snapshot().agentId, coach.id)
