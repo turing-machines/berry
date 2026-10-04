@@ -1016,13 +1016,12 @@ Step contract, not the Markdown directory loader.
 The protected `berry/` directory is read-only legacy reference. The new sources
 neither import it nor invoke its build tools.
 
-New Berry Cloud development lives in the private [`cloud/`](cloud/README.md)
-submodule. Its [internal foundation](cloud/docs/FOUNDATION.md) provides account
+Berry Cloud lives in the private [`cloud/`](cloud/README.md) submodule, backed by
+`turing-machines/berry-cloud`. Its [internal foundation](cloud/docs/FOUNDATION.md) provides account
 and machine enrollment, shared resource budgets for local and hosted machines,
 and concurrent server placement. Desktop enrollment allocates no hosted compute
 or disk. Public signup, payments, provider dispatch and real hosted execution
-remain integration work; this is not a production deployment. The original
-`berry/cloud/` submodule remains an unchanged historical reference.
+remain integration work; this is not a production deployment.
 
 The port witnesses run with
 `npm test -- tests/streams.test.ts tests/ports.test.ts tests/ports-http.test.ts`. They exercise a real

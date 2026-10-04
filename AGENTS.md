@@ -160,13 +160,14 @@ current startup selection is unavailable or removed; a live host pointer is not
 its membership owner.
 The controlled Windows witness is evals/scenarios/client-navigation.ts.
 
-Cloud project boundary (2026-10-04): the user requires a new primary private
-submodule at `cloud/`, backed by `turing-machines/berry-cloud-next`. Develop the
-new Berry Cloud there for both hosted machines and local machines using paid
-cloud resources, initially for the United States and Europe. Keep `berry/cloud/`
-and its original repository unchanged as a read-only reference for useful
-decisions and failure history. Do not import the legacy implementation into new
-cloud code. Keep private research and economics inside the private submodule.
+Cloud project boundary (2026-10-04): Berry Cloud lives in the private `cloud/`
+submodule, backed by `turing-machines/berry-cloud`. Use the product name Berry
+Cloud and the repository name berry-cloud without generational suffixes or a
+two-project narrative. Support hosted machines and local machines using paid
+cloud resources, initially for the United States and Europe. The pinned
+`berry/cloud/` checkout remains read-only; both paths refer to the same repository
+at their respective revisions. Do not import reference code into Cloud runtime
+or build paths. Keep private research and economics inside the private submodule.
 The cloud foundation now includes internal PostgreSQL account/enrollment,
 shared resource reservations and settlement, and concurrent fleet placement.
 Desktop signup must create a local enrollment without hosted compute or disk;
