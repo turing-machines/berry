@@ -1,3 +1,5 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
@@ -21,7 +23,7 @@ const directory = mkdtempSync(join(tmpdir(), 'berry-browser-diagnostics-'))
 console.log(directory)
 const connection = 'openrouter-deepseek-flash-non-thinking'
 let requests = 0, allowance = 0
-const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'), {openrouter: process.env.OPENROUTER_API_KEY}, (url, init) => {
+const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], {openrouter: process.env.OPENROUTER_API_KEY}, (url, init) => {
   assert.equal(JSON.parse(String(init?.body)).model, 'deepseek/deepseek-v4-flash')
   if (requests >= allowance) return Promise.resolve(new Response(JSON.stringify({error: {message: 'Browser diagnostics model allowance exceeded'}}), {status: 400, headers: {'content-type': 'application/json'}}))
   requests++

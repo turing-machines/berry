@@ -5,7 +5,6 @@ import type {Workspace} from '../adapters/workspace/workspace.ts'
 import type {SecretResolver, SecretKeyProtection} from '../machine/secrets.ts'
 import type {Clock} from '../machine/control/clock.ts'
 import type {SandboxConfiguration} from './sandbox/contract.ts'
-import type {ModelProvider} from '../machine/models/provider.ts'
 import type {BindingContext} from './contracts.ts'
 
 // Foundational host facilities plus a consumer-only, installation-scoped resolver.
@@ -26,6 +25,5 @@ export type ComponentHost = Readonly<{
 
 export interface ComponentType {
   readonly package: ComponentPackage
-  readonly providers?: readonly ModelProvider[]
   new(host: ComponentHost, installation: ComponentRecord, dependencies: ReadonlyMap<string, Component<ComponentContribution>>): Component<ComponentContribution>
 }

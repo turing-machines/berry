@@ -1,3 +1,5 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -14,7 +16,7 @@ import { setup, limits } from './helpers.ts'
 
 const models: typeof configuredModels = (source, keys, send) => configuredModels(source, keys, send, ['openrouter-minimax-m3', 'openrouter-minimax-m3-stream'])
 
-const source = readFileSync(new URL('../assemblies/models.yaml', import.meta.url), 'utf8')
+const source = [new OpenRouterComponent(), new AnthropicComponent()]
 const failed = JSON.parse(readFileSync(new URL('./fixtures/minimax-tool-text.json', import.meta.url), 'utf8'))
 const selection = (stream: boolean) => ({ select: { operation: 'generation' as const, interaction: stream ? 'stream' as const : 'request' as const } })
 const needs = { operation: 'generation' as const, tools: true, structured_output: false }

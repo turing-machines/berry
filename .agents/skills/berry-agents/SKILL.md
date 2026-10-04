@@ -43,7 +43,8 @@ provider connections need credentials in the host environment.
 
 Inspect `npm run cli -- info` and `npm run cli -- targets` before choosing Tools.
 For supported model descriptors/settings, consult the selected assembly and
-`assemblies/models.yaml`. Preparation is the authoritative compatibility check.
+the installed provider's descriptions (`components/openrouter/models.yaml` or
+`components/anthropic/models.yaml` for shipped providers). Preparation is the authoritative compatibility check.
 A retained old preparation keeps its accepted bindings and grants.
 
 ## Author and build

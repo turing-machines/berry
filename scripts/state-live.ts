@@ -1,5 +1,7 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import {mkdtempSync, writeFileSync} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { models } from '../composition/models.ts'
@@ -12,7 +14,7 @@ if (!process.env.OPENROUTER_API_KEY) throw new Error('OPENROUTER_API_KEY is requ
 const directory = mkdtempSync(join(tmpdir(), 'berry-state-live-'))
 console.log(directory)
 let requests = 0
-const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'), {openrouter: process.env.OPENROUTER_API_KEY}, (url, init) => {
+const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], {openrouter: process.env.OPENROUTER_API_KEY}, (url, init) => {
   assert.equal(JSON.parse(String(init?.body)).model, 'deepseek/deepseek-v4-flash')
   assert.ok(++requests <= 10, 'State acceptance request allowance exceeded')
   return fetch(url, init)

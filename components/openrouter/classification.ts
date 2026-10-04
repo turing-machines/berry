@@ -28,7 +28,7 @@ export class OpenRouterClassification implements Classification {
 
   constructor(descriptor: ClassificationDescriptor, key: string, send: typeof fetch, clock: Clock) {
     if (!key) throw new Error('OpenRouter API key is required')
-    if (descriptor.provider !== 'openrouter' || descriptor.operation !== 'classification' || descriptor.interaction !== 'request'
+    if (descriptor.operation !== 'classification' || descriptor.interaction !== 'request'
       || descriptor.input_modalities.join() !== 'text' || descriptor.output_modalities.join() !== 'decisions'
       || Object.keys(descriptor.settings.properties ?? {}).length) throw new Error('Unsupported System One connection')
     this.#descriptor = immutable(descriptor)

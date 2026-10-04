@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join} from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { DatabaseSync } from 'node:sqlite'
 import { stringify } from 'yaml'
@@ -34,8 +34,8 @@ try {
   writeFileSync(join(directory, 'manifest.yaml'), stringify({package: {name: 'test/server-check', version: '1'},
     agents: {'server-check': {title: 'Server check', description: 'Check HTTP media, tools and streaming.', entry: 'server-check'}}}))
   writeFileSync(join(directory, 'assembly.yaml'), stringify({
-    models: { catalog: resolve('assemblies/models.yaml'), connections: ['openrouter-haiku-stream'] },
-    capabilities: ['word-count'], packages: [{id: 'server-check', package: './manifest.yaml'}], entry: 'server-check',
+    models: { preference: ['openrouter-haiku-stream'] },
+    capabilities: ['word-count'], packages: [{package: 'berry/openrouter@2'}, {id: 'server-check', package: './manifest.yaml'}], entry: 'server-check',
     permissions: ['openrouter-haiku-stream', 'word-count'], limits: { calls: 6, steps: 16, concurrency: 2, timeout: 60000 },
   }))
   const bytes = await buildAssembly(join(directory, 'assembly.yaml'))

@@ -1,16 +1,17 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {readFileSync} from 'node:fs'
 import {History} from '../machine/history/history.ts'
 import {State} from '../machine/history/state.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {Usage} from '../machine/usage.ts'
 import {modelCost, addUSD, atLeastUSD} from '../machine/models/cost.ts'
 import {ModelCatalog} from '../machine/models/catalog.ts'
-import {parseModelCatalog} from '../composition/models.ts'
+import {describeModels} from '../composition/models.ts'
 import type {Tool} from '../machine/control/tool.ts'
 
-const catalog = parseModelCatalog(readFileSync(new URL('../assemblies/models.yaml', import.meta.url), 'utf8'))
+const catalog = describeModels([new OpenRouterComponent(), new AnthropicComponent()])
 const descriptor = catalog.models.find(d => d.connection === 'openrouter-gpt-6-luna')!
 const call = (id: string) => ({id, signal: new AbortController().signal})
 const response = {isError: false, content: {usage: {prompt_tokens: 1000000, completion_tokens: 0}}}

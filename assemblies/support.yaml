@@ -1,6 +1,5 @@
 models:
-  catalog: models.yaml
-  connections:
+  preference:
     - openrouter-haiku
     - openrouter-jev
 entry: support

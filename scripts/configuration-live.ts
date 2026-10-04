@@ -1,5 +1,7 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import assert from 'node:assert/strict'
-import {mkdtempSync, readFileSync, writeFileSync} from 'node:fs'
+import {mkdtempSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {stringify} from 'yaml'
@@ -14,7 +16,7 @@ const grants = process.argv.slice(2)
 if (grants.length !== 3) throw new Error('Supply classifier, first generator and second generator connection IDs')
 const directory = mkdtempSync(join(tmpdir(), 'berry-request-configuration-live-'))
 let requests = 0
-const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'), {
+const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], {
   ...(process.env.OPENROUTER_API_KEY ? {openrouter: process.env.OPENROUTER_API_KEY} : {}),
   ...(process.env.ANTHROPIC_API_KEY ? {anthropic: process.env.ANTHROPIC_API_KEY} : {}),
 }, async (url, init) => {

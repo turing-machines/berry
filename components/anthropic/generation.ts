@@ -34,7 +34,7 @@ export class AnthropicGeneration implements Generation {
   constructor(descriptor: GenerationDescriptor, key: string, send: typeof fetch, clock: Clock) {
     if (!key) throw new Error('Anthropic API key is required')
     if (descriptor.tool_choice?.includes('allowed_tools')) throw new Error('Anthropic Messages does not support allowed_tools without removing definitions')
-    if (descriptor.provider !== 'anthropic' || descriptor.operation !== 'generation' || descriptor.interaction !== 'request'
+    if (descriptor.operation !== 'generation' || descriptor.interaction !== 'request'
       || descriptor.input_modalities.some(modality => !['text', 'image', 'file'].includes(modality))
       || descriptor.output_modalities.join() !== 'text') {
       throw new Error('Unsupported Anthropic generation modalities')

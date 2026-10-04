@@ -62,7 +62,7 @@ if (mode === 'worker') {
   writeFileSync(join(directory, 'manifest.yaml'), stringify({package: {name: 'test/workspace-context', version: '1'},
     agents: {'workspace-task': {title: 'Workspace task', description: 'Exercise workspace work and retained context.', entry: 'workspace-task'}},
     imports: [{name: 'compaction', manifest: resolve('bundles/compaction/manifest.yaml'), export: 'compaction'}]}))
-  writeFileSync(join(directory, 'assembly.yaml'), stringify({ models: { catalog: resolve('assemblies/models.yaml'), connections: ['openrouter-deepseek-flash'] },
+  writeFileSync(join(directory, 'assembly.yaml'), stringify({ models: { preference: ['openrouter-deepseek-flash'] },
     capabilities: ['create_directory', 'list_directory', 'read_text_file', 'read_media_file', 'write_file', 'edit_file', 'exec', 'write_stdin'],
     packages: [{package: 'berry/local-computer@2'}, {package: 'berry/openrouter@2'}, {id: 'workspace-task', package: './manifest.yaml'}], entry: 'workspace-task',
     permissions: ['openrouter-deepseek-flash', 'create_directory', 'list_directory', 'read_text_file', 'read_media_file', 'write_file', 'edit_file', 'exec', 'write_stdin'],

@@ -1,3 +1,5 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import assert from 'node:assert/strict'
 import {readFileSync,readdirSync,writeFileSync,mkdirSync} from 'node:fs'
 import {join,resolve} from 'node:path'
@@ -22,7 +24,7 @@ assert.ok(process.env.OPENROUTER_API_KEY,'OPENROUTER_API_KEY is required')
 const connections=['openrouter-deepseek-v4.1-flash','openrouter-jev']
 type Request={model:string;operation:string;status?:number;started:number;headersAt?:number;bodyBytes?:number;bodyFinished?:number;bodyError?:boolean}
 let requests:Request[]=[]
-const catalog=models(readFileSync('assemblies/models.yaml','utf8'),{openrouter:process.env.OPENROUTER_API_KEY},async(url,init)=>{
+const catalog=models([new OpenRouterComponent(), new AnthropicComponent()],{openrouter:process.env.OPENROUTER_API_KEY},async(url,init)=>{
   const body=JSON.parse(String(init?.body)),classification=body.questions!==undefined
   assert.equal(body.model,classification?'typesafe/jev-1.13':'deepseek/deepseek-v4.1-flash')
   assert.ok(requests.length<32,'Provider call bound exceeded')

@@ -1,6 +1,7 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {readFileSync} from 'node:fs'
 import {outputGrammar} from '../components/openrouter/output.ts'
 import {requestError} from '../components/openrouter/error.ts'
 import {budgetGuidance, budgetMessage, outputInstructions, outputText, toolCall} from '../adapters/models/format.ts'
@@ -40,7 +41,7 @@ test('unsupported strict profiles preserve optionality and exclusive validation 
 })
 
 test('stream/request preparation shares exact schema lowering and original final validation', async () => {
-  const source = readFileSync(new URL('../assemblies/models.yaml', import.meta.url), 'utf8')
+  const source = [new OpenRouterComponent(), new AnthropicComponent()]
   let response = '{"decision":"done"}'
   const catalog = models(source, {openrouter: 'controlled'}, async () => Response.json({choices: [{finish_reason: 'stop', message: {role: 'assistant', content: response}}]}))
   for (const interaction of ['request', 'stream'] as const) {

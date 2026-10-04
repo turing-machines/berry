@@ -1,6 +1,8 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import {test, type TestContext} from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtempSync, readFileSync, rmSync} from 'node:fs'
+import {mkdtempSync, rmSync} from 'node:fs'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {buildComposition} from '../native/build.ts'
@@ -25,7 +27,7 @@ const invoke = (name: string, args: unknown) => Response.json({choices: [{finish
 
 async function fixture(t: TestContext, respond: (body: any, index: number) => Response, grants = ['openrouter-deepseek-v4.1-flash'], tools: readonly Binding[] = []) {
   const directory = mkdtempSync(join(tmpdir(), 'berry-checkpoint-')), runtime = new JavaScript(), requests: any[] = []
-  const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'), {openrouter: 'fixture'}, async (_url, init) => {
+  const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], {openrouter: 'fixture'}, async (_url, init) => {
     const body = JSON.parse(String(init?.body)); requests.push(body)
     return respond(body, requests.length - 1)
   })

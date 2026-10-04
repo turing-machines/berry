@@ -1,3 +1,5 @@
+import {OpenRouterComponent} from '../../components/openrouter/component.ts'
+import {AnthropicComponent} from '../../components/anthropic/component.ts'
 import { readFileSync } from 'node:fs'
 import { setTimeout } from 'node:timers/promises'
 import { FileStore } from '../../adapters/stores/file.ts'
@@ -11,7 +13,7 @@ import { composeRoutines } from '../../composition/native.ts'
 import { parseRoutine } from '../../native/parse.ts'
 import type { ContextPolicy } from '../../machine/context/policy.ts'
 
-const declaration = readFileSync(new URL('../../assemblies/models.yaml', import.meta.url), 'utf8')
+const declaration = [new OpenRouterComponent(), new AnthropicComponent()]
 const [mode, path, endpoint, executionId, contextMode] = process.argv.slice(2)
 if (!path || !endpoint) throw new Error('Missing witness arguments')
 const catalog = models(declaration, { openrouter: 'fixture-key' }, (_url, init) => fetch(endpoint, init), ['openrouter-haiku'])

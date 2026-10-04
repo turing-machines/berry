@@ -1,3 +1,5 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import {buildFixture} from './fixtures/build.ts'
 import { developmentAccess } from '../composition/development.ts'
 import { after, test, type TestContext } from 'node:test'
@@ -185,7 +187,7 @@ test('development builds, installs and runs packaged data through the public too
 test('a prompt entry reads packaged image bytes as a Tool result through both provider SDKs', async t => {
   for (const provider of ['openrouter', 'anthropic']) {
     const requests: any[] = [], connection = provider === 'openrouter' ? 'openrouter-haiku' : 'anthropic-haiku'
-    const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'), { openrouter: 'fixture', anthropic: 'fixture' }, async (_, init) => {
+    const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], { openrouter: 'fixture', anthropic: 'fixture' }, async (_, init) => {
       requests.push(JSON.parse(String(init!.body)))
       return Response.json(provider === 'openrouter'
         ? { choices: [{ finish_reason: requests.length === 1 ? 'tool_calls' : 'stop', message: requests.length === 1

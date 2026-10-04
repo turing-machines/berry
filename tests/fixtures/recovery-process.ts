@@ -1,4 +1,5 @@
-import {readFileSync} from 'node:fs'
+import {OpenRouterComponent} from '../../components/openrouter/component.ts'
+import {AnthropicComponent} from '../../components/anthropic/component.ts'
 import {setTimeout as delay} from 'node:timers/promises'
 import {compose} from '../../composition/compose.ts'
 import {Host} from '../../composition/host.ts'
@@ -11,7 +12,7 @@ import type {Binding} from '../../machine/control/step.ts'
 const [mode, path, endpoint, previous] = process.argv.slice(2)
 if (!path || !endpoint || !process.send) throw new Error('Missing recovery witness arguments')
 const clock = new SystemClock()
-const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'), {openrouter: 'fixture-key'},
+const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], {openrouter: 'fixture-key'},
   (_url, init) => fetch(endpoint, init), ['openrouter-deepseek-v4.1-flash-stream'])
 const port = {input: true, output: true, limits: {messages: 128, bytes: 65536, pending: 16}}
 const machine = await compose(path, machine => {

@@ -1,23 +1,22 @@
 models:
-  catalog: models.yaml
-  connections:
-    - openrouter-gpt-6-sol
+  preference:
+    - openrouter-gpt-6-luna-routed-stream
+    - openrouter-gpt-6-luna-routed
+    - openrouter-gpt-6-luna-stream
+    - openrouter-gpt-6-luna
     - openrouter-gpt-6-sol-stream
-    - openrouter-opus-5.5
+    - openrouter-gpt-6-sol
     - openrouter-opus-5.5-stream
-    - openrouter-deepseek-v4.1-flash
+    - openrouter-opus-5.5
     - openrouter-deepseek-v4.1-flash-stream
+    - openrouter-deepseek-v4.1-flash
     - openrouter-minimax-m3
     - openrouter-minimax-m3-stream
-    - openrouter-haiku-stream
     - openrouter-deepseek-flash
     - openrouter-deepseek-flash-stream
     - openrouter-deepseek-flash-non-thinking
+    - openrouter-haiku-stream
     - openrouter-jev
-    - openrouter-gpt-6-luna-routed
-    - openrouter-gpt-6-luna-routed-stream
-    - openrouter-gpt-6-luna
-    - openrouter-gpt-6-luna-stream
 entry: assistant
 startup: true
 permissions:

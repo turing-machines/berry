@@ -113,7 +113,7 @@ test('the checkpoint evaluation sources are the shipped builder with scaled conn
   const directory = mkdtempSync(join(tmpdir(), 'berry-checkpoints-'))
   const {assembly, bundle} = checkpointSources(64, directory)
   const shipped = parse(readFileSync('assemblies/agent-builder.yaml', 'utf8')), generated = parse(readFileSync(assembly, 'utf8'))
-  assert.deepEqual({...generated, models: {...generated.models, catalog: shipped.models.catalog}, packages: shipped.packages}, shipped)
+  assert.deepEqual({...generated, packages: shipped.packages}, shipped)
   assert.equal(generated.packages.find((item: {id?: string}) => item.id === 'agent_builder').package, './agent-builder-64/manifest.yaml')
   for (const file of readdirSync('bundles/agent-builder')) {
     const original = readFileSync(join('bundles/agent-builder', file), 'utf8'), copy = readFileSync(join(bundle, file), 'utf8')

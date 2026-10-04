@@ -1,8 +1,9 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
 import assert from 'node:assert/strict'
-import {readFile, mkdtemp, writeFile} from 'node:fs/promises'
+import {mkdtemp, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {parse, stringify} from 'yaml'
+import {stringify} from 'yaml'
 import {models} from '../composition/models.ts'
 import {compose} from '../composition/compose.ts'
 import {composeRoutines} from '../composition/native.ts'
@@ -11,13 +12,14 @@ import {parseRoutine} from '../native/parse.ts'
 // A deliberately smaller local planning allowance forces question partitioning
 // on real Jev without sending a truly oversized request or running a product eval.
 const directory = await mkdtemp(join(tmpdir(), 'berry-constraints-live-'))
-const declaration = parse(await readFile('assemblies/models.yaml', 'utf8'))
-const descriptor = declaration.models.find((model: any) => model.connection === 'openrouter-jev')
-descriptor.context_length = 1100
+const provider = new OpenRouterComponent()
+const original = provider.describe()
 // Local witness restriction only; the shipped catalog is unchanged.
-descriptor.max_input_tokens = 1100
+const declaration = {...original, models: original.models.map(model => model.connection === 'openrouter-jev'
+  ? {...model, context_length: 1100, max_input_tokens: 1100} : model)}
 const sent: any[] = [], usage: any[] = []
-const catalog = models(stringify(declaration), {openrouter: process.env.OPENROUTER_API_KEY ?? ''}, async (url, init) => {
+provider.describe = () => declaration
+const catalog = models([provider], {openrouter: process.env.OPENROUTER_API_KEY ?? ''}, async (url, init) => {
   const request = JSON.parse(String(init?.body))
   assert.equal(request.model, 'typesafe/jev-1.13')
   assert.ok(sent.length < 8, 'Unexpected transport retry or request multiplication')

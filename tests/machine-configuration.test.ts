@@ -68,7 +68,6 @@ export class Valid extends Component {
   await assert.rejects(second, /absent/)
   await assert.rejects(distribution.open(), /absent/, 'Reopening cannot reinterpret a failed catalog as complete')
   assert.deepEqual(distribution.types, [])
-  assert.deepEqual(distribution.providers, [])
   assert.deepEqual(distribution.profiles, [])
 })
 

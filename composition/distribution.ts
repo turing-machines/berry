@@ -8,14 +8,13 @@ import {readComponentDescriptor} from '../machine/components.ts'
 import {readPackageMetadata} from '../machine/package.ts'
 import type {ComponentType} from '../components/host.ts'
 import type {ComponentProfile} from '../components/profile.ts'
-import type {ModelProvider} from '../machine/models/provider.ts'
 import {immutable, type Json} from '../machine/memory/value.ts'
 import type {Reference} from '../machine/memory/memory.ts'
 
 export type PackageRequest = Readonly<{package: string; id?: string; config?: Json;
   enabled?: boolean; dependencies?: Readonly<Record<string, string>>; trusted?: boolean}>
 export type HostConfiguration = Readonly<{packages: readonly (PackageRequest & Readonly<{content?: Reference}>)[]; capabilities?: readonly string[]}>
-type Published = Readonly<{package: string; module?: string; manifest?: string; profiles?: readonly string[]; provider?: string}>
+type Published = Readonly<{package: string; module?: string; manifest?: string; profiles?: readonly string[]}>
 
 export function readPackageRequests(value: unknown): readonly PackageRequest[] {
   if (!Array.isArray(value)) throw new Error('Machine packages must be a list')
@@ -38,7 +37,6 @@ export class Distribution {
   readonly #directory: string
   readonly #published: readonly Published[]
   readonly #types = new Map<string, ComponentType>()
-  readonly #providers: ModelProvider[] = []
   readonly #profiles: ComponentProfile[] = []
   #opening: Promise<this> | undefined
   constructor(path: string) {
@@ -46,9 +44,8 @@ export class Distribution {
     const value = parseYaml(readFileSync(path, 'utf8'), 'Invalid distribution index')
     if (!Array.isArray(value)) throw new Error('Distribution index must be a list of package manifests')
     for (const item of value) {
-      if (!isObject(item) || !hasKeys(item, ['package'], ['module', 'manifest', 'profiles', 'provider'])
+      if (!isObject(item) || !hasKeys(item, ['package'], ['module', 'manifest', 'profiles'])
         || typeof item.package !== 'string' || (typeof item.module === 'string') === (typeof item.manifest === 'string')
-        || item.provider !== undefined && typeof item.provider !== 'string'
         || item.profiles !== undefined && (!Array.isArray(item.profiles) || item.profiles.some(path => typeof path !== 'string')))
         throw new Error('Invalid published package manifest')
       const at = item.package.lastIndexOf('@')
@@ -68,19 +65,13 @@ export class Distribution {
     return this.#opening ??= this.#open()
   }
   async #open(): Promise<this> {
-    const types = new Map<string, ComponentType>(), providers: ModelProvider[] = [], profiles: ComponentProfile[] = []
+    const types = new Map<string, ComponentType>(), profiles: ComponentProfile[] = []
     for (const item of this.#published) {
       if (item.module) {
         const Type = await this.#export(item.module) as ComponentType
         if (typeof Type !== 'function' || !(Type.prototype instanceof Component)) throw new Error('Published component must extend Component')
         readComponentDescriptor(Type.package)
         types.set(item.package, Type)
-      }
-      if (item.provider) {
-        const Provider = await this.#export(item.provider) as new() => ModelProvider
-        const provider = new Provider()
-        if (!provider.id || typeof provider.connect !== 'function') throw new Error('Invalid offline model provider')
-        providers.push(provider)
       }
       for (const path of item.profiles ?? []) {
         const Profile = await this.#export(path) as new() => ComponentProfile
@@ -89,15 +80,13 @@ export class Distribution {
         profiles.push(profile)
       }
     }
-    if (new Set(providers.map(provider => provider.id)).size !== providers.length) throw new Error('Duplicate distribution model provider')
     if (new Set(profiles.map(profile => profile.id)).size !== profiles.length) throw new Error('Duplicate distribution capability profile')
     // A failed or concurrent open must never expose a partially loaded catalog.
     for (const [selector, type] of types) this.#types.set(selector, type)
-    this.#providers.push(...providers); this.#profiles.push(...profiles)
+    this.#profiles.push(...profiles)
     return this
   }
   get types(): readonly ComponentType[] {return [...this.#types.values()]}
-  get providers(): readonly ModelProvider[] {return Object.freeze([...this.#providers])}
   get profiles(): readonly ComponentProfile[] {return Object.freeze([...this.#profiles])}
   component(selector: string): ComponentType | undefined {return this.#types.get(selector)}
   manifest(selector: string): string | undefined {

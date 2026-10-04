@@ -1,3 +1,5 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -30,7 +32,7 @@ async function until(check: () => boolean) {
   throw new Error('Retry witness did not reach its boundary')
 }
 
-const catalogSource = readFileSync(new URL('../assemblies/models.yaml', import.meta.url), 'utf8')
+const catalogSource = [new OpenRouterComponent(), new AnthropicComponent()]
 
 test('retryable model HTTP failures admit separate bounded attempts without repeating a completed tool', async t => {
   const requests: unknown[] = []

@@ -13,12 +13,12 @@ import type { Target } from '../machine/control/call.ts'
 import { validateInput, validateValue } from '../machine/control/tool-definition.ts'
 import { validateLimits, type Limits } from '../machine/control/limits.ts'
 import type { Machine } from '../machine/machine.ts'
-import { ModelCatalog } from '../machine/models/catalog.ts'
+import type { ModelCatalog } from '../machine/models/catalog.ts'
 import { compositionLoader, historicalAgents } from './native.ts'
 import { readAgentManifestMigration, type CompositionLoader } from '../machine/installations.ts'
 import type { CodeRuntime } from '../machine/code.ts'
 import { buildFile } from './build.ts'
-import { models, parseModelCatalog, readModelCatalog, connectModels } from './models.ts'
+import { models, type ModelKeys } from './models.ts'
 import { compose } from './compose.ts'
 import { developmentTools, developmentNames, type BuildFiles } from './development.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
@@ -27,12 +27,12 @@ import type { Store } from '../machine/history/store.ts'
 import type {ConfiguredExecutions} from './communication.ts'
 import {Usage} from '../machine/usage.ts'
 import type {MachineComponents} from './component-bindings.ts'
-import type {ModelProvider} from '../machine/models/provider.ts'
+import {readModelInventory} from '../machine/models/provider.ts'
 import {packageContent, readPackage, readPackageMetadata} from '../machine/package.ts'
 import {distribution, readPackageRequests, type PackageRequest, type HostConfiguration} from './distribution.ts'
 
 type Declaration = Readonly<{
-  models?: Readonly<{ catalog: string; connections: readonly string[] }>
+  models?: Readonly<{preference: readonly string[]}>
   capabilities?: readonly string[]
   packages?: readonly PackageRequest[]
   entry: string | null
@@ -86,20 +86,17 @@ function validateConfiguration(data: Pick<Declaration, 'entry' | 'startup' | 'pe
   if (new Set(ids).size !== ids.length) throw new Error('Duplicate machine package instance')
 }
 
-export async function buildAssembly(path: string, providers: readonly ModelProvider[] = distribution.providers): Promise<Uint8Array> {
+export async function buildAssembly(path: string): Promise<Uint8Array> {
   const data = immutable(parseYaml(readFileSync(path, 'utf8'), 'Invalid assembly YAML')) as Declaration
   if (!isObject(data)
     || Object.keys(data).some(key => !['models', 'capabilities', 'packages', 'entry', 'startup', 'permissions', 'limits'].includes(key))
     || data.capabilities !== undefined && !strings(data.capabilities)) throw new Error('Invalid assembly declaration')
   const requests = readPackageRequests(data.packages ?? [])
   validateConfiguration(data)
-  if (data.models !== undefined && (!data.models || !hasKeys(data.models, ['catalog', 'connections'])
-    || typeof data.models.catalog !== 'string' || !data.models.catalog.trim()
-    || !strings(data.models.connections) || !data.models.connections.length)) throw new Error('Invalid assembly model selection')
+  if (data.models !== undefined) readModelPolicy(data.models)
 
   const memory = new Memory()
   const relative = (file: string) => resolve(dirname(path), file)
-  const catalog = data.models ? parseModelCatalog(readFileSync(relative(data.models.catalog), 'utf8'), data.models.connections, providers) : undefined
   const packages: AssemblyDefinition['packages'][number][] = []
   for (const request of requests) {
     const component = distribution.component(request.package)
@@ -131,7 +128,7 @@ export async function buildAssembly(path: string, providers: readonly ModelProvi
   }
   validateConfiguration({...data, packages})
   const root = memory.put({ implementation: 'assembly-v1',
-    ...(catalog ? { models: reference(memory.put(catalog)) } : {}),
+    ...(data.models ? {models: reference(memory.put(data.models))} : {}),
     capabilities: data.capabilities ?? [], packages, entry: data.entry,
     ...(data.startup ? { startup: true } : {}), permissions: data.permissions, limits: data.limits })
   return exportBundle(memory, root)
@@ -147,7 +144,16 @@ function readAssembly(bytes: Uint8Array) {
     || data.models !== undefined && !isReference(data.models)) throw new Error('Bundle root is not an assembly')
   readPackageRequests(data.packages.map(({content: _content, ...request}) => request))
   validateConfiguration(data)
-  return { memory, data }
+  const modelPolicy = data.models ? readModelPolicy(memory.get(data.models.$ref), true) : {preference: []}
+  return { memory, data, modelPolicy }
+}
+
+function readModelPolicy(value: unknown, retained = false): NonNullable<Declaration['models']> {
+  // Previously accepted assembly content stays byte-for-byte intact. Extract
+  // only its selection order; active components now own every model description.
+  if (retained && isObject(value) && 'models' in value) return {preference: readModelInventory(value).preference}
+  if (!isObject(value) || !hasKeys(value, ['preference']) || !strings(value.preference)) throw new Error('Invalid assembly model preference')
+  return immutable(value) as NonNullable<Declaration['models']>
 }
 
 // Host construction uses the retained declaration before activating facilities.
@@ -167,11 +173,10 @@ function applicationEntry(data: AssemblyDefinition): Assembly['entrySelection'] 
 
 // Machine-bound capabilities receive the actual owner before native binding or
 // installation recovery. No placeholder Tool can enter an accepted composition.
-export async function openAssembly(path: string | Store, bytes: Uint8Array, installed: readonly Binding[] | MachineComponents, keys: Parameters<typeof models>[1], send: typeof fetch, runtime?: CodeRuntime,
+export async function openAssembly(path: string | Store, bytes: Uint8Array, installed: readonly Binding[] | MachineComponents, keys: ModelKeys, send: typeof fetch, runtime?: CodeRuntime,
   environment: ReadonlyMap<string, string> = new Map(), files?: BuildFiles, budgetUSD?: string) {
-  let content = readAssembly(bytes), { data, memory } = content
+  let content = readAssembly(bytes), { data } = content
   const snapshot = new Map(environment)
-  const providers = 'bind' in installed ? installed.providers ?? distribution.providers : distribution.providers
   const managed = 'bind' in installed && installed.managed === true
   if ('bind' in installed) installed.validate?.(data.capabilities,
     data.entry === null || applicationEntry(data) ? undefined : data.entry)
@@ -232,7 +237,6 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
             data = content.data
           }
         }
-        memory = content.memory
       } else {
         const root = await machine.admit(bytes)
         await machine.state!.set('machine.configuration', 'source', 0, reference(root))
@@ -247,15 +251,15 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
     const supplied = 'bind' in installed ? await installed.bind(machine, data.permissions, configured, assemblyConfiguration(bytes)) : installed
     const ceiling = 'bind' in installed ? installed.permissions?.(machine) ?? data.permissions : data.permissions
     const unavailable = 'bind' in installed ? installed.unavailable?.(machine) ?? [] : []
-    const activeProviders = 'bind' in installed ? installed.activeProviders?.(machine) ?? providers : providers
+    const activeProviders = 'bind' in installed ? installed.activeProviders?.(machine) ?? [] : []
     const currentEnvironment = new Map([...snapshot, ...('bind' in installed ? installed.environment?.(machine) ?? [] : [])])
-    const external = new Set([...supplied.filter(binding => 'tool' in binding).map(binding => binding.id),
-      ...(data.models ? readModelCatalog(memory.get(data.models.$ref), undefined, providers).models.map(model => model.connection) : [])])
+    const usage = new Usage(machine.state!, machine.revision, budgetUSD)
+    const catalog = models(activeProviders, keys, send, undefined, usage, content.modelPolicy.preference)
+    const external = new Set([...supplied.filter(binding => 'tool' in binding).map(binding => binding.id), ...catalog.bindings.map(binding => binding.id)])
     const permissions = ceiling.filter(id => external.has(id) && !developmentNames.includes(id))
     const tools = data.capabilities.some(id => developmentNames.includes(id))
       ? developmentTools(developmentAccess(machine), permissions, data.limits, new SystemClock(), permissions, files) : []
-    const usage = new Usage(machine.state!, machine.revision, budgetUSD)
-    assembly = bindAssembly(bytes, content, [...supplied, ...tools], usage, keys, send, runtime, currentEnvironment, providers, activeProviders, unavailable, managed, ceiling)
+    assembly = bindAssembly(bytes, content, [...supplied, ...tools], usage, catalog, runtime, currentEnvironment, unavailable, managed, ceiling)
     return assembly.bindings
   }
   const load: CompositionLoader = (...args) => assembly.load(...args)
@@ -288,9 +292,8 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
 
 function bindAssembly(bytes: Uint8Array, { memory, data }: ReturnType<typeof readAssembly>, installed: readonly Binding[],
   usage: Usage,
-  keys: Parameters<typeof models>[1], send: typeof fetch, runtime?: CodeRuntime,
-  environment: ReadonlyMap<string, string> = new Map(), providers: readonly ModelProvider[] = distribution.providers,
-  activeProviders = providers, unavailable: readonly string[] = [], managed = false, ceiling: readonly string[] = data.permissions): Assembly {
+  catalog: ModelCatalog, runtime?: CodeRuntime,
+  environment: ReadonlyMap<string, string> = new Map(), unavailable: readonly string[] = [], managed = false, ceiling: readonly string[] = data.permissions): Assembly {
 
   const supplied = new Map(installed.map(binding => [binding.id, binding]))
   if (supplied.size !== installed.length) throw new Error('Duplicate installed component ID')
@@ -303,18 +306,13 @@ function bindAssembly(bytes: Uint8Array, { memory, data }: ReturnType<typeof rea
   // Managed installations publish their current catalog independently of the
   // distribution's initial contribution list. Existing execution grants stay exact.
   const code = managed ? installed : requested
-  const catalogProviders = [...new Map([...providers, ...activeProviders].map(provider => [provider.id, provider])).values()]
-  const declaredModels = data.models ? readModelCatalog(memory.get(data.models.$ref), undefined, catalogProviders) : undefined
-  const missingModels = declaredModels?.models.filter(model => !activeProviders.some(provider => provider.id === model.provider)).map(model => model.connection) ?? []
-  const catalog = declaredModels ? connectModels({...declaredModels, models: declaredModels.models.filter(model => !missingModels.includes(model.connection)),
-    preference: declaredModels.preference.filter(id => !missingModels.includes(id))}, keys, send, !managed, usage, activeProviders) : new ModelCatalog([])
   // Content is prepared under the same scoped loader used by ordinary installs.
   // Host entry selection does not change a bundle's declared launcher or flow.
   const steps = new Set(code.filter(binding => !('tool' in binding)).map(binding => binding.id))
   const grants = ceiling.filter(id => !steps.has(id))
   const load = compositionLoader(catalog, ceiling, runtime, environment)
   const configured = new Bindings([...code, ...catalog.bindings])
-  if (!managed && ceiling.some(id => !configured.has(id) && !unavailable.includes(id) && !missingModels.includes(id))) throw new Error('Assembly permission names an unavailable binding')
+  if (!managed && ceiling.some(id => !configured.has(id) && !unavailable.includes(id))) throw new Error('Assembly permission names an unavailable binding')
   const selected = applicationEntry(data)
   const entry = data.entry === null || selected ? undefined : configured.get(data.entry)?.target
   if (data.entry !== null && !selected && entry?.kind !== 'step') throw new Error('Assembly entry must name an installation or configured step')

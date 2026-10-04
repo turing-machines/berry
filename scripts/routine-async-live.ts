@@ -1,5 +1,7 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import assert from 'node:assert/strict'
-import {readFileSync,writeFileSync,mkdtempSync} from 'node:fs'
+import {writeFileSync, mkdtempSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
@@ -20,7 +22,7 @@ const directory=mkdtempSync(join(tmpdir(),'berry-async-live-'))
 console.log(directory)
 const selection=['openrouter-deepseek-v4.1-flash']
 let requests=0
-const catalog=models(readFileSync('assemblies/models.yaml','utf8'),{openrouter:process.env.OPENROUTER_API_KEY},(url,init)=>{
+const catalog=models([new OpenRouterComponent(), new AnthropicComponent()],{openrouter:process.env.OPENROUTER_API_KEY},(url,init)=>{
   assert.equal(JSON.parse(String(init?.body)).model,'deepseek/deepseek-v4.1-flash')
   assert.ok(++requests<=8,'Unexpected repeated model decisions')
   return fetch(url,init)

@@ -1,3 +1,5 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -20,7 +22,7 @@ try {
     if (++requests > 8) throw new Error('Live import witness exceeded eight provider attempts')
     return fetch(url, init)
   }
-  const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'), { openrouter: process.env.OPENROUTER_API_KEY }, send, grants)
+  const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], { openrouter: process.env.OPENROUTER_API_KEY }, send, grants)
   const directory = mkdtempSync(join(tmpdir(), 'berry-imports-live-'))
   const path = join(directory, 'machine.sqlite'), options = { load: compositionLoader(catalog, grants, javascript) }
   const source = (name: string, fields: Record<string, Json>, body: string) => ({ path: `${name}.md`,

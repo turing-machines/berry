@@ -1,12 +1,13 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {readFileSync} from 'node:fs'
 import {models} from '../composition/models.ts'
 import type {Json} from '../machine/memory/value.ts'
 import {validateValue, type ToolDefinition} from '../machine/control/tool-definition.ts'
 import {anthropicDialect} from '../components/anthropic/dialect.ts'
 
-const source = readFileSync('assemblies/models.yaml', 'utf8')
+const source = [new OpenRouterComponent(), new AnthropicComponent()]
 const definition: ToolDefinition = {name: 'capture', description: 'Capture file or inline data.', input: {
   type: 'object', properties: {path: {type: 'string'}, content: {type: 'string'}, version: {type: 'string'}},
   oneOf: [{type: 'object', required: ['path']}, {type: 'object', required: ['content']}], additionalProperties: false,

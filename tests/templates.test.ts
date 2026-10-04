@@ -1,3 +1,5 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -49,7 +51,7 @@ const instructions = { path: 'guidance.md', content: '---\nname: guidance\ndescr
 const note = { path: 'note.md', content: '---\nname: note\ntitle: Review\ndescription: Review the result.\n---\nRetained definition.' }
 const sourceBytes = () => buildComposition([model('{{guidance}}\n[[note]]\n{{env.composition.workspace}}\n\\{{env.literal}}'), instructions, note], 'main')
 const allowance = () => ({ calls: 12, steps: 24, concurrency: 2, deadline: Date.now() + 15000 })
-const catalogText = readFileSync('assemblies/models.yaml', 'utf8')
+const catalogText = [new OpenRouterComponent(), new AnthropicComponent()]
 
 test('native build resolves language constructs and preserves environment tags without looking up values', () => {
   const bytes = sourceBytes(), { memory, root } = importBundle(bytes)

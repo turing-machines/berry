@@ -1,6 +1,7 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {readFileSync} from 'node:fs'
 import {models} from '../composition/models.ts'
 import {composeRoutines} from '../composition/native.ts'
 import {parseRoutine} from '../native/parse.ts'
@@ -15,7 +16,7 @@ import type {Json} from '../machine/memory/value.ts'
 test('rejected JSON arguments cannot poison the next provider request or execute a fabricated replacement', async t => {
   let requests=0, effects=0
   const invalid='{"value":'
-  const catalog=models(readFileSync('assemblies/models.yaml','utf8'),{openrouter:'fixture'},async(_url,init)=>{
+  const catalog=models([new OpenRouterComponent(), new AnthropicComponent()],{openrouter:'fixture'},async(_url,init)=>{
     const body=JSON.parse(String(init?.body));requests++
     for(const message of body.messages)for(const call of message.tool_calls??[]) JSON.parse(call.function.arguments)
     if(requests===2){
@@ -42,7 +43,7 @@ test('rejected JSON arguments cannot poison the next provider request or execute
 })
 
 test('explicit portable replay preserves public exchanges across providers without forwarding opaque continuation', () => {
-  const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'), {openrouter: 'fixture', anthropic: 'fixture'},
+  const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], {openrouter: 'fixture', anthropic: 'fixture'},
     async () => {throw new Error('Preparation must not perform IO')}, ['openrouter-deepseek-v4.1-flash', 'anthropic-haiku'])
   const turn: GenerationTurn = {replay: 'portable', response: {status: 'tool_calls', text: 'Recorded action',
     calls: [{id: 'call-1', name: 'record', args: ['exact', {value: 7}]}], continuation: {opaque: 'private-provider-state'}, usage: {}, metadata: null},

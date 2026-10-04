@@ -1,0 +1,264 @@
+{
+  "models": [
+    {
+      "connection": "openrouter-haiku",
+      "context_length": 200000,
+      "defaults": {
+        "extra_body": {
+          "provider": {
+            "allow_fallbacks": true,
+            "preferred_max_latency": {
+              "p90": 10
+            },
+            "sort": "latency"
+          }
+        },
+        "max_output_tokens": 1024
+      },
+      "id": "anthropic/claude-haiku-4.5",
+      "input_modalities": [
+        "text",
+        "image",
+        "file"
+      ],
+      "interaction": "request",
+      "max_output_tokens": 64000,
+      "observed_at": "2026-09-25",
+      "operation": "generation",
+      "output_modalities": [
+        "text"
+      ],
+      "pricing": [
+        {
+          "amount": "1",
+          "currency": "USD",
+          "quantity": "input_tokens",
+          "unit": "million_tokens"
+        },
+        {
+          "amount": "5",
+          "currency": "USD",
+          "quantity": "output_tokens",
+          "unit": "million_tokens"
+        }
+      ],
+      "provider": "openrouter",
+      "settings": {
+        "additionalProperties": false,
+        "properties": {
+          "extra_body": {
+            "additionalProperties": false,
+            "properties": {
+              "provider": {
+                "additionalProperties": false,
+                "properties": {
+                  "allow_fallbacks": {
+                    "type": "boolean"
+                  },
+                  "data_collection": {
+                    "enum": [
+                      "allow",
+                      "deny"
+                    ],
+                    "type": "string"
+                  },
+                  "enforce_distillable_text": {
+                    "type": "boolean"
+                  },
+                  "ignore": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "max_price": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "completion": {
+                        "minimum": 0,
+                        "type": "number"
+                      },
+                      "image": {
+                        "minimum": 0,
+                        "type": "number"
+                      },
+                      "prompt": {
+                        "minimum": 0,
+                        "type": "number"
+                      },
+                      "request": {
+                        "minimum": 0,
+                        "type": "number"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "only": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "order": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "preferred_max_latency": {
+                    "oneOf": [
+                      {
+                        "minimum": 0,
+                        "type": "number"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "p50": {
+                            "minimum": 0,
+                            "type": "number"
+                          },
+                          "p75": {
+                            "minimum": 0,
+                            "type": "number"
+                          },
+                          "p90": {
+                            "minimum": 0,
+                            "type": "number"
+                          },
+                          "p99": {
+                            "minimum": 0,
+                            "type": "number"
+                          }
+                        },
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "preferred_min_throughput": {
+                    "oneOf": [
+                      {
+                        "minimum": 0,
+                        "type": "number"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "p50": {
+                            "minimum": 0,
+                            "type": "number"
+                          },
+                          "p75": {
+                            "minimum": 0,
+                            "type": "number"
+                          },
+                          "p90": {
+                            "minimum": 0,
+                            "type": "number"
+                          },
+                          "p99": {
+                            "minimum": 0,
+                            "type": "number"
+                          }
+                        },
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "quantizations": {
+                    "items": {
+                      "enum": [
+                        "int4",
+                        "int8",
+                        "fp4",
+                        "mxfp4",
+                        "nvfp4",
+                        "fp6",
+                        "fp8",
+                        "mxfp8",
+                        "fp16",
+                        "bf16",
+                        "fp32",
+                        "unknown"
+                      ],
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "require_parameters": {
+                    "const": true
+                  },
+                  "sort": {
+                    "oneOf": [
+                      {
+                        "enum": [
+                          "price",
+                          "throughput",
+                          "latency"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "by": {
+                            "enum": [
+                              "price",
+                              "throughput",
+                              "latency"
+                            ],
+                            "type": "string"
+                          },
+                          "partition": {
+                            "enum": [
+                              "model",
+                              "none"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "by"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "zdr": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "provider"
+            ],
+            "type": "object"
+          },
+          "max_output_tokens": {
+            "maximum": 64000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "temperature": {
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          }
+        },
+        "required": [
+          "max_output_tokens"
+        ],
+        "type": "object"
+      },
+      "source": "https://openrouter.ai/api/v1/models",
+      "structured_output": true,
+      "tools": true,
+      "version": "openai-chat-sdk-v4-media"
+    }
+  ],
+  "preference": [
+    "openrouter-haiku"
+  ]
+}

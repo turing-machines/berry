@@ -1,11 +1,14 @@
+import {describedProviders} from './fixtures/model-providers.ts'
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { parse, stringify } from 'yaml'
-import { models, parseModelCatalog } from '../composition/models.ts'
+import { models, describeModels } from '../composition/models.ts'
 import { ModelCatalog, readModelDescriptor, type ModelDescriptor } from '../machine/models/catalog.ts'
+import {readProviderDescriptions} from '../components/models/descriptions.ts'
 
-const source = readFileSync(new URL('../assemblies/models.yaml', import.meta.url), 'utf8')
+const source = [new OpenRouterComponent(), new AnthropicComponent()]
 const send: typeof fetch = async () => { throw new Error('Catalog loading must not perform network IO') }
 const needs = { operation: 'generation' as const, tools: false, structured_output: false }
 const select = { select: { operation: 'generation' as const, input_modalities: ['text'] } }
@@ -36,7 +39,7 @@ test('Luna exposes dated prices with prompt-length tiers and rejects ambiguous o
 })
 
 test('catalog selections pin preparation and execution methods without freezing adapter state', async () => {
-  const descriptor = parseModelCatalog(source).models.find(d => d.operation === 'generation')!
+  const descriptor = describeModels(source).models.find(d => d.operation === 'generation')!
   assert.equal(descriptor.operation, 'generation')
   if (descriptor.operation !== 'generation') throw new Error('Generation fixture missing')
   const generation = {
@@ -56,12 +59,12 @@ test('catalog selections pin preparation and execution methods without freezing 
   assert.equal((await selected.generation.execute(undefined, { id: 'test', signal: new AbortController().signal })).content, 'Original execution')
 })
 
-test('YAML owns connections, settings, price metadata and preference without changing code', () => {
-  const data = parse(source) as { models: ModelDescriptor[]; preference: string[] }
+test('provider descriptions own settings and prices while the common catalog selects them', () => {
+  const data = structuredClone(describeModels(source)) as { models: ModelDescriptor[]; preference: string[] }
   data.preference = ['openrouter-sonnet', 'anthropic-haiku']
   data.models = data.models.map(d => d.connection === 'openrouter-sonnet'
     ? { ...d, defaults: { max_output_tokens: 777 }, pricing: null } : d)
-  const catalog = models(stringify(data), { openrouter: 'fixture-key' }, send)
+  const catalog = models(describedProviders(data), { openrouter: 'fixture-key' }, send)
   const selected = catalog.resolve(select, needs)
   assert.equal(selected.descriptor.connection, 'openrouter-sonnet')
   assert.equal(selected.settings.max_output_tokens, 777)
@@ -75,16 +78,20 @@ test('YAML owns connections, settings, price metadata and preference without cha
 })
 
 test('catalog rejects malformed declarations even when that provider has no credentials', () => {
+  const packaged = readFileSync(new URL('../components/anthropic/models.yaml', import.meta.url), 'utf8')
   for (const bad of [
     '', 'models: []\npreference: []\npreference: []', 'models: &list []\npreference: *list',
     'models: !unknown []\npreference: []', 'models: []\npreference: []\napi_key: forbidden',
-    source.replace('provider: anthropic', 'provider: misspelled'),
-    source.replace('tools: true', 'tools: true\n    api_key: forbidden'),
-    source.replace('amount: \'1\'', 'amount: 1'),
-    source.replace('max_output_tokens: 1024', 'max_output_tokens: 0'),
-    source.replace('  - openrouter-haiku', '  - absent-connection'),
-    source.replace('connection: openrouter-haiku', 'connection: anthropic-haiku'),
-  ]) assert.throws(() => models(bad, {}, send))
+    packaged.replace('connection: haiku', 'connection: haiku\n    provider: another-owner'),
+    packaged.replace('tools: true', 'tools: true\n    api_key: forbidden'),
+    packaged.replace("amount: '1'", 'amount: 1'),
+    packaged.replace('max_output_tokens: 1024', 'max_output_tokens: 0'),
+    packaged.replace('  - haiku', '  - absent-connection'),
+  ]) assert.throws(() => readProviderDescriptions('anthropic', bad))
+  const owner = new OpenRouterComponent(), original = owner.describe()
+  owner.describe = () => ({...original, models: original.models.map(model => ({...model, provider: 'another-owner'}))})
+  assert.throws(() => models([owner], {}, send), /another provider/)
+  assert.throws(() => models([source[0]!, source[0]!], {}, send), /duplicate model provider/)
 })
 
 test('selection distinguishes unavailable capabilities from compatible models excluded by grants', () => {

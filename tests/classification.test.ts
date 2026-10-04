@@ -1,8 +1,10 @@
+import {describedProviders} from './fixtures/model-providers.ts'
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { parse, stringify } from 'yaml'
-import { models } from '../composition/models.ts'
+import {models, describeModels} from '../composition/models.ts'
 import { parseRoutine, readModelRoutine } from '../native/parse.ts'
 import { composeRoutines } from '../composition/native.ts'
 import { readQuestions, readClassification } from '../machine/models/classification.ts'
@@ -11,7 +13,7 @@ import { MemoryStore } from '../adapters/stores/memory.ts'
 import { setup, limits, flush, modelRequest } from './helpers.ts'
 import { answers, classification, questions, nativeClassification, nativeOutput } from './fixtures/classification.ts'
 
-const declaration = readFileSync(new URL('../assemblies/models.yaml', import.meta.url), 'utf8')
+const declaration = [new OpenRouterComponent(), new AnthropicComponent()]
 const source = readFileSync(new URL('../bundles/classify/classify.md', import.meta.url), 'utf8')
 const definition = parseRoutine(source)
 assert.ok('model' in definition)
@@ -66,9 +68,9 @@ test('catalog keeps classification distinct from generation settings and capabil
   assert.throws(() => catalog.resolve(selection, { operation: 'generation', tools: false, structured_output: false }))
   assert.throws(() => composeRoutines([definition], catalog, [], ['openrouter-jev'],
     new Map([[definition.definition.name, { version: '1', select: context => context.selection }]])).routines, /cannot be used for classification/)
-  const data = parse(declaration)
+  const data = structuredClone(describeModels(declaration)) as {models: any[]; preference: string[]}
   data.models.find((d: { connection: string }) => d.connection === 'openrouter-jev').max_output_tokens = 0
-  assert.throws(() => models(stringify(data), {}, fetch))
+  assert.throws(() => models(describedProviders(data), {}, fetch))
   const {output, ...untyped} = definition.definition
   assert.throws(() => readModelRoutine({...definition, definition:untyped, model:{select:{operation:'classification'}}}), /output schema/)
   assert.throws(() => readModelRoutine({...definition, tools:['some-tool'], model:{select:{operation:'classification'}}}), /no model-directed tools/)
@@ -158,13 +160,13 @@ test('classification decodes its declared output after restart without repeating
 })
 
 test('classification partitions independent questions before dispatch and joins answers by identity', async () => {
-  const data = parse(declaration)
+  const data = structuredClone(describeModels(declaration)) as {models: any[]; preference: string[]}
   const descriptor = data.models.find((d: any) => d.connection === 'openrouter-jev')
   descriptor.context_length = 1000
   descriptor.max_input_tokens = 1000
   const states: Json[] = [], names: string[] = []
   const qs = Object.fromEntries(Array.from({length: 8}, (_, i) => ['q' + i, {type: 'noul', instructions: 'Evaluate this criterion. '.repeat(25)}]))
-  const catalog = models(stringify(data), {openrouter: 'fixture'}, async (_url, init) => {
+  const catalog = models(describedProviders(data), {openrouter: 'fixture'}, async (_url, init) => {
     const request = JSON.parse(String(init?.body))
     states.push(request.state)
     names.push(...Object.keys(request.questions))

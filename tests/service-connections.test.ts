@@ -1,3 +1,5 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import {Computer} from '../components/computer/computer.ts'
 import {HttpServiceDriver} from '../composition/http-service.ts'
 import {ProcessServiceDriver} from '../components/computer/service.ts'
@@ -407,7 +409,7 @@ test('uncertain finite admission produces neither a rejection nor a receipt and 
 
 test('direct process requests invoke fresh generation and classification routines without an authored intermediary', async t => {
   const requests: any[] = []
-  const catalog = models(readFileSync(new URL('../assemblies/models.yaml', import.meta.url), 'utf8'), {openrouter: 'fixture-key'}, async (url, init) => {
+  const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], {openrouter: 'fixture-key'}, async (url, init) => {
     const request = new Request(url, init), body = await request.json()
     requests.push(body)
     if (request.url.endsWith('/systemone')) return Response.json(classification)
@@ -601,7 +603,7 @@ test('a media message larger than a read page passes through a process, native r
 
 test('a photo-sized process input can cross a code composition and model call with retained step state', async t => {
   const requests: any[] = []
-  const catalog = models(readFileSync(new URL('../assemblies/models.yaml', import.meta.url), 'utf8'), {openrouter:'fixture-key'}, async (_, init) => {
+  const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], {openrouter:'fixture-key'}, async (_, init) => {
     requests.push(JSON.parse(String(init!.body)))
     return Response.json({choices:[{finish_reason:'stop',message:{role:'assistant',content:'READY'}}]})
   })

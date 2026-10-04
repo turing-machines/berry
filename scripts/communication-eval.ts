@@ -1,3 +1,5 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import assert from 'node:assert/strict'
 import {randomBytes} from 'node:crypto'
 import {mkdtempSync, readFileSync, writeFileSync} from 'node:fs'
@@ -29,7 +31,7 @@ const clock = new SystemClock(), code = new JavaScript(), token = randomBytes(32
 const selected = ['openrouter-deepseek-v4.1-flash', 'openrouter-deepseek-v4.1-flash-stream', 'openrouter-jev']
 const requests: {model: string; status: number | null; elapsedMs: number}[] = []
 let attempts = 0
-const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'), {openrouter: process.env.OPENROUTER_API_KEY}, async (url, init) => {
+const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], {openrouter: process.env.OPENROUTER_API_KEY}, async (url, init) => {
   if (++attempts > 120) throw new Error('Communication evaluation provider request allowance exceeded')
   const started = Date.now(), model = JSON.parse(String(init?.body)).model
   try {

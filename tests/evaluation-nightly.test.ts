@@ -40,7 +40,7 @@ test('evaluation selection pins generation and classification before compilation
   const original = await readFile('assemblies/assistant.yaml', 'utf8')
   const output = await profileAssembly('assemblies/assistant.yaml', directory, {models: 'deepseek-flash', budgetUSD: '300'})
   const selected = parse(await readFile(output, 'utf8'))
-  assert.deepEqual(selected.models.connections, [...nightlyConnections])
+  assert.deepEqual(selected.models.preference, [...nightlyConnections])
   assert.ok(!selected.permissions.some((name: string) => name.includes('gpt-') || name.includes('claude')))
   assert.deepEqual(selected.limits, parse(original).limits)
   assert.equal(await readFile('assemblies/assistant.yaml', 'utf8'), original)

@@ -1,3 +1,5 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {mkdtempSync, readFileSync, writeFileSync} from 'node:fs'
@@ -29,7 +31,7 @@ const send:typeof fetch=async(url,init)=>{
   return fetch(url,init)
 }
 const grants=['openrouter-jev']
-const catalog=models(readFileSync('assemblies/models.yaml','utf8'),{openrouter:process.env.OPENROUTER_API_KEY},send,grants)
+const catalog=models([new OpenRouterComponent(), new AnthropicComponent()],{openrouter:process.env.OPENROUTER_API_KEY},send,grants)
 const taggedRef = (name: string) => { const node = new Scalar(name); node.tag = '!ref'; return node }
 const source=(name:string,body:string,fields:Record<string,unknown>={})=>({path:name+'.md',
   content:`---\n${stringify({name,description:name,...fields})}---\n${body}`})

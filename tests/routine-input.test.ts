@@ -1,6 +1,7 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { ModelCatalog, type GenerationDescriptor } from '../machine/models/catalog.ts'
 import type { Generation, GenerationInput, GenerationResult } from '../machine/models/generation.ts'
 import type { Json } from '../machine/memory/value.ts'
@@ -248,7 +249,7 @@ test('pending input cannot turn generation failure or cancellation into another 
 })
 
 test('provider compilation keeps user input separate and ordered around complete assistant and tool exchanges', () => {
-  const declarations = readFileSync('assemblies/models.yaml', 'utf8')
+  const declarations = [new OpenRouterComponent(), new AnthropicComponent()]
   const catalog = models(declarations, { anthropic: 'fixture', openrouter: 'fixture' }, async () => { throw new Error('Preparation cannot send') })
   for (const provider of ['anthropic', 'openrouter']) {
     const connection = catalog.resolve({ provider, id: provider === 'anthropic' ? 'claude-haiku-4-5-20251001' : 'anthropic/claude-haiku-4.5' },

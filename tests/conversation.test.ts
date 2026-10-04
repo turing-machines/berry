@@ -1,6 +1,7 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { models } from '../composition/models.ts'
 import { composeRoutines } from '../composition/native.ts'
 import { parseRoutine } from '../native/parse.ts'
@@ -17,7 +18,7 @@ const reply = (text: string, call = false) => ({ choices: [{ finish_reason: call
 function fixture(responses: Json[], extra = '') {
   const requests: any[] = []
   let effects = 0
-  const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'), { openrouter: 'fixture' }, async (_url, init) => {
+  const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], { openrouter: 'fixture' }, async (_url, init) => {
     requests.push(JSON.parse(init!.body as string))
     const response = responses[requests.length - 1]
     assert.ok(response, 'Unexpected model request')
@@ -313,7 +314,7 @@ test('explicit model replacement retains public history without replaying incomp
     const records = await Array.fromAsync(first.store.read())
     await first.control.close()
     const requests: any[] = []
-    const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'), { openrouter: 'fixture' }, async (_url, init) => {
+    const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], { openrouter: 'fixture' }, async (_url, init) => {
       requests.push(JSON.parse(init!.body as string))
       return Response.json(reply('Still Cedar'))
     }, ['openrouter-deepseek-flash'])

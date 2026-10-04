@@ -1,5 +1,6 @@
+import {OpenRouterComponent} from '../../components/openrouter/component.ts'
+import {AnthropicComponent} from '../../components/anthropic/component.ts'
 import {join} from 'node:path'
-import {readFile} from 'node:fs/promises'
 import {setTimeout as delay} from 'node:timers/promises'
 import {scenario} from '../scenario.ts'
 import {writeJson} from '../evidence.ts'
@@ -7,7 +8,7 @@ import {History} from '../../machine/history/history.ts'
 import {State} from '../../machine/history/state.ts'
 import {MemoryStore} from '../../adapters/stores/memory.ts'
 import {Usage} from '../../machine/usage.ts'
-import {parseModelCatalog} from '../../composition/models.ts'
+import {describeModels} from '../../composition/models.ts'
 
 export default scenario({
   id: 'nightly-accounting-witness', version: '1', boundary: 'contract', modelMode: 'controlled', timeoutMs: 10000, evidenceBytes: 1048576,
@@ -18,7 +19,7 @@ export default scenario({
     const owner = new Usage(new State(history), history.revision, context.executionProfile?.budgetUSD)
     const observe = async (finalized: boolean) => writeJson(join(context.directory, 'usage.json'), {at: new Date().toISOString(), finalized, usage: await owner.read()})
     context.defer('usage', () => observe(true))
-    const catalog = parseModelCatalog(await readFile('assemblies/models.yaml', 'utf8'))
+    const catalog = describeModels([new OpenRouterComponent(), new AnthropicComponent()])
     const original = catalog.models.find(item => item.connection === 'openrouter-deepseek-v4.1-flash')!
     const descriptor = {...original, pricing: [{quantity: 'input_tokens', unit: 'million_tokens', currency: 'USD', amount: '1'},
       {quantity: 'output_tokens', unit: 'million_tokens', currency: 'USD', amount: '1'}]}

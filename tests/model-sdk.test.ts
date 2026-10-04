@@ -1,13 +1,14 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { models } from '../composition/models.ts'
 import type { GenerationInput, GenerationTurn } from '../machine/models/generation.ts'
 import { Context } from '../machine/context/context.ts'
 import type { Json } from '../machine/memory/value.ts'
 import {outputText} from '../adapters/models/format.ts'
 
-const source = readFileSync(new URL('../assemblies/models.yaml', import.meta.url), 'utf8')
+const source = [new OpenRouterComponent(), new AnthropicComponent()]
 const input: GenerationInput = { instructions: 'Answer.', input: 'hello', tools: [], turns: [] }
 const connections = [
   { provider: 'anthropic', id: 'claude-haiku-4-5-20251001' },

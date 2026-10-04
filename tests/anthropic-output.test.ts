@@ -1,12 +1,13 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {readFileSync} from 'node:fs'
 import {outputGrammar} from '../components/anthropic/output.ts'
 import {models} from '../composition/models.ts'
 import type {Schema} from '../machine/control/tool-definition.ts'
 import type {GenerationInput} from '../machine/models/generation.ts'
 
-const source = readFileSync(new URL('../assemblies/models.yaml', import.meta.url), 'utf8')
+const source = [new OpenRouterComponent(), new AnthropicComponent()]
 const output: Schema = {type: 'object', properties: {items: {type: 'array', items: {type: 'integer'}, minItems: 8, maxItems: 8}},
   required: ['items'], additionalProperties: false}
 const input: GenerationInput = {instructions: 'Return the requested items.', input: 'Eight items.', tools: [], turns: [], output}

@@ -1,3 +1,5 @@
+import {OpenRouterComponent} from '../../components/openrouter/component.ts'
+import {AnthropicComponent} from '../../components/anthropic/component.ts'
 import {readFileSync} from 'node:fs'
 import {scenario} from '../scenario.ts'
 import {digest} from '../evidence.ts'
@@ -36,7 +38,7 @@ export default scenario({
       }}))
       return new Response(body, {status: response.status, statusText: response.statusText, headers: response.headers})
     }
-    const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'),
+    const catalog = models([new OpenRouterComponent(), new AnthropicComponent()],
       {openrouter: process.env.OPENROUTER_API_KEY ?? ''}, send, [connection])
     const selected = catalog.resolve({select: {operation: 'generation', interaction: 'stream'}},
       {operation: 'generation', tools: true, structured_output: false}, new Set([connection]))

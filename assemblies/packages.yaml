@@ -24,10 +24,8 @@
   module: ../components/web/search-component.ts#DuckDuckGoComponent
 - package: berry/anthropic@2
   module: ../components/anthropic/component.ts#AnthropicComponent
-  provider: ../components/anthropic/component.ts#AnthropicComponent
 - package: berry/openrouter@2
   module: ../components/openrouter/component.ts#OpenRouterComponent
-  provider: ../components/openrouter/component.ts#OpenRouterComponent
 - package: berry/assistant@1
   manifest: ../bundles/assistant/manifest.yaml
 - package: berry/agent-builder@1

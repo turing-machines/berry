@@ -1,5 +1,7 @@
+import {OpenRouterComponent} from '../../components/openrouter/component.ts'
+import {AnthropicComponent} from '../../components/anthropic/component.ts'
 import assert from 'node:assert/strict'
-import {mkdir, readFile, writeFile} from 'node:fs/promises'
+import {mkdir, writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import {performance} from 'node:perf_hooks'
 import {MemoryStore} from '../../adapters/stores/memory.ts'
@@ -24,7 +26,7 @@ assert.ok(directory && Number.isSafeInteger(requested) && requested >= 100 && re
 const turns = Math.ceil(requested / 5), path = join(directory, 'machine.sqlite')
 await mkdir(join(directory, 'workspace'), {recursive: true})
 await writeFile(join(directory, 'workspace', 'owned.txt'), 'Reset must remove the isolated workspace.')
-const catalog = models(await readFile(new URL('../../assemblies/models.yaml', import.meta.url), 'utf8'), {openrouter: 'controlled-fixture'},
+const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], {openrouter: 'controlled-fixture'},
   async () => {throw new Error('The retained fixture must not dispatch inference')}, ['openrouter-haiku'])
 const model = catalog.resolve({provider: 'openrouter', id: 'anthropic/claude-haiku-4.5', max_output_tokens: 128},
   {operation: 'generation', tools: false, structured_output: false})

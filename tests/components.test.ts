@@ -1,7 +1,9 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import {TestComponent} from './fixtures/component.ts'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtemp, mkdir, readFile, writeFile, rm} from 'node:fs/promises'
+import {mkdtemp, mkdir, writeFile, rm} from 'node:fs/promises'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {stringify} from 'yaml'
@@ -11,7 +13,7 @@ import {assemblyConfiguration, buildAssembly, openAssembly} from '../composition
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import type {Binding} from '../machine/control/step.ts'
 import {targetOf} from '../machine/control/step.ts'
-import {parseModelCatalog} from '../composition/models.ts'
+import {describeModels} from '../composition/models.ts'
 import type {ModelProvider} from '../machine/models/provider.ts'
 import {buildComposition} from '../native/build.ts'
 import type {Json} from '../machine/memory/value.ts'
@@ -281,21 +283,19 @@ test('two accepted agents reuse a scoped mailbox across reopening and refuse rep
 test('a contributed model provider builds and binds without adding a branch to the assembly or catalog', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-model-provider-'))
   t.after(() => rm(directory, {recursive: true, force: true}))
-  const original = parseModelCatalog(await readFile(new URL('../assemblies/models.yaml', import.meta.url), 'utf8')).models.find(model => model.operation === 'generation')!
+  const original = describeModels([new OpenRouterComponent(), new AnthropicComponent()]).models.find(model => model.operation === 'generation')!
   const descriptor = {...original, connection: 'local-model', provider: 'local-fixture'}
-  const provider: ModelProvider = {id: 'local-fixture', connect(descriptor, credential) {
+  const provider: ModelProvider = {id: 'local-fixture', describe: () => ({models: [descriptor], preference: ['local-model']}), connect(descriptor, credential) {
     assert.equal(credential, undefined, 'Local providers need no artificial credential')
     if (descriptor.operation !== 'generation') throw new Error('Unsupported operation')
     return {descriptor, generation: {definition: {name: 'generate', description: 'Controlled local generation'}, prepare: () => null,
       execute: async () => ({isError: false, content: 'Local reply'})}}
   }}
-  const host = await new HostComponents(undefined, undefined, {packages: [], capabilities: []}, [{targets: [], providers: [provider], component: new TestComponent('local-provider', [], () => ({value: {}}))}]).open()
+  const host = await new HostComponents(undefined, undefined, {packages: [], capabilities: []}, [{targets: [], component: new TestComponent('local-provider', [], () => ({value: {providers: [provider]}}))}]).open()
   t.after(() => host.close())
-  const catalog = {models: [descriptor], preference: ['local-model']}
-  await writeFile(join(directory, 'models.yaml'), stringify(catalog))
-  await writeFile(join(directory, 'assembly.yaml'), stringify({models: {catalog: 'models.yaml', connections: ['local-model']},
+  await writeFile(join(directory, 'assembly.yaml'), stringify({models: {preference: ['local-model']},
     packages: [{package: 'local-provider@1'}], entry: null, permissions: ['local-model'], limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
-  const bytes = await buildAssembly(join(directory, 'assembly.yaml'), host.providers)
+  const bytes = await buildAssembly(join(directory, 'assembly.yaml'))
   const {machine, assembly} = await openAssembly(new MemoryStore(), bytes, host, {}, async () => {throw new Error('Unexpected network')}, host.code)
   t.after(() => machine.close())
   assert.ok(machine.targets.some(target => target.id === 'local-model'))

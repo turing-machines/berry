@@ -1,6 +1,7 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { models } from '../composition/models.ts'
 import { composeRoutines } from '../composition/native.ts'
 import { parseRoutine, parseSource } from '../native/parse.ts'
@@ -10,7 +11,7 @@ import type { Json } from '../machine/memory/value.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import { setup, limits, flush } from './helpers.ts'
 
-const declarations = readFileSync('assemblies/models.yaml', 'utf8')
+const declarations = [new OpenRouterComponent(), new AnthropicComponent()]
 test('authoring diagnostics identify misplaced model settings and the corrected source parses', () => {
   const header = '---\nname: check\ndescription: Judge supplied evidence.\n'
   const body = '\n---\nJudge the supplied candidate.'
