@@ -271,7 +271,9 @@ export default class Reader extends Component {
     const permission = (await read()).permissions.selected
     await api!.resource('components', context.signal, {action: 'permissions', version: permission.version, permissions: [...permission.permissions, 'independent.read']})
     await disconnect(); await close(); await open(); await connect()
-    const source = buildComposition([{path: 'reader.md', content: '---\nname: reader\ndescription: Inspect independently provided data\nlanguage: javascript\ntools: [independent.read]\n---\nexport default (_, tools) => tools["independent.read"]()\n'}], 'reader', [], ['independent.read'])
+    const source = packageBundle(buildComposition([{path: 'reader.md', content: '---\nname: reader\ndescription: Inspect independently provided data\nlanguage: javascript\ntools: [independent.read]\n---\nexport default (_, tools) => tools["independent.read"]()\n'}], 'reader', [], ['independent.read']),
+      {name: 'test/component-settings-reader', version: '1'},
+      {reader: {title: 'reader', description: 'Inspect independently provided data', entry: 'reader'}})
     const sourceRoot = await api!.admit(source, context.signal), prepared = await api!.prepare(sourceRoot, ['independent.read'], context.signal)
     const first = await api!.selectInstallation('first-reader', 0, prepared.root, context.signal)
     const second = await api!.selectInstallation('second-reader', 0, prepared.root, context.signal)

@@ -3,6 +3,7 @@ import type {DesktopSession} from '../windows/session.ts'
 import type {ComponentSnapshot} from '../../machine/components.ts'
 import type {Json} from '../../machine/memory/value.ts'
 import {buildComposition} from '../../native/build.ts'
+import {packageBundle} from '../../machine/package.ts'
 
 type Configuration = {configuration: {packages: {id?: string; package: string; config?: Json; preparation?: string}[]}; versions: Record<string, number>}
 
@@ -14,7 +15,9 @@ export default async function run(session: DesktopSession) {
   const initial = await read()
   assert.ok(initial.configuration.packages.some(item => item.package === 'berry/serper@1'))
   const source = '---\nname: partial_witness\ndescription: Available work with an optional search component\nlanguage: javascript\ntools: [web_search]\n---\nexport default (input, tools) => input === "search" ? tools.web_search({query: "must never dispatch"}) : "available result"\n'
-  const content = await session.api.admit(buildComposition([{path: 'agent.md', content: source}], 'partial_witness', [], ['web_search']), session.signal)
+  const content = await session.api.admit(packageBundle(buildComposition([{path: 'agent.md', content: source}], 'partial_witness', [], ['web_search']),
+    {name: 'test/configuration-witness', version: '1'},
+    {partial_witness: {title: 'partial_witness', description: 'Available work with an optional search component', entry: 'partial_witness'}}), session.signal)
   const prepared = await session.api.prepare(content, ['web_search'], session.signal)
   await select('partial-witness', 0, {package: content, preparation: prepared.root})
   const selection = (await session.api.installations(session.signal)).find(item => item.id === 'partial-witness')!

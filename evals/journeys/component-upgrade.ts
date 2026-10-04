@@ -9,6 +9,7 @@ import {ComponentManager, type ComponentSnapshot} from '../../machine/components
 import {JavaScript} from '../../adapters/code/javascript.ts'
 import {SystemClock} from '../../adapters/clock/system.ts'
 import {buildComposition} from '../../native/build.ts'
+import {packageBundle} from '../../machine/package.ts'
 import {DuckDuckGoComponent} from '../../components/web/search-component.ts'
 
 export default async function run(session: DesktopSession) {
@@ -33,7 +34,9 @@ export default async function run(session: DesktopSession) {
     const old = {id: 'web', revision: '1', dependencies: [], capabilities: ['web_search', 'web_fetch', 'web_preview']}
     await new ComponentManager(machine.state!, [old]).select('web', 0, {package: 'web', revision: '1', enabled: true, configuration: {}})
     const source = '---\nname: upgrade_witness\ndescription: Retained agent with the original search provider\nlanguage: javascript\ntools: [web_search]\n---\nexport default () => "retained before upgrade"\n'
-    const prepared = await machine.prepare(buildComposition([{path: 'agent.md', content: source}], 'upgrade_witness', [], ['web_search']), ['web_search'])
+    const prepared = await machine.prepare(packageBundle(buildComposition([{path: 'agent.md', content: source}], 'upgrade_witness', [], ['web_search']),
+      {name: 'test/component-upgrade-witness', version: '1'},
+      {upgrade_witness: {title: 'upgrade_witness', description: 'Retained agent with the original search provider', entry: 'upgrade_witness'}}), ['web_search'])
     selection = await machine.selectInstallation('upgrade-witness', 0, prepared)
     execution = await machine.start(recorded.id, undefined, [], {calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 30000})
     outcome = await machine.run(execution)
