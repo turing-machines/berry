@@ -152,9 +152,15 @@ not revoke saved authority. The final common check passed 1,092 tests with five
 skips; real Docker and the CPU ASR package were verified separately. Full Windows
 x64 build completed (manifest identity
 `652b885970fa60c5d56a47dc47721ac07f86ceefb84b5b36edc2b7016cfe8ab5`).
-Desktop acceptance and delivery remain blocked: Defender quarantined the unchanged
-Job Object supervisor, and its exact file remains absent. Do not bypass Defender
-or treat the completed build as a passed desktop gate.
+The user identified the installed Windows machine as a test machine and requested
+direct delivery without rollback copies. This distribution is now installed at
+`C:\Berry`; both Desktop and Start menu shortcuts select it. The client and backend
+started, retained the machine identity and published `components-v1` with eight
+ready bindings. This readiness observation is not full desktop acceptance:
+Defender quarantined the unchanged evaluator Job Object supervisor, so the
+isolated Windows UI gate remains unpassed. Do not bypass Defender. Do not create
+deployment backups unless requested; remove obsolete saved distributions instead
+of accumulating copies. This direction does not request deleting machine data.
 
 Bundle, composition and component boundaries (2026-10-03): the user corrected
 the architecture vocabulary explicitly. An agent is delivered and installed as
