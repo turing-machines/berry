@@ -277,6 +277,19 @@ attempt at `/tmp/berry-eval-0Arlbr` is retained: the fixture's assembly omitted 
 Vault selection and therefore correctly provided no writable credential store.
 The repaired fixture explicitly installs that component in the same assembly
 used for reopening. These results do not establish managed reseller billing.
+The packaged Windows upgrade journey passed at `/tmp/berry-eval-NPOra5` on
+artifact `45624b0ba2f4a00886e447a6511f5dcfb0c6b7a51363df5ddb2c39f0b6070a18`.
+It first preserves the old search dependency across migration, then explicitly
+changes providers and selects the agent's reviewed new preparation through the
+UI. The old preparation remains unavailable under the incompatible provider;
+its completed evidence is unchanged. No search or model request is dispatched.
+The full packaged component-management journey also passed at
+`/tmp/berry-eval-sRoY0T` on that artifact, covering credential setup, reviewed
+configuration, application after reopening and reviewed removal with the prior
+Mail outcome retained. The exact artifact was delivered to `C:\Berry` by
+differential replacement: two changed files, both verified against the manifest.
+Read-only startup observation confirmed the same machine identity/generation and
+two available selected agents. No deployment backup or user-state reset occurred.
 
 The 2026-10-04 overview/settings revision passed that web journey
 (`/tmp/berry-eval-fLyJoF`) and the isolated packaged Windows `components` journey
