@@ -34,7 +34,8 @@ if (operation === 'run') {
   const original = resolve(selected), manifest = JSON.parse(await readFile(join(original, 'manifest.json'), 'utf8'))
   const directory = await mkdtemp(join(tmpdir(), 'berry-eval-assess-'))
   const source = await snapshot(process.cwd(), join(directory, 'source'))
-  const report = await runTrial(source, join(directory, 'assessment'), {scenario: module(options['--scenario'] ?? manifest.scenario), environment, hostSecrets: credentials(process.env), signal: controller.signal}, original)
+  const report = await runTrial(source, join(directory, 'assessment'), {scenario: module(options['--scenario'] ?? manifest.scenario), environment, hostSecrets: credentials(process.env), signal: controller.signal,
+    ...(manifest.executionProfile ? {executionProfile: manifest.executionProfile} : {})}, original)
   console.log(JSON.stringify({directory, report}, null, 2))
   process.exitCode = report.status === 'pass' ? 0 : 1
 }

@@ -70,8 +70,13 @@ export async function readUsage(directory: string): Promise<UsageObservation | u
 
 function render(report: NightReport): string {
   const counts = Object.fromEntries(['pass', 'fail', 'inconclusive', 'error', 'interrupted', 'not-run'].map(status => [status, report.trials.filter(item => item.status === status).length]))
+  const failures = report.trials.filter(item => !['pass', 'not-run', 'running'].includes(item.status)).map(item => {
+    const error = item.report?.errors[0], grade = item.report?.assessment?.grades.find(grade => grade.required && grade.status !== 'pass')
+    return `- ${item.id}: ${item.reason ?? (error ? error.phase + ': ' + error.message : grade?.explanation ?? 'Inspect retained assessment and evidence.')}`
+  })
   return `# Nightly evaluation report\n\nStatus: ${report.status}. ${report.reason ?? ''}\n\nSource: ${report.source}\n\nModels: ${nightlyConnections.join(', ')}.\n\nEstimated model cost: $${report.estimatedUSD} of $${report.budgetUSD}. Usage is a catalog estimate, not an invoice; in-flight requests may exceed the threshold.\n\nStarted: ${report.started}. Deadline: ${report.deadline}.\n\nCounts: ${JSON.stringify(counts)}\n\n| Case | Boundary | Models | Result | Evidence |\n| --- | --- | --- | --- | --- |\n` + report.trials.map(item => `| ${item.id} | ${item.boundary} | ${item.modelMode} | ${item.status}${item.reason ? ': ' + item.reason.replaceAll('|', '/') : ''} | [trial](${item.directory}) |`).join('\n')
     + '\n\nFailures and unknown effects are retained without automatic replay. API and contract witnesses do not establish desktop product quality. Proposed families without an executable case remain coverage gaps; see evals/nightly/scenarios.md.\n'
+    + (failures.length ? '\n## Findings requiring inspection\n\n' + failures.join('\n') + '\n' : '')
 }
 
 export async function runNight(plan: NightPlan, directory: string, environment: Readonly<Record<string, string>>, signal?: AbortSignal, initialUSD = '0'): Promise<NightReport> {
@@ -100,7 +105,9 @@ export async function runNight(plan: NightPlan, directory: string, environment: 
     if (Date.now() >= deadline) stop('Night deadline reached')
     if (power && !power.healthy()) stop('Windows idle-sleep lease was lost')
     if (await readFile(join(directory, 'stop'), 'utf8').catch(() => undefined) !== undefined) stop('Stop requested')
-    if (await freeBytes(directory) < plan.minimumFreeBytes) stop('Free disk space is below the configured reserve')
+    for (const path of [directory, ...(plan.desktop ? [plan.desktop.directory] : [])]) {
+      if (await freeBytes(path) < plan.minimumFreeBytes) stop('Free disk space is below the configured reserve: ' + path)
+    }
     if (!ending) timer = setTimeout(() => {pulse = watch().catch(error => stop(redactor.error(error)))}, 2000)
   }
   try {

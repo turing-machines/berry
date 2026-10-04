@@ -11,7 +11,9 @@ import {profileAssembly, nightlyConnections} from '../evals/profile.ts'
 import {faultCases} from '../evals/nightly/catalog.ts'
 import {remainingUSD, runNight, verifySource, type NightPlan} from '../evals/nightly/runner.ts'
 import {identity, alive} from '../evals/nightly/process.ts'
-import {digest, EvidenceReader, writeJson} from '../evals/evidence.ts'
+import {digest, Evidence, EvidenceReader, writeJson} from '../evals/evidence.ts'
+import {trajectoryGrader} from '../evals/graders/trajectory.ts'
+import {limits, program, setup} from './helpers.ts'
 
 const root = await mkdtemp(join(tmpdir(), 'berry-nightly-test-'))
 let source: Snapshot
@@ -42,6 +44,28 @@ test('evaluation selection pins generation and classification before compilation
   assert.ok(!selected.permissions.some((name: string) => name.includes('gpt-') || name.includes('claude')))
   assert.deepEqual(selected.limits, parse(original).limits)
   assert.equal(await readFile('assemblies/assistant.yaml', 'utf8'), original)
+})
+
+test('profile grading rejects another connection or another reported model even when the task completed', async () => {
+  for (const [index, connection, model, expected] of [
+    [0, 'openrouter-deepseek-v4.1-flash', 'deepseek/deepseek-v4.1-flash', 'pass'],
+    [1, 'another-connection', 'deepseek/deepseek-v4.1-flash', 'fail'],
+    [2, 'openrouter-deepseek-v4.1-flash', 'another/model', 'fail'],
+  ] as const) {
+    const fixture = await setup([program(({state, results}) => state === null
+      ? {state: true, consume: [], calls: [{target: connection}]}
+      : {state: true, consume: results.map(item => item.id), calls: [], result: {status: 'completed', content: []}}),
+    {id: connection, version: 'fixture', tool: {definition: {name: 'generate', description: 'Controlled model observation'},
+      execute: async () => ({isError: false, content: {metadata: {model}, usage: {prompt_tokens: 1, completion_tokens: 1}}})}}])
+    try {
+      await fixture.control.run(await fixture.control.start('main', null, [connection], limits))
+      const path = join(root, 'profile-grade-' + index), evidence = new Evidence(path, 1000000)
+      await evidence.save('history.bundle', await fixture.control.export(), 'application/json'); await evidence.seal()
+      const reader = await EvidenceReader.open(path)
+      assert.equal((await trajectoryGrader().assess(reader, AbortSignal.timeout(1000))).status, 'pass')
+      assert.equal((await trajectoryGrader('history.bundle', nightlyConnections).assess(reader, AbortSignal.timeout(1000))).status, expected)
+    } finally {await fixture.control.close()}
+  }
 })
 
 test('nightly queue retains failures, cleanup errors and child crashes and reaches the last independent case', async () => {

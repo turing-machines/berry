@@ -51,6 +51,7 @@ export class MachineDriver {
     const {machine, assembly} = await openAssembly(state, this.#bytes, resource, keys, fetch, resource.code, undefined, resource.files, this.#context.executionProfile?.budgetUSD)
     this.#usage = assembly.usage
     try {
+      await this.#observeUsage(false)
       const executionId = await startAssembly(machine, assembly, Date.now())
       const token = randomBytes(32).toString('hex')
       this.#host = new Host(machine, {entry: assembly.entry, limits: assembly.limits, token,
@@ -71,13 +72,15 @@ export class MachineDriver {
     clearTimeout(this.#usageTimer)
     await this.#usagePending
     clearTimeout(this.#usageTimer)
-    const usage = await this.#usage?.read()
+    let usage: Json | undefined, observationError: unknown
+    try {usage = await this.#usage?.read()} catch (error) {observationError = error}
     try {
       await this.#host?.close()
       // A completed observation, never an alternative accounting store. Unknown
       // or outstanding charges remain visible and stop the next paid trial.
       if (usage) await writeJson(join(this.#context.directory, 'usage.json'), {at: new Date().toISOString(), finalized: true, usage})
     } finally { this.#host = undefined; this.#api = undefined; this.#usage = undefined; await this.#components?.close(); this.#components = undefined }
+    if (observationError) throw observationError
     if (this.#usageError) throw this.#usageError
   }
   async #observeUsage(finalized: boolean) {

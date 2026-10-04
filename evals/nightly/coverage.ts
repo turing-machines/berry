@@ -46,8 +46,10 @@ export function coverage(trials: readonly NightResult[]) {
   return obligations.map(([capability, cases, limitation]) => {
     const selected = trials.filter(item => cases.includes(item.id))
     return {capability, mappedCases: cases, ...(limitation ? {limitation} : {}),
+      unselectedCases: cases.filter(id => !selected.some(item => item.id === id)),
       status: !cases.length ? 'unimplemented' : !selected.length ? 'not-selected'
         : selected.every(item => item.status === 'not-run') ? 'not-exercised'
+        : selected.length < cases.length ? 'partial-selection'
         : selected.every(item => item.status === 'pass') ? 'mapped-witnesses-passed' : 'inspect-trials',
       trials: selected.map(item => ({id: item.id, status: item.status, boundary: item.boundary, modelMode: item.modelMode,
         directory: item.directory, assessment: item.report?.assessment?.id ?? null}))}

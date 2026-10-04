@@ -20,8 +20,10 @@ captures source including dirty files, pins the Windows distribution identity
 and browser executable, checks credential presence and disk reserve, and creates
 a private directory under `~/.local/state/berry-evals/nightly/`. It starts no
 subject. `smoke` runs real finite/recovery, conversation, image-and-Tool request
-and stream, Builder create/revise/reopen, and (for full nights) Windows smoke
-checks. A passing smoke certificate must match the exact plan and snapshot.
+and stream, Builder create/revise/reopen, and (for full nights) controlled and
+live Windows conversation/restart checks. A passing smoke certificate must
+match the exact plan and snapshot. Profiled live trajectory grading checks
+recorded connection IDs and completed provider model observations.
 
 Defaults are eight hours and **USD 300 for model usage**, including smoke
 attempts belonging to that prepared night. Override at preparation with
@@ -49,7 +51,8 @@ the existing Job Object owner. Finalization is bounded by the shared evaluator.
 Ten GiB of free disk is reserved; time, stop-file and disk checks run every two
 seconds. A WSL-owned Windows process prevents automatic idle sleep until close
 or deadline, without changing power settings. Reboot, power loss, manual sleep
-and lid closure are not prevented.
+and lid closure are not prevented. This follows the documented
+[Windows execution-state contract](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-setthreadexecutionstate).
 
 Read `night.json`, `report.md`, `coverage.json`, `heartbeat.json`, and each
 trial's manifest, full retained History, assessments and diagnostics. `status`

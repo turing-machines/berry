@@ -26,6 +26,7 @@ export class DesktopSession {
   #application: ElectronApplication | undefined
   #page: Page | undefined
   #api: Api | undefined
+  #accountedApi: Api | undefined
   #machineId: string | undefined
   #launches = 0
   #diagnostics: unknown[] = []
@@ -78,6 +79,10 @@ export class DesktopSession {
     const environment = Object.fromEntries(['PATH', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'PATHEXT', 'COMSPEC']
       .flatMap(key => process.env[key] ? [[key, process.env[key]!]] : []))
     const evaluation = this.#config.executionProfile
+    if (evaluation) {
+      const prior = await readFile(join(this.#config.directory, 'usage.json'), 'utf8').then(JSON.parse).catch(error => {if (error.code !== 'ENOENT') throw error})
+      if (prior) await writeJson(join(this.#config.directory, 'usage.json'), {...prior, at: new Date().toISOString(), finalized: false})
+    }
     const assembly = evaluation ? await profileAssembly(join(this.#config.source, 'assemblies/assistant.yaml'), this.profile, evaluation) : undefined
     if (assembly) await this.evidence.text(`evaluation-assembly/${this.#launches + 1}`, await readFile(assembly, 'utf8'))
     this.#application = await _electron.launch({executablePath: this.#config.runtime.executable,
@@ -130,11 +135,11 @@ export class DesktopSession {
     const connection = JSON.parse(await readFile(join(this.profile, 'machine/connection.json'), 'utf8'))
     const api = new Api(connection, this.#request, 'poll'), info = await api.info(this.signal)
     if (this.#machineId && info.machineId !== this.#machineId) throw new Error('Restart changed the retained machine identity')
-    this.#machineId = info.machineId; this.#api = api
+    this.#machineId = info.machineId; this.#api = api; this.#accountedApi = api
     if (this.#config.executionProfile && !this.#usageTimer) {
       const poll = async () => {
         await writeJson(join(this.#config.directory, 'usage.json'), {at: new Date().toISOString(), finalized: false,
-          usage: await this.api.resource('usage', AbortSignal.timeout(5000))})
+          usage: await this.#accountedApi!.resource('usage', AbortSignal.timeout(5000))})
         this.#usageTimer = setTimeout(() => {this.#usagePending = poll().catch(error => this.#diagnose({type: 'usage-observation', message: this.#redactor.error(error)}))}, 1000)
       }
       await poll()
@@ -142,7 +147,7 @@ export class DesktopSession {
   }
   async close() {
     clearTimeout(this.#usageTimer); await this.#usagePending; clearTimeout(this.#usageTimer); this.#usageTimer = undefined
-    const usage = this.#api && this.#config.executionProfile ? await this.api.resource('usage', AbortSignal.timeout(5000)).catch(() => undefined) : undefined
+    const usage = this.#accountedApi && this.#config.executionProfile ? await this.#accountedApi.resource('usage', AbortSignal.timeout(5000)).catch(() => undefined) : undefined
     const app = this.#application; this.#application = undefined; this.#page = undefined
     if (app) await app.close()
     if (usage) await writeJson(join(this.#config.directory, 'usage.json'), {at: new Date().toISOString(), finalized: true, usage})
@@ -161,7 +166,7 @@ export class DesktopSession {
       try {await action()} catch (error) {await this.evidence.gap(name + ': ' + this.#redactor.error(error))}
     }
     if (this.#api) {
-      if (this.#config.executionProfile) await capture('usage', async () => this.evidence.json('usage', await this.api.resource('usage', signal)))
+      if (this.#config.executionProfile && this.#accountedApi) await capture('usage', async () => this.evidence.json('usage', await this.#accountedApi!.resource('usage', signal)))
       await capture('history', () => this.evidence.save('history.bundle', this.api.export(undefined, signal,
         {bytes: this.evidence.remainingBytes, values: 200000}), 'application/json'))
       await capture('machine', async () => this.evidence.json('machine', await this.api.info(AbortSignal.timeout(5000))))

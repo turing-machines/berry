@@ -2,7 +2,8 @@ import {open, readFile, unlink, mkdir} from 'node:fs/promises'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {randomUUID} from 'node:crypto'
-import {setTimeout as delay} from 'node:timers/promises'
+import {watch, type FSWatcher} from 'node:fs'
+import {basename} from 'node:path'
 import {digest} from './evidence.ts'
 
 // An explicit host resource, such as one desktop, can have only one evaluator.
@@ -18,7 +19,17 @@ export async function lease(resource: string, directory: string, root = tmpdir()
     catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
       if (!signal) throw new Error(`Evaluation resource is reserved: ${resource}; inspect ${path} before removing a stale lease`)
-      await delay(250, undefined, {signal})
+      // Observe release immediately: a suite that reacquires after each source
+      // capture must not continually outrun an existing 250 ms polling waiter.
+      // Polling remains a fallback for filesystems without reliable watch events.
+      await new Promise<void>(done => {
+        let watcher: FSWatcher | undefined, timer: ReturnType<typeof setTimeout> | undefined
+        const finish = () => {clearTimeout(timer); watcher?.close(); signal.removeEventListener('abort', finish); done()}
+        try {watcher = watch(root, (_event, name) => {if (String(name) === basename(path)) finish()}); watcher.on('error', finish)} catch {}
+        timer = setTimeout(finish, 250)
+        signal.addEventListener('abort', finish, {once: true})
+        if (signal.aborted) finish()
+      })
     }
   }
   const id = randomUUID()

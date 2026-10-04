@@ -19,7 +19,9 @@ export function isolation(visible: Readonly<{read: readonly string[]; write: rea
   const drives = existsSync('/mnt') ? readdirSync('/mnt').filter(name => !['wsl', 'wslg'].includes(name)).map(name => join('/mnt', name)) : []
   const runtime = dirname(dirname(process.execPath))
   return {command: 'bwrap', args: ['--die-with-parent', '--ro-bind', '/', '/', '--dev-bind', '/dev', '/dev',
-    ...[...new Set([homedir(), tmpdir(), '/var/tmp', ...drives])].flatMap(path => ['--tmpfs', path]),
+    // Host session and daemon sockets (including Docker) are not subject
+    // resources. Dedicated infrastructure scenarios need explicit provision.
+    ...[...new Set([homedir(), tmpdir(), '/var/tmp', '/run', ...drives])].flatMap(path => ['--tmpfs', path]),
     ...[runtime, ...visible.read].flatMap(path => ['--ro-bind', path, path]),
     ...visible.write.flatMap(path => ['--bind', path, path]),
     '--unshare-pid', '--proc', '/proc', '--', process.execPath]}

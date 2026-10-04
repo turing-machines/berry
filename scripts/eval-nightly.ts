@@ -1,17 +1,18 @@
 import {spawn} from 'node:child_process'
 import {mkdtemp, mkdir, open, readFile, realpath, readdir, rm, writeFile} from 'node:fs/promises'
 import {homedir} from 'node:os'
-import {dirname, join, resolve} from 'node:path'
+import {dirname, join, resolve, win32} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
+import {pathToFileURL} from 'node:url'
 import {chromium} from 'playwright-core'
 import {snapshot} from '../evals/snapshot.ts'
 import {digest, writeJson} from '../evals/evidence.ts'
 import {isolation} from '../evals/isolation.ts'
 import {apiCases, canaries, desktopCases, faultCases} from '../evals/nightly/catalog.ts'
 import {alive, type ProcessIdentity} from '../evals/nightly/process.ts'
-import {freeBytes, readUsage, remainingUSD, resourceDirectory, runNight, validatePlan, verifySource, type NightPlan, type NightReport} from '../evals/nightly/runner.ts'
+import {freeBytes, readUsage, remainingUSD, resourceDirectory, validatePlan, verifySource, type NightPlan, type NightReport} from '../evals/nightly/runner.ts'
 import {addUSD} from '../machine/models/cost.ts'
-import {prepareDesktop} from '../evals/windows/platform.ts'
+import {hostPath, prepareDesktop} from '../evals/windows/platform.ts'
 
 const args = process.argv.slice(2), operation = args.shift(), selected = args.shift()
 const options: Record<string, string> = {}
@@ -56,9 +57,10 @@ if (operation === 'prepare' && ['api', 'full', 'faults'].includes(selected ?? ''
     cpuSet: cpus.slice(0, 4).join(','),
     ...(selected !== 'faults' ? {browser: {directory: dirname(dirname(dirname(executable))), executable, hash: digest(await readFile(executable))}} : {}),
     cases: selected === 'faults' ? faultCases : selected === 'full' ? [...canaries, ...desktopCases, ...apiCases.filter(item => !canaries.some(probe => probe.id === item.id))] : apiCases,
-    ...(selectedDesktop && pinnedDesktop ? {desktop: {...selectedDesktop, identity: pinnedDesktop.identity}} : {})}
+    ...(pinnedDesktop ? {desktop: {directory: hostPath(win32.dirname(pinnedDesktop.executable)), node: pinnedDesktop.node, identity: pinnedDesktop.identity}} : {})}
   validatePlan(plan)
   if (await freeBytes(directory) < plan.minimumFreeBytes) throw new Error('At least 10 GiB of free disk space is required')
+  if (plan.desktop && await freeBytes(plan.desktop.directory) < plan.minimumFreeBytes) throw new Error('At least 10 GiB of free Windows disk space is required')
   await writeJson(join(directory, 'plan.json'), plan)
   await writeJson(join(directory, 'preflight.json'), {source: source.hash, plan: digest(JSON.stringify(plan)), node: process.version,
     cases: plan.cases.length, freeBytes: await freeBytes(directory), isolation: 'Linux mount and PID namespaces; network shared; evaluator and subject share trial files',
@@ -73,11 +75,13 @@ if (operation === 'prepare' && ['api', 'full', 'faults'].includes(selected ?? ''
   const spent = await preparationCost(directory), budgetUSD = remainingUSD(plan.budgetUSD, spent)
   if (budgetUSD === '0') throw new Error('The prepared night budget has already been spent on smoke attempts')
   const probes = plan.cases.every(item => item.scenario === 'evals/fixtures/lifecycle.ts') ? faultCases : canaries
-  const cases = plan.desktop ? [...probes, desktopCases[0]!] : probes
+  const cases = plan.desktop ? [...probes, ...desktopCases.filter(item => ['desktop-smoke', 'desktop'].includes(item.id))] : probes
   const attempt = await mkdtemp(join(directory, 'smoke-'))
   const controller = new AbortController()
   process.once('SIGINT', () => controller.abort()); process.once('SIGTERM', () => controller.abort())
-  const report = await runNight({...plan, cases, budgetUSD, durationMs: 1800000}, attempt, environment(), controller.signal)
+  await verifySource(plan.source)
+  const {runNight: runPreparedNight} = await import(pathToFileURL(join(plan.source.directory, 'evals/nightly/runner.ts')).href) as typeof import('../evals/nightly/runner.ts')
+  const report = await runPreparedNight({...plan, cases, budgetUSD, durationMs: 1800000}, attempt, environment(), controller.signal)
   const faults = probes === faultCases
   const ready = report.status === 'completed' && report.trials.every((item, index) => faults
     ? item.status === ['pass', 'fail', 'error', 'error', 'error', 'inconclusive', 'error', 'pass'][index]

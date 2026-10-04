@@ -8,9 +8,9 @@ import type {Grader, Grade} from '../scenario.ts'
 
 // Read the original journal through its own decoder. This projection neither
 // replays a Machine nor treats a failed intermediate call as a failed task.
-export function trajectoryGrader(historyName = 'history.bundle'): Grader {
+export function trajectoryGrader(historyName = 'history.bundle', modelProfile?: readonly string[]): Grader {
   return {
-    id: 'trajectory', version: '1', required: true,
+    id: 'trajectory', version: modelProfile ? '2-deepseek-profile' : '1', required: true,
     async assess(evidence, signal) {
       const entry = evidence.index.entries.find(entry => entry.name === historyName)
       if (!entry) throw new Error('History evidence is missing')
@@ -37,10 +37,20 @@ export function trajectoryGrader(historyName = 'history.bundle'): Grader {
           callsMissingInputUsage: 0, callsMissingOutputUsage: 0, callsMissingReasoningUsage: 0}
         const findings: NonNullable<Grade['findings']>[number][] = []
         const unsuccessful = new Map<string, string[]>()
+        let mismatches = 0
+        const observedModels = new Set<string>()
         for (const [id, record] of calls) {
           const {call, outcome} = record, status = outcome?.status ?? 'unfinished'
           metrics[status] = (metrics[status] ?? 0) + 1
           if (call.rejected) metrics.rejected = (metrics.rejected ?? 0) + 1
+          if (modelProfile && call.target?.kind === 'tool' && ['generate', 'classify'].includes(call.target.definition.name)) {
+            const content = outcome?.status === 'completed' && isObject(outcome.content) ? outcome.content : undefined
+            const reported = content && isObject(content.metadata) ? content.metadata.model : undefined
+            if (!modelProfile.includes(call.target.id)) mismatches++
+            if (content && (typeof reported !== 'string' || !(call.target.definition.name === 'generate'
+              ? /^deepseek\/deepseek-v4\.1-flash(?:-\d{8})?$/ : /^typesafe\/jev-1\.13(?:-\d{8})?$/).test(reported))) mismatches++
+            observedModels.add(`${call.target.id}: ${typeof reported === 'string' ? reported : 'no completed provider model observation'}`)
+          }
           if (outcome && outcome.status !== 'completed') {
             findings.push({summary: `${id}: ${call.target?.definition.name ?? 'unresolved target'} ended ${status}.`,
               layer: 'unknown', confidence: 'observed', evidence: [historyName]})
@@ -61,7 +71,12 @@ export function trajectoryGrader(historyName = 'history.bundle'): Grader {
           summary: `Repeated unsuccessful calls with the same target and argument reference: ${ids.join(', ')}. Review whether these were justified retries.`,
           layer: 'unknown', confidence: 'hypothesis', evidence: [historyName],
         })
-        return {status: 'pass', explanation: 'Complete retained call history was audited. Token totals include only reported counters; reasoning is not added to output. Findings do not infer root causes or task failure.',
+        if (modelProfile) {
+          metrics.modelProfileMismatches = mismatches
+          for (const observed of observedModels) findings.push({summary: 'Model observation: ' + observed, layer: 'provider', confidence: 'observed', evidence: [historyName]})
+        }
+        return {status: mismatches ? 'fail' : 'pass', explanation: 'Complete retained call history was audited. Token totals include only reported counters; reasoning is not added to output. Findings do not infer root causes or task failure.'
+          + (modelProfile ? ` The required OpenRouter DeepSeek Flash / Jev profile has ${mismatches} mismatched connection or completed model observations.` : ''),
           evidence: [historyName], metrics, findings}
       } finally { await history.close() }
     },

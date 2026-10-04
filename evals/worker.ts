@@ -5,6 +5,8 @@ import {credentials, Evidence, Redactor, writeJson} from './evidence.ts'
 import {assess} from './report.ts'
 import {scenario} from './scenario.ts'
 import type {TrialReport} from './runner.ts'
+import {trajectoryGrader} from './graders/trajectory.ts'
+import {nightlyConnections} from './profile.ts'
 
 const directory = process.argv[2]!
 const manifest = JSON.parse(await readFile(join(directory, 'manifest.json'), 'utf8'))
@@ -21,13 +23,15 @@ process.once('SIGTERM', abort); process.once('SIGINT', abort)
 let report: TrialReport, timer: ReturnType<typeof setTimeout> | undefined
 try {
   const definition = scenario((await import(pathToFileURL(join(manifest.source.directory, manifest.scenario)).href)).default)
+  const graders = manifest.executionProfile && definition.modelMode === 'live' ? definition.graders.map(grader => grader.id === 'trajectory'
+    ? trajectoryGrader(definition.boundary === 'desktop' ? 'desktop/history.bundle' : 'history.bundle', nightlyConnections) : grader) : definition.graders
   const timeoutMs = Math.min(manifest.timeoutMs, definition.timeoutMs)
   const assessmentTimeoutMs = definition.assessmentTimeoutMs ?? 30000
   process.send?.({timeoutMs, assessmentTimeoutMs})
   const deadline = Date.parse(manifest.started) + timeoutMs
   timer = setTimeout(() => controller.abort(new Error('Trial deadline exceeded')), Math.max(1, deadline - Date.now()))
   if (manifest.reassess) {
-    const assessment = await assess(manifest.reassess, definition.graders, manifest.source.hash, controller.signal, redactor)
+    const assessment = await assess(manifest.reassess, graders, manifest.source.hash, controller.signal, redactor)
     report = {id: manifest.id, variant: manifest.variant, status: assessment.status, elapsedMs: Date.now() - Date.parse(manifest.started), assessment, errors}
   } else {
     const evidence = new Evidence(join(directory, 'evidence'), definition.evidenceBytes, redactor)
@@ -59,7 +63,7 @@ try {
     await evidence.json('trial-errors', errors)
     await evidence.seal()
     await log('grading')
-    const assessment = await assess(directory, definition.graders, manifest.source.hash, AbortSignal.timeout(assessmentTimeoutMs), redactor)
+    const assessment = await assess(directory, graders, manifest.source.hash, AbortSignal.timeout(assessmentTimeoutMs), redactor)
     report = {id: manifest.id, variant: manifest.variant,
       status: controller.signal.aborted ? 'interrupted' : errors.length ? 'error' : assessment.status,
       elapsedMs: Date.now() - Date.parse(manifest.started), assessment, errors}
