@@ -21,7 +21,8 @@ and browser executable, checks credential presence and disk reserve, and creates
 a private directory under `~/.local/state/berry-evals/nightly/`. It starts no
 subject. `smoke` runs real finite/recovery, conversation, image-and-Tool request
 and stream, Builder create/revise/reopen, and (for full nights) controlled and
-live Windows conversation/restart checks. With the default concurrency it also
+live Windows conversation/restart checks, plus the web component-settings journey
+using the pinned full Chromium executable. With the default concurrency it also
 requires overlapping ready Windows applications with distinct processes,
 profiles and client ports, using retained launch/close observations. A passing
 smoke certificate must match the exact plan and snapshot. Profiled live trajectory grading checks

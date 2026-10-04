@@ -101,7 +101,7 @@ if (operation === 'prepare' && ['api', 'full', 'faults'].includes(selected ?? ''
     .map(item => item.id === 'desktop-smoke' ? {...item, input: {holdMs: 5000}} : item)
   // Start both Windows witnesses first so the short run observes simultaneous
   // isolated applications while API model probes use the remaining workers.
-  const cases = plan.desktop ? [...desktops, ...probes] : probes
+  const cases = plan.desktop ? [...desktops, ...probes, desktopCases.find(item => item.id === 'component-settings')!] : probes
   const attempt = await mkdtemp(join(directory, 'smoke-'))
   const controller = new AbortController()
   process.once('SIGINT', () => controller.abort()); process.once('SIGTERM', () => controller.abort())

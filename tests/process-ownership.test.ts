@@ -25,14 +25,16 @@ async function until<T>(read: () => T | Promise<T>, accept: (value: T) => boolea
 test('a PTY has one VT state for human and program input, terminal resizing and late views', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-terminal-'))
   const computer = new Computer(environment, clock)
-  const program = `if (!process.stdin.isTTY) throw Error('A real PTY is required'); process.stdin.setRawMode(true); process.stdout.write('\\x1b[2J\\x1b[3;5HREADY'); process.stdin.on('data', x => process.stdout.write('[' + x.toString() + ']')); setTimeout(()=>process.exit(0),15000)`
+  // A PTY carries bytes; one data event can combine or split separate writes.
+  // Frame the fixture's logical messages without assuming OS chunk boundaries.
+  const program = `if (!process.stdin.isTTY) throw Error('A real PTY is required'); process.stdin.setRawMode(true); process.stdout.write('\\x1b[2J\\x1b[3;5HREADY'); let pending = ''; process.stdin.on('data', x => { pending += x.toString(); let end; while ((end = pending.indexOf('\\n')) >= 0) { process.stdout.write('[' + pending.slice(0, end) + ']'); pending = pending.slice(end + 1); } }); setTimeout(()=>process.exit(0),15000)`
   const process = await computer.start({command: globalThis.process.execPath, args: ['-e', program], cwd: directory, timeout: 16000, bytes: 1048576, terminal: {cols: 80, rows: 24}})
   const site = await terminalView(process)
   t.after(async () => {await site.close(); await process.stop(); await process.done; await rm(directory, {recursive: true, force: true})})
   await until(() => process.read(), page => page.screen!.lines[2] === '    READY')
   const send = (input: unknown) => fetch(site.url + 'api/resource', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(input)})
-  assert.equal((await send({chars: 'human'})).status, 200)
-  await process.write('agent', false, AbortSignal.timeout(1000))
+  assert.equal((await send({chars: 'human\n'})).status, 200)
+  await process.write('agent\n', false, AbortSignal.timeout(1000))
   const observed = await until(() => process.read(), page => page.screen!.lines.join('\n').includes('[human][agent]'))
   assert.equal((await send({cols: 100, rows: 30})).status, 200)
   const late = await (await fetch(site.url + 'api/resource')).json() as any
