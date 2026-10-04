@@ -21,8 +21,10 @@ and browser executable, checks credential presence and disk reserve, and creates
 a private directory under `~/.local/state/berry-evals/nightly/`. It starts no
 subject. `smoke` runs real finite/recovery, conversation, image-and-Tool request
 and stream, Builder create/revise/reopen, and (for full nights) controlled and
-live Windows conversation/restart checks. A passing smoke certificate must
-match the exact plan and snapshot. Profiled live trajectory grading checks
+live Windows conversation/restart checks. With the default concurrency it also
+requires overlapping ready Windows applications with distinct processes,
+profiles and client ports, using retained launch/close observations. A passing
+smoke certificate must match the exact plan and snapshot. Profiled live trajectory grading checks
 recorded connection IDs and completed provider model observations.
 
 Defaults are eight hours and **USD 300 for model usage**, including smoke
@@ -31,8 +33,12 @@ attempts belonging to that prepared night. Override at preparation with
 through OpenRouter; classification retains Jev. Model selection happens before
 build/preparation, including the packaged desktop's isolated assembly. The
 normal user's Assistant selection is not changed. Usage remains the machine's
-accounting owner: observations allocate the remaining budget to each independent
-machine. Unknown or unfinished charges stop new trials. This is the existing
+accounting owner: the supervisor reserves disjoint thresholds for concurrent
+machines before starting them. For example, four initial workers share USD 300
+as USD 75 each; a completed trial returns its unspent allocation after final
+Usage collection. Allocations are not recorded spending. Active observations
+from Linux and Windows contribute to one total, without counting completed
+trials twice. Unknown charges cancel peers and stop new admissions. This is the existing
 estimated dispatch threshold, not an invoice or a hard provider spending cap;
 in-flight requests can exceed it. Other accounts/runs and non-model provider
 charges are outside this prepared night's accounting.
@@ -41,9 +47,17 @@ The detached supervisor survives the launching shell/chat process. It records
 PID, boot ID and process start identity; duplicate launch is refused. It runs
 with at most four allowed Linux CPUs, inherited by Linux workers and commands,
 to avoid unrestricted all-core load on this laptop. Windows affinity is separate.
-It runs
-one trial at a time under `eval-laptop` and the shared Windows lease, waits at
-most one hour for the laptop within the total night deadline, and retains all
+The default is **four simultaneous scenarios, including up to two Windows
+applications**. Set `--parallelism` and `--desktop-parallelism` during preparation
+to lower these bounds. Each Windows application has its own profile, backend,
+ports and Job Object; Playwright addresses that instance. Windows itself does
+not require serial trials. The two History timing benchmarks declare `exclusive`
+and run with no peer trials so their latency grades measure a quiet host.
+
+The supervisor holds `eval-laptop` and the shared Windows lease for its complete
+bounded batch. This keeps other worktrees outside that resource allocation;
+the batch's independent trials can overlap within it. It waits at most one hour
+for the laptop within the total night deadline and retains all
 outcomes. An ordinary failed task does not skip the next independent task.
 There is no automatic replay after a crash or unknown effect. Linux workers
 have mount/PID namespaces and die with their supervisor; Windows resources use
@@ -56,7 +70,8 @@ and lid closure are not prevented. This follows the documented
 
 Read `night.json`, `report.md`, `coverage.json`, `heartbeat.json`, and each
 trial's manifest, full retained History, assessments and diagnostics. `status`
-includes the active machine's latest observed usage. A lost supervisor remains
+includes every active machine's latest observed usage. Reports retain assigned
+thresholds, start/finish times and peak total/desktop concurrency. A lost supervisor remains
 explicit and is never reported as successful completion. Do not delete its
 resource lease until the recorded owner and children have been inspected.
 
@@ -263,11 +278,13 @@ source revisions, grader revisions or desktop artifacts into one streak.
 Immutable dependencies and fixture/container artifacts must be provisioned before
 the timed run; record unavoidable live dependency acquisition separately.
 
-Initially run **one heavy or paid trial at a time**, with `eval-laptop` and the
-existing Windows lease. Keep the repository's bounded test concurrency. Do not
-overlap desktop builds, full checks, Docker/ASR loading and paid trials on this
-laptop. Expand concurrency only on separately provisioned workers after measuring
-resource and provider contention.
+Run a bounded batch under `eval-laptop` and the existing Windows lease. The
+configured default is four trial workers with at most two Windows applications;
+the short gate must demonstrate the requested overlap before launch. Keep the
+repository's bounded test concurrency and the four-CPU Linux affinity. Do not
+overlap the batch with desktop builds, full checks or Docker/ASR loading. Timing
+benchmarks run exclusively within the batch. Higher concurrency needs new host
+measurements and a new passing readiness certificate.
 
 Detect stalls using observed execution state and declared allowances: a pending
 model request, a resident waiting for input, an exhausted budget and a dead owner
@@ -466,7 +483,7 @@ and a new frozen experiment remain separate steps.
 | Stage | Concrete work | Acceptance before expanding |
 | --- | --- | --- |
 | 1 Preserve evaluator boundaries | Preflight source/submodule handling; explicit time/threshold forwarding; status projection; measured evidence finalization; sealed subject/evaluator split. | Controlled positives and negatives for timeout, unknown cost, failed acceptance, secret/gold access, source changes and incomplete export. Ordinary subject execution remains unchanged. |
-| 2 Add suite operation | Extend the evaluator CLI/runner with a typed suite input, one snapshot per night, fixed ordered trial allocation, aggregate admission and local report. Reuse leases and cleanup. | Two mixed scenarios run serially; supervisor failure preserves status/evidence, does not duplicate a subject, and does not steal a lease. Regrading runs no subject. No new machine scheduler. |
+| 2 Add suite operation | Extend the evaluator CLI/runner with a typed suite input, one snapshot per night, bounded concurrent trial allocation, aggregate admission and local report. Reuse leases and cleanup. | Mixed API and Windows trials overlap with separate state and disjoint spending thresholds; supervisor failure preserves status/evidence, does not duplicate a subject, and does not steal a lease. Regrading runs no subject. No new machine scheduler. |
 | 3 Establish live baseline | Existing create/revise, five workflows, constrained continuation, model feedback/templates and presentation/photo product journeys. | All attempts retained on one source/build; baseline costs and completeness known; native path preflight tested. Report failures, not just the successful subset. |
 | 4 Broaden useful products | Add N01 research, N03 workbook, N05 diagrams, N12 operations, N14 audio minutes and N21 package reuse, with hidden data and independent graders. | Every case has public requirements, fixtures, a passing reference and negative grader witnesses; delivered products are independently exercised. |
 | 5 Prove an actual night | Add N23 real schedules and N24 failure variants; external OS launcher, dedicated runtime environment and deadline/budget accounting. | One controlled infrastructure night and repeated live endurance trials need no evaluator rescue, preserve work and end within configured bounds. A blocker remains an explicit outcome. |

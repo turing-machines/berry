@@ -1,6 +1,6 @@
 import {buildComposition} from '../../native/build.ts'
 
-export type NightCase = Readonly<{id: string; scenario: string; input?: Readonly<Record<string, unknown>>}>
+export type NightCase = Readonly<{id: string; scenario: string; input?: Readonly<Record<string, unknown>>; exclusive?: boolean}>
 const api = (id: string, input?: Readonly<Record<string, unknown>>): NightCase => ({id: id.replaceAll('/', '-'), scenario: `evals/scenarios/${id}.ts`, ...(input ? {input} : {})})
 const conversation = {prompt: 'Reply with exactly NIGHTLY_READY and nothing else.', expected: 'NIGHTLY_READY'}
 
@@ -16,7 +16,9 @@ export const apiCases: readonly NightCase[] = [
   ...['spreadsheet', 'knowledge', 'planning'].map(kind => ({id: `office-${kind}`, scenario: 'evals/scenarios/workflows/office.ts', input: {kind}})),
   api('workflows/contact-cleaning'), api('workflows/inbox-triage'), api('workflows/feed-digest'), api('workflows/diff-review'),
   api('workflows/unattended', {cadence: 'real'}), api('workflows/long-horizon'),
-  api('runtime-templates'), api('patterns'), api('model-feedback'), api('web-adapters'), api('startup-stress'), api('trajectory-stress'),
+  api('runtime-templates'), api('patterns'), api('model-feedback'), api('web-adapters'),
+  // Their timing grades require a quiet host, unlike model and UI task trials.
+  {...api('startup-stress'), exclusive: true}, {...api('trajectory-stress'), exclusive: true},
 ]
 export const desktopCases: readonly NightCase[] = [
   api('desktop-smoke'), api('preinstalled'), api('desktop', conversation), api('presentations'), api('development-desktop'),

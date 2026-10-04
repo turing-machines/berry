@@ -6,7 +6,7 @@ import {setTimeout as delay} from 'node:timers/promises'
 import {pathToFileURL} from 'node:url'
 import {chromium} from 'playwright-core'
 import {snapshot} from '../evals/snapshot.ts'
-import {digest, writeJson} from '../evals/evidence.ts'
+import {digest, EvidenceReader, writeJson} from '../evals/evidence.ts'
 import {isolation} from '../evals/isolation.ts'
 import {apiCases, canaries, desktopCases, faultCases} from '../evals/nightly/catalog.ts'
 import {alive, type ProcessIdentity} from '../evals/nightly/process.ts'
@@ -18,7 +18,7 @@ const args = process.argv.slice(2), operation = args.shift(), selected = args.sh
 const options: Record<string, string> = {}
 while (args.length) {
   const name = args.shift()!, value = args.shift()
-  if (!['--desktop', '--windows-node', '--hours', '--budget-usd'].includes(name) || !value || name in options) throw new Error('Invalid nightly option: ' + name)
+  if (!['--desktop', '--windows-node', '--hours', '--budget-usd', '--parallelism', '--desktop-parallelism'].includes(name) || !value || name in options) throw new Error('Invalid nightly option: ' + name)
   options[name] = value
 }
 const load = async (directory: string): Promise<NightPlan> => JSON.parse(await readFile(join(directory, 'plan.json'), 'utf8'))
@@ -34,6 +34,26 @@ const preparationCost = async (directory: string) => {
     total = addUSD(total, report.estimatedUSD)
   }
   return total
+}
+
+async function desktopConcurrency(report: NightReport) {
+  const intervals: {id: string; profile: string; url: string; pid: number; start: number; end: number}[] = []
+  for (const item of report.trials.filter(item => item.boundary === 'desktop' && item.status === 'pass')) {
+    const evidence = await EvidenceReader.open(join(item.directory, 'evidence'))
+    for (const entry of evidence.index.entries.filter(entry => /^desktop\/launch\/\d+$/.test(entry.name))) {
+      const opened = await evidence.json<{at: number; profile: string; url: string; pid: number}>(entry.name)
+      const closed = await evidence.json<{at: number}>(entry.name.replace('/launch/', '/close/'))
+      if (!Number.isSafeInteger(opened.at) || !Number.isSafeInteger(closed.at) || opened.at >= closed.at) throw new Error('Missing desktop lifetime evidence')
+      intervals.push({id: item.id, profile: opened.profile, url: opened.url, pid: opened.pid, start: opened.at, end: closed.at})
+    }
+  }
+  let peak = 0
+  for (const interval of intervals) {
+    const simultaneous = intervals.filter(item => item.start <= interval.start && item.end > interval.start)
+    // Separate processes, profiles and client ports must agree on the overlap.
+    peak = Math.max(peak, Math.min(...(['id', 'profile', 'url', 'pid'] as const).map(key => new Set(simultaneous.map(item => item[key])).size)))
+  }
+  return {peak, intervals}
 }
 
 if (operation === 'prepare' && ['api', 'full', 'faults'].includes(selected ?? '')) {
@@ -53,6 +73,7 @@ if (operation === 'prepare' && ['api', 'full', 'faults'].includes(selected ?? ''
     join(await realpath(join(root, 'clients/app/node_modules')), 'berry-evaluation-anchor.cjs')) : undefined
   const plan: NightPlan = {version: 1, source, resource: 'eval-laptop', resourceDirectory: resourceDirectory(root),
     durationMs: Math.round(Number(options['--hours'] ?? '8') * 3600000), budgetUSD: options['--budget-usd'] ?? '300', minimumFreeBytes: 10737418240,
+    parallelism: Number(options['--parallelism'] ?? '4'), desktopParallelism: Number(options['--desktop-parallelism'] ?? Math.min(2, Number(options['--parallelism'] ?? '4'))),
     preventIdleSleep: true,
     cpuSet: cpus.slice(0, 4).join(','),
     ...(selected !== 'faults' ? {browser: {directory: dirname(dirname(dirname(executable))), executable, hash: digest(await readFile(executable))}} : {}),
@@ -65,7 +86,8 @@ if (operation === 'prepare' && ['api', 'full', 'faults'].includes(selected ?? ''
   await writeJson(join(directory, 'preflight.json'), {source: source.hash, plan: digest(JSON.stringify(plan)), node: process.version,
     cases: plan.cases.length, freeBytes: await freeBytes(directory), isolation: 'Linux mount and PID namespaces; network shared; evaluator and subject share trial files',
     credentialPresent: !!process.env.OPENROUTER_API_KEY, ready: false})
-  console.log(JSON.stringify({directory, cases: plan.cases.length, budgetUSD: plan.budgetUSD, next: `npm run eval:nightly -- smoke ${directory}`}, null, 2))
+  console.log(JSON.stringify({directory, cases: plan.cases.length, budgetUSD: plan.budgetUSD, parallelism: plan.parallelism, desktopParallelism: plan.desktopParallelism,
+    next: `npm run eval:nightly -- smoke ${directory}`}, null, 2))
 } else if (operation === 'smoke' && selected) {
   const directory = resolve(selected), plan = await load(directory)
   if (await readFile(join(directory, 'started.json'), 'utf8').catch(() => undefined)) throw new Error('A launched night cannot run additional preparation trials')
@@ -75,7 +97,11 @@ if (operation === 'prepare' && ['api', 'full', 'faults'].includes(selected ?? ''
   const spent = await preparationCost(directory), budgetUSD = remainingUSD(plan.budgetUSD, spent)
   if (budgetUSD === '0') throw new Error('The prepared night budget has already been spent on smoke attempts')
   const probes = plan.cases.every(item => item.scenario === 'evals/fixtures/lifecycle.ts') ? faultCases : canaries
-  const cases = plan.desktop ? [...probes, ...desktopCases.filter(item => ['desktop-smoke', 'desktop'].includes(item.id))] : probes
+  const desktops = desktopCases.filter(item => ['desktop-smoke', 'desktop'].includes(item.id))
+    .map(item => item.id === 'desktop-smoke' ? {...item, input: {holdMs: 5000}} : item)
+  // Start both Windows witnesses first so the short run observes simultaneous
+  // isolated applications while API model probes use the remaining workers.
+  const cases = plan.desktop ? [...desktops, ...probes] : probes
   const attempt = await mkdtemp(join(directory, 'smoke-'))
   const controller = new AbortController()
   process.once('SIGINT', () => controller.abort()); process.once('SIGTERM', () => controller.abort())
@@ -83,11 +109,17 @@ if (operation === 'prepare' && ['api', 'full', 'faults'].includes(selected ?? ''
   const {runNight: runPreparedNight} = await import(pathToFileURL(join(plan.source.directory, 'evals/nightly/runner.ts')).href) as typeof import('../evals/nightly/runner.ts')
   const report = await runPreparedNight({...plan, cases, budgetUSD, durationMs: 1800000}, attempt, environment(), controller.signal)
   const faults = probes === faultCases
-  const ready = report.status === 'completed' && report.trials.every((item, index) => faults
+  const passed = report.status === 'completed' && report.trials.every((item, index) => faults
     ? item.status === ['pass', 'fail', 'error', 'error', 'error', 'inconclusive', 'error', 'pass'][index]
     : item.status === 'pass')
+  const parallelism = plan.parallelism ?? 1, desktopParallelism = plan.desktopParallelism ?? 1
+  const overlap = parallelism === 1 || report.peakActive >= Math.min(parallelism, cases.length)
+  const desktopObservation = await desktopConcurrency(report)
+  const desktopOverlap = !plan.desktop || desktopObservation.peak >= Math.min(desktopParallelism, desktops.length)
+  const ready = passed && overlap && desktopOverlap
   await writeJson(join(directory, 'readiness.json'), {at: new Date().toISOString(), source: plan.source.hash, plan: digest(JSON.stringify(plan)), ready,
-    attempt, estimatedUSD: report.estimatedUSD, checks: report.trials.map(({id, status}) => ({id, status}))})
+    attempt, estimatedUSD: report.estimatedUSD, parallelism, desktopParallelism, peakActive: report.peakActive, peakDesktopActive: report.peakDesktopActive, desktopObservation,
+    checks: report.trials.map(({id, status}) => ({id, status}))})
   console.log(JSON.stringify({ready, attempt, estimatedUSD: report.estimatedUSD}, null, 2))
   process.exitCode = ready ? 0 : 1
   } finally {await lock.close(); await rm(lockPath, {force: true})}
@@ -127,9 +159,18 @@ if (operation === 'prepare' && ['api', 'full', 'faults'].includes(selected ?? ''
   const report = await readFile(join(directory, 'night.json'), 'utf8').then(JSON.parse).catch(() => undefined)
   const heartbeat = await readFile(join(directory, 'heartbeat.json'), 'utf8').then(JSON.parse).catch(() => undefined)
   const running = owner ? await alive(owner) : false
-  const activeUsage = report?.active ? await readUsage(join(directory, 'trials', report.active)) : undefined
+  const activeIds: string[] = Array.isArray(report?.active) ? report.active : report?.active ? [report.active] : []
+  const active = await Promise.all(activeIds.map(async id => ({id, usage: await readUsage(join(directory, 'trials', id))})))
+  // Version two reports already include live observations. Replace each active
+  // observation by its latest read; never add the same trial's cost twice.
+  let estimatedUSD = report?.estimatedUSD ?? '0'
+  if (report?.version === 2) for (const item of active) {
+    const retained = report.trials.find((trial: {id: string}) => trial.id === item.id)?.usage?.usage.usd ?? '0'
+    estimatedUSD = addUSD(remainingUSD(estimatedUSD, retained), item.usage?.usage.usd ?? retained)
+  }
+  else for (const item of active) estimatedUSD = addUSD(estimatedUSD, item.usage?.usage.usd ?? '0')
   console.log(JSON.stringify({directory, running, status: report?.status === 'running' && !running ? 'supervisor-lost' : report?.status ?? 'prepared',
-    active: report?.active ?? null, estimatedUSD: addUSD(report?.estimatedUSD ?? '0', activeUsage?.usage.usd ?? '0'), budgetUSD: report?.budgetUSD,
-    activeUsageAt: activeUsage?.at, pending: activeUsage?.usage.pending, unknown: activeUsage?.usage.unknown,
+    active: active.map(item => ({id: item.id, usageAt: item.usage?.at, estimatedUSD: item.usage?.usage.usd, pending: item.usage?.usage.pending, unknown: item.usage?.usage.unknown})),
+    estimatedUSD, budgetUSD: report?.budgetUSD, parallelism: report?.parallelism, desktopParallelism: report?.desktopParallelism,
     heartbeat: heartbeat?.at, reason: report?.reason, report: join(directory, 'report.md'), stopRequested: operation === 'stop'}, null, 2))
-} else throw new Error('Usage: npm run eval:nightly -- prepare <api|full|faults> [--desktop directory] [--hours 8] [--budget-usd 300] | smoke <directory> | start <directory> | status <directory> | stop <directory>')
+} else throw new Error('Usage: npm run eval:nightly -- prepare <api|full|faults> [--desktop directory] [--hours 8] [--budget-usd 300] [--parallelism 4] [--desktop-parallelism 2] | smoke <directory> | start <directory> | status <directory> | stop <directory>')

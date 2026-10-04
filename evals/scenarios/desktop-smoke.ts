@@ -17,7 +17,7 @@ export default scenario({
     const host = new Host(fixture.machine, {token, entry: fixture.entry, clientOrigin: desktop.origin,
       limits: {calls: 64, steps: 256, concurrency: 4, timeout: 120000}}, new SystemClock())
     context.defer('controlled-machine', () => host.close())
-    await desktop.run('evals/journeys/smoke.ts', {}, {url: await host.listen(), token})
+    await desktop.run('evals/journeys/smoke.ts', context.input, {url: await host.listen(), token})
     await context.evidence.json('provider-requests', {count: fixture.requests.length})
   },
   graders: [trajectoryGrader('desktop/history.bundle'), {id: 'desktop-path', version: '2', required: true, async assess(evidence) {

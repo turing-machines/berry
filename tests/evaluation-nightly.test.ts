@@ -9,7 +9,7 @@ import {parse} from 'yaml'
 import {snapshot, type Snapshot} from '../evals/snapshot.ts'
 import {profileAssembly, nightlyConnections} from '../evals/profile.ts'
 import {faultCases} from '../evals/nightly/catalog.ts'
-import {remainingUSD, runNight, verifySource, type NightPlan} from '../evals/nightly/runner.ts'
+import {remainingUSD, shareUSD, runNight, verifySource, validatePlan, type NightPlan} from '../evals/nightly/runner.ts'
 import {identity, alive} from '../evals/nightly/process.ts'
 import {digest, Evidence, EvidenceReader, writeJson} from '../evals/evidence.ts'
 import {trajectoryGrader} from '../evals/graders/trajectory.ts'
@@ -119,7 +119,7 @@ test('prepared source mutation is refused and PID reuse cannot impersonate a sup
 
 test('the detached CLI supervisor finishes after its launching process exits and refuses duplicate launch', async () => {
   const directory = join(root, 'detached-night'); await mkdir(directory)
-  const configuration = plan()
+  const configuration = {...plan(), parallelism: 4, desktopParallelism: 2}
   await writeJson(join(directory, 'plan.json'), configuration)
   await writeJson(join(directory, 'readiness.json'), {ready: true, source: source.hash, plan: digest(JSON.stringify(configuration))})
   const launch = () => new Promise<{code: number | null; output: string}>(resolve => {
@@ -141,8 +141,108 @@ test('the detached CLI supervisor finishes after its launching process exits and
   }
   assert.equal(report?.status, 'completed', JSON.stringify(report))
   assert.equal(report.trials.at(-1).status, 'pass')
+  assert.equal(report.peakActive, 4)
   const owner = JSON.parse(await readFile(join(directory, 'owner.json'), 'utf8'))
   assert.notEqual(owner.pid, process.pid)
+})
+
+test('four concurrent trials retain independent evidence and failures while reaching the end of the queue', async () => {
+  const cases = faultCases.map(item => ({...item, input: {...item.input, delayMs: 500}}))
+  const report = await runNight({...plan(cases), parallelism: 4, desktopParallelism: 2}, join(root, 'parallel-faults'), {})
+  assert.equal(report.status, 'completed', report.reason)
+  assert.equal(report.peakActive, 4)
+  assert.deepEqual(report.active, [])
+  assert.deepEqual(report.trials.map(item => item.status), ['pass', 'fail', 'error', 'error', 'error', 'inconclusive', 'error', 'pass'])
+  const first = report.trials.slice(0, 4)
+  assert.ok(Math.max(...first.map(item => Date.parse(item.started!))) < Math.min(...first.map(item => Date.parse(item.finished!))))
+  for (const trial of report.trials) assert.equal(await readFile(join(trial.directory, 'workspace/owned.txt'), 'utf8'), trial.directory)
+})
+
+test('concurrent machines receive disjoint thresholds and completed spending is never counted twice', async () => {
+  const cases = ['charge-a', 'charge-b', 'unstarted'].map(id => ({id, scenario: 'evals/fixtures/nightly-usage.ts', input: {holdMs: 500}}))
+  const report = await runNight({...plan(cases), parallelism: 2, budgetUSD: '1.5'}, join(root, 'parallel-budget'), {}, undefined, '0.25')
+  assert.equal(report.status, 'stopped', report.reason)
+  assert.equal(report.peakActive, 2)
+  assert.deepEqual(report.trials.map(item => item.budgetUSD), ['0.625', '0.625', undefined])
+  assert.deepEqual(report.trials.map(item => item.status), ['pass', 'pass', 'not-run'])
+  assert.equal(report.estimatedUSD, '2.25', 'Each controlled request costs one dollar and can cross its allocated dispatch threshold')
+  assert.match(report.reason!, /budget reached/)
+  for (const item of report.trials.slice(0, 2)) {
+    const manifest = JSON.parse(await readFile(join(item.directory, 'manifest.json'), 'utf8'))
+    assert.equal(manifest.executionProfile.budgetUSD, '0.625')
+    assert.equal(item.usage?.usage.completed, 1)
+  }
+})
+
+test('unknown live accounting aborts peers before the uncertain trial finishes and prevents new admissions', async () => {
+  const cases = [{id: 'unknown', scenario: 'evals/fixtures/nightly-usage.ts', input: {unknown: true, holdMs: 9000}},
+    {id: 'peer', scenario: 'evals/fixtures/lifecycle.ts', input: {delayMs: 9000}}, faultCases[0]!]
+  const report = await runNight({...plan(cases), parallelism: 2}, join(root, 'parallel-unknown'), {})
+  assert.equal(report.status, 'stopped', report.reason)
+  assert.match(report.reason!, /Unknown active model charges/)
+  assert.deepEqual(report.trials.map(item => item.status), ['interrupted', 'interrupted', 'not-run'])
+  assert.equal(report.trials[0]!.usage?.usage.unknown, 1)
+  assert.equal(report.trials[0]!.usage?.usage.outstanding, 1, 'Cancellation must preserve the uncertain dispatch receipt, whether or not cleanup finished')
+  assert.ok(Date.parse(report.finished!) - Date.parse(report.started) < 8000)
+})
+
+test('cancelling a concurrent night terminates every admitted trial and leaves later cases unstarted', async () => {
+  const cases = Array.from({length: 6}, (_, index) => ({id: 'waiting-' + index, scenario: 'evals/fixtures/lifecycle.ts', input: {delayMs: 9000}}))
+  const directory = join(root, 'parallel-cancel'), controller = new AbortController()
+  const pending = runNight({...plan(cases), parallelism: 4}, directory, {}, controller.signal)
+  const deadline = Date.now() + 10000
+  try {
+    for (;;) {
+      const started = await Promise.all(cases.slice(0, 4).map(item => readFile(join(directory, 'trials', item.id, 'workspace/owned.txt'), 'utf8').catch(() => undefined)))
+      if (started.every(Boolean)) break
+      assert.ok(Date.now() < deadline, 'Four independent workers must become ready')
+      await delay(50)
+    }
+  } finally {controller.abort(new Error('Cancel all four workers'))}
+  const report = await pending
+  assert.deepEqual(report.trials.map(item => item.status), ['interrupted', 'interrupted', 'interrupted', 'interrupted', 'not-run', 'not-run'])
+  assert.deepEqual(report.active, [])
+  assert.equal(report.status, 'stopped')
+})
+
+test('an exclusive timing witness overlaps no other trial while ordinary cases remain concurrent', async () => {
+  const base = {scenario: 'evals/fixtures/lifecycle.ts', input: {delayMs: 500}}
+  const cases = [{...base, id: 'ordinary-a'}, {...base, id: 'benchmark', exclusive: true}, {...base, id: 'ordinary-b'}]
+  const report = await runNight({...plan(cases), parallelism: 2}, join(root, 'exclusive'), {})
+  assert.equal(report.status, 'completed', report.reason)
+  assert.ok(report.trials.every(item => item.status === 'pass'))
+  assert.equal(report.peakActive, 2)
+  const exclusive = report.trials[1]!
+  for (const item of [report.trials[0]!, report.trials[2]!]) assert.ok(Date.parse(item.finished!) <= Date.parse(exclusive.started!)
+    || Date.parse(exclusive.finished!) <= Date.parse(item.started!))
+})
+
+test('concurrency admission validates worker counts and splits sub-cent thresholds without rounding upward', () => {
+  assert.throws(() => validatePlan({...plan(), parallelism: 0}), /concurrency/)
+  assert.throws(() => validatePlan({...plan(), parallelism: 5}), /concurrency/)
+  assert.throws(() => validatePlan({...plan(), parallelism: 2, desktopParallelism: 3}), /concurrency/)
+  assert.equal(shareUSD('300', 4), '75')
+  assert.equal(shareUSD('1', 3), '0.333333333333')
+  assert.equal(shareUSD('0.00000000000003', 2), '0.00000000000001')
+})
+
+test('a worker without a PID namespace exits when its exact fork supervisor disappears', async () => {
+  const directory = join(root, 'disconnected-worker'); await mkdir(directory)
+  await writeJson(join(directory, 'manifest.json'), {id: 'disconnect-witness', variant: 'fixture',
+    started: new Date().toISOString(), source, scenario: 'evals/fixtures/lifecycle.ts', timeoutMs: 30000, input: {mode: 'hang'}})
+  const code = `import {fork} from 'node:child_process'; fork(${JSON.stringify(join(source.directory, 'evals/worker.ts'))}, [${JSON.stringify(directory)}], {cwd:${JSON.stringify(source.directory)},execArgv:[],stdio:['ignore','ignore','ignore','ipc']}); setInterval(()=>{},1000)`
+  const parent = spawn(process.execPath, ['--input-type=module', '-e', code], {stdio: 'ignore'})
+  const closed = new Promise<void>(resolve => parent.once('close', () => resolve()))
+  const deadline = Date.now() + 10000
+  try {
+    while (!await readFile(join(directory, 'workspace/owned.txt'), 'utf8').catch(() => undefined)) {
+      assert.ok(Date.now() < deadline, 'Unconfined worker did not become ready'); await delay(50)
+    }
+  } finally {parent.kill('SIGKILL'); await closed}
+  const remaining = () => execFileSync('ps', ['-eo', 'args'], {encoding: 'utf8'}).split('\n').filter(line => line.includes(directory))
+  for (let index = 0; index < 100 && remaining().length; index++) await delay(50)
+  assert.deepEqual(remaining(), [])
+  await assert.rejects(readFile(join(directory, 'report.json')), /ENOENT/, 'Lost supervision cannot become successful finalization')
 })
 
 test('cancellation during an uncooperative trial bounds termination and preserves an interrupted result', async () => {
@@ -162,15 +262,18 @@ test('cancellation during an uncooperative trial bounds termination and preserve
 
 test('abrupt supervisor loss kills its Linux trial namespace without adopting or replaying work', async () => {
   const directory = join(root, 'lost-supervisor'); await mkdir(directory)
-  const configuration = plan([{id: 'hang', scenario: 'evals/fixtures/lifecycle.ts', input: {mode: 'hang'}}])
+  const cases = Array.from({length: 4}, (_, index) => ({id: 'hang-' + index, scenario: 'evals/fixtures/lifecycle.ts', input: {mode: 'hang'}}))
+  const configuration = {...plan(cases), parallelism: 4}
   await writeJson(join(directory, 'plan.json'), configuration)
   await writeJson(join(directory, 'started.json'), {plan: digest(JSON.stringify(configuration))})
   const child = spawn(process.execPath, [join(source.directory, 'evals/nightly/worker.ts'), directory], {cwd: source.directory, stdio: 'ignore'})
   const closed = new Promise<void>(resolve => child.once('close', () => resolve()))
-  const trial = join(directory, 'trials/hang'), limit = Date.now() + 10000
+  const trial = join(directory, 'trials'), limit = Date.now() + 10000
   try {
-    while (!await readFile(join(trial, 'workspace/owned.txt'), 'utf8').catch(() => undefined)) {
-      assert.ok(Date.now() < limit, 'The witness never started'); await delay(50)
+    for (;;) {
+      const started = await Promise.all(cases.map(item => readFile(join(trial, item.id, 'workspace/owned.txt'), 'utf8').catch(() => undefined)))
+      if (started.every(Boolean)) break
+      assert.ok(Date.now() < limit, 'Four witnesses must start before losing their supervisor'); await delay(50)
     }
   } finally {child.kill('SIGKILL'); await closed}
   const remaining = () => execFileSync('ps', ['-eo', 'args'], {encoding: 'utf8'}).split('\n').filter(line => line.includes(trial))
@@ -179,4 +282,5 @@ test('abrupt supervisor loss kills its Linux trial namespace without adopting or
   const report = JSON.parse(await readFile(join(directory, 'night.json'), 'utf8'))
   assert.equal(report.finished, undefined, 'A killed supervisor cannot invent finalization')
   assert.equal(report.status, 'running', 'Status inspection separately reports supervisor-lost')
+  assert.equal(report.active.length, 4)
 })

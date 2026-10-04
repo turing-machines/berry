@@ -15,6 +15,10 @@ for preparation, live smoke checks, detached launch, status and stop, with one
 source snapshot and a shared model budget. Its [32 scenario families](nightly/scenarios.md)
 define the broader coverage roadmap. The executable catalog and coverage report
 distinguish implemented witnesses from remaining gaps.
+The nightly supervisor owns one host allocation and can run up to four isolated
+trials within it, including two independent Windows applications. Shared resource
+leases still serialize competing supervisors. Timing benchmarks run exclusively;
+concurrent model dispatch thresholds are reserved from the same night budget.
 
 ## Run
 

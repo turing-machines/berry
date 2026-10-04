@@ -2,6 +2,7 @@ import type {DesktopSession} from '../windows/session.ts'
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
+import {setTimeout as delay} from 'node:timers/promises'
 
 async function downloads(session: DesktopSession) {
   // Controlled iframe fixture exercises the evaluator's own download owner,
@@ -41,7 +42,12 @@ async function downloads(session: DesktopSession) {
   }
 }
 
-export default async function run(session: DesktopSession) {
+export default async function run(session: DesktopSession, input: {holdMs?: number} = {}) {
+  if (input.holdMs !== undefined) {
+    assert.ok(Number.isSafeInteger(input.holdMs) && input.holdMs >= 0 && input.holdMs <= 10000)
+    // Give a concurrent isolated application an observable overlapping lifetime.
+    await delay(input.holdMs, undefined, {signal: session.signal})
+  }
   const httpDownload = await downloads(session)
   const {page, expect} = session
   const composer = page.getByRole('textbox', {name: 'Message', exact: true})

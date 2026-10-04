@@ -1,5 +1,6 @@
 import {join} from 'node:path'
 import {readFile} from 'node:fs/promises'
+import {setTimeout as delay} from 'node:timers/promises'
 import {scenario} from '../scenario.ts'
 import {writeJson} from '../evidence.ts'
 import {History} from '../../machine/history/history.ts'
@@ -15,6 +16,8 @@ export default scenario({
     const history = await History.open(new MemoryStore(), () => 'nightly-accounting-witness')
     context.defer('history', () => history.close())
     const owner = new Usage(new State(history), history.revision, context.executionProfile?.budgetUSD)
+    const observe = async (finalized: boolean) => writeJson(join(context.directory, 'usage.json'), {at: new Date().toISOString(), finalized, usage: await owner.read()})
+    context.defer('usage', () => observe(true))
     const catalog = parseModelCatalog(await readFile('assemblies/models.yaml', 'utf8'))
     const original = catalog.models.find(item => item.connection === 'openrouter-deepseek-v4.1-flash')!
     const descriptor = {...original, pricing: [{quantity: 'input_tokens', unit: 'million_tokens', currency: 'USD', amount: '1'},
@@ -26,6 +29,8 @@ export default scenario({
       return {isError: false, content: {usage: {prompt_tokens: 1000000, completion_tokens: 0}}}
     }})
     for (const id of ['first', 'second']) await operation.execute(null, {id, signal: context.signal}).catch(() => undefined)
+    await observe(false)
+    if (context.input.holdMs) await delay(Number(context.input.holdMs), undefined, {signal: context.signal})
     const usage = await owner.read()
     await writeJson(join(context.directory, 'usage.json'), {at: new Date().toISOString(), finalized: true, usage})
     await context.evidence.json('result', {dispatched, usage})

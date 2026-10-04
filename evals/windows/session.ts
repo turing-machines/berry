@@ -99,7 +99,7 @@ export class DesktopSession {
     for (const page of this.app.context().pages()) this.#observe(page, add)
     this.#page = await this.app.firstWindow()
     await this.page.waitForURL(url => url.protocol === 'http:', {timeout: Math.min(60000, this.deadline - Date.now())})
-    await this.evidence.json(`launch/${this.#launches}`, {url: this.page.url(), profile: this.profile, pid: this.app.process().pid,
+    await this.evidence.json(`launch/${this.#launches}`, {at: Date.now(), url: this.page.url(), profile: this.profile, pid: this.app.process().pid,
       artifact: this.#config.runtime.identity})
   }
   #observe(page: Page, add: (value: unknown) => void) {
@@ -149,7 +149,10 @@ export class DesktopSession {
     clearTimeout(this.#usageTimer); await this.#usagePending; clearTimeout(this.#usageTimer); this.#usageTimer = undefined
     const usage = this.#accountedApi && this.#config.executionProfile ? await this.#accountedApi.resource('usage', AbortSignal.timeout(5000)).catch(() => undefined) : undefined
     const app = this.#application; this.#application = undefined; this.#page = undefined
-    if (app) await app.close()
+    if (app) {
+      await this.evidence.json(`close/${this.#launches}`, {at: Date.now(), pid: app.process().pid})
+      await app.close()
+    }
     if (usage) await writeJson(join(this.#config.directory, 'usage.json'), {at: new Date().toISOString(), finalized: true, usage})
   }
   async wait<T>(read: () => Promise<T>, done: (value: T) => boolean): Promise<T> {

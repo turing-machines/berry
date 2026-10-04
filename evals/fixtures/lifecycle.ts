@@ -3,6 +3,7 @@ import {userInfo} from 'node:os'
 import {join} from 'node:path'
 import {scenario} from '../scenario.ts'
 import {spawn} from 'node:child_process'
+import {setTimeout as delay} from 'node:timers/promises'
 
 export default scenario({
   id: 'harness-witness', version: '1', description: 'Known positive and negative witnesses for the evaluator itself.',
@@ -23,6 +24,11 @@ export default scenario({
       if (mode === 'collect-error') throw new Error('Injected observation failure')
       await context.evidence.json('collected', {mode})
     })
+    if (context.input.delayMs !== undefined) {
+      const milliseconds = Number(context.input.delayMs)
+      if (!Number.isSafeInteger(milliseconds) || milliseconds < 0 || milliseconds > 10000) throw new Error('Invalid witness delay')
+      await delay(milliseconds, undefined, {signal: context.signal})
+    }
     if (mode === 'partial') await context.evidence.gap('Injected missing observation')
     if (mode === 'exercise-error') throw new Error('Injected exercise failure')
     if (mode === 'exit') process.exit(17)

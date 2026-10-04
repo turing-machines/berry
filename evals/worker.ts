@@ -20,6 +20,10 @@ const log = async (phase: string, error?: unknown) => {
 const controller = new AbortController()
 const abort = () => controller.abort(new Error('Evaluation interrupted'))
 process.once('SIGTERM', abort); process.once('SIGINT', abort)
+// Desktop observers have no Linux PID namespace. Loss of the exact fork parent
+// must still close their process pipes so each Windows Job Object loses its
+// lifetime owner. Retain incomplete files; do not invent a finalized report.
+process.once('disconnect', () => process.exit(125))
 let report: TrialReport, timer: ReturnType<typeof setTimeout> | undefined
 try {
   const definition = scenario((await import(pathToFileURL(join(manifest.source.directory, manifest.scenario)).href)).default)
