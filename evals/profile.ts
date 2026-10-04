@@ -11,10 +11,10 @@ export async function profileAssembly(path: string, directory: string, profile?:
   if (!profile) return path
   const original = resolve(path), data = parse(await readFile(original, 'utf8'))
   if (data.models) {
-    const old: string[] = data.models.connections
+    const old: string[] = data.models.preference
     const classifierOnly = old.every(name => name === 'openrouter-jev')
     const connections = classifierOnly ? ['openrouter-jev'] : [...nightlyConnections]
-    data.models = {catalog: resolve(dirname(original), data.models.catalog), connections}
+    data.models = {preference: connections}
     data.permissions = [...data.permissions.filter((name: string) => !old.includes(name)), ...connections]
   }
   for (const item of data.packages ?? []) {

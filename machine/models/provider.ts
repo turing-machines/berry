@@ -1,10 +1,26 @@
 import type {Clock} from '../control/clock.ts'
 import type {ModelConnection, ModelDescriptor} from './catalog.ts'
+import {readModelDescriptor} from './catalog.ts'
+import {immutable} from '../memory/value.ts'
+import {isObject, hasKeys} from '../../utils/object.ts'
 
-// Provider construction belongs to the host. Normalization is pure and connect
-// performs no inference or IO. Credentials never enter a retained descriptor.
+export type ModelInventory = Readonly<{models: readonly ModelDescriptor[]; preference: readonly string[]}>
+
+export function readModelInventory(value: unknown, owner?: string): ModelInventory {
+  if (!isObject(value) || !hasKeys(value, ['models', 'preference']) || !Array.isArray(value.models) || !Array.isArray(value.preference))
+    throw new Error('Invalid model inventory')
+  const models = value.models.map(readModelDescriptor), ids = new Set(models.map(model => model.connection))
+  if (ids.size !== models.length || new Set(value.preference).size !== value.preference.length
+    || value.preference.some(id => typeof id !== 'string' || !ids.has(id))) throw new Error('Invalid model preference or duplicate connection')
+  if (owner !== undefined && models.some(model => model.provider !== owner)) throw new Error('Model description belongs to another provider: ' + owner)
+  return immutable({models, preference: value.preference})
+}
+
+// Descriptions are a pure snapshot of this provider's resources. Discovery IO
+// belongs to its lifecycle, never to selection. connect performs no inference or
+// IO; credentials never enter a retained descriptor.
 export type ModelProvider = Readonly<{
   id: string
-  normalize?(value: unknown): unknown
+  describe(): ModelInventory
   connect(descriptor: ModelDescriptor, credential: string | undefined, send: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>, clock: Clock): ModelConnection | undefined
 }>

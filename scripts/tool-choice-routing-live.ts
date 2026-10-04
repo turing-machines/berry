@@ -1,5 +1,7 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import assert from 'node:assert/strict'
-import {mkdtempSync, readFileSync, writeFileSync} from 'node:fs'
+import {mkdtempSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import OpenAI from 'openai'
@@ -12,7 +14,7 @@ const key = process.env.OPENROUTER_API_KEY
 if (!key) throw new Error('OPENROUTER_API_KEY is required')
 const directory = mkdtempSync(join(tmpdir(), 'berry-tool-choice-routing-'))
 const connection = process.argv[2] ?? 'openrouter-gpt-6-luna-stream'
-const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'), {openrouter: key}, fetch, [connection])
+const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], {openrouter: key}, fetch, [connection])
 const selected = catalog.resolve({select: {operation: 'generation', tool_choice: ['allowed_tools']}, effort: 'none', max_output_tokens: 256},
   {operation: 'generation', tools: true, structured_output: false})
 const client = new OpenAI({apiKey: key, baseURL: 'https://openrouter.ai/api/v1', maxRetries: 0, timeout: 30000, logLevel: 'off'})

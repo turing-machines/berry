@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs'
+import {OpenRouterComponent} from '../../components/openrouter/component.ts'
+import {AnthropicComponent} from '../../components/anthropic/component.ts'
 import { models } from '../../composition/models.ts'
 import { compose } from '../../composition/compose.ts'
 import { buildComposition } from '../../native/build.ts'
@@ -10,7 +11,7 @@ import { SystemClock } from '../../adapters/clock/system.ts'
 // Real native source, loader, SDK, and journal; only provider responses are controlled.
 export async function agentFixture(path: string, unavailable = false) {
   const requests: { messages: { role: string; content: unknown }[] }[] = []
-  const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'), { openrouter: 'fixture' }, async (_url, init) => {
+  const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], { openrouter: 'fixture' }, async (_url, init) => {
     const request = JSON.parse(init!.body as string) as typeof requests[number]
     requests.push(request)
     const name = request.messages.find(message => message.role === 'system')!.content

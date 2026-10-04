@@ -1,10 +1,11 @@
-import {readFile} from 'node:fs/promises'
+import {OpenRouterComponent} from '../../components/openrouter/component.ts'
+import {AnthropicComponent} from '../../components/anthropic/component.ts'
 import {crc32, deflateSync} from 'node:zlib'
 import {stringify} from 'yaml'
 import {scenario} from '../scenario.ts'
 import {MachineDriver} from '../drivers/machine.ts'
 import {trajectory} from '../graders/trajectory.ts'
-import {parseModelCatalog} from '../../composition/models.ts'
+import {describeModels} from '../../composition/models.ts'
 import {buildComposition} from '../../native/build.ts'
 import type {Execution} from '../../clients/shared/api.ts'
 
@@ -28,7 +29,7 @@ export default scenario({
   async run(context) {
     const connections = context.input.connections
     if (!Array.isArray(connections) || !connections.length || connections.some(item => typeof item !== 'string')) throw new Error('Provide generation connection names')
-    const catalog = parseModelCatalog(await readFile('assemblies/models.yaml', 'utf8'), connections)
+    const catalog = describeModels([new OpenRouterComponent(), new AnthropicComponent()], connections)
     const driver = await MachineDriver.open(context, 'evals/fixtures/model-capabilities.yaml')
     const results: {connection: string; model: string; view: Execution}[] = []
     context.collect('capability-results', async () => { await context.evidence.json('results', {connections, results}) })

@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs'
+import {OpenRouterComponent} from '../openrouter/component.ts'
+import {AnthropicComponent} from './component.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { models } from '../../composition/models.ts'
@@ -6,7 +7,7 @@ import type { GenerationInput } from '../../machine/models/generation.ts'
 import { readGeneration } from '../../machine/models/generation.ts'
 import type { Json } from '../../machine/memory/value.ts'
 
-const declaration = readFileSync(new URL('../../assemblies/models.yaml', import.meta.url), 'utf8')
+const declaration = [new OpenRouterComponent(), new AnthropicComponent()]
 const input: GenerationInput = { instructions: 'Count words.', input: 'one two',
   tools: [{ name: 'count', description: 'Count words' }], turns: [] }
 const call = { id: 'machine-call', signal: new AbortController().signal }

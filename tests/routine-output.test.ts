@@ -1,7 +1,8 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import {modelCalls} from './fixtures/model-calls.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { models } from '../composition/models.ts'
 import { composeRoutines } from '../composition/native.ts'
 import { parseRoutine } from '../native/parse.ts'
@@ -11,7 +12,7 @@ import type { Json } from '../machine/memory/value.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import { setup, limits, tool, flush, FaultStore } from './helpers.ts'
 
-const declaration = readFileSync('assemblies/models.yaml', 'utf8')
+const declaration = [new OpenRouterComponent(), new AnthropicComponent()]
 const port = 'port: {input: false, output: true, limits: {messages: 32, bytes: 4096, pending: 4}}\n'
 const source = (extra = '') => parseRoutine(`---\nname: main\ndescription: Native output witness\nmodel: {provider: openrouter, id: anthropic/claude-haiku-4.5}\ntools: [echo]\n${extra}---\nComplete the task.\n`)
 const reply = (text: string, names: string[] = []) => ({ choices: [{ finish_reason: names.length ? 'tool_calls' : 'stop',

@@ -5,12 +5,7 @@ import { stringify } from 'yaml'
 import { parseYaml } from '../../../utils/yaml.ts'
 import { isObject } from '../../../utils/object.ts'
 import { buildAssembly, openAssembly } from '../../../composition/assembly.ts'
-import { Workspace } from '../../../adapters/workspace/workspace.ts'
-import { fileTools } from '../../../adapters/workspace/files.ts'
-import { Processes } from '../../../components/computer/processes.ts'
-import { processTools, commandPort } from '../../../components/computer/tools.ts'
-import { SystemClock } from '../../../adapters/clock/system.ts'
-import type { Binding } from '../../../machine/control/step.ts'
+import {HostComponents} from '../../../composition/components.ts'
 import type { Machine } from '../../../machine/machine.ts'
 
 export type Configuration = Readonly<{
@@ -36,24 +31,19 @@ export async function runTask(config: Configuration, keys: Readonly<{ openrouter
   if (!location || location !== '..' && !location.startsWith(`..${sep}`)) throw new Error('Trial logs must be outside the workspace')
   // Reusing a trial's state could silently mix two different attempts.
   writeFileSync(state, '', { flag: 'wx', mode: 0o600 })
-  const workspace = new Workspace(workspaceRoot)
-  const processes = new Processes(workspace, environment, new SystemClock())
+  const host = await new HostComponents({workspace: workspaceRoot, state, environment}).open()
   let machine: Machine | undefined
   const started = Date.now(), dispatched: string[] = []
   try {
     const declaration = parseYaml(readFileSync(resolve(root, 'assemblies/workspace.yaml'), 'utf8'), 'Invalid workspace assembly') as Record<string, unknown>
-    const previous = declaration.models as { connections: string[] }
-    declaration.models = { catalog: resolve(root, 'assemblies/models.yaml'), connections: [config.connection] }
+    const previous = declaration.models as {preference: string[]}
+    declaration.models = { preference: [config.connection] }
     declaration.packages = (declaration.packages as {package: string}[]).map(item => ({...item,
       package: item.package.startsWith('.') ? resolve(root, 'assemblies', item.package) : item.package}))
-    declaration.permissions = [...(declaration.permissions as string[]).filter(id => !previous.connections.includes(id)), config.connection]
+    declaration.permissions = [...(declaration.permissions as string[]).filter(id => !previous.preference.includes(id)), config.connection]
     declaration.limits = { calls: config.calls, steps: config.steps, concurrency: 2, timeout: Math.max(1, config.deadline - Date.now()) }
     const assemblyPath = resolve(config.logs, 'assembly.yaml')
     writeFileSync(assemblyPath, stringify(declaration))
-    const bindings: Binding[] = [...fileTools(workspace), ...processTools(processes)].map(tool => ({
-      id: tool.definition.name, version: tool.definition.name === 'exec' || tool.definition.name === 'write_stdin' ? processes.version : workspace.version,
-      tool, ...(tool.definition.name === 'exec' ? { port: commandPort } : {}),
-    }))
     const observedFetch: typeof fetch = async (input, init) => {
       const request = new Request(input, init)
       if (request.method === 'POST') {
@@ -67,7 +57,7 @@ export async function runTask(config: Configuration, keys: Readonly<{ openrouter
       // A Request-created dependent signal can detach when its owner is GC'd.
       return send(input, init)
     }
-    const opened = await openAssembly(state, await buildAssembly(assemblyPath), bindings, keys, observedFetch)
+    const opened = await openAssembly(state, await buildAssembly(assemblyPath), host, keys, observedFetch, host.code)
     machine = opened.machine
     const { assembly } = opened
     const { descriptor } = assembly.catalog.resolve({ select: { operation: 'generation' } },
@@ -88,7 +78,7 @@ export async function runTask(config: Configuration, keys: Readonly<{ openrouter
     writeFileSync(resolve(config.logs, 'summary.json'), JSON.stringify(summary, null, 2) + '\n')
     return summary
   } finally {
-    try { await machine?.close() } finally { try { await processes.close() } finally { await workspace.close() } }
+    try {await machine?.close()} finally {await host.close()}
   }
 }
 

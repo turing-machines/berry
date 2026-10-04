@@ -1,3 +1,5 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import { after, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs'
@@ -35,7 +37,8 @@ function fixture(t: TestContext) {
   const path = join(directory, 'machine.yaml'), state = join(directory, 'state.sqlite')
   const write = (data: unknown) => writeFileSync(path, stringify(data))
   const open = async (installed = installedBase.bindings, keys = {}, storage: string | MemoryStore = new MemoryStore()) => {
-    const result = await openAssembly(storage, await buildAssembly(path), installed, keys, noNetwork, installedBase.code)
+    const result = await openAssembly(storage, await buildAssembly(path), {bind: () => installed,
+      activeProviders: () => [new OpenRouterComponent(), new AnthropicComponent()]}, keys, noNetwork, installedBase.code)
     t.after(() => result.machine.close())
     return result
   }
@@ -160,12 +163,11 @@ test('startup reuses recorded unfinished work without renewing limits and create
   assert.equal(reopened.inspect(next).limits.deadline, now + 3 + assembly.limits.timeout)
 })
 
-test('assembly paths are relative to their file; selected connections retain ports and do not expand with credentials', async t => {
+test('assembly paths remain relative; model preference retains ports without expanding application grants', async t => {
   const f = fixture(t)
-  writeFileSync(join(f.directory, 'models.yaml'), readFileSync('assemblies/models.yaml', 'utf8'))
   writeFileSync(join(f.directory, 'report.md'), readFileSync('bundles/text/report.md', 'utf8'))
   writeFileSync(join(f.directory, 'manifest.yaml'), 'package: {name: test/language-report, version: "1"}\nagents: {language-report: {title: Test agent, description: Controlled application fixture, entry: language-report}}\n')
-  const data = { models: { catalog: 'models.yaml', connections: ['openrouter-haiku-stream'] }, capabilities: ['word-count'],
+  const data = { models: { preference: ['openrouter-haiku-stream'] }, capabilities: ['word-count'],
     packages: [{id: 'language-report', package: './manifest.yaml'}], entry: 'language-report', permissions: ['word-count', 'openrouter-haiku-stream'], limits: base.limits }
   f.write(data)
   const {assembly, machine} = await f.open(installedBase.bindings, {openrouter: 'fixture', anthropic: 'unselected'})
@@ -173,15 +175,15 @@ test('assembly paths are relative to their file; selected connections retain por
   const generation = assembly.bindings.find(binding => binding.id === 'openrouter-haiku-stream')!
   assert.deepEqual(generation.port, { input: false, output: true, limits: { messages: 8192, bytes: 8388608, pending: 1 } })
   assert.deepEqual(assembly.entry!.permissions, ['openrouter-haiku-stream', 'word-count'])
-  await assert.rejects(() => f.load(), /no credentials/)
+  await assert.rejects(() => f.load(), /unavailable/)
   f.write({ ...data, capabilities: ['word-count', 'text-report'], entry: 'text-report',
     permissions: [...data.permissions, 'text-report'] })
   const {assembly: mixed, machine: mixedMachine} = await f.open(installedBase.bindings, {openrouter: 'fixture'})
   assert.equal(mixed.entry!.target, 'text-report')
   assert.ok(mixed.entry!.permissions.includes('text-report'))
   assert.ok(mixedMachine.targets.some(target => target.definition.name === 'language-report'))
-  f.write({ ...data, models: { catalog: 'models.yaml', connections: ['missing'] } })
-  await assert.rejects(() => f.load(), /Unknown or duplicate selected/)
+  f.write({ ...data, models: { preference: ['missing', 'missing'] } })
+  await assert.rejects(() => f.load(), /Invalid assembly model preference/)
   f.write({ ...data, permissions: ['openrouter-haiku-stream'] })
   await assert.rejects(() => f.open(installedBase.bindings, {openrouter: 'fixture'}), /not granted/)
   f.write({ ...data, entry: 'missing' })
@@ -190,8 +192,8 @@ test('assembly paths are relative to their file; selected connections retain por
   f.write(data)
   await assert.rejects(() => f.open(installedBase.bindings, {openrouter: 'fixture'}), /Duplicate routine/)
   rmSync(join(f.directory, 'duplicate.md'))
-  f.write({ ...data, models: { catalog: 'models.yaml', connections: ['openrouter-jev'] }, permissions: ['word-count', 'openrouter-jev'] })
-  await assert.rejects(() => f.open(installedBase.bindings, {openrouter: 'fixture'}), /No configured model/)
+  f.write({ ...data, models: { preference: ['openrouter-jev'] }, permissions: ['word-count', 'openrouter-jev'] })
+  await assert.rejects(() => f.open(installedBase.bindings, {openrouter: 'fixture'}), /outside the supplied permissions/)
   assert.equal(existsSync(f.state), false)
 })
 

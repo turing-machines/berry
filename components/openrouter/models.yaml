@@ -1,31 +1,29 @@
 # Configured generation and classification connections; rates are dated list prices.
 # Credentials are supplied by the host. A listed model does not establish account access.
 preference:
-  - openrouter-gpt-6-luna-routed-stream
-  - openrouter-gpt-6-luna-routed
-  - openrouter-gpt-6-luna-stream
-  - openrouter-gpt-6-luna
-  - openrouter-gpt-6-sol-stream
-  - openrouter-gpt-6-sol
-  - openrouter-opus-5.5-stream
-  - openrouter-opus-5.5
-  - openrouter-deepseek-v4.1-flash-stream
-  - openrouter-deepseek-v4.1-flash
-  - openrouter-minimax-m3
-  - openrouter-minimax-m3-stream
-  - openrouter-haiku
-  - anthropic-haiku
-  - openrouter-sonnet
-  - openrouter-deepseek-flash
-  - openrouter-deepseek-flash-stream
-  - openrouter-deepseek-flash-non-thinking
-  - openrouter-haiku-stream
-  - openrouter-jev
-  - openrouter-gemini
+  - gpt-6-luna-routed-stream
+  - gpt-6-luna-routed
+  - gpt-6-luna-stream
+  - gpt-6-luna
+  - gpt-6-sol-stream
+  - gpt-6-sol
+  - opus-5.5-stream
+  - opus-5.5
+  - deepseek-v4.1-flash-stream
+  - deepseek-v4.1-flash
+  - minimax-m3
+  - minimax-m3-stream
+  - haiku
+  - sonnet
+  - deepseek-flash
+  - deepseek-flash-stream
+  - deepseek-flash-non-thinking
+  - haiku-stream
+  - jev
+  - gemini
 models:
-  - connection: openrouter-gpt-6-luna-routed
+  - connection: gpt-6-luna-routed
     version: openai-chat-sdk-v4-media
-    provider: openrouter
     id: openai/gpt-6-luna
     operation: generation
     input_modalities:
@@ -108,9 +106,8 @@ models:
         min_prompt_tokens: 272000
     source: https://openrouter.ai/api/v1/models/openai/gpt-6-luna/endpoints
     observed_at: '2026-10-01'
-  - connection: openrouter-gpt-6-luna-routed-stream
+  - connection: gpt-6-luna-routed-stream
     version: openai-chat-stream-sdk-v4-media
-    provider: openrouter
     id: openai/gpt-6-luna
     operation: generation
     input_modalities:
@@ -203,9 +200,8 @@ models:
         min_prompt_tokens: 272000
     source: https://openrouter.ai/api/v1/models/openai/gpt-6-luna/endpoints
     observed_at: '2026-10-01'
-  - connection: openrouter-gpt-6-sol
+  - connection: gpt-6-sol
     version: openai-chat-sdk-v4-media
-    provider: openrouter
     id: openai/gpt-6-sol
     operation: generation
     input_modalities:
@@ -288,9 +284,8 @@ models:
         min_prompt_tokens: 272000
     source: https://openrouter.ai/api/v1/models/openai/gpt-6-sol/endpoints
     observed_at: '2026-10-02'
-  - connection: openrouter-gpt-6-sol-stream
+  - connection: gpt-6-sol-stream
     version: openai-chat-stream-sdk-v4-media
-    provider: openrouter
     id: openai/gpt-6-sol
     operation: generation
     input_modalities:
@@ -383,9 +378,8 @@ models:
         min_prompt_tokens: 272000
     source: https://openrouter.ai/api/v1/models/openai/gpt-6-sol/endpoints
     observed_at: '2026-10-02'
-  - connection: openrouter-opus-5.5
+  - connection: opus-5.5
     version: openai-chat-sdk-v4-media
-    provider: openrouter
     id: anthropic/claude-opus-5.5
     operation: generation
     input_modalities:
@@ -448,9 +442,8 @@ models:
         amount: '5'
     source: https://openrouter.ai/api/v1/models/anthropic/claude-opus-5.5/endpoints
     observed_at: '2026-10-01'
-  - connection: openrouter-opus-5.5-stream
+  - connection: opus-5.5-stream
     version: openai-chat-stream-sdk-v4-media
-    provider: openrouter
     id: anthropic/claude-opus-5.5
     operation: generation
     input_modalities:
@@ -523,9 +516,8 @@ models:
         amount: '5'
     source: https://openrouter.ai/api/v1/models/anthropic/claude-opus-5.5/endpoints
     observed_at: '2026-10-01'
-  - connection: openrouter-gpt-6-luna
+  - connection: gpt-6-luna
     version: openai-chat-sdk-v4-media
-    provider: openrouter
     id: openai/gpt-6-luna
     operation: generation
     input_modalities:
@@ -627,9 +619,8 @@ models:
         min_prompt_tokens: 272000
     source: https://openrouter.ai/api/v1/models/openai/gpt-6-luna/endpoints
     observed_at: '2026-09-30'
-  - connection: openrouter-gpt-6-luna-stream
+  - connection: gpt-6-luna-stream
     version: openai-chat-stream-sdk-v4-media
-    provider: openrouter
     id: openai/gpt-6-luna
     operation: generation
     input_modalities:
@@ -741,13 +732,12 @@ models:
         min_prompt_tokens: 272000
     source: https://openrouter.ai/api/v1/models/openai/gpt-6-luna/endpoints
     observed_at: '2026-09-30'
-  - connection: openrouter-minimax-m3
+  - connection: minimax-m3
     version: openai-chat-sdk-v4-media
-    provider: openrouter
     id: minimax/minimax-m3
     operation: generation
-    input_modalities: [text, image, video]
-    output_modalities: [text]
+    input_modalities: [ text, image, video ]
+    output_modalities: [ text ]
     interaction: request
     tools: true
     structured_output: true
@@ -756,39 +746,53 @@ models:
     settings:
       type: object
       properties:
-        max_output_tokens: {type: integer, minimum: 1, maximum: 471859}
+        max_output_tokens: { type: integer, minimum: 1, maximum: 471859 }
         extra_body:
           type: object
           properties:
             provider:
               type: object
               properties:
-                only: {type: array, items: {type: string, enum: [together]}}
-              required: [only]
+                only: { type: array, items: { type: string, enum: [ together ] } }
+              required: [ only ]
               additionalProperties: false
-          required: [provider]
+          required: [ provider ]
           additionalProperties: false
-      required: [max_output_tokens, extra_body]
+      required: [ max_output_tokens, extra_body ]
       additionalProperties: false
-    defaults: {max_output_tokens: 16384, extra_body: {provider: {only: [together]}}}
+    defaults: { max_output_tokens: 16384, extra_body: { provider: { only: [ together ] } } }
     pricing:
-      - {quantity: input_tokens, unit: million_tokens, currency: USD, amount: '0.3'}
-      - {quantity: output_tokens, unit: million_tokens, currency: USD, amount: '1.2'}
-      - {quantity: input_cache_read, unit: million_tokens, currency: USD, amount: '0.06'}
+      - {
+          quantity: input_tokens,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.3'
+        }
+      - {
+          quantity: output_tokens,
+          unit: million_tokens,
+          currency: USD,
+          amount: '1.2'
+        }
+      - {
+          quantity: input_cache_read,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.06'
+        }
     source: https://openrouter.ai/api/v1/models/minimax/minimax-m3/endpoints
     observed_at: '2026-09-27'
-  - connection: openrouter-minimax-m3-stream
+  - connection: minimax-m3-stream
     version: openai-chat-stream-sdk-v4-media
-    provider: openrouter
     id: minimax/minimax-m3
     operation: generation
-    input_modalities: [text, image, video]
-    output_modalities: [text]
+    input_modalities: [ text, image, video ]
+    output_modalities: [ text ]
     interaction: stream
     port:
       input: false
       output: true
-      limits: {messages: 8192, bytes: 8388608, pending: 1}
+      limits: { messages: 8192, bytes: 8388608, pending: 1 }
     tools: true
     structured_output: true
     context_length: 524288
@@ -796,47 +800,61 @@ models:
     settings:
       type: object
       properties:
-        max_output_tokens: {type: integer, minimum: 1, maximum: 471859}
+        max_output_tokens: { type: integer, minimum: 1, maximum: 471859 }
         extra_body:
           type: object
           properties:
             provider:
               type: object
               properties:
-                only: {type: array, items: {type: string, enum: [together]}}
-              required: [only]
+                only: { type: array, items: { type: string, enum: [ together ] } }
+              required: [ only ]
               additionalProperties: false
-          required: [provider]
+          required: [ provider ]
           additionalProperties: false
-      required: [max_output_tokens, extra_body]
+      required: [ max_output_tokens, extra_body ]
       additionalProperties: false
     defaults:
       max_output_tokens: 16384
       extra_body:
         provider:
-          only: [together]
+          only: [ together ]
       stream_timeout:
         first_data_ms: 30000
         idle_ms: 30000
     pricing:
-      - {quantity: input_tokens, unit: million_tokens, currency: USD, amount: '0.3'}
-      - {quantity: output_tokens, unit: million_tokens, currency: USD, amount: '1.2'}
-      - {quantity: input_cache_read, unit: million_tokens, currency: USD, amount: '0.06'}
+      - {
+          quantity: input_tokens,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.3'
+        }
+      - {
+          quantity: output_tokens,
+          unit: million_tokens,
+          currency: USD,
+          amount: '1.2'
+        }
+      - {
+          quantity: input_cache_read,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.06'
+        }
     source: https://openrouter.ai/api/v1/models/minimax/minimax-m3/endpoints
     observed_at: '2026-09-27'
   # Separate model identity: the original V4 Flash slug remains text-only.
-  - connection: openrouter-deepseek-v4.1-flash-stream
+  - connection: deepseek-v4.1-flash-stream
     version: openai-chat-stream-sdk-v4-media
-    provider: openrouter
     id: deepseek/deepseek-v4.1-flash
     operation: generation
-    input_modalities: [text, image]
-    output_modalities: [text]
+    input_modalities: [ text, image ]
+    output_modalities: [ text ]
     interaction: stream
     port:
       input: false
       output: true
-      limits: {messages: 8192, bytes: 8388608, pending: 1}
+      limits: { messages: 8192, bytes: 8388608, pending: 1 }
     tools: true
     structured_output: true
     context_length: 1048576
@@ -844,9 +862,9 @@ models:
     settings:
       type: object
       properties:
-        max_output_tokens: {type: integer, minimum: 1, maximum: 131072}
-        effort: {type: string, enum: [low, high, max]}
-      required: [max_output_tokens, effort]
+        max_output_tokens: { type: integer, minimum: 1, maximum: 131072 }
+        effort: { type: string, enum: [ low, high, max ] }
+      required: [ max_output_tokens, effort ]
       additionalProperties: false
     # DeepSeek's thinking default is 64K; reasoning and visible text share it.
     # https://api-docs.deepseek.com/api/create-chat-completion/
@@ -863,18 +881,32 @@ models:
         first_data_ms: 30000
         idle_ms: 30000
     pricing:
-      - {quantity: input_tokens, unit: million_tokens, currency: USD, amount: '0.3'}
-      - {quantity: output_tokens, unit: million_tokens, currency: USD, amount: '1.2'}
-      - {quantity: input_cache_read, unit: million_tokens, currency: USD, amount: '0.006'}
+      - {
+          quantity: input_tokens,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.3'
+        }
+      - {
+          quantity: output_tokens,
+          unit: million_tokens,
+          currency: USD,
+          amount: '1.2'
+        }
+      - {
+          quantity: input_cache_read,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.006'
+        }
     source: https://openrouter.ai/api/v1/models
     observed_at: '2026-09-29'
-  - connection: openrouter-deepseek-v4.1-flash
+  - connection: deepseek-v4.1-flash
     version: openai-chat-sdk-v4-media
-    provider: openrouter
     id: deepseek/deepseek-v4.1-flash
     operation: generation
-    input_modalities: [text, image]
-    output_modalities: [text]
+    input_modalities: [ text, image ]
+    output_modalities: [ text ]
     interaction: request
     tools: true
     structured_output: true
@@ -883,9 +915,9 @@ models:
     settings:
       type: object
       properties:
-        max_output_tokens: {type: integer, minimum: 1, maximum: 131072}
-        effort: {type: string, enum: [low, high, max]}
-      required: [max_output_tokens, effort]
+        max_output_tokens: { type: integer, minimum: 1, maximum: 131072 }
+        effort: { type: string, enum: [ low, high, max ] }
+      required: [ max_output_tokens, effort ]
       additionalProperties: false
     # DeepSeek's thinking default is 64K; reasoning and visible text share it.
     # https://api-docs.deepseek.com/api/create-chat-completion/
@@ -899,18 +931,32 @@ models:
           preferred_max_latency:
             p90: 10
     pricing:
-      - {quantity: input_tokens, unit: million_tokens, currency: USD, amount: '0.035'}
-      - {quantity: output_tokens, unit: million_tokens, currency: USD, amount: '0.29'}
-      - {quantity: input_cache_read, unit: million_tokens, currency: USD, amount: '0.001'}
+      - {
+          quantity: input_tokens,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.035'
+        }
+      - {
+          quantity: output_tokens,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.29'
+        }
+      - {
+          quantity: input_cache_read,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.001'
+        }
     source: https://openrouter.ai/api/v1/models
     observed_at: '2026-09-27'
-  - connection: openrouter-deepseek-flash
+  - connection: deepseek-flash
     version: openai-chat-sdk-v4-media
-    provider: openrouter
     id: deepseek/deepseek-v4-flash
     operation: generation
-    input_modalities: [text]
-    output_modalities: [text]
+    input_modalities: [ text ]
+    output_modalities: [ text ]
     interaction: request
     tools: true
     structured_output: true
@@ -919,9 +965,9 @@ models:
     settings:
       type: object
       properties:
-        max_output_tokens: {type: integer, minimum: 1, maximum: 131072}
-        effort: {type: string, enum: [high, xhigh]}
-      required: [max_output_tokens]
+        max_output_tokens: { type: integer, minimum: 1, maximum: 131072 }
+        effort: { type: string, enum: [ high, xhigh ] }
+      required: [ max_output_tokens ]
       additionalProperties: false
     defaults:
       max_output_tokens: 8192
@@ -932,23 +978,37 @@ models:
           preferred_max_latency:
             p90: 10
     pricing:
-      - {quantity: input_tokens, unit: million_tokens, currency: USD, amount: '0.04704'}
-      - {quantity: output_tokens, unit: million_tokens, currency: USD, amount: '0.09408'}
-      - {quantity: input_cache_read, unit: million_tokens, currency: USD, amount: '0.009408'}
+      - {
+          quantity: input_tokens,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.04704'
+        }
+      - {
+          quantity: output_tokens,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.09408'
+        }
+      - {
+          quantity: input_cache_read,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.009408'
+        }
     source: https://openrouter.ai/api/v1/models
     observed_at: '2026-09-26'
-  - connection: openrouter-deepseek-flash-stream
+  - connection: deepseek-flash-stream
     version: openai-chat-stream-sdk-v4-media
-    provider: openrouter
     id: deepseek/deepseek-v4-flash
     operation: generation
-    input_modalities: [text]
-    output_modalities: [text]
+    input_modalities: [ text ]
+    output_modalities: [ text ]
     interaction: stream
     port:
       input: false
       output: true
-      limits: {messages: 8192, bytes: 8388608, pending: 1}
+      limits: { messages: 8192, bytes: 8388608, pending: 1 }
     tools: true
     structured_output: true
     context_length: 1024000
@@ -956,9 +1016,9 @@ models:
     settings:
       type: object
       properties:
-        max_output_tokens: {type: integer, minimum: 1, maximum: 131072}
-        effort: {type: string, enum: [high, xhigh]}
-      required: [max_output_tokens]
+        max_output_tokens: { type: integer, minimum: 1, maximum: 131072 }
+        effort: { type: string, enum: [ high, xhigh ] }
+      required: [ max_output_tokens ]
       additionalProperties: false
     defaults:
       max_output_tokens: 8192
@@ -972,19 +1032,33 @@ models:
         first_data_ms: 30000
         idle_ms: 30000
     pricing:
-      - {quantity: input_tokens, unit: million_tokens, currency: USD, amount: '0.04704'}
-      - {quantity: output_tokens, unit: million_tokens, currency: USD, amount: '0.09408'}
-      - {quantity: input_cache_read, unit: million_tokens, currency: USD, amount: '0.009408'}
+      - {
+          quantity: input_tokens,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.04704'
+        }
+      - {
+          quantity: output_tokens,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.09408'
+        }
+      - {
+          quantity: input_cache_read,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.009408'
+        }
     source: https://openrouter.ai/api/v1/models
     observed_at: '2026-09-26'
   # Preserve accepted request/stream descriptors; this is another configured mode.
-  - connection: openrouter-deepseek-flash-non-thinking
+  - connection: deepseek-flash-non-thinking
     version: openai-chat-sdk-v4-media
-    provider: openrouter
     id: deepseek/deepseek-v4-flash
     operation: generation
-    input_modalities: [text]
-    output_modalities: [text]
+    input_modalities: [ text ]
+    output_modalities: [ text ]
     interaction: request
     tools: true
     structured_output: true
@@ -993,9 +1067,9 @@ models:
     settings:
       type: object
       properties:
-        max_output_tokens: {type: integer, minimum: 1, maximum: 131072}
-        effort: {type: string, enum: [none]}
-      required: [max_output_tokens, effort]
+        max_output_tokens: { type: integer, minimum: 1, maximum: 131072 }
+        effort: { type: string, enum: [ none ] }
+      required: [ max_output_tokens, effort ]
       additionalProperties: false
     defaults:
       max_output_tokens: 8192
@@ -1007,23 +1081,37 @@ models:
           preferred_max_latency:
             p90: 10
     pricing:
-      - {quantity: input_tokens, unit: million_tokens, currency: USD, amount: '0.04704'}
-      - {quantity: output_tokens, unit: million_tokens, currency: USD, amount: '0.09408'}
-      - {quantity: input_cache_read, unit: million_tokens, currency: USD, amount: '0.009408'}
+      - {
+          quantity: input_tokens,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.04704'
+        }
+      - {
+          quantity: output_tokens,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.09408'
+        }
+      - {
+          quantity: input_cache_read,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.009408'
+        }
     source: https://openrouter.ai/api/v1/models
     observed_at: '2026-09-26'
-  - connection: openrouter-haiku-stream
+  - connection: haiku-stream
     version: openai-chat-stream-sdk-v4-media
-    provider: openrouter
     id: anthropic/claude-haiku-4.5
     operation: generation
-    input_modalities: [text, image, file]
-    output_modalities: [text]
+    input_modalities: [ text, image, file ]
+    output_modalities: [ text ]
     interaction: stream
     port:
       input: false
       output: true
-      limits: {messages: 8192, bytes: 8388608, pending: 1}
+      limits: { messages: 8192, bytes: 8388608, pending: 1 }
     tools: true
     structured_output: true
     context_length: 200000
@@ -1031,9 +1119,9 @@ models:
     settings:
       type: object
       properties:
-        max_output_tokens: {type: integer, minimum: 1, maximum: 64000}
-        temperature: {type: number, minimum: 0, maximum: 1}
-      required: [max_output_tokens]
+        max_output_tokens: { type: integer, minimum: 1, maximum: 64000 }
+        temperature: { type: number, minimum: 0, maximum: 1 }
+      required: [ max_output_tokens ]
       additionalProperties: false
     defaults:
       max_output_tokens: 1024
@@ -1047,59 +1135,37 @@ models:
         first_data_ms: 30000
         idle_ms: 30000
     pricing:
-      - {quantity: input_tokens, unit: million_tokens, currency: USD, amount: '1'}
-      - {quantity: output_tokens, unit: million_tokens, currency: USD, amount: '5'}
+      - { quantity: input_tokens, unit: million_tokens, currency: USD, amount: '1' }
+      - { quantity: output_tokens, unit: million_tokens, currency: USD, amount: '5' }
     source: https://openrouter.ai/api/v1/models
     observed_at: '2026-09-25'
-  - connection: openrouter-jev
+  - connection: jev
     version: typesafe-systemone-sdk-v1-account-default
-    provider: openrouter
     id: typesafe/jev-1.13
     operation: classification
-    input_modalities: [text]
-    output_modalities: [decisions]
+    input_modalities: [ text ]
+    output_modalities: [ decisions ]
     interaction: request
     context_length: 32000
     max_input_tokens: 64000
-    settings: {type: object, additionalProperties: false}
+    settings: { type: object, additionalProperties: false }
     defaults: {}
     pricing:
-      - {quantity: input_tokens, unit: million_tokens, currency: USD, amount: '0.042'}
-      - {quantity: output_tokens, unit: million_tokens, currency: USD, amount: '0'}
+      - {
+          quantity: input_tokens,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.042'
+        }
+      - { quantity: output_tokens, unit: million_tokens, currency: USD, amount: '0' }
     source: https://openrouter.ai/api/v1/models?output_modalities=all
     observed_at: '2026-09-25'
-  - connection: anthropic-haiku
-    version: messages-sdk-v4-media
-    provider: anthropic
-    id: claude-haiku-4-5-20251001
-    operation: generation
-    input_modalities: [text, image, file]
-    output_modalities: [text]
-    interaction: request
-    tools: true
-    structured_output: true
-    context_length: 200000
-    max_output_tokens: 64000
-    settings:
-      type: object
-      properties:
-        max_output_tokens: {type: integer, minimum: 1, maximum: 64000}
-        temperature: {type: number, minimum: 0, maximum: 1}
-      required: [max_output_tokens]
-      additionalProperties: false
-    defaults: {max_output_tokens: 1024}
-    pricing:
-      - {quantity: input_tokens, unit: million_tokens, currency: USD, amount: '1'}
-      - {quantity: output_tokens, unit: million_tokens, currency: USD, amount: '5'}
-    source: https://platform.claude.com/docs/en/about-claude/pricing
-    observed_at: '2026-09-25'
-  - connection: openrouter-haiku
+  - connection: haiku
     version: openai-chat-sdk-v4-media
-    provider: openrouter
     id: anthropic/claude-haiku-4.5
     operation: generation
-    input_modalities: [text, image, file]
-    output_modalities: [text]
+    input_modalities: [ text, image, file ]
+    output_modalities: [ text ]
     interaction: request
     tools: true
     structured_output: true
@@ -1108,9 +1174,9 @@ models:
     settings:
       type: object
       properties:
-        max_output_tokens: {type: integer, minimum: 1, maximum: 64000}
-        temperature: {type: number, minimum: 0, maximum: 1}
-      required: [max_output_tokens]
+        max_output_tokens: { type: integer, minimum: 1, maximum: 64000 }
+        temperature: { type: number, minimum: 0, maximum: 1 }
+      required: [ max_output_tokens ]
       additionalProperties: false
     defaults:
       max_output_tokens: 1024
@@ -1121,17 +1187,16 @@ models:
           preferred_max_latency:
             p90: 10
     pricing:
-      - {quantity: input_tokens, unit: million_tokens, currency: USD, amount: '1'}
-      - {quantity: output_tokens, unit: million_tokens, currency: USD, amount: '5'}
+      - { quantity: input_tokens, unit: million_tokens, currency: USD, amount: '1' }
+      - { quantity: output_tokens, unit: million_tokens, currency: USD, amount: '5' }
     source: https://openrouter.ai/api/v1/models
     observed_at: '2026-09-25'
-  - connection: openrouter-sonnet
+  - connection: sonnet
     version: openai-chat-sdk-v4-media
-    provider: openrouter
     id: anthropic/claude-sonnet-5
     operation: generation
-    input_modalities: [text, image, file]
-    output_modalities: [text]
+    input_modalities: [ text, image, file ]
+    output_modalities: [ text ]
     interaction: request
     tools: true
     structured_output: true
@@ -1140,9 +1205,9 @@ models:
     settings:
       type: object
       properties:
-        max_output_tokens: {type: integer, minimum: 1, maximum: 128000}
-        effort: {type: string, enum: [low, medium, high, xhigh, max]}
-      required: [max_output_tokens]
+        max_output_tokens: { type: integer, minimum: 1, maximum: 128000 }
+        effort: { type: string, enum: [ low, medium, high, xhigh, max ] }
+      required: [ max_output_tokens ]
       additionalProperties: false
     defaults:
       max_output_tokens: 1024
@@ -1153,17 +1218,21 @@ models:
           preferred_max_latency:
             p90: 10
     pricing:
-      - {quantity: input_tokens, unit: million_tokens, currency: USD, amount: '2'}
-      - {quantity: output_tokens, unit: million_tokens, currency: USD, amount: '10'}
+      - { quantity: input_tokens, unit: million_tokens, currency: USD, amount: '2' }
+      - {
+          quantity: output_tokens,
+          unit: million_tokens,
+          currency: USD,
+          amount: '10'
+        }
     source: https://openrouter.ai/api/v1/models
     observed_at: '2026-09-25'
-  - connection: openrouter-gemini
+  - connection: gemini
     version: openai-chat-sdk-v4-media
-    provider: openrouter
     id: google/gemini-2.5-flash-lite
     operation: generation
-    input_modalities: [text, image, file, audio, video]
-    output_modalities: [text]
+    input_modalities: [ text, image, file, audio, video ]
+    output_modalities: [ text ]
     interaction: request
     tools: true
     structured_output: true
@@ -1172,9 +1241,9 @@ models:
     settings:
       type: object
       properties:
-        max_output_tokens: {type: integer, minimum: 1, maximum: 65535}
-        temperature: {type: number, minimum: 0, maximum: 2}
-      required: [max_output_tokens]
+        max_output_tokens: { type: integer, minimum: 1, maximum: 65535 }
+        temperature: { type: number, minimum: 0, maximum: 2 }
+      required: [ max_output_tokens ]
       additionalProperties: false
     defaults:
       max_output_tokens: 1024
@@ -1185,8 +1254,23 @@ models:
           preferred_max_latency:
             p90: 10
     pricing:
-      - {quantity: input_tokens, unit: million_tokens, currency: USD, amount: '0.1'}
-      - {quantity: output_tokens, unit: million_tokens, currency: USD, amount: '0.4'}
-      - {quantity: input_audio_tokens, unit: million_tokens, currency: USD, amount: '0.3'}
+      - {
+          quantity: input_tokens,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.1'
+        }
+      - {
+          quantity: output_tokens,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.4'
+        }
+      - {
+          quantity: input_audio_tokens,
+          unit: million_tokens,
+          currency: USD,
+          amount: '0.3'
+        }
     source: https://openrouter.ai/api/v1/models
     observed_at: '2026-09-25'

@@ -1,19 +1,20 @@
+import {describedProviders} from './fixtures/model-providers.ts'
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {readFileSync} from 'node:fs'
-import {parse, stringify} from 'yaml'
-import {models} from '../composition/models.ts'
+import {models, describeModels} from '../composition/models.ts'
 import {ModelConstraintError, exceededConstraints} from '../machine/models/constraints.ts'
 import {inputLimit} from '../machine/models/input.ts'
 
-const source = readFileSync('assemblies/models.yaml', 'utf8')
+const source = [new OpenRouterComponent(), new AnthropicComponent()]
 test('classification admits a question batch while checking shared state per question and total input separately', async () => {
-  const declaration = parse(source)
+  const declaration = structuredClone(describeModels(source)) as {models: any[]; preference: string[]}
   const model = declaration.models.find((m: any) => m.connection === 'openrouter-jev')
   model.context_length = 1000
   model.max_input_tokens = 2000
   let sent = 0
-  const selected = models(stringify(declaration), {openrouter: 'fixture'}, async () => {
+  const selected = models(describedProviders(declaration), {openrouter: 'fixture'}, async () => {
     sent++
     return Response.json({error: {message: 'fixture transport marker'}}, {status: 503})
   }, ['openrouter-jev']).resolve({select: {operation: 'classification'}}, {operation: 'classification'})
@@ -33,10 +34,10 @@ test('classification admits a question batch while checking shared state per que
 
 test('selected model context capacity and reserved output are checked before inference', async () => {
   for (const connection of ['openrouter-jev', 'openrouter-haiku', 'anthropic-haiku']) {
-    const declaration = parse(source)
+    const declaration = structuredClone(describeModels(source)) as {models: any[]; preference: string[]}
     declaration.models.find((m: any) => m.connection === connection).context_length = 4096
     let sent = 0
-    const catalog = models(stringify(declaration), {openrouter: 'fixture', anthropic: 'fixture'}, async () => {
+    const catalog = models(describedProviders(declaration), {openrouter: 'fixture', anthropic: 'fixture'}, async () => {
       sent++; throw new Error('Oversized input reached the provider')
     }, [connection])
     const call = {id: 'oversize', signal: new AbortController().signal}
@@ -107,10 +108,10 @@ test('constraint admission is independent of model operation and units', () => {
 
 test('retained generation requests use the same capacity check at execution', async () => {
   for (const connection of ['openrouter-haiku', 'anthropic-haiku']) {
-    const declaration = parse(source)
+    const declaration = structuredClone(describeModels(source)) as {models: any[]; preference: string[]}
     declaration.models.find((m: any) => m.connection === connection).context_length = 4096
     let sent = 0
-    const selected = models(stringify(declaration), {openrouter: 'fixture', anthropic: 'fixture'}, async () => {
+    const selected = models(describedProviders(declaration), {openrouter: 'fixture', anthropic: 'fixture'}, async () => {
       sent++; throw new Error('Oversized retained request reached transport')
     }, [connection]).resolve({select: {operation: 'generation'}, max_output_tokens: 64},
       {operation: 'generation', tools: false, structured_output: false})
@@ -124,11 +125,11 @@ test('retained generation requests use the same capacity check at execution', as
 })
 
 test('request allowance and per-question context are independent declared constraints', () => {
-  const declaration = parse(source)
+  const declaration = structuredClone(describeModels(source)) as {models: any[]; preference: string[]}
   const descriptor = declaration.models.find((m: any) => m.connection === 'openrouter-jev')
   descriptor.context_length = 1000
   descriptor.max_input_tokens = 500
-  const selected = models(stringify(declaration), {openrouter: 'fixture'}, fetch, ['openrouter-jev'])
+  const selected = models(describedProviders(declaration), {openrouter: 'fixture'}, fetch, ['openrouter-jev'])
     .resolve({select: {operation: 'classification'}}, {operation: 'classification'})
   assert.throws(() => selected.classification.prepare({state: 'x'.repeat(1100),
     questions: {q: {type: 'noul', instructions: 'Evaluate.'}}}, {}), (error: unknown) => {

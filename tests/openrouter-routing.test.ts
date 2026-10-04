@@ -1,9 +1,10 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import {test, type TestContext} from 'node:test'
 import assert from 'node:assert/strict'
-import {readFileSync} from 'node:fs'
 import {createServer, type ServerResponse} from 'node:http'
 import {setTimeout as delay} from 'node:timers/promises'
-import {models, parseModelCatalog} from '../composition/models.ts'
+import {models, describeModels} from '../composition/models.ts'
 import {OpenRouterGeneration} from '../components/openrouter/generation.ts'
 import {ModelCatalog, type GenerationDescriptor} from '../machine/models/catalog.ts'
 import {readGeneration} from '../machine/models/generation.ts'
@@ -14,7 +15,7 @@ import type {Clock} from '../machine/control/clock.ts'
 import type {Json} from '../machine/memory/value.ts'
 import {setup, limits} from './helpers.ts'
 
-const source = readFileSync('assemblies/models.yaml', 'utf8')
+const source = [new OpenRouterComponent(), new AnthropicComponent()]
 const connection = 'openrouter-deepseek-v4.1-flash-stream'
 const selection = {select: {operation: 'generation' as const, interaction: 'stream' as const}}
 const needs = {operation: 'generation' as const, tools: true, structured_output: false}
@@ -56,7 +57,7 @@ async function fixture(t: TestContext, route = connection) {
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const origin = `http://127.0.0.1:${(server.address() as {port: number}).port}`
   const clock = new ManualClock()
-  const descriptor = parseModelCatalog(source, [route]).models[0] as GenerationDescriptor
+  const descriptor = describeModels(source, [route]).models[0] as GenerationDescriptor
   const adapter = new OpenRouterGeneration(descriptor, 'fixture-key', (url, init) =>
     fetch(new URL(new URL(String(url)).pathname, origin), init), clock)
   const catalog = new ModelCatalog([{descriptor, generation: adapter}], [route])

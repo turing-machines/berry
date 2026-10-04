@@ -1,3 +1,5 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {composeRoutines} from '../composition/native.ts'
@@ -5,14 +7,13 @@ import { parseRoutine } from '../native/parse.ts'
 import {ModelCatalog} from '../machine/models/catalog.ts'
 import {evaluator} from '../adapters/code/evaluate.ts'
 import {setup,limits,flush,tool} from './helpers.ts'
-import {readFileSync} from 'node:fs'
 import {models} from '../composition/models.ts'
 
 test('a schema-free code result reaches generation as exact input; textual JSON stays text on return', async t => {
   const value = {items: [1, false, null], label: ''}
   const text = '{"looks":"structured"}'
   let requests = 0
-  const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'), {openrouter: 'fixture-key'}, async (_url, init) => {
+  const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], {openrouter: 'fixture-key'}, async (_url, init) => {
     requests++
     const body = JSON.parse(String(init!.body))
     assert.equal(body.messages.find((m: {role: string}) => m.role === 'user').content, JSON.stringify(value))

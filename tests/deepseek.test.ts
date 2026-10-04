@@ -1,6 +1,7 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { models as configuredModels } from '../composition/models.ts'
 import { readGeneration } from '../machine/models/generation.ts'
 import type { Json } from '../machine/memory/value.ts'
@@ -15,7 +16,7 @@ import { setup, limits } from './helpers.ts'
 // reads the refusal as a result and continues, as it does for any other
 // proposal that cannot run.
 const models: typeof configuredModels = (source, keys, send) => configuredModels(source, keys, send, ['openrouter-deepseek-v4.1-flash', 'openrouter-deepseek-v4.1-flash-stream'])
-const source = readFileSync(new URL('../assemblies/models.yaml', import.meta.url), 'utf8')
+const source = [new OpenRouterComponent(), new AnthropicComponent()]
 
 function reply(content: string | null, calls?: Json[]) {
   return { id: 'response', provider: 'DeepSeek', model: 'deepseek/deepseek-v4.1-flash', choices: [{ finish_reason: calls ? 'tool_calls' : 'stop',

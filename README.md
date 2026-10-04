@@ -402,9 +402,11 @@ npm run cli -- wait <execution-id>
 ```
 
 Set required provider credentials in the host environment or untracked `.env`.
-[assemblies/models.yaml](assemblies/models.yaml) declares supported connections,
-settings and selection preference. An assembly selects exact connection IDs;
-additional environment keys do not expand the selection. Requests are billable.
+Installed provider components supply their supported connections and settings:
+[OpenRouter](components/openrouter/models.yaml) and
+[Anthropic](components/anthropic/models.yaml) own their dated descriptions.
+Assemblies may set `models.preference`; explicit permissions control access.
+Additional environment keys do not install providers or expand grants. Requests are billable.
 Execution limits bound calls, steps, concurrency and time; settings bound output.
 Those limits do not establish a monetary spending cap.
 

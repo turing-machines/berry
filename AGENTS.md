@@ -82,6 +82,12 @@ decisions, then read the governing component contract before changing behavior.
 This section is persistent project memory; the linked document owns the full
 rationale, primary evidence, and decision criteria.
 
+Capability composition architecture (2026-10-04): before extending model operation
+families or refactoring their integration, read
+[Capability composition](docs/CAPABILITY_COMPOSITION.md). It owns the cross-layer
+requirements and ordered gates, not a claim of delivered broader model support.
+Component management and native authoring retain their existing contract owners.
+
 - Use the IBM PC analogy for replaceable components, published boundaries, and
   independent extension. Keep AI-era product vocabulary; the analogy proves
   neither market inevitability nor a business model.
@@ -90,8 +96,9 @@ rationale, primary evidence, and decision criteria.
   are resources, not the exclusive source of control. Agents remain complete
   compositions; their roles do not require special core execution types.
 - Establish substitution for a particular model/settings/routine/tools/task
-  combination. Separate structural compatibility, lifecycle guarantees, and
-  evaluated task quality. State external harness limits at its actual boundary.
+  combination. Separate structural compatibility, lifecycle guarantees,
+  compatibility with retained data/resources, and evaluated task quality. State
+  external harness limits at its actual boundary.
 - Preserve user ownership and open extension contracts. Record observable
   evidence without claiming hashes explain a model's reasons or authenticate
   an adversarially rewritten history. Earn retention through usefulness rather
@@ -125,6 +132,20 @@ Exact migration witnesses allow previously unnamed packages to adopt their first
 distribution name explicitly; subsequent updates retain that name. See the local
 docs/MANIFESTS.md contract and tests/agent-manifests.test.ts. Existing legacy
 comparison sources and the protected `berry/` remain historical references.
+
+Provider catalog ownership (2026-10-04): ModelProviderComponent is the specialized
+description/connection contract; abstract Component remains unchanged. Anthropic
+and OpenRouter own their packaged models.yaml, normalization and protocols.
+API-key custody is a collaborator, not a requirement of the family. Installed
+instances contribute providers through start(); no distribution provider registry
+or central assemblies/models.yaml remains. Assembly models.preference ranks
+connections; installed packages supply them and saved permissions grant access.
+Retained old assembly snapshots provide only their preference, never a second
+catalog. All 21 previous descriptor hashes remain unchanged. The acquired-provider
+witness uses two agents, separate accounts, update/removal and retained outcomes.
+Automatic discovery, upstream account continuity, separate execution/price
+revisions and reseller settlement remain separate gates. See
+[Provider catalog research](docs/PROVIDER_CATALOG_RESEARCH_2026_10_04.md#implementation-record-provider-ownership-2026-10-04).
 
 Client navigation (2026-10-04): Agents is the installed launcher; its management
 page owns explicit new-work, connection-update and removal controls. My work is
@@ -233,7 +254,7 @@ re-preparation of retained source with unchanged grants, followed by ordinary
 CAS selection; original instances and outcomes stay on their accepted bindings.
 The SQLite failure/recovery witness is `tests/component-recovery.test.ts`.
 The provider audit in `docs/PROVIDER_INTEGRATION_AUDIT_2026_10_04.md` distinguishes
-component extensibility from model publication, account/route pinning, durable
+component extensibility from provider-owned model discovery, account/route pinning, durable
 media jobs and commercial access. Cloud owns commercial settlement; do not create
 a second wallet in components or claim that local usage estimates guarantee a
 customer spending cap. BYOK never implicitly authorizes company-paid fallback.
@@ -984,7 +1005,7 @@ rendering was rejected because it removed the guest from the visible dock.
 Reliable hidden native capture remains unresolved; do not call it delivered.
 
 Generation default (2026-09-30): the user selected GPT-6 Luna for generation.
-`assemblies/models.yaml` prefers its OpenRouter stream/request connections;
+The OpenRouter component's packaged descriptions prefer its stream/request connections;
 assistant, Agent Builder and task generation resolve through that catalog.
 Classification remains Jev. Luna uses the tested OpenAI route with no fallback,
 and declares auto/none/allowed_tools. Dated pricing includes prompt-length tiers
@@ -2134,7 +2155,7 @@ Changes to their allowed dependencies belong in `scripts/arch-check.ts`.
 | `native/content.ts` | Native content presentation and permitted interface projection over addressed reads and Context references. |
 | `machine/resources.ts` | Packaged URI/MIME descriptors and addressed base64 bytes, with an ordinary scoped `read_resource` Tool; no host filesystem or network lookup. |
 | `composition/hosting.ts` | Validated packaged resources projected into ordinary web paths; static content needs no native entry or model. |
-| `assemblies/` | Model catalog and machine declarations selecting components, default manifest installations, entry, permissions and limits. |
+| `assemblies/` | Machine declarations selecting packages, model preference, default manifest installations, entry, permissions and limits. Provider components own model descriptions. |
 | `bundles/text/` | Code and native-routine examples, word-count Tool, and classification questions. |
 | `bundles/assistant/` | Default personal assistant instructions, continuing conversation, workspace and browser Tool composition. |
 | `bundles/support/` | A native agent composition of entry, classification, and response routines. |

@@ -33,7 +33,7 @@ import type {ComponentProfile} from '../components/profile.ts'
 import type {Services} from '../machine/services.ts'
 import type {ComponentHost, ComponentType} from '../components/host.ts'
 import type {InstalledComponentView} from '../machine/ui/components.ts'
-import type {ModelProvider} from '../machine/models/provider.ts'
+import {readModelInventory, type ModelProvider} from '../machine/models/provider.ts'
 import type {MachineComponents} from './component-bindings.ts'
 import type {BoundComponent, ComponentContribution} from '../components/contracts.ts'
 import {ComponentAccess} from './component-access.ts'
@@ -47,7 +47,7 @@ export type HostOptions = Readonly<{workspace: string; environment: Readonly<Rec
   keyProtection?: SecretKeyProtection; sandbox?: SandboxConfiguration; dockerEnvironment?: Readonly<Record<string, string>>;
   access?: ConnectionAccess; credentialEnvironment?: Readonly<Record<string, string>>; credentials?: readonly CredentialImport[]; browserEndpoint?: string}>
 export type ComponentRegistration = Readonly<{targets: readonly string[]; component: Component<ComponentContribution>;
-  revision?: string; providers?: readonly ModelProvider[]; steps?: readonly string[]}>
+  revision?: string; steps?: readonly string[]}>
 
 const uiNames = ['show_ui', 'unpublish_ui', 'update_ui', 'send_instance_input', 'ui_action', 'request_user_input', 'submit_user_input']
 const instanceNames = ['get_instance_context', 'get_instance_state', 'set_instance_state']
@@ -91,7 +91,6 @@ type Attachment = {
 // turns application execution, UI or language helpers into component packages.
 export class HostComponents implements MachineComponents {
   readonly managed = true
-  readonly providers: readonly ModelProvider[]
   readonly #options: HostOptions | undefined
   readonly #renderers: readonly UIRenderer[]
   readonly #access: ConnectionAccess
@@ -120,7 +119,6 @@ export class HostComponents implements MachineComponents {
     this.#profiles = Object.freeze([...profiles])
     if (profiles.some(profile => !profile.id) || new Set(profiles.map(profile => profile.id)).size !== profiles.length) throw new Error('Component profile IDs must be unique')
     this.#types = Object.freeze([...distribution.types, ...types])
-    this.providers = Object.freeze([...distribution.providers, ...types.flatMap(type => type.providers ?? []), ...registrations.flatMap(item => item.providers ?? [])])
   }
 
   #scoped(id: string) {return Object.entries(this.#access).filter(([, scope]) => scope.component === id)}
@@ -283,12 +281,13 @@ export class HostComponents implements MachineComponents {
             return binding
           })
           new Bindings([...declared, ...scoped])
-          const names = [...declared, ...scoped].map(binding => binding.id)
-          if (names.some(name => bindingNames.has(name))) throw new Error('Active capability name is already owned: ' + registration.component.id)
+          const modelNames = (value.providers ?? []).flatMap(provider => readModelInventory(provider.describe(), provider.id).models.map(model => model.connection))
+          const names = [...declared, ...scoped].map(binding => binding.id).concat(modelNames)
+          if (new Set(names).size !== names.length || names.some(name => bindingNames.has(name))) throw new Error('Active capability name is already owned: ' + registration.component.id)
           if (Object.keys(value.environment ?? {}).some(name => environmentNames.has(name))) throw new Error('Active environment value is already owned: ' + registration.component.id)
           const resources = [...value.resources ?? [], ...attached?.value.resources ?? []].map(resource => resource.name)
           const drivers = (value.drivers ?? []).map(driver => driver.name)
-          const providers = [...value.providers ?? [], ...registration.providers ?? []].map(provider => provider.id)
+          const providers = (value.providers ?? []).map(provider => provider.id)
           for (const [names, used] of [[resources, resourceNames], [drivers, driverNames], [providers, providerNames]] as const)
             if (names.some(name => !name || used.has(name)) || new Set(names).size !== names.length) throw new Error('Duplicate or reserved component contribution: ' + registration.component.id)
           if (value.drivers?.some(driver => !/^[a-z][a-z0-9_-]{0,63}$/.test(driver.name) || !driver.version)) throw new Error('Invalid component service driver')
@@ -327,7 +326,7 @@ export class HostComponents implements MachineComponents {
         failed(id, new Error('No implementation is registered for this component installation'))
       for (const item of registrations) await activate(item)
       const bindings: Binding[] = []
-      const held: Attachment = {secrets, manager, authority, permissions, scope, resources: [], views: [], owners: [...modules, secrets, scope, ...attachments], providers: contributions.flatMap(({registration, value}) => [...value.providers ?? [], ...registration.providers ?? []]),
+      const held: Attachment = {secrets, manager, authority, permissions, scope, resources: [], views: [], owners: [...modules, secrets, scope, ...attachments], providers: contributions.flatMap(({value}) => value.providers ?? []),
         unavailable: [], environment: new Map(contributions.flatMap(({value}) => Object.entries(value.environment ?? {}))), observations}
       this.#attachments.set(machine, held)
       const add = (items: readonly Binding[]) => bindings.push(...items.filter(item => wants([item.id])))
@@ -384,7 +383,7 @@ export class HostComponents implements MachineComponents {
         observation.status = 'ready'
         observation.capabilities = [...new Set([...value.bindings ?? [], ...attached?.value.bindings ?? [], ...scoped].map(binding => binding.id)
           .concat((value.drivers ?? []).flatMap(driver => driver.definition ? [driver.definition.name] : [])))]
-        observation.providers = [...value.providers ?? [], ...registration.providers ?? []].map(provider => provider.id)
+        observation.providers = (value.providers ?? []).map(provider => provider.id)
       }
       const packages = new Map<string, PackageComponent>()
       for (const [id, entry] of plan) {

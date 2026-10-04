@@ -1,3 +1,4 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, writeFileSync, readFileSync, unlinkSync, rmSync, existsSync } from 'node:fs'
@@ -158,16 +159,15 @@ test('SQLite restoration is atomic even if a later record insertion fails', asyn
 })
 
 test('native startup runs from built definitions after source removal, using receiver credentials', async t => {
-  const dir = directory(t), source = join(dir, 'assembly.yaml'), routine = join(dir, 'entry.md'), catalog = join(dir, 'models.yaml')
-  writeFileSync(catalog, readFileSync('assemblies/models.yaml'))
+  const dir = directory(t), source = join(dir, 'assembly.yaml'), routine = join(dir, 'entry.md')
   writeFileSync(routine, '---\nname: greeting\ndescription: Greet the user.\nmodel:\n  select:\n    operation: generation\n---\nSay hello from the bundled instructions.\n')
   writeFileSync(join(dir, 'manifest.yaml'), 'package: {name: test/greeting, version: "1"}\nagents: {greeting: {title: Test agent, description: Controlled application fixture, entry: greeting}}\n')
-  writeFileSync(source, stringify({ models: { catalog: 'models.yaml', connections: ['openrouter-haiku'] },
+  writeFileSync(source, stringify({ models: { preference: ['openrouter-haiku'] },
     packages: [{id: 'greeting', package: './manifest.yaml'}], entry: 'greeting', startup: true, permissions: ['openrouter-haiku'], limits }))
   const bytes = await buildAssembly(source)
   assert.deepEqual(await buildAssembly(source), bytes)
   assert.equal(new TextDecoder().decode(bytes).includes(dir), false)
-  for (const path of [source, routine, catalog]) unlinkSync(path)
+  for (const path of [source, routine]) unlinkSync(path)
   let calls = 0
   const send: typeof fetch = async (_url, init) => {
     calls++
@@ -175,8 +175,9 @@ test('native startup runs from built definitions after source removal, using rec
     assert.match(body, /Say hello from the bundled instructions/)
     return Response.json({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'Hello from the bundle' } }] })
   }
-  await assert.rejects(() => openAssembly(new MemoryStore(), bytes, [], {}, send), /no credentials/)
-  const {machine, assembly} = await openAssembly(join(dir, 'machine.sqlite'), bytes, [], {openrouter: 'receiver-only-key'}, send)
+  const installed = {bind: () => [], activeProviders: () => [new OpenRouterComponent()]}
+  await assert.rejects(() => openAssembly(new MemoryStore(), bytes, installed, {}, send), /unavailable/)
+  const {machine, assembly} = await openAssembly(join(dir, 'machine.sqlite'), bytes, installed, {openrouter: 'receiver-only-key'}, send)
   assert.equal(calls, 0)
   const id = (await startAssembly(machine, assembly, Date.now()))!
   assert.deepEqual(await machine.run(id), { status: 'completed', content: 'Hello from the bundle' })

@@ -1,6 +1,5 @@
 models:
-  catalog: models.yaml
-  connections:
+  preference:
     - openrouter-haiku-stream
 entry: language-report
 permissions:

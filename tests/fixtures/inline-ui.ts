@@ -1,5 +1,6 @@
+import {OpenRouterComponent} from '../../components/openrouter/component.ts'
+import {AnthropicComponent} from '../../components/anthropic/component.ts'
 import {instanceTools} from '../../composition/instance.ts'
-import {readFileSync} from 'node:fs'
 import {compose} from '../../composition/compose.ts'
 import {UIHost} from '../../composition/ui-host.ts'
 import {a2uiRenderer,htmlRenderer} from '../../composition/ui-renderers.ts'
@@ -20,7 +21,7 @@ import {modelCalls} from './model-calls.ts'
 export async function inlineUIFixture() {
   const clock=new SystemClock(),code=new JavaScript()
   let requests=0
-  const catalog=models(readFileSync('assemblies/models.yaml','utf8'),{openrouter:'controlled'},async(_url,init)=>{
+  const catalog=models([new OpenRouterComponent(), new AnthropicComponent()],{openrouter:'controlled'},async(_url,init)=>{
     requests++
     const request=JSON.parse(String(init!.body)), interpreted=modelCalls(request.messages)
     const last=interpreted.messages.filter((m:any)=>!(m.role==='user' && String(m.content).startsWith('Execution budget'))).at(-1)

@@ -43,7 +43,7 @@ export class OpenRouterGeneration implements Generation {
 
   constructor(descriptor: GenerationDescriptor, key: string, send: typeof fetch, clock: Clock, dialect: Dialect = plainDialect) {
     if (!key) throw new Error('OpenRouter API key is required')
-    if (descriptor.provider !== 'openrouter' || descriptor.operation !== 'generation'
+    if (descriptor.operation !== 'generation'
       || descriptor.input_modalities.some(modality => !['text', 'image', 'audio', 'video', 'file'].includes(modality))
       || descriptor.output_modalities.join() !== 'text') {
       throw new Error('Unsupported OpenRouter generation modalities')

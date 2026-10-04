@@ -1,8 +1,10 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import {Computer} from '../components/computer/computer.ts'
 import {HttpServiceDriver} from '../composition/http-service.ts'
 import {ProcessServiceDriver} from '../components/computer/service.ts'
 import assert from 'node:assert/strict'
-import {mkdtemp, mkdir, readFile, writeFile} from 'node:fs/promises'
+import {mkdtemp, mkdir, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {compose} from '../composition/compose.ts'
@@ -20,7 +22,7 @@ const directory = await mkdtemp(join(tmpdir(), 'berry-observations-live-'))
 await mkdir(join(directory, 'workspace'))
 const workspace = new Workspace(join(directory, 'workspace')), clock = new SystemClock()
 const observations: GenerationObservation[] = []
-const catalog = models(await readFile('assemblies/models.yaml', 'utf8'),
+const catalog = models([new OpenRouterComponent(), new AnthropicComponent()],
   {openrouter: process.env.OPENROUTER_API_KEY ?? ''}, async (url, init) => {
     const body = JSON.parse(String(init?.body))
     assert.equal(body.model, 'minimax/minimax-m3')

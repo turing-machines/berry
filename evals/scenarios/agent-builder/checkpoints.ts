@@ -26,7 +26,6 @@ export function checkpointSources(calls: number, directory: string, sources = pr
       : name === 'manifest.yaml' ? content.replaceAll('manifest: ../', `manifest: ${shipped('bundles')}/`) : content)
   }
   writeFileSync(assembly, readFileSync(shipped('assemblies/agent-builder.yaml'), 'utf8')
-    .replace(/^  catalog: models\.yaml$/m, `  catalog: ${shipped('assemblies/models.yaml')}`)
     .replace(/^    package: \.\.\/bundles\/agent-builder\/manifest\.yaml$/m, `    package: ./agent-builder-${calls}/manifest.yaml`))
   return {assembly, bundle}
 }

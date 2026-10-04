@@ -1,8 +1,9 @@
+import {OpenRouterComponent} from '../../components/openrouter/component.ts'
+import {AnthropicComponent} from '../../components/anthropic/component.ts'
 import {HttpServiceDriver} from '../../composition/http-service.ts'
 
 import {instanceTools} from '../../composition/instance.ts'
 import {modelCalls} from './model-calls.ts'
-import { readFileSync } from 'node:fs'
 import { models } from '../../composition/models.ts'
 import { compose } from '../../composition/compose.ts'
 import { UIHost } from '../../composition/ui-host.ts'
@@ -24,7 +25,7 @@ import {developmentTools, developmentAccess} from '../../composition/development
 // controlled; both interfaces reach the same retained domain state through Tools.
 export async function instanceUIFixture(store: Store = new MemoryStore()) {
   const clock = new SystemClock(), code = new JavaScript(), requests: unknown[] = []
-  const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'), {openrouter: 'fixture'}, async (_url, init) => {
+  const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], {openrouter: 'fixture'}, async (_url, init) => {
     const request = JSON.parse(init!.body as string)
     requests.push(request)
     const {messages,pending} = modelCalls(request.messages.filter((message: any) => !(typeof message.content === 'string' && message.content.startsWith('Execution budget'))))

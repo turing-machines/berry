@@ -1,3 +1,5 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import {Computer} from '../components/computer/computer.ts'
 import {HttpServiceDriver} from '../composition/http-service.ts'
 import {ProcessServiceDriver} from '../components/computer/service.ts'
@@ -40,7 +42,7 @@ console.log(`Application evaluations: ${directory}`)
 const clock = new SystemClock(), code = new JavaScript(), reports: Json[] = []
 const connection = 'openrouter-minimax-m3'
 let requests = 0
-const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'), {openrouter: process.env.OPENROUTER_API_KEY}, (url, init) => {
+const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], {openrouter: process.env.OPENROUTER_API_KEY}, (url, init) => {
   const request = JSON.parse(String(init?.body))
   assert.equal(request.model, 'minimax/minimax-m3')
   assert.ok(++requests <= 12, 'Application authoring evaluation allowance exceeded')

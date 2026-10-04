@@ -1,17 +1,32 @@
-import {ModelComponent} from '../models/component.ts'
+import {readFileSync} from 'node:fs'
+import {ModelProviderComponent} from '../models/provider.ts'
+import {ModelCredential} from '../models/credential.ts'
+import {readProviderDescriptions} from '../models/descriptions.ts'
 import type {ComponentRecord} from '../../machine/components.ts'
 import type {ComponentHost} from '../host.ts'
 import type {ModelDescriptor, ModelConnection} from '../../machine/models/catalog.ts'
 import type {Clock} from '../../machine/control/clock.ts'
 import {AnthropicGeneration} from './generation.ts'
 
-export class AnthropicComponent extends ModelComponent {
+const descriptions = readFileSync(new URL('./models.yaml', import.meta.url), 'utf8')
+
+export class AnthropicComponent extends ModelProviderComponent {
   static readonly package = {credentials: [{path: ['secret'], destination: 'model:{id}', environment: ['ANTHROPIC_API_KEY']}], id: 'anthropic', revision: '2',
-    presentation: {name: 'Anthropic Models', description: 'Anthropic model connections with provider-specific request and stream support.', publisher: 'Berry', version: '2', family: 'model-provider'}, dependencies: [], capabilities: [], configuration: ModelComponent.configuration, defaults: {}}
-  constructor(host?: ComponentHost, installation?: ComponentRecord) {super('anthropic', host, installation)}
+    presentation: {name: 'Anthropic Models', description: 'Anthropic model connections with provider-specific request and stream support.', publisher: 'Berry', version: '2', family: 'model-provider'}, dependencies: [], capabilities: [], configuration: ModelCredential.configuration, defaults: {}}
+  readonly #credential: ModelCredential
+  readonly #models: ReturnType<typeof readProviderDescriptions>
+  constructor(host?: ComponentHost, installation?: ComponentRecord) {
+    super(installation?.id ?? AnthropicComponent.package.id)
+    this.#credential = new ModelCredential(this.id, host, installation)
+    this.#models = readProviderDescriptions(this.id, descriptions)
+  }
+  override async start() {await this.#credential.open(); return {providers: [this]}}
+  describe() {return this.#models}
   connect(descriptor: ModelDescriptor, credential: string | undefined, send: typeof fetch, clock: Clock): ModelConnection | undefined {
-    credential = this.credential(credential)
+    if (descriptor.provider !== this.id) throw new Error('Model connection belongs to another provider')
+    credential = this.#credential.resolve(credential)
     if (descriptor.operation !== 'generation') throw new Error(`Unsupported provider operation: ${descriptor.provider}/${descriptor.operation}`)
     return credential ? {descriptor, generation: new AnthropicGeneration(descriptor, credential, send, clock)} : undefined
   }
+  override async close() {this.#credential.close()}
 }

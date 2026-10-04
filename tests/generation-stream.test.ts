@@ -1,10 +1,12 @@
+import {describedProviders} from './fixtures/model-providers.ts'
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import {payloadBytes} from '../components/openrouter/stream.ts'
 import { createServer, type ServerResponse } from 'node:http'
-import { readFileSync } from 'node:fs'
-import { parse, stringify } from 'yaml'
-import { models, parseModelCatalog } from '../composition/models.ts'
+import { stringify } from 'yaml'
+import { models, describeModels } from '../composition/models.ts'
 import { OpenRouterGeneration } from '../components/openrouter/generation.ts'
 import { parseRoutine } from '../native/parse.ts'
 import { composeRoutines } from '../composition/native.ts'
@@ -18,7 +20,7 @@ import { MemoryStore } from '../adapters/stores/memory.ts'
 import { setup, limits, flush, modelRequest } from './helpers.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 
-const source = readFileSync(new URL('../assemblies/models.yaml', import.meta.url), 'utf8')
+const source = [new OpenRouterComponent(), new AnthropicComponent()]
 const selection = { select: { operation: 'generation' as const, interaction: 'stream' as const } }
 const needs = { operation: 'generation' as const, tools: true, structured_output: true }
 const outputPort = { input: false, output: true, limits: { messages: 32, bytes: 8192, pending: 1 } }
@@ -46,7 +48,7 @@ async function fixture(t: TestContext, tools: readonly Binding[] = [], catalogSo
   const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`
   const send: typeof fetch = (url, init) => fetch(new URL(new URL(String(url)).pathname, origin), init)
   const connections = ['openrouter-haiku', 'openrouter-haiku-stream']
-  const data = parseModelCatalog(catalogSource, connections)
+  const data = describeModels(catalogSource, connections)
   let time = 0
   const clock = {now: () => time += 1000, wait: async (ms: number, signal?: AbortSignal) => {
     signal?.throwIfAborted()
@@ -426,7 +428,7 @@ test('EOF, provider errors and content after terminal evidence cannot become a s
 })
 
 test('stream catalog pins port limits, separates interaction requirements and rejects unsupported combinations', () => {
-  const data = parse(source) as { models: ModelDescriptor[]; preference: string[] }
+  const data = structuredClone(describeModels(source)) as { models: ModelDescriptor[]; preference: string[] }
   const descriptor = data.models.find(d => d.connection === 'openrouter-haiku-stream') as GenerationDescriptor
   const catalog = models(source, { openrouter: 'fixture-key' }, async () => { throw new Error('No IO during selection') })
   assert.deepEqual(catalog.bindings.find(b => b.id === descriptor.connection)!.port, descriptor.port)
@@ -434,15 +436,15 @@ test('stream catalog pins port limits, separates interaction requirements and re
   assert.equal(catalog.resolve({ provider: descriptor.provider, id: descriptor.id }, needs).descriptor.interaction, 'request')
   for (const changed of [ { ...descriptor, port: undefined }, { ...descriptor, port: { ...descriptor.port, input: true } },
     { ...descriptor, interaction: 'duplex' }, { ...descriptor, interaction: 'request' } ]) {
-    assert.throws(() => models(stringify({ ...data, models: data.models.map(d => d.connection === descriptor.connection ? changed : d) }), {}, fetch))
+    assert.throws(() => models(describedProviders({ ...data, models: data.models.map(d => d.connection === descriptor.connection ? changed as ModelDescriptor : d) }), {}, fetch))
   }
 })
 
 test('a buffered publication failure aborts the provider instead of losing an asynchronous error', { timeout: 5000 }, async t => {
-  const data = parse(source) as { models: ModelDescriptor[]; preference: string[] }
+  const data = structuredClone(describeModels(source)) as { models: ModelDescriptor[]; preference: string[] }
   data.models = data.models.map(d => d.operation === 'generation' && d.port
     ? { ...d, port: { ...d.port, limits: { ...d.port.limits, messages: 1 } } } : d)
-  const c = await fixture(t, [], stringify(data))
+  const c = await fixture(t, [], describedProviders(data))
   const { response } = await c.request()
   const closed = new Promise<void>(resolve => response.on('close', resolve))
   const reader = c.reader()

@@ -1,6 +1,5 @@
 models:
-  catalog: ../../assemblies/models.yaml
-  connections:
+  preference:
     - openrouter-gpt-6-luna-routed
     - openrouter-jev
 entry: template_trial

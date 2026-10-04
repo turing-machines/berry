@@ -1,8 +1,7 @@
 models:
-  catalog: models.yaml
-  connections:
-    - openrouter-deepseek-v4.1-flash
+  preference:
     - openrouter-deepseek-v4.1-flash-stream
+    - openrouter-deepseek-v4.1-flash
     - openrouter-jev
 entry: agent_builder
 permissions:

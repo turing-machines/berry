@@ -31,7 +31,7 @@ function allowed(from: string, to: string): boolean {
   if (from.startsWith('utils/')) return from === 'utils/yaml.ts' && to === 'yaml'
     || from === 'utils/json-path.ts' && to === 'jsonpath-rfc9535/parser'
   if (to.startsWith('utils/')) return ['utils/object.ts', 'utils/string.ts', 'utils/template.ts', 'utils/media-type.ts', 'utils/base64.ts', 'utils/error.ts'].includes(to)
-    || to === 'utils/yaml.ts' && (from.startsWith('native/') || from.startsWith('composition/'))
+    || to === 'utils/yaml.ts' && (from.startsWith('native/') || from.startsWith('composition/') || from === 'components/models/descriptions.ts')
     || to === 'utils/json-path.ts' && (from.startsWith('native/') || from === 'composition/execution-data.ts')
   if (from.startsWith('clients/app/')) {
     if (to.startsWith('clients/app/') || to.startsWith('clients/shared/')) return true
@@ -65,7 +65,7 @@ function allowed(from: string, to: string): boolean {
   if (from === 'components/sdk.ts' && ['components/computer/contract.ts', 'components/mail/component.ts', 'components/mail/provider.ts', 'components/web/search-component.ts'].includes(to)) return true
   if (from.startsWith('components/')) return to.startsWith('node:') || to.startsWith('adapters/') || to.startsWith('server/')
     || to.startsWith('components/' + from.split('/')[1] + '/')
-    || ['components/contracts.ts', 'components/host.ts', 'components/profile.ts', 'components/models/component.ts'].includes(to)
+    || ['components/contracts.ts', 'components/host.ts', 'components/profile.ts', 'components/models/provider.ts', 'components/models/credential.ts', 'components/models/descriptions.ts'].includes(to)
     || from === 'components/host.ts' && to === 'components/sandbox/contract.ts'
     || from.startsWith('components/openrouter/') && ['components/anthropic/dialect.ts', 'components/anthropic/output.ts'].includes(to)
     || from.startsWith('components/openrouter/') && ['openai', '@typesafe-ai/sdk'].includes(to)

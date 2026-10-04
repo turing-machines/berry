@@ -1,3 +1,5 @@
+import {OpenRouterComponent} from '../../components/openrouter/component.ts'
+import {AnthropicComponent} from '../../components/anthropic/component.ts'
 import { readFileSync } from 'node:fs'
 import { setTimeout } from 'node:timers/promises'
 import { FileStore } from '../../adapters/stores/file.ts'
@@ -11,7 +13,7 @@ import { parseRoutine } from '../../native/parse.ts'
 
 const [mode, path, endpoint, executionId] = process.argv.slice(2)
 if (!path || !endpoint) throw new Error('Missing witness arguments')
-const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'), { openrouter: 'fixture-key' },
+const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], { openrouter: 'fixture-key' },
   (url, init) => fetch(new URL(new URL(String(url)).pathname, endpoint), init))
 const childSource = parseRoutine(readFileSync('bundles/classify/classify.md', 'utf8'))
 const source = `---

@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {mkdtemp, mkdir, rm, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
-import {join, resolve} from 'node:path'
+import {join} from 'node:path'
 import {ComponentManager} from '../machine/components.ts'
 import type {ComponentSnapshot} from '../machine/components.ts'
 import {Secrets, type SecretsSnapshot} from '../machine/secrets.ts'
@@ -119,7 +119,7 @@ test('a managed machine opens without model credentials and installs its absent 
   const directory = await mkdtemp(join(tmpdir(), 'berry-no-provider-'))
   await writeFile(join(directory, 'manifest.yaml'), 'package: {name: test/reply, version: "1"}\nagents: {reply: {title: Test agent, description: Controlled application fixture, entry: reply}}\n')
   await writeFile(join(directory, 'reply.md'), '---\nname: reply\ndescription: Controlled optional-model default\nmodel: {provider: openrouter, id: openai/gpt-6-luna}\n---\nReply to the supplied input.\n')
-  await writeFile(join(directory, 'assembly.yaml'), stringify({models: {catalog: resolve('assemblies/models.yaml'), connections: ['openrouter-gpt-6-luna-routed']},
+  await writeFile(join(directory, 'assembly.yaml'), stringify({models: {preference: ['openrouter-gpt-6-luna-routed']},
     capabilities: [], packages: [{package: 'berry/openrouter@2'}, {id: 'assistant', package: './manifest.yaml'}], entry: 'assistant', permissions: ['openrouter-gpt-6-luna-routed'],
     limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
   const bytes = await buildAssembly(join(directory, 'assembly.yaml'))
@@ -199,17 +199,14 @@ test('HTTP-only MCP activates without Computer while a process transport refuses
   await process.close()
 })
 
-test('the model family accepts vendor-owned settings while retaining its shared custody field contract', async () => {
-  const {ModelComponent} = await import('../components/models/component.ts')
-  class RegionalProvider extends ModelComponent {
+test('the model provider family contributes its owner without imposing credentials or transport', async () => {
+  const {ModelProviderComponent} = await import('../components/models/provider.ts')
+  class LocalProvider extends ModelProviderComponent {
+    describe() {return {models: [], preference: []}}
     connect() {return undefined}
   }
-  const pkg = {id: 'vendor/regions', revision: 'one', capabilities: [], dependencies: [], configuration: {
-    type: 'object' as const, properties: {region: {type: 'string' as const, enum: ['east', 'west']}, ...ModelComponent.configuration.properties}, required: ['region'], additionalProperties: false}}
-  const provider = new RegionalProvider('regions', {clock: new SystemClock(), environment: {}}, {id: 'regions', version: 1,
-    selection: {package: pkg, enabled: true, dependencies: {}, configuration: {region: 'west'}}})
+  const provider = new LocalProvider('local-models')
   assert.deepEqual((await provider.start()).providers, [provider])
+  assert.deepEqual(provider.describe(), {models: [], preference: []})
   await provider.close()
-  assert.throws(() => new RegionalProvider('regions', {clock: new SystemClock(), environment: {}}, {id: 'regions', version: 1,
-    selection: {package: pkg, enabled: true, dependencies: {}, configuration: {region: 'west', secret: 42}}}), /expected string/)
 })

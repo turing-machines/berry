@@ -1,6 +1,8 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import {mkdtempSync, writeFileSync} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
@@ -8,7 +10,7 @@ import { SystemClock } from '../adapters/clock/system.ts'
 import { FileStore } from '../adapters/stores/file.ts'
 import { Cascade } from '../bundles/decisions/cascade.ts'
 import { Search, candidatesSchema } from '../bundles/decisions/search.ts'
-import { models, parseModelCatalog } from '../composition/models.ts'
+import { models, describeModels } from '../composition/models.ts'
 import { Control } from '../machine/control/control.ts'
 import { Bindings } from '../machine/control/bindings.ts'
 import { targetOf, type Binding } from '../machine/control/step.ts'
@@ -24,8 +26,8 @@ if (index >= 0) {
   args.splice(index, 2)
 }
 if (args.length !== 3) throw new Error('Supply catalog connection IDs: classifier fast-generation strong-generation [--case name]')
-const source = readFileSync('assemblies/models.yaml', 'utf8')
-const descriptors = parseModelCatalog(source).models
+const source = [new OpenRouterComponent(), new AnthropicComponent()]
+const descriptors = describeModels(source).models
 const selected = args.map(id => {
   const descriptor = descriptors.find(d => d.connection === id)
   if (!descriptor) throw new Error('Unknown catalog connection ID')

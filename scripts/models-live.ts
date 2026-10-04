@@ -1,3 +1,5 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
@@ -8,7 +10,7 @@ import { stringify } from 'yaml'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { FileStore } from '../adapters/stores/file.ts'
 import { WordCount } from '../bundles/text/word-count.ts'
-import { models, parseModelCatalog } from '../composition/models.ts'
+import { models, describeModels } from '../composition/models.ts'
 import { SourceCapture } from '../composition/build.ts'
 import { Control } from '../machine/control/control.ts'
 import { Bindings } from '../machine/control/bindings.ts'
@@ -25,7 +27,7 @@ import type { ContextPolicy } from '../machine/context/policy.ts'
 import type { ContextState } from '../machine/context/context.ts'
 
 // Explicitly opt in: this command uses paid providers, sequentially, with no retries.
-const source = readFileSync('assemblies/models.yaml', 'utf8')
+const source = [new OpenRouterComponent(), new AnthropicComponent()]
 const keys = {
   ...(process.env.ANTHROPIC_API_KEY ? { anthropic: process.env.ANTHROPIC_API_KEY } : {}),
   ...(process.env.OPENROUTER_API_KEY ? { openrouter: process.env.OPENROUTER_API_KEY } : {}),
@@ -51,7 +53,7 @@ const send: typeof fetch = async (url, init) => {
   return response
 }
 const catalog = models(source, keys, send)
-const descriptors = parseModelCatalog(source).models
+const descriptors = describeModels(source).models
 const filter = process.argv.slice(2)
 const caseIndex = filter.indexOf('--case')
 const caseFilter = caseIndex === -1 ? undefined : filter[caseIndex + 1]

@@ -41,9 +41,12 @@ configuration and cleanup. Family bases own real shared behavior or operations:
 - `mail/component.ts`: MailComponent shares admission, queues and cursor behavior.
   `ResendComponent` supplies Resend mailboxes; `ResendMailProvider` owns wire
   requests and the provider cursor. Send-only providers need no inbox interface.
-- `models/component.ts`: ModelComponent resolves selected custody references.
-  AnthropicComponent and OpenRouterComponent own model encodings, normalization
-  and provider operations. Catalog model connections remain separate resources.
+- `models/provider.ts`: ModelProviderComponent contributes itself through the
+  ordinary component lifecycle and defines description/connection operations.
+  It imposes no credential or transport requirement. AnthropicComponent and
+  OpenRouterComponent own their `models.yaml`, normalization and wire protocols;
+  their API-key custody uses `models/credential.ts`. Models remain resources of
+  the configured instance, not separately installed components.
 - `web/search-component.ts`: SearchComponent owns the search Tool contract.
   SerperComponent supplies Serper. DuckDuckGoComponent is an explicit alternative;
   a missing Serper credential never switches vendors. WebComponent independently
@@ -215,6 +218,17 @@ visible as unavailable; they do not grant an application surface's authority.
 Headless component execution does not need a renderer.
 
 ## Verification and remaining boundaries
+
+Provider descriptions enter ModelCatalog only through activated contributions.
+The distribution has no separate provider registry. Assemblies may set model
+preference; packages determine supply and permissions determine access. Installing
+an independent provider needs no central model row or vendor branch. Two instances
+of the same shipped provider use separate connection namespaces and credential
+destinations. `tests/provider-components.test.ts` exercises acquired provider
+code, two agents, replacement/removal, preserved outcomes and separate accounts.
+These controlled checks do not establish external account continuity or real
+supplier compatibility. Catalogs currently use packaged, dated descriptions;
+automatic discovery and independent pricing revisions remain undelivered.
 
 Production-hardening witnesses in `tests/component-changes.test.ts` cover atomic
 review invalidation and impact on two selected agents. `tests/component-recovery.test.ts`

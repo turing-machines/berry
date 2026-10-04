@@ -1,3 +1,5 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import assert from 'node:assert/strict'
 import {mkdtempSync, readFileSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
@@ -17,7 +19,7 @@ if (!key || !process.argv[2]) throw new Error('Provider key and a real apple pho
 const directory = mkdtempSync(join(tmpdir(), 'berry-automatic-context-live-'))
 console.log(`Automatic context acceptance: ${directory}`)
 let sent = 0, effects = 0
-const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'), {openrouter: key}, async (url, init) => {
+const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], {openrouter: key}, async (url, init) => {
   const request = JSON.parse(String(init?.body))
   assert.equal(request.model, 'minimax/minimax-m3')
   if (++sent > 16) throw new Error('Live context witness exceeded its request allowance')

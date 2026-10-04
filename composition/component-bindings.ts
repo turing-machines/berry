@@ -8,7 +8,6 @@ import type {HostConfiguration} from './distribution.ts'
 // never close the shared host components or another machine's bound resources.
 export interface MachineComponents {
   bind(machine: Machine, grants: readonly string[], configured: ConfiguredExecutions, configuration?: HostConfiguration): readonly Binding[] | Promise<readonly Binding[]>
-  providers?: readonly ModelProvider[]
   // Stateful component selection must use the actual restored machine, never
   // an empty speculative owner whose defaults could activate removed resources.
   managed?: true

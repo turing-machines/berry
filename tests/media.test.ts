@@ -1,6 +1,7 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { models } from '../composition/models.ts'
 import { parseRoutine } from '../native/parse.ts'
 import { composeRoutines } from '../composition/native.ts'
@@ -13,7 +14,7 @@ import { setup, limits } from './helpers.ts'
 import { compactUntil, summaryInput } from '../machine/context/compaction.ts'
 import { Context } from '../machine/context/context.ts'
 
-const source = readFileSync('assemblies/models.yaml', 'utf8')
+const source = [new OpenRouterComponent(), new AnthropicComponent()]
 const image = { parts: [{ text: 'Read this chart.' }, { mediaType: 'image/png', raw: 'AAAA' }] }
 const audio = { parts: [{ mediaType: 'audio/wav', raw: 'AAAA' }] }
 

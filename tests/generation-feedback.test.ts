@@ -1,6 +1,7 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {readFileSync} from 'node:fs'
 import {models} from '../composition/models.ts'
 import {composeRoutines} from '../composition/native.ts'
 import {parseRoutine} from '../native/parse.ts'
@@ -8,7 +9,7 @@ import {readGeneration} from '../machine/models/generation.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {setup, limits, tool, flush} from './helpers.ts'
 
-const declarations = readFileSync('assemblies/models.yaml', 'utf8')
+const declarations = [new OpenRouterComponent(), new AnthropicComponent()]
 
 test('generation feedback recovers reasoning exhaustion, empty output and invalid JSON without replaying effects under either SDK', async t => {
   for (const provider of ['openrouter', 'anthropic']) for (const failure of ['length', 'empty', 'schema', 'cardinality']) {

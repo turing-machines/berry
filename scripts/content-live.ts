@@ -1,3 +1,5 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import { developmentAccess } from '../composition/development.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
@@ -26,7 +28,7 @@ try {
     return fetch(url, init)
   }
   const grants = [process.env.BERRY_GENERATION_CONNECTION ?? 'openrouter-haiku']
-  const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'), { openrouter: process.env.OPENROUTER_API_KEY }, send, grants)
+  const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], { openrouter: process.env.OPENROUTER_API_KEY }, send, grants)
   const directory = mkdtempSync(join(tmpdir(), 'berry-content-live-'))
   const path = join(directory, 'machine.sqlite'), options = { load: compositionLoader(catalog, grants, javascript) }
   const machine = await compose(path, catalog.bindings, 2, options)

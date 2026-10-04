@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs'
+import {OpenRouterComponent} from './component.ts'
+import {AnthropicComponent} from '../anthropic/component.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { models } from '../../composition/models.ts'
@@ -8,7 +9,7 @@ import type { Json } from '../../machine/memory/value.ts'
 const selection = { provider: 'openrouter', id: 'anthropic/claude-sonnet-5', effort: 'low', max_output_tokens: 2048 }
 const needs = { operation: 'generation' as const, tools: true, structured_output: false }
 const call = { id: 'local-call', signal: new AbortController().signal }
-const declaration = readFileSync(new URL('../../assemblies/models.yaml', import.meta.url), 'utf8')
+const declaration = [new OpenRouterComponent(), new AnthropicComponent()]
 const input: GenerationInput = { instructions: 'Use the tool.', input: 'some text', tools: [{ name: 'echo', description: 'Echo text' }], turns: [] }
 
 test('OpenRouter preserves reasoning and tool-call IDs and enforces its declared routing and settings', async () => {

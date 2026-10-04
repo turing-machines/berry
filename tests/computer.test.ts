@@ -1,3 +1,5 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
@@ -11,7 +13,7 @@ import { MemoryStore } from '../adapters/stores/memory.ts'
 import type { Json } from '../machine/memory/value.ts'
 import type { Binding } from '../machine/control/step.ts'
 import { setup } from './helpers.ts'
-import { readFileSync, realpathSync } from 'node:fs'
+import {realpathSync} from 'node:fs'
 import { models } from '../composition/models.ts'
 import { composeRoutines } from '../composition/native.ts'
 import { parseRoutine } from '../native/parse.ts'
@@ -185,7 +187,7 @@ test('repeated schema refusals reach MiniMax context and only corrected stdin ca
       : {role:'assistant', content:'done'}
     return Response.json({choices:[{finish_reason:index < 3 ? 'tool_calls' : 'stop', message}]})
   }
-  const catalog = models(readFileSync(new URL('../assemblies/models.yaml', import.meta.url), 'utf8'), {openrouter:'fixture-key'}, send, ['openrouter-minimax-m3'])
+  const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], {openrouter:'fixture-key'}, send, ['openrouter-minimax-m3'])
   const binding: Binding = {id:'write_stdin', version:f.processes.version, tool:stdin}
   const [routine] = composeRoutines([parseRoutine(`---
 name: witness

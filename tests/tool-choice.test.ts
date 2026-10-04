@@ -1,7 +1,8 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {readFileSync} from 'node:fs'
-import {models, parseModelCatalog} from '../composition/models.ts'
+import {models, describeModels} from '../composition/models.ts'
 import {ModelCatalog, readModelDescriptor} from '../machine/models/catalog.ts'
 import {GenerationConfiguration} from '../machine/models/configuration.ts'
 import {readToolChoice, type ToolChoice} from '../machine/models/tool-choice.ts'
@@ -12,7 +13,7 @@ import type {Json} from '../machine/memory/value.ts'
 const tools: readonly ToolDefinition[] = ['alpha', 'beta', 'gamma'].map(name => ({name, description: 'Record ' + name,
   input: {type: 'object', properties: {value: {type: 'string'}}, required: ['value'], additionalProperties: false}}))
 const input: GenerationInput = {instructions: 'Use the declared tools to complete the task.', input: 'Keep prior work.', tools, turns: []}
-const declarations = readFileSync('assemblies/models.yaml', 'utf8')
+const declarations = [new OpenRouterComponent(), new AnthropicComponent()]
 
 test('tool choice validates names and normalizes the mask without mutating definitions', () => {
   const original = JSON.stringify(tools)
@@ -93,7 +94,7 @@ test('catalog exposes mask modes, selects compatible connections and refuses uns
   const unknown = new ModelCatalog([{descriptor: unsupported, generation: capable.generation}])
   assert.throws(() => unknown.resolve(selection, needs), /unsupported/)
   assert.throws(() => catalog.resolve({...selection, extra_body: {provider: {only: ['azure'], allow_fallbacks: true}}}, needs), /settings/)
-  const raw = parseModelCatalog(declarations, ['openrouter-gpt-6-luna']).models[0]!
+  const raw = describeModels(declarations, ['openrouter-gpt-6-luna']).models[0]!
   assert.deepEqual(raw, capable.descriptor)
 })
 

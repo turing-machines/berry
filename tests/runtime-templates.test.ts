@@ -1,3 +1,5 @@
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {AnthropicComponent} from '../components/anthropic/component.ts'
 import {test, type TestContext} from 'node:test'
 import {modelState} from './helpers.ts'
 import assert from 'node:assert/strict'
@@ -30,7 +32,7 @@ const system = (body: any) => body.messages.find((message: any) => message.role 
 async function fixture(t: TestContext, respond: (body: any, signal: AbortSignal) => Response | Promise<Response> = () => answer()) {
   const directory = mkdtempSync(join(tmpdir(), 'berry-runtime-templates-')), runtime = new JavaScript(), requests: any[] = []
   const grants = ['openrouter-deepseek-v4.1-flash', 'openrouter-jev', 'get_context', 'get_instance_state', 'set_instance_state']
-  const catalog = models(readFileSync('assemblies/models.yaml', 'utf8'), {openrouter: 'fixture'}, async (_url, init) => {
+  const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], {openrouter: 'fixture'}, async (_url, init) => {
     const body = JSON.parse(String(init?.body)); requests.push(body)
     return respond(body, init!.signal!)
   })
