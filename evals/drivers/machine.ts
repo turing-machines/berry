@@ -114,7 +114,11 @@ export class MachineDriver {
     await this.#context.evidence.json('machine/usage', await this.#usage!.read())
     await this.#context.evidence.json('machine/final', await this.api.info(signal))
     for (const [index, id] of [...this.#roots].entries()) {
-      await this.#context.evidence.json(`executions/${index}/view`, await this.api.inspect(id, signal))
+      const view = await this.api.inspect(id, signal)
+      const targets = [view.target, view.position?.target, ...view.calls.map(call => call.target)]
+        .filter(target => target !== null && target !== undefined)
+      const publicSchemas = targets.flatMap(target => [target.definition.input, target.definition.output]).filter(schema => schema !== undefined)
+      await this.#context.evidence.json(`executions/${index}/view`, view, {publicSchemas})
       await this.#context.evidence.json(`executions/${index}/calls`, await this.api.calls(id, signal))
     }
     await this.#context.evidence.save('history.bundle', this.api.export(undefined, signal,

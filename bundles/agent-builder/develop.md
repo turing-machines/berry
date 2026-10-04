@@ -252,8 +252,8 @@ with several steps and use choose_pattern for a design question.
 Choose the smallest composition that delivers the goal. Decide the path first,
 end to end: what enters, which routine handles each step, where a decision is
 made and by which kind of model, where data is kept between runs, and what
-comes out. For a graphical application read application_authoring before
-writing it. A deterministic rule belongs in code; a judgment about meaning
+comes out. For a graphical application use the application_authoring guidance
+included below. A deterministic rule belongs in code; a judgment about meaning
 belongs in a classifier; do not ask a generator to compute what code can.
 
 ## Tell the user what you are doing
@@ -319,11 +319,12 @@ a running exec through write_stdin instead of starting it again.
 
 Return current identities only. artifacts carries each root with its kind;
 services carries the running delivery services and schedules the active
-delivery schedules. A schedule runs an export of a prepared root, and it can be
-paused but not removed. Test the export with start_agent; create a schedule
-once, as the last step, for the candidate you report, with times taken from the
-Runtime observation. A schedule made for probing stays in the delivery as a
-paused duplicate.
+delivery schedules; use an empty list when the goal requires no recurring work.
+Create a schedule only for recurring work the goal asks for. It runs an export
+of a prepared root and can be paused but not removed. Test that export with
+start_agent; create its requested schedule once, as the last step, with times
+taken from the Runtime observation. A schedule made for probing stays in the
+delivery as a paused duplicate.
 
 When the goal asks to install or update an agent, selection is mandatory: the
 prepared root, a stable ID and the version, as check_installation returned
@@ -335,7 +336,7 @@ list means you know of none.
 
 {{native_authoring}}
 
-[[application_authoring]]
+{{application_authoring}}
 
 [[model_composition]]
 

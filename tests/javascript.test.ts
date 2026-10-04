@@ -1,5 +1,7 @@
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
+import {execFile} from 'node:child_process'
+import {promisify} from 'node:util'
 import { evaluator as javascript } from '../adapters/code/evaluate.ts'
 import { JavaScript } from '../adapters/code/javascript.ts'
 import { parseSource } from '../native/parse.ts'
@@ -83,4 +85,26 @@ test('each host owns its runtime; closing one rejects pending work without affec
     await first.close()
     assert.equal((await second.code.compile(completed('"still available"'))(input)).result?.content, 'still available')
   } finally { await first.close(); await second.close() }
+})
+
+test('closing a runtime during startup joins its worker without aborting the host process', async () => {
+  const source = `
+    import assert from 'node:assert/strict';
+    import {setTimeout as delay} from 'node:timers/promises';
+    import {JavaScript} from ${JSON.stringify(new URL('../adapters/code/javascript.ts', import.meta.url).href)};
+    const input = ${JSON.stringify(input)};
+    let closed = 0;
+    for (let round = 0; round < 4; round++) for (const milliseconds of [0, 10, 25, 50, 100, 200]) {
+      const runtime = new JavaScript();
+      const pending = Promise.resolve(runtime.compile('export default function(input) { return input }')(input))
+        .then(step => assert.equal(step.result.content, input.input), error => assert.match(error.message, /closed/));
+      if (milliseconds) await delay(milliseconds);
+      await runtime.close();
+      await pending;
+      closed++;
+    }
+    console.log(JSON.stringify({closed}));
+  `
+  const result = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', source], {timeout: 30000, maxBuffer: 65536})
+  assert.deepEqual(JSON.parse(result.stdout), {closed: 24})
 })

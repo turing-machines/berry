@@ -4,7 +4,7 @@ import {readFile} from 'node:fs/promises'
 import {setTimeout as delay} from 'node:timers/promises'
 import type {DesktopSession} from '../windows/session.ts'
 import {presentationDocument} from './presentation-document.ts'
-import {validatePresentationDocuments, type PresentationReport} from '../graders/presentations.ts'
+import {manualPresentationNotes, validatePresentationDocuments, type PresentationReport} from '../graders/presentations.ts'
 
 export default async function run(session: DesktopSession, input: {goal: string}) {
   const report: PresentationReport = {status: 'failed', stage: 'setup', actions: [], documents: {}}
@@ -98,6 +98,12 @@ export default async function run(session: DesktopSession, input: {goal: string}
       await title.fill('Human title retained')
       await title.press('Tab')
       await expect(title).toHaveValue('Human title retained')
+      await expect(frame.getByRole('button', {name: 'Export PPTX', exact: true})).toBeEnabled({timeout: within(controls)})
+      await select(3)
+      const notes = frame.getByRole('textbox', {name: 'Speaker notes', exact: true})
+      await notes.fill(manualPresentationNotes)
+      await notes.press('Tab')
+      await expect(notes).toHaveValue(manualPresentationNotes)
       await download('manual')
     })
     await action('edit', true, async () => {

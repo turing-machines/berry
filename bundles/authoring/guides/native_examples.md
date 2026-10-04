@@ -10,8 +10,9 @@ use unqualified names, so each filename matches the complete name.
 The repository witness builds this set together, checks its schemas and
 classification mappings, and executes its code and connection examples.
 These are reusable mechanisms, not extra required layers for every agent.
-Copy only the sources/dependencies needed for the task. Numeric allowances are
-examples; use the receiving model catalog and actual workload.
+Copy only the sources/dependencies needed for the task. These examples retain
+the selected model catalog's generation allowances; measure overrides against
+the actual workload and reasoning effort.
 
 A finite generator accepts an object and returns structured output. output,
 not model.select.structured_output, selects that capability. Deliberately leave
@@ -31,7 +32,6 @@ model:
   select:
     operation: generation
     interaction: request
-  max_output_tokens: 2048
 input:
   type: object
   properties:
@@ -166,7 +166,6 @@ model:
   select:
     operation: generation
     interaction: stream
-  max_output_tokens: 4096
 tools:
   - prepare_note:
       async: true
@@ -198,7 +197,6 @@ model:
     input_modalities:
       - text
       - image
-  max_output_tokens: 2048
 ---
 Describe only what is visible in the supplied image. State uncertainty honestly.
 ```
@@ -319,14 +317,80 @@ output:
 ---
 export default function(input) {
   const quoted = [];
-  for (const match of input.text.matchAll(/"([^"\n]+)"|“([^”\n]+)”/g)) quoted.push((match[1] ?? match[2]).trim());
+  for (const match of input.text.matchAll(/"([^"\n]*)"|“([^”\n]*)”/g)) quoted.push(match[1] ?? match[2]);
   const marked = /\bexactly:\s*([^\n]*)/i.exec(input.text);
   let exactly = null;
   if (marked) {
     const rest = marked[1];
-    const end = rest.search(/[.!?](\s|$)/);
-    exactly = (end < 0 ? rest : rest.slice(0, end)).trim() || null;
+    const literal = /^(?:"([^"\n]*)"|“([^”\n]*)”)/.exec(rest);
+    if (literal) exactly = literal[1] ?? literal[2];
+    else {
+      const end = rest.search(/[.!?](\s|$)/);
+      exactly = (end < 0 ? rest : rest.slice(0, end)).trim() || null;
+    }
   }
   return {quoted, exactly};
+}
+```
+
+Admit an edit against the record and revision it read. The application captures
+`edit.id`, `edit.revision` and `edit.fields` from the requested operation before
+asking a model for values; the model supplies only `patch`. Never accept the
+scope from the same generated replacement. A classifier may resolve a semantic
+request into a declared edit operation before generation; ambiguous scope needs
+clarification. Known exact values can fill the patch directly. This example is
+a pure application function, not another State owner: the caller must validate
+its field schemas, serialize admission with its existing storage transaction,
+and persist the returned record and undo entry before publishing either.
+
+```markdown
+---
+name: scoped_edit
+description: Admit a patch only for the captured record, revision and editable fields; return a new record without mutating the accepted one.
+language: javascript
+input:
+  type: object
+  properties:
+    record:
+      type: object
+      properties:
+        id: {type: string}
+        revision: {type: integer, minimum: 0}
+        fields: {type: object}
+      required: [id, revision, fields]
+      additionalProperties: false
+    edit:
+      type: object
+      properties:
+        id: {type: string}
+        revision: {type: integer, minimum: 0}
+        fields: {type: array, items: {type: string}}
+      required: [id, revision, fields]
+      additionalProperties: false
+    patch: {type: object}
+  required: [record, edit, patch]
+  additionalProperties: false
+output:
+  type: object
+  properties:
+    id: {type: string}
+    revision: {type: integer, minimum: 0}
+    fields: {type: object}
+  required: [id, revision, fields]
+  additionalProperties: false
+---
+export default function ({record, edit, patch}) {
+  if (edit.id !== record.id || edit.revision !== record.revision) {
+    throw new Error('Edit is stale or addresses another record. Read the current record before proposing another edit.');
+  }
+  const allowed = new Set(edit.fields);
+  for (const key of Object.keys(patch)) {
+    if (!allowed.has(key) || !Object.hasOwn(record.fields, key)) {
+      throw new Error('Edit contains a field outside its captured scope: ' + key);
+    }
+  }
+  if (Object.keys(patch).length === 0) return record;
+  if (!Number.isSafeInteger(record.revision + 1)) throw new Error('Record revision is exhausted.');
+  return {id: record.id, revision: record.revision + 1, fields: {...record.fields, ...patch}};
 }
 ```

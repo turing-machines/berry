@@ -180,7 +180,7 @@ export async function runExperiment(options: RunOptions) {
     await writeJson(join(directory, 'experiment.json'), {status: 'preparing', requested: count, source: source.hash})
     if (options.resource) releases.push(await lease(options.resource, directory, common, wait))
     if (options.desktop) {
-      const desktop = await prepareDesktop(source.directory, options.desktop.directory, options.desktop.node, join(await realpath(join(options.root, 'clients/app/node_modules')), 'berry-evaluation-anchor.cjs'))
+      const desktop = await prepareDesktop(source.directory, options.desktop.directory, options.desktop.node, join(options.root, 'clients/app/node_modules'))
       const appLock = JSON.parse(await readFile(join(source.directory, 'clients/app/package-lock.json'), 'utf8'))
       if (appLock.packages?.['node_modules/@playwright/test']?.version !== desktop.playwrightVersion) throw new Error('Playwright installation differs from the snapshotted lockfile')
       options = {...options, runtime: {...desktop, dependencies: windowsPath(join(await realpath(join(options.root, 'node_modules')), 'berry-evaluation-anchor.cjs'))}}

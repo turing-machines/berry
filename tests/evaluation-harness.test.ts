@@ -15,12 +15,20 @@ import {authorSource} from '../scripts/fixtures/web-authoring.ts'
 import {parseSource} from '../native/parse.ts'
 import {parseTemplate} from '../utils/template.ts'
 import {scenario} from '../evals/scenario.ts'
+import {buildAssembly} from '../composition/assembly.ts'
 
 const root = await mkdtemp(join(tmpdir(), 'berry-evaluation-test-'))
 let source: Snapshot
 before(async () => { source = await snapshot(process.cwd(), join(root, 'source')) })
 after(async () => { await rm(root, {recursive: true, force: true}) })
 const witness = 'evals/fixtures/lifecycle.ts'
+
+test('evaluation assembly fixtures compile through the current package contract without credentials', async () => {
+  const directory = join(source.directory, 'evals/fixtures')
+  for (const name of (await readdir(directory)).filter(name => name.endsWith('.yaml'))) {
+    await assert.doesNotReject(() => buildAssembly(join(directory, name)), name)
+  }
+})
 
 test('grading has a declared bounded allowance independent of subject execution', () => {
   const definition = {id: 'assessment-budget', version: '1', description: 'Budget witness', boundary: 'contract', modelMode: 'none',
@@ -60,6 +68,23 @@ test('binary evidence that contains a host secret is retained unchanged and prev
   assert.deepEqual(reader.index.gaps, ['split.bundle', 'escaped.bundle'].map(name => name + ': secret material of the evaluating host is present in this evidence; it is retained unchanged'))
   assert.equal((await reader.bytes('split.bundle')).toString(), 'prefix host-secret-"quoted"-value suffix')
   await reader.verify()
+})
+
+test('published Tool schemas retain credential parameter names while input values and known secrets stay redacted', async () => {
+  const directory = join(root, 'evidence-public-schema'), evidence = new Evidence(directory, 10000, new Redactor(['known-private-value']))
+  const schema = {type: 'object', properties: {secret: {type: 'string', description: 'Bearer token reference'}, password: {type: 'string'}}}
+  await evidence.json('contract', {input: schema}, {publicSchemas: [schema]})
+  // An identical-looking business object is not a schema merely because of its keys.
+  await evidence.json('business', {input: schema, args: {secret: 'hidden', properties: {password: 'hidden-too'}, looksLikeSchema: structuredClone(schema)}}, {publicSchemas: [schema]})
+  const exposed = {...schema, description: 'known-private-value'}
+  await evidence.json('exposed-contract', exposed, {publicSchemas: [exposed]})
+  await evidence.seal()
+  const reader = await EvidenceReader.open(directory)
+  assert.deepEqual(await reader.json('contract'), {input: schema})
+  assert.deepEqual(await reader.json('business'), {input: schema, args: {secret: '[REDACTED]', properties: {password: '[REDACTED]'},
+    looksLikeSchema: {type: 'object', properties: {secret: '[REDACTED]', password: '[REDACTED]'}}}})
+  assert.equal((await reader.json<{description: string}>('exposed-contract')).description, '[REDACTED]')
+  assert.deepEqual(reader.index.gaps, ['business: evidence was redacted', 'exposed-contract: evidence was redacted'])
 })
 
 test('an unsealed desktop session retains the isolated machine state without presenting it as History evidence', async () => {

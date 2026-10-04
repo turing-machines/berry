@@ -191,7 +191,7 @@ export async function runNight(plan: NightPlan, directory: string, environment: 
     if (report.trials.some(item => item.boundary === 'desktop')) {
       if (!plan.desktop) throw new Error('Desktop cases require a pinned Windows distribution')
       const source = plan.source.directory
-      const desktop = await prepareDesktop(source, plan.desktop.directory, plan.desktop.node, join(await realpath(join(source, 'clients/app/node_modules')), 'berry-evaluation-anchor.cjs'))
+      const desktop = await prepareDesktop(source, plan.desktop.directory, plan.desktop.node, join(source, 'clients/app/node_modules'))
       if (desktop.identity !== plan.desktop.identity) throw new Error('Prepared Windows distribution changed; prepare and smoke a new night')
       const lock = JSON.parse(await readFile(join(source, 'clients/app/package-lock.json'), 'utf8'))
       if (lock.packages?.['node_modules/@playwright/test']?.version !== desktop.playwrightVersion) throw new Error('Desktop Playwright differs from the source lockfile')

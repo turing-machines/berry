@@ -16,6 +16,7 @@ export type PresentationReport = {
 
 // The machine starts with these two launcher entries; the goal asks for one more.
 const preinstalled = ['assistant', 'agent_builder']
+export const manualPresentationNotes = 'Manual speaker note: keep this wording when only the title changes.'
 
 export const presentationDevelopmentGrader: Grader = {
   id: 'presentation-development', version: '4', required: true,
@@ -60,7 +61,9 @@ export function validatePresentationDocuments(documents: PresentationReport['doc
     assert.deepEqual(changed, [title], 'Title edit changed unrelated text on the selected slide')
   }
   titleOnly(initial[0]!, manual[0]!, 'Human title retained')
-  assert.deepEqual(manual.slice(1), initial.slice(1), 'Manual edit changed unrelated slides')
+  assert.equal(manual[2]!.notes, manualPresentationNotes, 'Manual speaker notes were not saved on the selected slide')
+  const expectedManual = initial.map((slide, index) => index === 2 ? {...slide, notes: manualPresentationNotes} : slide)
+  assert.deepEqual(manual.slice(1), expectedManual.slice(1), 'Manual edit changed unrelated fields or slides')
   titleOnly(manual[2]!, edited[2]!, 'A better launch plan')
   assert.deepEqual(edited.filter((_, index) => index !== 2), manual.filter((_, index) => index !== 2),
     'AI edit changed unrelated slides or lost the human edit')
@@ -75,7 +78,7 @@ export function validatePresentationDocuments(documents: PresentationReport['doc
 }
 
 export const presentationGrader: Grader = {
-  id: 'presentation-product', version: '1', required: true,
+  id: 'presentation-product', version: '2', required: true,
   async assess(evidence, signal) {
     const reportName = 'desktop/presentation/report', historyName = 'desktop/history.bundle'
     const report = await evidence.json<PresentationReport>(reportName)

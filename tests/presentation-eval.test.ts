@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {validatePresentationDocuments, presentationGrader, presentationDevelopmentGrader} from '../evals/graders/presentations.ts'
+import {manualPresentationNotes, validatePresentationDocuments, presentationGrader, presentationDevelopmentGrader} from '../evals/graders/presentations.ts'
 import {Evidence, EvidenceReader} from '../evals/evidence.ts'
 import {mkdtemp, rm} from 'node:fs/promises'
 import {join} from 'node:path'
@@ -11,6 +11,7 @@ function documents() {
     texts: [`Slide ${index + 1}: a sufficiently detailed title`], notes: 'Useful speaker notes for this specific slide.', shapes: 1}))
   const manual = structuredClone(created)
   manual[0]!.texts = ['Human title retained']
+  manual[2]!.notes = manualPresentationNotes
   const edited = structuredClone(manual)
   edited[2]!.texts = ['A better launch plan']
   const resumed = structuredClone(edited)
@@ -30,6 +31,9 @@ test('presentation evidence rejects scope loss, broken undo, missing persistence
   const notes = documents()
   notes.edited[2]!.notes = 'Silently rewritten presenter notes on the selected slide.'
   assert.throws(() => validatePresentationDocuments(notes), /Title edit changed presenter notes/)
+  const unsavedNotes = documents()
+  unsavedNotes.manual[2]!.notes = unsavedNotes.created[2]!.notes
+  assert.throws(() => validatePresentationDocuments(unsavedNotes), /Manual speaker notes were not saved/)
   const restart = documents()
   restart.restart = restart.created
   assert.throws(() => validatePresentationDocuments(restart), /restart lost/)

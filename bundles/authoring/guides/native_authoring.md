@@ -97,6 +97,24 @@ avoid repeating whole catalogs or evidence already present in the request.
 Evaluate contrasting cases and recovery behavior on the selected model; more
 detailed wording alone is not proof of more reliable decisions.
 
+Keep successive decisions distinct. Deciding what an object is does not decide
+whether it is complete or valid. When the goal sends incomplete members of a
+category to review, an upstream classifier must still admit those members to
+that validation path. Do not make a downstream required field a prerequisite
+for recognizing the category: that makes its missing-field review unreachable.
+State this distinction in both branch descriptions and instructions. Exercise
+the complete public path with one otherwise valid input missing each required
+field, as well as a true non-member; do not test the validator only in isolation.
+
+Use the selected model's declared settings defaults unless the task needs a
+measured override. A short final JSON value does not imply a small generation
+allowance: reasoning and visible output can share `max_output_tokens`, and
+omitting `effort` retains the catalog's effort. Test the pair on representative
+inputs before reducing that allowance. Reaching the output limit is an
+incomplete response, never a successful partial extraction; keep its evidence
+and repair the routine's settings in a new preparation. Do not drop fields,
+accept partial JSON or replay earlier effects to make a capped response pass.
+
 Avoid the mistakes that most often fail a first build:
 
 - Frontmatter is YAML. The null type is the quoted string: write

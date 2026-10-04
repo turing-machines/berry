@@ -17,16 +17,25 @@ export async function writeJson(path: string, value: unknown): Promise<void> {
 export class Redactor {
   readonly #secrets: readonly string[]
   constructor(secrets: readonly string[] = []) { this.#secrets = secrets.filter(Boolean).toSorted((a, b) => b.length - a.length) }
-  text(value: string): string {
+  #known(value: string): string {
     for (const secret of this.#secrets) value = value.replaceAll(secret, '[REDACTED]')
-    return value.replace(/(Bearer\s+)[^\s"',}]+/gi, '$1[REDACTED]')
-  }
-  value(value: unknown): unknown {
-    if (typeof value === 'string') return this.text(value)
-    if (Array.isArray(value)) return value.map(item => this.value(item))
-    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) =>
-      [key, /^(authorization|api[_-]?key|access[_-]?token|password|secret)$/i.test(key) ? '[REDACTED]' : this.value(item)]))
     return value
+  }
+  text(value: string): string { return this.#known(value).replace(/(Bearer\s+)[^\s"',}]+/gi, '$1[REDACTED]') }
+  value(value: unknown, publicSchemas: readonly unknown[] = []): unknown {
+    const schemas = new Set(publicSchemas)
+    const visit = (value: unknown, schema = false): unknown => {
+      schema ||= schemas.has(value)
+      // Only the collecting owner identifies published Tool schema objects. Do
+      // not infer them from user-controlled keys such as "properties" or "type".
+      // Their field names and documentation are public; known secrets are not.
+      if (typeof value === 'string') return schema ? this.#known(value) : this.text(value)
+      if (Array.isArray(value)) return value.map(item => visit(item, schema))
+      if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) =>
+        [key, !schema && /^(authorization|api[_-]?key|access[_-]?token|password|secret)$/i.test(key) ? '[REDACTED]' : visit(item, schema)]))
+      return value
+    }
+    return visit(value)
   }
   error(error: unknown): string { return this.text(error instanceof Error ? `${error.name}: ${error.message}` : String(error)) }
   // Binary evidence such as a History bundle cannot be rewritten without changing
@@ -76,8 +85,8 @@ export class Evidence {
     await mkdir(this.directory, {recursive: true})
     await writeJson(join(this.directory, 'index.json'), {sealed: this.#sealed, entries: this.#entries, gaps: this.#gaps})
   }
-  json(name: string, value: unknown): Promise<void> {
-    return this.#formatted(name, JSON.stringify(value), JSON.stringify(this.#redactor.value(value)), 'application/json')
+  json(name: string, value: unknown, options: Readonly<{publicSchemas?: readonly unknown[]}> = {}): Promise<void> {
+    return this.#formatted(name, JSON.stringify(value), JSON.stringify(this.#redactor.value(value, options.publicSchemas)), 'application/json')
   }
   text(name: string, value: string): Promise<void> {
     return this.#formatted(name, value, this.#redactor.text(value), 'text/plain')

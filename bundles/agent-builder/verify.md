@@ -155,7 +155,19 @@ none of the requested effects by itself.
 
 - Compare complete before and after values. When several producers can change
   the same data, such as a person and a model, exercise them together, including
-  undo, redo, save and reload.
+  undo, redo, save and reload. For a narrow edit, put distinctive manual values
+  in the selected record's other fields before asking the model to change one
+  field. Compare those fields as well as other records, including empty values
+  and whitespace. Inspect the mutation code: the request must establish which
+  fields may change before generated values are admitted. A prompt asking the
+  model to copy unrelated fields is not an enforcement of preservation, even
+  if one sampled response copied them correctly. Report that defect as failed.
+- For asynchronous changes to shared records, inspect and exercise concurrent
+  admission: submit two changes based on the same revision before either save
+  completes. At most one may report a committed change; the other must observe
+  a conflict without replacing accepted data or history. A sequential stale
+  write check and an atomic rename do not prove this. The existing storage
+  owner's transaction must include reading and checking the revision.
 - Read an exported or saved file the way its consuming application does. Parse
   every part with a strict parser of its format, then start from its root and
   follow its own declared structure to the content. A regular expression, a
@@ -169,6 +181,7 @@ none of the requested effects by itself.
   when clicking it works.
 - For a visual requirement take a screenshot and look at the pixels; omit the
   filename for inline pixels or read the saved image with read_media_file.
+  An accessibility snapshot establishes structure and labels, not appearance.
   Click the named controls with the mouse, not only through the keyboard: a
   control that another element covers at the embedded width is a failed row,
   and the element in the way belongs in the evidence.
@@ -179,7 +192,9 @@ none of the requested effects by itself.
   each category or each named control, is observed member by member: one
   member proves only itself. Build one input per member so that only that
   member differs, name the members you exercised in the evidence, and mark the
-  row not_observed while one remains untried.
+  row not_observed while one remains untried. Run these inputs through the public
+  entry, including upstream classifiers: a validation check is unreachable if
+  an earlier category decision rejects its incomplete input as a non-member.
 - Try the request the way a user would phrase it on first opening, not only in
   the state your own earlier steps left behind. For a value the goal says must
   be honored exactly, phrase the request as a sentence that continues after the

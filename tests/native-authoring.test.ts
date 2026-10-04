@@ -37,7 +37,7 @@ test('the authoring reference shares admitted field inventories and describes kn
 })
 
 test('complete authoring examples compile together and every classifier schema maps without inference', () => {
-  assert.equal(examples.length, 11)
+  assert.equal(examples.length, 12)
   const {memory, root} = importBundle(buildComposition(examples, 'note_assistant', examples.map(item => item.path.slice(0, -3))))
   const composition = readComposition(ref => memory.get(ref), root)
   for (const routine of composition.routines) if ('model' in routine && routine.model.select?.operation === 'classification') {
@@ -92,5 +92,35 @@ test('the exact-value example keeps quoted and marked values without the sentenc
   assert.deepEqual(extract({text: 'Set the title to exactly: A better launch plan.'}), {quoted: [], exactly: 'A better launch plan'})
   assert.deepEqual(extract({text: 'Rename it to "Night Hours Open The Doors" and keep the notes.'}), {quoted: ['Night Hours Open The Doors'], exactly: null})
   assert.deepEqual(extract({text: 'Use exactly: Version 2.0 of the plan! Then stop.'}), {quoted: [], exactly: 'Version 2.0 of the plan'})
+  assert.deepEqual(extract({text: 'Use exactly: "  Keep this!  ". Leave the rest.'}), {quoted: ['  Keep this!  '], exactly: '  Keep this!  '})
+  assert.deepEqual(extract({text: 'Use exactly: "". Leave the rest.'}), {quoted: [''], exactly: ''})
+  assert.deepEqual(extract({text: 'Use exactly: “One. Two.” Then stop.'}), {quoted: ['One. Two.'], exactly: 'One. Two.'})
   assert.deepEqual(extract({text: 'Make it shorter.'}), {quoted: [], exactly: null})
+})
+
+test('scoped edits preserve unrelated data and reject expanded scope and stale results before publication', async t => {
+  const code = new JavaScript(); t.after(() => code.close())
+  const definition = parseRoutine(examples.find(item => item.path === 'scoped_edit.md')!.content)
+  const {bindings} = composeRoutines([definition], new ModelCatalog([]), [], ['scoped_edit'], new Map(), false, new Map(), code)
+  const {control} = await setup(bindings); t.after(() => control.close())
+  const record = {id: 'one', revision: 7, fields: {title: 'Old title', notes: '  Manual notes.\n', empty: '', bullets: ['Keep', 'these']}}
+  const original = structuredClone(record)
+  const edit = {id: record.id, revision: record.revision, fields: ['title']}
+  const apply = async (input: unknown) => control.run(await control.start('scoped_edit', input as never, bindings.map(item => item.id), limits))
+  const result = await apply({record, edit, patch: {title: '  Exact title!  '}})
+  assert.equal(result.status, 'completed')
+  assert.deepEqual(result.content, {...record, revision: 8, fields: {...record.fields, title: '  Exact title!  '}})
+  assert.deepEqual(record, original)
+  for (const input of [
+    {record, edit, patch: {title: 'New', notes: 'Rewritten without permission'}},
+    {record, edit: {...edit, id: 'two'}, patch: {title: 'Wrong record'}},
+    {record: {...record, revision: 8}, edit, patch: {title: 'Late model result'}},
+    {record, edit: {...edit, fields: ['unknown']}, patch: {unknown: 'New field'}},
+  ]) {
+    const rejected = await apply(input)
+    assert.equal(rejected.status, 'failed')
+    assert.match(JSON.stringify(rejected.content), /scope|stale|another record/)
+  }
+  assert.deepEqual((await apply({record, edit, patch: {}})).content, record)
+  assert.deepEqual(record, original)
 })

@@ -1,4 +1,4 @@
-entry: web
+entry: web_trial
 permissions:
   - web_search
   - web_fetch
@@ -15,5 +15,5 @@ capabilities:
 packages:
   - package: berry/web@2
   - package: berry/serper@1
-  - id: web
+  - id: web_trial
     package: ./web/manifest.yaml

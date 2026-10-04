@@ -46,14 +46,36 @@ machine-owned persistence across clients.
 For editable data, use one application mutation boundary for human input, model
 results, imports and background updates. Each accepted change identifies the
 record and revision it read, preserves unrelated fields and commits the new data
-and any required undo history together. An asynchronous result cannot silently
-overwrite newer edits or a different selected record. Keep the last accepted
+and any required undo history together. Determine the editable fields from the
+user's operation before generating their values. A model may interpret an
+ambiguous request, but its generated replacement must not grant itself more
+fields to change. Use a patch restricted to that scope, not a regenerated whole
+record. Keep exact supplied values outside generation; an omitted field retains
+its original bytes, including manual text, empty values and formatting. Reject
+out-of-scope fields before saving. The checked `scoped_edit` example in
+`native_examples` demonstrates this admission in ordinary application code.
+An asynchronous result cannot silently overwrite newer edits or a different
+selected record. Revision comparison and persistence form one atomic operation:
+two writes based on the same revision cannot both succeed. Reuse State's versioned
+write when it owns the data. A file-backed application's existing store must
+serialize the read, revision check, mutation and durable write for each record;
+locking only the final rename is too late. An atomic file replacement prevents a
+partial file, not a lost update. Missing or invalid expected revisions must not
+disable this check. If the operation permits retrying a version conflict, read
+current state and re-evaluate its business conditions before committing. Merely
+updating the version or merging data does not validate the earlier decision:
+another writer may already have completed the claimed action. Keep the last accepted
 document on failure. Undo/redo, when required, follows accepted changes from every
 producer, not just input-field events; replay uses the same save/version rules.
-Do not move the history cursor or publish "Saved" before the write succeeds.
+Stage the next document and its history without modifying the live record;
+publish both only after the write succeeds. A failed write must leave the live
+document, revision and history cursor unchanged. Do not replace unreadable saved
+data with an empty document and then autosave over it; report the read failure.
 Observe a mixed human -> model -> undo -> redo sequence with exact before/after
-values. Test record switching while a save is queued when concurrent editing is
-part of the contract. These are application responsibilities over ordinary storage
+values. For asynchronous mutations, submit two changes from the same revision
+concurrently and verify that at most one commits; a conflict retains the accepted
+data and history. Test record switching while a save is queued when concurrent
+editing is part of the contract. These are application responsibilities over ordinary storage
 and process operations, not additional machine execution types.
 
 A value the user marks as exact never passes through a model. Extract it in

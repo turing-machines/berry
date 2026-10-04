@@ -14,7 +14,7 @@ const association = () => execFileSync(hostPath(node), ['-e', `const {execFileSy
 try {process.stdout.write(execFileSync(process.env.SystemRoot+'\\\\System32\\\\reg.exe',['query','HKCU\\\\Software\\\\Classes\\\\berry','/s']))}
 catch(error) {if(error.status!==1) throw error; process.stdout.write('absent')}`], {encoding: 'utf8'})
 const associationBefore = association()
-const runtime = await prepareDesktop(process.cwd(), directory, node, resolve('clients/app/package.json'))
+const runtime = await prepareDesktop(process.cwd(), directory, node, resolve('clients/app/node_modules'))
 const work = hostPath(win32.join(runtime.root, 'job-witness-' + randomUUID()))
 await mkdir(work)
 const release = await lease('windows-desktop', work, hostPath(runtime.root))

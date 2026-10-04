@@ -1,5 +1,5 @@
 import {spawn} from 'node:child_process'
-import {mkdtemp, mkdir, open, readFile, realpath, readdir, rm, writeFile} from 'node:fs/promises'
+import {mkdtemp, mkdir, open, readFile, readdir, rm, writeFile} from 'node:fs/promises'
 import {homedir} from 'node:os'
 import {dirname, join, resolve, win32} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
@@ -70,7 +70,7 @@ if (operation === 'prepare' && ['api', 'full', 'faults'].includes(selected ?? ''
   const executable = chromium.executablePath()
   const selectedDesktop = options['--desktop'] ? {directory: resolve(options['--desktop']), node: options['--windows-node'] ?? 'C:\\Berry\\resources\\runtime\\node\\node.exe'} : undefined
   const pinnedDesktop = selectedDesktop ? await prepareDesktop(source.directory, selectedDesktop.directory, selectedDesktop.node,
-    join(await realpath(join(root, 'clients/app/node_modules')), 'berry-evaluation-anchor.cjs')) : undefined
+    join(root, 'clients/app/node_modules')) : undefined
   const plan: NightPlan = {version: 1, source, resource: 'eval-laptop', resourceDirectory: resourceDirectory(root),
     durationMs: Math.round(Number(options['--hours'] ?? '8') * 3600000), budgetUSD: options['--budget-usd'] ?? '300', minimumFreeBytes: 10737418240,
     parallelism: Number(options['--parallelism'] ?? '4'), desktopParallelism: Number(options['--desktop-parallelism'] ?? Math.min(2, Number(options['--parallelism'] ?? '4'))),

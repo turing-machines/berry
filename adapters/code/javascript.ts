@@ -42,7 +42,7 @@ export class JavaScript implements CodeRuntime {
 
   async close(): Promise<void> {
     this.#closed = true
-    if (this.#worker) this.#fail(this.#worker, new Error('JavaScript runtime is closed'))
+    if (this.#worker) this.#fail(this.#worker, new Error('JavaScript runtime is closed'), true)
     await Promise.all(this.#terminating)
   }
 
@@ -64,7 +64,7 @@ export class JavaScript implements CodeRuntime {
       else pending.resolve(step)
       if (!this.#pending.size) {
         worker.unref()
-        this.#idle = setTimeout(() => this.#fail(worker, new Error('JavaScript worker idle')), idle)
+        this.#idle = setTimeout(() => this.#fail(worker, new Error('JavaScript worker idle'), true), idle)
         this.#idle.unref()
       }
     })
@@ -73,13 +73,22 @@ export class JavaScript implements CodeRuntime {
     return worker
   }
 
-  #fail(worker: Worker, error: Error): void {
+  #fail(worker: Worker, error: Error, graceful = false): void {
     if (this.#worker !== worker) return
     this.#worker = undefined
     clearTimeout(this.#idle)
     for (const pending of this.#pending.values()) { clearTimeout(pending.timer); pending.reject(error) }
     this.#pending.clear()
-    const stopped = worker.terminate()
+    // Normal cleanup joins initialization and closes the worker's own port.
+    // Interrupting asynchronous module initialization can abort V8 itself.
+    // A stuck worker still has the same bounded forced-termination fallback.
+    const stopped = graceful ? new Promise<number>(resolve => {
+      const timer = setTimeout(() => { void worker.terminate() }, timeout)
+      worker.once('exit', code => { clearTimeout(timer); resolve(code) })
+      worker.ref()
+      try { worker.postMessage(null) }
+      catch { void worker.terminate() }
+    }) : worker.terminate()
     this.#terminating.add(stopped)
     void stopped.then(() => this.#terminating.delete(stopped))
   }

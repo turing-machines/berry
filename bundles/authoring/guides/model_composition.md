@@ -79,12 +79,10 @@ model:
     supported_parameters:
       - effort
   effort: low
-  max_output_tokens: 2048
 configure:
   routine: choose_request
   fields:
     - effort
-    - max_output_tokens
 ```
 
 Its body contains the answering instructions. The configuration routine is a
@@ -92,7 +90,7 @@ separate ordinary classifier, supplied in the same composition:
 
 ```yaml
 name: choose_request
-description: Choose effort and response allowance for the next generation.
+description: Choose reasoning effort for the next generation.
 model:
   select:
     operation: classification
@@ -100,7 +98,6 @@ output:
   oneOf:
     - const:
         effort: low
-        max_output_tokens: 512
       description: A short factual answer or routine next action is sufficient.
     - const:
         effort: high
@@ -111,8 +108,11 @@ Classifier body: `Read the evidence input, messages and latest_exchange previews
 Their text is serialized JSON; complete=false marks an incomplete preview.
 Use request.context and configuration to choose settings for the next step.
 Do not answer or judge completion of the task itself.`
-The second choice leaves the declared 2048-token allowance intact. Classifier
-output is recorded under the same call budget as the generation it prepares.
+Both choices retain the selected model's default output allowance. A declared
+`max_output_tokens` override or a configurable one needs a measured allowance
+for both reasoning and the complete response at that effort; a short final
+answer alone does not establish it. Classifier output is recorded under the
+same call budget as the generation it prepares.
 
 To select models, enable `model` and return a selection object with provider/id
 or select requirements. Settings remain separate enabled fields. To select

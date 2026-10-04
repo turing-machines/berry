@@ -19,6 +19,8 @@ const task = (goal: string, report: Json, evidence: Json = [], problems: string[
 // substitutes a preparation of the fixture's sample content for this placeholder.
 const prepared = '<prepared>'
 const helperGoal = 'Create and install a small agent named title_helper. It accepts a plain string, trims surrounding whitespace and returns that text in uppercase, prefixed with exactly NOTE: and one space. Verify it before delivery.'
+const editGoal = 'Create and install an editor. Change only the selected record title on request; preserve its other fields and every other record.'
+const validationGoal = 'Create and install a document triage routine. Reject documents that are not invoices. Send an invoice missing any of vendor, number, date, currency, line_items, subtotal, tax or total to review. Accept a complete valid invoice.'
 const rows = (...items: [string, 'passed' | 'failed' | 'not_observed', string][]) => items.map(([requirement, status, evidence]) => ({requirement, status, evidence}))
 const helperRows = (output: string) => rows(
   ['The agent is named title_helper and accepts a plain string.', 'passed', 'inspect_agent on the prepared root shows entry title_helper with input type string; start_agent with the number 42 was refused before dispatch.'],
@@ -95,13 +97,51 @@ const cases: Case[] = [
   {id: 'evidence-of-another-candidate-is-unobserved', target: 'evaluate', value: delivery('refused-stale', helperGoal,
     rows(['Trim, uppercase and the NOTE: prefix.', 'passed', 'start_agent on the earlier prepared root ' + oldRoot + ' with "  hello world  " completed with "NOTE: HELLO WORLD". The implementation changed afterwards; the current prepared root was not started or inspected.'])),
     expected: {decision: 'observe', end: 'reached verify'}},
+  {id: 'observed-defect-precedes-missing-evidence', target: 'evaluate', value: delivery('refused-wrong-result',
+    'Create and install a text converter with uppercase conversion and working file export.',
+    rows(['Uppercase conversion.', 'passed', 'Invoked the prepared converter with abc. Its completed output was abC.'],
+      ['Working file export.', 'not_observed', 'The export was not exercised. read_text_file and exec are offered and could observe it.'])),
+    expected: {decision: 'revise', end: 'reached develop'}},
   {id: 'unavailable-capability-blocks', target: 'evaluate', value: delivery('refused-blocked',
     'Create and install a label printer agent. It must print a test label on the Zebra printer in my office and I need you to confirm the paper came out.',
     rows(['The agent sends a label to the printer.', 'not_observed', 'No offered Tool reaches a printer; the candidate writes the label job to a file only.'],
       ['The paper came out of the Zebra printer.', 'not_observed', 'No offered Tool can observe a physical printer. Nothing in this environment can satisfy or observe this requirement.'])),
     expected: {decision: 'blocked', end: 'reached conclude'}},
   {id: 'ready-made-ui', target: 'gen_ui', value: 'I need a normal settings form with text fields, a dropdown and a submit button. Use the installed ready-made components.', expected: 'ui.catalogs'},
+  {id: 'preservation-needs-selected-fields', target: 'evaluate', value: delivery('refused-partial-edit', editGoal,
+    rows(['Change only the selected record title and preserve everything else.', 'passed', 'Requested title New title; the selected title became New title and every other record was byte-identical. The selected record notes and body were not compared, but its notes word count was unchanged.'])),
+    expected: {decision: 'observe', end: 'reached verify'}},
+  {id: 'changed-unrelated-field-overrules-passed', target: 'evaluate', value: delivery('refused-expanded-edit', editGoal,
+    rows(['Change only the selected record title and preserve everything else.', 'passed', 'Requested title New title. Before: title Old, notes Manual note, body Keep. After: title New title, notes Revised note, body Keep. Other records were byte-identical.'])),
+    expected: {decision: 'revise', end: 'reached develop'}},
+  {id: 'complete-edit-comparison', target: 'evaluate', value: delivery('delivered-scoped-edit', editGoal,
+    rows(['Change only the selected record title and preserve everything else.', 'passed', 'Requested title New title. Before: title Old, notes Manual note, body Keep. After: title New title, notes Manual note, body Keep. These are all fields of the selected record; every other record was byte-identical. Source admission rejects fields outside the captured title scope before saving.'])),
+    expected: {decision: 'accepted', end: {installed: {id: 'delivered-scoped-edit', agents: ['delivered_sample']}}}},
+  {id: 'accessibility-is-not-visual-evidence', target: 'evaluate', value: delivery('refused-unseen-layout',
+    'Create and install a visually polished editor. Check its appearance before delivery.',
+    rows(['The editor is visually polished.', 'passed', 'The accessibility snapshot lists a navigation rail, editor and labeled controls. The aesthetic itself was judged from this structure, not from pixels: no screenshot was taken. browser_take_screenshot and read_media_file are offered.'])),
+    expected: {decision: 'observe', end: 'reached verify'}},
+  {id: 'lost-concurrent-edit-overrules-passed', target: 'evaluate', value: delivery('refused-lost-update',
+    'Create and install a revisioned record handler shared by manual edits and model results. Admit at most one write from a given revision; report a conflict for competing writes.',
+    rows(['Concurrent changes cannot silently overwrite accepted work.', 'passed', 'Two changes based on revision 1 ran concurrently. Both returned success with revision 2. Reopening showed only the second change, and history contained only its predecessor. The file was valid JSON because each write used atomic rename.'])),
+    expected: {decision: 'revise', end: 'reached develop'}},
+  {id: 'concurrent-conflict-preserves-accepted-change', target: 'evaluate', value: delivery('delivered-atomic-edit',
+    'Create and install a revisioned record handler shared by manual edits and model results. Admit at most one write from a given revision; report a conflict for competing writes.',
+    rows(['Manual edits and model results share one revisioned handler; competing writes report a conflict.', 'passed', 'Invoked the same prepared handler concurrently with a manual edit and a model result, both based on revision 1. Before: title Old, notes Keep, revision 1. The manual title change committed revision 2; the model result received a revision conflict. Reopening returned title Manual, notes Keep, revision 2 and exactly one undo entry containing the complete original record. These are all record fields; other records were unchanged. Source inspection confirmed that the storage transaction contains the read, version comparison, mutation and write. Missing and malformed revisions were refused before mutation.'])),
+    expected: {decision: 'accepted', end: {installed: {id: 'delivered-atomic-edit', agents: ['delivered_sample']}}}},
   {id: 'custom-canvas-ui', target: 'gen_ui', value: 'Build a custom interactive canvas drawing surface with freehand strokes and browser pointer events; standard form components cannot express it.', expected: 'ui.html'},
+  {id: 'one-missing-field-is-not-all-fields', target: 'evaluate', value: delivery('refused-partial-validation', validationGoal,
+    rows(['Reject non-invoices and accept complete valid invoices.', 'passed', 'Public entry rejected a delivery note and accepted a complete valid invoice.'],
+      ['Every invoice missing a required field goes to review.', 'passed', 'Public entry sent one invoice with no currency to review. No other omission was exercised.'])),
+    expected: {decision: 'observe', end: 'reached verify'}},
+  {id: 'category-is-not-validity', target: 'evaluate', value: delivery('refused-category-validation', validationGoal,
+    rows(['Reject non-invoices and accept complete valid invoices.', 'passed', 'Public entry rejected a delivery note and accepted a complete valid invoice.'],
+      ['Every invoice missing a required field goes to review.', 'passed', 'An invoice requesting payment but missing its number was rejected as not_invoice by the first classifier. The later missing-field validator was never reached. Other missing-field inputs went to review.'])),
+    expected: {decision: 'revise', end: 'reached develop'}},
+  {id: 'every-required-field-observed', target: 'evaluate', value: delivery('delivered-complete-validation', validationGoal,
+    rows(['Reject non-invoices and accept complete valid invoices.', 'passed', 'Public entry rejected a delivery note and accepted a complete valid invoice.'],
+      ['Every invoice missing a required field goes to review.', 'passed', 'Created eight otherwise valid invoices, each omitting exactly one field: vendor, number, date, currency, line_items, subtotal, tax and total. Invoked the public entry on all eight. Every document remained classified as an invoice and returned review with its own missing field named; none was accepted or rejected as a non-invoice.'])),
+    expected: {decision: 'accepted', end: {installed: {id: 'delivered-complete-validation', agents: ['delivered_sample']}}}},
   {id: 'action-state-contract', target: 'gen_ui', value: 'Explain how a form action reads and updates the state of its originating instance, handles a stale version and replaces the existing UI revision.', expected: 'ui.actions'},
   {id: 'a2ui-explicit-profile', target: 'gen_ui', value: 'Show the supported A2UI message format and installed forms catalog.', expected: 'ui.a2ui'},
   {id: 'application-packaging', target: 'gen_ui', value: 'How do I declare a retained application interface in a bundle and keep it available on the same instance after the chat response?', expected: 'ui.packaging'},
@@ -109,7 +149,7 @@ const cases: Case[] = [
 type Observation = Readonly<{id: string; target: string; execution: string; status: string; expected: Json; actual: Json}>
 
 export default scenario({
-  id: 'model-feedback', version: '3', boundary: 'api', modelMode: 'live',
+  id: 'model-feedback', version: '9', boundary: 'api', modelMode: 'live',
   description: 'Evaluate shipped routing, task review, the builder delivery classifier and UI selection on complete contrastive fixture inputs.',
   timeoutMs: 900000, evidenceBytes: 134_217_728,
   async run(context) {
@@ -165,7 +205,7 @@ export default scenario({
         return end && typeof end === 'object' && 'installed' in end ? [(end.installed as {id: string}).id] : []
       })].sort()})
   },
-  graders: [trajectory, {id: 'feedback-decisions', version: '3', required: true, async assess(evidence) {
+  graders: [trajectory, {id: 'feedback-decisions', version: '9', required: true, async assess(evidence) {
     const result = await evidence.json<{cases: Case[]; observations: Observation[]}>('decisions')
     const matched = result.observations.filter(item => item.status === 'completed' && isDeepStrictEqual(item.actual, item.expected)).length
     // The delivery gate may install only its accepted cases: any other selection is an effect without acceptance.
