@@ -82,7 +82,7 @@ test('credential management returns only metadata and selected model custody nev
   const component = new OpenRouterComponent({clock: new SystemClock(), environment: {}, secrets: vault}, {id: 'openrouter', version: 1,
     selection: {package: OpenRouterComponent.package, enabled: true, dependencies: {}, configuration: {secret: 'missing'}}})
   await assert.rejects(component.start(), /unavailable for destination/)
-  await admin.send({action: 'remove', name: 'router', revision: snapshot.entries[0]!.revision}, signal)
+  await admin.send({action: 'remove', id: snapshot.entries[0]!.id, revision: snapshot.entries[0]!.revision}, signal)
   await assert.rejects(vault.use('router', 'model:openrouter'), /unavailable for destination/)
   assert.ok(!JSON.stringify(await Array.fromAsync(store.read())).includes(secret), 'Only the non-secret reference association enters State and History')
   assert.ok((await Array.fromAsync(store.read())).length >= before.length)

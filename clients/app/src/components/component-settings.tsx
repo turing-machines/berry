@@ -10,6 +10,7 @@ import {useTheme} from '../theme.tsx'
 import {Button, type IconName} from './button.tsx'
 import {BrowserPane} from './browser.tsx'
 import {ComponentCredentialField} from './secret-settings.tsx'
+import {credentialName} from '../../../../machine/secrets.ts'
 import type {SecretsSnapshot} from '../../../../machine/secrets.ts'
 import {ConfigurationForm} from './configuration-form.tsx'
 
@@ -289,7 +290,7 @@ function ComponentSetting({api, record, packages, candidate, connected, observat
           credential={(path, value, onChange) => {
             const field = selectedPackage?.credentials?.find(field => field.path.length === path.length && field.path.every((key, index) => key === '*' || key === path[index]))
             return field ? <ComponentCredentialField api={api} snapshot={secrets.value} connected={connected && secrets.connected} value={typeof value === 'string' ? value : ''}
-              destination={field.destination.replaceAll('{id}', record.id)} onChange={onChange} /> : undefined
+              destination={field.destination.replaceAll('{id}', record.id)} suggestedName={credentialName(field.environment, record.id, selectedPackage!.id)} onChange={onChange} /> : undefined
           }}
           label={`${record.id} configuration`} disabled={busy || !connected} onChange={value => update(JSON.stringify(value))} />
           : <Text style={{color: color.secondary}}>This component uses its default settings. No configuration is needed.</Text>}

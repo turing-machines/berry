@@ -27,15 +27,22 @@ export interface SecretResolver {
   use(name: string, destination: string): Promise<string>
 }
 export type SecretReference = Readonly<{store: string; identity: string; item: string}>
-export type SecretObservation = SecretMetadata & Readonly<{store: string; identity: string; revision: string; available: boolean}>
+export type SecretObservation = SecretMetadata & Readonly<{id: string; store: string; identity: string; item: string; revision: string; available: boolean}>
 export type SecretStoreObservation = Readonly<{id: string; identity: string; name: string; available: boolean; writable: boolean; revision: string;
   entries: readonly SecretMetadata[]; reason?: string}>
 export type SecretsSnapshot = Readonly<{contract: 'secrets-v1'; stores: readonly SecretStoreObservation[]; entries: readonly SecretObservation[];
   imports: readonly Readonly<{name: string; status: string; reason: string}>[]}>
 const references = 'machine.secret-references'
 export const credentialImports = 'machine.component-credential-imports'
+export function validSecretName(name: string): boolean {return /^[A-Za-z][A-Za-z0-9_.-]{0,127}$/.test(name)}
 export function secretName(name: string): void {
-  if (!/^[A-Za-z][A-Za-z0-9_.-]{0,127}$/.test(name)) throw new Error('Use a secret name starting with a letter and containing letters, numbers, dots, underscores or hyphens')
+  if (!validSecretName(name)) throw new Error('Use a secret name starting with a letter and containing letters, numbers, dots, underscores or hyphens')
+}
+export function credentialName(environment: readonly string[] | undefined, instance: string, pkg: string): string | undefined {
+  const name = environment?.[0]
+  if (!name) return undefined
+  const suggested = name + (instance === pkg ? '' : '_' + instance.replace(/[^A-Za-z0-9_]/g, '_').toUpperCase())
+  return validSecretName(suggested) ? suggested : undefined
 }
 
 // State owns immutable reference-to-store associations, never credential values
@@ -53,13 +60,37 @@ export class Secrets {
   }
   async close(): Promise<void> {this.#stores.clear()}
   withdraw(id: string): void {this.#stores.delete(id)}
-  async reference(name: string): Promise<SecretReference | null> {
-    secretName(name)
-    const record = await this.#state.get(references, name)
+  async #record(id: string) {
+    secretName(id)
+    const record = await this.#state.get(references, id)
     if (record.value === null) return null
-    if (!hasKeys(record.value, ['store', 'identity', 'item']) || !isObject(record.value)
+    if (!hasKeys(record.value, ['store', 'identity', 'item'], ['name']) || !isObject(record.value)
       || Object.values(record.value).some(value => typeof value !== 'string' || !value)) throw new Error('Invalid secret reference record')
-    return record.value as SecretReference
+    const {store, identity, item, name = id} = record.value as SecretReference & {name?: string}
+    secretName(name)
+    return {version: record.version, reference: {store, identity, item}, name}
+  }
+  async reference(id: string): Promise<SecretReference | null> {return (await this.#record(id))?.reference ?? null}
+  async #uniqueName(id: string, name: string): Promise<number> {
+    secretName(name)
+    const version = this.#state.version(references)
+    let after = ''
+    for (;;) {
+      const keys = this.#state.keys(references, '', after, 256)
+      for (const key of keys) if (key !== id && (key === name || (await this.#record(key))?.name === name))
+        throw new Error('This secret name is already reserved; choose another name')
+      if (keys.length < 256) return version
+      after = keys.at(-1)!
+    }
+  }
+  // A user-facing name can change without redirecting the immutable reference
+  // captured by components, accepted work or a process environment declaration.
+  async rename(id: string, name: string): Promise<void> {
+    const record = await this.#record(id)
+    if (!record) throw new Error('Secret reference is unavailable')
+    if (record.name === name) return
+    const version = await this.#uniqueName(id, name)
+    await this.#state.set(references, id, record.version, {...record.reference, name}, undefined, [{namespace: references, version}])
   }
   #store(id: string, identity: string): SecretStore {
     const value = this.#stores.get(id)?.store
@@ -73,7 +104,8 @@ export class Secrets {
       if (address(held) !== address(reference)) throw new Error('This secret name belongs to another store; choose a new name')
       return
     }
-    await this.#state.set(references, name, 0, reference)
+    const version = await this.#uniqueName(name, name)
+    await this.#state.set(references, name, 0, {...reference, name}, undefined, [{namespace: references, version}])
   }
   async inspect(name: string): Promise<(SecretMetadata & {reference: SecretReference; revision: string}) | null> {
     const reference = await this.reference(name)
@@ -107,12 +139,12 @@ export class Secrets {
     let after = ''
     for (;;) {
       const keys = this.#state.keys(references, '', after, 256)
-      for (const name of keys) {
-        const reference = (await this.reference(name))!
+      for (const id of keys) {
+        const {reference, name} = (await this.#record(id))!
         const store = stores.find(item => item.id === reference.store && item.identity === reference.identity)
         const item = store?.entries.find(item => item.name === reference.item)
         if (store?.available && !item) continue
-        entries.push({name, store: reference.store, identity: reference.identity, uses: item?.uses ?? [], hint: item?.hint ?? '',
+        entries.push({id, name, store: reference.store, identity: reference.identity, item: reference.item, uses: item?.uses ?? [], hint: item?.hint ?? '',
           revision: store?.revision ?? '', available: !!item})
       }
       if (keys.length < 256) break
@@ -122,9 +154,9 @@ export class Secrets {
     for (const name of this.#state.keys(credentialImports, '', '', 256)) {
       const {value} = await this.#state.get(credentialImports, name)
       if (isObject(value) && typeof value.status === 'string' && value.status !== 'complete' && value.status !== 'preserved')
-        imports.push({name, status: value.status, reason: typeof value.reason === 'string' ? value.reason : 'Setup needs reconciliation. Configure the credential explicitly; automatic import will not overwrite custody.'})
+        imports.push({name: entries.find(entry => entry.id === name)?.name ?? name, status: value.status, reason: typeof value.reason === 'string' ? value.reason : 'Setup needs reconciliation. Configure the credential explicitly; automatic import will not overwrite custody.'})
     }
-    return {contract: 'secrets-v1', stores, entries, imports}
+    return {contract: 'secrets-v1', stores, entries: entries.sort((a, b) => a.name.localeCompare(b.name)), imports}
   }
   consumer(record: ComponentRecord): SecretResolver {
     const pkg = record.selection?.package, configuration = mergeConfiguration(pkg?.defaults, record.selection?.configuration)
@@ -161,6 +193,6 @@ export class Secrets {
     return {definition: {name: 'list_secrets', description: 'List stored credential names, hints and exact permitted destinations. Values are never returned. Use {secret:"NAME"} only in a supported environment or MCP header field. A name grants no destination access; the owner configures those grants outside agent history.',
       input: {type: 'object', properties: {}, additionalProperties: false}, output: {type: 'array', items: {type: 'object',
         properties: {name: {type: 'string'}, uses: {type: 'array', items: {type: 'string'}}, hint: {type: 'string'}}, required: ['name', 'uses', 'hint'], additionalProperties: false}}},
-    execute: async (_, call) => {call.signal.throwIfAborted(); return {isError: false, content: (await this.snapshot()).entries.map(({name, uses, hint}) => ({name, uses, hint})) as Json}}}
+    execute: async (_, call) => {call.signal.throwIfAborted(); return {isError: false, content: (await this.snapshot()).entries.map(({id, name, uses, hint}) => ({name: id, uses, hint: id === name ? hint : name + (hint ? ' · ' + hint : '')})) as Json}}}
   }
 }

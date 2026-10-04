@@ -43,14 +43,16 @@ export default scenario({id: 'component-settings', version: '1', boundary: 'cont
       await context.evidence.save('settings.png', await page.screenshot({fullPage: true}), 'image/png')
     })
     const declaration = join(context.directory, 'assembly.yaml')
-    await writeFile(declaration, 'packages: [{package: berry/vault@1}]\ncapabilities: [word-count]\nentry: null\npermissions: []\nlimits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}\n')
+    await writeFile(declaration, 'packages: [{package: berry/vault@1}, {package: berry/openrouter@2}]\ncapabilities: [word-count]\nentry: null\npermissions: []\nlimits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}\n')
     const assemblyBytes = await buildAssembly(declaration)
     let owner: HostComponents | undefined, host: Host | undefined, api: Api | undefined
     let connection: {url: string; token: string} | undefined
     const close = async () => {await host?.close(); await owner?.close(); host = undefined; owner = undefined; api = undefined}
     context.defer('machine', close)
     const open = async () => {
-      owner = await new HostComponents({workspace: context.workspace, state: join(context.directory, 'machine.sqlite'), environment: {}}, undefined, {packages: [{package: 'berry/vault@1'}], capabilities: ['word-count']}).open()
+      owner = await new HostComponents({workspace: context.workspace, state: join(context.directory, 'machine.sqlite'), environment: {},
+        credentials: [{component: 'openrouter', name: 'imported.openrouter', destination: 'model:openrouter', value: 'controlled-original-import'}]},
+        undefined, {packages: [{package: 'berry/vault@1'}, {package: 'berry/openrouter@2'}], capabilities: ['word-count']}).open()
       const {machine, assembly} = await openAssembly(join(context.directory, 'machine.sqlite'), assemblyBytes, owner, {}, async () => {throw new Error('Unexpected inference')}, owner.code)
       const token = randomBytes(32).toString('hex')
       host = new Host(machine, {entry: assembly.entry, limits: assembly.limits, token, clientOrigin: assets.url}, new SystemClock(), owner.resources(machine))
@@ -85,6 +87,34 @@ export default scenario({id: 'component-settings', version: '1', boundary: 'cont
     assert.deepEqual(await page.getByTestId('settings-tabs').getByRole('button').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))), ['General', 'Components', 'Secrets'])
     assert.equal(await page.getByRole('button', {name: 'API keys & credentials', exact: true}).count(), 0, 'Components has no duplicate secrets management page')
     await page.getByRole('button', {name: 'Secrets', exact: true}).click()
+    await page.getByText('OPENROUTER_API_KEY', {exact: true}).waitFor()
+    assert.equal(await page.getByText('imported.openrouter', {exact: true}).count(), 0)
+    const migrated = await api!.resource('secrets', context.signal) as SecretsSnapshot
+    assert.equal(migrated.entries[0]!.name, 'OPENROUTER_API_KEY')
+    assert.equal(migrated.entries[0]!.id, 'imported.openrouter')
+    await context.evidence.save('migrated-secret.png', await page.screenshot({fullPage: true}), 'image/png')
+    await page.getByRole('button', {name: 'Components', exact: true}).click()
+    await page.getByRole('button', {name: 'Configure openrouter', exact: true}).click()
+    await page.getByText('Saved key: OPENROUTER_API_KEY', {exact: true}).waitFor()
+    await page.getByRole('button', {name: 'Add key', exact: true}).click()
+    assert.equal(await page.getByLabel('Credential name', {exact: true}).inputValue(), 'OPENROUTER_API_KEY')
+    await page.getByText('This name is already saved. Choose another name or replace the existing key.', {exact: true}).waitFor()
+    await page.getByRole('button', {name: 'Cancel credential changes', exact: true}).click()
+    await page.getByRole('button', {name: 'Secrets', exact: true}).click()
+    await page.getByRole('button', {name: 'Replace credential OPENROUTER_API_KEY', exact: true}).click()
+    assert.equal(await page.getByLabel('Credential name', {exact: true}).inputValue(), 'OPENROUTER_API_KEY')
+    await page.getByLabel('Credential value', {exact: true}).fill('controlled-renamed-rotation')
+    await page.getByLabel('Credential description', {exact: true}).fill('Rotated naming witness')
+    await page.getByRole('button', {name: 'Replace stored credential', exact: true}).click()
+    await page.getByRole('button', {name: 'Replace stored credential', exact: true}).waitFor({state: 'detached'})
+    await page.getByText('Rotated naming witness', {exact: true}).waitFor()
+    const rotated = await api!.resource('secrets', context.signal) as SecretsSnapshot
+    assert.equal(rotated.entries.length, 1)
+    assert.equal(rotated.entries[0]!.id, migrated.entries[0]!.id)
+    assert.equal(rotated.entries[0]!.name, migrated.entries[0]!.name)
+    assert.notEqual(rotated.entries[0]!.revision, migrated.entries[0]!.revision)
+    await page.getByRole('button', {name: 'Remove credential OPENROUTER_API_KEY', exact: true}).click()
+    await page.getByRole('button', {name: 'Confirm credential removal', exact: true}).click()
     await page.getByText('No secrets saved yet', {exact: true}).waitFor()
     assert.equal(await page.getByRole('button', {name: 'Back to components', exact: true}).count(), 0, 'Secrets is a machine settings tab')
     await page.getByRole('button', {name: 'Add credential', exact: true}).click()
@@ -101,7 +131,7 @@ export default scenario({id: 'component-settings', version: '1', boundary: 'cont
     assert.equal('credentials' in await read(), false)
     await context.evidence.save('secrets-tab.png', await page.screenshot({fullPage: true}), 'image/png')
     await page.getByRole('button', {name: 'Replace credential fixture.shared', exact: true}).click()
-    await api!.resource('secrets', context.signal, {action: 'replace', name: 'fixture.shared', revision: secrets.entries[0]!.revision, value: 'controlled-rotated-settings-value', uses: ['process'], hint: 'Rotated elsewhere'})
+    await api!.resource('secrets', context.signal, {action: 'replace', id: secrets.entries[0]!.id, revision: secrets.entries[0]!.revision, value: 'controlled-rotated-settings-value', uses: ['process'], hint: 'Rotated elsewhere'})
     await page.getByText('The store changed while this form was open. Reload before saving.', {exact: true}).waitFor()
     assert.equal(await page.getByRole('button', {name: 'Replace stored credential', exact: true}).isDisabled(), true)
     await page.getByRole('button', {name: 'Cancel credential changes', exact: true}).click()
@@ -274,13 +304,13 @@ export default class Reader extends Component {
     await context.evidence.save('resource-update.png', await page.screenshot({fullPage: true}), 'image/png')
     assert.deepEqual(errors, [])
     await context.evidence.save('removed', Buffer.from(JSON.stringify(removed)), 'application/json')
-    await context.evidence.json('result', {installed: true, nestedSettings: desired, applied: true, removed: true, resourceUpdate: true, progressiveDisclosure: true, search: true, draftPreserved: true, removalConfirmed: true, narrowLayout: true, inferenceCalls: 0})
+    await context.evidence.json('result', {installed: true, nestedSettings: desired, applied: true, removed: true, secretNames: true, resourceUpdate: true, progressiveDisclosure: true, search: true, draftPreserved: true, removalConfirmed: true, narrowLayout: true, inferenceCalls: 0})
   },
   graders: [{id: 'component-settings', version: '1', required: true, async assess(evidence) {
-    const result = await evidence.json<{installed: boolean; applied: boolean; removed: boolean; resourceUpdate: boolean; inferenceCalls: number}>('result')
+    const result = await evidence.json<{installed: boolean; applied: boolean; removed: boolean; secretNames: boolean; resourceUpdate: boolean; inferenceCalls: number}>('result')
     const errors = await evidence.json<string[]>('page-errors')
-    return {status: result.installed && result.applied && result.removed && result.resourceUpdate && result.inferenceCalls === 0 && errors.length === 0 ? 'pass' : 'fail',
+    return {status: result.installed && result.applied && result.removed && result.secretNames && result.resourceUpdate && result.inferenceCalls === 0 && errors.length === 0 ? 'pass' : 'fail',
       explanation: 'The actual web client manages an independent package and typed nested settings across reopening. This is not native Windows acceptance or live provider quality.',
-      evidence: ['result', 'pending', 'applied', 'removed', 'resource-update', 'resource-update.png', 'page-errors', 'settings.png', 'component-detail.png', 'components-light.png', 'components-dark.png', 'components-narrow.png', 'history.bundle']}
+      evidence: ['result', 'pending', 'applied', 'removed', 'resource-update', 'resource-update.png', 'migrated-secret.png', 'page-errors', 'settings.png', 'component-detail.png', 'components-light.png', 'components-dark.png', 'components-narrow.png', 'history.bundle']}
   }}],
 })

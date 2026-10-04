@@ -19,7 +19,7 @@ import {readComponentPackage} from '../components/package.ts'
 import {Memory} from '../machine/memory/memory.ts'
 import {exportBundle} from '../machine/memory/bundle.ts'
 import {packageBundle} from '../machine/package.ts'
-import {secretNamespace} from '../composition/secret-migrations.ts'
+import {secretNamespace, migrateSecretReferences, migrateSecretNames} from '../composition/secret-migrations.ts'
 import {address} from '../machine/memory/value.ts'
 import {BerryVaultComponent} from '../components/secrets/component.ts'
 
@@ -44,8 +44,8 @@ test('secret revisions fence stale edits, revocations, deletion and recreation w
   await secrets.create(name, reference, (await store.inspect()).revision, {value: 'controlled-first', uses: ['process', 'model:router'], hint: ''})
   const stale = await secrets.snapshot(), revision = stale.entries[0]!.revision
   await secrets.change(name, revision, {value: 'controlled-rotated', uses: ['model:router'], hint: ''})
-  await assert.rejects(admin.send({action: 'replace', name, revision, value: 'controlled-stale', uses: ['process'], hint: ''}, signal()), /version conflict/)
-  await assert.rejects(admin.send({action: 'remove', name, revision}, signal()), /version conflict/)
+  await assert.rejects(admin.send({action: 'replace', id: name, revision, value: 'controlled-stale', uses: ['process'], hint: ''}, signal()), /version conflict/)
+  await assert.rejects(admin.send({action: 'remove', id: name, revision}, signal()), /version conflict/)
   const resolver = secrets.resolver(['process', 'model:router'])
   await assert.rejects(resolver.use(name, 'process'), /unavailable/)
   assert.equal(await resolver.use(name, 'model:router'), 'controlled-rotated')
@@ -53,7 +53,7 @@ test('secret revisions fence stale edits, revocations, deletion and recreation w
   assert.notEqual(rotated.entries[0]!.revision, revision)
   await secrets.change(name, rotated.entries[0]!.revision, null)
   await secrets.create(name, reference, (await store.inspect()).revision, {value: 'controlled-first', uses: ['process'], hint: ''})
-  await assert.rejects(admin.send({action: 'remove', name, revision}, signal()), /version conflict/)
+  await assert.rejects(admin.send({action: 'remove', id: name, revision}, signal()), /version conflict/)
   await assert.rejects(secrets.create(name, reference, (await store.inspect()).revision, {value: 'controlled-collision', uses: ['process'], hint: ''}), /already exists/)
   assert.ok(!JSON.stringify(await secrets.snapshot()).includes('controlled-'))
   assert.ok(!JSON.stringify(await Array.fromAsync(history.read())).includes('controlled-'))
@@ -120,6 +120,87 @@ test('different approved environment candidates remain an explicit conflict with
   assert.equal((await store.inspect()).entries.length, 0)
   assert.equal((await manager.read('openrouter')).selection!.configuration, undefined)
   assert.equal((await secrets.snapshot()).imports[0]!.status, 'conflict')
+})
+
+test('initial credential names follow package environment declarations and distinguish named installations', async t => {
+  const {machine, secrets} = await fixture(t)
+  const manager = new ComponentManager(machine.state!, [OpenRouterComponent.package])
+  await manager.select('openrouter', 0, {package: 'openrouter', revision: '2', enabled: true})
+  await manager.select('work-router', 0, {package: 'openrouter', revision: '2', enabled: true})
+  const candidates = await credentialCandidates(manager, {OPENROUTER_API_KEY: 'controlled-setup'})
+  assert.deepEqual(candidates.map(entry => entry.name), ['OPENROUTER_API_KEY', 'OPENROUTER_API_KEY_WORK_ROUTER'])
+  await importCredentials(machine.state!, manager, secrets, candidates)
+  assert.deepEqual((await secrets.snapshot()).entries.map(entry => ({id: entry.id, name: entry.name})),
+    candidates.map(entry => ({id: entry.name, name: entry.name})))
+  assert.equal(await secrets.consumer(await manager.read('work-router')).use('OPENROUTER_API_KEY_WORK_ROUTER', 'model:work-router'), 'controlled-setup')
+})
+
+test('imported names migrate without changing custody, exact component selections or existing consumer references', async t => {
+  const {machine, secrets, store, admin, history} = await fixture(t)
+  const manager = new ComponentManager(machine.state!, [OpenRouterComponent.package])
+  await manager.select('openrouter', 0, {package: 'openrouter', revision: '2', enabled: true})
+  const original = {component: 'openrouter', name: 'imported.openrouter', destination: 'model:openrouter', value: 'controlled-original'}
+  await importCredentials(machine.state!, manager, secrets, [original])
+  const selected = await manager.read('openrouter'), resolver = secrets.consumer(selected), reference = await secrets.reference(original.name)
+  const ciphertext = await readFile(join(store.directory, 'vault')), revision = (await store.inspect()).revision
+  await migrateSecretReferences(machine.state!, secrets)
+  await migrateSecretNames(machine.state!, manager, secrets)
+  await migrateSecretNames(machine.state!, manager, secrets)
+  const [entry] = (await secrets.snapshot()).entries
+  assert.equal(entry!.name, 'OPENROUTER_API_KEY')
+  assert.equal(entry!.id, original.name)
+  assert.deepEqual(await secrets.reference(entry!.id), reference)
+  assert.equal(await secrets.reference(entry!.name), null, 'The new display name is not an alternative resolution path')
+  assert.deepEqual(await manager.read('openrouter'), selected)
+  assert.deepEqual(await readFile(join(store.directory, 'vault')), ciphertext)
+  assert.equal((await store.inspect()).revision, revision)
+  assert.equal(await resolver.use(entry!.id, original.destination), original.value)
+  await assert.rejects(admin.send({action: 'remove', name: entry!.name, revision: entry!.revision}, signal()), /immutable reference ID/)
+  await admin.send({action: 'replace', id: entry!.id, revision: entry!.revision, value: 'controlled-rotation', uses: entry!.uses, hint: 'Updated'}, signal())
+  assert.equal(await resolver.use(entry!.id, original.destination), 'controlled-rotation')
+  assert.equal((await secrets.snapshot()).entries[0]!.name, 'OPENROUTER_API_KEY')
+  const current = (await secrets.snapshot()).entries[0]!
+  await admin.send({action: 'remove', id: current.id, revision: current.revision}, signal())
+  await manager.select('openrouter', selected.version, {package: 'openrouter', revision: '2', enabled: true, configuration: {}})
+  await importCredentials(machine.state!, manager, secrets, await credentialCandidates(manager, {OPENROUTER_API_KEY: 'controlled-new-environment'}))
+  assert.deepEqual((await secrets.snapshot()).entries, [])
+  assert.equal((await store.inspect()).entries.length, 0, 'A renamed or removed import cannot consume the environment again')
+  assert.ok(!JSON.stringify(await Array.fromAsync(history.read())).includes('controlled-'))
+})
+
+test('renaming refuses collisions and does not rewrite custom names or create duplicate aliases', async t => {
+  const {machine, secrets, store} = await fixture(t)
+  const manager = new ComponentManager(machine.state!, [OpenRouterComponent.package, {...OpenRouterComponent.package, id: 'custom',
+    credentials: [{path: ['secret'], destination: 'model:{id}', environment: ['CUSTOM_API_KEY']}]}])
+  for (const name of ['OPENROUTER_API_KEY', 'imported.custom', 'WORK_TOKEN'])
+    await secrets.create(name, {store: 'vault', identity: store.identity, item: name}, (await store.inspect()).revision,
+      {value: 'controlled-name-test', uses: ['process'], hint: ''})
+  await machine.state!.set('machine.component-credential-imports', 'imported.custom', 0, {component: 'custom', name: 'imported.custom', preservedSelection: true})
+  await migrateSecretReferences(machine.state!, secrets)
+  await migrateSecretNames(machine.state!, manager, secrets)
+  assert.ok((await secrets.snapshot()).entries.some(entry => entry.name === 'imported.custom'), 'User-authored names are not guessed from a prefix')
+  await assert.rejects(secrets.rename('WORK_TOKEN', 'OPENROUTER_API_KEY'), /already reserved/)
+  await secrets.rename('WORK_TOKEN', 'WORK_API_TOKEN')
+  await assert.rejects(secrets.create('WORK_API_TOKEN', {store: 'vault', identity: store.identity, item: 'WORK_API_TOKEN'}, (await store.inspect()).revision,
+    {value: 'controlled-collision', uses: ['process'], hint: ''}), /already reserved/)
+  assert.equal((await store.inspect()).entries.length, 3)
+  assert.deepEqual((await secrets.snapshot()).entries.map(entry => entry.name).sort(), ['OPENROUTER_API_KEY', 'WORK_API_TOKEN', 'imported.custom'].sort())
+})
+
+test('a pending original import reconciles its exact value after the naming convention changes', async t => {
+  const {machine, secrets, store} = await fixture(t)
+  const manager = new ComponentManager(machine.state!, [OpenRouterComponent.package])
+  const selected = await manager.select('openrouter', 0, {package: 'openrouter', revision: '2', enabled: true})
+  const name = 'imported.openrouter', reference = {store: 'vault', identity: store.identity, item: name}
+  await machine.state!.set('machine.component-credential-imports', name, 0, {component: 'openrouter', name,
+    status: 'pending', origin: 'original-intent', selectedVersion: selected.version, reference})
+  await secrets.create(name, reference, (await store.inspect()).revision, {value: 'controlled-original', uses: ['model:openrouter'], hint: 'Imported at host setup', origin: 'original-intent'})
+  await importCredentials(machine.state!, manager, secrets, await credentialCandidates(manager, {OPENROUTER_API_KEY: 'controlled-changed-env'}))
+  await migrateSecretReferences(machine.state!, secrets)
+  await migrateSecretNames(machine.state!, manager, secrets)
+  assert.equal((await secrets.snapshot()).entries.length, 1)
+  assert.equal((await secrets.snapshot()).entries[0]!.name, 'OPENROUTER_API_KEY')
+  assert.equal(await secrets.consumer(await manager.read('openrouter')).use(name, 'model:openrouter'), 'controlled-original')
 })
 
 test('corrupted custody and an unfinished import leave authenticated management resources available', async t => {

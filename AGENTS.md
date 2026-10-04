@@ -142,6 +142,17 @@ delivered to `C:\Berry`, retaining machine identity, generation and credential
 metadata while migrating the master key to OS protection. These controlled
 journeys do not establish commercial vault integration or live provider quality.
 
+Secret naming (2026-10-04): new automatic imports use package-declared environment
+names such as OPENROUTER_API_KEY, with an uppercase suffix for named component
+instances. Do not restore the generated imported.* convention. A Secrets entry
+has an immutable reference id, a user-facing name and a distinct provider item.
+The name lives on the existing State reference record. Bounded migration changes
+only proven auto-import names, preserving encrypted custody, selected settings
+and accepted references. Replacement/removal use id; create/bind use name. Do not
+add alternate name-resolution aliases or reimport a consumed environment value
+because its proposed name changed. Custom names and vendor item identifiers
+remain valid; uppercase is a default convention, not a universal vendor grammar.
+
 Declarative machine configuration (2026-10-04): assemblies use one flat `packages`
 list for components and behavioral bundles. `assemblies/packages.yaml` advertises
 trusted distribution releases; `assemblies/assistant.yaml` is the default new-machine

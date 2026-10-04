@@ -1,6 +1,6 @@
 import type {State} from '../machine/history/state.ts'
 import type {ComponentManager} from '../machine/components.ts'
-import {Secrets, credentialImports, type SecretReference} from '../machine/secrets.ts'
+import {Secrets, credentialImports, credentialName, type SecretReference} from '../machine/secrets.ts'
 import {isObject, mergeConfiguration} from '../utils/object.ts'
 import {randomUUID} from 'node:crypto'
 
@@ -9,7 +9,22 @@ export type CredentialImport = Readonly<{component: string; name: string; destin
 // A non-secret intent precedes custody dispatch. Reopening reconciles that exact
 // intent, never imports the ambient value again after an uncertain first write.
 export async function importCredentials(state: State, manager: ComponentManager, custody: Secrets, entries: readonly CredentialImport[]): Promise<void> {
-  for (const entry of entries) {
+  const previous = new Map<string, string>()
+  let after = ''
+  for (;;) {
+    const keys = state.keys(credentialImports, '', after, 256)
+    for (const key of keys) {
+      const {value} = await state.get(credentialImports, key)
+      if (isObject(value) && typeof value.component === 'string') previous.set(value.component, key)
+    }
+    if (keys.length < 256) break
+    after = keys.at(-1)!
+  }
+  for (const candidate of entries) {
+    // Import belongs to the component's setup, not its proposed display name.
+    // A naming change must never resurrect an already consumed environment key.
+    const entry = {...candidate, name: previous.get(candidate.component) ?? candidate.name}
+    previous.set(entry.component, entry.name)
     let marker = await state.get(credentialImports, entry.name)
     if (marker.version && (!isObject(marker.value) || marker.value.status === undefined || ['complete', 'preserved'].includes(String(marker.value.status)))) continue
     const record = await manager.read(entry.component), selection = record.selection
@@ -34,7 +49,7 @@ export async function importCredentials(state: State, manager: ComponentManager,
         if ('conflict' in entry) {await finish('conflict', 'The approved environment sources contain different credentials. Select a saved reference explicitly.'); continue}
         const snapshot = await custody.snapshot(), store = snapshot.stores.find(item => item.id === 'vault')
         if (!store?.available || !store.writable) {await finish('unavailable', 'Initial credential import requires the selected writable Berry Vault. Open Secrets to configure storage.'); continue}
-        if (await custody.reference(entry.name) || store.entries.some(item => item.name === entry.name)) {await finish('conflict', 'A credential already uses the import name. Select it explicitly or create a different name.'); continue}
+        if (await custody.reference(entry.name) || snapshot.entries.some(item => item.name === entry.name) || store.entries.some(item => item.name === entry.name)) {await finish('conflict', 'A credential already uses the import name. Select it explicitly or create a different name.'); continue}
         reference = {store: store.id, identity: store.identity, item: entry.name}; origin = randomUUID(); selectedVersion = record.version
         marker = await state.set(credentialImports, entry.name, 0, {component: entry.component, name: entry.name, status: 'pending', reference, origin, selectedVersion})
         await custody.create(entry.name, reference, store.revision, {value: entry.value, uses: [entry.destination], hint: 'Imported at host setup', origin})
@@ -60,7 +75,8 @@ export async function credentialCandidates(manager: ComponentManager, environmen
   for (const record of await manager.list()) for (const field of record.selection?.package.credentials ?? []) {
     if (record.selection?.package.release || field.path.length !== 1 || field.path[0] !== 'secret') continue
     const candidates = (field.environment ?? []).flatMap(name => environment[name] ? [environment[name]!] : [])
-    if (candidates[0]) result.push({component: record.id, name: 'imported.' + record.id, destination: field.destination.replaceAll('{id}', record.id),
+    const name = credentialName(field.environment, record.id, record.selection!.package.id)
+    if (candidates[0] && name) result.push({component: record.id, name, destination: field.destination.replaceAll('{id}', record.id),
       ...(new Set(candidates).size > 1 ? {conflict: true as const} : {value: candidates[0]})})
   }
   return result

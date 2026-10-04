@@ -401,7 +401,9 @@ the exact store/account; an unavailable store never selects another account.
 The connected `npm run cli -- secrets` lists metadata. `secret-write` reads one
 private JSON command from stdin and calls the same authenticated Secrets resource.
 Use `create`, `replace`, `remove` or `bind` with the observed `revision`; creation
-also requires `store` and `identity`. Writes compare revisions atomically and
+also requires `name`, `store` and `identity`. Replacement and removal require the
+entry's immutable `id`, not its display name. New environment imports use names
+such as `OPENROUTER_API_KEY`; components select the saved reference. Writes compare revisions atomically and
 refuse stale edits. Do not put credential values in arguments, prompts or workspace
 files. The granted `list_secrets` Tool returns metadata only.
 `exec` and `start_service` accept, for example,

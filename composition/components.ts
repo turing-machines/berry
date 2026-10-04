@@ -7,7 +7,7 @@ import {MachinePermissions, type PermissionSelection} from '../machine/permissio
 import type {SandboxConfiguration} from '../components/sandbox/contract.ts'
 import {Workspace} from '../adapters/workspace/workspace.ts'
 import {Secrets, type SecretKeyProtection} from '../machine/secrets.ts'
-import {secretNamespace, migrateSecretReferences} from './secret-migrations.ts'
+import {secretNamespace, migrateSecretReferences, migrateSecretNames} from './secret-migrations.ts'
 import {JavaScript} from '../adapters/code/javascript.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {existsSync, realpathSync, statSync} from 'node:fs'
@@ -313,6 +313,7 @@ export class HostComponents implements MachineComponents {
       for (const item of scope.inspect()) await activate(registration(instances.get(item.id)!))
       try {await migrateSecretReferences(machine.state!, secrets)} catch { /* Recovery settings retain the unreadable store. */ }
       await importCredentials(machine.state!, manager, secrets, [...this.#options?.credentials ?? [], ...await credentialCandidates(manager, this.#options?.credentialEnvironment ?? {})])
+      try {await migrateSecretNames(machine.state!, manager, secrets)} catch { /* Preserve original references when a proposed name is already reserved. */ }
       plan = await manager.plan()
       for (const observation of observations) {
         const current = plan.get(observation.id)!

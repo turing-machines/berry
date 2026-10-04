@@ -314,12 +314,31 @@ defaults remain distinguishable, including explicit values equal to a default.
 Storage components declare `secret-store-v1` and contribute `SecretStore` through
 their ordinary Component lifecycle. The store owns values, hints, destination
 grants and atomic expected-revision writes; read-only stores omit `write`. State
-owns immutable name-to-store/account/item references. Consumer `SecretResolver`
+owns immutable reference-to-store/account/item associations. Consumer `SecretResolver`
 exposes only scoped `use`; runtime scopes are declared separately as `secretUses`.
 Declarative execution profiles derive exact reference/destination pairs from
 admitted connection inputs. Same-name items in other stores are never substitutes.
 The local implementation, worker reconstruction path and offline CLI writer have
 been replaced by this contract. Trusted host modules remain unsandboxed.
+
+New environment imports use the package's declared variable name, such as
+`OPENROUTER_API_KEY`; named installations append an uppercase instance suffix.
+The shared contextual editor suggests the same name. Import provenance is a
+description, never a generated `imported.*` naming convention. Secrets snapshots
+separate the immutable machine reference `id`, its user-facing `name`, and the
+provider's `item`. State owns the name on the same reference record, not a second
+alias registry. The bounded migration renames only proven former auto-imports;
+existing component configuration, accepted bindings, provider items and encrypted
+values remain unchanged. Collisions refuse renaming instead of redirecting a key.
+Mutation requests and component settings use the immutable reference. The original
+`list_secrets` Tool contract still publishes that reference in its `name` field,
+with the display name in its hint when different. Arbitrary custom names and
+vendor item identifiers are not forced into an environment-variable grammar.
+Completed import intent belongs to component setup, so changing its proposed
+name cannot resurrect a removed key from the environment.
+This distinguishes the familiar environment-variable naming convention from
+resource identity, as illustrated by the separate name and ARN in
+[AWS Secrets Manager metadata](https://docs.aws.amazon.com/secretsmanager/latest/userguide/whats-in-a-secret.html).
 
 Production desktop/HTTP startup uses one approved environment allowlist and imports
 initial credentials once into the selected Berry Vault. State records pending
