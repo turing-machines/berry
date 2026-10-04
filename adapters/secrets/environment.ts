@@ -24,7 +24,7 @@ export async function resolveEnvironment(resolver: SecretResolver | undefined, b
   const environment = {...base}, secrets: string[] = []
   for (const {name, value: literal, secret} of added) {
     if (secret !== undefined && !resolver) throw new Error('Secret custody is unavailable')
-    const value = secret === undefined ? literal! : await resolver!.use(secret, destination)
+    const value = secret === undefined ? literal! : (await resolver!.use(secret, destination)).value
     if (value.includes('\0')) throw new Error('Environment values must not contain NUL')
     environment[name] = value
     if (secret !== undefined) secrets.push(value)

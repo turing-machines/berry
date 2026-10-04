@@ -88,6 +88,19 @@ families or refactoring their integration, read
 requirements and ordered gates, not a claim of delivered broader model support.
 Component management and native authoring retain their existing contract owners.
 
+Connection identity refactor (2026-10-04, isolated capability-composition branch):
+ModelCatalog derives one binding from the execution projection and the concrete
+connection identity. Price/provenance observations remain in original Usage
+receipts; recovery settles them once at the original tariff. SecretStore.read
+returns an opaque value revision, and the sole SecretResolver.use returns
+{value, version}. Model components check that revision and current grants before
+dispatch; failed recovery authorization preserves uncertainty. Keep the abstract
+Component unchanged. No old binding aliases or string-returning credential path
+exist. Preserve historical bytes and unavailable original preparations. A routine
+that explicitly consumes catalog prices still captures those as behavioral input.
+Automatic catalog refresh, verified upstream account continuity and broader model
+operations are not delivered by this first implementation slice.
+
 - Use the IBM PC analogy for replaceable components, published boundaries, and
   independent extension. Keep AI-era product vocabulary; the analogy proves
   neither market inevitability nor a business model.

@@ -1,9 +1,9 @@
-import {createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEqual} from 'node:crypto'
+import {createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual} from 'node:crypto'
 import {lstat, mkdir, mkdtemp, open, readFile, rename, rm} from 'node:fs/promises'
 import {join, resolve} from 'node:path'
 import {isObject} from '../../utils/object.ts'
 import {address} from '../../machine/memory/value.ts'
-import type {SecretStore, SecretStoreSnapshot, SecretKeyProtection, SecretWrite, SecretValue} from '../../machine/secrets.ts'
+import type {SecretStore, SecretStoreSnapshot, SecretKeyProtection, SecretWrite, SecretValue, SecretRead} from '../../machine/secrets.ts'
 
 type Entry = SecretValue
 type Entries = Record<string, Entry>
@@ -40,10 +40,15 @@ export class SecretVault implements SecretStore {
       .map(([name, {uses, hint, origin}]) => ({name, uses, hint, ...(origin ? {origin} : {})}))}
   }
 
-  async read(name: string): Promise<SecretValue | null> {
+  async read(name: string): Promise<SecretRead | null> {
     await this.open()
     this.#name(name)
-    return (await this.#read()).entries[name] ?? null
+    const snapshot = await this.#read(), entry = snapshot.entries[name]
+    if (!entry || !snapshot.key) return null
+    // Keyed identity cannot be used to test guesses of a low-entropy secret.
+    // Renaming a public reference and unrelated vault writes leave it stable.
+    const version = createHmac('sha256', snapshot.key).update(JSON.stringify([name, entry.value])).digest('hex')
+    return {...entry, version}
   }
 
   async write(revision: string, change: SecretWrite): Promise<SecretStoreSnapshot> {
@@ -112,7 +117,7 @@ export class SecretVault implements SecretStore {
       try {await file.writeFile(key); await file.sync()} finally {await file.close()}
     }
   }
-  async #read(): Promise<{entries: Entries; revision: string}> {
+  async #read(): Promise<{entries: Entries; revision: string; key?: Buffer}> {
     try {await this.#regularDirectory()} catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
       return {entries: Object.create(null), revision: 'absent'}
@@ -133,7 +138,7 @@ export class SecretVault implements SecretStore {
       const data: unknown = JSON.parse(Buffer.concat([decipher.update(sealed.subarray(29)), decipher.final()]).toString('utf8'))
       if (!isObject(data) || Object.keys(data).length > 128) throw new Error('Invalid entries')
       for (const [name, entry] of Object.entries(data)) {this.#name(name); this.#entry(entry)}
-      return {entries: Object.assign(Object.create(null), data) as Entries, revision: createHash('sha256').update(sealed).digest('hex')}
+      return {entries: Object.assign(Object.create(null), data) as Entries, revision: createHash('sha256').update(sealed).digest('hex'), key}
     } catch { throw new Error('Secret custody could not be authenticated; restore its original key and vault together') }
   }
   async #write(revision: string, change: (entries: Entries) => void): Promise<void> {

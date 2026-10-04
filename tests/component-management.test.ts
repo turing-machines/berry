@@ -74,11 +74,11 @@ test('credential management returns only metadata and selected model custody nev
   for (const action of ['credential.set', 'credential.remove'])
     await assert.rejects(components.send({action, name: 'router', value: secret, uses: ['model:openrouter'], hint: ''}, signal), /Select/)
   const vault = new SecretVault(state + '.secrets')
-  assert.equal(await vault.use('router', 'model:openrouter'), secret, 'Administration and components use the same stored value')
+  assert.equal((await vault.use('router', 'model:openrouter')).value, secret, 'Administration and components use the same stored value')
   await assert.rejects(admin.send({action: 'set', name: 'router', value: secret, uses: ['model:openrouter'], hint: '', extra: secret}, signal), error => {
     assert.ok(error instanceof Error && !error.message.includes(secret)); return true
   })
-  assert.equal(await vault.use('router', 'model:openrouter'), secret, 'Invalid input leaves the saved credential intact')
+  assert.equal((await vault.use('router', 'model:openrouter')).value, secret, 'Invalid input leaves the saved credential intact')
   const component = new OpenRouterComponent({clock: new SystemClock(), environment: {}, secrets: vault}, {id: 'openrouter', version: 1,
     selection: {package: OpenRouterComponent.package, enabled: true, dependencies: {}, configuration: {secret: 'missing'}}})
   await assert.rejects(component.start(), /unavailable for destination/)
@@ -154,7 +154,7 @@ test('imported setup credentials use custody once and deletion cannot be undone 
   await importCredentials(machine.state!, manager, custody, [imported])
   const installed = await manager.read('openrouter')
   assert.deepEqual(installed.selection!.configuration, {secret: imported.name})
-  assert.equal(await vault.use(imported.name, imported.destination), imported.value)
+  assert.equal((await vault.use(imported.name, imported.destination)).value, imported.value)
   await vault.remove(imported.name)
   await manager.select('openrouter', installed.version, {package: 'openrouter', revision: '2', enabled: true, configuration: {}})
   await importCredentials(machine.state!, manager, custody, [imported])

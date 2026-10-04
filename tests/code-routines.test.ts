@@ -42,7 +42,7 @@ function catalog(choice: 'ready' | 'revise') {
   const common = { version: 'fixture-v1', provider: 'fixture', input_modalities: ['text'], interaction: 'request' as const,
     context_length: 4096, pricing: null, source: 'Controlled code routine witness', observed_at: '2026-09-26' }
   const definition = { name: 'model', description: 'Controlled model', input: { type: 'object' as const }, output: { type: 'object' as const } }
-  const generator: GenerationConnection = { descriptor: { ...common, connection: 'generate', id: 'generate', operation: 'generation',
+  const generator: GenerationConnection = {identity: 'controlled-model', descriptor: { ...common, connection: 'generate', id: 'generate', operation: 'generation',
     output_modalities: ['text'], tools: true, structured_output: true, max_output_tokens: 512,
     settings: { type: 'object', properties: { max_output_tokens: { type: 'integer' } }, required: ['max_output_tokens'], additionalProperties: false },
     defaults: { max_output_tokens: 512 } }, generation: {
@@ -55,7 +55,7 @@ function catalog(choice: 'ready' | 'revise') {
         calls: [], continuation: null, usage: {}, metadata: {} } }
     },
   } }
-  const classifier: ClassificationConnection = { descriptor: { ...common, connection: 'judge', id: 'judge', operation: 'classification',
+  const classifier: ClassificationConnection = {identity: 'controlled-model', descriptor: { ...common, connection: 'judge', id: 'judge', operation: 'classification',
     output_modalities: ['decisions'], settings: { type: 'object', properties: {}, additionalProperties: false }, defaults: {} }, classification: {
     definition, prepare: input => immutable(input),
     async execute(args) {

@@ -10,12 +10,13 @@ import {OpenRouterComponent} from '../components/openrouter/component.ts'
 import {HostComponents} from '../composition/components.ts'
 import {buildAssembly, openAssembly} from '../composition/assembly.ts'
 import {models} from '../composition/models.ts'
+import {modelBindingVersion} from '../machine/models/catalog.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {buildDirectory} from '../adapters/workspace/directory.ts'
 import {exportBundle, importBundle} from '../machine/memory/bundle.ts'
 import {reference} from '../machine/memory/memory.ts'
-import {address, type Json} from '../machine/memory/value.ts'
+import {type Json} from '../machine/memory/value.ts'
 import {packageBundle} from '../machine/package.ts'
 import type {ComponentSnapshot} from '../machine/components.ts'
 import {buildComposition} from '../native/build.ts'
@@ -85,7 +86,7 @@ export default class LocalModels extends ModelProviderComponent {
   constructor(host, record) {super(record.id);}
   describe() {return {models: [${JSON.stringify(descriptor)}], preference: ['local.reply']};}
   connect(descriptor) {
-    return {descriptor, generation: {definition: {name: 'generate', description: 'Controlled independent model'},
+    return {descriptor, identity: 'local-fixture-resource', generation: {definition: {name: 'generate', description: 'Controlled independent model'},
       prepare(input) {return {instructions: input.instructions};},
       async execute() {return {isError: false, content: {status: 'completed', text: 'Reply ${revision}', calls: [], continuation: null, usage: null, metadata: null}};}
     }};
@@ -142,7 +143,8 @@ test('retained assembly model snapshots preserve exact bindings while installed 
   let store = new MemoryStore(), host = await new HostComponents(undefined, undefined, {packages: [], capabilities: []}).open()
   let opened = await openAssembly(store, historical, host, {openrouter: 'fixture-no-inference'}, noNetwork)
   t.after(async () => {await host.close(); await opened.machine.close(); await rm(directory, {recursive: true, force: true})})
-  const originalVersion = address(original.models[0])
+  const originalVersion = modelBindingVersion(opened.assembly.catalog.resolve({provider: 'openrouter', id: original.models[0].id},
+    {operation: 'generation', tools: false, structured_output: false}, new Set(['openrouter-haiku'])))
   assert.equal(opened.machine.targets.find(target => target.id === 'openrouter-haiku')!.version, originalVersion)
   const bundle = buildComposition([{path: 'agent.md', content: '---\nname: agent\ndescription: Retain an accepted provider binding.\nmodel: {select: {operation: generation}}\n---\nReply.'}], 'agent')
   const prepared = await opened.machine.prepare(bundle, ['openrouter-haiku'])

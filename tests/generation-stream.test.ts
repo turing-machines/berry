@@ -55,7 +55,7 @@ async function fixture(t: TestContext, tools: readonly Binding[] = [], catalogSo
     // Retry waits (at most about 20 seconds) pass immediately; stream silence allowances stay real.
     if (ms >= 25000) await new SystemClock().wait(ms, signal)
   }}
-  const catalog = fastClock ? new ModelCatalog(data.models.map(descriptor => ({descriptor: descriptor as GenerationDescriptor,
+  const catalog = fastClock ? new ModelCatalog(data.models.map(descriptor => ({identity: 'controlled-model', descriptor: descriptor as GenerationDescriptor,
     generation: new OpenRouterGeneration(descriptor as GenerationDescriptor, 'fixture-key', send, clock)})), data.preference)
     : models(catalogSource, { openrouter: 'fixture-key' }, send, connections)
   const selected = catalog.resolve(selection, needs)

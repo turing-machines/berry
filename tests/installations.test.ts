@@ -91,7 +91,7 @@ function model(respond: (input: GenerationInput) => GenerationResult | Promise<G
       return { isError: false, content: await respond(input) }
     },
   }
-  return { catalog: new ModelCatalog([{ descriptor: d, generation }]), requests }
+  return { catalog: new ModelCatalog([{identity: 'controlled-model', descriptor: d, generation }]), requests }
 }
 function source(name = 'agent', body = 'First revision.', fields = '') {
   return { path: `${name}.md`, content: `---\nname: ${name}\ndescription: Installation witness\nmodel: {select: {operation: generation}}\n${fields}---\n${body}` }

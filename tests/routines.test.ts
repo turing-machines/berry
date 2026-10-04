@@ -41,7 +41,7 @@ class ScriptedGeneration implements Generation {
 
 const answer = (text: string): GenerationResult => ({ status: 'completed', text, calls: [], continuation: null, usage: { output_tokens: 1 }, metadata: null })
 const source = (extra = '', body = 'Perform the task.', name = 'native') => `---\nname: ${name}\ndescription: Test native routine\nmodel:\n  provider: test\n  id: text-model\n${extra}---\n${body}\n`
-function catalog(generation: Generation, d = descriptor) { return new ModelCatalog([{ descriptor: d, generation }]) }
+function catalog(generation: Generation, d = descriptor) { return new ModelCatalog([{identity: 'controlled-model', descriptor: d, generation }]) }
 
 function outcomes(input: GenerationInput, index = 0) {
   const notifications = [...input.turns.flatMap(turn => turn.notifications ?? []), ...(input.notifications ?? [])]
@@ -261,7 +261,7 @@ test('catalog enforces combined requirements, settings, explicit identity and de
     { select: { operation: 'generation' as const, context_length: { minimum: 1001 } } },
   ]) assert.throws(() => current.resolve(selection, needs), /No configured model/)
   const second = { ...descriptor, connection: 'second' }
-  const both = [{ descriptor, generation }, { descriptor: second, generation }]
+  const both = [{identity: 'controlled-model', descriptor, generation }, {identity: 'controlled-model', descriptor: second, generation }]
   assert.throws(() => new ModelCatalog(both).resolve({ provider: 'test', id: 'text-model' }, needs), /ambiguous/)
   assert.equal(new ModelCatalog(both, ['second']).resolve({ provider: 'test', id: 'text-model' }, needs).descriptor.connection, 'second')
   assert.equal(current.resolve({ provider: 'test', id: 'text-model' }, needs).descriptor.pricing, null)

@@ -33,6 +33,7 @@ import {outputGrammar} from './output.ts'
 type Prepared = Readonly<{ body: Readonly<Record<string, Json>>; tools: readonly ToolDefinition[]; output?: Schema; retry?: Retry; stream_timeout?: StreamTimeouts }>
 
 export class OpenRouterGeneration implements Generation {
+  static readonly endpoint = 'https://openrouter.ai/api/v1'
   readonly recover = recoverInference
   readonly definition: ToolDefinition = { name: 'generate', description: 'Generate the next response from a prepared model request.',
     input: { type: 'object' }, output: { type: 'object' } }
@@ -51,7 +52,7 @@ export class OpenRouterGeneration implements Generation {
     this.#descriptor = immutable(descriptor)
     this.#clock = clock
     this.#dialect = dialect
-    this.#client = new OpenAI({ apiKey: key, baseURL: 'https://openrouter.ai/api/v1', organization: null, project: null,
+    this.#client = new OpenAI({ apiKey: key, baseURL: OpenRouterGeneration.endpoint, organization: null, project: null,
       fetch: send, fetchOptions: { redirect: 'error' }, maxRetries: 0, timeout: 1800000, logLevel: 'off',
       defaultHeaders: {'X-OpenRouter-Metadata': 'enabled'} })
   }

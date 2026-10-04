@@ -46,7 +46,7 @@ export class SerperComponent extends SearchComponent {
     this.#host = host
   }
   async search(query: string, limit: number, signal: AbortSignal): Promise<SearchResponse> {
-    const key = this.#secret === undefined ? undefined : await this.#host.secrets?.use(this.#secret, 'search:' + this.id)
+    const key = this.#secret === undefined ? undefined : (await this.#host.secrets?.use(this.#secret, 'search:' + this.id))?.value
     if (!key) throw new WebError('provider_error', 'Serper is not configured. Store a Serper credential and select its custody name in this component. No search was dispatched.')
     return new SerperSearch(this.#http, key).search(query, limit, signal)
   }

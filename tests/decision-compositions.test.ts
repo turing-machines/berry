@@ -28,7 +28,7 @@ function components(judge: (input: ClassificationInput) => ClassificationResult,
   const common = { version: 'fixture-v1', provider: 'fixture', input_modalities: ['text'], interaction: 'request' as const,
     context_length: 4096, pricing: null, source: 'fixture', observed_at: '2026-09-25' }
   const definition = { name: 'model', description: 'Controlled model fixture', input: { type: 'object' as const }, output: { type: 'object' as const } }
-  const classifier: ClassificationConnection = { descriptor: { ...common, connection: 'judge', id: 'judge', operation: 'classification',
+  const classifier: ClassificationConnection = {identity: 'controlled-model', descriptor: { ...common, connection: 'judge', id: 'judge', operation: 'classification',
     output_modalities: ['decisions'], settings: { type: 'object', properties: {}, additionalProperties: false }, defaults: {} }, classification: {
     definition,
     prepare(input) { return immutable({ fixture: input }) },
@@ -38,7 +38,7 @@ function components(judge: (input: ClassificationInput) => ClassificationResult,
       return { isError: false, content: judge(input) }
     },
   } }
-  const generator = (id: string): GenerationConnection => ({ descriptor: { ...common, connection: id, id, operation: 'generation',
+  const generator = (id: string): GenerationConnection => ({identity: 'controlled-model', descriptor: { ...common, connection: id, id, operation: 'generation',
     output_modalities: ['text'], tools: true, structured_output: true, max_output_tokens: 256,
     settings: { type: 'object', properties: { max_output_tokens: { type: 'integer', minimum: 1, maximum: 256 } },
       required: ['max_output_tokens'], additionalProperties: false }, defaults: { max_output_tokens: 256 } }, generation: {

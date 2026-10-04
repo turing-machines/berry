@@ -55,7 +55,7 @@ test('ordinary native router preserves requests, selects one of parallel instanc
         return [name, {type: 'choice', choice, confidence: 1, probabilities: Object.fromEntries(Object.keys(question.criteria!).map(label => [label, label === choice ? 1 : 0]))}]
       })), usage: null, metadata: null}}
     }}
-  const catalog = new ModelCatalog([{descriptor, generation: generator}, {descriptor: classifier, classification: choose}])
+  const catalog = new ModelCatalog([{identity: 'controlled-model', descriptor, generation: generator}, {identity: 'controlled-model', descriptor: classifier, classification: choose}])
   const context = contextTool({atCall: id => machine.queries.atCall(id), value: ref => machine.value(ref), describeState: view => machine.describeState(view)})
   const peer: Binding = {id: 'agent_builder', version: '1', definition: {name: 'agent_builder', description: 'Controlled second consumer'},
     port: {input: true, output: true, limits: {messages: 64, bytes: 65536, pending: 8}},

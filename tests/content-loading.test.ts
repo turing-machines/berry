@@ -62,7 +62,7 @@ function fixture(respond: (input: GenerationInput, index: number) => GenerationR
       return { isError: false, content: respond(args as GenerationInput, requests.length - 1) }
     },
   }
-  return { catalog: new ModelCatalog([{ descriptor, generation }]), requests }
+  return { catalog: new ModelCatalog([{identity: 'controlled-model', descriptor, generation }]), requests }
 }
 function bound(bytes: Uint8Array, catalog: ModelCatalog, scoped = true) {
   const decoded = importBundle(bytes)
@@ -136,7 +136,7 @@ test('loading content and compacting opaque reasoning retain completed effects t
           arguments: JSON.stringify(index === 0 ? {from: /reference: (sha256:[0-9a-f]{64})/.exec(body.messages[0].content)![1]} : {input: 'Task'})}}]}),
       }}], usage: {prompt_tokens: 100, completion_tokens: 20}})
     }, new SystemClock())
-    const catalog = new ModelCatalog([{descriptor: selected, generation}])
+    const catalog = new ModelCatalog([{identity: 'controlled-model', descriptor: selected, generation}])
     const bytes = buildComposition([main(compact ? {compaction: {max_tokens: 1, keep_turns: 1}} : {}), guide(), check()], 'main')
     const b = bound(bytes, catalog), {control, history} = await setup(b.bindings)
     try {

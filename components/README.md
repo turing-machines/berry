@@ -64,6 +64,17 @@ configuration and cleanup. Family bases own real shared behavior or operations:
 MCP is one possible internal protocol, not the base class of every component.
 Shared codecs/HTTP libraries are not additional fake installed components.
 
+A model provider's `connect` result requires an opaque, nonsecret `identity` for
+the concrete resource/account/route scope. The catalog combines that identity
+with execution-relevant descriptor fields; price, documentation source and
+observation date are retained observations. A provider may supply `authorize()`
+to check current access before dispatch and recovery. This check must not submit
+model work. Failure before dispatch records a refusal without a Usage receipt;
+failure during recovery preserves the earlier uncertainty. API-key components
+capture a custody value revision and recheck its current destination grant.
+Credential revision is not proof of the provider's upstream account identity.
+Local implementations need neither API keys nor an authorization callback.
+
 ## One descriptor
 
 A `ComponentPackage` identifies `id` and exact `revision`; acquired releases also
@@ -329,7 +340,11 @@ Storage components declare `secret-store-v1` and contribute `SecretStore` throug
 their ordinary Component lifecycle. The store owns values, hints, destination
 grants and atomic expected-revision writes; read-only stores omit `write`. State
 owns immutable reference-to-store/account/item associations. Consumer `SecretResolver`
-exposes only scoped `use`; runtime scopes are declared separately as `secretUses`.
+exposes only scoped `use`, returning the private value and its opaque revision;
+runtime scopes are declared separately as `secretUses`. Storage `read` supplies
+that revision atomically with the value and grants. Unrelated store writes do not
+change a value revision. Model connections recheck current access and their pinned
+revision before dispatch; a revision is not proof of an upstream account.
 Declarative execution profiles derive exact reference/destination pairs from
 admitted connection inputs. Same-name items in other stores are never substitutes.
 The local implementation, worker reconstruction path and offline CLI writer have

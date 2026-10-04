@@ -61,7 +61,7 @@ function fixture(respond:(input:GenerationInput)=>GenerationResult, choose: stri
       })),usage:{},metadata:null}}
     },
   }
-  return {generations,classifications,catalog:new ModelCatalog([{descriptor:generator,generation},{descriptor:classifier,classification}])}
+  return {generations,classifications,catalog:new ModelCatalog([{identity: 'controlled-model', descriptor:generator,generation},{identity: 'controlled-model', descriptor:classifier,classification}])}
 }
 function bind(sources:ReturnType<typeof source>[], catalog:ModelCatalog, entry='main', tools:Parameters<typeof loadComposition>[3]=[], permissions=['generate','classify'], requirements:string[]=[]) {
   const bytes=buildComposition(sources,entry,[],requirements), graph=importBundle(bytes)

@@ -53,7 +53,7 @@ test('one catalog boundary meters generation and classification and retains tota
   if (classification.operation !== 'classification') throw new Error('Fixture requires classification')
   let dispatches = 0
   const fixture = {...operation, prepare: () => null, execute: async () => { dispatches++; return response }}
-  const bound = new ModelCatalog([{descriptor, generation: fixture}, {descriptor: classification, classification: fixture}], [], usage)
+  const bound = new ModelCatalog([{identity: 'controlled-model', descriptor, generation: fixture}, {identity: 'controlled-model', descriptor: classification, classification: fixture}], [], usage)
   const generation = bound.resolve({provider: descriptor.provider, id: descriptor.id}, {operation: 'generation', tools: false, structured_output: false})
   assert.equal((await generation.generation.execute(null, call('one'))).isError, false)
   const classify = bound.resolve({provider: classification.provider, id: classification.id}, {operation: 'classification'})
@@ -99,4 +99,31 @@ test('parallel dispatches settle once; unknown effects stop a configured thresho
   assert.equal(dispatches, 2)
   const reopen = new Usage(new State(history), history.revision, '1')
   assert.equal((await reopen.read() as {unknown: number}).unknown, 1)
+})
+
+test('recovery settles one original dispatch using its retained tariff after restart and a price change', async t => {
+  const store = new MemoryStore(), history = await History.open(store, () => 'recovered-usage')
+  const state = new State(history), initial = new Usage(state, history.revision, '1')
+  const original = {...descriptor, pricing: [{quantity: 'input_tokens', unit: 'million_tokens', currency: 'USD', amount: '0.1'}]}
+  let executions = 0, recoveries = 0
+  const supplier: Tool = {...operation, execute: async () => {executions++; throw new Error('Response lost')},
+    recover: async () => {recoveries++; return response}}
+  await assert.rejects(initial.bind(original, supplier).execute(null, call('lost')), /Response lost/)
+  const records = await Array.fromAsync(store.read())
+  await history.close()
+  const restored = await History.open(new MemoryStore(records), () => 'unused')
+  t.after(() => restored.close())
+  const usage = new Usage(new State(restored), restored.revision, '1')
+  const recovered = usage.bind({...original, pricing: [{...original.pricing[0]!, amount: '9'}]}, supplier)
+  assert.equal((await usage.read() as {unknown: number}).unknown, 1)
+  assert.deepEqual(await recovered.recover!(null, call('lost')), response)
+  const settled = await usage.read() as {usd: string; completed: number; unknown: number}
+  assert.equal(settled.usd, '0.1')
+  assert.equal(settled.completed, 1)
+  assert.equal(settled.unknown, 0)
+  await recovered.recover!(null, call('lost'))
+  assert.deepEqual(await usage.read(), settled)
+  assert.equal(await recovered.recover!(null, call('unadmitted')), undefined)
+  assert.equal(executions, 1)
+  assert.equal(recoveries, 2)
 })

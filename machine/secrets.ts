@@ -6,6 +6,10 @@ import {isObject, hasKeys, mergeConfiguration} from '../utils/object.ts'
 
 export type SecretMetadata = Readonly<{name: string; uses: readonly string[]; hint: string; origin?: string}>
 export type SecretValue = Readonly<{value: string; uses: readonly string[]; hint: string; origin?: string}>
+// The storage owner supplies an opaque revision for this value, independently
+// of unrelated writes and presentation metadata. It is not an upstream account ID.
+export type SecretRead = SecretValue & Readonly<{version: string}>
+export type SecretUse = Readonly<{value: string; version: string}>
 export type SecretStoreSnapshot = Readonly<{revision: string; entries: readonly SecretMetadata[]}>
 export type SecretWrite = Readonly<{action: 'create' | 'replace'; name: string; entry: SecretValue}> | Readonly<{action: 'remove'; name: string}>
 
@@ -19,12 +23,12 @@ export interface SecretKeyProtection {
 export interface SecretStore {
   readonly identity: string
   inspect(): Promise<SecretStoreSnapshot>
-  read(name: string): Promise<SecretValue | null>
+  read(name: string): Promise<SecretRead | null>
   write?(revision: string, change: SecretWrite): Promise<SecretStoreSnapshot>
 }
 export interface SecretResolver {
   readonly version: string
-  use(name: string, destination: string): Promise<string>
+  use(name: string, destination: string): Promise<SecretUse>
 }
 export type SecretReference = Readonly<{store: string; identity: string; item: string}>
 export type SecretObservation = SecretMetadata & Readonly<{id: string; store: string; identity: string; item: string; revision: string; available: boolean}>
@@ -186,7 +190,8 @@ export class Secrets {
       if (!reference) throw new Error(`Secret ${name} is unavailable for destination ${destination}`)
       const entry = await this.#store(reference.store, reference.identity).read(reference.item)
       if (!entry || !entry.uses.includes(destination)) throw new Error(`Secret ${name} is unavailable for destination ${destination}`)
-      return entry.value
+      if (typeof entry.version !== 'string' || !entry.version || entry.version.length > 512) throw new Error('Secret storage returned no valid value revision')
+      return Object.freeze({value: entry.value, version: address({reference, destination, version: entry.version})})
     }})
   }
   get tool(): Tool {

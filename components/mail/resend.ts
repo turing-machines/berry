@@ -131,7 +131,7 @@ export class ResendMailProvider extends MailProvider {
 
   async #call(path: string, signal: AbortSignal, body?: Json, id?: string): Promise<Json> {
     signal = AbortSignal.any([signal, AbortSignal.timeout(30000)])
-    const secret = await this.#secrets.use(this.configuration.secret, 'mail:' + endpoint)
+    const secret = (await this.#secrets.use(this.configuration.secret, 'mail:' + endpoint)).value
     const response = await this.#http.read(endpoint + path, 1048576, signal, {method: body === undefined ? 'GET' : 'POST', redirects: false,
       headers: {Authorization: 'Bearer ' + secret, 'Content-Type': 'application/json', ...(id ? {'Idempotency-Key': id} : {})},
       ...(body === undefined ? {} : {body: JSON.stringify(body)})})

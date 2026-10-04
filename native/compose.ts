@@ -6,7 +6,7 @@ import { address, encode, immutable, type Json } from '../machine/memory/value.t
 import { targetOf, type Binding, type Step } from '../machine/control/step.ts'
 import type { CodeRuntime } from '../machine/code.ts'
 import type { Target } from '../machine/control/call.ts'
-import { ModelCatalog } from '../machine/models/catalog.ts'
+import { ModelCatalog, modelExecution } from '../machine/models/catalog.ts'
 import type { RoutineDefinition } from './definition.ts'
 import { ModelRoutine } from './model.ts'
 import {contextManagement, type ContextManagement, type ContextPolicy} from '../machine/context/policy.ts'
@@ -177,7 +177,7 @@ export function composeRoutines(management: ContextManagement, definitions: read
     retry: modelRetryPolicy,
     feedback: generationFeedbackPolicy,
     ...(content ? { content: content.reader.root } : {}),
-    routines: nodes.map(({ source, model, environment, configuration, template }) => ({ source, ...(model ? { model: model.descriptor, settings: model.settings } : { runtime: code!.version }),
+    routines: nodes.map(({ source, model, environment, configuration, template }) => ({ source, ...(model ? { model: modelExecution(model.descriptor), settings: model.settings } : { runtime: code!.version }),
       ...(template ? {templates: 'singular-jsonpath'} : {}),
       ...(configuration ? {configuration: configuration.snapshot} : {}),
       ...(environment && Object.keys(environment).length ? { environment } : {}),

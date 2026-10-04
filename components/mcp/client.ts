@@ -214,7 +214,7 @@ export class MCP {
     if (new URL(url).href !== target.href) throw new Error('MCP request leaves its configured endpoint')
     const headers = new Headers(init?.headers), values: string[] = []
     for (const entry of server.headers ?? []) {
-      const value = entry.secret === undefined ? entry.value! : await this.#secrets.use(entry.secret, 'mcp:' + target.href)
+      const value = entry.secret === undefined ? entry.value! : (await this.#secrets.use(entry.secret, 'mcp:' + target.href)).value
       headers.set(entry.name, value)
       if (entry.secret !== undefined) values.push(value)
     }

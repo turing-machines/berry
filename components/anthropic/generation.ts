@@ -24,6 +24,7 @@ import { contextError, inputLimit } from '../../machine/models/input.ts'
 type Prepared = Readonly<{ body: Readonly<Record<string, Json>>; tools: readonly ToolDefinition[]; output?: Schema; retry?: Retry }>
 
 export class AnthropicGeneration implements Generation {
+  static readonly endpoint = 'https://api.anthropic.com'
   readonly recover = recoverInference
   readonly definition: ToolDefinition = { name: 'generate', description: 'Generate the next response from a prepared model request.',
     input: { type: 'object' }, output: { type: 'object' } }
@@ -41,7 +42,7 @@ export class AnthropicGeneration implements Generation {
     }
     this.#descriptor = immutable(descriptor)
     this.#clock = clock
-    this.#client = new Anthropic({ apiKey: key, authToken: null, baseURL: 'https://api.anthropic.com',
+    this.#client = new Anthropic({ apiKey: key, authToken: null, baseURL: AnthropicGeneration.endpoint,
       fetch: send, fetchOptions: { redirect: 'error' }, maxRetries: 0, logLevel: 'off' })
   }
 

@@ -288,7 +288,7 @@ test('a contributed model provider builds and binds without adding a branch to t
   const provider: ModelProvider = {id: 'local-fixture', describe: () => ({models: [descriptor], preference: ['local-model']}), connect(descriptor, credential) {
     assert.equal(credential, undefined, 'Local providers need no artificial credential')
     if (descriptor.operation !== 'generation') throw new Error('Unsupported operation')
-    return {descriptor, generation: {definition: {name: 'generate', description: 'Controlled local generation'}, prepare: () => null,
+    return {identity: 'controlled-model', descriptor, generation: {definition: {name: 'generate', description: 'Controlled local generation'}, prepare: () => null,
       execute: async () => ({isError: false, content: 'Local reply'})}}
   }}
   const host = await new HostComponents(undefined, undefined, {packages: [], capabilities: []}, [{targets: [], component: new TestComponent('local-provider', [], () => ({value: {providers: [provider]}}))}]).open()

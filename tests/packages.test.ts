@@ -199,7 +199,7 @@ test('two model consumers activate the same imported skill using ordinary load a
       }
       return {isError: false, content: result}
     }}
-  const catalog = new ModelCatalog([{descriptor, generation}])
+  const catalog = new ModelCatalog([{identity: 'controlled-model', descriptor, generation}])
   const machine = await compose(new MemoryStore(), [], 2, {load: compositionLoader(catalog, ['model'], runtime)})
   t.after(() => machine.close())
   for (const name of ['first', 'second']) {

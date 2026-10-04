@@ -48,7 +48,7 @@ test('secret revisions fence stale edits, revocations, deletion and recreation w
   await assert.rejects(admin.send({action: 'remove', id: name, revision}, signal()), /version conflict/)
   const resolver = secrets.resolver(['process', 'model:router'])
   await assert.rejects(resolver.use(name, 'process'), /unavailable/)
-  assert.equal(await resolver.use(name, 'model:router'), 'controlled-rotated')
+  assert.equal((await resolver.use(name, 'model:router')).value, 'controlled-rotated')
   const rotated = await secrets.snapshot()
   assert.notEqual(rotated.entries[0]!.revision, revision)
   await secrets.change(name, rotated.entries[0]!.revision, null)
@@ -62,20 +62,20 @@ test('secret revisions fence stale edits, revocations, deletion and recreation w
 test('references retain exact stores; read-only independent vendors and narrowed consumers share the same contract', async t => {
   const {secrets, store, machine} = await fixture(t)
   const remote: SecretStore = {identity: 'account-one', inspect: async () => ({revision: 'remote-one', entries: [{name: 'shared', uses: ['model:router'], hint: 'Remote'}]}),
-    read: async name => name === 'shared' ? {value: 'controlled-remote', uses: ['model:router'], hint: 'Remote'} : null}
+    read: async name => name === 'shared' ? {value: 'controlled-remote', version: 'remote-value-one', uses: ['model:router'], hint: 'Remote'} : null}
   secrets.admit('remote', 'Independent Vault', remote)
   await secrets.bind('remoteKey', {store: 'remote', identity: remote.identity, item: 'shared'})
   await secrets.create('localKey', {store: 'vault', identity: store.identity, item: 'shared'}, (await store.inspect()).revision, {value: 'controlled-local', uses: ['model:router'], hint: ''})
   const consumer = secrets.resolver(['model:router'], new Set(['remoteKey']))
   assert.deepEqual(Object.keys(consumer).sort(), ['use', 'version'])
-  assert.equal(await consumer.use('remoteKey', 'model:router'), 'controlled-remote')
+  assert.equal((await consumer.use('remoteKey', 'model:router')).value, 'controlled-remote')
   await assert.rejects(consumer.use('localKey', 'model:router'), /scope/)
   await assert.rejects(consumer.use('remoteKey', 'process'), /scope/)
   const scoped = secrets.scoped([{name: 'remoteKey', destination: 'model:router'}, {name: 'localKey', destination: 'process'}])
   await assert.rejects(scoped.use('localKey', 'model:router'), /scope/, 'Selected pairs do not become a cross product')
   const manager = new ComponentManager(machine.state!, [{...OpenRouterComponent.package, id: 'router', defaults: {secret: 'remoteKey'}}])
   const inherited = await manager.select('router', 0, {package: 'router', revision: '2', enabled: true})
-  assert.equal(await secrets.consumer(inherited).use('remoteKey', 'model:router'), 'controlled-remote')
+  assert.equal((await secrets.consumer(inherited).use('remoteKey', 'model:router')).value, 'controlled-remote')
   await assert.rejects(secrets.change('remoteKey', 'remote-one', null), /read-only/)
   secrets.withdraw('remote')
   secrets.admit('remote', 'Changed account', {...remote, identity: 'account-two'})
@@ -105,7 +105,7 @@ test('interrupted imports reconcile provenance once and cannot recreate a remove
   await secrets.create(entry.name, reference, (await store.inspect()).revision, {value: 'controlled-original-import', uses: [entry.destination], hint: '', origin: 'fixture-origin'})
   await importCredentials(machine.state!, manager, secrets, [entry])
   assert.deepEqual((await manager.read('openrouter')).selection!.configuration, {secret: entry.name})
-  assert.equal(await secrets.resolver([entry.destination]).use(entry.name, entry.destination), 'controlled-original-import')
+  assert.equal((await secrets.resolver([entry.destination]).use(entry.name, entry.destination)).value, 'controlled-original-import')
   await secrets.change(entry.name, (await store.inspect()).revision, null)
   await importCredentials(machine.state!, manager, secrets, [entry])
   assert.equal((await secrets.snapshot()).entries.length, 0)
@@ -132,7 +132,7 @@ test('initial credential names follow package environment declarations and disti
   await importCredentials(machine.state!, manager, secrets, candidates)
   assert.deepEqual((await secrets.snapshot()).entries.map(entry => ({id: entry.id, name: entry.name})),
     candidates.map(entry => ({id: entry.name, name: entry.name})))
-  assert.equal(await secrets.consumer(await manager.read('work-router')).use('OPENROUTER_API_KEY_WORK_ROUTER', 'model:work-router'), 'controlled-setup')
+  assert.equal((await secrets.consumer(await manager.read('work-router')).use('OPENROUTER_API_KEY_WORK_ROUTER', 'model:work-router')).value, 'controlled-setup')
 })
 
 test('imported names migrate without changing custody, exact component selections or existing consumer references', async t => {
@@ -154,10 +154,10 @@ test('imported names migrate without changing custody, exact component selection
   assert.deepEqual(await manager.read('openrouter'), selected)
   assert.deepEqual(await readFile(join(store.directory, 'vault')), ciphertext)
   assert.equal((await store.inspect()).revision, revision)
-  assert.equal(await resolver.use(entry!.id, original.destination), original.value)
+  assert.equal((await resolver.use(entry!.id, original.destination)).value, original.value)
   await assert.rejects(admin.send({action: 'remove', name: entry!.name, revision: entry!.revision}, signal()), /immutable reference ID/)
   await admin.send({action: 'replace', id: entry!.id, revision: entry!.revision, value: 'controlled-rotation', uses: entry!.uses, hint: 'Updated'}, signal())
-  assert.equal(await resolver.use(entry!.id, original.destination), 'controlled-rotation')
+  assert.equal((await resolver.use(entry!.id, original.destination)).value, 'controlled-rotation')
   assert.equal((await secrets.snapshot()).entries[0]!.name, 'OPENROUTER_API_KEY')
   const current = (await secrets.snapshot()).entries[0]!
   await admin.send({action: 'remove', id: current.id, revision: current.revision}, signal())
@@ -200,7 +200,7 @@ test('a pending original import reconciles its exact value after the naming conv
   await migrateSecretNames(machine.state!, manager, secrets)
   assert.equal((await secrets.snapshot()).entries.length, 1)
   assert.equal((await secrets.snapshot()).entries[0]!.name, 'OPENROUTER_API_KEY')
-  assert.equal(await secrets.consumer(await manager.read('openrouter')).use(name, 'model:openrouter'), 'controlled-original')
+  assert.equal((await secrets.consumer(await manager.read('openrouter')).use(name, 'model:openrouter')).value, 'controlled-original')
 })
 
 test('corrupted custody and an unfinished import leave authenticated management resources available', async t => {
@@ -228,7 +228,7 @@ test('an independent storage component activates through the same scope and exte
   class Independent extends Component<ComponentContribution> {
     readonly values = new Map([['item', 'controlled-independent']])
     start(): ComponentContribution {events.push(this.id); return {secrets: {identity: 'independent-account', inspect: async () => ({revision: 'one', entries: [...this.values.keys()].map(name => ({name, uses: ['process'], hint: ''}))}),
-      read: async name => this.values.has(name) ? {value: this.values.get(name)!, uses: ['process'], hint: ''} : null}}}
+      read: async name => this.values.has(name) ? {value: this.values.get(name)!, version: 'controlled-value-one', uses: ['process'], hint: ''} : null}}}
     override async close() {events.push('close:' + this.id)}
   }
   const storage = new Independent('external'), scope = new ComponentScope([storage])
@@ -295,7 +295,7 @@ test('host construction admits an independent storage vendor, resolves a configu
     static readonly package = {id: 'external-store', revision: 'one', dependencies: [], capabilities: [], contracts: ['secret-store-v1']}
     constructor(_host: unknown, record: {id: string}) {super(record.id)}
     start(): ComponentContribution {return {secrets: {identity: 'external-account', inspect: async () => ({revision: 'one', entries: [{name: 'token', uses: ['model:openrouter'], hint: 'External'}]}),
-      read: async () => {reads++; return {value: 'controlled-external-model-key', uses: ['model:openrouter'], hint: 'External'}}}}}
+      read: async () => {reads++; return {value: 'controlled-external-model-key', version: 'controlled-value-one', uses: ['model:openrouter'], hint: 'External'}}}}}
     override async close() {closes++}
   }
   const host = await new HostComponents({workspace, state: join(directory, 'host'), environment: {}}, undefined,

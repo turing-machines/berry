@@ -34,7 +34,7 @@ class Model implements Generation {
   }
 }
 function fixture(extra = '', echo = tool(async () => ({ isError: false, content: 'evidence' }))) {
-  const model = new Model(), catalog = new ModelCatalog([{ descriptor, generation: model }])
+  const model = new Model(), catalog = new ModelCatalog([{identity: 'controlled-model', descriptor, generation: model }])
   const definitions = [source('main', port + 'tools: [echo: async]\n' + extra), source('compaction')]
   const routines = composeRoutines(definitions, catalog, [echo], ['model', 'echo', 'compaction']).routines
   const main = routines.find(routine => routine.binding.id === 'main')!

@@ -14,6 +14,7 @@ import {anthropicDialect} from '../anthropic/dialect.ts'
 import {plainDialect} from '../../adapters/models/dialect.ts'
 import {generationSettings} from './settings.ts'
 import {isObject} from '../../utils/object.ts'
+import {address} from '../../machine/memory/value.ts'
 
 const descriptions = readFileSync(new URL('./models.yaml', import.meta.url), 'utf8')
 
@@ -35,13 +36,15 @@ export class OpenRouterComponent extends ModelProviderComponent {
   }
   connect(descriptor: ModelDescriptor, credential: string | undefined, send: typeof fetch, clock: Clock): ModelConnection | undefined {
     if (descriptor.provider !== this.id) throw new Error('Model connection belongs to another provider')
-    credential = this.#credential.resolve(credential)
-    if (!credential) return undefined
+    const selected = this.#credential.resolve(credential)
+    if (!selected) return undefined
+    const scope = {identity: address({endpoint: descriptor.operation === 'generation' ? OpenRouterGeneration.endpoint : OpenRouterClassification.endpoint,
+      credential: selected.version}), authorize: () => this.#credential.authorize(selected)}
     return descriptor.operation === 'generation'
-      ? {descriptor, generation: new OpenRouterGeneration(descriptor, credential, send, clock,
+      ? {...scope, descriptor, generation: new OpenRouterGeneration(descriptor, selected.value, send, clock,
         descriptor.id === 'minimax/minimax-m3' ? minimaxDialect : descriptor.id.startsWith('anthropic/') ? anthropicDialect
           : descriptor.id.startsWith('deepseek/') ? deepseekDialect : plainDialect)}
-      : {descriptor, classification: new OpenRouterClassification(descriptor, credential, send, clock)}
+      : {...scope, descriptor, classification: new OpenRouterClassification(descriptor, selected.value, send, clock)}
   }
   override async close() {this.#credential.close()}
 }

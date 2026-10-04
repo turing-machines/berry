@@ -13,6 +13,7 @@ import { ModelConstraintError } from '../../machine/models/constraints.ts'
 import { contextError, inputLimit, textInputCapacity, textInputPolicy } from '../../machine/models/input.ts'
 
 export class OpenRouterClassification implements Classification {
+  static readonly endpoint = 'https://openrouter.ai/api'
   readonly recover = recoverInference
   readonly definition: ToolDefinition = { name: 'classify', description: 'Answer typed questions about the supplied state.',
     input: { type: 'object' }, output: { type: 'object' } }
@@ -33,7 +34,7 @@ export class OpenRouterClassification implements Classification {
       || Object.keys(descriptor.settings.properties ?? {}).length) throw new Error('Unsupported System One connection')
     this.#descriptor = immutable(descriptor)
     this.#clock = clock
-    this.#client = new TypeSafeClient({ apiKey: key, baseURL: 'https://openrouter.ai/api', defaultModel: descriptor.id,
+    this.#client = new TypeSafeClient({ apiKey: key, baseURL: OpenRouterClassification.endpoint, defaultModel: descriptor.id,
       retry: { maxRetries: 0 }, timeout: 10_000, logLevel: 'off', fetch: (url, init) => send(url, { ...init, redirect: 'error' }) })
   }
 

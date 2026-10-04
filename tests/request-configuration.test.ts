@@ -42,7 +42,7 @@ function fixture(decide: (input: ClassificationInput) => number = () => 0,
   const requests: {input: GenerationInput; settings: Json; id: string}[] = [], choices: ClassificationInput[] = []
   let interrupt = false
   const catalog = new ModelCatalog([
-    ...['first', 'second'].map(id => ({descriptor: {...descriptor(id), context_length: capacities[id] ?? common.context_length}, generation: {
+    ...['first', 'second'].map(id => ({identity: 'controlled-model', descriptor: {...descriptor(id), context_length: capacities[id] ?? common.context_length}, generation: {
       definition: {name: id, description: id}, recover: recoverInference,
       prepare: (input: GenerationInput, settings: Readonly<Record<string, Json>>) => ({input, settings}),
       async execute(args: unknown) {
@@ -52,7 +52,7 @@ function fixture(decide: (input: ClassificationInput) => number = () => 0,
         return {content: respond(input, id), isError: false}
       },
     }})),
-    {descriptor: {...classifier, context_length: capacities.classify ?? common.context_length}, classification: {definition: {name: 'classify', description: 'Classify'},
+    {identity: 'controlled-model', descriptor: {...classifier, context_length: capacities.classify ?? common.context_length}, classification: {definition: {name: 'classify', description: 'Classify'},
       prepare: (input: ClassificationInput) => {
         ModelConstraintError.check(inputLimit(input, capacities.classify ?? common.context_length))
         return input
@@ -183,7 +183,7 @@ test('configuration cannot select unavailable tools or models, or hide settings 
   assert.throws(() => configuration.choose({model: {provider: 'test', id: 'first', temperature: 0}}, [], false), /identity only/)
   assert.throws(() => new GenerationConfiguration(catalog, model, base, ['port'], new Set(['first'])), /supported generation/)
   const {tool_choice: _modes, ...plain} = descriptor('no-tools')
-  const noTools = new ModelCatalog([base, {descriptor: {...plain, tools: false}, generation: base.generation}])
+  const noTools = new ModelCatalog([base, {identity: 'controlled-model', descriptor: {...plain, tools: false}, generation: base.generation}])
   const mask = new GenerationConfiguration(noTools, model, base, ['model', 'tools'], new Set(['first', 'no-tools']))
   assert.throws(() => mask.choose({model: {provider: 'test', id: 'no-tools'}, tools: []}, ['alpha'], false), /tools are unsupported/)
 })

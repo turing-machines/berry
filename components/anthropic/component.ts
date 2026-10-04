@@ -7,6 +7,7 @@ import type {ComponentHost} from '../host.ts'
 import type {ModelDescriptor, ModelConnection} from '../../machine/models/catalog.ts'
 import type {Clock} from '../../machine/control/clock.ts'
 import {AnthropicGeneration} from './generation.ts'
+import {address} from '../../machine/memory/value.ts'
 
 const descriptions = readFileSync(new URL('./models.yaml', import.meta.url), 'utf8')
 
@@ -24,9 +25,10 @@ export class AnthropicComponent extends ModelProviderComponent {
   describe() {return this.#models}
   connect(descriptor: ModelDescriptor, credential: string | undefined, send: typeof fetch, clock: Clock): ModelConnection | undefined {
     if (descriptor.provider !== this.id) throw new Error('Model connection belongs to another provider')
-    credential = this.#credential.resolve(credential)
+    const selected = this.#credential.resolve(credential)
     if (descriptor.operation !== 'generation') throw new Error(`Unsupported provider operation: ${descriptor.provider}/${descriptor.operation}`)
-    return credential ? {descriptor, generation: new AnthropicGeneration(descriptor, credential, send, clock)} : undefined
+    return selected ? {descriptor, identity: address({endpoint: AnthropicGeneration.endpoint, credential: selected.version}), authorize: () => this.#credential.authorize(selected),
+      generation: new AnthropicGeneration(descriptor, selected.value, send, clock)} : undefined
   }
   override async close() {this.#credential.close()}
 }

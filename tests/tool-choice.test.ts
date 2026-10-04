@@ -91,7 +91,7 @@ test('catalog exposes mask modes, selects compatible connections and refuses uns
     assert.throws(() => readModelDescriptor({...capable.descriptor, tool_choice}), /tool_choice/)
   }
   const {tool_choice: _modes, ...unsupported} = capable.descriptor
-  const unknown = new ModelCatalog([{descriptor: unsupported, generation: capable.generation}])
+  const unknown = new ModelCatalog([{identity: 'controlled-model', descriptor: unsupported, generation: capable.generation}])
   assert.throws(() => unknown.resolve(selection, needs), /unsupported/)
   assert.throws(() => catalog.resolve({...selection, extra_body: {provider: {only: ['azure'], allow_fallbacks: true}}}, needs), /settings/)
   const raw = describeModels(declarations, ['openrouter-gpt-6-luna']).models[0]!

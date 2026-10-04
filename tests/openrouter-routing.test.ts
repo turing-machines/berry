@@ -60,7 +60,7 @@ async function fixture(t: TestContext, route = connection) {
   const descriptor = describeModels(source, [route]).models[0] as GenerationDescriptor
   const adapter = new OpenRouterGeneration(descriptor, 'fixture-key', (url, init) =>
     fetch(new URL(new URL(String(url)).pathname, origin), init), clock)
-  const catalog = new ModelCatalog([{descriptor, generation: adapter}], [route])
+  const catalog = new ModelCatalog([{identity: 'controlled-model', descriptor, generation: adapter}], [route])
   const definition = parseRoutine('---\nname: witness\ndescription: Exercise provider routing.\nmodel:\n  select:\n    operation: generation\n    interaction: stream\n---\nComplete the request.')
   const routine = composeRoutines([definition], catalog, [], [route]).routines[0]!
   const c = await setup([...catalog.bindings, routine.binding])

@@ -24,7 +24,7 @@ export class InferenceClient {
   }
 
   async #request(path: string, signal: AbortSignal, body?: string): Promise<Response> {
-    const key = await this.#secrets.use(this.#connection.secret, this.#connection.url)
+    const key = (await this.#secrets.use(this.#connection.secret, this.#connection.url)).value
     signal.throwIfAborted()
     try {
       return await this.#fetch(this.#connection.url + path, {method: body === undefined ? 'GET' : 'POST',

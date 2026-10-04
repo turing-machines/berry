@@ -54,9 +54,21 @@ export type ModelSelection = Readonly<{
   [key: string]: Json
 }>
 
-export type GenerationConnection = Readonly<{ descriptor: GenerationDescriptor; generation: Generation }>
-export type ClassificationConnection = Readonly<{ descriptor: ClassificationDescriptor; classification: Classification }>
+// The implementation pins its resource/account/route scope independently of
+// catalog observations. authorize can only check that scope before dispatch.
+type Connection = Readonly<{identity: string; authorize?(): Promise<void>}>
+export type GenerationConnection = Connection & Readonly<{ descriptor: GenerationDescriptor; generation: Generation }>
+export type ClassificationConnection = Connection & Readonly<{ descriptor: ClassificationDescriptor; classification: Classification }>
 export type ModelConnection = GenerationConnection | ClassificationConnection
+
+export function modelExecution<T extends ModelDescriptor>(descriptor: T): Omit<T, 'pricing' | 'source' | 'observed_at'> {
+  const {pricing: _pricing, source: _source, observed_at: _observed, ...execution} = descriptor
+  return execution
+}
+
+export function modelBindingVersion(connection: ModelConnection): string {
+  return address({model: modelExecution(connection.descriptor), connection: connection.identity})
+}
 export interface ModelAccounting {
   bind(descriptor: ModelDescriptor, operation: Tool): Tool
 }
@@ -71,17 +83,36 @@ export class ModelCatalog {
     const ids = new Set<string>()
     this.#connections = connections.map(connection => {
       const d = readModelDescriptor(connection.descriptor)
+      if (typeof connection.identity !== 'string' || !connection.identity.trim() || connection.identity.length > 512
+        || connection.authorize !== undefined && typeof connection.authorize !== 'function') throw new Error('Model connection requires its implementation-owned identity')
       if (ids.has(d.connection)) throw new Error('Duplicate model connection')
       if ((d.operation === 'generation') !== ('generation' in connection)
         || (d.operation === 'classification') !== ('classification' in connection)) throw new Error('Model operation binding mismatch')
       ids.add(d.connection)
       const operation = 'generation' in connection ? connection.generation : connection.classification
       const metered = accounting?.bind(d, operation) ?? operation
+      const authorize = connection.authorize?.bind(connection)
+      const execute = metered.execute.bind(metered), recover = metered.recover?.bind(metered)
       const configured = Object.freeze({ definition: immutable(operation.definition),
         ...(operation.admission === undefined ? {} : {admission: immutable(operation.admission)}),
-        prepare: operation.prepare.bind(operation), execute: metered.execute.bind(metered),
-        ...(metered.recover ? {recover: metered.recover.bind(metered)} : {}) })
-      return Object.freeze({ descriptor: d, ...('generation' in connection
+        prepare: operation.prepare.bind(operation), execute: async (...args: Parameters<Tool['execute']>) => {
+          const call = args[1]
+          call.signal.throwIfAborted()
+          try {await authorize?.()} catch {
+            call.signal.throwIfAborted()
+            return {isError: true, content: {error: {type: 'connection_unavailable',
+              message: 'The selected model connection could not retain its authorized access. Restore the original access or explicitly prepare a new connection. No model request was dispatched.'}}}
+          }
+          call.signal.throwIfAborted()
+          return execute(...args)
+        },
+        ...(recover ? {recover: async (...args: Parameters<NonNullable<Tool['recover']>>) => {
+          args[1].signal.throwIfAborted()
+          try {await authorize?.()} catch {args[1].signal.throwIfAborted(); return undefined}
+          args[1].signal.throwIfAborted()
+          return recover(...args)
+        }} : {}) })
+      return Object.freeze({ descriptor: d, identity: connection.identity, ...('generation' in connection
         ? { generation: configured } : { classification: configured }) }) as ModelConnection
     })
     if (new Set(preference).size !== preference.length || preference.some(id => !ids.has(id))) throw new Error('Invalid model preference')
@@ -91,7 +122,7 @@ export class ModelCatalog {
   get bindings(): readonly Binding[] {
     return this.#connections.map(connection => {
       const operation = 'generation' in connection ? connection.generation : connection.classification
-      return { id: connection.descriptor.connection, version: address(connection.descriptor),
+      return { id: connection.descriptor.connection, version: modelBindingVersion(connection),
       ...('port' in connection.descriptor ? { port: connection.descriptor.port } : {}),
       tool: {...operation,
         definition: {...operation.definition, input: requestSchema},

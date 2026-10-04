@@ -56,7 +56,7 @@ test('model observes its service owner, preserves receipts across restart and fi
       else assert.deepEqual(resources, [], 'narrowed grants must remove prior resource visibility')
       return {isError: false, content: response()}
     }}
-  const catalog = new ModelCatalog([{descriptor, generation: model}])
+  const catalog = new ModelCatalog([{identity: 'controlled-model', descriptor, generation: model}])
   const definition = parseRoutine('---\nname: main\ndescription: Observation witness\nmodel: {provider: fixture, id: fixture}\ntools: [start_resource, stop_resource]\nconversation: true\nport: {input: true, output: true, limits: {messages: 32, bytes: 16384, pending: 4}}\n---\nWork.')
   const routine = composeRoutines([definition], catalog, [start, stop], ['model', 'start_resource', 'stop_resource']).routines[0]!
   const bindings = [...catalog.bindings, start, stop, routine.binding]

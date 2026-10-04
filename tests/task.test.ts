@@ -54,7 +54,7 @@ test('general task performs real tool work, retains exact goals and observations
     return answer(JSON.stringify({summary: stages === 1 ? 'Value saved; verification remains.' : 'Read back 42.',
       deliverable: 42, remaining: stages === 1 ? ['Read the stored value.'] : [], blockers: []}))
   })
-  const catalog = new ModelCatalog([{descriptor, generation: model}, choices.resolve({select: {operation: 'classification'}}, {operation: 'classification'})])
+  const catalog = new ModelCatalog([{identity: 'controlled-model', descriptor, generation: model}, choices.resolve({select: {operation: 'classification'}}, {operation: 'classification'})])
   const effects = [tool(async input => {writes++; stored = input as Json; return {isError: false, content: {saved: true}}}, 'save'),
     tool(async () => ({isError: false, content: stored}), 'read')]
   const grants = ['model', 'task_classifier', 'save', 'read', 'inspect_agent']
@@ -121,7 +121,7 @@ test('async caller skips simple input and receives independent task completions 
   }, 'task_execute')
 
   const choices = taskCatalog(() => ({decision: 'completed', reason: 'goal_met'}))
-  const catalog = new ModelCatalog([{descriptor, generation: generation(input => {
+  const catalog = new ModelCatalog([{identity: 'controlled-model', descriptor, generation: generation(input => {
     seen.push(input)
     if (input.messages?.some(item => item.content === 'Two complex goals')) return {...answer('Starting'), status: 'tool_calls', calls: [
       {id: 'one', name: 'task', args: {goal: 'first'}}, {id: 'two', name: 'task', args: {goal: 'second'}},

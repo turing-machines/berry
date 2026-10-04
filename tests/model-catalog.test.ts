@@ -48,7 +48,7 @@ test('catalog selections pin preparation and execution methods without freezing 
     prepare() { return ++this.prepared },
     async execute() { return { isError: false, content: 'Original execution' } },
   }
-  const catalog = new ModelCatalog([{ descriptor, generation }])
+  const catalog = new ModelCatalog([{identity: 'controlled-model', descriptor, generation }])
   generation.prepare = () => 999
   generation.execute = async () => ({ isError: false, content: 'Changed execution' })
   generation.definition.description = 'Changed definition'

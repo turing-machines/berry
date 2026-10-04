@@ -34,7 +34,7 @@ export async function uiResponseFixture(options:{text?:string;paused?:boolean;st
       await Promise.race([resume.promise,new Promise<void>((_,reject)=>call.signal.addEventListener('abort',()=>reject(call.signal.reason),{once:true}))])
       return {isError:false,content:{status:options.status??'completed',text,calls:[],continuation:null,usage:null,metadata:null}}
     }}
-  const catalog=new ModelCatalog([{descriptor,generation}]),grants=['model','show_ui','set_state']
+  const catalog=new ModelCatalog([{identity: 'controlled-model', descriptor,generation}]),grants=['model','show_ui','set_state']
   let ui!:UIHost
   const machine=await compose(new MemoryStore(),machine=>{ui=new UIHost(machine,clock,[jsonRenderer]);return [...catalog.bindings,...ui.bindings,...instanceTools(machine,ui.instanceScope),...stateTools(machine.state!,'user')]},2,
     {load:compositionLoader(catalog,grants)})

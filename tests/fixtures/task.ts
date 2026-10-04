@@ -25,7 +25,7 @@ export function classified(input: ClassificationInput, values: Record<string, st
   })), usage: {}, metadata: null} as Json}
 }
 export function taskCatalog(decide: (input: any) => {decision: string; reason: string}) {
-  return new ModelCatalog([{descriptor: taskDescriptor, classification: {
+  return new ModelCatalog([{identity: 'controlled-model', descriptor: taskDescriptor, classification: {
     definition: {name: 'classify', description: 'Controlled task classification'},
     prepare: input => input as Json,
     async execute(args) {
