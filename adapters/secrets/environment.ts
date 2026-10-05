@@ -1,8 +1,7 @@
 import {isObject} from '../../utils/object.ts'
 import type {Schema} from '../../machine/control/tool-definition.ts'
-import type {SecretResolver} from '../../machine/secrets.ts'
+import type {SecretResolver, Environment} from '../../machine/secrets.ts'
 
-export type Environment = readonly Readonly<{name: string; value?: string; secret?: string}>[]
 export const environmentSchema: Schema = {type: 'array', maxItems: 128, description: 'Additional process environment entries. Each has name and exactly one of value or secret. Use secret:"NAME" for a stored credential authorized for process use. Only its reference is recorded. A credential-bearing process can use or disclose it; authorize only trusted programs.',
   items: {type: 'object', properties: {name: {type: 'string'}, value: {type: 'string'}, secret: {type: 'string'}}, required: ['name'], additionalProperties: false}}
 

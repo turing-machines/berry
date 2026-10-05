@@ -1,14 +1,16 @@
+import type {Environment} from '../../machine/secrets.ts'
 import {mkdtemp, writeFile, rm, realpath} from 'node:fs/promises'
 import {join, isAbsolute} from 'node:path'
 import {tmpdir} from 'node:os'
 import {DockerClient, DockerFailure} from '../../adapters/docker/client.ts'
 import type {SecretResolver} from '../../machine/secrets.ts'
-import {resolveEnvironment, validateEnvironment, type Environment} from '../../adapters/secrets/environment.ts'
+import {resolveEnvironment, validateEnvironment} from '../../adapters/secrets/environment.ts'
 import type {ComponentState} from '../contracts.ts'
 import type {ServiceDriver, ServiceHandle, Service} from '../../machine/services.ts'
 import {ServiceUncertain} from '../../machine/services.ts'
 import {address, immutable, type Json} from '../../machine/memory/value.ts'
 import {hasKeys, isObject} from '../../utils/object.ts'
+import {Resource, type ResourceInterface} from '../../machine/resource.ts'
 
 type Configuration = Readonly<{image: string; command?: readonly string[]; environment?: Environment;
   ports?: readonly Readonly<{host: number; container: number}>[];
@@ -18,6 +20,7 @@ type Receipt = Readonly<{configuration: string; container: string | null; closed
 type Observation = Readonly<{id: string; image: string; state: string; running: boolean; exitCode: number; oomKilled: boolean; service: string; configuration: string}>
 const image = /^(?:sha256:|[^\s@]+@sha256:)[a-f0-9]{64}$/
 const port = (value: unknown) => Number.isSafeInteger(value) && Number(value) > 0 && Number(value) <= 65535
+const interfaces = Object.freeze([Object.freeze({name: 'berry.service-driver', version: 1})])
 
 function configuration(value: Json): Configuration {
   if (!isObject(value) || !hasKeys(value, ['image', ...['command', 'environment', 'ports', 'mounts', 'memoryMB', 'cpus', 'gpus'].filter(key => key in value)])
@@ -35,21 +38,29 @@ function configuration(value: Json): Configuration {
   return immutable(value) as Configuration
 }
 
-// Services owns intent. This driver retains only the exact daemon object ID and
-// its admitted configuration, so recovery cannot adopt a name or start a replacement.
-export class ContainerServiceDriver implements ServiceDriver {
+// This resource is configured runtime access, not a created container. The Docker
+// configuration identity does not attest the daemon incarnation. Services owns
+// intent and handle cleanup; exact object receipts and labels constrain recovery.
+// Releasing the component does not independently delete containers or images.
+export class ContainerServiceDriver extends Resource implements ServiceDriver {
   readonly name = 'container'
-  readonly version: string
   readonly recoverable = false
+  readonly #component: string
   readonly #docker: DockerClient
   readonly #state: ComponentState
   readonly #secrets: SecretResolver
   readonly #owner: string
-  constructor(docker: DockerClient, state: ComponentState, secrets: SecretResolver, owner: string) {
+  constructor(component: string, docker: DockerClient, state: ComponentState, secrets: SecretResolver, owner: string) {
+    super(address({implementation: 'docker-container-v1', component, custody: secrets.version, docker: docker.version, owner}))
+    if (!component.trim()) throw new Error('Container resource requires its supplying component')
+    this.#component = component
     this.#docker = docker; this.#state = state; this.#secrets = secrets
     this.#owner = owner
-    this.version = address({implementation: 'docker-container-v1', custody: secrets.version, docker: docker.version, owner})
   }
+  get component(): string {return this.#component}
+  get id(): string {return this.name}
+  get interfaces(): readonly ResourceInterface[] {return interfaces}
+  get version(): string {return this.identity}
   async validate(value: Json): Promise<void> {configuration(value)}
   async #receipt(id: string, value: Json) {
     const held = await this.#state.get('containers', id)

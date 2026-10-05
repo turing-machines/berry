@@ -5,8 +5,12 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {createServer, type IncomingMessage, type ServerResponse} from 'node:http'
-import {MCP, type MCPConfiguration, type MCPOptions} from '../components/mcp/client.ts'
-import {Computer} from '../components/computer/computer.ts'
+import {MCPConnections, type MCPConfiguration, type MCPOptions} from '../components/mcp/connections.ts'
+import {Resource} from '../machine/resource.ts'
+import {MCPConnectionResource} from '../components/mcp/resource.ts'
+import {ProcessTransport} from '../components/mcp/transport.ts'
+import type {ProcessExecutor, ProcessHandle} from '../machine/computer.ts'
+import {LocalComputerResource} from '../components/computer/resource.ts'
 import {Workspace} from '../adapters/workspace/workspace.ts'
 import {SecretVault} from './fixtures/secrets.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
@@ -19,9 +23,9 @@ async function fixture(t: TestContext, servers: readonly MCPConfiguration[], con
   const path = await mkdtemp(join(tmpdir(), 'berry-mcp-')), root = join(path, 'workspace')
   await mkdir(root)
   const workspace = new Workspace(root), vault = new SecretVault(join(path, 'custody'))
-  const computer = new Computer({PATH: process.env.PATH ?? '', ...(process.env.SystemRoot ? {SystemRoot: process.env.SystemRoot} : {})}, new SystemClock(), vault)
-  const mcp = new MCP({servers, ...(connect ? {connect} : {})}, computer, workspace, vault, fetch)
-  t.after(async () => {await mcp.close(); await workspace.close(); await rm(path, {recursive: true, force: true})})
+  const computer = new LocalComputerResource('computer', {PATH: process.env.PATH ?? '', ...(process.env.SystemRoot ? {SystemRoot: process.env.SystemRoot} : {})}, new SystemClock(), vault, undefined, undefined, workspace)
+  const mcp = new MCPConnections({component: 'mcp'}, {servers, ...(connect ? {connect} : {})}, computer, vault, fetch)
+  t.after(async () => {await mcp.close(); await computer.close(); await workspace.close(); await rm(path, {recursive: true, force: true})})
   let id = 0
   return {mcp, root, vault, call: (input: unknown) => mcp.tool.execute(input, {id: 'mcp-' + ++id, signal})}
 }
@@ -31,16 +35,27 @@ test('stdio MCP preserves schemas, enforces grants and catalog identity, and nev
     args: [fileURLToPath(new URL('./fixtures/mcp-server.mjs', import.meta.url))], tools: ['echo', 'change', 'bad_output', 'uncertain'],
     environment: [{name: 'FIXTURE_SECRET', secret: 'TOKEN'}]}
   const f = await fixture(t, [server])
+  assert.equal(f.mcp instanceof Resource, false, 'Configuration admission is not one aggregate resource')
+  const initialResources = f.mcp.resources
+  assert.equal(initialResources.length, 0)
   await f.vault.set('TOKEN', 'stdio-fixture-credential', ['process'])
   const listed = await f.call({action: 'list', server: 'fixture'})
   assert.equal(listed.isError, false, JSON.stringify(listed))
   const catalog = payload(listed)
+  const [resource] = f.mcp.resources
+  assert.ok(resource instanceof MCPConnectionResource)
+  assert.ok(resource instanceof Resource)
+  assert.equal(resource.component, 'mcp')
+  assert.equal(resource.id, 'fixture')
+  assert.equal(resource.identity, catalog.connection)
+  assert.deepEqual(resource.interfaces, [{name: 'berry.mcp.tools', version: 1}])
   assert.equal(catalog.tools.length, 5)
   assert.deepEqual(catalog.tools.find((tool: {name: string}) => tool.name === 'echo').inputSchema.properties.value, {$ref: '#/$defs/value'})
   const invoke = (tool: string, args: object = {}) => f.call({action: 'call', server: 'fixture', catalog: catalog.catalog, tool, arguments: JSON.stringify(args)})
   assert.equal((await invoke('echo', {value: 2})).isError, true)
   assert.equal((await invoke('forbidden')).isError, true)
   const echo = await invoke('echo', {value: 12})
+  assert.deepEqual(f.mcp.resources, [resource], 'Tools share the actual connection owner')
   assert.equal(echo.isError, false, JSON.stringify(echo))
   assert.equal(payload(echo).result.content[0].text, '[secret withheld]')
   assert.deepEqual(payload(echo).result.structuredContent, {value: 12})
@@ -69,7 +84,7 @@ async function listen(t: TestContext, handler: (request: IncomingMessage, respon
   return `http://127.0.0.1:${address.port}/mcp`
 }
 
-test('Streamable HTTP uses current destination credentials and refuses invalid arguments without a remote call', {timeout: 15000}, async t => {
+test('Streamable HTTP pins credential revisions and refuses invalid arguments without a remote call', {timeout: 15000}, async t => {
   let effects = 0, lastHeader = ''
   const url = await listen(t, (request, response) => {
     if (request.method !== 'POST') {response.writeHead(405).end(); return}
@@ -91,7 +106,6 @@ test('Streamable HTTP uses current destination credentials and refuses invalid a
   const listed = await f.call({action: 'list', server: 'remote'})
   assert.equal(listed.isError, false, JSON.stringify(listed))
   const catalog = payload(listed).catalog
-  await f.vault.set('AUTH', 'Bearer rotated-fixture', ['mcp:' + url])
   const input = {action: 'call', server: 'remote', catalog, tool: 'echo'}
   assert.equal((await f.call({...input, arguments: JSON.stringify({value: 'accepted', extra: true})})).isError, true)
   assert.equal((await f.call({...input, arguments: '{"value":"discarded","value":"accepted"}'})).isError, true)
@@ -99,8 +113,16 @@ test('Streamable HTTP uses current destination credentials and refuses invalid a
   const called = await f.call({...input, arguments: JSON.stringify({value: 'accepted'})})
   assert.equal(called.isError, false)
   assert.equal(effects, 1)
-  assert.equal(lastHeader, 'Bearer rotated-fixture')
+  assert.equal(lastHeader, 'Bearer initial-fixture')
   assert.equal(payload(called).result.content[0].text, '[secret withheld]')
+  await f.vault.set('AUTH', 'Bearer replacement-fixture', ['mcp:' + url])
+  const refused = await f.call({...input, arguments: JSON.stringify({value: 'accepted'})})
+  assert.equal(refused.isError, true)
+  assert.match(JSON.stringify(refused.content), /credential changed/)
+  assert.equal(effects, 1)
+  const replacement = payload(await f.call({action: 'list', server: 'remote'}))
+  assert.notEqual(replacement.catalog, catalog)
+  assert.equal((await f.call({...input, arguments: JSON.stringify({value: 'accepted'})})).isError, true)
   await f.vault.remove('AUTH')
   assert.equal((await f.call({...input, arguments: JSON.stringify({value: 'accepted'})})).isError, true)
   assert.equal(effects, 1)
@@ -176,6 +198,70 @@ test('a configured MCP call cannot restart its process using a catalog from the 
   assert.equal(await readFile(join(f.root, 'launches'), 'utf8'), 'once\n')
   const next = payload(await f.call({action: 'list', server: 'configured'}))
   assert.notEqual(next.catalog, first.catalog)
+})
+
+test('MCP connection cleanup is scoped and publishes the actual remaining owners', async t => {
+  const f = await fixture(t, [dynamic('first'), dynamic('second')])
+  const first = payload(await f.call({action: 'list', server: 'first'}))
+  const second = payload(await f.call({action: 'list', server: 'second'}))
+  const [a, b] = f.mcp.resources
+  assert.ok(a && b)
+  assert.notEqual(a.identity, b.identity)
+  assert.equal(a.identity, first.connection)
+  assert.equal(b.identity, second.connection)
+  await f.call({action: 'disconnect', server: 'first'})
+  assert.equal(a.connected, false)
+  assert.equal(b.connected, true)
+  assert.equal((await f.call({action: 'call', server: 'second', catalog: second.catalog, tool: 'echo', arguments: '{"value":12}'})).isError, false)
+  await f.mcp.close()
+  assert.equal(b.connected, false)
+  await assert.rejects(b.discover(signal), {name: 'AbortError'})
+  assert.equal((await f.call({action: 'list', server: 'second'})).isError, true)
+})
+
+test('closing an MCP process transport joins an in-flight launch before releasing ownership', async () => {
+  const launch = Promise.withResolvers<ProcessHandle>(), done = Promise.withResolvers<void>()
+  let stopped = 0, closed = false, observed = 0, admission: AbortSignal | undefined
+  const process: ProcessHandle = {ready: Promise.resolve(), done: done.promise, finished: false, cleanupFailure: undefined, cursor: 0,
+    read() {throw new Error('No reader before startup completes')},
+    async observe() {observed++; throw new Error('No reader after cancellation')},
+    discard() {}, async write() {throw new Error('No writes after cancellation')},
+    async stop() {stopped++; done.resolve()}}
+  const computer: ProcessExecutor = {version: 'fixture', async start(_launch, _environment, _emit, signal) {admission = signal; return launch.promise}}
+  const transport = new ProcessTransport(computer, {command: 'fixture', cwd: '.', timeout: null, bytes: 1024}, [], signal)
+  const starting = transport.start()
+  const refused = assert.rejects(starting, {name: 'AbortError'})
+  const closing = transport.close().then(() => {closed = true})
+  await Promise.resolve()
+  assert.equal(admission?.aborted, true)
+  assert.equal(closed, false, 'Cleanup cannot complete while the launch owner is still pending')
+  launch.resolve(process)
+  await Promise.all([closing, refused])
+  assert.equal(stopped, 1)
+  assert.equal(observed, 0)
+  await transport.close()
+  await assert.rejects(transport.start(), /already started or closed/)
+})
+
+test('MCP stdio uses its process supplier directory policy and refuses an unsupported scope', async t => {
+  const configuration = {...dynamic(), cwd: 'project'}, paths: string[] = [], launches: string[] = []
+  const custody = {version: 'fixture-custody', async use() {throw new Error('No credential requested by this fixture')}}
+  const computer: ProcessExecutor = {version: 'remote-fixture', async start(launch) {launches.push(launch.cwd); throw new Error('Controlled launch refusal')}}
+  const unsupported = new MCPConnections({component: 'mcp'}, {servers: [configuration]}, computer, custody, fetch)
+  t.after(() => unsupported.close())
+  const call = {id: 'directory-fixture', signal}
+  const refused = await unsupported.tool.execute({action: 'list', server: 'dynamic'}, call)
+  assert.equal(refused.isError, true)
+  assert.match(JSON.stringify(refused.content), /explicit working-directory policy/)
+  assert.deepEqual(launches, [])
+  const remote: ProcessExecutor = {...computer, async directory(path) {paths.push(path); return '/remote/workspaces/selected-project'}}
+  const supported = new MCPConnections({component: 'mcp'}, {servers: [configuration]}, remote, custody, fetch)
+  t.after(() => supported.close())
+  const attempted = await supported.tool.execute({action: 'list', server: 'dynamic'}, call)
+  assert.equal(attempted.isError, true)
+  assert.match(JSON.stringify(attempted.content), /Controlled launch refusal/)
+  assert.deepEqual(paths, ['project'])
+  assert.deepEqual(launches, ['/remote/workspaces/selected-project'], 'No host workspace path is inferred or substituted')
 })
 
 test('dynamic HTTP configuration, credentials and grants pin the connection despite identical remote schemas', async t => {

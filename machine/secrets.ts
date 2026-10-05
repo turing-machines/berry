@@ -1,8 +1,11 @@
+export type Environment = readonly Readonly<{name: string; value?: string; secret?: string}>[]
+
 import type {ComponentRecord} from './components.ts'
 import type {State} from './history/state.ts'
 import type {Tool} from './control/tool.ts'
 import {address, type Json} from './memory/value.ts'
 import {isObject, hasKeys, mergeConfiguration} from '../utils/object.ts'
+import {Resource, type ResourceInterface} from './resource.ts'
 
 export type SecretMetadata = Readonly<{name: string; uses: readonly string[]; hint: string; origin?: string}>
 export type SecretValue = Readonly<{value: string; uses: readonly string[]; hint: string; origin?: string}>
@@ -10,21 +13,46 @@ export type SecretValue = Readonly<{value: string; uses: readonly string[]; hint
 // of unrelated writes and presentation metadata. It is not an upstream account ID.
 export type SecretRead = SecretValue & Readonly<{version: string}>
 export type SecretUse = Readonly<{value: string; version: string}>
+// A proven missing selection/value or denied destination, not a storage read,
+// integrity or transport failure. Consumers may retain inspectable unavailable
+// access only for this explicit condition; arbitrary failures must propagate.
+export class SecretUnavailable extends Error {
+  constructor(message: string) {super(message); this.name = 'SecretUnavailable'}
+}
 export type SecretStoreSnapshot = Readonly<{revision: string; entries: readonly SecretMetadata[]}>
 export type SecretWrite = Readonly<{action: 'create' | 'replace'; name: string; entry: SecretValue}> | Readonly<{action: 'remove'; name: string}>
 
-// An installed provider owns its values, metadata, revisions and atomic writes.
-// Read-only providers omit write. Identity names the actual backing store/account.
 export interface SecretKeyProtection {
   readonly id: string
   seal(key: Uint8Array): Promise<Uint8Array>
   open(sealed: Uint8Array): Promise<Uint8Array>
 }
+const storeInterfaces = Object.freeze([Object.freeze({name: 'berry.secret-store', version: 1})])
+// Optional mutation is a supported-method contract, not an abstract member that
+// read-only implementations must implement or a default throwing writer.
 export interface SecretStore {
-  readonly identity: string
-  inspect(): Promise<SecretStoreSnapshot>
-  read(name: string): Promise<SecretRead | null>
   write?(revision: string, change: SecretWrite): Promise<SecretStoreSnapshot>
+}
+// The provider owns values, destination grants, revisions and atomic writes.
+// storeIdentity preserves the custody namespace captured by references; it is
+// not a value revision or proof of a backing store/account's incarnation.
+// Resource identity additionally pins the supplying component and local ID.
+// Read-only stores omit write; closing provider access must not delete custody.
+export abstract class SecretStore extends Resource {
+  readonly #component: string
+  readonly #id: string
+  readonly #storeIdentity: string
+  protected constructor(component: string, id: string, storeIdentity: string) {
+    super(address({component, id, store: storeIdentity}))
+    if (!component.trim() || !id.trim() || !storeIdentity.trim() || storeIdentity.length > 512) throw new Error('Secret store requires its supplying component, local ID and custody namespace')
+    this.#component = component; this.#id = id; this.#storeIdentity = storeIdentity
+  }
+  get component(): string {return this.#component}
+  get id(): string {return this.#id}
+  get storeIdentity(): string {return this.#storeIdentity}
+  get interfaces(): readonly ResourceInterface[] {return storeInterfaces}
+  abstract inspect(): Promise<SecretStoreSnapshot>
+  abstract read(name: string): Promise<SecretRead | null>
 }
 export interface SecretResolver {
   readonly version: string
@@ -57,7 +85,7 @@ export class Secrets {
   readonly #stores = new Map<string, {store: SecretStore; name: string}>()
   constructor(state: State, version: string) {this.#state = state; this.version = version}
   admit(id: string, name: string, store: SecretStore): void {
-    if (this.#stores.has(id) || typeof store.identity !== 'string' || !store.identity || store.identity.length > 512
+    if (this.#stores.has(id) || !(store instanceof SecretStore) || store.component !== id
       || typeof store.inspect !== 'function' || typeof store.read !== 'function' || store.write !== undefined && typeof store.write !== 'function')
       throw new Error('Invalid or duplicate secret storage contribution')
     this.#stores.set(id, {store, name})
@@ -98,7 +126,7 @@ export class Secrets {
   }
   #store(id: string, identity: string): SecretStore {
     const value = this.#stores.get(id)?.store
-    if (!value || value.identity !== identity) throw new Error('The selected secret store is unavailable; its reference was not redirected')
+    if (!value || value.storeIdentity !== identity) throw new SecretUnavailable('The selected secret store is unavailable; its reference was not redirected')
     return value
   }
   async bind(name: string, reference: SecretReference): Promise<void> {
@@ -136,8 +164,8 @@ export class Secrets {
   async snapshot(): Promise<SecretsSnapshot> {
     const stores: SecretStoreObservation[] = []
     for (const [id, {store, name}] of this.#stores) {
-      try {stores.push({id, name, identity: store.identity, available: true, writable: !!store.write, ...await store.inspect()})}
-      catch {stores.push({id, name, identity: store.identity, available: false, writable: !!store.write, revision: '', entries: [], reason: 'The store could not be read. Restore its access or original custody; no fallback was selected.'})}
+      try {stores.push({id, name, identity: store.storeIdentity, available: true, writable: !!store.write, ...await store.inspect()})}
+      catch {stores.push({id, name, identity: store.storeIdentity, available: false, writable: !!store.write, revision: '', entries: [], reason: 'The store could not be read. Restore its access or original custody; no fallback was selected.'})}
     }
     const entries: SecretObservation[] = []
     let after = ''
@@ -185,11 +213,11 @@ export class Secrets {
   }
   #resolver(authorized: (name: string, destination: string) => boolean): SecretResolver {
     return Object.freeze({version: this.version, use: async (name: string, destination: string) => {
-      if (!authorized(name, destination)) throw new Error('Secret use is outside this component\'s declared credential scope')
+      if (!authorized(name, destination)) throw new SecretUnavailable('Secret use is outside this component\'s declared credential scope')
       const reference = await this.reference(name)
-      if (!reference) throw new Error(`Secret ${name} is unavailable for destination ${destination}`)
+      if (!reference) throw new SecretUnavailable(`Secret ${name} is unavailable for destination ${destination}`)
       const entry = await this.#store(reference.store, reference.identity).read(reference.item)
-      if (!entry || !entry.uses.includes(destination)) throw new Error(`Secret ${name} is unavailable for destination ${destination}`)
+      if (!entry || !entry.uses.includes(destination)) throw new SecretUnavailable(`Secret ${name} is unavailable for destination ${destination}`)
       if (typeof entry.version !== 'string' || !entry.version || entry.version.length > 512) throw new Error('Secret storage returned no valid value revision')
       return Object.freeze({value: entry.value, version: address({reference, destination, version: entry.version})})
     }})

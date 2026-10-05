@@ -1,6 +1,6 @@
 import {OpenRouterComponent} from '../components/openrouter/component.ts'
 import {AnthropicComponent} from '../components/anthropic/component.ts'
-import {Computer} from '../components/computer/computer.ts'
+import {LocalComputerResource} from '../components/computer/resource.ts'
 import {HttpServiceDriver} from '../composition/http-service.ts'
 import {ProcessServiceDriver} from '../components/computer/service.ts'
 import {workspaceBuildInput} from '../composition/build.ts'
@@ -85,7 +85,7 @@ try {
       let hosting!: Hosting, bindings: readonly Binding[] = []
       const grants = ['get_state', 'set_state', connection, 'connect_service']
       const open = () => compose(`${path}.sqlite`, machine => {
-        hosting = new Hosting(machine, clock, [new HttpServiceDriver(machine, clock), new ProcessServiceDriver(machine, clock, workspace, new Computer({PATH: process.env.PATH ?? ''}, clock))])
+        hosting = new Hosting(machine, clock, [new HttpServiceDriver(machine, clock), new ProcessServiceDriver(machine, clock, workspace, new LocalComputerResource('computer', {PATH: process.env.PATH ?? ''}, clock))])
         bindings = [...catalog.bindings, ...stateTools(machine.state!, 'user'), ...hosting.bindings,
           ...developmentTools(developmentAccess(machine), grants, {calls: 64, steps: 192, concurrency: 2, timeout: 300000}, clock, undefined, workspaceBuildInput(workspace))]
         return bindings

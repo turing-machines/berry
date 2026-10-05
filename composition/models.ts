@@ -23,11 +23,16 @@ export function describeModels(providers: readonly ModelProvider[], selected?: r
 }
 
 export function models(providers: readonly ModelProvider[], keys: ModelKeys, send: typeof fetch, selected?: readonly string[],
-  accounting?: ModelAccounting, preference: readonly string[] = []): ModelCatalog {
-  const data = describeModels(providers, selected), supplied = new Map(providers.map(provider => [provider.id, provider]))
+  accounting?: ModelAccounting, preference: readonly string[] = [], resources: readonly ModelOperationResource[] = []): ModelCatalog {
+  const data = describeModels(providers), supplied = new Map(providers.map(provider => [provider.id, provider]))
+  if (selected) {
+    const ids = new Set([...data.models.map(model => model.connection), ...resources.map(resource => resource.id)])
+    if (new Set(selected).size !== selected.length || selected.some(id => !ids.has(id))) throw new Error('Unknown or duplicate selected model connection')
+  }
   if (new Set(preference).size !== preference.length || preference.some(id => typeof id !== 'string' || !id.trim())) throw new Error('Invalid model preference')
-  const connections: ModelOperationResource[] = []
+  const connections: ModelOperationResource[] = resources.filter(resource => !selected || selected.includes(resource.id))
   for (const descriptor of data.models) {
+    if (selected && !selected.includes(descriptor.connection)) continue
     const provider = supplied.get(descriptor.provider)!
     const connection = provider.connect(descriptor, keys[provider.id], send, new SystemClock())
     if (connection) {

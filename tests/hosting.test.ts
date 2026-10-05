@@ -1,4 +1,4 @@
-import {Computer} from '../components/computer/computer.ts'
+import {LocalComputerResource} from '../components/computer/resource.ts'
 import {HttpServiceDriver} from '../composition/http-service.ts'
 import {ProcessServiceDriver} from '../components/computer/service.ts'
 import { test, type TestContext } from 'node:test'
@@ -36,7 +36,7 @@ async function fixture(t: TestContext, store = new MemoryStore(), native = false
   const workspace = native ? new Workspace(directory) : undefined
   let hosting!: Hosting
   const machine = await compose(store, machine => {
-    hosting = new Hosting(machine, clock, [new HttpServiceDriver(machine, clock), ...(workspace ? [new ProcessServiceDriver(machine, clock, workspace, new Computer({PATH: process.env.PATH ?? ''}, clock))] : [])])
+    hosting = new Hosting(machine, clock, [new HttpServiceDriver(machine, clock), ...(workspace ? [new ProcessServiceDriver(machine, clock, workspace, new LocalComputerResource('computer', {PATH: process.env.PATH ?? ''}, clock))] : [])])
     return [...hosting.bindings, ...stateTools(machine.state!, 'user'), program(() => ({state: null, consume: [], calls: [], result: {status: 'completed', content: []}}))]
   }, 2, {load: compositionLoader(new ModelCatalog([]), ['get_state', 'set_state'], code)})
   const host = new Host(machine, {token: 'x'.repeat(32), entry: {target: 'main', permissions: []}, limits: {calls: 64, steps: 192, concurrency: 2, timeout: 300000}}, clock, [hosting.resource, hosting.scheduleResource])

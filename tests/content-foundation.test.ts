@@ -1,4 +1,4 @@
-import {Computer} from '../components/computer/computer.ts'
+import {LocalComputerResource} from '../components/computer/resource.ts'
 import {HttpServiceDriver} from '../composition/http-service.ts'
 import {ProcessServiceDriver} from '../components/computer/service.ts'
 import {test} from 'node:test'
@@ -153,7 +153,7 @@ export default async (input, tools, context) => {
   assert.equal(readComposition(ref => graph.memory.get(ref), graph.root).routines.length, 2)
   let hosting!: Hosting
   const machine = await compose(new MemoryStore(), machine => {
-    hosting = new Hosting(machine, clock, [new HttpServiceDriver(machine, clock), new ProcessServiceDriver(machine, clock, workspace, new Computer(process.env.SystemRoot ? {SystemRoot: process.env.SystemRoot} : {}, clock))])
+    hosting = new Hosting(machine, clock, [new HttpServiceDriver(machine, clock), new ProcessServiceDriver(machine, clock, workspace, new LocalComputerResource('computer', process.env.SystemRoot ? {SystemRoot: process.env.SystemRoot} : {}, clock))])
     return hosting.bindings
   }, 2, {load: compositionLoader(new ModelCatalog([]), ['start_service'], runtime)})
   t.after(async () => {await hosting.services.close(); await machine.close(); await runtime.close(); await workspace.close(); await rm(directory, {recursive: true, force: true})})

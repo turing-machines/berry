@@ -18,6 +18,212 @@ import {describeModels} from '../composition/models.ts'
 import type {ModelProvider} from '../machine/models/provider.ts'
 import {buildComposition} from '../native/build.ts'
 import type {Json} from '../machine/memory/value.ts'
+import {Resource, type ResourceInterface} from '../machine/resource.ts'
+import type {ComponentSnapshot} from '../machine/components.ts'
+import type {ComponentContribution} from '../components/contracts.ts'
+import type {HostChannel} from '../server/channel.ts'
+
+class SuppliedResource extends Resource {
+  readonly component: string
+  readonly id: string
+  readonly interfaces: readonly ResourceInterface[]
+  constructor(component: string, id: string, identity: string, interfaces = [{name: 'example.read', version: 1}]) {
+    super(identity)
+    this.component = component; this.id = id; this.interfaces = interfaces
+  }
+}
+
+test('component observations derive current resources without persisting an inventory or granting access', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-resource-observation-'))
+  t.after(() => rm(directory, {recursive: true, force: true}))
+  const declaration = join(directory, 'assembly.yaml')
+  await writeFile(declaration, stringify({capabilities: ['word-count'], packages: [{package: 'dynamic@1'}], entry: null, permissions: [],
+    limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
+  const bytes = await buildAssembly(declaration)
+  let current: Resource[] = []
+  const component = new TestComponent<ComponentContribution, []>('dynamic', [], () => ({value: {
+    bind: () => ({value: {bindings: [], get resources() {return current}}}),
+  }}))
+  const host = await new HostComponents(undefined, undefined, assemblyConfiguration(bytes), [{targets: [], component}]).open()
+  const {machine} = await openAssembly(new MemoryStore(), bytes, host, {}, async () => {throw new Error('Unexpected network')}, host.code)
+  t.after(async () => {await host.close(); await machine.close()})
+  const read = async () => await host.channels(machine).find(channel => channel.name === 'components')!.read(new AbortController().signal) as ComponentSnapshot
+  const initial = await read()
+  assert.deepEqual(initial.activation.bindings.find(item => item.id === 'dynamic')!.resources, [])
+  current = [new SuppliedResource('dynamic', 'connection', 'first-session', [{name: 'example.read', version: 1}, {name: 'example.read', version: 2}])]
+  const connected = await read(), observed = connected.activation.bindings.find(item => item.id === 'dynamic')!
+  assert.deepEqual(observed.resources, [{component: 'dynamic', id: 'connection', identity: 'first-session', interfaces: current[0]!.interfaces}])
+  assert.ok(!machine.targets.some(target => target.id === 'connection'), 'Observing a supplied object never creates a callable binding')
+  current = []
+  assert.deepEqual((await read()).activation.bindings.find(item => item.id === 'dynamic')!.resources, [])
+  assert.equal(observed.resources![0]!.identity, 'first-session', 'Earlier observations keep their exact facts')
+  current = [new SuppliedResource('another-component', 'connection', 'wrong-owner')]
+  const invalid = (await read()).activation.bindings.find(item => item.id === 'dynamic')!
+  assert.match(invalid.resourceError!, /Invalid or duplicate supplied resource/)
+  assert.equal(invalid.resources, undefined, 'An invalid observation cannot present stale success')
+  current = [new SuppliedResource('dynamic', 'connection', 'second-session')]
+  const restored = await read()
+  assert.equal(restored.activation.bindings.find(item => item.id === 'dynamic')!.resources![0]!.identity, 'second-session')
+  assert.deepEqual(restored.selections, initial.selections, 'Resource discovery does not rewrite component configuration')
+})
+
+test('resource provenance and interface conflicts refuse component admission and release its bound scope', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-resource-admission-'))
+  t.after(() => rm(directory, {recursive: true, force: true}))
+  const declarations = [
+    {id: 'foreign', resources: [new SuppliedResource('other', 'access', 'foreign')]},
+    {id: 'duplicate', resources: [new SuppliedResource('duplicate', 'access', 'first'), new SuppliedResource('duplicate', 'access', 'second')]},
+    {id: 'invalid', resources: [new SuppliedResource('invalid', 'access', 'invalid', [{name: 'example.read', version: 0}])]},
+  ]
+  const closed: string[] = [], declaration = join(directory, 'assembly.yaml')
+  await writeFile(declaration, stringify({capabilities: ['probe'], packages: declarations.map(item => ({package: item.id + '@1'})), entry: null, permissions: ['probe'],
+    limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
+  const bytes = await buildAssembly(declaration)
+  const host = await new HostComponents(undefined, undefined, assemblyConfiguration(bytes), declarations.map(({id, resources}) => ({targets: ['probe'],
+    component: new TestComponent<ComponentContribution, []>(id, [], () => ({value: {bind: () => ({value: {bindings: [probe], resources}, close: async () => {closed.push(id)}})}})),
+  }))).open()
+  const {machine} = await openAssembly(new MemoryStore(), bytes, host, {}, async () => {throw new Error('Unexpected network')}, host.code)
+  t.after(async () => {await host.close(); await machine.close()})
+  const snapshot = await host.channels(machine).find(channel => channel.name === 'components')!.read(new AbortController().signal) as ComponentSnapshot
+  for (const {id} of declarations) {
+    const observed = snapshot.activation.bindings.find(item => item.id === id)!
+    assert.equal(observed.status, 'failed')
+    assert.match(observed.reason!, /supplied resource/)
+    assert.equal(observed.resources, undefined)
+  }
+  assert.deepEqual(closed, declarations.map(item => item.id))
+  assert.ok(!machine.targets.some(target => target.id === 'probe'))
+  await host.close()
+  assert.equal(closed.length, declarations.length, 'Rejected scope cleanup is not replayed at host close')
+})
+
+test('component admission pins callable contributions and provider facts while resource observations stay live', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-admitted-contributions-'))
+  t.after(() => rm(directory, {recursive: true, force: true}))
+  const declaration = join(directory, 'assembly.yaml'), reads = new Map<string, number>()
+  const once = (name: string) => {const count = (reads.get(name) ?? 0) + 1; reads.set(name, count); return count === 1}
+  const original = describeModels([new OpenRouterComponent()]).models.find(model => model.operation === 'generation')!
+  const descriptor = {...original, connection: 'snapshot-model', provider: 'snapshot'}
+  const provider = {id: 'snapshot', describe() {
+    if (!once('inventory')) throw new Error('Provider inventory was observed after admission')
+    return {models: [descriptor], preference: ['snapshot-model']}
+  }, connect(descriptor) {
+    if (descriptor.operation !== 'generation') throw new Error('Unsupported operation')
+    return new ControlledGeneration(descriptor, {definition: {name: 'generate', description: 'Original model operation'}, prepare: () => null,
+      execute: async () => ({isError: false, content: 'Original model'})})
+  }} satisfies ModelProvider
+  const tool = {definition: {name: 'accepted-tool', description: 'Original admitted operation'},
+    execute: async () => ({isError: false, content: 'Original tool'})}
+  const channel: HostChannel = {name: 'accepted-channel', read: async () => 'Original observation', send: async () => null,
+    async *subscribe() {yield 'Original observation'}}
+  let current: Resource[] = [], closed = 0
+  const bound = {get bindings() {
+    if (!once('bound-bindings')) throw new Error('Bound bindings were read twice')
+    return [{id: 'accepted-bound', version: '1', tool}]
+  }, get channels() {if (!once('bound-channels')) throw new Error('Bound channels were read twice'); return []},
+    get resources() {return current}}
+  const source: ComponentContribution = {
+    get bindings() {if (!once('bindings')) throw new Error('Bindings were read twice'); return [probe, {id: 'accepted-tool', version: '1', tool}]},
+    get channels() {if (!once('channels')) throw new Error('Channels were read twice'); return [channel]},
+    get drivers() {if (!once('drivers')) throw new Error('Drivers were read twice'); return []},
+    get environment() {if (!once('environment')) throw new Error('Environment was read twice'); return {admitted: 'original'}},
+    get providers() {if (!once('providers')) throw new Error('Providers were read twice'); return [provider]},
+    get views() {if (!once('views')) throw new Error('Views were read twice'); return [{id: 'accepted-view', title: 'Accepted view', profile: 'json', resource: channel.name}]},
+    scope(id) {if (!once('scope')) throw new Error('Scope was rebound'); return {id, version: '1', tool}},
+    bind() {return {get value() {if (!once('bound-value')) throw new Error('Bound value was read twice'); return bound}, close: async () => {closed++}}},
+  }
+  const mutate = new TestComponent('mutator', [], () => {
+    tool.execute = async () => ({isError: false, content: 'Replaced tool'})
+    provider.connect = () => {throw new Error('Replaced provider callable')}
+    return {value: {}}
+  })
+  await writeFile(declaration, stringify({capabilities: ['probe', 'accepted-tool', 'accepted-bound', 'accepted-scope'],
+    packages: [{package: 'snapshot@1'}, {package: 'mutator@1'}], entry: null, permissions: ['accepted-tool', 'accepted-bound', 'accepted-scope', 'snapshot-model'],
+    limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
+  const bytes = await buildAssembly(declaration)
+  const workspace = join(directory, 'workspace')
+  await mkdir(workspace)
+  const host = await new HostComponents({workspace, state: join(directory, 'state.sqlite'), environment: {},
+    access: {'accepted-scope': {component: 'snapshot', connections: ['original']}}}, undefined, assemblyConfiguration(bytes), [
+    {targets: ['probe', 'accepted-tool', 'accepted-bound'], component: new TestComponent('snapshot', [], () => ({value: source}))},
+    {targets: [], component: mutate},
+  ]).open()
+  const {machine, assembly} = await openAssembly(new MemoryStore(), bytes, host, {}, async () => {throw new Error('Unexpected network')}, host.code)
+  t.after(async () => {await host.close(); await machine.close()})
+  for (const target of ['accepted-tool', 'accepted-bound', 'accepted-scope']) {
+    const id = await machine.start('probe', {target, args: {}}, [target], {calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 10000})
+    assert.deepEqual(await machine.run(id), {status: 'completed', content: 'Original tool'})
+  }
+  const selected = assembly.catalog.resolve({provider: 'snapshot', id: descriptor.id}, {operation: 'generation', tools: false, structured_output: false})
+  assert.equal((await selected.generation.execute(null, {id: 'original-model', signal: AbortSignal.timeout(5000)})).content, 'Original model')
+  assert.equal(host.environment(machine).get('admitted'), 'original')
+  const read = async () => await host.channels(machine).find(item => item.name === 'components')!.read(AbortSignal.timeout(5000)) as ComponentSnapshot
+  let observation = (await read()).activation.bindings.find(item => item.id === 'snapshot')!
+  assert.equal(observation.status, 'ready')
+  assert.deepEqual(observation.resources!.map(item => item.id), ['snapshot-model'])
+  current = [new SuppliedResource('snapshot', 'connected', 'new-session')]
+  observation = (await read()).activation.bindings.find(item => item.id === 'snapshot')!
+  assert.deepEqual(observation.resources!.map(item => item.id), ['connected', 'snapshot-model'])
+  assert.equal((await read()).activation.views.find(view => view.id === 'accepted-view')!.available, true)
+  assert.equal(await host.channels(machine).find(item => item.name === channel.name)!.read(AbortSignal.timeout(5000)), 'Original observation')
+  assert.ok([...reads.values()].every(count => count === 1), 'Accepted executable fields are read once; dynamic discovery cannot replace them')
+  await host.close()
+  assert.equal(closed, 1)
+})
+
+test('a provider cannot claim another installation while an independent component remains available', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-provider-owner-'))
+  t.after(() => rm(directory, {recursive: true, force: true}))
+  const declaration = join(directory, 'assembly.yaml')
+  let closed = 0
+  const provider: ModelProvider = {id: 'someone-else', describe() {throw new Error('Foreign inventory must not be consulted')}, connect() {throw new Error('Foreign provider must not connect')}}
+  await writeFile(declaration, stringify({capabilities: ['probe'], packages: [{package: 'foreign-provider@1'}, {package: 'healthy@1'}], entry: null,
+    permissions: [], limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
+  const bytes = await buildAssembly(declaration)
+  const host = await new HostComponents(undefined, undefined, assemblyConfiguration(bytes), [
+    {targets: [], component: new TestComponent('foreign-provider', [], () => ({value: {providers: [provider], bind: () => ({value: {bindings: []}, close: async () => {closed++}})}}))},
+    {targets: ['probe'], component: new TestComponent('healthy', [], () => ({value: {bindings: [probe]}}))},
+  ]).open()
+  const {machine, assembly} = await openAssembly(new MemoryStore(), bytes, host, {}, async () => {throw new Error('Unexpected network')}, host.code)
+  t.after(async () => {await host.close(); await machine.close()})
+  const snapshot = await host.channels(machine).find(item => item.name === 'components')!.read(AbortSignal.timeout(5000)) as ComponentSnapshot
+  const refused = snapshot.activation.bindings.find(item => item.id === 'foreign-provider')!
+  assert.equal(refused.status, 'failed')
+  assert.match(refused.reason!, /provider must belong to its supplying component/)
+  assert.equal(snapshot.activation.bindings.find(item => item.id === 'healthy')!.status, 'ready')
+  assert.ok(machine.targets.some(target => target.id === 'probe'))
+  assert.deepEqual(assembly.catalog.resources(), [])
+  assert.equal(closed, 1)
+})
+
+test('a directly supplied model is observed once through its catalog and keeps its accepted owner', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-model-observation-'))
+  t.after(() => rm(directory, {recursive: true, force: true}))
+  const declaration = join(directory, 'assembly.yaml')
+  const original = describeModels([new OpenRouterComponent()]).models.find(model => model.operation === 'generation')!
+  const descriptor = {...original, connection: 'direct-model', provider: 'direct'}
+  const model = new ControlledGeneration(descriptor, {definition: {name: 'generate', description: 'Direct model'}, prepare: () => null,
+    execute: async () => ({isError: false, content: 'Direct reply'})})
+  let current: Resource[] = [model]
+  await writeFile(declaration, stringify({capabilities: [], packages: [{package: 'direct@1'}], entry: null, permissions: ['direct-model'],
+    limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
+  const bytes = await buildAssembly(declaration)
+  const host = await new HostComponents(undefined, undefined, assemblyConfiguration(bytes), [{targets: ['direct-model'],
+    component: new TestComponent('direct', [], () => ({value: {get resources() {return current}}})),
+  }]).open()
+  const {machine, assembly} = await openAssembly(new MemoryStore(), bytes, host, {}, async () => {throw new Error('Unexpected network')}, host.code)
+  t.after(async () => {await host.close(); await machine.close()})
+  const read = async () => (await host.channels(machine).find(item => item.name === 'components')!.read(AbortSignal.timeout(5000)) as ComponentSnapshot)
+    .activation.bindings.find(item => item.id === 'direct')!
+  assert.equal((await read()).resources!.length, 1, 'Contribution and ModelCatalog expose the same actual owner')
+  assert.equal(assembly.catalog.resources()[0], model)
+  current = []
+  assert.equal((await read()).resources![0]!.identity, model.identity, 'Removing a discovery entry cannot replace an admitted callable')
+  current = [new ControlledGeneration(descriptor, {definition: model.definition, prepare: () => null,
+    execute: async () => ({isError: false, content: 'Replacement'})}, {identity: 'other-access'})]
+  assert.match((await read()).resourceError!, /duplicate supplied resource/)
+  assert.equal(assembly.catalog.resources()[0], model, 'A conflicting live description cannot change the pinned model owner')
+})
 
 test('a component cleans partial initialization exactly once without retrying its start', async () => {
   let allocations = 0, disposals = 0
@@ -160,6 +366,7 @@ test('separately granted connection views retain identity when another account i
     return second.run(id)
   }
   assert.deepEqual(await run('mail.personal', {action: 'addresses'}), {status: 'completed', content: {mailboxes: [{id: 'personal', address: 'personal@example.com'}]}})
+  assert.match(JSON.stringify(await run('mail.personal', {action: 'read', mailbox: 'personal', id: 'fixture'})), /credential was unavailable when this resource was activated/)
   assert.match(JSON.stringify(await run('mail.personal', {action: 'read', mailbox: 'other'})), /outside this mail capability/)
   const servers = await run('mcp.docs', {action: 'servers'})
   assert.ok(!JSON.stringify(servers).includes('other'))
@@ -292,14 +499,18 @@ test('a contributed model provider builds and binds without adding a branch to t
     return new ControlledGeneration(descriptor, {definition: {name: 'generate', description: 'Controlled local generation'}, prepare: () => null,
       execute: async () => ({isError: false, content: 'Local reply'})}, {identity: 'controlled-model'})
   }}
-  const host = await new HostComponents(undefined, undefined, {packages: [], capabilities: []}, [{targets: [], component: new TestComponent('local-provider', [], () => ({value: {providers: [provider]}}))}]).open()
+  const host = await new HostComponents(undefined, undefined, {packages: [], capabilities: []}, [{targets: [], component: new TestComponent('local-fixture', [], () => ({value: {providers: [provider]}}))}]).open()
   t.after(() => host.close())
   await writeFile(join(directory, 'assembly.yaml'), stringify({models: {preference: ['local-model']},
-    packages: [{package: 'local-provider@1'}], entry: null, permissions: ['local-model'], limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
+    packages: [{package: 'local-fixture@1'}], entry: null, permissions: ['local-model'], limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
   const bytes = await buildAssembly(join(directory, 'assembly.yaml'))
   const {machine, assembly} = await openAssembly(new MemoryStore(), bytes, host, {}, async () => {throw new Error('Unexpected network')}, host.code)
   t.after(() => machine.close())
   assert.ok(machine.targets.some(target => target.id === 'local-model'))
   const selected = assembly.catalog.resolve({provider: 'local-fixture', id: descriptor.id}, {operation: 'generation', tools: false, structured_output: false})
+  const observed = await host.channels(machine).find(channel => channel.name === 'components')!.read(new AbortController().signal) as ComponentSnapshot
+  assert.deepEqual(observed.activation.bindings.find(item => item.id === 'local-fixture')!.resources,
+    [{component: 'local-fixture', id: descriptor.connection, identity: selected.resource.identity, interfaces: selected.resource.interfaces}])
+  assert.equal(assembly.catalog.resources()[0], selected.resource, 'The management projection uses the actual admitted model owner')
   assert.equal((await selected.generation.execute(null, {id: 'fixture', signal: new AbortController().signal})).content, 'Local reply')
 })

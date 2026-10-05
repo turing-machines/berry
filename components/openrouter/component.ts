@@ -37,6 +37,7 @@ export class OpenRouterComponent extends ModelProviderComponent {
   }
   connect(descriptor: ModelDescriptor, credential: string | undefined, send: typeof fetch, clock: Clock): ModelOperationResource | undefined {
     if (descriptor.provider !== this.id) throw new Error('Model connection belongs to another provider')
+    if (descriptor.operation !== 'generation' && descriptor.operation !== 'classification') throw new Error(`Unsupported provider operation: ${descriptor.provider}/${descriptor.operation}`)
     const selected = this.#credential.resolve(credential)
     if (!selected) return undefined
     const scope = {identity: address({endpoint: descriptor.operation === 'generation' ? OpenRouterGeneration.endpoint : OpenRouterClassification.endpoint,

@@ -18,7 +18,7 @@ import {compose} from '../composition/compose.ts'
 import {ContainerServiceDriver} from '../components/container/driver.ts'
 import {Services} from '../machine/services.ts'
 import {modelServerPackage} from '../components/model-server/package.ts'
-import {InferenceClient} from '../components/model-server/client.ts'
+import {ModelServerClient} from '../components/model-server/client.ts'
 import type {ComponentSnapshot} from '../machine/components.ts'
 import {buildComposition} from '../native/build.ts'
 
@@ -54,11 +54,11 @@ test('a self-contained model image installs through the common package and execu
     .flatMap(name => process.env[name] ? [[name, process.env[name]!]] : []))
   const probe = await compose(new MemoryStore(), [], 1), clock = new SystemClock()
   cleanup.push(() => probe.close())
-  const services = new Services(probe.state!, [new ContainerServiceDriver(new DockerClient(environment), new ComponentAccess(probe, clock, 'container').state, vault, probe.id)])
+  const services = new Services(probe.state!, [new ContainerServiceDriver('container', new DockerClient(environment), new ComponentAccess(probe, clock, 'container').state, vault, probe.id)])
   cleanup.push(() => services.close())
   const started = await services.start('catalog probe', 'container', {image, ...settings}, false, 'catalog-probe', signal)
   assert.equal(started.status, 'running', JSON.stringify(started))
-  const client = new InferenceClient({url, secret: 'MODEL'}, vault)
+  const client = new ModelServerClient({url, secret: 'MODEL'}, vault, (await vault.use('MODEL', url)).version)
   const ready = async (observe?: () => Promise<unknown>) => {
     for (;;) {
       signal.throwIfAborted()

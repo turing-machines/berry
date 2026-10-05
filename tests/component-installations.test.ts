@@ -48,7 +48,8 @@ test('an acquired package uses retained programs, namespaced instances and the e
   class ValueProfile implements ComponentProfile {
     readonly id = 'fixture.value'
     validate(value: Json) {if (typeof value !== 'string') throw new Error('Expected fixture text')}
-    bind(name: string, value: Json, _connections: unknown, _secrets: unknown, ready: () => Promise<void>) {
+    bind(scope: {component: string; id: string}, value: Json, _connections: unknown, _secrets: unknown, ready: () => Promise<void>) {
+      const name = scope.component + '.' + scope.id
       return {value: {id: name, version: 'fixture-value-v1', tool: {definition: {name, description: 'Controlled package value'},
         execute: async () => {await ready(); return {isError: false, content: value}}}}}
     }

@@ -3,6 +3,7 @@ import {ActivityIndicator, Pressable, ScrollView, Text, TextInput, View} from 'r
 import {Ionicons} from '@expo/vector-icons'
 import type {Api} from '../../../shared/api.ts'
 import type {ComponentPackage, ComponentRecord, ComponentRequest, ComponentSnapshot, ComponentReview} from '../../../../machine/components.ts'
+import {componentCapabilities} from '../../../../machine/component-capabilities.ts'
 import type {InstalledComponentView} from '../../../../machine/ui/components.ts'
 import type {Json} from '../../../../machine/memory/value.ts'
 import {useResource} from '../resource.ts'
@@ -222,6 +223,7 @@ function ComponentSetting({api, record, packages, candidate, connected, observat
   const [revision, setRevision] = useState<string>(), [dependencies, setDependencies] = useState<Record<string, string>>()
   const selectedPackage = packages.find(item => item.id === pkg?.id && item.revision === (revision ?? pkg?.revision)) ?? pkg
   const secrets = useResource<SecretsSnapshot>(api, 'secrets', !!selectedPackage?.credentials?.length)
+  const devices = observation?.resources?.filter(resource => 'device' in resource) ?? []
   const exactTrust = trusted ?? (current.selection?.package.revision === selectedPackage?.revision && current.selection?.trusted === true)
   const dependencySelection = Object.fromEntries([...selectedPackage?.dependencies ?? [], ...selectedPackage?.optionalDependencies ?? []].map(role => [role, dependencies?.[role] ?? current.selection?.dependencies[role] ?? (selectedPackage?.dependencies.includes(role) ? role : '')]))
   const request = (configuration?: Json): ComponentRequest => ({package: selectedPackage!.id, revision: selectedPackage!.revision,
@@ -284,6 +286,26 @@ function ComponentSetting({api, record, packages, candidate, connected, observat
     </View>}
     {editing && editing.version !== record.version && <Text style={{color: color.danger}}>The saved selection changed while you were editing. Your draft is preserved; cancel and reload before saving.</Text>}
     {pkg && <>
+      {(devices.length > 0 || observation?.refreshableResources) && <Section title="Supplied resources" description="Observations from this installed component. Availability can change; refreshing grants no access and starts no recording.">
+        {devices.map(({id, device, interfaces}) => <View key={id} style={{gap: 4}}>
+          <Text style={{color: color.ink, fontWeight: '600'}}>{device.observation.name}</Text>
+          <Text style={{color: color.secondary}}>{device.environment.kind}: {device.environment.description}</Text>
+          <Text style={{color: device.withdrawn || device.observation.presence !== 'present' ? color.noticeInk : color.secondary}}>
+            Observed {device.observation.presence} · Permission: {device.observation.permission}{device.withdrawn ? ' · Access withdrawn' : ''}
+          </Text>
+          <Text style={{color: color.secondary}}>Observed at {new Date(device.observation.at).toLocaleString()}</Text>
+          <Text selectable style={{color: color.secondary}}>{interfaces.map(contract => `${contract.name}@${contract.version}`).join(', ')}</Text>
+          {device.observation.locator && <Text selectable style={{color: color.secondary}}>Endpoint: {device.observation.locator}</Text>}
+          <Text style={{color: color.secondary}}>{device.observation.detail}</Text>
+        </View>)}
+        {!observation?.resources?.length && <Text style={{color: color.secondary}}>No resources are currently observed. Refresh to check this component.</Text>}
+        {observation?.refreshableResources && <Button label="Refresh resources" disabled={busy || !connected} onPress={() => {
+          setBusy(true); setError('')
+          void api.resource('components', AbortSignal.timeout(15000), {action: 'refresh-resources', id: record.id})
+            .catch(error => setError(error instanceof Error ? error.message : 'Resource refresh failed; earlier observations may be stale.'))
+            .finally(() => setBusy(false))
+        }} />}
+      </Section>}
       <Section title="Settings" description="Changes take effect after you apply them or reopen the machine.">
         {selectedPackage?.defaults !== undefined && <Text style={{color: color.secondary}}>Unset settings inherit this package's defaults.</Text>}
         {(selectedPackage?.configuration || pkg.release) ? <ConfigurationForm key={selectedPackage!.revision} schema={selectedPackage?.configuration ?? {type: 'object'}} value={configuration} defaults={selectedPackage?.defaults}
@@ -304,9 +326,16 @@ function ComponentSetting({api, record, packages, candidate, connected, observat
       <Text selectable style={{color: color.secondary, lineHeight: 22}}>Instance: {record.id}{'\n'}Package: {pkg.id}{'\n'}Revision: {selectedPackage!.revision}</Text>
       {!!selectedPackage?.presentation && <Text style={{color: color.secondary}}>{selectedPackage.presentation.publisher} · {selectedPackage.presentation.version} · {selectedPackage.presentation.family}</Text>}
       {observation && <Text selectable style={{color: color.secondary, lineHeight: 21}}>Binding: {observation.status}{'\n'}Saved version: {record.version} · Applied version: {observation.appliedVersion}{'\n'}An enabled binding does not verify the external service or model.</Text>}
+      {!!observation?.resources?.length && <View style={{gap: 6}}>
+        <Text style={{color: color.secondary}}>Supplied resources</Text>
+        {observation.resources.map(resource => <Text key={resource.id} selectable style={{color: color.secondary, lineHeight: 21}}>
+          {resource.id}{'\n'}{resource.interfaces.map(contract => `${contract.name}@${contract.version}`).join(', ')}{'\n'}Scope: {resource.identity}
+        </Text>)}
+      </View>}
+      {observation?.resourceError && <Text style={{color: color.danger}}>Resource observation unavailable: {observation.resourceError}</Text>}
       {packages.filter(item => item.id === pkg.id && item.revision !== selectedPackage!.revision).map(item =>
         <Button key={item.revision} label={`Choose revision ${item.revision}`} disabled={busy || !connected} onPress={() => {setSaved(false); setEditing(current); setRevision(item.revision); setTrusted(undefined)}} />)}
-      <Text selectable style={{color: color.secondary, lineHeight: 21}}>Capabilities: {selectedPackage?.capabilities.join(', ') || 'No callable tools declared'}</Text>
+      <Text selectable style={{color: color.secondary, lineHeight: 21}}>Capabilities: {selectedPackage && componentCapabilities(selectedPackage, record.id).join(', ') || 'No callable tools declared'}</Text>
       {Object.entries(dependencySelection).map(([role, id]) => <View key={role} style={{gap: 4}}>
         <Text style={{color: color.secondary}}>{selectedPackage?.dependencies.includes(role) ? 'Required' : 'Optional'}: {role}</Text>
         <TextInput accessibilityLabel={`${record.id} dependency ${role}`} value={id} editable={!busy && connected}
@@ -345,8 +374,8 @@ function ComponentPermissions({api, snapshot, connected}: {api: Api; snapshot: C
   const {color} = useTheme(), selected = snapshot.permissions.selected
   const [draft, setDraft] = useState<{version: number; permissions: readonly string[]}>(), [busy, setBusy] = useState(false), [error, setError] = useState('')
   const current = draft ?? selected
-  const candidates = [...new Set([...selected.permissions, ...snapshot.selections.flatMap(record => record.selection?.package.capabilities
-    .map(name => record.selection!.package.release && !record.selection!.package.execution ? record.id + '.' + name : name) ?? [])])].sort()
+  const candidates = [...new Set([...selected.permissions, ...snapshot.selections.flatMap(record => record.selection
+    ? componentCapabilities(record.selection.package, record.id) : [])])].sort()
   return <View style={{gap: 18}}>
     <Text accessibilityRole="header" style={{color: color.ink, fontSize: 24, fontWeight: '600'}}>Agent access</Text>
     <Text style={{color: color.secondary, lineHeight: 21}}>Choose the tools available to newly prepared agents. Installing a component does not grant access. Apply changes to use these permissions; existing work keeps its original access.</Text>

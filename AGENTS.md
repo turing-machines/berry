@@ -15,6 +15,66 @@ an actual resource, state or lifecycle that cannot reasonably belong to an
 existing owner. The user authorized the full refactor across the subsystem audit,
 with these boundaries and preservation of user state.
 
+Platform terminology review (2026-10-05): the user paused the Resource refactor
+to request an industry/code/paper study and a complete entity dictionary before
+the subsequent refactor. Read [Platform terminology](docs/TERMINOLOGY.md) for
+cross-subsystem meanings, ownership tests and source-audit findings; specialized
+contracts retain their schema/lifecycle authority and Capability composition owns
+the resource/capability refactor sequence. Component and Resource are separate roots; provider,
+driver and adapter are qualified roles, and protocol is an interaction contract.
+Resource.identity denotes implementation-defined access scope, not attested
+continuity of external objects or sessions. No class is required for every noun,
+and no extra registry, wrapper or grant store follows from the glossary.
+The user subsequently resumed implementation and removal of superseded paths.
+Current owner migrations and finite transcription are recorded in
+[Capability composition](docs/CAPABILITY_COMPOSITION.md#18-current-resource-owners-and-finite-transcription);
+research alone does not certify code, and the record's evidence limits still apply.
+The follow-up captures callable/provider admission once, projects model owners
+from ModelCatalog, and supports installation-relative host declarations through
+`machine/component-capabilities.ts`. The initial finite Windows slice used
+AudioCaptureResource; the subsequent device follow-up below replaces that live
+owner with per-device access. An accepted capture is a bounded use, never an
+installed DeviceComponent. Keep original packet observations and partial bytes;
+stop, drain and History admission are separate facts. See the
+[follow-up record](docs/CAPABILITY_COMPOSITION.md#19-composed-audio-admission-and-delivery)
+and `components/audio/README.md`. Controlled audio and remote-job witnesses do not
+establish physical microphone quality or a production external job service.
+The [documentation map](docs/README.md) assigns current contract owners and
+classifies dated research/audits. The glossary's coverage assessment is the
+semantic baseline for the inventoried platform, not certification of unfinished
+code or future device/stream/federation contracts. Preserve dated evidence;
+update a law at its owner and link it from overviews instead of duplicating plans.
+
+Device architecture re-audit (2026-10-05): the user requires platform-agnostic
+device contracts for Windows, Linux, macOS and other supported hosts. Host OS
+and host/client/remote device location are separate axes. Read
+[Devices](docs/DEVICES.md) for the `Device extends Resource` boundary,
+distinct from backing equipment, installed Component and opened use. It is not
+an abstract Component subtype. The authorized follow-up implements this Device
+base, finite NativeAudioDevice ownership and independent WASAPI/ALSA helpers.
+DeviceReference.instance denotes a supplied object's lifetime, not physical
+incarnation. Discovery and explicit management refresh share supplier-owned
+objects; loss/withdrawal never revives an old reference. Keep native APIs inside
+concrete components; discovery does not admit executable bindings or grant use.
+Do not add a parallel DeviceResource, mandatory DeviceComponent superclass,
+second inventory or forwarding provider. Capability composition owns the only
+ordered follow-up; the linked research records primary-source evidence and limits.
+Platform conditions in package configuration resolve at construction and persist
+as concrete selections. macOS capture, live client/remote integrations, physical
+hardware fault acceptance and continuous streams remain unclaimed by this slice.
+
+Audio execution follow-up (2026-10-05): finite capture, continuous acquisition and
+stateful ASR are distinct contracts. ALSA drain/EAGAIN requires observed stopped
+state; cleanup drop may confirm stop without confirming drain. Reject contradictory
+native receipts rather than invent completion. `bundles/audio-capture` composes
+the existing finite capture and transcription operations, retaining original
+outcomes and refusing ASR on incomplete or reported-gapped capture without retry.
+This is bundle policy, not a restriction on every agent. The isolated
+`evals/scenarios/audio-native.ts` uses real ALSA software input and actual local
+Parakeet with retained bytes, exact model revision and independent text grading;
+it proves neither physical microphone behavior nor continuous recording. See
+[the execution record](docs/CAPABILITY_COMPOSITION.md#21-audio-execution-research-and-finite-asr-acceptance).
+
 ## Persistent language rule
 
 User reaffirmed on 2026-09-30: **all authored project content must be in English**,
@@ -1990,8 +2050,9 @@ the next explicit user message can continue retained state in a new execution.
 Read [MANIFESTO.md](MANIFESTO.md) for the standing design convictions and
 [PRODUCT_FRAME.md](PRODUCT_FRAME.md) for the accepted product scope and vocabulary.
 [PRODUCT_HYPOTHESIS.md](PRODUCT_HYPOTHESIS.md) records market and business hypotheses.
-Use [Resources](docs/RESOURCES.md) for the computer capabilities and lifetimes
-beneath agents and [Bundles](docs/BUNDLES.md) for source build and installation.
+Use [Resources](docs/RESOURCES.md) for the operational Resource root,
+[Lifecycles](docs/LIFECYCLES.md) for native lifecycle observations, and
+[Bundles](docs/BUNDLES.md) for content preparation and software membership.
 Use [docs/IMPLEMENTATION_REFERENCE.md](docs/IMPLEMENTATION_REFERENCE.md) for the
 current design baseline and [docs/HISTORY.md](docs/HISTORY.md) for the selected
 history model and recording contract. Model descriptors, settings, selection,
@@ -2174,10 +2235,11 @@ Changes to their allowed dependencies belong in `scripts/arch-check.ts`.
 | `PRODUCT_FRAME.md` | Accepted product scope, agents and libraries, user journeys, and the meta-harness framing. |
 | `PRODUCT_HYPOTHESIS.md` | Adoption, competitive, validation, and business hypotheses within the product frame. |
 | `docs/DIRECTION.md` | Long-term open-machine thesis, IBM PC analogy and its limits, architectural decision criteria, and primary evidence. |
-| `docs/` | New implementation references, selected design contracts, and supporting reviews. |
-| `docs/RESOURCES.md` | Resource foundation, agent and host lifetimes, and proposed scenario witnesses. |
+| `docs/` | Governing contracts, current maps and dated evidence, classified in `docs/README.md`. |
+| `docs/TERMINOLOGY.md` | Shared meanings, entity/value/role/contract distinctions, ownership and coverage audit. |
+| `docs/RESOURCES.md` | Independent Resource root, access identity/provenance, specialized interfaces and ownership invariants. |
 | `docs/EXTERNAL_HARNESSES.md` | Revisable reference for deferred harness integration: inspected kagent mechanisms, proposed Berry boundaries, and future acceptance scenarios; not a delivered API. |
-| `docs/BUNDLES.md` | Shared graph-closure serialization and its build, exchange, startup, installation and activation requirements, with legacy evidence and current gaps. |
+| `docs/BUNDLES.md` | Shared graph-closure serialization, content exchange, loading, preparation and software membership; component activation is separate. |
 | `docs/CONTENT.md` | Generic addressed reads, retained context references, native interface projection, grants and recovery. |
 | `machine/` | Machine facade, Control, execution contracts, immutable graph memory and bundles, History, bounded message ports and live subscriptions, model catalog/operation contracts, and explicit context selection. |
 | `machine/memory/` | Generic immutable values, explicit references, graph linking, shared closure traversal, bounded value cache and canonical bundle encoding, independent of execution and History. |

@@ -4,12 +4,14 @@ import {mkdtemp, rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {SecretVault} from './fixtures/secrets.ts'
-import {InferenceClient, InferenceRefusal} from '../components/model-server/client.ts'
-import {InferenceTranscription} from '../components/model-server/transcription.ts'
+import {ModelServerClient} from '../components/model-server/client.ts'
+import {ModelServerTranscription} from '../components/model-server/transcription.ts'
 import {modelServerPackage} from '../components/model-server/package.ts'
 import {TranscriptionProfile} from '../components/model-server/profile.ts'
 import {readComponentPackage} from '../components/package.ts'
 import {buildDirectory} from '../adapters/workspace/directory.ts'
+import {ModelCatalog} from '../machine/models/catalog.ts'
+import {ModelResource, TranscriptionResource} from '../machine/models/resource.ts'
 
 test('a model connection refuses changed contracts before dispatch and never retries a missing inference result', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-model-contract-'))
@@ -30,20 +32,26 @@ test('a model connection refuses changed contracts before dispatch and never ret
     return Response.json({model: 'speech', revision: 'v1', operation: 'transcription',
       output: {samples: mode === 'invalid' ? 321 : 320, text: 'Controlled transcript'}, usage: {audioSeconds: 320 / 16000}})
   }
-  const transcription = new InferenceTranscription(new InferenceClient({url, secret: 'MODEL'}, vault, request), 'speech', 'v1')
+  const transcription = new ModelServerTranscription('server', 'speech', new ModelServerClient({url, secret: 'MODEL'}, vault, (await vault.use('MODEL', url)).version, request), 'speech', 'v1')
+  assert.ok(transcription instanceof ModelResource && transcription instanceof TranscriptionResource)
+  assert.equal('context_length' in transcription.descriptor, false)
+  const binding = new ModelCatalog([transcription]).bindings[0]!
+  assert.ok('tool' in binding)
   const signal = new AbortController().signal
-  await assert.rejects(transcription.transcribe('AA==', signal), InferenceRefusal)
+  const transcribe = (pcm16: string) => binding.tool.execute({pcm16}, {id: 'transcription-' + mode, signal})
+  assert.deepEqual(await transcribe('AA=='), {isError: true, content: {error: {type: 'invalid_audio',
+    message: 'Supply one nonempty mono PCM16 segment of at most 15 seconds at 16000 Hz; segment longer recordings in the composition'}}})
   assert.equal(catalogs, 0, 'Invalid audio is refused without network access')
   mode = 'changed'
-  await assert.rejects(transcription.transcribe(pcm16, signal), /no computation was submitted/)
+  assert.match(JSON.stringify((await transcribe(pcm16)).content), /no computation was submitted/)
   assert.equal(submissions.length, 0)
   mode = 'ready'
-  assert.deepEqual(await transcription.transcribe(pcm16, signal), {model: 'speech', revision: 'v1', samples: 320, text: 'Controlled transcript'})
+  assert.deepEqual(await transcribe(pcm16), {isError: false, content: {model: 'speech', revision: 'v1', samples: 320, text: 'Controlled transcript', usage: {audioSeconds: 0.02}}})
   assert.deepEqual(submissions[0], {model: 'speech', revision: 'v1', operation: 'transcription', input: {pcm16}})
   mode = 'invalid'
-  await assert.rejects(transcription.transcribe(pcm16, signal), /did not match the submitted segment/)
+  await assert.rejects(transcribe(pcm16), /did not match the submitted segment/)
   mode = 'missing'
-  await assert.rejects(transcription.transcribe(pcm16, signal), /computation may have run/)
+  await assert.rejects(transcribe(pcm16), /computation may have run/)
   assert.equal(submissions.length, 3, 'Neither invalid nor missing results are replayed')
 })
 

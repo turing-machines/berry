@@ -7,7 +7,7 @@ import {pathToFileURL} from 'node:url'
 import {stringify} from 'yaml'
 import {buildAssembly, assemblyConfiguration, openAssembly} from '../composition/assembly.ts'
 import {HostComponents} from '../composition/components.ts'
-import {Distribution} from '../composition/distribution.ts'
+import {Distribution, readPackageRequests} from '../composition/distribution.ts'
 import {ComponentManager} from '../machine/components.ts'
 import {mergeConfiguration} from '../utils/object.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
@@ -17,6 +17,25 @@ import type {Machine} from '../machine/machine.ts'
 const limits = {calls: 4, steps: 12, concurrency: 1, timeout: 10000}
 const noNetwork: typeof fetch = async () => {throw new Error('Configuration tests never dispatch external requests')}
 const signal = () => AbortSignal.timeout(10000)
+
+test('host platform conditions resolve to concrete packages without a runtime vendor dispatcher', async t => {
+  const packages = [{package: 'berry/web@2'}, {package: 'berry/windows-audio@2', id: 'microphone', platforms: ['win32']},
+    {package: 'berry/alsa-audio@1', id: 'microphone', platforms: ['linux']}]
+  assert.deepEqual(readPackageRequests(packages, 'darwin'), [{package: 'berry/web@2'}])
+  assert.deepEqual(readPackageRequests(packages, 'win32'), [{package: 'berry/web@2'}, {package: 'berry/windows-audio@2', id: 'microphone'}])
+  assert.deepEqual(readPackageRequests(packages, 'linux'), [{package: 'berry/web@2'}, {package: 'berry/alsa-audio@1', id: 'microphone'}])
+  assert.throws(() => readPackageRequests([{package: 'vendor/device@1', platforms: []}]), /platforms/)
+  assert.throws(() => readPackageRequests([{package: 'vendor/device@1', platforms: ['linux', 'linux']}]), /platforms/)
+  assert.throws(() => readPackageRequests(packages), /assembly construction/, 'Editing a running machine requires a concrete selection')
+  const directory = await mkdtemp(join(tmpdir(), 'berry-device-platform-'))
+  t.after(() => rm(directory, {recursive: true, force: true}))
+  const file = join(directory, 'assembly.yaml')
+  await writeFile(file, stringify({packages, capabilities: [], entry: null, permissions: [], limits}))
+  const compiled = assemblyConfiguration(await buildAssembly(file, 'win32'))
+  assert.deepEqual(compiled.packages.map(({package: selected}) => selected), ['berry/web@2', 'berry/windows-audio@2'])
+  assert.ok(compiled.packages.every(request => !('platforms' in request)), 'The retained assembly records an exact platform selection')
+  assert.equal(compiled.packages[1]!.id, 'microphone', 'A portable consumer can keep one configured supplier name across host distributions')
+})
 
 test('package defaults merge with overrides while State retains only the explicit values', async t => {
   const machine = await compose(new MemoryStore(), [], 1)

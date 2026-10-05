@@ -2,9 +2,9 @@ import type { Clock } from '../../machine/control/clock.ts'
 import type { Tool, ToolResult } from '../../machine/control/tool.ts'
 import { address, digest, encode } from '../../machine/memory/value.ts'
 import { Workspace, Refusal } from '../../adapters/workspace/workspace.ts'
-import type { ProcessHandle } from './contract.ts'
-import {Computer} from './computer.ts'
-import type {Environment} from '../../adapters/secrets/environment.ts'
+import type { ProcessHandle } from '../../machine/computer.ts'
+import type {CommandComputer} from './contract.ts'
+import type {Environment} from '../../machine/secrets.ts'
 
 type Invocation = Parameters<Tool['execute']>[1]
 export type Command = Readonly<{ command: string; args?: readonly string[]; cwd?: string; environment?: Environment; timeout?: number; yield_time_ms?: number }>
@@ -19,7 +19,7 @@ export class Processes {
   get runtime() {return this.#computer.runtime}
   get description() {return this.#computer.description}
   readonly #workspace: Workspace
-  readonly #computer: Computer
+  readonly #computer: CommandComputer
   readonly #clock: Clock
   readonly #sessions = new Map<string, Session>()
   readonly #recovering = new Map<string, Promise<Session>>()
@@ -29,7 +29,7 @@ export class Processes {
   #closed = false
   #starting = 0
 
-  constructor(workspace: Workspace, environment: Readonly<Record<string, string>>, clock: Clock, computer = new Computer(environment, clock)) {
+  constructor(workspace: Workspace, clock: Clock, computer: CommandComputer) {
     this.#workspace = workspace
     this.#computer = computer
     this.#clock = clock

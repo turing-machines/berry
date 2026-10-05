@@ -6,11 +6,13 @@ import { validateValue, validateInput } from '../control/tool-definition.ts'
 import type { Binding } from '../control/step.ts'
 import type { Generation } from './generation.ts'
 import type { Classification } from './classification.ts'
+import type {Transcription, TranscriptionInput} from './transcription.ts'
 import {supportsToolChoice, type ToolChoiceMode} from './tool-choice.ts'
 import {readRequest, requestSchema} from './request.ts'
 import type {Tool} from '../control/tool.ts'
-import {type ModelDescriptor, type GenerationDescriptor, type ClassificationDescriptor, validateToolChoiceModes} from './descriptor.ts'
-import {GenerationResource, ClassificationResource, modelBindingVersion, type ModelOperationResource} from './resource.ts'
+import {ModelConstraintError} from './constraints.ts'
+import {type ModelDescriptor, type GenerationDescriptor, type ClassificationDescriptor, type TranscriptionDescriptor, validateToolChoiceModes} from './descriptor.ts'
+import {GenerationResource, ClassificationResource, TranscriptionResource, isModelOperationResource, modelBindingVersion, type ModelOperationResource} from './resource.ts'
 
 export type ModelSelection = Readonly<{
   provider?: string
@@ -31,13 +33,16 @@ export type ModelSelection = Readonly<{
 // accounting. They own neither a second connection nor another resource registry.
 export type GenerationBinding = Readonly<{resource: GenerationResource; descriptor: GenerationDescriptor; identity: string; generation: Generation}>
 export type ClassificationBinding = Readonly<{resource: ClassificationResource; descriptor: ClassificationDescriptor; identity: string; classification: Classification}>
-export type ModelBinding = GenerationBinding | ClassificationBinding
+export type TranscriptionBinding = Readonly<{resource: TranscriptionResource; descriptor: TranscriptionDescriptor; identity: string; transcription: Transcription}>
+export type TextModelBinding = GenerationBinding | ClassificationBinding
+export type ModelBinding = TextModelBinding | TranscriptionBinding
 
 export interface ModelAccounting {
   bind(descriptor: ModelDescriptor, operation: Tool): Tool
 }
-type Needs = Readonly<{ operation: 'generation'; tools: boolean; structured_output: boolean; tool_choice?: ToolChoiceMode }> | Readonly<{ operation: 'classification' }>
-  | Readonly<{operation?: ModelDescriptor['operation']; tools: boolean; structured_output: boolean; tool_choice?: ToolChoiceMode}>
+type TextNeeds = Readonly<{ operation: 'generation'; tools: boolean; structured_output: boolean; tool_choice?: ToolChoiceMode }> | Readonly<{ operation: 'classification' }>
+  | Readonly<{operation?: 'generation' | 'classification'; tools: boolean; structured_output: boolean; tool_choice?: ToolChoiceMode}>
+type Needs = TextNeeds | Readonly<{operation: 'transcription'}>
 
 export class ModelCatalog {
   readonly #connections: readonly ModelBinding[]
@@ -46,7 +51,7 @@ export class ModelCatalog {
   constructor(resources: readonly ModelOperationResource[], preference: readonly string[] = [], accounting?: ModelAccounting) {
     const ids = new Set<string>()
     this.#connections = resources.map(resource => {
-      if (!(resource instanceof GenerationResource) && !(resource instanceof ClassificationResource)) throw new Error('Catalog requires a model resource implementation')
+      if (!isModelOperationResource(resource)) throw new Error('Catalog requires a model resource implementation')
       const d = resource.descriptor
       if (ids.has(d.connection)) throw new Error('Duplicate model connection')
       ids.add(d.connection)
@@ -74,14 +79,37 @@ export class ModelCatalog {
           return recover(...args)
         }} : {}) })
       return Object.freeze({ resource, descriptor: d, identity: resource.identity, ...(resource instanceof GenerationResource
-        ? { generation: configured } : { classification: configured }) }) as ModelBinding
+        ? { generation: configured } : resource instanceof ClassificationResource ? { classification: configured } : {transcription: configured}) }) as ModelBinding
     })
     if (new Set(preference).size !== preference.length || preference.some(id => !ids.has(id))) throw new Error('Invalid model preference')
     this.#preference = Object.freeze([...preference])
   }
 
+  resources(): readonly ModelOperationResource[] {return Object.freeze(this.#connections.map(connection => connection.resource))}
+
   get bindings(): readonly Binding[] {
     return this.#connections.map(connection => {
+      if ('transcription' in connection) {
+        const operation = connection.transcription
+        const prepare = (args: unknown) => {
+          validateInput(operation.definition, args)
+          return operation.prepare(args as TranscriptionInput, connection.descriptor.defaults)
+        }
+        return {id: connection.descriptor.connection, version: modelBindingVersion(connection), tool: {...operation,
+          execute: async (args: unknown, call: Parameters<Tool['execute']>[1]) => {
+            let request: Json
+            try {request = prepare(args)} catch (error) {
+              if (!(error instanceof ModelConstraintError)) throw error
+              return {isError: true, content: error.content}
+            }
+            return operation.execute(request, call)
+          },
+          ...(operation.recover ? {recover: async (args: unknown, call: Parameters<Tool['execute']>[1]) => {
+            let request: Json
+            try {request = prepare(args)} catch (error) {if (error instanceof ModelConstraintError) return undefined; throw error}
+            return operation.recover!(request, call)
+          }} : {})}}
+      }
       const operation = 'generation' in connection ? connection.generation : connection.classification
       return { id: connection.descriptor.connection, version: modelBindingVersion(connection),
       ...('port' in connection.descriptor ? { port: connection.descriptor.port } : {}),
@@ -104,7 +132,7 @@ export class ModelCatalog {
   describe(connections: ReadonlySet<string>): Readonly<{ models: readonly (ModelDescriptor & {admission?: Json})[]; preference: readonly string[] }> {
     return immutable({
       models: this.#connections.filter(item => connections.has(item.descriptor.connection)).map(item => {
-        const d = item.descriptor, operation = 'generation' in item ? item.generation : item.classification
+        const d = item.descriptor, operation = 'generation' in item ? item.generation : 'classification' in item ? item.classification : item.transcription
         return {...d, ...(d.operation === 'generation' ? {tool_choice: d.tools ? d.tool_choice ?? ['auto', 'none'] as const : []} : {}),
           ...(operation.admission === undefined ? {} : {admission: operation.admission})}
       })
@@ -115,6 +143,8 @@ export class ModelCatalog {
 
   resolve(selection: ModelSelection, needs: Extract<Needs, { operation: 'generation' }>, connections?: ReadonlySet<string>): GenerationBinding & { settings: Readonly<Record<string, Json>> }
   resolve(selection: ModelSelection, needs: Extract<Needs, { operation: 'classification' }>, connections?: ReadonlySet<string>): ClassificationBinding & { settings: Readonly<Record<string, Json>> }
+  resolve(selection: ModelSelection, needs: Extract<Needs, {operation: 'transcription'}>, connections?: ReadonlySet<string>): TranscriptionBinding & {settings: Readonly<Record<string, Json>>}
+  resolve(selection: ModelSelection, needs: TextNeeds, connections?: ReadonlySet<string>): TextModelBinding & {settings: Readonly<Record<string, Json>>}
   resolve(selection: ModelSelection, needs: Needs, connections?: ReadonlySet<string>): ModelBinding & { settings: Readonly<Record<string, Json>> }
   resolve(selection: ModelSelection, needs: Needs, connections?: ReadonlySet<string>): ModelBinding & { settings: Readonly<Record<string, Json>> } {
     validateSelection(selection)
@@ -124,6 +154,7 @@ export class ModelCatalog {
     const unavailable: Json[] = []
     for (const connection of this.#connections) {
       const d = connection.descriptor
+      if ('tools' in needs && d.operation === 'transcription') continue
       if (needs.operation !== undefined && d.operation !== needs.operation) continue
       const reasons: string[] = []
       if (provider !== undefined && (d.provider !== provider || d.id !== id)) reasons.push('provider/id do not match')
@@ -139,7 +170,7 @@ export class ModelCatalog {
         if (select.output_modalities?.some(m => !d.output_modalities.includes(m))) reasons.push('output modalities do not match')
         if (select.supported_parameters?.some(p => p === 'tools' ? d.operation !== 'generation' || !d.tools : !Object.hasOwn(d.settings.properties ?? {}, p))) reasons.push('required parameters are unsupported')
         if (select.tool_choice?.some(mode => d.operation !== 'generation' || !d.tools || !supportsToolChoice(d.tool_choice, mode))) reasons.push('required tool_choice modes are unsupported')
-        if (select.context_length && d.context_length < select.context_length.minimum) reasons.push('context capacity is below the required minimum')
+        if (select.context_length && (!('context_length' in d) || d.context_length < select.context_length.minimum)) reasons.push('context capacity is unavailable or below the required minimum')
       }
       const settings = immutable({ ...d.defaults, ...overrides }) as Readonly<Record<string, Json>>
       try {
@@ -152,7 +183,7 @@ export class ModelCatalog {
       if (connections && !connections.has(d.connection)) { if (!reasons.length) denied = true; continue }
       if (reasons.length) {
         unavailable.push({provider:d.provider, id:d.id, interaction:d.interaction, input_modalities:d.input_modalities,
-          output_modalities:d.output_modalities, context_length:d.context_length, settings:d.settings, defaults:d.defaults,
+          output_modalities:d.output_modalities, ...('context_length' in d ? {context_length:d.context_length} : {}), settings:d.settings, defaults:d.defaults,
           ...(d.operation === 'generation' ? {tool_choice: d.tool_choice ?? ['auto', 'none']} : {}), reasons})
       } else candidates.push({ ...connection, settings })
     }
@@ -167,7 +198,8 @@ export class ModelCatalog {
 }
 
 export const modelSelectionFields = Object.freeze(['operation', 'interaction', 'input_modalities', 'output_modalities', 'supported_parameters', 'tool_choice', 'context_length'])
-export const modelOperations = Object.freeze(['generation', 'classification'])
+export const textModelOperations = Object.freeze(['generation', 'classification'])
+export const modelOperations = Object.freeze([...textModelOperations, 'transcription'])
 export const modelInteractions = Object.freeze(['request', 'stream'])
 
 export function validateSelection(value: ModelSelection): void {

@@ -3,7 +3,7 @@ import {lstat, mkdir, mkdtemp, open, readFile, rename, rm} from 'node:fs/promise
 import {join, resolve} from 'node:path'
 import {isObject} from '../../utils/object.ts'
 import {address} from '../../machine/memory/value.ts'
-import type {SecretStore, SecretStoreSnapshot, SecretKeyProtection, SecretWrite, SecretValue, SecretRead} from '../../machine/secrets.ts'
+import {SecretStore, type SecretStoreSnapshot, type SecretKeyProtection, type SecretWrite, type SecretValue, type SecretRead} from '../../machine/secrets.ts'
 
 type Entry = SecretValue
 type Entries = Record<string, Entry>
@@ -11,18 +11,20 @@ type Entries = Record<string, Entry>
 // This custody boundary is outside History and workspace. One authenticated
 // encrypted file owns values and their exact destination grants; no cache can
 // keep a revoked or rotated value alive for a later launch.
-export class SecretVault implements SecretStore {
+export class SecretVault extends SecretStore {
   readonly directory: string
-  readonly identity: string
   readonly #protection: SecretKeyProtection | undefined
   #opening: Promise<void> | undefined
   #closed = false
-  constructor(directory: string, protection?: SecretKeyProtection) {
+  constructor(component: string, directory: string, protection?: SecretKeyProtection) {
+    // Preserve retained reference namespaces. A resolved directory identifies
+    // configured access, not the particular vault/key currently stored there.
+    super(component, 'store', address({implementation: 'sealed-secrets-v1', directory: resolve(directory)}))
     this.#protection = protection
     this.directory = resolve(directory)
-    this.identity = address({implementation: 'sealed-secrets-v1', directory: this.directory})
   }
 
+  // Already admitted atomic operations can finish; custody is never removed.
   close(): void {this.#closed = true}
   async open(): Promise<void> {
     if (this.#closed) throw new Error('Secret store is closed')

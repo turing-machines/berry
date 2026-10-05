@@ -86,13 +86,13 @@ function validateConfiguration(data: Pick<Declaration, 'entry' | 'startup' | 'pe
   if (new Set(ids).size !== ids.length) throw new Error('Duplicate machine package instance')
 }
 
-export async function buildAssembly(path: string): Promise<Uint8Array> {
+export async function buildAssembly(path: string, platform: string = process.platform): Promise<Uint8Array> {
   const data = immutable(parseYaml(readFileSync(path, 'utf8'), 'Invalid assembly YAML')) as Declaration
   if (!isObject(data)
     || Object.keys(data).some(key => !['models', 'capabilities', 'packages', 'entry', 'startup', 'permissions', 'limits'].includes(key))
     || data.capabilities !== undefined && !strings(data.capabilities)) throw new Error('Invalid assembly declaration')
-  const requests = readPackageRequests(data.packages ?? [])
-  validateConfiguration(data)
+  const requests = readPackageRequests(data.packages ?? [], platform)
+  validateConfiguration({...data, packages: requests})
   if (data.models !== undefined) readModelPolicy(data.models)
 
   const memory = new Memory()
@@ -254,7 +254,9 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
     const activeProviders = 'bind' in installed ? installed.activeProviders?.(machine) ?? [] : []
     const currentEnvironment = new Map([...snapshot, ...('bind' in installed ? installed.environment?.(machine) ?? [] : [])])
     const usage = new Usage(machine.state!, machine.revision, budgetUSD)
-    const catalog = models(activeProviders, keys, send, undefined, usage, content.modelPolicy.preference)
+    const suppliedModels = 'bind' in installed ? installed.admittedModels?.(machine) ?? [] : []
+    const catalog = models(activeProviders, keys, send, undefined, usage, content.modelPolicy.preference, suppliedModels)
+    if ('bind' in installed) installed.observeModels?.(machine, catalog)
     const external = new Set([...supplied.filter(binding => 'tool' in binding).map(binding => binding.id), ...catalog.bindings.map(binding => binding.id)])
     const permissions = ceiling.filter(id => external.has(id) && !developmentNames.includes(id))
     const tools = data.capabilities.some(id => developmentNames.includes(id))

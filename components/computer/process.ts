@@ -5,7 +5,7 @@ import type { Clock } from '../../machine/control/clock.ts'
 import { Refusal } from '../../adapters/workspace/workspace.ts'
 
 type Fragment = Readonly<{ stream: 'stdout' | 'stderr'; text: string }>
-import type {Launch} from './contract.ts'
+import type {Launch} from '../../machine/computer.ts'
 // A live host handle and bounded observations. Accepted calls remain in History.
 export class Process {
   readonly ready: Promise<void>

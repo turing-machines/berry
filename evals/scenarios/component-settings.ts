@@ -87,6 +87,19 @@ export default scenario({id: 'component-settings', version: '1', boundary: 'cont
     await open(); await connect()
     assert.deepEqual(await page.getByTestId('settings-tabs').getByRole('button').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))), ['General', 'Components', 'Secrets'])
     assert.equal(await page.getByRole('button', {name: 'API keys & credentials', exact: true}).count(), 0, 'Components has no duplicate secrets management page')
+    const resourceObservation = (await read()).activation.bindings.find(item => item.id === 'vault')!
+    assert.equal(resourceObservation.status, 'ready')
+    const custody = resourceObservation.resources![0]!
+    assert.equal(custody.component, 'vault')
+    assert.deepEqual(custody.interfaces, [{name: 'berry.secret-store', version: 1}])
+    await page.getByRole('button', {name: 'Configure vault', exact: true}).click()
+    await page.getByRole('button', {name: 'Advanced', exact: true}).click()
+    await page.getByText('Supplied resources', {exact: true}).waitFor()
+    await page.getByText('berry.secret-store@1', {exact: false}).waitFor()
+    await page.getByText('Scope: ' + custody.identity, {exact: false}).waitFor()
+    await context.evidence.json('supplied-resource', resourceObservation)
+    await context.evidence.save('supplied-resource.png', await page.screenshot({fullPage: true}), 'image/png')
+    await page.getByRole('button', {name: 'Back to components', exact: true}).click()
     await page.getByRole('button', {name: 'Secrets', exact: true}).click()
     await page.getByText('OPENROUTER_API_KEY', {exact: true}).waitFor()
     assert.equal(await page.getByText('imported.openrouter', {exact: true}).count(), 0)
@@ -271,7 +284,8 @@ export default class Reader extends Component {
     const permission = (await read()).permissions.selected
     await api!.resource('components', context.signal, {action: 'permissions', version: permission.version, permissions: [...permission.permissions, 'independent.read']})
     await disconnect(); await close(); await open(); await connect()
-    const source = buildComposition([{path: 'reader.md', content: '---\nname: reader\ndescription: Inspect independently provided data\nlanguage: javascript\ntools: [independent.read]\n---\nexport default (_, tools) => tools["independent.read"]()\n'}], 'reader', [], ['independent.read'])
+    const source = packageBundle(buildComposition([{path: 'reader.md', content: '---\nname: reader\ndescription: Inspect independently provided data\nlanguage: javascript\ntools: [independent.read]\n---\nexport default (_, tools) => tools["independent.read"]()\n'}], null, ['reader'], ['independent.read']),
+      {name: 'fixture/component-reader', version: 'one'}, {reader: {title: 'reader', description: 'Inspect independently provided data', entry: 'reader'}})
     const sourceRoot = await api!.admit(source, context.signal), prepared = await api!.prepare(sourceRoot, ['independent.read'], context.signal)
     const first = await api!.selectInstallation('first-reader', 0, prepared.root, context.signal)
     const second = await api!.selectInstallation('second-reader', 0, prepared.root, context.signal)
@@ -306,13 +320,13 @@ export default class Reader extends Component {
     await context.evidence.save('resource-update.png', await page.screenshot({fullPage: true}), 'image/png')
     assert.deepEqual(errors, [])
     await context.evidence.save('removed', Buffer.from(JSON.stringify(removed)), 'application/json')
-    await context.evidence.json('result', {installed: true, nestedSettings: desired, applied: true, removed: true, secretNames: true, resourceUpdate: true, progressiveDisclosure: true, search: true, draftPreserved: true, removalConfirmed: true, narrowLayout: true, inferenceCalls: 0})
+    await context.evidence.json('result', {installed: true, nestedSettings: desired, applied: true, removed: true, secretNames: true, resourceUpdate: true, suppliedResources: true, progressiveDisclosure: true, search: true, draftPreserved: true, removalConfirmed: true, narrowLayout: true, inferenceCalls: 0})
   },
   graders: [{id: 'component-settings', version: '1', required: true, async assess(evidence) {
-    const result = await evidence.json<{installed: boolean; applied: boolean; removed: boolean; secretNames: boolean; resourceUpdate: boolean; inferenceCalls: number}>('result')
+    const result = await evidence.json<{installed: boolean; applied: boolean; removed: boolean; secretNames: boolean; resourceUpdate: boolean; suppliedResources: boolean; inferenceCalls: number}>('result')
     const errors = await evidence.json<string[]>('page-errors')
-    return {status: result.installed && result.applied && result.removed && result.secretNames && result.resourceUpdate && result.inferenceCalls === 0 && errors.length === 0 ? 'pass' : 'fail',
+    return {status: result.installed && result.applied && result.removed && result.secretNames && result.resourceUpdate && result.suppliedResources && result.inferenceCalls === 0 && errors.length === 0 ? 'pass' : 'fail',
       explanation: 'The actual web client manages an independent package and typed nested settings across reopening. This is not native Windows acceptance or live provider quality.',
-      evidence: ['result', 'pending', 'applied', 'removed', 'resource-update', 'resource-update.png', 'migrated-secret.png', 'page-errors', 'settings.png', 'component-detail.png', 'components-light.png', 'components-dark.png', 'components-narrow.png', 'history.bundle']}
+      evidence: ['result', 'pending', 'applied', 'removed', 'resource-update', 'resource-update.png', 'supplied-resource', 'supplied-resource.png', 'migrated-secret.png', 'page-errors', 'settings.png', 'component-detail.png', 'components-light.png', 'components-dark.png', 'components-narrow.png', 'history.bundle']}
   }}],
 })

@@ -33,7 +33,7 @@ export class PlaywrightBrowserComponent extends Component<ComponentContribution>
     const resource = this.resource
     if (!resource) return {bindings: []}
     await resource.open()
-    return {bindings: resource.bindings, channels: [resource.view],
+    return {resources: [resource], bindings: resource.bindings, channels: [resource.view],
       views: [{id: 'browser', title: 'Browser', profile: 'browser', resource: resource.view.name}]}
   }
 

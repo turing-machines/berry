@@ -1,9 +1,8 @@
 import {Component} from '../../machine/component.ts'
 import type {ComponentContribution} from '../contracts.ts'
-import type {Workspace} from '../../adapters/workspace/workspace.ts'
 import type {SecretResolver} from '../../machine/secrets.ts'
 import {ComputerComponent} from '../computer/contract.ts'
-import {MCP, type MCPOptions} from './client.ts'
+import {MCPConnections, type MCPOptions} from './connections.ts'
 import type {ComponentHost} from '../host.ts'
 import type {ComponentRecord} from '../../machine/components.ts'
 import {mcpConfigurationSchema} from './configuration.ts'
@@ -16,22 +15,22 @@ export class MCPComponent extends Component<ComponentContribution> {
       connect: {type: 'object' as const, properties: {transports: {type: 'array' as const, maxItems: 2, items: {type: 'string' as const, enum: ['stdio', 'http']}},
         tools: {type: 'array' as const, maxItems: 128, items: {type: 'string' as const}}}, required: ['transports', 'tools'], additionalProperties: false},
     }, additionalProperties: false}}
-  readonly #workspace: Workspace | undefined
   readonly #custody: SecretResolver | undefined
   readonly #computer: ComputerComponent | undefined
   readonly #configuration: MCPOptions
-  #client: MCP | undefined
+  #connections: MCPConnections | undefined
   constructor(host: ComponentHost, installation: ComponentRecord, dependencies: ReadonlyMap<string, Component<ComponentContribution>>) {
     const computer = dependencies.get('computer')
     if (computer && !(computer instanceof ComputerComponent)) throw new Error('MCP process transport requires a compatible Computer component')
     super(installation.id, computer ? [computer] : [])
-    this.#workspace = host.workspace; this.#custody = host.secrets; this.#computer = computer as ComputerComponent | undefined
+    this.#custody = host.secrets; this.#computer = computer as ComputerComponent | undefined
     this.#configuration = (installation.selection?.configuration ?? {}) as MCPOptions
   }
   start(): ComponentContribution {
-    const workspace = this.#workspace, custody = this.#custody, computer = this.#computer?.processExecutor
-    const client = this.#client = custody ? new MCP(this.#configuration, computer, workspace, custody, fetch) : undefined
-    return {bindings: client ? [{id: 'mcp', version: client.version, tool: client.tool}] : [], ...(client ? {scope: client.scope.bind(client)} : {})}
+    const custody = this.#custody, computer = this.#computer?.resource
+    const connections = this.#connections = custody ? new MCPConnections({component: this.id}, this.#configuration, computer, custody, fetch) : undefined
+    return {bindings: connections ? [{id: 'mcp', version: connections.version, tool: connections.tool}] : [],
+      get resources() {return connections?.resources ?? []}, ...(connections ? {scope: connections.scope.bind(connections)} : {})}
   }
-  override async close(): Promise<void> {await this.#client?.close()}
+  override async close(): Promise<void> {await this.#connections?.close()}
 }

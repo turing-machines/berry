@@ -19,6 +19,183 @@ async function until(condition: () => boolean) {
   assert.fail('Conversation did not reach its expected state')
 }
 
+test('startup-agent instances own separate drafts and exact uncertain inputs from the first send onward', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'berry-startup-drafts-'))
+  const fixture = await agentFixture(join(dir, 'machine.sqlite'))
+  const server = new Host(fixture.machine, {entry: fixture.entry, token, limits}, new SystemClock())
+  const url = await server.listen(), scope = `${url}/${fixture.machine.id}`, saved = new Map<string, string>()
+  let attempts = 0, blocked = true, sequence = 0
+  const api = new Api({url, token}, async (input, init) => {
+    if (String(input).endsWith('/messages')) {
+      attempts++
+      const stored = JSON.parse(saved.get(`${scope}/instances/${client.snapshot().instanceId}`)!)
+      assert.deepEqual(stored.pending, JSON.parse(init!.body as string).messages[0], 'The exact pending input must be durable under its instance before dispatch')
+      assert.equal(JSON.parse(saved.get(`${scope}/agents/${fixture.assistant.id}`)!).draft.text, '')
+      if (blocked) throw new Error('Controlled transport loss before admission')
+    }
+    return fetch(input, init)
+  })
+  const create = () => new Conversation(api, {read: async key => saved.get(key) ?? null,
+    write: async (key, value) => { saved.set(key, value) }}, () => `startup-input-${++sequence}`)
+  let client = create()
+  t.after(async () => { client.close(); await server.close(); rmSync(dir, {recursive: true, force: true}) })
+  await client.connect()
+  assert.equal(client.snapshot().instanceId, undefined)
+  await client.send()
+  assert.equal(fixture.machine.executions.length, 0, 'An empty composer cannot open work')
+  const original = {text: 'Original input', attachments: [{mediaType: 'image/png', raw: 'YWJj'}]}
+  await client.edit(original)
+  await client.send()
+  const first = client.snapshot().instanceId!, pending = client.snapshot().pending!
+  assert.ok(first)
+  assert.equal(pending.id, 'startup-input-1')
+  assert.deepEqual(pending.content, {parts: [{text: original.text}, ...original.attachments]})
+  assert.equal(attempts, 1)
+  const following = {text: 'Following draft', attachments: [{mediaType: 'image/png', raw: 'ZGVm'}]}
+  await client.edit(following)
+  const second = await api.startAgent(fixture.assistant.id, 'second-startup-instance', AbortSignal.timeout(5000))
+  await client.refreshAgents(); await client.selectInstance(second)
+  assert.notEqual(first, second)
+  assert.deepEqual(client.snapshot().draft, {text: '', attachments: []})
+  assert.equal(client.snapshot().pending, undefined)
+  await client.edit({text: 'Second draft', attachments: []})
+  await client.selectInstance(first)
+  assert.deepEqual(client.snapshot().draft, following)
+  assert.deepEqual(client.snapshot().pending, pending)
+  client.close(); client = create(); await client.connect()
+  assert.equal(client.snapshot().instanceId, first)
+  assert.deepEqual(client.snapshot().draft, following)
+  assert.deepEqual(client.snapshot().pending, pending)
+  assert.equal(attempts, 1, 'Selection and reconnect observe without retrying an uncertain input')
+  assert.equal(fixture.requests.length, 0)
+  blocked = false
+  await client.send()
+  await until(() => client.snapshot().pending === undefined)
+  assert.equal(attempts, 2)
+  assert.deepEqual(client.snapshot().draft, following)
+  const inputs = (await fixture.machine.read(first)).records.filter(record => record.direction === 'input')
+  assert.equal(inputs.length, 1)
+  await client.selectInstance(second)
+  assert.equal(client.snapshot().draft.text, 'Second draft')
+  assert.equal(client.snapshot().pending, undefined)
+  assert.equal(saved.has(scope), false, 'The machine root is never a new draft owner')
+})
+
+test('legacy startup drafts transfer only to their retained instance through continuation', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'berry-draft-lineage-'))
+  const fixture = await agentFixture(join(dir, 'machine.sqlite'))
+  const server = new Host(fixture.machine, {entry: fixture.entry, token, limits}, new SystemClock())
+  const url = await server.listen(), api = new Api({url, token}, fetch), signal = AbortSignal.timeout(5000)
+  const first = await api.openAgent(fixture.assistant.id, signal)
+  await api.cancel(first, signal)
+  const continued = await api.resume(first, signal)
+  const second = await api.startAgent(fixture.assistant.id, 'other-startup-instance', signal)
+  const scope = `${url}/${fixture.machine.id}`, draft = {text: 'Original legacy draft', attachments: [{mediaType: 'image/png', raw: 'YWJj'}]},
+    pending = {id: 'original-uncertain-input', content: {parts: [{text: 'Original pending input'}]}}
+  const original = JSON.stringify({executionId: first, draft, pending})
+  const saved = new Map([[scope, original], [`${scope}/selected-agent`, second]])
+  const client = new Conversation(api, {read: async key => saved.get(key) ?? null,
+    write: async (key, value) => { saved.set(key, value) }}, () => 'must-not-create-input')
+  t.after(async () => { client.close(); await server.close(); rmSync(dir, {recursive: true, force: true}) })
+  await client.connect()
+  assert.equal(client.snapshot().instanceId, second)
+  assert.deepEqual(client.snapshot().draft, {text: '', attachments: []})
+  assert.equal(client.snapshot().pending, undefined)
+  assert.equal(saved.get(scope), original, 'Unrelated opening cannot clear a legacy source it did not adopt')
+  await client.selectInstance(first)
+  assert.equal(client.snapshot().executionId, continued)
+  assert.deepEqual(client.snapshot().draft, draft)
+  assert.deepEqual(client.snapshot().pending, pending)
+  const transferred = JSON.parse(saved.get(`${scope}/instances/${first}`)!)
+  assert.equal(transferred.executionId, continued)
+  assert.deepEqual(transferred.draft, draft)
+  assert.deepEqual(transferred.pending, pending)
+  assert.deepEqual(JSON.parse(saved.get(scope)!).draft, {text: '', attachments: []})
+  assert.equal(fixture.requests.length, 0, 'Migration never dispatches the original uncertain input')
+})
+
+test('a failed instance draft migration preserves its original source and pending identity across reload', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'berry-draft-migration-'))
+  const fixture = await agentFixture(join(dir, 'machine.sqlite'))
+  const server = new Host(fixture.machine, {entry: fixture.entry, token, limits}, new SystemClock())
+  const url = await server.listen(), api = new Api({url, token}, fetch)
+  const instance = await api.openAgent(fixture.assistant.id, AbortSignal.timeout(5000))
+  const scope = `${url}/${fixture.machine.id}`, key = `${scope}/instances/${instance}`
+  const original = JSON.stringify({executionId: instance, draft: {text: 'Retained original draft', attachments: []},
+    pending: {id: 'original-pending', content: 'Original pending input'}})
+  const saved = new Map([[scope, original]])
+  let fail = true
+  const create = () => new Conversation(api, {read: async key => saved.get(key) ?? null,
+    write: async (target, value) => {
+      if (target === key && fail) { fail = false; throw new Error('Controlled draft storage failure') }
+      saved.set(target, value)
+    }}, () => 'must-not-create-input')
+  let client = create()
+  t.after(async () => { client.close(); await server.close(); rmSync(dir, {recursive: true, force: true}) })
+  await client.connect()
+  assert.equal(client.snapshot().status, 'offline')
+  assert.match(client.snapshot().error!, /Controlled draft storage failure/)
+  assert.equal(saved.get(scope), original)
+  assert.equal(saved.has(key), false)
+  client.close(); client = create(); await client.connect()
+  assert.equal(client.snapshot().status, 'connected')
+  assert.equal(client.snapshot().instanceId, instance)
+  assert.deepEqual(client.snapshot().draft, JSON.parse(original).draft)
+  assert.deepEqual(client.snapshot().pending, JSON.parse(original).pending)
+  assert.equal(JSON.parse(saved.get(key)!).pending.id, 'original-pending')
+  assert.deepEqual(JSON.parse(saved.get(scope)!).draft, {text: '', attachments: []})
+  assert.equal(fixture.requests.length, 0)
+})
+
+test('reconnecting the same instance retains an in-memory draft after its storage write failed', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'berry-draft-reconnect-'))
+  const fixture = await agentFixture(join(dir, 'machine.sqlite'))
+  const server = new Host(fixture.machine, {entry: fixture.entry, token, limits}, new SystemClock())
+  const url = await server.listen(), api = new Api({url, token}, fetch), saved = new Map<string, string>()
+  let fail = false
+  const client = new Conversation(api, {read: async key => saved.get(key) ?? null, write: async (key, value) => {
+    if (fail) { fail = false; throw new Error('Controlled draft storage failure') }
+    saved.set(key, value)
+  }}, () => 'unused')
+  t.after(async () => { client.close(); await server.close(); rmSync(dir, {recursive: true, force: true}) })
+  await client.connect(); await client.select(fixture.assistant.id)
+  const key = `${url}/${fixture.machine.id}/instances/${client.snapshot().instanceId}`
+  await client.edit({text: 'Older durable draft', attachments: []})
+  fail = true
+  const newer = {text: 'Newer unsaved draft', attachments: [{mediaType: 'image/png', raw: 'YWJj'}]}
+  await client.edit(newer)
+  assert.match(client.snapshot().error!, /Draft not saved/)
+  assert.equal(JSON.parse(saved.get(key)!).draft.text, 'Older durable draft')
+  await client.connect()
+  assert.equal(client.snapshot().status, 'connected')
+  assert.deepEqual(client.snapshot().draft, newer)
+  assert.deepEqual(JSON.parse(saved.get(key)!).draft, newer)
+  assert.equal(fixture.requests.length, 0)
+})
+
+test('an unopened launcher draft survives reload within its reset generation only', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'berry-unopened-draft-'))
+  const fixture = await agentFixture(join(dir, 'machine.sqlite'))
+  const server = new Host(fixture.machine, {entry: fixture.entry, token, limits}, new SystemClock())
+  const url = await server.listen(), api = new Api({url, token}, fetch), saved = new Map<string, string>()
+  const info = await api.info(AbortSignal.timeout(5000))
+  let generation = 20
+  api.info = async () => ({...info, generation})
+  const create = () => new Conversation(api, {read: async key => saved.get(key) ?? null,
+    write: async (key, value) => { saved.set(key, value) }}, () => 'unused')
+  let client = create()
+  t.after(async () => { client.close(); await server.close(); rmSync(dir, {recursive: true, force: true}) })
+  await client.connect()
+  assert.equal(client.snapshot().instanceId, undefined)
+  await client.edit({text: 'Draft after reset before opening', attachments: []})
+  client.close(); client = create(); await client.connect()
+  assert.equal(client.snapshot().draft.text, 'Draft after reset before opening')
+  assert.equal(fixture.machine.executions.length, 0)
+  generation++
+  await client.connect()
+  assert.equal(client.snapshot().draft.text, '', 'A later reset cannot inherit an unopened draft from the erased generation')
+})
+
 test('unavailable installed agent remains discoverable without preventing healthy conversations', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'berry-unavailable-ui-'))
   const fixture = await agentFixture(join(dir, 'machine.sqlite'), true)

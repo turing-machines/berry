@@ -16,18 +16,25 @@ export type PackageRequest = Readonly<{package: string; id?: string; config?: Js
 export type HostConfiguration = Readonly<{packages: readonly (PackageRequest & Readonly<{content?: Reference}>)[]; capabilities?: readonly string[]}>
 type Published = Readonly<{package: string; module?: string; manifest?: string; profiles?: readonly string[]}>
 
-export function readPackageRequests(value: unknown): readonly PackageRequest[] {
+// Platform conditions belong to authoring configuration and are resolved once.
+// Saved selections contain concrete packages; reopening never reselects a backend.
+export function readPackageRequests(value: unknown, platform?: string): readonly PackageRequest[] {
   if (!Array.isArray(value)) throw new Error('Machine packages must be a list')
   for (const item of value) {
-    if (!isObject(item) || !hasKeys(item, ['package'], ['id', 'config', 'enabled', 'dependencies', 'trusted'])
+    if (!isObject(item) || !hasKeys(item, ['package'], ['id', 'config', 'enabled', 'dependencies', 'trusted', 'platforms'])
       || typeof item.package !== 'string' || !item.package.trim()
       || item.id !== undefined && (typeof item.id !== 'string' || !item.id.trim())
       || item.enabled !== undefined && typeof item.enabled !== 'boolean'
       || item.trusted !== undefined && typeof item.trusted !== 'boolean'
+      || item.platforms !== undefined && (!Array.isArray(item.platforms) || !item.platforms.length
+        || item.platforms.some(platform => typeof platform !== 'string' || !/^[a-z0-9_-]+$/.test(platform)) || new Set(item.platforms).size !== item.platforms.length)
       || item.dependencies !== undefined && (!isObject(item.dependencies) || Object.values(item.dependencies).some(id => typeof id !== 'string' || !id)))
-      throw new Error('A package selection requires package and optional id, config, enabled, dependencies and trust')
+      throw new Error('A package selection requires package and optional id, config, enabled, dependencies, trust and host platforms')
+    if (item.platforms !== undefined && platform === undefined)
+      throw new Error('Host platform conditions are resolved during assembly construction; select one concrete package when editing an existing machine')
   }
-  return immutable(value) as readonly PackageRequest[]
+  return immutable(value.filter(item => item.platforms === undefined || item.platforms.includes(platform))
+    .map(({platforms: _platforms, ...request}) => request)) as readonly PackageRequest[]
 }
 
 // This is an explicitly trusted distribution index, not an import path accepted
@@ -101,5 +108,5 @@ export class Distribution {
 export const distribution = await new Distribution(fileURLToPath(new URL('../assemblies/packages.yaml', import.meta.url))).open()
 
 const defaults = parseYaml(readFileSync(fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url)), 'utf8'), 'Invalid default machine configuration') as {packages?: unknown; capabilities?: readonly string[]}
-export const defaultConfiguration: HostConfiguration = immutable({packages: readPackageRequests(defaults.packages ?? []),
+export const defaultConfiguration: HostConfiguration = immutable({packages: readPackageRequests(defaults.packages ?? [], process.platform),
   ...(defaults.capabilities ? {capabilities: defaults.capabilities} : {})})

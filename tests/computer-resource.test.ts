@@ -1,0 +1,114 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {mkdtemp, mkdir, rm} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {Resource} from '../machine/resource.ts'
+import {ProcessResource} from '../machine/computer.ts'
+import {Component, ComponentScope} from '../machine/component.ts'
+import {LocalComputerResource} from '../components/computer/resource.ts'
+import {LocalComputerComponent} from '../components/computer/component.ts'
+import {DockerSandboxResource} from '../components/sandbox/resource.ts'
+import {Workspace} from '../adapters/workspace/workspace.ts'
+import {SystemClock} from '../adapters/clock/system.ts'
+
+const clock = new SystemClock()
+const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP'].flatMap(name => process.env[name] ? [[name, process.env[name]!]] : []))
+
+test('computer resources pin the supplying installation, execution environment, workspace and durable owner scope', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-computer-resource-'))
+  await mkdir(join(directory, 'other'))
+  const workspace = new Workspace(directory), other = new Workspace(join(directory, 'other')), source = {...environment}
+  const owner = join(directory, 'owners')
+  const resource = new LocalComputerResource('local', source, clock, undefined, undefined, owner, workspace)
+  t.after(async () => {await resource.close(); await workspace.close(); await other.close(); await rm(directory, {recursive: true, force: true})})
+  assert.ok(resource instanceof Resource && resource instanceof ProcessResource)
+  assert.ok(!(resource instanceof Component))
+  assert.equal(resource.component, 'local'); assert.equal(resource.id, 'computer')
+  assert.equal(await resource.directory('.'), workspace.root)
+  await assert.rejects(resource.directory('..'), /workspace|outside/i)
+  assert.deepEqual(resource.interfaces.map(item => item.name), ['berry.process', 'berry.durable-local-process', 'berry.workspace'])
+  assert.ok(Object.isFrozen(resource.interfaces) && resource.interfaces.every(Object.isFrozen))
+  source.CHANGED_AFTER_CONSTRUCTION = 'ignored'
+  const same = new LocalComputerResource('local', environment, clock, undefined, undefined, owner, workspace)
+  assert.equal(same.identity, resource.identity); assert.equal(same.version, resource.version)
+  await same.close()
+  for (const replacement of [
+    new LocalComputerResource('other-installation', environment, clock, undefined, undefined, owner, workspace),
+    new LocalComputerResource('local', source, clock, undefined, undefined, owner, workspace),
+    new LocalComputerResource('local', environment, clock, undefined, undefined, join(directory, 'other-owners'), workspace),
+    new LocalComputerResource('local', environment, clock, undefined, undefined, owner, other),
+  ]) {
+    assert.notEqual(replacement.identity, resource.identity)
+    assert.notEqual(replacement.version, resource.version)
+    await replacement.close()
+  }
+  const transient = new LocalComputerResource('transient', environment, clock)
+  assert.deepEqual(transient.interfaces, [{name: 'berry.process', version: 1}])
+  await assert.rejects(transient.directory('.'), /no supplied workspace directory policy/)
+  await transient.close()
+})
+
+test('a component publishes its actual computer and closing it releases commands without closing the shared workspace', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-computer-component-')), workspace = new Workspace(directory)
+  const component = new LocalComputerComponent({workspace, state: join(directory, 'state'), environment, clock},
+    {id: 'local', version: 1, selection: {package: LocalComputerComponent.package, enabled: true, dependencies: {}, configuration: {}}})
+  const scope = new ComponentScope([component]), resource = component.resource!
+  t.after(async () => {await scope.close(); await workspace.close(); await rm(directory, {recursive: true, force: true})})
+  await scope.open()
+  const contribution = scope.get(component)
+  assert.deepEqual(contribution.resources, [resource])
+  const binding = contribution.bindings!.find(binding => binding.id === 'exec')!
+  assert.ok('tool' in binding)
+  const tool = binding.tool
+  const result = await tool.execute({command: process.execPath, args: ['-e', "process.stdout.write('OWNED'); process.stdin.on('data', () => process.exit(0))"], yield_time_ms: 100, timeout: 10000},
+    {id: 'resource-command', signal: AbortSignal.timeout(15000)})
+  assert.equal(result.isError, false, JSON.stringify(result.content))
+  const receipt = result.content as {session_id: string}
+  const observed = await resource.commands!.write({session_id: receipt.session_id, chars: 'finish', yield_time_ms: 1000}, {id: 'resource-input', signal: AbortSignal.timeout(10000)})
+  assert.equal(observed.isError, false, JSON.stringify(observed.content))
+  assert.match(JSON.stringify(observed.content), /OWNED/)
+  await scope.close()
+  await assert.rejects(resource.start({command: process.execPath, cwd: directory, timeout: 1000, bytes: 1024}), /closed/)
+  await assert.rejects(resource.directory('.'), /closed/)
+  assert.equal(await workspace.directory('.'), workspace.root, 'The host workspace is borrowed by the installed computer')
+})
+
+test('sandbox resources capture one daemon scope and keep capacity with the concrete owner', async t => {
+  const workspace = await mkdtemp(join(tmpdir(), 'berry-sandbox-resource-'))
+  t.after(() => rm(workspace, {recursive: true, force: true}))
+  const configuration = {image: 'sha256:' + 'a'.repeat(64), processes: 1}, source = {PATH: '/usr/bin', DOCKER_CONTEXT: 'local'}
+  const resource = new DockerSandboxResource('isolation', configuration, {workspace, environment: source})
+  assert.ok(resource instanceof Resource && !(resource instanceof Component))
+  assert.deepEqual(resource.interfaces, [{name: 'berry.local-process-sandbox', version: 1}])
+  source.DOCKER_CONTEXT = 'replacement'; configuration.processes = 8
+  assert.equal(resource.configuration.processes, 1)
+  assert.equal(resource.ownerConfiguration.environment.DOCKER_CONTEXT, 'local')
+  const same = new DockerSandboxResource('isolation', {...configuration, processes: 1}, {workspace, environment: {...source, DOCKER_CONTEXT: 'local'}})
+  assert.equal(same.identity, resource.identity); assert.equal(same.version, resource.version)
+  const replacement = new DockerSandboxResource('isolation', resource.configuration, {workspace, environment: source})
+  assert.notEqual(replacement.identity, resource.identity); assert.notEqual(replacement.version, resource.version)
+  const release = resource.reserve()
+  assert.throws(() => resource.reserve(), /capacity/)
+  release(); release()
+  resource.inherit(1)
+  assert.throws(() => resource.reserve(), /capacity/)
+  resource.inherit(0)
+  resource.reserve()()
+  assert.throws(() => resource.inherit(-1), /Invalid/)
+})
+
+
+test('computer releases sandbox capacity only after proving admission created no owner', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-computer-admission-'))
+  t.after(() => rm(directory, {recursive: true, force: true}))
+  const sandbox = new DockerSandboxResource('sandbox', {image: 'sha256:' + 'a'.repeat(64), processes: 1}, {workspace: directory, environment: {}})
+  const computer = new LocalComputerResource('computer', environment, clock,
+    {version: 'unavailable-custody', use: async () => {throw new Error('Controlled missing credential')}}, sandbox, join(directory, 'owners'))
+  t.after(() => computer.close())
+  await assert.rejects(computer.own('refused-owner', {command: 'node', cwd: directory, timeout: 1000, bytes: 1024},
+    [{name: 'TOKEN', secret: 'MISSING'}]), /Controlled missing credential/)
+  const release = sandbox.reserve()
+  assert.throws(() => sandbox.reserve(), /capacity/)
+  release()
+})

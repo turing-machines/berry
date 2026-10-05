@@ -3,7 +3,7 @@ import headless from '@xterm/headless'
 import serialization from '@xterm/addon-serialize'
 import type {Clock} from '../../machine/control/clock.ts'
 import {Refusal} from '../../adapters/workspace/workspace.ts'
-import type {Launch, ProcessHandle, ProcessObservation} from './contract.ts'
+import type {Launch, ProcessHandle, ProcessObservation} from '../../machine/computer.ts'
 
 // The host VT is authoritative. Every reader receives a projection of that
 // same screen; reconnecting a view never launches or replays a command.

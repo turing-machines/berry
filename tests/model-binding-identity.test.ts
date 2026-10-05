@@ -121,11 +121,11 @@ test('price observations preserve prepared execution across reopen; changed reso
 
 test('custody observations are atomic, stable across unrelated changes and fenced before dispatch or recovery', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-model-identity-'))
-  const machine = await compose(new MemoryStore(), [], 1), vault = new SecretVault(join(directory, 'vault'))
-  const secrets = new Secrets(machine.state!, vault.identity), clock = new SystemClock()
+  const machine = await compose(new MemoryStore(), [], 1), vault = new SecretVault('vault', join(directory, 'vault'))
+  const secrets = new Secrets(machine.state!, vault.storeIdentity), clock = new SystemClock()
   secrets.admit('vault', 'Controlled vault', vault)
   t.after(async () => {await machine.close(); vault.close(); await rm(directory, {recursive: true, force: true})})
-  const reference = {store: 'vault', identity: vault.identity, item: 'key'}
+  const reference = {store: 'vault', identity: vault.storeIdentity, item: 'key'}
   const value = 'controlled-private-key'
   await secrets.create('key', reference, (await vault.inspect()).revision, {value, uses: ['model:router'], hint: ''})
   const record = {id: 'router', version: 1, selection: {package: OpenRouterComponent.package, enabled: true, dependencies: {}, configuration: {secret: 'key'}}}

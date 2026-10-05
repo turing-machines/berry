@@ -1,0 +1,5 @@
+package:
+  name: berry/audio
+  version: "1"
+exports:
+  - transcribe_segments

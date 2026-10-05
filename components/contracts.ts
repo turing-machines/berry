@@ -10,6 +10,7 @@ import type {ModelProvider} from '../machine/models/provider.ts'
 import type {HostedServiceDriver} from '../machine/service-driver.ts'
 import type {HostChannel} from '../server/channel.ts'
 import type {ComponentView} from '../machine/ui/components.ts'
+import type {Resource} from '../machine/resource.ts'
 
 export interface ComponentContent {
   admit(bytes: Uint8Array): Promise<string>
@@ -30,9 +31,14 @@ export interface ComponentInputs {
 // facade. State collections and input receipt identities are component-scoped.
 // This interface is a dependency boundary, not a sandbox for host code.
 export type BindingContext = Readonly<{machineId: string; content: ComponentContent; state: ComponentState; inputs: ComponentInputs}>
-export type BoundComponent = Readonly<{bindings: readonly Binding[]; channels?: readonly HostChannel[];
+export type BoundComponent = Readonly<{bindings: readonly Binding[]; resources?: readonly Resource[]; channels?: readonly HostChannel[];
+  refreshResources?(signal: AbortSignal): Promise<void>;
   scope?(id: string, connections: readonly string[]): Binding}>
 export type ComponentContribution = Readonly<{
+  resources?: readonly Resource[]
+  // Explicit read-only observation. It cannot acquire use, grant authority or
+  // change the admitted executable contribution. The supplier keeps the inventory.
+  refreshResources?(signal: AbortSignal): Promise<void>
   secrets?: SecretStore
   environment?: Readonly<Record<string, string>>
   views?: readonly ComponentView[]

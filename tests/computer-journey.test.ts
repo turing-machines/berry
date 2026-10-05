@@ -1,3 +1,4 @@
+import {LocalComputerResource} from '../components/computer/resource.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, readFile, rm } from 'node:fs/promises'
@@ -20,7 +21,7 @@ test('an installed code agent creates a project, interacts with its command and 
   const directory = await mkdtemp(join(tmpdir(), 'berry-computer-journey-')), root = join(directory, 'workspace')
   await mkdir(root)
   const workspace = new Workspace(root), code = new JavaScript()
-  const processes = new Processes(workspace, { PATH: process.env.PATH ?? '', ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) }, new SystemClock())
+  const processes = new Processes(workspace, new SystemClock(), new LocalComputerResource('computer', { PATH: process.env.PATH ?? '', ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) }, new SystemClock()))
   const tools = [...fileTools(workspace), ...processTools(processes)]
   const bindings = tools.map(tool => ({ id: tool.definition.name, version: processes.version, tool }))
   const permissions = bindings.map(binding => binding.id)

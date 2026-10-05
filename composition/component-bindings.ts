@@ -1,6 +1,8 @@
 import type {Binding} from '../machine/control/step.ts'
 import type {Machine} from '../machine/machine.ts'
 import type {ModelProvider} from '../machine/models/provider.ts'
+import type {ModelOperationResource} from '../machine/models/resource.ts'
+import type {ModelCatalog} from '../machine/models/catalog.ts'
 import type {ConfiguredExecutions} from './communication.ts'
 import type {HostConfiguration} from './distribution.ts'
 
@@ -13,6 +15,8 @@ export interface MachineComponents {
   managed?: true
   validate?(capabilities: readonly string[], entry: string | undefined): void
   activeProviders?(machine: Machine): readonly ModelProvider[]
+  admittedModels?(machine: Machine): readonly ModelOperationResource[]
+  observeModels?(machine: Machine, catalog: ModelCatalog): void
   unavailable?(machine: Machine): readonly string[]
   environment?(machine: Machine): ReadonlyMap<string, string>
   permissions?(machine: Machine): readonly string[]

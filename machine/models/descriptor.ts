@@ -31,15 +31,20 @@ export type GenerationDescriptor = Descriptor & Readonly<{
 export type ClassificationDescriptor = Descriptor & Readonly<{
   operation: 'classification'; context_length: number; max_input_tokens?: number
 }>
-export type ModelDescriptor = GenerationDescriptor | ClassificationDescriptor
+export type TranscriptionDescriptor = Descriptor & Readonly<{
+  operation: 'transcription'; interaction: 'request'
+  audio: Readonly<{encoding: string; sample_rate: number; channels: number; max_samples: number}>
+}>
+export type ModelDescriptor = GenerationDescriptor | ClassificationDescriptor | TranscriptionDescriptor
 
 export function readModelDescriptor(value: unknown): ModelDescriptor {
   const d = immutable(value) as ModelDescriptor
   if (!isObject(d)
-    || !['generation', 'classification'].includes(d.operation)
+    || !['generation', 'classification', 'transcription'].includes(d.operation)
     || Object.keys(d).some(k => !['connection', 'version', 'provider', 'id', 'operation', 'input_modalities',
-      'output_modalities', 'interaction', 'context_length', 'settings', 'defaults', 'pricing', 'source', 'observed_at',
-      ...(d.operation === 'generation' ? ['tools', 'tool_choice', 'structured_output', 'max_output_tokens', 'port'] : ['max_input_tokens'])].includes(k))
+      'output_modalities', 'interaction', 'settings', 'defaults', 'pricing', 'source', 'observed_at',
+      ...(d.operation === 'generation' ? ['context_length', 'tools', 'tool_choice', 'structured_output', 'max_output_tokens', 'port']
+        : d.operation === 'classification' ? ['context_length', 'max_input_tokens'] : ['audio'])].includes(k))
     || ![d.connection, d.version, d.provider, d.id, d.source, d.observed_at].every(s => typeof s === 'string' && s.length > 0)
     || !['request', 'stream'].includes(d.interaction) || !Array.isArray(d.input_modalities) || !Array.isArray(d.output_modalities)
     || !d.input_modalities.length || !d.output_modalities.length
@@ -48,6 +53,10 @@ export function readModelDescriptor(value: unknown): ModelDescriptor {
   // universal field imposed on every future model operation (e.g. media IO).
   if ((d.operation === 'generation' || d.operation === 'classification')
     && (!Number.isSafeInteger(d.context_length) || d.context_length < 1)) throw new Error('Invalid model context capacity')
+  if (d.operation === 'transcription' && (d.interaction !== 'request' || !isObject(d.audio)
+    || Object.keys(d.audio).length !== 4 || typeof d.audio.encoding !== 'string' || !d.audio.encoding.trim()
+    || ![d.audio.sample_rate, d.audio.channels, d.audio.max_samples].every(value => Number.isSafeInteger(value) && value > 0)))
+    throw new Error('Finite transcription requires its declared audio format and sample capacity')
   validateSchema(d.settings)
   if (d.operation === 'generation' && d.tool_choice !== undefined) {
     validateToolChoiceModes(d.tool_choice, !d.tools)

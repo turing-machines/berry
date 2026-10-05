@@ -6,6 +6,9 @@ import {validateDefinition, validateSchema, validateValue, type Schema} from './
 import {readPackageMetadata} from './package.ts'
 import type {PermissionSelection} from './permissions.ts'
 import type {InstalledComponentView} from './ui/components.ts'
+import type {ResourceDescription} from './resource.ts'
+import type {DeviceDescription} from './device.ts'
+import {componentCapabilities} from './component-capabilities.ts'
 
 export type ComponentPresentation = Readonly<{
   name: string
@@ -56,7 +59,8 @@ export type ComponentReview = ComponentCheck & Readonly<{review: string;
 // operation results remain separate observations with their original owners.
 export type ComponentObservation = {id: string; revision: string | null; appliedVersion: number;
   status: 'pending' | 'ready' | 'failed' | 'unavailable'; reason?: string;
-  capabilities?: readonly string[]; providers?: readonly string[]}
+  capabilities?: readonly string[]; providers?: readonly string[]; resources?: readonly (ResourceDescription | DeviceDescription)[];
+  resourceError?: string; refreshableResources?: boolean}
 export type ComponentActivation = Readonly<{bindings: readonly ComponentObservation[]; views: readonly InstalledComponentView[]; services: readonly Json[]}>
 export type ComponentSnapshot = Readonly<{contract: 'components-v1'; packages: readonly ComponentPackage[]; selections: readonly ComponentRecord[];
   permissions: Readonly<{selected: PermissionSelection; applied: PermissionSelection}>;
@@ -69,7 +73,10 @@ export function readComponentDescriptor(value: unknown): ComponentPackage {
   if (!isObject(value) || !hasKeys(value, ['id', 'revision', 'dependencies', 'capabilities',
     ...['release', 'configuration', 'presentation', 'contracts', 'defaults', 'execution', 'optionalDependencies', 'credentials', 'secretUses'].filter(key => key in value)])
     || typeof value.revision !== 'string' || !value.revision.length || value.revision.length > 256
-    || !names(value.dependencies) || !names(value.capabilities)
+    || !names(value.dependencies) || !Array.isArray(value.capabilities)
+    || new Set(value.capabilities).size !== value.capabilities.length
+    || value.capabilities.some(capability => !name(capability) && !(typeof capability === 'string'
+      && capability.startsWith('{id}.') && name(capability.slice(5)) && (!value.release || value.execution === 'host-module-v1')))
     || value.release !== undefined && (!isReference(value.release as Json) || (value.release as Reference).$ref !== value.revision)) throw new Error('Invalid component package')
   readPackageMetadata({name: value.id, version: '1'})
   if (value.configuration !== undefined) validateSchema(value.configuration as Schema)
@@ -223,7 +230,9 @@ export class ComponentManager {
       const pkg = this.#packages.find(item => item.id === request.package && item.revision === request.revision)
       if (!pkg) throw new Error('Exact component package revision is not available')
       if (pkg.execution && request.enabled && request.trusted !== true) throw new Error('This exact release executes host code. Explicitly trust it before enabling the installation')
-      if (pkg.release) for (const capability of pkg.capabilities) validateDefinition({name: pkg.execution ? capability : id + '.' + capability, description: ''})
+      const capabilities = componentCapabilities(pkg, id)
+      if (new Set(capabilities).size !== capabilities.length) throw new Error('Component capability names collide in this installation')
+      for (const capability of capabilities) validateDefinition({name: capability, description: ''})
       const effective = mergeConfiguration(pkg.defaults, request.configuration)
       if (pkg.configuration) validateValue(effective ?? null, pkg.configuration, '$.configuration')
       value = selection({package: pkg, enabled: request.enabled,
@@ -257,8 +266,8 @@ export class ComponentManager {
     }
     return immutable({selection: proposed, revision, affected: [...affected].sort().map(id => {
       const after = plan.get(id)!
-      const capabilities = new Set([records.get(id), next.get(id)].flatMap(item => item?.selection?.package.capabilities
-        .map(name => item.selection!.package.release && !item.selection!.package.execution ? item.id + '.' + name : name) ?? []))
+      const capabilities = new Set([records.get(id), next.get(id)].flatMap(item => item?.selection
+        ? componentCapabilities(item.selection.package, item.id) : []))
       return {id, available: after.available, capabilities: [...capabilities].sort(), ...(after.reason ? {reason: after.reason} : {})}
     })})
   }

@@ -1,8 +1,12 @@
 import type {Binding} from '../machine/control/step.ts'
 import {Bindings} from '../machine/control/bindings.ts'
+import {Resource, type ResourceDescription} from '../machine/resource.ts'
+import {Device, type DeviceDescription} from '../machine/device.ts'
+import {immutable} from '../machine/memory/value.ts'
 import type {Machine} from '../machine/machine.ts'
 import {ComponentScope, type Component, type ComponentInstance} from '../machine/component.ts'
 import {ComponentManager, type ComponentPackage, type ComponentPlan, type ComponentObservation} from '../machine/components.ts'
+import {componentCapabilities} from '../machine/component-capabilities.ts'
 import {MachinePermissions, type PermissionSelection} from '../machine/permissions.ts'
 import type {SandboxConfiguration} from '../components/sandbox/contract.ts'
 import {Workspace} from '../adapters/workspace/workspace.ts'
@@ -34,6 +38,8 @@ import type {Services} from '../machine/services.ts'
 import type {ComponentHost, ComponentType} from '../components/host.ts'
 import type {InstalledComponentView} from '../machine/ui/components.ts'
 import {readModelInventory, type ModelProvider} from '../machine/models/provider.ts'
+import type {ModelCatalog} from '../machine/models/catalog.ts'
+import {isModelOperationResource, type ModelOperationResource} from '../machine/models/resource.ts'
 import type {MachineComponents} from './component-bindings.ts'
 import type {BoundComponent, ComponentContribution} from '../components/contracts.ts'
 import {ComponentAccess} from './component-access.ts'
@@ -59,6 +65,23 @@ function physicalPath(path: string): string {
   return existsSync(path) ? realpathSync(path) : resolve(physicalPath(dirname(path)), basename(path))
 }
 
+// Describe the admitted supplier's current facts, never an independent resource
+// selection or authority table. Family owners retain operations and lifetimes.
+function describeResources(component: string, resources: readonly Resource[]): readonly (ResourceDescription | DeviceDescription)[] {
+  const ids = new Set<string>()
+  return immutable(resources.map(resource => {
+    if (!(resource instanceof Resource) || resource.component !== component || typeof resource.id !== 'string'
+      || !resource.id.trim() || resource.id.length > 512 || ids.has(resource.id)) throw new Error('Invalid or duplicate supplied resource: ' + component)
+    ids.add(resource.id)
+    const interfaces = resource.interfaces
+    if (!Array.isArray(interfaces) || interfaces.some(contract => !contract || typeof contract.name !== 'string'
+      || !contract.name.trim() || contract.name.length > 128 || !Number.isSafeInteger(contract.version) || contract.version < 1)
+      || new Set(interfaces.map(contract => contract.name + '@' + contract.version)).size !== interfaces.length) throw new Error('Invalid supplied resource interfaces: ' + component + '/' + resource.id)
+    return {component, id: resource.id, identity: resource.identity, interfaces: interfaces.map(({name, version}) => ({name, version})),
+      ...(resource instanceof Device ? {device: resource.description.device} : {})}
+  }))
+}
+
 // The only forwarding view prevents a borrowing machine's HTTP host from closing
 // shared hardware. Resource operations themselves remain owned by the component.
 class BorrowedChannel implements HostChannel {
@@ -80,8 +103,11 @@ type Attachment = {
   secrets: Secrets; manager: ComponentManager; channels: HostChannel[]; owners: {close(): Promise<void>}[];
   authority: MachinePermissions; permissions: PermissionSelection;
   providers: readonly ModelProvider[]; unavailable: string[];
+  catalog?: ModelCatalog
   environment: ReadonlyMap<string, string>;
-  observations: ComponentObservation[]
+  observations(): readonly ComponentObservation[]
+  refreshResources(id: string, signal: AbortSignal): Promise<void>
+  models(): readonly ModelOperationResource[]
   services?: Services
   scope: ComponentScope
   views: InstalledComponentView[]
@@ -251,7 +277,7 @@ export class HostComponents implements MachineComponents {
       }
       await construct(true)
       scope.add([...instances.values()])
-      const contributions: {registration: ComponentRegistration; value: ComponentContribution; attached?: ComponentInstance<BoundComponent>; scoped: Binding[]}[] = []
+      const contributions: {registration: ComponentRegistration; value: ComponentContribution; attached?: ComponentInstance<BoundComponent>; scoped: readonly Binding[]; models: readonly ModelOperationResource[]}[] = []
       const channelNames = new Set(['configuration', 'components', 'secrets', 'ui', 'services', 'schedules', 'notifications', 'observations'])
       const driverNames = new Set(['http']), providerNames = new Set<string>(), bindingNames = new Set(internalNames), environmentNames = new Set<string>()
       const activated = new Set<string>()
@@ -264,24 +290,60 @@ export class HostComponents implements MachineComponents {
           for (const dependency of registration.component.dependencies) if (!available(dependency.id)) throw new Error('Required component activation failed: ' + dependency.id)
           if (!instances.has(registration.component.id) && plan.get(registration.component.id)?.record.selection?.configuration !== undefined)
             throw new Error('A shared host contribution has no installation configuration contract')
-          const value = await owner.activate(registration.component)
-          const attached = await value.bind?.(new ComponentAccess(machine, this.#clock, registration.component.id, grants))
-          if (attached?.close) {
+          const supplied = await owner.activate(registration.component)
+          const bind = supplied.bind
+          const attachment = await bind?.call(supplied, new ComponentAccess(machine, this.#clock, registration.component.id, grants))
+          const close = attachment?.close?.bind(attachment)
+          if (close) {
             let closing: Promise<void> | undefined
-            release = () => closing ??= Promise.resolve().then(() => attached.close!())
+            release = () => closing ??= Promise.resolve().then(close)
             attachments.push({close: release})
           }
+          const bound = attachment?.value
+          const contributedScope = supplied.scope, boundScope = bound?.scope, suppliedSecrets = supplied.secrets
+          const suppliedRefresh = supplied.refreshResources, boundRefresh = bound?.refreshResources
+          // Capture executable and configuration contributions once. Only the
+          // observation of actual resources follows a supplier's live getter.
+          const value: ComponentContribution = Object.freeze({
+            bindings: Object.freeze(new Bindings(supplied.bindings ?? []).implementations),
+            channels: Object.freeze([...supplied.channels ?? []]),
+            drivers: Object.freeze([...supplied.drivers ?? []]),
+            environment: immutable(supplied.environment ?? {}),
+            views: immutable(supplied.views ?? []),
+            providers: Object.freeze((supplied.providers ?? []).map(provider => {
+              const id = provider.id
+              if (id !== registration.component.id) throw new Error('Model provider must belong to its supplying component: ' + registration.component.id)
+              const inventory = readModelInventory(provider.describe(), id), connect = provider.connect.bind(provider)
+              return Object.freeze({id, describe: () => inventory, connect})
+            })),
+            ...(contributedScope ? {scope: contributedScope.bind(supplied)} : {}),
+            ...(suppliedSecrets ? {secrets: suppliedSecrets} : {}),
+            ...(suppliedRefresh ? {refreshResources: suppliedRefresh.bind(supplied)} : {}),
+            get resources() {return supplied.resources ?? []},
+          })
+          const attached: ComponentInstance<BoundComponent> | undefined = bound ? {value: Object.freeze({
+            bindings: Object.freeze(new Bindings(bound.bindings).implementations),
+            channels: Object.freeze([...bound.channels ?? []]),
+            ...(boundScope ? {scope: boundScope.bind(bound)} : {}),
+            ...(boundRefresh ? {refreshResources: boundRefresh.bind(bound)} : {}),
+            get resources() {return bound.resources ?? []},
+          }), ...(release ? {close: release} : {})} : undefined
           const declared = [...value.bindings ?? [], ...attached?.value.bindings ?? []]
           if (declared.some(binding => !registration.targets.includes(binding.id))) throw new Error('Undeclared component contribution: ' + registration.component.id)
-          const scoped = connectionScopes(registration.component.id).map(([id, view]) => {
+          const scopedDeclarations = connectionScopes(registration.component.id).map(([id, view]) => {
             const scope = value.scope ?? attached?.value.scope
             if (!scope) throw new Error('Component does not provide connection scopes: ' + registration.component.id)
             const binding = scope(id, view.connections)
             if (binding.id !== id) throw new Error('Scoped contribution changed its declared identity')
             return binding
           })
-          new Bindings([...declared, ...scoped])
-          const modelNames = (value.providers ?? []).flatMap(provider => readModelInventory(provider.describe(), provider.id).models.map(model => model.connection))
+          const scoped = Object.freeze(new Bindings([...declared, ...scopedDeclarations]).implementations.slice(declared.length))
+          const resources = [...value.resources ?? [], ...attached?.value.resources ?? []]
+          describeResources(registration.component.id, resources)
+          const models = Object.freeze(resources.filter(isModelOperationResource))
+          if (models.some(resource => !registration.targets.includes(resource.id))) throw new Error('Undeclared component model: ' + registration.component.id)
+          const modelNames = [...(value.providers ?? []).flatMap(provider => readModelInventory(provider.describe(), provider.id).models.map(model => model.connection)),
+            ...models.map(resource => resource.id)]
           const names = [...declared, ...scoped].map(binding => binding.id).concat(modelNames)
           if (new Set(names).size !== names.length || names.some(name => bindingNames.has(name))) throw new Error('Active capability name is already owned: ' + registration.component.id)
           if (Object.keys(value.environment ?? {}).some(name => environmentNames.has(name))) throw new Error('Active environment value is already owned: ' + registration.component.id)
@@ -300,7 +362,7 @@ export class HostComponents implements MachineComponents {
           for (const [names, used] of [[channels, channelNames], [drivers, driverNames], [providers, providerNames]] as const) for (const name of names) used.add(name)
           for (const name of names) bindingNames.add(name)
           for (const name of Object.keys(value.environment ?? {})) environmentNames.add(name)
-          contributions.push({registration, value, ...(attached ? {attached} : {}), scoped})
+          contributions.push({registration, value, ...(attached ? {attached} : {}), scoped, models})
         } catch (error) {
           secrets.withdraw(registration.component.id)
           failed(registration.component.id, error)
@@ -308,7 +370,7 @@ export class HostComponents implements MachineComponents {
           catch (cleanup) {failed(registration.component.id, new AggregateError([error, cleanup], 'Component admission failed and cleanup is unconfirmed'))}
         }
       }
-      const registration = (component: Component<ComponentContribution>): ComponentRegistration => ({component, targets: plan.get(component.id)!.record.selection!.package.capabilities})
+      const registration = (component: Component<ComponentContribution>): ComponentRegistration => ({component, targets: componentCapabilities(plan.get(component.id)!.record.selection!.package, component.id)})
       for (const item of scope.inspect()) await activate(registration(instances.get(item.id)!))
       try {await migrateSecretReferences(machine.state!, secrets)} catch { /* Recovery settings retain the unreadable store. */ }
       await importCredentials(machine.state!, manager, secrets, [...this.#options?.credentials ?? [], ...await credentialCandidates(manager, this.#options?.credentialEnvironment ?? {})])
@@ -326,8 +388,41 @@ export class HostComponents implements MachineComponents {
         failed(id, new Error('No implementation is registered for this component installation'))
       for (const item of registrations) await activate(item)
       const bindings: Binding[] = []
+      const packages = new Map<string, PackageComponent>()
+      const suppliedResources = (id: string): readonly Resource[] => {
+        const supplied = contributions.find(item => item.registration.component.id === id), packaged = packages.get(id)
+        const resources = supplied ? [...supplied.value.resources ?? [], ...supplied.attached?.value.resources ?? []]
+          : packaged ? packageScope.get(packaged).resources ?? [] : []
+        const models = held.catalog?.resources().filter(resource => resource.component === id) ?? []
+        // The same ASR owner occurs in the package contribution and catalog.
+        // Deduplicate that actual object, not distinct owners claiming one ID.
+        return [...resources, ...models.filter(resource => !resources.includes(resource))]
+      }
+      const resourceObservers = (id: string) => {
+        const supplied = contributions.find(item => item.registration.component.id === id), packaged = packages.get(id)
+        return [supplied?.value.refreshResources, supplied?.attached?.value.refreshResources,
+          packaged ? packageScope.get(packaged).refreshResources : undefined].filter((value): value is NonNullable<ComponentContribution['refreshResources']> => !!value)
+      }
       const held: Attachment = {secrets, manager, authority, permissions, scope, channels: [], views: [], owners: [...modules, secrets, scope, ...attachments], providers: contributions.flatMap(({value}) => value.providers ?? []),
-        unavailable: [], environment: new Map(contributions.flatMap(({value}) => Object.entries(value.environment ?? {}))), observations}
+        unavailable: [], environment: new Map(contributions.flatMap(({value}) => Object.entries(value.environment ?? {}))),
+        models: () => Object.freeze([...contributions.flatMap(item => item.models), ...[...packages]
+          .filter(([id]) => observations.find(item => item.id === id)?.status === 'ready')
+          .flatMap(([, component]) => packageScope.get(component).models)]),
+        refreshResources: async (id, signal) => {
+          const readers = observations.find(item => item.id === id)?.status === 'ready' ? resourceObservers(id) : []
+          if (!readers.length) throw new Error('This installed component has no available resource refresh operation')
+          for (const read of readers) {signal.throwIfAborted(); await read(signal)}
+        },
+        observations: () => observations.map(observation => {
+          if (observation.status !== 'ready') return {...observation}
+          try {
+            const resources = suppliedResources(observation.id)
+            return {...observation, resources: describeResources(observation.id, resources), refreshableResources: !!resourceObservers(observation.id).length,
+              providers: [...new Set([...observation.providers ?? [], ...resources.filter(isModelOperationResource).map(resource => resource.component)])]}
+          } catch (error) {
+            return {...observation, resourceError: error instanceof Error ? error.message : 'Supplied resources could not be described'}
+          }
+        })}
       this.#attachments.set(machine, held)
       const add = (items: readonly Binding[]) => bindings.push(...items.filter(item => wants([item.id])))
       add([{id: 'word-count', version: '1', tool: new WordCount()}, {id: 'text-report', version: '1', definition: reportDefinition, step: report}])
@@ -359,7 +454,7 @@ export class HostComponents implements MachineComponents {
         const notifications = new Notifications(machine, this.#clock)
         add([notifications.binding]); held.channels.push(notifications.resource)
       }
-      for (const {registration, value, attached, scoped} of contributions) {
+      for (const {registration, value, attached, scoped, models} of contributions) {
         const publish = (items: readonly Binding[]) => bindings.push(...items.filter(item => !connectionScopes(registration.component.id).length || wants([item.id])))
         publish(value.bindings ?? [])
         for (const resource of value.channels ?? []) {
@@ -382,10 +477,9 @@ export class HostComponents implements MachineComponents {
         const observation = observations.find(item => item.id === registration.component.id)!
         observation.status = 'ready'
         observation.capabilities = [...new Set([...value.bindings ?? [], ...attached?.value.bindings ?? [], ...scoped].map(binding => binding.id)
-          .concat((value.drivers ?? []).flatMap(driver => driver.definition ? [driver.definition.name] : [])))]
+          .concat(models.map(resource => resource.id), (value.drivers ?? []).flatMap(driver => driver.definition ? [driver.definition.name] : [])))]
         observation.providers = (value.providers ?? []).map(provider => provider.id)
       }
-      const packages = new Map<string, PackageComponent>()
       for (const [id, entry] of plan) {
         if (!entry.available || !entry.record.selection?.package.release || entry.record.selection.package.execution) continue
         packages.set(id, new PackageComponent(new ComponentAccess(machine, this.#clock, id, grants).content, entry.record, this.#profiles, uses => secrets.scoped(uses), this.#clock, hosting?.services))
@@ -398,17 +492,21 @@ export class HostComponents implements MachineComponents {
         try {
           for (const dependency of Object.values(entry.record.selection.dependencies)) if (!available(dependency)) throw new Error('Required component activation failed: ' + dependency)
           const value = await packageScope.activate(component)
-          new Bindings(value.bindings)
-          if (value.bindings.some(binding => bindings.some(current => current.id === binding.id))
+          const admitted = new Bindings(value.bindings).implementations
+          describeResources(id, value.resources ?? [])
+          const modelNames = value.models.map(resource => resource.id)
+          const names = [...admitted.map(binding => binding.id), ...modelNames]
+          if (new Set(names).size !== names.length || names.some(name => bindingNames.has(name) || bindings.some(current => current.id === name))
             || value.channels?.some(resource => channelNames.has(resource.name))) throw new Error('Packaged component conflicts with an existing contribution')
           // Installed capabilities become candidates for future preparation.
           // Installation grants nothing to an existing agent or call.
-          bindings.push(...value.bindings)
+          bindings.push(...admitted)
+          for (const name of names) bindingNames.add(name)
           held.channels.push(...value.channels ?? [])
           for (const resource of value.channels ?? []) channelNames.add(resource.name)
           held.views.push(...component.views.map(view => ({...view, owner: id, revision: entry.record.selection!.package.revision, available: true})))
           const observation = observations.find(item => item.id === id)!
-          observation.status = 'ready'; observation.capabilities = value.bindings.map(binding => binding.id)
+          observation.status = 'ready'; observation.capabilities = names
         } catch (error) {
           failed(id, error)
           try {await packageScope.reject(component)} catch {failed(id, new Error('Packaged component admission failed and cleanup is unconfirmed'))}
@@ -416,7 +514,8 @@ export class HostComponents implements MachineComponents {
       }
       for (const [id, entry] of plan) if (!available(id)) {
         const pkg = entry.record.selection?.package
-        held.unavailable.push(...(pkg?.capabilities ?? this.#packages.find(item => item.id === id)?.capabilities ?? []).map(name => pkg?.release && !pkg.execution ? id + '.' + name : name))
+        const declaration = pkg ?? this.#packages.find(item => item.id === id)
+        if (declaration) held.unavailable.push(...componentCapabilities(declaration, id))
       }
       if (!drivers.some(driver => driver.definition?.name === 'start_service')) held.unavailable.push('start_service')
       return bindings
@@ -437,6 +536,13 @@ export class HostComponents implements MachineComponents {
     if (entry !== undefined && entry !== 'text-report' && !this.#registered.some(item => item.steps?.includes(entry))) throw new Error('Assembly entry must name an installation or configured step')
   }
   activeProviders(machine: Machine) {return this.#attachments.get(machine)!.providers}
+  admittedModels(machine: Machine) {return this.#attachments.get(machine)!.models()}
+  observeModels(machine: Machine, catalog: ModelCatalog): void {
+    const held = this.#attachments.get(machine)
+    if (!held || this.#closing) throw new Error('Machine components are unavailable')
+    if (held.catalog) throw new Error('The admitted model catalog is already attached')
+    held.catalog = catalog
+  }
   unavailable(machine: Machine) {return this.#attachments.get(machine)!.unavailable}
   environment(machine: Machine) {return this.#attachments.get(machine)!.environment}
   permissions(machine: Machine) {return this.#attachments.get(machine)!.permissions.permissions}
@@ -451,14 +557,15 @@ export class HostComponents implements MachineComponents {
   channels(machine: Machine): readonly HostChannel[] {
     const held = this.#attachments.get(machine)
     if (!held || this.#closing) throw new Error('Machine components are unavailable')
-    return [new MachineConfiguration(machine, held.manager, this.#clock), new ComponentAdministration(held.manager, machine, this.#clock, this.#profiles, held.authority, held.permissions, async signal => {
+    return [new MachineConfiguration(machine, held.manager, this.#clock), new ComponentAdministration(held.manager, machine, this.#clock, this.#profiles, held.authority, held.permissions, async (signal, refresh) => {
       signal.throwIfAborted()
-      return {bindings: held.observations, views: held.views, services: held.services ? await held.services.list() : []}
+      if (refresh !== undefined) await held.refreshResources(refresh, signal)
+      return {bindings: held.observations(), views: held.views, services: held.services ? await held.services.list() : []}
     }), new SecretAdministration(held.secrets, this.#clock), ...held.channels]
   }
   inspect() {
     return {host: [...this.#host?.inspect() ?? [], ...[...this.#attachments.values()].flatMap(held => held.scope.inspect())].filter(item => item.status !== 'configured'),
-      machines: [...this.#attachments].map(([machine, held]) => ({machine: machine.id, installations: held.observations}))}
+      machines: [...this.#attachments].map(([machine, held]) => ({machine: machine.id, installations: held.observations()}))}
   }
   close(): Promise<void> {
     return this.#closing ??= (async () => {

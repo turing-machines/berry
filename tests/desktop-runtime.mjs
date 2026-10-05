@@ -1,3 +1,4 @@
+import {LocalComputerResource} from '../components/computer/resource.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -30,7 +31,7 @@ try {
   const info = await (await fetch(first.url + '/machine', { headers: { authorization: `Bearer ${first.token}` }, signal: AbortSignal.timeout(3000) })).json()
   assert.ok(info.executionId)
   workspace = new Workspace(join(directory, 'workspace'))
-  processes = new Processes(workspace, environment, new SystemClock())
+  processes = new Processes(workspace, new SystemClock(), new LocalComputerResource('computer', environment, new SystemClock()))
   const exec = processTools(processes)[0]
   const call = { id: 'native-test', signal: AbortSignal.timeout(10000) }
   const result = await exec.execute({ command: process.execPath, args: ['-e', 'process.stdout.write(process.platform)'] }, call)

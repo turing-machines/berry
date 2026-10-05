@@ -38,8 +38,9 @@ interface, deterministic operations, background work, and selected model calls.
 Its continued usefulness does not depend on continuously running inference.
 These are product requirements; demand for that experience remains a hypothesis.
 
-The environment belongs to the user's ongoing work. Models from different
-vendors are replaceable components selected from a catalog. Agents, libraries,
+The environment belongs to the user's ongoing work. Installed provider components
+supply model resources described by their own catalogs. Supported access can be
+replaced through explicit contracts. Agents, libraries,
 personal context, and configured behavior should remain useful as the user adds
 capabilities or changes model providers. Replaceability is scoped to supported
 contracts and demonstrated task quality, rather than a promise that every model
@@ -165,7 +166,7 @@ configuration and agent composition are distinct, even when shipped together.
 The intended authoring experience lets a person describe behavior and have Berry
 generate or adapt routines and their compositions. A routine's frontmatter and
 instruction define a reusable callable capability; another routine can use it
-as a named tool. Exact operations can be supplied by code components and
+as a named tool. Exact operations can be supplied by code routines, components and
 connected tools.
 
 A routine is the reusable unit in Berry's native authoring format. An execution

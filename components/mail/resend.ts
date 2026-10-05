@@ -2,11 +2,11 @@ import {address, immutable, type Json} from '../../machine/memory/value.ts'
 import type {Content, Part} from '../../machine/ports/content.ts'
 import {readContent} from '../../machine/ports/content.ts'
 import {isObject} from '../../utils/object.ts'
-import type {SecretResolver} from '../../machine/secrets.ts'
+import {SecretUnavailable, type SecretResolver, type SecretUse} from '../../machine/secrets.ts'
 import {PublicHttp, type WebReader} from '../../adapters/http/client.ts'
 import {Refusal, type Workspace} from '../../adapters/workspace/workspace.ts'
 import {modelJson} from '../../adapters/models/json-text.ts'
-import {MailProvider, type MailConfiguration, type Letter} from './provider.ts'
+import {MailResource, type MailConfiguration, type Letter} from '../../machine/mail.ts'
 
 const email = /^[^\s@<>,]+@[^\s@<>,]+\.[^\s@<>,]+$/
 const endpoint = 'https://api.resend.com'
@@ -15,27 +15,39 @@ const validId = (id: unknown): id is string => typeof id === 'string' && /^[a-zA
 
 // Provider protocol and credential custody only. Input admission, cursors and
 // recurrence belong to Endpoint, State and ordinary scheduled compositions.
-export class ResendMailProvider extends MailProvider {
-  static readonly id = 'resend'
+export class ResendMailResource extends MailResource {
   readonly sender = this
   readonly inbox = this
   readonly version: string
+  readonly cursorScope: string
   readonly configuration: MailConfiguration & {secret: string}
   readonly #secrets: SecretResolver
   readonly #http: WebReader
   readonly #workspace: Workspace
-  constructor(configuration: MailConfiguration, secrets: SecretResolver, workspace: Workspace, http: WebReader = new PublicHttp()) {
-    super()
+  readonly #credential: string | undefined
+  readonly #lifetime = new AbortController()
+  constructor(component: string, configuration: MailConfiguration, selected: SecretUse | undefined, secrets: SecretResolver, workspace: Workspace, http: WebReader = new PublicHttp()) {
+    super(component, address({implementation: 'resend-mail-v1', component, configuration, custody: secrets.version,
+      credential: selected?.version ?? null, workspace: workspace.version}))
     if (!isObject(configuration) || Object.keys(configuration).some(key => !['id', 'provider', 'address', 'secret'].includes(key))
       || !validId(configuration.id) || configuration.provider !== 'resend' || typeof configuration.address !== 'string'
       || configuration.address.length > 320 || !email.test(configuration.address) || typeof configuration.secret !== 'string' || !configuration.secret)
-      throw new Error('Mail configuration requires id, provider:resend, one plain address and a secret name')
+      throw new Error('Mail configuration requires id, provider:resend, one plain address and a secret reference')
     this.configuration = immutable(configuration) as MailConfiguration & {secret: string}
     this.#secrets = secrets; this.#http = http; this.#workspace = workspace
-    this.version = address({implementation: 'resend-mail-v1', configuration, custody: secrets.version, workspace: workspace.version})
+    // This pins a local custody revision, not an attested upstream account ID.
+    this.#credential = selected?.version
+    this.version = this.identity
+    // Preserve the existing correspondence namespace. Records inside it pin the
+    // supplying resource before continuation; a key rotation never adopts it.
+    this.cursorScope = address({implementation: 'resend-mail-v1', configuration, custody: secrets.version, workspace: workspace.version})
   }
 
+  async close(): Promise<void> {this.#lifetime.abort()}
+
   async send(letter: Letter, id: string, signal: AbortSignal): Promise<Json> {
+    signal = AbortSignal.any([signal, this.#lifetime.signal])
+    signal.throwIfAborted()
     const recipients = (values: unknown, required: boolean) => Array.isArray(values) && values.length >= (required ? 1 : 0)
       && values.length <= 10 && values.every(value => typeof value === 'string' && value.length <= 320 && email.test(value))
     if (!recipients(letter.to, true) || letter.cc !== undefined && !recipients(letter.cc, false)
@@ -63,6 +75,7 @@ export class ResendMailProvider extends MailProvider {
   }
 
   async scan(boundary: string | undefined, signal: AbortSignal): Promise<{ids: string[]; cursor: string | null}> {
+    signal = AbortSignal.any([signal, this.#lifetime.signal])
     let pageAfter: string | undefined, newest: string | undefined, found = false, complete = false
     const unseen: string[] = [], visited = new Set<string>()
     for (let page = 0; page < 10; page++) {
@@ -93,6 +106,7 @@ export class ResendMailProvider extends MailProvider {
   }
 
   async read(id: string, signal: AbortSignal): Promise<Content | undefined> {
+    signal = AbortSignal.any([signal, this.#lifetime.signal])
     if (!validId(id)) throw new Refusal('Invalid received mail ID')
     const value = await this.#call('/emails/receiving/' + id + '?html_format=cid', signal)
     if (!isObject(value) || value.id !== id || !Array.isArray(value.to) || typeof value.from !== 'string'
@@ -130,8 +144,18 @@ export class ResendMailProvider extends MailProvider {
   }
 
   async #call(path: string, signal: AbortSignal, body?: Json, id?: string): Promise<Json> {
-    signal = AbortSignal.any([signal, AbortSignal.timeout(30000)])
-    const secret = (await this.#secrets.use(this.configuration.secret, 'mail:' + endpoint)).value
+    signal = AbortSignal.any([signal, this.#lifetime.signal, AbortSignal.timeout(30000)])
+    signal.throwIfAborted()
+    if (this.#credential === undefined) throw new Refusal('Mail credential was unavailable when this resource was activated; no provider request was dispatched. Configure its secret reference and reopen the host to select new access. This resource cannot adopt a later credential.')
+    let selected: SecretUse
+    try {selected = await this.#secrets.use(this.configuration.secret, 'mail:' + endpoint)}
+    catch (error) {
+      if (!(error instanceof SecretUnavailable)) throw error
+      throw new Refusal('Selected mail credential is unavailable; this provider request was not dispatched. Check the existing secret reference and its destination grant before continuing.')
+    }
+    if (selected.version !== this.#credential) throw new Refusal('Selected mail credential changed; this provider request was not dispatched. Prepare an explicit new mailbox connection and reconcile retained correspondence before continuing.')
+    signal.throwIfAborted()
+    const secret = selected.value
     const response = await this.#http.read(endpoint + path, 1048576, signal, {method: body === undefined ? 'GET' : 'POST', redirects: false,
       headers: {Authorization: 'Bearer ' + secret, 'Content-Type': 'application/json', ...(id ? {'Idempotency-Key': id} : {})},
       ...(body === undefined ? {} : {body: JSON.stringify(body)})})

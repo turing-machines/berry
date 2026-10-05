@@ -24,6 +24,7 @@ export class DockerContainerComponent extends Component<ComponentContribution> {
   start(): ComponentContribution {
     if (this.#restricted) throw new Error('Container services cannot bypass the configured Computer sandbox')
     if (!this.#access || !this.#secrets) return {drivers: []}
-    return {drivers: [new ContainerServiceDriver(this.#docker, this.#access.state, this.#secrets, this.#access.machineId)]}
+    const resource = new ContainerServiceDriver(this.id, this.#docker, this.#access.state, this.#secrets, this.#access.machineId)
+    return {drivers: [resource], resources: [resource]}
   }
 }

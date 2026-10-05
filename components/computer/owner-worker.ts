@@ -2,12 +2,13 @@ import {createServer} from 'node:http'
 import {timingSafeEqual} from 'node:crypto'
 import {join} from 'node:path'
 import {rm, readFile} from 'node:fs/promises'
-import {Computer} from './computer.ts'
-import {DockerSandbox} from '../sandbox/component.ts'
+import {LocalComputerResource} from './resource.ts'
+import {DockerSandboxResource} from '../sandbox/resource.ts'
+import {SandboxUncertain} from '../sandbox/contract.ts'
 import {SystemClock} from '../../adapters/clock/system.ts'
 import {Refusal} from '../../adapters/workspace/workspace.ts'
 import {ownerRead, ownerWrite, type OwnerIdentity, type OwnerJournal, type OwnerStart} from './owner.ts'
-import type {ProcessHandle, ProcessObservation} from './contract.ts'
+import type {ProcessHandle, ProcessObservation} from '../../machine/computer.ts'
 
 // This executable owns one OS resource. Losing the machine backend's IPC does
 // not stop that resource. Only authenticated commands or its own limits do.
@@ -42,7 +43,7 @@ process.once('message', async (message: OwnerStart) => {
       }
     }
     return {...identity, offset: subject?.cursor ?? 0, pages,
-      observation: pages[0]?.value ?? {stdout: '', stderr: '', cursor: 0, more: false, state: finished ? 'exited' : 'starting', exitCode: null, signal: null, timedOut: false, truncated: false},
+      observation: pages[0]?.value ?? {stdout: '', stderr: '', cursor: 0, more: false, state: cleanupFailure ? 'unknown' : finished ? 'exited' : 'starting', exitCode: null, signal: null, timedOut: false, truncated: false},
       finished, ...(failure ? {failure} : {}), ...(cleanupFailure ? {cleanupFailure} : {})}
   }
   let latest: OwnerJournal = await snapshot()
@@ -98,11 +99,12 @@ process.once('message', async (message: OwnerStart) => {
     await ownerWrite(join(directory, 'owner.json'), identity)
     await persist()
     const c = message.configuration
-    const sandbox = c.sandbox ? new DockerSandbox({environment: c.sandbox.environment, workspace: {root: c.sandbox.workspace}, sandbox: c.sandbox.configuration},
-      {id: 'owner-sandbox', version: 0, selection: {package: DockerSandbox.package, enabled: true, dependencies: {}, configuration: c.sandbox.configuration}}) : undefined
-    await sandbox?.start()
-    const computer = new Computer(c.environment, new SystemClock(), undefined, sandbox)
-    if (Computer.bindingVersion(c.environment, c.secretNamespace, sandbox?.version) !== identity.version) throw new Error('Process owner implementation differs from its admitted binding')
+    const sandbox = c.sandbox ? new DockerSandboxResource(c.sandbox.component, c.sandbox.configuration,
+      {workspace: c.sandbox.workspace, environment: c.sandbox.environment,
+        ...(c.sandbox.configuration.workspaceMB === undefined ? {} : {workspaceMB: c.sandbox.configuration.workspaceMB})}) : undefined
+    await sandbox?.open()
+    const computer = new LocalComputerResource(c.component, c.environment, new SystemClock(), undefined, sandbox)
+    if (LocalComputerResource.bindingVersion(c.component, c.environment, c.secretNamespace, sandbox?.version, c.directory, c.workspace) !== identity.version) throw new Error('Process owner implementation differs from its admitted binding')
     subject = await computer.start({...message.launch, timeout: identity.context.deadline === null ? null : Math.max(0, identity.context.deadline - Date.now())}, message.added, undefined, undefined, message.redactions)
     await subject.ready
     await persist()
@@ -123,6 +125,7 @@ process.once('message', async (message: OwnerStart) => {
     await subject.done
   } catch (error) {
     failure = error instanceof Error ? error.message : 'Process owner failed'
+    if (error instanceof SandboxUncertain) cleanupFailure = error.message
     if (subject) {try {await subject.stop(); await subject.done} catch (error) {cleanupFailure = error instanceof Error ? error.message : 'Process cleanup is unconfirmed'}}
     if (process.connected) process.send?.({ready: false}, () => {})
   } finally {
