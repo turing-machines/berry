@@ -28,7 +28,7 @@ import { FaultStore, TestClock, limits } from './helpers.ts'
 import { JavaScript } from '../adapters/code/javascript.ts'
 import { checkAssembly, buildAssembly, openAssembly } from '../composition/assembly.ts'
 import { writeFileSync } from 'node:fs'
-import { tool, program, flush } from './helpers.ts'
+import { tool, program, flush, setup } from './helpers.ts'
 import type { ToolResult } from '../machine/control/tool.ts'
 import {Endpoint} from '../machine/endpoint.ts'
 
@@ -102,6 +102,48 @@ function directory() {
   return dir
 }
 const liveLimits = () => ({ ...limits, deadline: Date.now() + 10000 })
+
+test('unprepared agent packages expose complete source and resource evidence without binding or grants', async t => {
+  const fixture = await setup([]), machine = new Machine(fixture.control), files = buildFixture()
+  t.after(() => machine.close())
+  const tools = developmentTools(developmentAccess(machine), ['missing_tool'],
+    {calls: 4, steps: 8, concurrency: 1, timeout: 1000}, fixture.clock, undefined, files.files)
+  const execute = async (name: string, args: Json) => {
+    const binding = tools.find(item => item.id === name)!
+    assert.ok('tool' in binding)
+    return binding.tool.execute(args, {id: `inspect-package-${name}`, signal: new AbortController().signal})
+  }
+  const instructions = 'Retain this entire instruction. '.repeat(400) + 'FINAL-INSTRUCTION', text = 'Resource evidence. '.repeat(400) + 'FINAL-RESOURCE'
+  const agents = {reader: {title: 'Reader', description: 'Read retained evidence.', entry: 'technical_reader'}}
+  const built = await execute('build_agent', files.capture({package: {name: 'test/reader', version: '1'}, agents,
+    sources: [source('technical_reader', instructions, 'tools: [missing_tool]\n'),
+      {path: 'guide.md', content: '---\nname: guide\ndescription: Complete retained instructions.\n---\nOriginal guide body.'}],
+    exports: ['guide'], resources: [
+      {uri: 'file:///evidence.txt', mimeType: 'text/plain', text},
+      {uri: 'file:///evidence.bin', mimeType: 'application/octet-stream', blob: Buffer.from([0, 255, 17]).toString('base64')},
+    ]}))
+  assert.equal(built.isError, false, JSON.stringify(built.content))
+  const root = (built.content as {root: string}).root
+  const before = {revision: machine.revision, installations: machine.installations, selections: machine.selections, targets: machine.targets}
+  const inspected = await execute('inspect_agent', {target: root})
+  assert.equal(inspected.isError, false, JSON.stringify(inspected.content))
+  const result = inspected.content as {contentRoot: string; compositionRoot: string; package: {root: string; agents: typeof agents};
+    preparations: unknown[]; composition: {exports: unknown[]}; sources: {definition: {name: string}; instructions?: string}[];
+    resources: {uri: string; text?: string; blob?: string}[]}
+  assert.equal(result.contentRoot, root)
+  assert.notEqual(result.compositionRoot, root)
+  assert.equal(result.package.root, root)
+  assert.deepEqual(result.package.agents, agents)
+  assert.deepEqual(result.preparations, [])
+  assert.equal(result.composition.exports.length, 2)
+  assert.deepEqual(result.sources.map(item => item.definition.name).sort(), ['guide', 'technical_reader'])
+  assert.equal(result.sources.find(item => item.definition.name === 'technical_reader')!.instructions, instructions)
+  assert.equal(result.sources.find(item => item.definition.name === 'guide')!.instructions, 'Original guide body.')
+  assert.equal(result.resources.find(item => item.uri === 'file:///evidence.txt')!.text, text)
+  assert.equal(result.resources.find(item => item.uri === 'file:///evidence.bin')!.blob, Buffer.from([0, 255, 17]).toString('base64'))
+  assert.deepEqual({revision: machine.revision, installations: machine.installations, selections: machine.selections, targets: machine.targets}, before)
+  assert.equal(machine.executions.length, 0, 'Inspection neither invokes a model nor starts work')
+})
 
 test('development diagnostics preserve composition identity and distinguish preparation, exports and services', async t => {
   const m = model(), clock = new TestClock()

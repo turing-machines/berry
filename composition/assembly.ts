@@ -201,12 +201,14 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
         bytes = await machine.export(source.value.$ref)
         content = readAssembly(bytes)
         data = content.data
-        // The installation upgrade cannot see defaults that were never
-        // preparable. Upgrade this previously pinned source before its common
-        // marker is accepted, retaining the original code and source evidence.
+        // Selection migration may finish through a different host opening.
+        // Only its exact pending source, or a source retained before the first
+        // migration record, is eligible for the bounded authoring upgrade.
         const migrationRecord = await machine.state!.get('machine.migrations', 'agent-manifests')
         const migration = readAgentManifestMigration(migrationRecord.value)
-        if (!migration.completed) {
+        const pendingSource = migrationRecord.version ? migration.pendingSource : source.value
+        if (pendingSource !== undefined) {
+          if (pendingSource.$ref !== source.value.$ref) throw new Error('Pending agent manifest migration does not match the retained configuration source')
           const {memory} = content, read = (ref: string) => memory.get(ref)
           const unnamed = new Set(migration.unnamed.map(item => item.$ref))
           let changed = false
@@ -224,22 +226,31 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
             changed = true
             return {...item, ...(item.package === item.content.$ref ? {package: root} : {}), content: reference(root)}
           })
+          const root = changed ? memory.put({...data, packages}) : source.value.$ref
           if (changed) {
-            const root = memory.put({...data, packages})
             bytes = exportBundle(memory, root)
             await machine.admit(bytes)
-            await machine.state!.setBatch([
-              {namespace: 'machine.configuration', key: 'source', version: source.version, value: reference(root)},
-              {namespace: 'machine.migrations', key: 'agent-manifests', version: migrationRecord.version,
-                value: {completed: false, unnamed: [...unnamed].sort().map(reference)}},
-            ])
             content = readAssembly(bytes)
             data = content.data
           }
+          await machine.state!.setBatch([
+            ...(changed ? [{namespace: 'machine.configuration', key: 'source', version: source.version, value: reference(root)}] : []),
+            {namespace: 'machine.migrations', key: 'agent-manifests', version: migrationRecord.version,
+              value: {completed: migration.completed, unnamed: [...unnamed].sort().map(reference)}},
+          ], undefined, [{namespace: 'machine.configuration', key: 'source', version: source.version}])
         }
       } else {
+        const migrationRecord = await machine.state!.get('machine.migrations', 'agent-manifests')
+        const migration = readAgentManifestMigration(migrationRecord.value)
+        if (migration.pendingSource !== undefined) throw new Error('Pending agent manifest migration requires its retained configuration source')
         const root = await machine.admit(bytes)
-        await machine.state!.set('machine.configuration', 'source', 0, reference(root))
+        // Mark fresh source as observed in the same State transition. A failed
+        // first preparation cannot turn a new technical entry into an agent on
+        // the next opening by making it look like pre-contract retained source.
+        await machine.state!.setBatch([
+          {namespace: 'machine.configuration', key: 'source', version: 0, value: reference(root)},
+          {namespace: 'machine.migrations', key: 'agent-manifests', version: migrationRecord.version, value: migration},
+        ])
       }
     }
     if ('bind' in installed) installed.validate?.(data.capabilities,

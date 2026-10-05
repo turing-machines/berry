@@ -77,7 +77,6 @@ export class Conversation {
   #stream: AbortController | undefined
   #key: string | undefined
   #selected: string | undefined
-  #startup: string | undefined
   #saved: Saved = { draft: empty }
   #snapshot: Snapshot = { status: 'connecting', messages: [], preview: '', draft: empty, sending: false }
   #cursor = 0
@@ -153,7 +152,6 @@ export class Conversation {
         ...(listed?.instanceId === instance.id ? {instanceId: instance.id} : {})} : listed ?? info.agents.find(agent => agent.id === info.entry)
       if (!agent) {
         this.#selected = undefined
-        this.#startup = info.entry
         this.#key = undefined
         this.#saved = {draft: empty}
         this.#publish({status: 'connected', machineId: info.machineId, generation: info.generation, resettable: info.resettable,
@@ -164,15 +162,34 @@ export class Conversation {
         return
       }
       this.#selected = instance?.id ?? agent.id
-      this.#startup = info.entry
       // Before launch a draft belongs to the launcher entry. Once launched,
       // the initial execution owns it, including after update or removal.
-      const pendingKey = agent.id === info.entry ? scope : `${scope}/agents/${agent.id}`
-      let key = instance && agent.id !== info.entry ? `${scope}/instances/${instance.id}` : pendingKey
+      const pendingKey = `${scope}/agents/${agent.id}`
+      let key = instance ? `${scope}/instances/${instance.id}` : pendingKey
       let text = await this.#storage.read(key)
-      if (text === null && instance && instance.id === agent.instanceId) {
-        const pending = await this.#storage.read(pendingKey)
-        if (pending !== null && JSON.parse(pending).executionId === instance.executionId) text = pending
+      let restoredKey: string | undefined
+      // Older clients stored startup work under the machine key. Recover only
+      // a draft whose recorded execution belongs to this exact retained chain;
+      // current startup selection and routine identity cannot prove ownership.
+      if (text === null) for (const candidate of instance ? [pendingKey, scope] : [scope]) {
+        const previous = await this.#storage.read(candidate)
+        if (previous === null) continue
+        const saved = JSON.parse(previous) as Saved
+        let matches = !instance && agent.id === info.entry && saved.executionId === undefined
+        if (instance && typeof saved.executionId === 'string'
+          && Number(saved.executionId.split('/execution/')[1]) > info.generation) {
+          let id = saved.executionId
+          const seen = new Set<string>()
+          for (;;) {
+            if (id === instance.id || id === instance.executionId) {matches = true; break}
+            if (seen.has(id)) throw new Error('Saved conversation history did not advance')
+            seen.add(id)
+            const execution = await this.#api.inspect(id, lifetime.signal)
+            if (!execution.previousExecutionId) break
+            id = execution.previousExecutionId
+          }
+        }
+        if (matches) {text = previous; restoredKey = candidate; break}
       }
       const saved = text === null ? { draft: empty } : JSON.parse(text) as Saved
       if (!saved.draft || typeof saved.draft.text !== 'string' || !Array.isArray(saved.draft.attachments)
@@ -190,7 +207,7 @@ export class Conversation {
         instance = instances.find(item => item.executionId === id)
       }
       lifetime.signal.throwIfAborted()
-      if (instance && agent.id !== info.entry) key = `${scope}/instances/${instance.id}`
+      if (instance) key = `${scope}/instances/${instance.id}`
       this.#key = key
       this.#saved = { ...this.#saved, executionId: id }
       await this.#write(`${scope}/selected-agent`, this.#selected)
@@ -202,6 +219,7 @@ export class Conversation {
         resources: info.resources ?? [], entry: info.entry, agents: info.agents, instances, instanceId: instance?.id, agentId: agent.id, executionId: id, execution: undefined, messages: [], preview: '', selecting: false,
         draft: this.#saved.draft, pending: this.#saved.pending, sending: false })
       await this.#save()
+      if (restoredKey && restoredKey !== key) await this.#write(restoredKey, JSON.stringify({draft: empty}))
       if (key !== pendingKey && (instance?.id === agent.instanceId || selected === agent.id))
         await this.#write(pendingKey, JSON.stringify({draft: empty}))
       lifetime.signal.throwIfAborted()
@@ -246,7 +264,6 @@ export class Conversation {
   async launch(id: string): Promise<void> {
     if (this.#snapshot.status !== 'connected' || this.#snapshot.resetting || this.#snapshot.launching
       || !this.#snapshot.agents?.some(agent => agent.id === id && agent.available && agent.conversation)) return
-    if (id === this.#startup) return this.select(id)
     const signal = this.#lifetime.signal
     this.#publish({ launching: true, error: undefined })
     try {
@@ -427,7 +444,7 @@ export class Conversation {
       this.#saved = { draft: empty }
       await this.#writes.catch(() => {})
       const scope = this.#scope(machineId!)
-      const keys = new Set([scope, ...(this.#snapshot.agents ?? []).filter(agent => agent.id !== this.#startup).map(agent => `${scope}/agents/${agent.id}`),
+      const keys = new Set([scope, ...(this.#snapshot.agents ?? []).map(agent => `${scope}/agents/${agent.id}`),
         ...(this.#snapshot.instances ?? []).map(instance => `${scope}/instances/${instance.id}`)])
       for (const key of keys) await this.#storage.write(key, JSON.stringify(this.#saved))
       await this.#storage.write(`${scope}/selected-agent`, '')

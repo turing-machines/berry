@@ -242,7 +242,8 @@ export class Control {
       if (prior) {
         const execution = this.view(prior)
         if (address(execution.target) !== address(target) || execution.input !== (input === undefined ? null : address(input))
-          || address(execution.permissions) !== address(permissions) || address(execution.origin ?? null) !== address(origin ?? null)
+          || address(execution.permissions) !== address(permissions) || (execution.origin === undefined) !== (origin === undefined)
+          || address(execution.origin ?? null) !== address(origin ?? null)
           || (['calls', 'steps', 'concurrency'] as const).some(key => execution.limits[key] !== limits[key])) {
           throw new Error('Conflicting start request identity')
         }

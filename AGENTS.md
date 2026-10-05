@@ -133,6 +133,20 @@ distribution name explicitly; subsequent updates retain that name. See the local
 docs/MANIFESTS.md contract and tests/agent-manifests.test.ts. Existing legacy
 comparison sources and the protected `berry/` remain historical references.
 
+Manifest audit (2026-10-05): Installations owns the shared retained-export
+projection used by Agents, instance context and attached UI. Explicit opening
+provenance pins the exact preparation, public declaration, complete target and
+grants; a matching routine alone cannot select another package release. Technical
+openings without provenance report no preparation when several match. All opened
+conversation drafts use the initial instance identity, including startup agents;
+older draft keys transfer only after their retained execution chain is verified.
+Startup is a default selection, not a separate instance lifecycle. Source and
+selection migration progress share the existing State record; a pending source
+is pinned explicitly until its owner finishes conversion. Fresh technical source
+cannot become an agent through reopening. Unprepared packaged content remains
+inspectable without preparation. Historical Builder comparison sources stay in
+the repository but are excluded from desktop distributions.
+
 Provider catalog ownership (2026-10-04): ModelProviderComponent is the specialized
 description/connection contract; abstract Component remains unchanged. Anthropic
 and OpenRouter own their packaged models.yaml, normalization and protocols.

@@ -468,6 +468,27 @@ test('admitted arguments and definitions are frozen snapshots; absent, null and 
   await control.close()
 })
 
+test('start receipts distinguish absent origin from explicit null before and after reopening', async t => {
+  const bindings = [program(() => ({state: null, consume: [], calls: [], result: {status: 'completed', content: []}}))]
+  let owner = await setup(bindings)
+  t.after(() => owner.control.close())
+  const absent = await owner.control.start('main', undefined, [], limits, 'absent-origin')
+  const explicit = await owner.control.start('main', undefined, [], limits, 'null-origin', null)
+  for (const reopen of [false, true]) {
+    if (reopen) {
+      const records = await Array.fromAsync(owner.store.read())
+      await owner.control.close()
+      owner = await setup(bindings, new MemoryStore(records))
+    }
+    assert.equal(await owner.control.start('main', undefined, [], limits, 'absent-origin'), absent)
+    assert.equal(await owner.control.start('main', undefined, [], limits, 'null-origin', null), explicit)
+    await assert.rejects(owner.control.start('main', undefined, [], limits, 'absent-origin', null), /Conflicting start request identity/)
+    await assert.rejects(owner.control.start('main', undefined, [], limits, 'null-origin'), /Conflicting start request identity/)
+    assert.equal(Object.hasOwn(owner.control.view(absent), 'origin'), false)
+    assert.equal(owner.control.view(explicit).origin, null)
+  }
+})
+
 test('an effect whose result fails to persist remains unknown after restart', async () => {
   let effects = 0
   const store = new FaultStore()

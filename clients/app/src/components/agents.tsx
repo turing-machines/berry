@@ -41,10 +41,10 @@ export function Agents({api, state, offers, renderOffer, open, launch, remove, r
           <View style={{alignItems: 'flex-start'}}><Button label="Open component settings" icon="settings-outline" onPress={configure} /></View>
         </>}
         <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>{actions(agent)}
-          {agent.conversation && agent.id !== state.entry && <Button label="Start new work" accessibilityLabel={`New instance of ${label}`} icon="add-outline"
+          {agent.conversation && <Button label="Start new work" accessibilityLabel={`New instance of ${label}`} icon="add-outline"
             disabled={!agent.available || !connected} onPress={() => launch(agent.id)} />}
         </View>
-        {agent.conversation && agent.id !== state.entry && <Text style={{color: color.muted, fontSize: 12, lineHeight: 19}}>Start new work for a separate conversation. Open returns to your existing conversation.</Text>}
+        {agent.conversation && <Text style={{color: color.muted, fontSize: 12, lineHeight: 19}}>Start new work for a separate conversation. Open returns to your existing conversation.</Text>}
       </View>
       {agent.selection && <View style={{padding: 24, gap: 12, borderRadius: 18, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface}}>
         <Text style={{color: color.ink, fontSize: 16, fontWeight: '600'}}>Connections & tools</Text>

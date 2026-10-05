@@ -29,8 +29,11 @@ its grant. Use the receiving Tool definitions and native authoring reference;
 never infer a host API from an example name. A source declares its full logical
 name in frontmatter; use its final segment as the filename. For example,
 patterns/react.md declares name: patterns.react. Directories do not assign names.
-Composition manifests identify entry and public exports. Tool requirements are
-derived from the connected definitions against the supplied machine catalog.
+The bundle's manifest.yaml declares public agents with stable IDs, titles,
+descriptions and callable entries, plus reusable exports. Agents require package
+name/version; libraries omit agents. Routine frontmatter remains the technical
+call contract. Tool requirements are derived from the connected definitions
+against the supplied machine catalog.
 The repository compiles all these examples and checks their classifier mappings.
 Compilation establishes syntax and links, not live task quality.
 

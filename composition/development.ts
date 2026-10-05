@@ -11,13 +11,25 @@ import {reference} from '../machine/memory/memory.ts'
 import { readResources } from '../machine/resources.ts'
 import { textEvidence } from '../machine/context/evidence.ts'
 import { MediaType } from '../utils/media-type.ts'
-import { packageMetadataSchema, readPackageMetadata } from '../machine/package.ts'
+import { packageContent, packageMetadataSchema, readPackageMetadata } from '../machine/package.ts'
 import { decodePackage, packageFormats } from './package.ts'
 import { buildManifest, type BuildInput } from './build.ts'
 import { createHash } from 'node:crypto'
 import { readDirectory, type Directory } from '../adapters/workspace/directory.ts'
 
 export const developmentNames = Object.freeze(['build_agent', 'import_package', 'prepare_agent', 'start_agent', 'inspect_agent', 'check_installation', 'install_agent'])
+
+function compositionEvidence(source: ReturnType<typeof readComposition>, read: (ref: string) => Json) {
+  return {composition: source.definition, sources: [...source.sources].map(([address, value]) => ({address, ...value.source})),
+    resources: source.definition.resources ? readResources(read, source.definition.resources).map(resource => {
+      const {blob, ...metadata} = resource
+      const mime = new MediaType(resource.mimeType)
+      return /^(text\/|application\/(javascript|json|xml)|image\/svg\+xml)/.test(mime.essence)
+        && (mime.parameters.charset === undefined || ['utf-8', 'utf8'].includes(mime.parameters.charset.toLowerCase()))
+        ? {...metadata, text: new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(Buffer.from(blob, 'base64'))}
+        : resource
+    }) : []}
+}
 
 // Optional scoped file input. Compilation still receives only captured content;
 // paths never become executable imports or authority in the resulting bundle.
@@ -196,15 +208,7 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
           permissions: installation.installation.permissions, available: installation.available,
           selections: machine.selections.filter(item => item.preparation === installation.root),
           ...(installation.available ? {} : { reason: installation.reason }),
-          composition: source.definition, sources: [...source.sources].map(([address, value]) => ({ address, ...value.source })),
-          resources: source.definition.resources ? readResources(ref => graph.memory.get(ref), source.definition.resources).map(resource => {
-            const {blob, ...metadata} = resource
-            const mime = new MediaType(resource.mimeType)
-            return /^(text\/|application\/(javascript|json|xml)|image\/svg\+xml)/.test(mime.essence)
-              && (mime.parameters.charset === undefined || ['utf-8', 'utf8'].includes(mime.parameters.charset.toLowerCase()))
-              ? {...metadata, text: new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(Buffer.from(blob, 'base64'))}
-              : resource
-          }) : [] }
+          ...compositionEvidence(source, ref => graph.memory.get(ref)) }
       }
       if (String(args.target).startsWith('sha256:')) {
         const target = reference(args.target as string).$ref
@@ -216,7 +220,11 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
           // Reading binds nothing and grants nothing.
           const bytes = await machine.export(target).catch(() => undefined)
           const retained = bytes ? (() => { try { return importBundle(bytes) } catch { return undefined } })() : undefined
-          const source = retained ? (() => { try { return readComposition(ref => retained.memory.get(ref), retained.root) } catch { return undefined } })() : undefined
+          const composition = retained ? (() => { try {
+            const read = (ref: string) => retained.memory.get(ref), content = packageContent(read, retained.root)
+            return {...content, source: readComposition(read, content.root)}
+          } catch { return undefined } })() : undefined
+          const source = composition?.source
           // A service's program root is a retained directory. An observer asked
           // for it to compare what runs with the files it had read, and was
           // refused; its files are listed with their digests instead.
@@ -244,8 +252,9 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
                 : 'If it is a build root, prepare_agent or start_agent can bind it. If you intended a prepared root, copy it unchanged from the receipt. ')
               + 'Inspection never prepares content or selects a similar address.')
           }
-          return {contentRoot: target, preparations: [], cursor: 0, more: false, composition: source.definition,
-            sources: [...source.sources].map(([address, value]) => ({address, ...value.source})),
+          return {contentRoot: target, compositionRoot: composition!.root,
+            ...(composition!.package ? {package: {root: target, ...composition!.package}} : {}),
+            preparations: [], cursor: 0, more: false, ...compositionEvidence(source, ref => retained!.memory.get(ref)),
             notice: 'This content root has no accepted preparation. Its sources are shown as retained; nothing is bound, installed or started.'}
         }
         const after = args.after as number | undefined ?? 0, page = matches.slice(after, after + 16), cursor = after + page.length

@@ -77,6 +77,55 @@ test('attachment survives selection replacement/restart without switching handle
   assert.deepEqual((await reopened.machine.state!.get('user', `notes:${id}`)).value, ['old binding'])
 })
 
+test('metadata-only releases keep each instance interface on its exact opening preparation', async t => {
+  const f = await instanceUIFixture(); t.after(f.close)
+  const oldInstance = await f.start('original-metadata')
+  const original = f.machine.installations.find(item => item.root === f.root)!
+  const revised = await f.machine.prepare(packageBundle(await f.machine.export(original.installation.composition.$ref),
+    {name: 'test/notebook', version: '2'}, {notebook: {...original.agents.notebook!, title: 'Renamed Notebook'}}), f.grants)
+  const selection = f.machine.selections.find(item => item.id === 'notebook')!
+  await f.machine.selectInstallation('notebook', selection.version, revised)
+  const newInstance = await f.start('revised-metadata')
+  assert.deepEqual(f.machine.inspect(newInstance).target, f.machine.inspect(oldInstance).target,
+    'The releases deliberately share every execution binding')
+  assert.deepEqual((await f.ui.instanceOffers(oldInstance)).map(item => item.root), [f.root])
+  assert.deepEqual((await f.ui.instanceOffers(newInstance)).map(item => item.root), [revised])
+  const before = f.machine.revision
+  await assert.rejects(f.ui.launch(revised, 'notes', 'wrong-new-release', undefined, oldInstance), /exact instance/)
+  await assert.rejects(f.ui.launch(f.root, 'notes', 'wrong-old-release', undefined, newInstance), /exact instance/)
+  assert.equal(f.machine.revision, before, 'A mismatched preparation cannot publish a surface or accept work')
+  const oldSurface = await f.ui.launch(f.root, 'notes', 'original', undefined, oldInstance)
+  const newSurface = await f.ui.launch(revised, 'notes', 'revised', undefined, newInstance)
+  await f.machine.selectInstallation('notebook', f.machine.selections.find(item => item.id === 'notebook')!.version, null)
+  await f.close()
+  const reopened = await instanceUIFixture(new MemoryStore(await Array.fromAsync(f.store.read()))); t.after(reopened.close)
+  assert.deepEqual(await reopened.ui.offers(), [])
+  assert.deepEqual((await reopened.ui.instanceOffers(oldInstance)).map(item => item.root), [f.root])
+  assert.deepEqual((await reopened.ui.instanceOffers(newInstance)).map(item => item.root), [revised])
+  assert.deepEqual(await reopened.ui.launch(f.root, 'notes', 'original', undefined, oldInstance), oldSurface)
+  assert.deepEqual(await reopened.ui.launch(revised, 'notes', 'revised', undefined, newInstance), newSurface)
+  assert.equal(f.requests.length + reopened.requests.length, 0, 'Interface provenance never invokes the model')
+})
+
+test('instance context returns the opened preparation and omits an ambiguous technical preparation', async t => {
+  const f = await instanceUIFixture(); t.after(f.close)
+  const original = f.machine.installations.find(item => item.root === f.root)!
+  const revised = await f.machine.prepare(packageBundle(await f.machine.export(original.installation.composition.$ref),
+    {name: 'test/notebook', version: '2'}, {notebook: {...original.agents.notebook!, title: 'Renamed Notebook'}}), f.grants)
+  await f.machine.selectInstallation('notebook', f.machine.selections.find(item => item.id === 'notebook')!.version, revised)
+  const declared = await f.start('declared-preparation')
+  const technical = await f.machine.invoke(revised, 'notebook', undefined,
+    {calls: 32, steps: 96, concurrency: 2, deadline: Date.now() + 60000})
+  const contexts = (id: string) => f.machine.executions.filter(execution => execution.rootId === id)
+    .flatMap(execution => execution.calls).filter(call => call.target?.definition.name === 'get_instance_context')
+    .map(call => call.outcome!.content)
+  await f.chat(declared, 'load', 'declared-context')
+  await f.chat(technical, 'load', 'technical-context')
+  assert.deepEqual(contexts(declared), [{instanceId: declared, preparation: revised}])
+  assert.deepEqual(contexts(technical), [{instanceId: technical}],
+    'Matching executable bindings alone cannot identify one of two package preparations')
+})
+
 test('missing/wrong instance, continuation/child identity and mutable attachment are refused', async t => {
   const f = await instanceUIFixture(); t.after(f.close)
   const {entry: omittedEntry, ...missingEntry} = f.offer

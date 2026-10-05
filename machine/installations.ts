@@ -9,9 +9,10 @@ import { Bindings, UnavailableBinding } from './control/bindings.ts'
 import {UnavailableTool} from './control/unavailable.ts'
 import { targetOf, type Binding } from './control/step.ts'
 import type { Target } from './control/call.ts'
+import type {ExecutionView} from './control/execution.ts'
 import { validateDefinition } from './control/tool-definition.ts'
 import { validatePort } from './ports/port.ts'
-import {packageContent, readPackage, type AgentDeclarations, type PackageDefinition} from './package.ts'
+import {packageContent, readPackage, type AgentDeclaration, type AgentDeclarations, type PackageDefinition} from './package.ts'
 import type {Resource} from './resources.ts'
 import type {InterfaceOffer} from './interfaces.ts'
 
@@ -33,6 +34,26 @@ export type Installation = Readonly<{
 }>
 type Installed = Readonly<{ root: string; installation: Installation; package?: PackageDefinition; agents: AgentDeclarations; description: CompositionDescription; available: boolean; reason?: string }>
 type Observed = Readonly<{ installation: Installation; package?: PackageDefinition; description?: CompositionDescription; reason?: string; warning?: string }>
+type RetainedExport = Readonly<{prepared: Installed; entry: Entry; agent?: AgentDeclaration & Readonly<{id: string}>}>
+
+// A root opening pins its preparation when provenance is present. Older or
+// explicitly technical openings can establish only matching bindings and grants;
+// several matching preparations do not establish which package was invoked.
+export function retainedExports(installed: readonly Installed[], opening: Pick<ExecutionView, 'target' | 'permissions' | 'origin'>): readonly RetainedExport[] {
+  const {origin, target, permissions} = opening
+  const matches = (prepared: Installed, entry: Entry) => entry.target === target.id
+    && address(prepared.installation.bindings.find(binding => binding.id === target.id)) === address(target)
+    && address(entry.permissions) === address(permissions)
+  if (origin !== undefined) {
+    if (!isObject(origin) || !hasKeys(origin, ['preparation', 'agent'], ['selection']) || !isReference(origin.preparation!)
+      || typeof origin.agent !== 'string' || origin.selection !== undefined && typeof origin.selection !== 'string') return []
+    const root = origin.preparation.$ref, prepared = installed.find(item => item.root === root)
+    const agent = prepared && Object.hasOwn(prepared.agents, origin.agent) ? prepared.agents[origin.agent] : undefined
+    const entry = agent && prepared!.installation.exports.find(entry => entry.name === agent.entry)
+    return prepared && agent && entry && matches(prepared, entry) ? [{prepared, entry, agent: {...agent, id: origin.agent}}] : []
+  }
+  return installed.flatMap(prepared => prepared.installation.exports.filter(entry => matches(prepared, entry)).map(entry => ({prepared, entry})))
+}
 
 function resourceWarning(bindings: readonly Binding[]): string | undefined {
   const absent = bindings.flatMap(binding => 'tool' in binding && binding.tool.unavailable ? [binding.id] : [])
@@ -49,11 +70,12 @@ function describe(load: CompositionLoader, read: (ref: string) => Json, installa
 }
 export type InstallationSelection = Readonly<{ id: string; version: number; root: string | null; preparation?: string }>
 
-export function readAgentManifestMigration(value: Json): Readonly<{completed: boolean; unnamed: readonly Reference[]}> {
+export function readAgentManifestMigration(value: Json): Readonly<{completed: boolean; unnamed: readonly Reference[]; pendingSource?: Reference}> {
   if (value === null) return {completed: false, unnamed: []}
-  if (!isObject(value) || !hasKeys(value, ['completed', 'unnamed']) || typeof value.completed !== 'boolean'
-    || !Array.isArray(value.unnamed) || value.unnamed.some(item => !isReference(item))) throw new Error('Invalid agent manifest migration record')
-  return immutable(value) as Readonly<{completed: boolean; unnamed: readonly Reference[]}>
+  if (!isObject(value) || !hasKeys(value, ['completed', 'unnamed'], ['pendingSource']) || typeof value.completed !== 'boolean'
+    || !Array.isArray(value.unnamed) || value.unnamed.some(item => !isReference(item))
+    || value.pendingSource !== undefined && !isReference(value.pendingSource)) throw new Error('Invalid agent manifest migration record')
+  return immutable(value) as Readonly<{completed: boolean; unnamed: readonly Reference[]; pendingSource?: Reference}>
 }
 
 function readInstallation(value: Json): Installation {
@@ -193,6 +215,18 @@ export class Installations {
     const progress = readAgentManifestMigration(marker.value)
     if (progress.completed) return
     const unnamed = [...progress.unnamed]
+    // Selection and retained host-source upgrades can run through different
+    // openings. Capture only a source that predates this migration record;
+    // completing selections must not claim that its owner converted it too.
+    let pendingSource = progress.pendingSource
+    if (!marker.version) {
+      const source = await this.#state.get('machine.configuration', 'source')
+      if (source.version) {
+        if (!isReference(source.value)) throw new Error('Invalid retained machine configuration source')
+        pendingSource = source.value
+      }
+    }
+    const pending = pendingSource === undefined ? {} : {pendingSource}
     // Validate every deterministic conversion before admitting the first one.
     const upgrades = [...this.#selections.values()].flatMap(selection => {
       const previous = selection.preparation && this.#installed.get(selection.preparation)
@@ -214,7 +248,7 @@ export class Installations {
         ...(!accepted ? [{namespace: 'installations', key: preparation, version: 0, value: reference(preparation)}] : []),
         {namespace: 'selected.installations', key: selection.id, version: selection.version,
           value: {content: reference(packageRoot), preparation: reference(preparation)}},
-        {namespace: 'machine.migrations', key: 'agent-manifests', version: marker.version, value: {completed: false, unnamed}},
+        {namespace: 'machine.migrations', key: 'agent-manifests', version: marker.version, value: {completed: false, unnamed, ...pending}},
       ]
       const results = await this.#state.commitBatch(transaction, writes, [packaged, installation] as Json[])
       marker = results.at(-1)!
@@ -222,7 +256,7 @@ export class Installations {
       this.#installed.set(preparation, {...previous, installation, package: packaged})
       this.#selections.set(selection.id, immutable({id: selection.id, version: selected.version, root: packageRoot, preparation}))
     }
-    await this.#state.commit(transaction, 'machine.migrations', 'agent-manifests', marker.version, {completed: true, unnamed})
+    await this.#state.commit(transaction, 'machine.migrations', 'agent-manifests', marker.version, {completed: true, unnamed, ...pending})
     this.#selected = undefined
   }
 

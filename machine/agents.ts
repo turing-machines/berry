@@ -3,9 +3,10 @@ import type { Clock } from './control/clock.ts'
 import type { Limits } from './control/limits.ts'
 import type { ExecutionView } from './control/execution.ts'
 import { address, immutable, type Json } from './memory/value.ts'
-import { hasKeys, isObject } from '../utils/object.ts'
-import { isReference, reference } from './memory/memory.ts'
+import { isObject } from '../utils/object.ts'
+import { reference } from './memory/memory.ts'
 import type { AgentDeclaration } from './package.ts'
+import {retainedExports} from './installations.ts'
 
 type PublicEntry = Readonly<{ target: string; permissions: readonly string[]; conversation?: true; origin?: Json }>
 type ListedEntry = PublicEntry & AgentDeclaration & Readonly<{name: string; origin: Json; available: boolean; reason?: string; selection: Machine['selections'][number]}>
@@ -36,8 +37,14 @@ export class Agents {
   }
   get entry(): string | undefined {
     const configured = this.#configuration.entry
-    return configured === undefined ? undefined : [...this.#public()].find(([, entry]) => configured.origin === undefined
-      ? entry.target === configured.target : address(entry.origin) === address(configured.origin))?.[0]
+    if (!configured) return
+    const origin = configured.origin
+    // Startup selects a logical public agent. Its already opened preparation
+    // remains in History when that selection receives another release.
+    const candidates = [...this.#public()].filter(([, entry]) => origin === undefined
+      ? entry.target === configured.target && address(entry.permissions) === address(configured.permissions)
+      : isObject(origin) && isObject(entry.origin) && entry.origin.selection === origin.selection && entry.name === origin.agent)
+    return candidates.length === 1 ? candidates[0]![0] : undefined
   }
 
   #public() {
@@ -89,27 +96,15 @@ export class Agents {
 
   #retained(initial: ExecutionView) {
     const target = initial.target.id, origin = initial.origin
-    if (origin !== undefined) {
-      if (!isObject(origin) || !hasKeys(origin, ['preparation', 'agent'], ['selection']) || !isReference(origin.preparation!)
-        || typeof origin.agent !== 'string' || origin.selection !== undefined && typeof origin.selection !== 'string') return
-      const preparation = origin.preparation
-      const installed = this.#machine.installations.find(item => item.root === preparation.$ref)
-      const agent = installed && Object.hasOwn(installed.agents, origin.agent) ? installed.agents[origin.agent] : undefined
-      const entry = agent && installed!.installation.exports.find(entry => entry.name === agent.entry)
-      const binding = installed?.installation.bindings.find(binding => binding.id === target)
-      if (!entry || entry.target !== target || address(binding) !== address(initial.target)
-        || address(entry.permissions) !== address(initial.permissions)) return
-      return {...entry, name: origin.agent, title: agent!.title, description: agent!.description,
-        available: installed!.available, ...(installed!.reason === undefined ? {} : {reason: installed!.reason})}
+    const retained = retainedExports(this.#machine.installations, initial)[0]
+    if (retained) {
+      const {entry, prepared, agent} = retained
+      // Without opening provenance, only the recorded technical definition can
+      // identify earlier work. A matching package cannot supply public labels.
+      const definition = agent ? {name: agent.id, title: agent.title, description: agent.description} : initial.target.definition
+      return {...entry, ...definition, available: prepared.available, ...(prepared.reason === undefined ? {} : {reason: prepared.reason})}
     }
-    // Older openings and explicitly opened technical exports retain their own
-    // recorded definition. Never borrow presentation from a newer package.
-    for (const {installation, available, reason} of this.#machine.installations) {
-      const entry = installation.exports.find(entry => entry.target === target
-        && address(entry.permissions) === address(initial.permissions)
-        && address(installation.bindings.find(binding => binding.id === target)) === address(initial.target))
-      if (entry) return {...entry, ...initial.target.definition, available, ...(reason === undefined ? {} : {reason})}
-    }
+    if (origin !== undefined) return
     const configured = this.#configuration.entry?.target === target ? this.#configuration.entry : undefined
     return configured ? {...configured, permissions: initial.permissions, ...initial.target.definition,
       available: this.#machine.targets.some(item => address(item) === address(initial.target))} : undefined

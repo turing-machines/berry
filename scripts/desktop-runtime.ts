@@ -35,8 +35,9 @@ if (platform === 'win32' && process.platform !== 'win32') chmodSync(join(stage, 
 rmSync(join(stage, name), { recursive: true })
 const host = join(stage, 'host')
 mkdirSync(host)
+const historicalBuilder = resolve('bundles/agent-builder-old')
 for (const path of ['machine', 'server', 'adapters', 'components', 'native', 'utils', 'bundles', 'composition', 'assemblies', 'package.json', 'package-lock.json']) {
-  cpSync(resolve(path), join(host, path), { recursive: true, filter: path => !path.endsWith('.test.ts') })
+  cpSync(resolve(path), join(host, path), { recursive: true, filter: path => path !== historicalBuilder && !path.endsWith('.test.ts') })
 }
 const npm = process.env.npm_execpath
 if (!npm) throw new Error('Build the runtime through npm run desktop:runtime')

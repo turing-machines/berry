@@ -2,6 +2,7 @@ import {bindInterfaceActions} from './ui-actions.ts'
 import type {InstanceScope} from './instance.ts'
 import type {ExecutionView} from '../machine/control/execution.ts'
 import type { Machine } from '../machine/machine.ts'
+import {retainedExports} from '../machine/installations.ts'
 import {targetOf,type Binding} from '../machine/control/step.ts'
 import type { Clock } from '../machine/control/clock.ts'
 import { validateInput, type ToolDefinition } from '../machine/control/tool-definition.ts'
@@ -285,10 +286,9 @@ export class UIHost {
 
   async instanceOffers(instanceId: string) {
     const initial = this.#instance(instanceId)
-    const groups = await Promise.all(this.#machine.installations.filter(({installation}) => installation.exports.some(entry => entry.target === initial.target.id)
-      && installation.bindings.some(binding => binding.id === initial.target.id && binding.version === initial.target.version)).map(async found => {
+    const groups = await Promise.all(retainedExports(this.#machine.installations, initial).map(async ({prepared: found, entry}) => {
       const {interfaces} = await this.#declared(found.root)
-      return interfaces.filter(offer => found.installation.exports.some(entry => entry.name === offer.entry && entry.target === initial.target.id))
+      return interfaces.filter(offer => offer.entry === entry.name)
         .map(offer=>({...this.#offer(found,offer),...(offer.scope==='instance'?{instanceId}:{})}))
     }))
     return groups.flat()
@@ -306,8 +306,9 @@ export class UIHost {
     if (!offer) throw new UIRefusal('Unknown declared interface')
     if ((offer.scope === 'instance') !== (instanceId !== undefined)) throw new UIRefusal('This interface requires its declared instance scope')
     if (instanceId !== undefined) {
-      const initial = this.#instance(instanceId), target = installation.exports.find(entry => entry.name === offer.entry)?.target
-      if (target !== initial.target.id || !installation.bindings.some(binding => binding.id === target && binding.version === initial.target.version)) throw new UIRefusal('Interface does not belong to this exact instance binding')
+      const initial = this.#instance(instanceId)
+      if (!retainedExports(this.#machine.installations, initial).some(item => item.prepared.root === root && item.entry.name === offer.entry))
+        throw new UIRefusal('Interface does not belong to this exact instance binding and preparation')
     }
     const document = this.#document(root, offer.index, offer.format)
     const actions = bindInterfaceActions(root, installation, offer.actions, installation.permissions)

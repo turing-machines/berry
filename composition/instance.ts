@@ -4,6 +4,7 @@ import type {ExecutionView} from '../machine/control/execution.ts'
 import {validateInput, type ToolDefinition} from '../machine/control/tool-definition.ts'
 import {address, type Json} from '../machine/memory/value.ts'
 import {stateTools} from '../machine/state.ts'
+import {retainedExports} from '../machine/installations.ts'
 
 // A trusted adapter may bind an accepted action to another explicit instance.
 // Its version pins that authority policy; Tool arguments never select a scope.
@@ -27,7 +28,9 @@ export async function resolveInstance(machine: Machine, callId: string, target: 
   // Provenance includes the prepared root whose export this instance runs, so a
   // routine can name its own composition to a schedule or another start; naming
   // a root grants nothing.
-  const preparation = machine.installations.find(item => item.installation.exports.some(entry => entry.target === root.target.id))?.root
+  const initial = resolved.instanceId === root.id ? root : machine.inspect(machine.queries.first(resolved.instanceId))
+  const preparations = new Set(retainedExports(machine.installations, initial).map(item => item.prepared.root))
+  const preparation = preparations.size === 1 ? [...preparations][0] : undefined
   return preparation === undefined ? resolved : {...resolved, preparation}
 }
 
