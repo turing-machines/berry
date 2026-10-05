@@ -54,7 +54,9 @@ counts and full machine History. Use the same fixture credential and `--desktop`
 as `preinstalled`. It verifies a claimed OS presentation attempt, not toast
 visibility, and performs no inference or external correspondence.
 
-`evals/scenarios/client-navigation.ts` checks packaged Home and the taskbar,
+`evals/scenarios/client-navigation.ts` checks Home as the pinned startup conversation:
+no Close or replacement action, no duplicate taskbar entry, retained draft on
+return/reload, and exact initial identity after provider loss. It also checks the taskbar,
 agent management and update review, History search, retained drafts, both
 themes, narrow layout, keyboard dialog dismissal/focus and native Browser view
 visibility beneath a modal. Taskbar checks cover all four edges, preference

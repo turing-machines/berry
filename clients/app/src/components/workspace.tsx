@@ -33,6 +33,11 @@ export function Workspace({ conversation, api, environment, disconnect, reopen, 
   const { color, mode, setMode, error: themeError } = useTheme()
   const taskbar = useTaskbarPosition(environment.storage)
   const [place, setPlace] = useState<'home' | 'instance' | 'agents' | 'settings' | 'service' | 'resources' | 'surface' | 'notifications' | 'component'>(dedicated || environment.presentation.initial ? 'instance' : 'home')
+  const homeId = state.home?.instanceId
+  const isHome = !!homeId && state.instanceId === homeId
+  // Navigation reads the retained startup instance, independently of old closed
+  // view preferences. Background observations must not override a destination.
+  const showHome = () => {setPlace('home'); void conversation.selectHome()}
   const [resourceTab, setResourceTab] = useState<'recent' | 'tools' | 'scheduled'>('recent')
   const [managedAgent, setManagedAgent] = useState<string>()
   const showResources = (tab: 'recent' | 'tools' | 'scheduled') => {setResourceTab(tab); setPlace('resources'); void conversation.refreshAgents()}
@@ -41,7 +46,7 @@ export function Workspace({ conversation, api, environment, disconnect, reopen, 
   const [componentView, setComponentView] = useState<InstalledComponentView>()
   useEffect(() => {
     if (dedicated || place === 'home') return
-    const back = BackHandler.addEventListener('hardwareBackPress', () => {setPlace('home'); return true})
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {showHome(); return true})
     return () => back.remove()
   }, [dedicated, place])
   const [settingsTab, setSettingsTab] = useState<'general' | 'components' | 'secrets'>('general')
@@ -68,8 +73,8 @@ export function Workspace({ conversation, api, environment, disconnect, reopen, 
     await operation
     const next = conversation.snapshot()
     if (next.status !== 'connected' || next.error) return
-    if (next.instanceId) await views.open(next.instanceId)
-    setPlace('instance')
+    if (next.instanceId && next.instanceId !== next.home?.instanceId) await views.open(next.instanceId)
+    setPlace(!dedicated && next.instanceId === next.home?.instanceId ? 'home' : 'instance')
   }
   const [serviceId, setServiceId] = useState<string>()
   const services = useResource<{items: ServiceView[]}>(api, 'services', state.resources?.includes('services') ?? false)
@@ -80,12 +85,12 @@ export function Workspace({ conversation, api, environment, disconnect, reopen, 
   const [confirmReset, setConfirmReset] = useState(false)
   useEffect(() => {
     setConfirmReset(false); setServiceId(undefined); setComponentView(undefined); setSurface(undefined); setOffer(undefined)
-    setPlace(dedicated ? 'instance' : 'home')
+    setPlace(dedicated || environment.presentation.initial ? 'instance' : 'home')
   }, [state.machineId, state.generation])
   useEffect(() => {
     if (!presented) return
-    if (state.instanceId) void views.open(state.instanceId)
-    setPlace('instance')
+    if (state.instanceId && !isHome) void views.open(state.instanceId)
+    setPlace(!dedicated && isHome ? 'home' : 'instance')
   }, [presented])
   const agent = selectedAgent(state)
   const installedAgent = state.agents?.find(item => item.id === state.agentId)
@@ -93,10 +98,10 @@ export function Workspace({ conversation, api, environment, disconnect, reopen, 
   const attachedInstance = state.instances?.find(item => item.id === surfaces.value?.items.find(item => item.surface === surface?.surface)?.instanceId)
   const {scroll, atBottom, scrollToEnd} = useAutoScroll(`${state.instanceId}/${place}`)
   const working = state.execution?.status === 'running'
-  const closeInstance = (id: string) => {void views.close(id); if (place === 'instance' && state.instanceId === id) setPlace('home')}
-  const closeService = (id: string) => {void views.close(id); if (place === 'service' && serviceId === id) setPlace('home')}
+  const closeInstance = (id: string) => {if (id === homeId) return; void views.close(id); if (place === 'instance' && state.instanceId === id) showHome()}
+  const closeService = (id: string) => {void views.close(id); if (place === 'service' && serviceId === id) showHome()}
   const entries: OpenView[] = [
-    ...(state.instances ?? []).map(item => {
+    ...(state.instances ?? []).filter(item => item.id !== homeId).map(item => {
       const title = item.title ?? item.name, peers = (state.instances ?? []).filter(other => (other.title ?? other.name) === title)
       const suffix = peers.length > 1 ? ` ${peers.findIndex(other => other.id === item.id) + 1}` : ''
       return {id: item.id, title: displayName(item) + suffix, iconLabel: displayName(item), label: `Switch to ${title}${suffix}`,
@@ -112,7 +117,7 @@ export function Workspace({ conversation, api, environment, disconnect, reopen, 
     })),
   ]
   const liveIds = JSON.stringify([
-    ...(state.instances ?? []).filter(item => ['idle', 'running'].includes(item.status)).map(item => item.id),
+    ...(state.instances ?? []).filter(item => item.id !== homeId && ['idle', 'running'].includes(item.status)).map(item => item.id),
     ...(services.value?.items ?? []).filter(item => !item.instanceId && ['starting', 'running'].includes(item.status)).map(item => item.id),
   ])
   useEffect(() => {if (!dedicated && viewState.ready) void views.observe(JSON.parse(liveIds))}, [views, viewState.ready, liveIds, dedicated])
@@ -121,12 +126,12 @@ export function Workspace({ conversation, api, environment, disconnect, reopen, 
   if (componentView) opened.push({id: `component:${componentView.owner}/${componentView.id}`, title: componentView.title,
     label: `Switch to ${componentView.title}`, icon: 'cube-outline', status: componentView.available ? 'Open' : 'Unavailable', active: false,
     attention: !componentView.available, selected: place === 'component', disabled: false, open: () => setPlace('component'),
-    close: () => {setComponentView(undefined); if (place === 'component') setPlace('home')}})
+    close: () => {setComponentView(undefined); if (place === 'component') showHome()}})
   if (surface || offer) {
     const title = offer?.title ?? surfaces.value?.items.find(item => item.surface === surface?.surface)?.title ?? 'Interface'
     opened.push({id: 'surface:' + (surface?.surface ?? `${offer?.root}/${offer?.name}`), title, label: `Switch to ${title}`,
       icon: 'albums-outline', status: 'Open', active: false, attention: false, selected: place === 'surface', disabled: false,
-      open: () => setPlace('surface'), close: () => {setSurface(undefined); setOffer(undefined); if (place === 'surface') setPlace('home')}})
+      open: () => setPlace('surface'), close: () => {setSurface(undefined); setOffer(undefined); if (place === 'surface') showHome()}})
   }
   return <View style={{ flex: 1, minHeight: 0, backgroundColor: color.ground }}>
     {!!viewState.error && <View accessibilityRole="alert" style={{padding: 12, gap: 4, backgroundColor: color.notice}}>
@@ -136,9 +141,8 @@ export function Workspace({ conversation, api, environment, disconnect, reopen, 
     <View style={{flex: 1, minHeight: 0, minWidth: 0,
       flexDirection: dedicated ? 'column' : taskbar.position === 'left' ? 'row-reverse' : taskbar.position === 'right' ? 'row' : taskbar.position === 'top' ? 'column-reverse' : 'column'}}>
     <View testID="workspace-content" style={{flex: 1, minHeight: 0, minWidth: 0}}>
-    {place === 'home' ? <Home state={state} pendingAgents={pendingAgents} pendingSetup={!!assembly.value?.pending.length} openAgent={id => {void showInstance(conversation.select(id))}}
-      openInstance={id => {void showInstance(conversation.selectInstance(id))}} agents={showAgents}
-      history={() => showResources('recent')} tools={() => showResources('tools')} scheduled={() => showResources('scheduled')} configure={configure} />
+    {place === 'home' && !isHome ? <Home state={state} pendingAgents={pendingAgents} agents={showAgents}
+      configure={configure} retry={() => {void conversation.connect()}} />
       : place === 'component' && componentView ? <ComponentViewPane key={`${componentView.owner}/${componentView.revision}/${componentView.id}`} api={api} view={componentView} close={() => {setComponentView(undefined); showResources('tools')}} />
       : place === 'notifications' ? <Notifications api={api} feed={notifications} /> : place === 'resources' ? <Resources state={state} environment={environment} tab={resourceTab} navigate={showResources}
         componentViews={components.value?.activation.views ?? []} surfaces={surfaces.value?.items ?? []} pending={surfaces.value?.pending ?? []}
@@ -203,10 +207,10 @@ export function Workspace({ conversation, api, environment, disconnect, reopen, 
       </Details>
       </>}
     </ScrollView> : <InstanceView key={`${state.machineId}/${state.generation}/${state.instanceId??''}`} api={api} state={state} environment={environment} services={services.value?.items ?? []}
-      newConversation={!dedicated && installedAgent?.available && installedAgent.conversation ? () => {void showInstance(conversation.launch(installedAgent.id))} : undefined}
+      newConversation={!dedicated && !isHome && installedAgent?.available && installedAgent.conversation ? () => {void showInstance(conversation.launch(installedAgent.id))} : undefined}
       manage={!dedicated && installedAgent ? () => showAgents(installedAgent.id) : undefined}
       {...(dedicated ? environment.presentation.close ? {close:()=>{void environment.presentation.close!()}} : {}
-        : state.instanceId ? {close:()=>closeInstance(state.instanceId!)} : {})}>
+        : state.instanceId && !isHome ? {close:()=>closeInstance(state.instanceId!)} : {})}>
     {onOpen=><KeyboardAvoidingView style={{ flex: 1, minWidth: 0 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <ScrollView {...scroll} accessibilityLabel="Conversation history" style={{ flex: 1 }} contentContainerStyle={{ width: '100%', maxWidth: 760, alignSelf: 'center', paddingHorizontal: 18, paddingTop: 16, paddingBottom: composerHeight + 64, gap: 10 }}>
           {!state.messages.length && <Text style={{ color: color.muted, fontSize: 13, textAlign: 'center', paddingTop: 36 }}>{!agent ? 'Your machine is ready. Open an agent to begin.' : agent.conversation ? 'Send a message or add a file.' : 'No conversation interface. View the result in Activity.'}</Text>}
@@ -233,7 +237,7 @@ export function Workspace({ conversation, api, environment, disconnect, reopen, 
     </View>
     {!dedicated && <Navigation position={taskbar.position} place={place} items={opened} background={background}
       notifications={state.resources?.includes('notifications') ? notifications.unread : undefined}
-      navigate={next => {setPlace(next); if (next === 'home') void conversation.refreshAgents()}} />}
+      navigate={next => {if (next === 'home') showHome(); else if (next === 'resources') showResources('recent'); else if (next === 'agents') showAgents(); else setPlace(next)}} />}
     </View>
   </View>
 }

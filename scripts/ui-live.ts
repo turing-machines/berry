@@ -33,7 +33,7 @@ const assembly={...opened.assembly,limits:{calls:64,steps:256,concurrency:2,time
 const id=(await startAssembly(machine,assembly,Date.now()))!
 const {serveAssets}=await import(new URL('../clients/desktop/assets.mjs',import.meta.url).href)
 const assets=await serveAssets(resolve('clients/app/dist'),0),token=randomBytes(32).toString('hex')
-const host=new Host(machine,{token,entry:assembly.entry,executionId:id,
+const host=new Host(machine,{token,entry:assembly.entry, entrySelection: assembly.entrySelection, startup: assembly.startup,executionId:id,
   clientOrigin:assets.url,limits:assembly.limits},new SystemClock(),installed.channels(machine))
 const browser=await chromium.launch({headless:true,channel:'chromium'})
 const page=await browser.newPage({viewport:{width:1100,height:1000}}),errors:string[]=[]

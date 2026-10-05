@@ -10,7 +10,7 @@ const installed = await new HostComponents({ workspace, state, environment: { PA
 const { assembly, machine } = await openAssembly(state, await buildAssembly('assemblies/assistant.yaml'), installed,
   { openrouter: 'fixture' }, (_url, init) => fetch(endpoint, init), installed.code)
 const executionId = (await startAssembly(machine, assembly, Date.now()))!
-const server = new Host(machine, { entry: assembly.entry, limits: assembly.limits, token, executionId }, new SystemClock())
+const server = new Host(machine, { entry: assembly.entry, entrySelection: assembly.entrySelection, startup: assembly.startup, limits: assembly.limits, token, executionId }, new SystemClock())
 process.once('SIGTERM', () => { void server.close() })
 try {
   console.log(JSON.stringify({ url: await server.listen(), machineId: machine.id, executionId }))

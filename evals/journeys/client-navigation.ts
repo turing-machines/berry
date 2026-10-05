@@ -14,9 +14,14 @@ export default async function run(session: DesktopSession) {
   assert.equal(initial.agents.length, 2, 'Use the fixture provider credential to prepare both defaults without inference')
   await session.evidence.json('initial', initial)
   await page.getByRole('button', {name: 'Home', exact: true}).click()
-  await expect(page.getByRole('heading', {name: 'Home', exact: true})).toBeVisible()
-  await expect(page.getByRole('button', {name: 'Open Agent Builder', exact: true})).toBeVisible()
-  await expect(page.getByRole('button', {name: 'Open Assistant', exact: true})).toBeVisible()
+  const home = initial.home!.instanceId!
+  assert.ok(home, 'The machine opens its configured startup before the client connects')
+  await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable()
+  await expect(page.getByRole('button', {name: 'Close view', exact: true})).toHaveCount(0)
+  await options(page)
+  await expect(page.getByRole('button', {name: 'New conversation', exact: true})).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await page.getByRole('textbox', {name: 'Message', exact: true}).fill('Retained Home draft')
   await expect(page.getByText('My work', {exact: true})).toHaveCount(0)
   await session.evidence.save('home-light.png', await page.screenshot(), 'image/png')
   await allAgents(page)
@@ -39,7 +44,8 @@ export default async function run(session: DesktopSession) {
   const opened = await session.wait(() => session.api.instances(session.signal), items => items.length === 3)
   await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('')
   await page.getByRole('button', {name: 'Close view', exact: true}).click()
-  await expect(page.getByRole('heading', {name: 'Home', exact: true})).toBeVisible()
+  await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('Retained Home draft')
+  await expect(page.getByRole('button', {name: 'Close view', exact: true})).toHaveCount(0)
   await history(page)
   await expect(page.getByText(/\/execution\/|sha256:/)).toHaveCount(0)
   await expect(page.getByRole('button', {name: /in new window$/})).toHaveCount(0)
@@ -47,6 +53,8 @@ export default async function run(session: DesktopSession) {
   await page.getByTestId('instance-' + existing.id).getByRole('button', {name: 'Open instance of Agent Builder', exact: true}).click()
   await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('Retained navigation draft')
   await page.reload()
+  await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('Retained Home draft')
+  assert.equal((await session.api.info(session.signal)).home!.instanceId, home)
   await switchTo(page, 'Agent Builder 1')
   await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('Retained navigation draft')
   const positions = ['left', 'top', 'right', 'bottom'] as const
@@ -88,7 +96,8 @@ export default async function run(session: DesktopSession) {
   await expect(page.getByRole('button', {name: 'More options', exact: true})).toBeFocused()
   await page.getByRole('button', {name: 'All open', exact: true}).click()
   await expect(page.getByRole('dialog', {name: 'Open agents & tools', exact: true})).toBeVisible()
-  await expect(page.getByRole('dialog').getByRole('button', {name: 'Switch to Assistant', exact: true})).toBeVisible()
+  await expect(page.getByRole('dialog').getByRole('button', {name: 'Switch to Assistant', exact: true})).toHaveCount(0)
+  await expect(page.getByRole('dialog').getByRole('button', {name: 'Close Assistant view', exact: true})).toHaveCount(0)
   await page.keyboard.press('Escape')
   await expect(page.getByRole('button', {name: 'All open', exact: true})).toBeFocused()
   assert.deepEqual((await session.api.instances(session.signal)).map(item => item.id), opened.map(item => item.id), 'Opening saved work cannot create a replacement instance')
@@ -159,6 +168,9 @@ export default async function run(session: DesktopSession) {
       ...(selected.configuration === undefined ? {} : {configuration: selected.configuration})}})
   await session.close(); await session.launch(); await session.attachLocal()
   const reopened = await session.api.instances(session.signal)
+  assert.equal((await session.api.info(session.signal)).home!.instanceId, home, 'An unavailable provider does not replace Home')
+  await expect(session.page.getByRole('textbox', {name: 'Message', exact: true})).toBeVisible()
+  await expect(session.page.getByRole('button', {name: 'Close view', exact: true})).toHaveCount(0)
   assert.deepEqual(reopened.map(item => item.id), opened.map(item => item.id))
   const unavailable = reopened.find(item => item.id === existing.id)!
   assert.equal(unavailable.available, false)
@@ -193,5 +205,5 @@ export default async function run(session: DesktopSession) {
   assert.equal((await session.api.info(session.signal)).machineId, initial.machineId)
   let inferenceCalls = 0
   for (const instance of opened) inferenceCalls += (await session.api.inspect(instance.executionId, session.signal)).calls.length
-  await session.evidence.json('result', {home: true, taskbar: true, taskbarPositions: positions, taskbarPreferenceRetained: true, keyboardDialogs: true, nativeBrowserModal: true, disclosure: true, exactInstances: true, removalConfirmed: true, historyRetained: true, narrowLayout: true, inferenceCalls})
+  await session.evidence.json('result', {home: true, homeInstance: home, taskbar: true, taskbarPositions: positions, taskbarPreferenceRetained: true, keyboardDialogs: true, nativeBrowserModal: true, disclosure: true, exactInstances: true, removalConfirmed: true, historyRetained: true, narrowLayout: true, inferenceCalls})
 }

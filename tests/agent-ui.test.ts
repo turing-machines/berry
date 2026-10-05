@@ -80,7 +80,13 @@ test('startup metadata updates launch new work while retaining original work and
   assert.equal(client.snapshot().draft.text, '')
   assert.equal(JSON.parse(saved.get(key)!).draft.text, 'Keep this startup draft')
   await client.edit({text: 'New instance draft', attachments: []})
-  await client.selectInstance(startup)
+  client.close()
+  client = create()
+  await client.connect()
+  assert.equal(client.snapshot().home?.instanceId, startup)
+  assert.equal(client.snapshot().instanceId, startup, 'A fresh main client opens Home despite the last selected view')
+  await client.selectInstance(newInstance)
+  await client.selectHome()
   assert.equal(client.snapshot().draft.text, 'Keep this startup draft')
   assert.equal(selectedAgent(client.snapshot())!.title, original.agents.assistant!.title)
   assert.equal(JSON.parse(saved.get(`${scope}/instances/${newInstance}`)!).draft.text, 'New instance draft')
@@ -111,6 +117,61 @@ test('startup metadata updates launch new work while retaining original work and
   assert.equal(fixture.requests.length, 0, 'Metadata changes, removal and reopening perform no inference')
 })
 
+test('an ordinary tutor serves as Home with full conversation history across stop, continuation and restart', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'berry-home-tutor-')), path = join(directory, 'machine.sqlite')
+  let fixture = await agentFixture(path)
+  const selection = fixture.machine.selections.find(item => item.id === 'fixture')!
+  const {id: publicId, ...callable} = fixture.tutor
+  const entry = {...callable, origin: {preparation: reference(selection.preparation!), agent: 'tutor', selection: selection.id}}
+  const home = await fixture.machine.start(entry.target, undefined, entry.permissions,
+    {calls: limits.calls, steps: limits.steps, concurrency: limits.concurrency, deadline: Date.now() + limits.timeout},
+    `startup:${fixture.machine.revision}`, entry.origin)
+  const configuration = {entry, entrySelection: {id: 'fixture', agent: 'tutor'}, startup: true as const, executionId: home, token, limits}
+  let server = new Host(fixture.machine, configuration, new SystemClock())
+  const url = await server.listen(), api = new Api({url, token}, fetch), saved = new Map<string, string>()
+  let sequence = 0
+  const create = () => new Conversation(api, {read: async key => saved.get(key) ?? null,
+    write: async (key, value) => {saved.set(key, value)}}, () => `home-input-${++sequence}`)
+  let client = create()
+  t.after(async () => {client.close(); await server.close(); rmSync(directory, {recursive: true, force: true})})
+  await client.connect()
+  assert.equal(client.snapshot().home!.agentId, publicId)
+  await client.edit({text: 'First Home message', attachments: []})
+  await client.send()
+  await until(() => client.snapshot().messages.length === 2)
+  await client.cancel()
+  const count = fixture.machine.executions.length
+  await client.select(fixture.assistant.id)
+  const countWithAssistant = fixture.machine.executions.length
+  assert.equal(countWithAssistant, count + 1)
+  await client.selectHome()
+  assert.equal(client.snapshot().instanceId, home)
+  assert.equal(fixture.machine.executions.length, countWithAssistant, 'Returning Home does not resume a stopped response')
+  assert.equal(fixture.requests.length, 1)
+  await client.edit({text: 'Second Home message', attachments: []})
+  await client.send()
+  await until(() => client.snapshot().messages.length === 4)
+  const latest = client.snapshot().executionId!
+  assert.notEqual(latest, home)
+  assert.equal(client.snapshot().instanceId, home)
+  assert.equal(fixture.machine.inspect(latest).previousExecutionId, home)
+  const messages = client.snapshot().messages
+  assert.deepEqual(messages.map(message => message.content), ['First Home message', 'tutor: First Home message', 'Second Home message', 'tutor: Second Home message'])
+  await client.edit({text: 'Unsent Home draft', attachments: []})
+  await client.select(fixture.assistant.id)
+  client.close(); await server.close()
+  fixture = await agentFixture(path)
+  server = new Host(fixture.machine, {...configuration, executionId: latest}, new SystemClock())
+  await server.listen(Number(new URL(url).port))
+  client = create(); await client.connect()
+  assert.equal(client.snapshot().home!.instanceId, home)
+  assert.equal(client.snapshot().instanceId, home)
+  assert.equal(client.snapshot().executionId, latest)
+  assert.deepEqual(client.snapshot().messages, messages)
+  assert.equal(client.snapshot().draft.text, 'Unsent Home draft')
+  assert.equal(fixture.requests.length, 0, 'Reopening Home reads History without model work')
+})
+
 test('a legacy startup draft follows its exact continuation chain without leaking to another instance', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'berry-legacy-draft-'))
   const fixture = await agentFixture(join(directory, 'machine.sqlite'))
@@ -138,7 +199,7 @@ test('a legacy startup draft follows its exact continuation chain without leakin
   let client = create()
   t.after(async () => {client.close(); await server.close(); rmSync(directory, {recursive: true, force: true})})
   const before = fixture.machine.revision, executions = fixture.machine.executions.length
-  await client.connect()
+  await client.present({kind: 'instance', id: other, machineId: fixture.machine.id, generation: fixture.machine.generation})
   assert.equal(client.snapshot().instanceId, other)
   assert.equal(client.snapshot().draft.text, '', 'A shared public agent or routine does not establish draft ownership')
   assert.equal(saved.get(scope), legacy, 'An unrelated opening leaves the legacy draft available to its owner')

@@ -245,6 +245,55 @@ test('assembly startup chooses an explicit public agent when several agents shar
   await assert.rejects(openAssembly(new MemoryStore(), await buildAssembly(path), [], {}, network, runtime), /no launcher/)
 })
 
+test('Home keeps its accepted startup across code updates, removal and reopening without borrowing a shared callable', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'berry-home-update-')), runtime = new JavaScript()
+  const store = join(root, 'machine.sqlite')
+  t.after(async () => {await runtime.close(); rmSync(root, {recursive: true, force: true})})
+  const manifest = join(root, 'manifest.yaml'), path = join(root, 'machine.yaml'), source = join(root, 'worker.md')
+  writeFileSync(manifest, stringify({package: {name: 'test/desk', version: '1'}, agents: declarations}))
+  writeFileSync(source, '---\nname: flow\ndescription: Return a retained result.\nlanguage: javascript\n---\nexport default () => "original"')
+  writeFileSync(path, stringify({packages: [{id: 'desk', package: './manifest.yaml'}], entry: 'desk#writer', startup: true, permissions: [], limits}))
+  const network: typeof fetch = async () => {throw new Error('Home must not use the network')}
+  const bytes = await buildAssembly(path)
+  let opened = await openAssembly(store, bytes, [], {}, network, runtime)
+  t.after(() => opened.machine.close())
+  const initial = (await startAssembly(opened.machine, opened.assembly, Date.now()))!
+  assert.deepEqual(await opened.machine.run(initial), {status: 'completed', content: 'original'})
+  const original = opened.machine.inspect(initial)
+  let agents = new Agents(opened.machine, {...(opened.assembly.entry ? {entry: opened.assembly.entry} : {}), entrySelection: opened.assembly.entrySelection!, startup: true, limits, executionId: initial}, new SystemClock())
+  const publicId = agents.entry!
+  assert.deepEqual(agents.home, {agentId: publicId, installation: 'desk', instanceId: initial})
+  assert.equal(agents.list().find(agent => agent.name === 'planner')!.instanceId, undefined)
+  assert.equal(await startAssembly(opened.machine, opened.assembly, Date.now() + limits.timeout), initial,
+    'Even an ended startup is retained; reopening never replaces its conversation')
+  writeFileSync(source, '---\nname: flow\ndescription: Return a revised result.\nlanguage: javascript\n---\nexport default () => "updated"')
+  writeFileSync(manifest, stringify({package: {name: 'test/desk', version: '2'}, agents: declarations}))
+  const updated = await opened.machine.prepare(await buildFile(manifest), [])
+  const selected = await opened.machine.selectInstallation('desk', opened.machine.selections[0]!.version, updated)
+  await opened.machine.close()
+  opened = await openAssembly(store, bytes, [], {}, network, runtime)
+  assert.notEqual(opened.assembly.entry!.target, original.target.id, 'The selected release really changes executable code')
+  const resumed = await startAssembly(opened.machine, opened.assembly, Date.now())
+  assert.equal(resumed, initial)
+  agents = new Agents(opened.machine, {...(opened.assembly.entry ? {entry: opened.assembly.entry} : {}), entrySelection: opened.assembly.entrySelection!, startup: true, limits, executionId: resumed!}, new SystemClock())
+  assert.equal(agents.home!.instanceId, initial)
+  assert.equal(agents.entry, publicId)
+  assert.deepEqual(opened.machine.inspect(initial), original, 'No accepted target, grants, outcome or provenance changed')
+  assert.equal(opened.machine.executions.length, 1)
+  assert.throws(() => new Agents(opened.machine, {entry: opened.assembly.entry, limits, entrySelection: {id: 'desk', agent: 'planner'}, executionId: initial}, new SystemClock()), /does not match/)
+  await opened.machine.selectInstallation('desk', selected.version, null)
+  await opened.machine.close()
+  opened = await openAssembly(store, bytes, [], {}, network, runtime)
+  assert.equal(opened.assembly.entry, undefined)
+  const retained = await startAssembly(opened.machine, opened.assembly, Date.now())
+  assert.equal(retained, initial, 'A removed selection keeps its Home history without reinstalling it')
+  agents = new Agents(opened.machine, {...(opened.assembly.entry ? {entry: opened.assembly.entry} : {}), entrySelection: opened.assembly.entrySelection!, startup: true, limits, executionId: retained!}, new SystemClock())
+  assert.equal(agents.entry, undefined)
+  assert.deepEqual(agents.list(), [])
+  assert.deepEqual(agents.home, {agentId: publicId, installation: 'desk', instanceId: initial})
+  assert.deepEqual(opened.machine.inspect(initial), original)
+})
+
 test('pre-contract selections migrate once without changing accepted behavior, grants, documents or original history', async t => {
   // Captured with the pre-manifest implementation, not reconstructed using the
   // migration under test. The fixture owns an isolated machine and no real keys.
@@ -383,6 +432,10 @@ test('pending multi-agent declarations remain inspectable and an explicit remova
   t.after(() => opened.machine.close())
   const status = new AssemblyStatus(opened.machine, opened.assembly, clock), signal = new AbortController().signal
   assert.deepEqual((await status.read(signal)).pending[0]!.agents.map(item => item.title), ['Project Planner', 'Writing Desk'])
+  const home = new Agents(opened.machine, {entrySelection: opened.assembly.entrySelection!, startup: true, limits}, clock).home!
+  assert.equal(home.instanceId, undefined)
+  assert.equal(home.agentId, (await status.read(signal)).pending[0]!.agents.find(item => item.name === 'writer')!.id,
+    'Pending Home names the configured public agent, not the first declaration in its bundle')
   assert.deepEqual(opened.machine.executions, [])
   await opened.machine.selectInstallation('desk', 0, null)
   assert.deepEqual(await status.read(signal), {pending: []}, 'Removal immediately updates the observed list')

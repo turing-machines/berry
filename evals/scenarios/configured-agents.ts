@@ -1,7 +1,7 @@
 import {scenario} from '../scenario.ts'
 import {DesktopDriver} from '../drivers/desktop.ts'
 
-export default scenario({id: 'configured-agents', version: '1', boundary: 'desktop', modelMode: 'none', timeoutMs: 180000, evidenceBytes: 67108864,
+export default scenario({id: 'configured-agents', version: '2', boundary: 'desktop', modelMode: 'none', timeoutMs: 180000, evidenceBytes: 67108864,
   description: 'Configured public agents remain visible before provider setup, and removing pending content survives an isolated restart.',
   async run(context) {
     const desktop = await DesktopDriver.open(context, {credentials: []})

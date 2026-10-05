@@ -1,4 +1,4 @@
-import { Api, ApiError, TransportError, type Agent, type Instance, type Execution, type Page } from '../../shared/api.ts'
+import { Api, ApiError, TransportError, type Agent, type Instance, type Execution, type Page, type Home } from '../../shared/api.ts'
 import type { Json } from '../../../machine/memory/value.ts'
 import {readPresentation} from '../../../machine/ui/content.ts'
 import { readContent, type Part } from '../../../machine/ports/content.ts'
@@ -30,6 +30,7 @@ export type Snapshot = Readonly<{
   launching?: boolean
   selecting?: boolean
   entry?: string | undefined
+  home?: Home | undefined
   agentId?: string | undefined
   executionId?: string | undefined
   execution?: Execution | undefined
@@ -199,7 +200,8 @@ export class Conversation {
       await this.#writes.catch(() => {})
       lifetime.signal.throwIfAborted()
       const scope = this.#scope(info.machineId)
-      const selected = this.#selected ?? await this.#storage.read(`${scope}/selected-agent`) ?? info.entry
+      const selected = this.#selected ?? (this.#viewId === 'main' ? info.home?.instanceId : undefined)
+        ?? await this.#storage.read(`${scope}/selected-agent`) ?? info.entry
       lifetime.signal.throwIfAborted()
       let instance = instances.find(item => item.id === selected)
       const listed = info.agents.find(agent => instance ? agent.instanceId === instance.id || agent.id === instance.agentId : agent.id === selected)
@@ -212,7 +214,7 @@ export class Conversation {
         this.#key = undefined
         this.#saved = {draft: empty}
         this.#publish({status: 'connected', machineId: info.machineId, generation: info.generation, resettable: info.resettable,
-          resources: info.resources ?? [], entry: info.entry, agents: info.agents, instances, instanceId: undefined,
+          resources: info.resources ?? [], entry: info.entry, home: info.home, agents: info.agents, instances, instanceId: undefined,
           agentId: undefined, executionId: undefined, execution: undefined, messages: [], preview: '',
           draft: empty, pending: undefined, sending: false, selecting: false})
         void this.#observeAgents(lifetime.signal)
@@ -242,7 +244,7 @@ export class Conversation {
       this.#previewId = undefined
       this.#previewSource=undefined
       this.#publish({ machineId: info.machineId, generation: info.generation, resettable: info.resettable,
-        resources: info.resources ?? [], entry: info.entry, agents: info.agents, instances, instanceId: instance?.id, agentId: agent.id, executionId: id, execution: undefined, messages: [], preview: '', selecting: false,
+        resources: info.resources ?? [], entry: info.entry, home: info.home, agents: info.agents, instances, instanceId: instance?.id, agentId: agent.id, executionId: id, execution: undefined, messages: [], preview: '', selecting: false,
         draft: this.#saved.draft, pending: this.#saved.pending, sending: false })
       await this.#save()
       lifetime.signal.throwIfAborted()
@@ -288,6 +290,11 @@ export class Conversation {
     await this.connect()
   }
 
+  async selectHome(): Promise<void> {
+    const id = this.#snapshot.home?.instanceId
+    if (id && id !== this.#snapshot.instanceId) await this.selectInstance(id)
+  }
+
   async launch(id: string): Promise<void> {
     if (this.#snapshot.status !== 'connected' || this.#snapshot.resetting || this.#snapshot.launching
       || !this.#snapshot.agents?.some(agent => agent.id === id && agent.available && agent.conversation)) return
@@ -325,7 +332,7 @@ export class Conversation {
       const instances = await this.#api.instances(signal)
       signal.throwIfAborted()
       if (info.machineId === this.#snapshot.machineId) {
-        this.#publish({ agents: info.agents, instances })
+        this.#publish({ agents: info.agents, instances, entry: info.entry, home: info.home })
         const selected=instances.find(item=>item.id===this.#snapshot.instanceId)
         // Another client or a bound UI action may continue the selected instance.
         // Reopen its retained chain through the same read-only history path;

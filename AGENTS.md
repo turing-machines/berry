@@ -238,8 +238,28 @@ record readers without booting components. These first mechanisms do not yet
 deliver migration of existing conversations or a signed desktop updater. The
 latest Home direction is a pinned continuing conversation of the configured
 startup agent; Assistant is a default, any compatible public agent can fill that
-role. That layout and mutable assignment remain implementation gates. Preserve
+role. The pinned layout is implemented through Agents' read-only Home projection
+and the existing startup receipt; mutable assignment remains a separate gate. Preserve
 original execution history, grants, drafts and application data across changes.
+
+Home agent implementation (2026-10-05): Home opens the configured startup agent's
+retained initial instance and continuation chain, including after code selection
+updates, provider unavailability or installation removal. A main client starts on
+Home; explicit destinations still take precedence. Home has no close or replacement
+conversation action and no duplicate taskbar entry. Stop response uses ordinary
+Control cancellation; only new input can continue work. Agents and History are
+separate taskbar destinations. Setup failures retain Settings and installed-agent
+discovery. Startup matches exact public selection/agent provenance, not the current
+target version; retained accepted code, grants and History stay unchanged. No Home
+registry or new execution lifecycle exists. Mutable reassignment and migration of
+an existing instance to newer code remain separate update gates.
+The common check passed 1,294 tests with five skips; the final pending-public-agent
+correction passed both typechecks and 14 manifest tests. Isolated Windows
+client-navigation and configured-agents journeys passed on the final artifact,
+then differential delivery to `C:\Berry` retained both instance identities,
+installation selections and History revision. The UX document records exact
+artifacts and evidence; these checks do not establish arbitrary code migration or
+long-history rendering performance.
 
 Client UX direction (2026-10-05): the user requires a generic personal environment
 using a desktop/taskbar interaction model. The analogy supplies familiar actions,

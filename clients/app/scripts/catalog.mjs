@@ -13,7 +13,7 @@ async function open(){
   await page.getByRole('button',{name:'Connect',exact:true}).click()
   await expect(page.locator('iframe')).toHaveCount(0)
   // Explicit graphical placement keeps draft management; chat is chrome-free.
-  await page.getByRole('button',{name: 'Home',exact:true}).click()
+  await page.getByTestId('taskbar').getByRole('button',{name: 'History',exact:true}).click()
   await page.getByRole('button',{name:'Tools',exact:true}).click()
   await page.getByRole('button',{name:'View interface: Catalog form',exact:true}).click()
   await page.getByRole('button',{name:'Open interface: Catalog form',exact:true}).click()

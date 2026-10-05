@@ -12,7 +12,7 @@ export async function machineClient(t: TestContext, state: string, source = 'ass
   const installed = await new HostComponents().open()
   const {machine, assembly} = await openAssembly(state, await buildAssembly(source), installed, keys, network, installed.code)
   const executionId = await startAssembly(machine, assembly, Date.now())
-  const host = new Host(machine, {entry: assembly.entry, limits: assembly.limits, token,
+  const host = new Host(machine, {entry: assembly.entry, entrySelection: assembly.entrySelection, startup: assembly.startup, limits: assembly.limits, token,
     ...(executionId ? {executionId} : {})}, new SystemClock(), installed.channels(machine))
   const url = await host.listen()
   const close = async () => { try { await host.close() } finally { await installed.close() } }

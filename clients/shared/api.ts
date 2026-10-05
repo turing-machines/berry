@@ -13,7 +13,8 @@ export type AssemblyStatus = Readonly<{pending: readonly Readonly<{id: string; r
   agents: readonly Readonly<{id: string; name: string; title: string; description: string}>[]}>[]}>
 export type PendingAgent = AssemblyStatus['pending'][number]['agents'][number] & Readonly<{pending: true; available: false; installation: string; reason: string}>
 export type Instance = Awaited<ReturnType<Agents['describe']>>
-type MachineInfo = Readonly<{ machineId: string; generation: number; resettable: boolean; entry?: string; agents: readonly Agent[]; executionId?: string; resources?: readonly string[] }>
+export type Home = NonNullable<Agents['home']>
+type MachineInfo = Readonly<{ machineId: string; generation: number; resettable: boolean; entry?: string; home?: Home; agents: readonly Agent[]; executionId?: string; resources?: readonly string[] }>
 export type Preparation = Machine['installations'][number]
 
 const pause = (signal: AbortSignal, milliseconds: number) => new Promise<void>((resolve, reject) => {

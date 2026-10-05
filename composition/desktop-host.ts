@@ -54,6 +54,7 @@ try {
       progress('restoring')
       const executionId = await startAssembly(machine, assembly, Date.now(), true)
       host = new Host(machine, { entry: assembly.entry, limits: assembly.limits, token, clientOrigin: origin,
+        entrySelection: assembly.entrySelection, startup: assembly.startup,
         ...(executionId ? { executionId } : {}) }, new SystemClock(), [...installed.channels(machine), new AssemblyStatus(machine, assembly, new SystemClock()), usageResource(assembly.usage)],
       () => reset.request(machine.id, machine.generation))
     } catch (error) { await machine.close(); throw error }

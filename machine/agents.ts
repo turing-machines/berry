@@ -13,6 +13,8 @@ export const agentId = (installation: string, name: string): string => `installa
 type ListedEntry = PublicEntry & AgentDeclaration & Readonly<{name: string; origin: Json; available: boolean; reason?: string; selection: Machine['selections'][number]}>
 export type Configuration = Readonly<{
   entry?: PublicEntry | undefined
+  entrySelection?: Readonly<{id: string; agent?: string}> | undefined
+  startup?: true | undefined
   limits: Omit<Limits, 'deadline'> & Readonly<{ timeout: number }>
   executionId?: string
 }>
@@ -29,8 +31,12 @@ export class Agents {
   readonly #previews = new Map<string, Promise<string>>()
 
   constructor(machine: Machine, configuration: Configuration, clock: Clock) {
-    if (configuration.executionId !== undefined && machine.inspect(configuration.executionId).target.id !== configuration.entry?.target) {
-      throw new Error('Startup execution does not match the configured entry')
+    if (configuration.executionId !== undefined) {
+      const initial = machine.inspect(machine.queries.first(configuration.executionId)), selection = configuration.entrySelection
+      const origin = initial.origin, configured = configuration.entry?.origin
+      const name = selection?.agent ?? (isObject(configured) ? configured.agent : undefined)
+      if (selection ? !isObject(origin) || origin.selection !== selection.id || name !== undefined && origin.agent !== name
+        : initial.target.id !== configuration.entry?.target) throw new Error('Startup execution does not match the configured entry')
     }
     this.#machine = machine
     this.#configuration = immutable(configuration)
@@ -38,14 +44,29 @@ export class Agents {
   }
   get entry(): string | undefined {
     const configured = this.#configuration.entry
-    if (!configured) return
-    const origin = configured.origin
+    const selection = this.#configuration.entrySelection
+    if (!configured && !selection) return
+    const origin = configured?.origin
     // Startup selects a logical public agent. Its already opened preparation
     // remains in History when that selection receives another release.
-    const candidates = [...this.#public()].filter(([, entry]) => origin === undefined
-      ? entry.target === configured.target && address(entry.permissions) === address(configured.permissions)
+    const candidates = [...this.#public()].filter(([, entry]) => selection
+      ? entry.selection.id === selection.id && (selection.agent === undefined || entry.name === selection.agent)
+      : origin === undefined
+      ? entry.target === configured!.target && address(entry.permissions) === address(configured!.permissions)
       : isObject(origin) && isObject(entry.origin) && entry.origin.selection === origin.selection && entry.name === origin.agent)
     return candidates.length === 1 ? candidates[0]![0] : undefined
+  }
+
+  get home() {
+    if (!this.#configuration.startup && !this.#configuration.executionId) return undefined
+    const instanceId = this.#configuration.executionId === undefined ? undefined : this.#machine.queries.first(this.#configuration.executionId)
+    const origin = instanceId === undefined ? undefined : this.#machine.inspect(instanceId).origin
+    const selected = this.#configuration.entrySelection
+    const publicId = isObject(origin) && typeof origin.selection === 'string' && typeof origin.agent === 'string'
+      ? agentId(origin.selection, origin.agent) : this.entry ?? (selected?.agent ? agentId(selected.id, selected.agent) : undefined)
+    return { ...(publicId === undefined ? {} : {agentId: publicId}),
+      ...(this.#configuration.entrySelection ? {installation: this.#configuration.entrySelection.id} : {}),
+      ...(instanceId === undefined ? {} : {instanceId}) }
   }
 
   #public() {

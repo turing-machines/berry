@@ -119,6 +119,8 @@ test('shipped Agent Builder creates, tests and revises mixed agents through shar
   await server.listen(Number(new URL(url).port))
   client = clientFor()
   await client.connect()
+  assert.equal(client.snapshot().instanceId, client.snapshot().home!.instanceId, 'A fresh main client opens Home')
+  await client.select(developer.id)
   assert.deepEqual(client.snapshot().messages, messages)
   assert.equal(client.snapshot().draft.text, 'Next revision later')
   assert.equal(client.snapshot().executionId, developerExecution)

@@ -4,13 +4,11 @@ import type {Page as HarnessPage} from 'playwright-core'
 type Page = ClientPage | HarnessPage
 
 export async function allAgents(page: Page) {
-  await page.getByRole('button', {name: 'Home', exact: true}).click()
-  await page.getByRole('button', {name: 'All agents', exact: true}).click()
+  await page.getByTestId('taskbar').getByRole('button', {name: 'Agents', exact: true}).click()
 }
 
 export async function history(page: Page) {
-  await page.getByRole('button', {name: 'Home', exact: true}).click()
-  await page.getByRole('button', {name: 'History', exact: true}).click()
+  await page.getByTestId('taskbar').getByRole('button', {name: 'History', exact: true}).click()
 }
 
 export async function options(page: Page) {
@@ -30,5 +28,5 @@ export async function switchTo(page: Page, title: string) {
 
 export async function startupView(page: Page) {
   await page.getByRole('button', {name: 'Home', exact: true}).waitFor()
-  await page.getByTestId('taskbar').getByRole('button', {name: /^Switch to /}).first().click()
+  await page.getByRole('button', {name: 'Home', exact: true}).click()
 }

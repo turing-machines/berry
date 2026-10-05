@@ -15,7 +15,7 @@ async function open(){
   await startupView(page)
   await expect(page.getByText('Before the form',{exact:true})).toBeVisible()
   await expect(page.locator('iframe')).toHaveCount(0)
-  await page.getByRole('button',{name: 'Home',exact:true}).click()
+  await page.getByTestId('taskbar').getByRole('button',{name: 'History',exact:true}).click()
   await page.getByRole('button',{name:'Tools',exact:true}).click()
   await page.getByRole('button',{name:'View interface: Declarative notes',exact:true}).click()
   await page.getByRole('button',{name:'Open interface: Declarative notes',exact:true}).click()

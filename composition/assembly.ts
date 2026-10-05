@@ -388,17 +388,31 @@ export async function startAssembly(machine: Machine, assembly: Assembly, now: n
   }
   checkAssembly(machine, assembly)
   await machine.admit(assembly.bundle)
-  if (!assembly.startup || !assembly.entry) return undefined
+  if (!assembly.startup) return undefined
+  const selection = assembly.entrySelection
+  const origin = assembly.entry?.origin
+  const name = selection?.agent ?? (isObject(origin) && typeof origin.agent === 'string' ? origin.agent : undefined)
   let initial: string | undefined, cursor = 0
   for (;;) {
-    const page = machine.queries.list({ target: assembly.entry.target, roots: true, after: cursor, limit: 128 })
-    for (const execution of page.items) if (execution.requestId?.startsWith('startup:') && (execution.origin === undefined
-      || isObject(execution.origin) && isObject(assembly.entry.origin) && execution.origin.agent === assembly.entry.origin.agent
-        && execution.origin.selection === assembly.entry.origin.selection)) initial = execution.id
+    const page = machine.queries.list({ roots: true, after: cursor, limit: 128 })
+    for (const execution of page.items) {
+      if (!/^startup:\d+$/.test(execution.requestId ?? '')) continue
+      const retained = execution.origin
+      const matches = selection
+        ? isObject(retained) && retained.selection === selection.id && (name === undefined || retained.agent === name)
+        : assembly.entry && execution.target.id === assembly.entry.target && (retained === undefined
+          || isObject(retained) && isObject(origin) && retained.agent === origin.agent && retained.selection === origin.selection)
+      if (matches) initial = execution.id
+    }
     if (!page.more) break
     cursor = page.cursor
   }
   const existing = initial === undefined ? undefined : machine.inspect(machine.queries.latest(initial))
+  // Home belongs to the configured public agent, not its current code revision.
+  // Keep the exact accepted chain even when its binding is unavailable or ended.
+  // Merely reopening the machine must never replace it or renew its allowance.
+  if (existing && selection) return existing.id
+  if (!assembly.entry) return undefined
   const resumable = existing && machine.canResume(existing.id)
   // Continuing conversations retain their terminal tip until the next user
   // message requests fresh work. Opening an app never renews a work budget.

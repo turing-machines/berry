@@ -44,7 +44,7 @@ const opened = await openAssembly(state, await buildAssembly('assemblies/assista
 const {machine} = opened
 const assembly = {...opened.assembly, limits: {calls: 192, steps: 512, concurrency: 2, timeout: 600000}}
 const id = (await startAssembly(machine, assembly, Date.now()))!
-const host = new Host(machine, {entry: assembly.entry, limits: assembly.limits,
+const host = new Host(machine, {entry: assembly.entry, entrySelection: assembly.entrySelection, startup: assembly.startup, limits: assembly.limits,
   token: randomBytes(32).toString('hex'), executionId: id}, new SystemClock(), installed.channels(machine))
 const browser = await chromium.launch({headless: true, channel: 'chromium'})
 const page = await browser.newPage(), errors: string[] = [], responses: {url: string; status: number}[] = []

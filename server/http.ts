@@ -170,7 +170,7 @@ export class Server {
       if (resource === 'machine' && path.length === 1 && request.method === 'GET') {
         const executionId = this.#agents.entry ? this.#agents.current(this.#agents.entry) : undefined
         json({ machineId: this.#machine.id, generation: this.#machine.generation, resettable: !!this.#reset,
-          revision: this.#machine.revision, resources: [...this.#resources.keys()], entry: this.#agents.entry, agents: this.#agents.list(),
+          revision: this.#machine.revision, resources: [...this.#resources.keys()], entry: this.#agents.entry, agents: this.#agents.list(), home: this.#agents.home,
           ...(executionId === undefined ? {} : { executionId }) })
       } else if (resource === 'targets' && path.length === 1 && request.method === 'GET') {
         json({items: this.#machine.targets})

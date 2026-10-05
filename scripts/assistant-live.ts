@@ -42,7 +42,7 @@ try {
   const assembly = { ...loaded, limits: { calls: 20, steps: 64, concurrency: 2, timeout: 120000 } }
   let machine = firstMachine
   const id = (await startAssembly(machine, assembly, Date.now()))!, encoded = encodeURIComponent(id)
-  server = new Host(machine, { entry: assembly.entry, limits: assembly.limits, token, executionId: id }, new SystemClock())
+  server = new Host(machine, { entry: assembly.entry, entrySelection: assembly.entrySelection, startup: assembly.startup, limits: assembly.limits, token, executionId: id }, new SystemClock())
   let base = await server.listen()
   const idle = async () => {
     const deadline = Date.now() + 5000
@@ -88,7 +88,7 @@ try {
   await server.close()
   machine = (await open()).machine
   assert.equal(await startAssembly(machine, assembly, Date.now()), id)
-  server = new Host(machine, { entry: assembly.entry, limits: assembly.limits, token, executionId: id }, new SystemClock())
+  server = new Host(machine, { entry: assembly.entry, entrySelection: assembly.entrySelection, startup: assembly.startup, limits: assembly.limits, token, executionId: id }, new SystemClock())
   base = await server.listen()
   assert.equal(machine.revision, firstRevision)
   assert.equal(attempts, firstAttempts)

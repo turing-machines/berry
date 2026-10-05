@@ -55,7 +55,7 @@ export class MachineDriver {
       await this.#observeUsage(false)
       const executionId = await startAssembly(machine, assembly, Date.now())
       const token = randomBytes(32).toString('hex')
-      this.#host = new Host(machine, {entry: assembly.entry, limits: assembly.limits, token,
+      this.#host = new Host(machine, {entry: assembly.entry, entrySelection: assembly.entrySelection, startup: assembly.startup, limits: assembly.limits, token,
         ...(executionId ? {executionId} : {})}, new SystemClock(), resource.channels(machine))
       this.#api = new Api({url: await this.#host.listen(), token}, fetch, 'poll')
       await this.#observeUsage(false)

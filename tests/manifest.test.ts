@@ -105,7 +105,8 @@ test('assembly preinstallation and startup use ordinary selections, preserving r
   } finally {await second.machine.close()}
   const third = await open()
   try {
-    assert.equal(await startAssembly(third.machine, third.assembly, Date.now()), undefined)
+    assert.equal(await startAssembly(third.machine, third.assembly, Date.now()), startupIds[0], 'Removed startup keeps its original Home history')
+    assert.equal(third.machine.executions.length, startupIds.length, 'No replacement starts after removal')
     const agents = new Agents(third.machine, {limits}, new SystemClock())
     assert.deepEqual(agents.list(), [])
     assert.deepEqual((await agents.instances()).items.map(item => item.id).sort(), startupIds.sort(), 'Retained startup work stays discoverable without a current startup pointer')
@@ -146,7 +147,8 @@ test('unselected defaults never bind resources or change the accepted startup in
     const third = await openAssembly(new MemoryStore(await Array.fromAsync(secondStore.read())), bytes, [], {}, network)
     try {
       assert.equal(third.machine.selections[0]!.root, null)
-      assert.equal(await startAssembly(third.machine, third.assembly, Date.now()), undefined)
+      assert.equal(await startAssembly(third.machine, third.assembly, Date.now()), id, 'Unavailable startup remains the retained Home instance')
+      assert.equal(third.machine.executions.length, 1)
       assert.equal(third.machine.installations[0]!.available, false, 'Unavailable accepted resources remain an observation')
     } finally {await third.machine.close()}
   } finally {await second.machine.close()}
