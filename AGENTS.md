@@ -159,6 +159,14 @@ The isolated configured-agents Windows witness uses no provider credentials and
 verifies Home, All agents, original setup details and removal across restart
 without creating an instance. This is distinct from the prepared-agent journey.
 
+Taskbar placement (2026-10-05): Settings → General → Taskbar position offers
+Left, Bottom, Top and Right, with Bottom as the initial preference. The choice
+uses existing client storage and does not change machine configuration, open
+instances or drafts. Side placements are vertical; top/bottom are horizontal.
+Keep the same content subtree while changing layout. Available taskbar space
+limits visible entries; the existing chooser retains access to every open view.
+Narrow layouts retain all four placement choices.
+
 Public agent manifests (2026-10-04): `manifest.yaml` owns a bundle's optional
 `agents` map. Each stable public ID declares `title`, `description` and a callable
 `entry`; packages may provide several agents and reusable exports together.

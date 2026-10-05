@@ -57,8 +57,10 @@ visibility, and performs no inference or external correspondence.
 `evals/scenarios/client-navigation.ts` checks packaged Home and the taskbar,
 agent management and update review, History search, retained drafts, both
 themes, narrow layout, keyboard dialog dismissal/focus and native Browser view
-visibility beneath a modal. It disables only the isolated machine's provider to
-verify that saved work stays accessible, diagnostics are disclosed on request,
+visibility beneath a modal. Taskbar checks cover all four edges, preference
+restoration on reload, retained drafts, and usable controls at wide, narrow and
+short viewport sizes. It disables only the isolated machine's provider to verify
+that saved work stays accessible, diagnostics are disclosed on request,
 and removal requires confirmation without deleting history. Use
 `OPENROUTER_API_KEY=fixture-no-inference`, a completed `--desktop` distribution
 and `--resource eval-laptop`. No inference is allowed.

@@ -21,7 +21,7 @@ import {ComponentSettings, ComponentViewPane} from './component-settings.tsx'
 import {SecretSettings} from './secret-settings.tsx'
 import {Agents} from './agents.tsx'
 import {Resources, instanceStatus, type ScheduleView} from './resources.tsx'
-import {Navigation, type OpenView} from './navigation.tsx'
+import {Navigation, useTaskbarPosition, type OpenView, type TaskbarPosition} from './navigation.tsx'
 import {Home} from './home.tsx'
 import {Details, displayName} from './collection.tsx'
 import type {ComponentSnapshot} from '../../../../machine/components.ts'
@@ -31,6 +31,7 @@ export function Workspace({ conversation, api, environment, disconnect, reopen, 
   const state = useSyncExternalStore(conversation.subscribe, conversation.snapshot)
   const dedicated = environment.presentation.dedicated
   const { color, mode, setMode, error: themeError } = useTheme()
+  const taskbar = useTaskbarPosition(environment.storage)
   const [place, setPlace] = useState<'home' | 'instance' | 'agents' | 'settings' | 'service' | 'resources' | 'surface' | 'notifications' | 'component'>(dedicated || environment.presentation.initial ? 'instance' : 'home')
   const [resourceTab, setResourceTab] = useState<'recent' | 'tools' | 'scheduled'>('recent')
   const [managedAgent, setManagedAgent] = useState<string>()
@@ -132,7 +133,9 @@ export function Workspace({ conversation, api, environment, disconnect, reopen, 
       <Text style={{color: color.noticeInk}}>Your view preferences could not be saved or restored.</Text>
       <Details><Text selectable style={{color: color.noticeInk}}>{viewState.error}</Text></Details>
     </View>}
-    <View style={{flex: 1, minHeight: 0, minWidth: 0}}>
+    <View style={{flex: 1, minHeight: 0, minWidth: 0,
+      flexDirection: dedicated ? 'column' : taskbar.position === 'left' ? 'row-reverse' : taskbar.position === 'right' ? 'row' : taskbar.position === 'top' ? 'column-reverse' : 'column'}}>
+    <View testID="workspace-content" style={{flex: 1, minHeight: 0, minWidth: 0}}>
     {place === 'home' ? <Home state={state} pendingAgents={pendingAgents} pendingSetup={!!assembly.value?.pending.length} openAgent={id => {void showInstance(conversation.select(id))}}
       openInstance={id => {void showInstance(conversation.selectInstance(id))}} agents={showAgents}
       history={() => showResources('recent')} tools={() => showResources('tools')} scheduled={() => showResources('scheduled')} configure={configure} />
@@ -171,8 +174,15 @@ export function Workspace({ conversation, api, environment, disconnect, reopen, 
         <ComponentSettings api={api} onNavigate={() => settingsScroll.current?.scrollTo({y: 0, animated: false})} {...(reopen ? {apply: reopen} : {})} />
       </> : settingsTab === 'secrets' && state.resources?.includes('secrets') ? <SecretSettings api={api} /> : <>
       <View style={{ gap: 12 }}><Text style={{ color: color.secondary, fontSize: 13 }}>Appearance</Text>
-        <View style={{ flexDirection: 'row', gap: 8 }}>{(['system', 'light', 'dark'] as ThemeMode[]).map(value => <Button key={value} label={value[0]!.toUpperCase() + value.slice(1)} selected={mode === value} onPress={() => setMode(value)} />)}</View>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{(['system', 'light', 'dark'] as ThemeMode[]).map(value => <Button key={value} label={value[0]!.toUpperCase() + value.slice(1)} selected={mode === value} onPress={() => setMode(value)} />)}</View>
         {!!themeError && <Text style={{ color: color.danger }}>{themeError}</Text>}
+      </View>
+      <View style={{gap: 12}}>
+        <Text style={{color: color.secondary, fontSize: 13}}>Taskbar position</Text>
+        <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>{(['left', 'bottom', 'top', 'right'] as TaskbarPosition[]).map(position =>
+          <Button key={position} label={position[0]!.toUpperCase() + position.slice(1)} accessibilityLabel={`Taskbar on the ${position}`}
+            selected={taskbar.position === position} disabled={!taskbar.ready} onPress={() => taskbar.setPosition(position)} />)}</View>
+        {!!taskbar.error && <Text accessibilityRole="alert" style={{color: color.danger}}>{taskbar.error}</Text>}
       </View>
       <Details label="Advanced settings">
       <Details label="Connection details"><Text selectable style={{color: color.secondary, fontSize: 13}}>Machine: {state.machineId ?? 'Not connected'}</Text></Details>
@@ -221,8 +231,9 @@ export function Workspace({ conversation, api, environment, disconnect, reopen, 
       {agent?.conversation && <Composer conversation={conversation} state={state} environment={environment} onHeight={setComposerHeight} />}
     </KeyboardAvoidingView>}</InstanceView>}
     </View>
-    {!dedicated && <Navigation place={place} items={opened} background={background}
+    {!dedicated && <Navigation position={taskbar.position} place={place} items={opened} background={background}
       notifications={state.resources?.includes('notifications') ? notifications.unread : undefined}
       navigate={next => {setPlace(next); if (next === 'home') void conversation.refreshAgents()}} />}
+    </View>
   </View>
 }

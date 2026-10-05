@@ -49,6 +49,39 @@ export default async function run(session: DesktopSession) {
   await page.reload()
   await switchTo(page, 'Agent Builder 1')
   await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('Retained navigation draft')
+  const positions = ['left', 'top', 'right', 'bottom'] as const
+  const checkPosition = async (position: typeof positions[number]) => {
+    await expect.poll(async () => {
+      const bar = await page.getByTestId('taskbar').boundingBox(), content = await page.getByTestId('workspace-content').boundingBox()
+      if (!bar || !content || content.width <= 0 || content.height <= 0) return false
+      const near = (a: number, b: number) => Math.abs(a - b) < 2
+      const joined = position === 'left' ? near(bar.x + bar.width, content.x) && near(bar.height, content.height)
+        : position === 'right' ? near(content.x + content.width, bar.x) && near(bar.height, content.height)
+        : position === 'top' ? near(bar.y + bar.height, content.y) && near(bar.width, content.width)
+        : near(content.y + content.height, bar.y) && near(bar.width, content.width)
+      if (!joined) return false
+      for (const button of await page.getByTestId('taskbar').getByRole('button').all()) {
+        const bounds = await button.boundingBox()
+        if (!bounds || bounds.x < bar.x || bounds.y < bar.y || bounds.x + bounds.width > bar.x + bar.width + 1 || bounds.y + bounds.height > bar.y + bar.height + 1) return false
+      }
+      return true
+    }).toBe(true)
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false)
+  }
+  const moveTaskbar = async (position: typeof positions[number]) => {
+    await page.getByRole('button', {name: 'Settings', exact: true}).click()
+    await page.getByRole('button', {name: 'General', exact: true}).click()
+    await page.getByRole('button', {name: `Taskbar on the ${position}`, exact: true}).click()
+    await checkPosition(position)
+  }
+  for (const position of positions) {
+    await moveTaskbar(position)
+    await page.reload()
+    await checkPosition(position)
+    await switchTo(page, 'Agent Builder 1')
+    await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('Retained navigation draft')
+    await session.evidence.save(`taskbar-${position}.png`, await page.screenshot(), 'image/png')
+  }
   await options(page)
   await expect(page.getByRole('dialog', {name: 'Agent options', exact: true})).toBeVisible()
   await page.keyboard.press('Escape')
@@ -63,6 +96,8 @@ export default async function run(session: DesktopSession) {
   await page.getByRole('textbox', {name: 'Search history', exact: true}).fill('not a saved conversation')
   await expect(page.getByText('No matching history', {exact: true})).toBeVisible()
   await page.getByRole('button', {name: 'Show all history', exact: true}).click()
+  await moveTaskbar('right')
+  await history(page)
   await page.getByRole('button', {name: 'Tools', exact: true}).click()
   await expect(page.getByRole('button', {name: 'Open Browser', exact: true})).toBeVisible()
   await expect(page.getByRole('button', {name: /^Open instance of/})).toHaveCount(0)
@@ -87,6 +122,12 @@ export default async function run(session: DesktopSession) {
   await allAgents(page)
   await session.evidence.save('agents-dark.png', await page.screenshot(), 'image/png')
   await page.setViewportSize({width: 390, height: 844})
+  for (const position of positions) {
+    await moveTaskbar(position)
+    await page.getByRole('button', {name: 'Home', exact: true}).click()
+    await checkPosition(position)
+    await session.evidence.save(`taskbar-narrow-${position}.png`, await page.screenshot(), 'image/png')
+  }
   await page.getByRole('button', {name: 'Home', exact: true}).click()
   await expect(page.getByRole('button', {name: 'Open', exact: true})).toBeVisible()
   await expect(page.getByRole('button', {name: /^Switch to /})).toHaveCount(0)
@@ -100,6 +141,13 @@ export default async function run(session: DesktopSession) {
   await page.getByRole('button', {name: 'Manage Agent Builder', exact: true}).click()
   await expect(page.getByRole('button', {name: 'Back to agents', exact: true})).toBeVisible()
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false)
+  await page.setViewportSize({width: 900, height: 340})
+  await moveTaskbar('right')
+  await switchTo(page, 'Agent Builder 1')
+  await checkPosition('right')
+  await expect(page.getByTestId('taskbar').getByRole('button', {name: 'Switch to Agent Builder 1', exact: true})).toBeVisible()
+  await session.evidence.save('taskbar-short.png', await page.screenshot(), 'image/png')
+  await moveTaskbar('bottom')
   await page.setViewportSize({width: 1280, height: 900})
 
   // Remove only this trial's provider. The original instances keep their exact
@@ -145,5 +193,5 @@ export default async function run(session: DesktopSession) {
   assert.equal((await session.api.info(session.signal)).machineId, initial.machineId)
   let inferenceCalls = 0
   for (const instance of opened) inferenceCalls += (await session.api.inspect(instance.executionId, session.signal)).calls.length
-  await session.evidence.json('result', {home: true, taskbar: true, keyboardDialogs: true, nativeBrowserModal: true, disclosure: true, exactInstances: true, removalConfirmed: true, historyRetained: true, narrowLayout: true, inferenceCalls})
+  await session.evidence.json('result', {home: true, taskbar: true, taskbarPositions: positions, taskbarPreferenceRetained: true, keyboardDialogs: true, nativeBrowserModal: true, disclosure: true, exactInstances: true, removalConfirmed: true, historyRetained: true, narrowLayout: true, inferenceCalls})
 }
