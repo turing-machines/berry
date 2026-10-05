@@ -111,6 +111,54 @@ Component management and native authoring retain their existing contract owners.
 
 ## Current development decision: a fresh implementation
 
+Client UX direction (2026-10-05): the user requires a generic personal environment
+using a desktop/taskbar interaction model. The analogy supplies familiar actions,
+not OS application ontology or product labels: keep agents, tools, views, bundles,
+components and the machine in Berry's vocabulary. Personal and professional use
+depend on what the person installs. Do not center
+the shell on work, projects, or a compulsory assistant. Preserve Berry's bundle,
+public agent, instance, view, component, and machine boundaries. Launching,
+switching, closing a view, stopping activity, and removing an installation remain
+distinct operations through existing owners. Read
+[Client UX architecture](docs/CLIENT_UX_ARCHITECTURE.md) before the client
+refactor. It contains the current-source audit, primary-source platform research,
+proposed Home/taskbar design, component-library assessment, and ordered acceptance
+gates. Detailed layouts and library choices are proposals, not delivered behavior
+or verified dependency compatibility. This direction supersedes the work-oriented
+navigation framing below without changing its retained-state guarantees.
+
+Client shell implementation (2026-10-05): Home now launches installed agents and
+shows recent retained instances; History, Tools and Scheduled are separate user
+destinations. The bottom taskbar presents exact open instances and standalone
+services, with an Open agents & tools dialog and compact navigation. More options
+holds secondary instance actions. Existing Views owns opened/closed presentation
+preferences and reads the earlier closed-ID array; completion keeps an open view,
+and observations cannot reopen an explicitly closed one. No new execution,
+installation or window owner was added. HTML modal dialogs restore focus and
+temporarily remove native browser guests through the existing presentation API.
+The isolated Windows client-navigation, configured-agents and desktop-smoke
+witnesses passed, as did browser agent/instance journeys; npm run check passed
+1,187 tests with five skips. The full Windows distribution was delivered differentially to
+`C:\Berry`, with changed bytes verified and the existing profile preserved.
+Read the UX document's implementation record for artifact identity, evidence and
+limits. Graphical bundle acquisition/installation, complete accessibility
+acceptance and native mobile verification remain separate gates.
+
+Configured-agent visibility (2026-10-05): the user requires agents declared by the
+machine's saved configuration to remain visible before their required connections
+are ready. Successful preparation is not the visibility condition. AssemblyStatus
+projects public manifest metadata from the retained pending bundles; executable
+Agents still requires accepted preparation. Both projections use the same public
+identity rule. Home and All agents show pending entries with Needs setup and the
+original diagnostic, and explicit bundle removal uses the existing installation
+CAS/tombstone. Do not substitute current distribution defaults for retained source
+or recreate removed selections. The user's OpenRouter secret existed in Berry
+Vault but its component had no selected secret reference; an explicit reviewed
+selection restored that reference without copying or replacing the key.
+The isolated configured-agents Windows witness uses no provider credentials and
+verifies Home, All agents, original setup details and removal across restart
+without creating an instance. This is distinct from the prepared-agent journey.
+
 Public agent manifests (2026-10-04): `manifest.yaml` owns a bundle's optional
 `agents` map. Each stable public ID declares `title`, `description` and a callable
 `entry`; packages may provide several agents and reusable exports together.

@@ -1,3 +1,4 @@
+import {startupView} from '../../../tests/fixtures/client-navigation.ts'
 import { chromium, expect } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -11,6 +12,7 @@ try {
   await page.getByRole('textbox', { name: 'Machine address', exact: true }).fill(config.machine)
   await page.getByRole('textbox', { name: 'Access token', exact: true }).fill(config.token)
   await page.getByRole('button', { name: 'Connect', exact: true }).click()
+  await startupView(page)
   await page.getByRole('button', { name: 'Browser', exact: true }).click()
   const address = page.getByRole('textbox', { name: 'Browser address', exact: true })
   await address.fill(config.site)

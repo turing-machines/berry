@@ -19,7 +19,6 @@ tools:
   - start_agent
 ---
 export default async function(input, tools) { return tools.start_agent(input); }`}],'launch',[],['start_agent']),['start_agent'])
-await f.machine.selectInstallation('notebook', 0, f.root)
 const graphical = await f.machine.prepare(buildComposition([{path:'board.md',content:`---
 name: board
 description: An application with only a graphical interface.

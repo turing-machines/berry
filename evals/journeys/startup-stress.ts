@@ -30,12 +30,15 @@ export default async function run(session: DesktopSession, input: {fixture: stri
     {bytes: 1000000000, values: 2000000}), 'application/vnd.berry.bundle')
   await session.page.getByRole('button', {name: 'Settings', exact: true}).click()
   await session.page.getByRole('button', {name: 'General', exact: true}).click()
+  await session.page.getByRole('button', {name: 'Advanced settings', exact: true}).click()
   await session.page.getByRole('button', {name: 'Reset machine', exact: true}).click()
   const resetting = performance.now()
   await session.page.getByRole('button', {name: 'Erase and restart', exact: true}).click()
   const after = await session.wait(() => session.api.info(session.signal).catch(() => undefined),
     value => !!value && value.machineId === before.machineId && value.generation > before.generation)
   assert.ok(after)
+  await session.page.getByRole('button', {name: 'Home', exact: true}).click()
+  await session.page.getByRole('button', {name: 'Open Assistant', exact: true}).click()
   const composer = session.page.getByRole('textbox', {name: 'Message', exact: true})
   await session.expect(composer).toBeEditable()
   await composer.fill('Unsent reset verification draft')
@@ -43,7 +46,7 @@ export default async function run(session: DesktopSession, input: {fixture: stri
   await composer.fill('')
   const resetMs = performance.now() - resetting
   await assert.rejects(stat(join(session.workspace, 'reset-witness.txt')), {code: 'ENOENT'})
-  await session.expect(session.page.getByRole('button', {name: 'Agents', exact: true})).toBeVisible()
+  await session.expect(session.page.getByRole('button', {name: 'Home', exact: true})).toBeVisible()
   await session.evidence.json('result', {records: input.records, observed: records.length * (trajectory ? 5 : 1), openMs, resetMs,
     before: before.machineId, after: after.machineId, generationBefore: before.generation, generationAfter: after.generation})
 }

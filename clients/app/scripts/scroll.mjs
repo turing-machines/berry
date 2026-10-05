@@ -1,3 +1,4 @@
+import {options, startupView} from '../../../tests/fixtures/client-navigation.ts'
 import {chromium, _electron, expect} from '@playwright/test'
 import assert from 'node:assert/strict'
 import {readFileSync, writeFileSync, mkdtempSync} from 'node:fs'
@@ -28,12 +29,16 @@ try {
   await page.getByRole('textbox', {name: 'Machine address', exact: true}).fill(config.machine)
   await page.getByRole('textbox', {name: 'Access token', exact: true}).fill(config.token)
   await page.getByRole('button', {name: 'Connect', exact: true}).click()
+  await startupView(page)
   const composer = page.getByRole('textbox', {name: 'Message', exact: true})
   await expect(composer).toBeEditable()
   const send = async name => {
     await composer.fill(name); await composer.press('Enter')
     await expect(page.getByText(new RegExp(`^${name} reply 24`))).toHaveCount(1)
-    if (!batches) await page.getByRole('button', {name: 'Activity', exact: true}).click()
+    if (!batches) {
+      await options(page)
+      await page.getByRole('button', {name: 'Activity', exact: true}).click()
+    }
     await expect(page.getByLabel('echo: completed', {exact: true})).toHaveCount(++batches * 24)
   }
   let batches = 0

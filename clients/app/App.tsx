@@ -21,6 +21,7 @@ function Client() {
   const [starting, setStarting] = useState(false)
   const [startup, setStartup] = useState<StartupState>()
   const [localFailure, setLocalFailure] = useState(false)
+  const [presented, setPresented] = useState(0)
   const current = useRef<Conversation | undefined>(undefined)
   const connecting = useRef<AbortController | undefined>(undefined)
   const target = useRef(environment.presentation.initial)
@@ -28,7 +29,9 @@ function Client() {
   useEffect(() => environment.presentation.onDestination(value => {
     target.current = value
     const next = current.current
-    if (next?.snapshot().status === 'connected') void next.present(value)
+    if (next?.snapshot().status === 'connected') void next.present(value).then(() => {
+      if (current.current === next && !next.snapshot().error) setPresented(value => value + 1)
+    })
   }), [])
   useEffect(() => environment.local?.onStartup(setStartup), [])
   const connect = async (settings: Connection) => {
@@ -51,6 +54,7 @@ function Client() {
       await next.connect()
       if (current.current !== next) return
       if (target.current && target.current !== opening) await next.present(target.current)
+      if ((opening || target.current) && !next.snapshot().error) setPresented(value => value + 1)
       if (next.snapshot().status === 'connected') target.current = undefined
     } catch (error) {if (!controller.signal.aborted) setError(error instanceof Error ? error.message : 'Connection failed')}
   }
@@ -84,7 +88,7 @@ function Client() {
   }
   return <SafeAreaView style={{ flex: 1, backgroundColor: color.ground }}>
     {!ready || starting || localFailure && !remote ? <Startup state={startup} error={localFailure ? error : undefined}
-      retry={() => { void startLocal() }} remote={() => { setRemote(true); setLocalFailure(false); setError('') }} /> : conversation ? <Workspace conversation={conversation} api={api!} environment={environment} disconnect={disconnect} {...(environment.local ? {reopen: async () => {
+      retry={() => { void startLocal() }} remote={() => { setRemote(true); setLocalFailure(false); setError('') }} /> : conversation ? <Workspace conversation={conversation} api={api!} environment={environment} presented={presented} disconnect={disconnect} {...(environment.local ? {reopen: async () => {
         const id = current.current?.snapshot().machineId
         if (!id) throw new Error('The connected machine identity is unavailable')
         await connect(await environment.local!.reopen(id))

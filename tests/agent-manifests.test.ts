@@ -7,6 +7,7 @@ import {stringify} from 'yaml'
 import {compose} from '../composition/compose.ts'
 import {buildFile} from '../composition/build.ts'
 import {buildAssembly, openAssembly, startAssembly} from '../composition/assembly.ts'
+import {AssemblyStatus} from '../composition/assembly-status.ts'
 import {historicalAgents} from '../composition/native.ts'
 import {Agents} from '../machine/agents.ts'
 import {Memory, reference} from '../machine/memory/memory.ts'
@@ -330,6 +331,10 @@ test('a retained unprepared default gains manifest metadata once and remains pen
   assert.equal(pending.assembly.pending!.length, 1)
   assert.match(pending.assembly.pending![0]!.reason, /JavaScript runtime is unavailable/)
   assert.equal(pending.assembly.entry, undefined)
+  const observation = await new AssemblyStatus(pending.machine, pending.assembly, clock).read(new AbortController().signal)
+  assert.deepEqual(observation.pending[0]!.agents.map(({name, title, description}) => ({name, title, description})),
+    [{name: 'flow', title: 'Pending Agent', description: 'Finish the retained setup.'}], 'Pending metadata comes from retained source, not new defaults')
+  assert.deepEqual(new Agents(pending.machine, {limits}, clock).list(), [], 'A declaration is not an accepted executable preparation')
   const source = await pending.machine.state!.get('machine.configuration', 'source')
   assert.notEqual((source.value as {$ref: string}).$ref, fixture.source)
   const upgraded = importBundle(pending.assembly.installations[0]!.bundle)
@@ -350,6 +355,7 @@ test('a retained unprepared default gains manifest metadata once and remains pen
   assert.equal(restored.machine.selections.length, 1)
   const agents = new Agents(restored.machine, {entry: restored.assembly.entry, limits}, new SystemClock())
   assert.deepEqual(agents.list().map(agent => [agent.name, agent.title]), [['flow', 'Pending Agent']])
+  assert.equal(agents.list()[0]!.id, observation.pending[0]!.agents[0]!.id, 'Readiness cannot replace a public agent identity')
   const execution = (await startAssembly(restored.machine, restored.assembly, Date.now()))!
   assert.deepEqual(await restored.machine.run(execution), {status: 'completed', content: 'Original pending result'})
   assert.deepEqual((await restored.machine.state!.get('documents', 'saved')).value, {text: 'Pending machine document'})
@@ -363,6 +369,30 @@ test('a retained unprepared default gains manifest metadata once and remains pen
   const foreignPreparation = await restored.machine.prepare(exportBundle(different.memory, foreign), [])
   await assert.rejects(restored.machine.selectInstallation('desk', named.version, foreignPreparation), /retain its distribution name/,
     'Once a named release is selected, the old source witness cannot authorize another distribution-name change')
+})
+
+test('pending multi-agent declarations remain inspectable and an explicit removal survives reopening', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'berry-configured-agents-'))
+  t.after(() => rmSync(directory, {recursive: true, force: true}))
+  writeFileSync(join(directory, 'manifest.yaml'), stringify({package: {name: 'test/desk', version: '1'}, agents: declarations}))
+  writeFileSync(join(directory, 'flow.md'), '---\nname: flow\ndescription: Configured agent witness\nlanguage: javascript\n---\nexport default () => "unused"')
+  writeFileSync(join(directory, 'machine.yaml'), stringify({packages: [{id: 'desk', package: './manifest.yaml'}], entry: 'desk#writer', startup: true, permissions: [], limits}))
+  const bytes = await buildAssembly(join(directory, 'machine.yaml')), components = {managed: true as const, bind: () => []}
+  const network: typeof fetch = async () => {throw new Error('Inspecting configured agents requires no network')}
+  const store = new MemoryStore(), opened = await openAssembly(store, bytes, components, {}, network)
+  t.after(() => opened.machine.close())
+  const status = new AssemblyStatus(opened.machine, opened.assembly, clock), signal = new AbortController().signal
+  assert.deepEqual((await status.read(signal)).pending[0]!.agents.map(item => item.title), ['Project Planner', 'Writing Desk'])
+  assert.deepEqual(opened.machine.executions, [])
+  await opened.machine.selectInstallation('desk', 0, null)
+  assert.deepEqual(await status.read(signal), {pending: []}, 'Removal immediately updates the observed list')
+  const records = await Array.fromAsync(store.read())
+  await opened.machine.close()
+  const restored = await openAssembly(new MemoryStore(records), bytes, components, {}, network)
+  t.after(() => restored.machine.close())
+  assert.deepEqual(await new AssemblyStatus(restored.machine, restored.assembly, clock).read(signal), {pending: []})
+  assert.equal(restored.machine.selections[0]!.root, null)
+  assert.deepEqual(restored.machine.executions, [])
 })
 
 test('selection migration preserves an exact pending source for a later managed opening', async t => {

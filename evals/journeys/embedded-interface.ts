@@ -1,9 +1,10 @@
+import {history} from '../../tests/fixtures/client-navigation.ts'
 import type {DesktopSession} from '../windows/session.ts'
 
 export default async function run(session: DesktopSession) {
   const {page, expect} = session
-  await page.getByRole('button', {name: 'My work', exact: true}).click()
-  await page.getByRole('button', {name: 'Apps & tools', exact: true}).click()
+  await history(page)
+  await page.getByRole('button', {name: 'Tools', exact: true}).click()
   await page.getByTestId('service-service:frame-witness').getByRole('button', {name: 'Open Embedding witness', exact: true}).click()
   const alert = page.getByRole('alert').filter({hasText: 'This interface could not open'})
   await expect(alert).toBeVisible()

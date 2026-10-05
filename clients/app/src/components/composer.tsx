@@ -51,7 +51,7 @@ export function Composer({ conversation, state, environment, onHeight }: {
         {busy && <Button label="Stop response" icon="stop" compact onPress={() => { void conversation.cancel() }} />}
         {(!busy || !!state.draft.text.trim() || !!state.draft.attachments.length) && <Button label="Send" icon="arrow-up" compact primary disabled={!canSend} onPress={() => { void conversation.send() }} />}
       </View>
-      {!!state.draft.attachments.length && <Text style={{ color: color.muted, fontSize: 11, paddingHorizontal: 8 }}>Up to 3 MiB of attachments. Model support depends on your machine.</Text>}
+      {!!state.draft.attachments.length && <Text style={{ color: color.muted, fontSize: 13, paddingHorizontal: 8 }}>Up to 3 MiB of attachments. Model support depends on your machine.</Text>}
       {!!agent?.reason && <View style={{paddingHorizontal: 8, gap: 2}}>
         <Text style={{color: color.secondary, fontSize: 13}}>{!agent.available
           ? 'This conversation is saved, but its original setup is unavailable. You can still read your history.'

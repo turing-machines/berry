@@ -14,6 +14,7 @@ import {BrowserPane} from './browser.tsx'
 import {AttachmentViewer, type MediaPart} from './attachments.tsx'
 import {ServiceContent, type ServiceView} from './service.tsx'
 import {displayName} from './collection.tsx'
+import {Dialog} from '../platform/dialog'
 
 // An explicit offer opening publishes and mounts through the existing owner UI
 // resource. Launcher and instance presentation use exactly this operation.
@@ -45,8 +46,8 @@ export function OfferView({api, offer, identity}: {api:Api; offer:InterfaceOffer
 type Panel = {type: 'activity' | 'browser' | 'interface'}
   | {type: 'attachment'; parts: readonly MediaPart[]; index: number; dock: boolean}
 
-export function OpenInstanceWindow({environment, target, label = 'Open in new window', compact = false}: {
-  environment: Environment; target: Destination; label?: string; compact?: boolean
+export function OpenInstanceWindow({environment, target, label = 'Open in new window', compact = false, onPresented}: {
+  environment: Environment; target: Destination; label?: string; compact?: boolean; onPresented?(): void
 }) {
   const {color} = useTheme()
   const [error, setError] = useState('')
@@ -57,13 +58,15 @@ export function OpenInstanceWindow({environment, target, label = 'Open in new wi
       if (result.status === 'failed') setError(result.message)
       else if (result.status === 'interaction-required') setError('Allow this browser to open a new window, then try again.')
       else if (result.status === 'unsupported') setError('Independent windows are unavailable in this client.')
+      else if (result.status === 'presented') onPresented?.()
     }).catch(error => setError(error instanceof Error ? error.message : 'Could not open the agent window'))
   }} />{error && <Text accessibilityRole="alert" style={{color: color.danger, maxWidth: 320}}>{error}</Text>}</View>
 }
 
-export function InstanceView({api, state, environment, services, close, children}: {
+export function InstanceView({api, state, environment, services, close, newConversation, manage, children}: {
   api: Api; state: Snapshot; environment: Environment; close?: () => void;
   services: readonly ServiceView[];
+  newConversation?: (() => void) | undefined; manage?: (() => void) | undefined
   children(onOpen: (parts: readonly MediaPart[], index: number) => void): ReactNode
 }) {
   const {color}=useTheme()
@@ -81,6 +84,7 @@ export function InstanceView({api, state, environment, services, close, children
   const [attempt,setAttempt]=useState(0)
   const [panel,setPanel]=useState<Panel>()
   const [presentationError,setPresentationError]=useState('')
+  const [more, setMore] = useState(false)
   const target: Destination | undefined = instanceId && state.machineId && state.generation !== undefined
     ? {kind: 'instance', id: instanceId, machineId: state.machineId, generation: state.generation} : undefined
   const share = () => {
@@ -131,7 +135,7 @@ export function InstanceView({api, state, environment, services, close, children
   const failure = !!outcome && outcome.status !== 'completed' && outcome.status !== 'cancelled'
   const responseStatus = outcome ? {completed:'Response completed',cancelled:'Response stopped',failed:'Response failed',deadline:'Time limit reached',unknown:'Response interrupted'}[outcome.status] : undefined
   const status = state.status === 'connected' || state.status === 'connecting' && state.execution
-    ? state.execution?.status === 'running' ? 'Working' : failure ? responseStatus
+    ? state.execution?.status === 'running' ? 'Running' : failure ? responseStatus
       : agent && !agent.available ? 'History' : conversation ? 'Conversation' : 'Ready'
     : state.status === 'offline' && !state.error ? 'Reconnecting…' : state.status
   const closePanel = () => setPanel(undefined)
@@ -153,13 +157,18 @@ export function InstanceView({api, state, environment, services, close, children
   return <WorkArea title={agent ? displayName(agent) : 'Berry'} status={status} problem={failure} close={close}
     storage={environment.storage} wide={panel?.type==='interface'||panel?.type==='browser'} auxiliary={auxiliary} actions={<>
       {browserAvailable && <Button label="Browser" icon="globe-outline" compact selected={panel?.type==='browser'} onPress={()=>setPanel(panel?.type==='browser'?undefined:{type:'browser'})} />}
-      {interfaceCount>1 && (selected || service) && <Button label="Choose interface" icon="list-outline" compact onPress={()=>{setSelected(undefined);setSelectedService(undefined);if(conversation)setPanel({type:'interface'})}} />}
       {conversation && (!!interfaceCount || !!error) && <Button label="Interface" icon="albums-outline" compact selected={panel?.type==='interface'} onPress={()=>setPanel(panel?.type==='interface'?undefined:{type:'interface'})} />}
-      <Button label="Activity" icon="pulse-outline" compact selected={panel?.type==='activity'} onPress={()=>setPanel(panel?.type==='activity'?undefined:{type:'activity'})} />
-      {target && !environment.presentation.dedicated && <OpenInstanceWindow environment={environment} target={target} compact />}
-      {target && <Button label="Share agent link" icon="share-outline" compact onPress={share} />}
-      {target && environment.presentation.shortcut && <Button label="Save agent shortcut" icon="download-outline" compact onPress={shortcut} />}
+      <Button label="More options" icon="ellipsis-horizontal" compact onPress={() => setMore(true)} />
     </>}>
+    {more && <Dialog title="Agent options" close={() => setMore(false)}>
+      {newConversation && <Button label="New conversation" icon="add-outline" disabled={!!state.selecting || !!state.launching || state.status !== 'connected'} onPress={() => {setMore(false); newConversation()}} />}
+      {interfaceCount>1 && (selected || service) && <Button label="Choose interface" icon="list-outline" onPress={()=>{setMore(false);setSelected(undefined);setSelectedService(undefined);if(conversation)setPanel({type:'interface'})}} />}
+      <Button label="Activity" icon="pulse-outline" selected={panel?.type==='activity'} onPress={()=>{setMore(false);setPanel(panel?.type==='activity'?undefined:{type:'activity'})}} />
+      {target && !environment.presentation.dedicated && <OpenInstanceWindow environment={environment} target={target} onPresented={() => setMore(false)} />}
+      {manage && <Button label="Agent settings" icon="options-outline" onPress={() => {setMore(false); manage()}} />}
+      {target && <Button label="Share agent link" icon="share-outline" onPress={() => {setMore(false); share()}} />}
+      {target && environment.presentation.shortcut && <Button label="Save agent shortcut" icon="download-outline" onPress={() => {setMore(false); shortcut()}} />}
+    </Dialog>}
     {!!presentationError && <Text accessibilityRole="alert" style={{color:color.danger,padding:12}}>{presentationError}</Text>}
     {!conversation && (offers === undefined || !!interfaceCount || !!error) ? interfaceContent
       : children((parts,index)=>setPanel({type:'attachment',parts,index,dock:false}))}

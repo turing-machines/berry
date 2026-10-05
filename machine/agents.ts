@@ -9,6 +9,7 @@ import type { AgentDeclaration } from './package.ts'
 import {retainedExports} from './installations.ts'
 
 type PublicEntry = Readonly<{ target: string; permissions: readonly string[]; conversation?: true; origin?: Json }>
+export const agentId = (installation: string, name: string): string => `installation:${address([installation, name]).slice(7)}`
 type ListedEntry = PublicEntry & AgentDeclaration & Readonly<{name: string; origin: Json; available: boolean; reason?: string; selection: Machine['selections'][number]}>
 export type Configuration = Readonly<{
   entry?: PublicEntry | undefined
@@ -57,7 +58,7 @@ export class Agents {
       const {installation, available, reason} = selected
       for (const [name, agent] of Object.entries(selected.agents)) {
         const entry = installation.exports.find(entry => entry.name === agent.entry)!
-        entries.set(`installation:${address([selection.id, name]).slice(7)}`, {...entry, ...agent, name, selection,
+        entries.set(agentId(selection.id, name), {...entry, ...agent, name, selection,
           origin: {preparation: reference(selected.root), agent: name, selection: selection.id}, available,
           ...(reason === undefined ? {} : { reason })})
       }
@@ -127,10 +128,10 @@ export class Agents {
       : !available ? 'unknown' as const
       : continuable ? 'idle' as const : 'terminated' as const
     const origin = initial.origin
-    const agentId = entry && isObject(origin) && typeof origin.selection === 'string' && typeof origin.agent === 'string'
-      ? `installation:${address([origin.selection, origin.agent]).slice(7)}` : undefined
+    const publicId = entry && isObject(origin) && typeof origin.selection === 'string' && typeof origin.agent === 'string'
+      ? agentId(origin.selection, origin.agent) : undefined
     return immutable({ id, target: initial.target.id, name: definition.name, description: definition.description,
-      ...(agentId === undefined ? {} : {agentId}),
+      ...(publicId === undefined ? {} : {agentId: publicId}),
       ...(definition.title === undefined ? {} : {title: definition.title}),
       executionId: execution.id, conversation: entry?.conversation === true,
       ...(reason === undefined ? {} : {reason}),

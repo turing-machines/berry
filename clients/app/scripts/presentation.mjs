@@ -1,3 +1,4 @@
+import {allAgents, history, startupView} from '../../../tests/fixtures/client-navigation.ts'
 import {chromium, expect} from '@playwright/test'
 import assert from 'node:assert/strict'
 import {readFileSync, writeFileSync} from 'node:fs'
@@ -15,6 +16,7 @@ try {
   await page.getByRole('textbox', {name: 'Machine address', exact: true}).fill(config.machine)
   await page.getByRole('textbox', {name: 'Access token', exact: true}).fill(config.token)
   await page.getByRole('button', {name: 'Connect', exact: true}).click()
+  await startupView(page)
   await expect(page.getByText('Before the form', {exact: true})).toBeVisible()
   await expect(page.getByText('After the form', {exact: true})).toBeVisible()
   await expect(page.locator('iframe')).toHaveCount(0)
@@ -67,6 +69,7 @@ try {
   await page.getByRole('textbox', {name: 'Machine address', exact: true}).fill(config.machine)
   await page.getByRole('textbox', {name: 'Access token', exact: true}).fill(config.token)
   await page.getByRole('button', {name: 'Connect', exact: true}).click()
+  await startupView(page)
   await expect(page.getByRole('button', {name: 'Recover action: save', exact: true})).toBeVisible()
   await expect(page.locator('iframe')).toHaveCount(0)
   await page.screenshot({path: join(config.artifacts, 'pending-after-restart.png')})
@@ -79,8 +82,8 @@ try {
   await form.getByRole('button', {name: 'Retry pending', exact: true}).click()
   await expect(form.locator('#result')).toContainText('from conversation')
   await page.screenshot({path: join(config.artifacts, 'conversation.png')})
-  await page.getByRole('button', {name: 'My work', exact: true}).click()
-  await page.getByRole('button', {name: 'Apps & tools', exact: true}).click()
+  await history(page)
+  await page.getByRole('button', {name: 'Tools', exact: true}).click()
   await page.getByRole('button', {name: 'View interface: Shared form', exact: true}).click()
   await expect(page.locator('iframe')).toHaveCount(0)
   await page.getByRole('button', {name: 'Open interface: Shared form', exact: true}).click()
@@ -97,6 +100,7 @@ try {
     await other.getByRole('textbox', {name: 'Machine address', exact: true}).fill(config.machine)
     await other.getByRole('textbox', {name: 'Access token', exact: true}).fill(config.token)
     await other.getByRole('button', {name: 'Connect', exact: true}).click()
+  await startupView(other)
     await expect(other.locator('iframe')).toHaveCount(0)
     await other.getByRole('button', {name: 'Open interface: Shared form', exact: true}).click()
     await expect(other.frameLocator('iframe').getByLabel('Note')).toBeVisible()
@@ -112,7 +116,7 @@ try {
 
   await page.getByRole('button', {name: 'Close interface', exact: true}).click()
   await expect(page.locator('iframe')).toHaveCount(0)
-  await page.getByRole('button', {name: 'Agents', exact: true}).click()
+  await allAgents(page)
   await page.getByRole('button', {name: 'Open graphical interface: Packaged notes', exact: true}).click()
   const packaged = page.frameLocator('iframe[title="Packaged notes"]')
   await expect(page.locator('#workspace-header')).toHaveCount(1)
@@ -124,6 +128,7 @@ try {
   await expect(packaged.locator('#result')).toContainText('from page')
   await page.screenshot({path: join(config.artifacts, 'declared-interface.png')})
   await page.reload()
+  await startupView(page)
   await expect(page.getByText('Before the form', {exact: true})).toBeVisible()
   await expect(page.locator('iframe')).toHaveCount(0)
   assert.deepEqual(errors, [])

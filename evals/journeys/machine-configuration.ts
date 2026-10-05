@@ -1,3 +1,4 @@
+import {allAgents} from '../../tests/fixtures/client-navigation.ts'
 import assert from 'node:assert/strict'
 import type {DesktopSession} from '../windows/session.ts'
 import type {ComponentSnapshot} from '../../machine/components.ts'
@@ -38,7 +39,7 @@ export default async function run(session: DesktopSession) {
   assert.equal(agent.available, true)
   assert.match(agent.reason!, /Work may be incomplete.*web_search/)
   assert.deepEqual(agent.selection, selection)
-  await session.page.getByRole('button', {name: 'Agents', exact: true}).click()
+  await allAgents(session.page)
   await session.expect(session.page.getByText('Some tools need attention', {exact: true}).first()).toBeVisible()
   await session.page.getByRole('button', {name: 'Manage partial_witness', exact: true}).click()
   await session.page.getByRole('button', {name: 'Technical details', exact: true}).click()

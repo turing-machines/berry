@@ -1,3 +1,4 @@
+import {startupView} from '../../../tests/fixtures/client-navigation.ts'
 import {chromium,expect} from '@playwright/test'
 import assert from 'node:assert/strict'
 import {readFileSync,writeFileSync} from 'node:fs'
@@ -11,10 +12,11 @@ async function open(){
   await page.getByRole('textbox',{name:'Machine address',exact:true}).fill(config.machine)
   await page.getByRole('textbox',{name:'Access token',exact:true}).fill(config.token)
   await page.getByRole('button',{name:'Connect',exact:true}).click()
+  await startupView(page)
   await expect(page.getByText('Before the form',{exact:true})).toBeVisible()
   await expect(page.locator('iframe')).toHaveCount(0)
-  await page.getByRole('button',{name:'My work',exact:true}).click()
-  await page.getByRole('button',{name:'Apps & tools',exact:true}).click()
+  await page.getByRole('button',{name: 'Home',exact:true}).click()
+  await page.getByRole('button',{name:'Tools',exact:true}).click()
   await page.getByRole('button',{name:'View interface: Declarative notes',exact:true}).click()
   await page.getByRole('button',{name:'Open interface: Declarative notes',exact:true}).click()
   return page.frameLocator('iframe[title="Declarative notes"]')

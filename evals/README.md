@@ -54,9 +54,10 @@ counts and full machine History. Use the same fixture credential and `--desktop`
 as `preinstalled`. It verifies a claimed OS presentation attempt, not toast
 visibility, and performs no inference or external correspondence.
 
-`evals/scenarios/client-navigation.ts` checks the packaged Agents catalog,
-management and update review, My work tabs and search, retained drafts, both
-themes and narrow layout. It disables only the isolated machine's provider to
+`evals/scenarios/client-navigation.ts` checks packaged Home and the taskbar,
+agent management and update review, History search, retained drafts, both
+themes, narrow layout, keyboard dialog dismissal/focus and native Browser view
+visibility beneath a modal. It disables only the isolated machine's provider to
 verify that saved work stays accessible, diagnostics are disclosed on request,
 and removal requires confirmation without deleting history. Use
 `OPENROUTER_API_KEY=fixture-no-inference`, a completed `--desktop` distribution
@@ -436,6 +437,12 @@ another lifecycle or introducing an evaluation path inside the machine.
 
 
 ## Windows desktop
+
+`evals/scenarios/configured-agents.ts` uses an isolated profile with no supplied
+provider credentials. It checks that pending public declarations appear in Home
+and All agents, preserve setup diagnostics, and support explicit removal without
+reappearing after restart. It complements client-navigation's prepared-agent
+journey; neither runs paid inference.
 
 Build with `npm run desktop:build -- win32 x64` in the worktree; this builds but
 does not deploy or stop the user's application. A desktop trial uses a completed

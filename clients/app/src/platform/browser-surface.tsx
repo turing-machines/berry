@@ -25,7 +25,7 @@ function EmbeddedBrowser({ visible }: { visible: boolean }) {
     const update = () => {
       const rect = root.current!.getBoundingClientRect()
       // The host converts CSS coordinates using the app renderer's zoom.
-      void browser.present(visible && document.visibilityState === 'visible'
+      void browser.present(visible && document.visibilityState === 'visible' && !document.querySelector('dialog:modal')
         ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height } : null)
         .catch(error => { if (!disposed) setError(error instanceof Error ? error.message : 'Browser view failed') })
     }
@@ -33,11 +33,13 @@ function EmbeddedBrowser({ visible }: { visible: boolean }) {
     observer.observe(root.current!)
     window.addEventListener('resize', update)
     window.addEventListener('scroll', update, true)
+    window.addEventListener('berry:dialog', update)
     document.addEventListener('visibilitychange', update)
     update()
     return () => {
       disposed = true; observer.disconnect()
       window.removeEventListener('resize', update); window.removeEventListener('scroll', update, true)
+      window.removeEventListener('berry:dialog', update)
       document.removeEventListener('visibilitychange', update)
       void browser.present(null).catch(() => {})
     }

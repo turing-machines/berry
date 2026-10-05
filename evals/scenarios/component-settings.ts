@@ -1,3 +1,4 @@
+import {allAgents} from '../../tests/fixtures/client-navigation.ts'
 import assert from 'node:assert/strict'
 import {isDeepStrictEqual} from 'node:util'
 import {writeFile, cp, readFile} from 'node:fs/promises'
@@ -70,7 +71,8 @@ export default scenario({id: 'component-settings', version: '1', boundary: 'cont
     }
     const disconnect = async () => {
       await page.getByRole('button', {name: 'General', exact: true}).click()
-      await page.getByRole('button', {name: 'Disconnect', exact: true}).click()
+      await page.getByRole('button', {name: 'Advanced settings', exact: true}).click()
+  await page.getByRole('button', {name: 'Disconnect', exact: true}).click()
     }
     const read = () => api!.resource('components', context.signal) as Promise<ComponentSnapshot>
     const wait = async (matches: (snapshot: ComponentSnapshot) => boolean) => {
@@ -292,7 +294,7 @@ export default class Reader extends Component {
     await wait(value => isDeepStrictEqual(value.selections.find(item => item.id === 'reader')?.selection?.configuration, {label: 'after'}))
     await disconnect(); await close(); await open(); await connect()
     assert.equal((await api!.preparations(context.signal)).find(item => item.root === prepared.root)!.available, false)
-    await page.getByRole('button', {name: 'Agents', exact: true}).click()
+    await allAgents(page)
     await page.getByRole('button', {name: 'Manage reader', exact: true}).first().click()
     await page.getByRole('button', {name: 'Review resource update for reader', exact: true}).first().click()
     await page.getByText('Review updated setup', {exact: true}).waitFor()

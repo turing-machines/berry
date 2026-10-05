@@ -1,3 +1,4 @@
+import {options, startupView} from '../../../tests/fixtures/client-navigation.ts'
 import { chromium, expect } from '@playwright/test'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -22,6 +23,7 @@ try {
   if (config.cdp) {
     if (await page.getByRole('button', { name: 'Settings', exact: true }).isVisible()) {
       await page.getByRole('button', { name: 'Settings', exact: true }).click()
+      await page.getByRole('button', {name: 'Advanced settings', exact: true}).click()
       await page.getByRole('button', { name: 'Disconnect', exact: true }).click()
     }
     await page.getByRole('button', { name: 'Connect to a remote machine', exact: true }).click()
@@ -29,6 +31,7 @@ try {
   await page.getByRole('textbox', { name: 'Machine address', exact: true }).fill(config.machine)
   await page.getByRole('textbox', { name: 'Access token', exact: true }).fill(config.token)
   await page.getByRole('button', { name: 'Connect', exact: true }).click()
+  await startupView(page)
   const composer = page.getByRole('textbox', { name: 'Message', exact: true })
   await expect(composer).toBeEditable()
   await expect(page.getByRole('button', { name: 'New conversation', exact: true })).toHaveCount(0)
@@ -42,6 +45,7 @@ try {
   await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe('dark')
   await page.getByRole('button', { name: 'Switch to chat', exact: true }).click()
   const darkScrollbar = await composer.evaluate(element => getComputedStyle(element).scrollbarColor)
+  await options(page)
   await page.getByRole('button', { name: 'Activity', exact: true }).click()
   const splitter = page.getByRole('separator', { name: 'Resize dock' })
   const before = Number(await splitter.getAttribute('aria-valuenow'))
@@ -116,11 +120,13 @@ try {
   interrupting = false
   await page.unroute(events)
   await page.reload()
+  await startupView(page)
   await expect(composer).toHaveValue('Preserve this draft')
   await expect(page.getByText('Attachments received.', { exact: true })).toHaveCount(1)
   const headers = { authorization: `Bearer ${config.token}`, 'content-type': 'application/json' }
   const info = await (await fetch(config.machine + '/machine', { headers })).json()
   await fetch(config.machine + '/executions/' + encodeURIComponent(info.executionId) + '/cancel', { method: 'POST', headers, body: '{}' })
+  await options(page)
   await page.getByRole('button', { name: 'Activity', exact: true }).click()
   await expect(page.getByLabel('Activity history', {exact: true}).getByText('cancelled', {exact: true})).toBeVisible()
   await page.getByRole('button', { name: 'Close activity', exact: true }).click()
@@ -138,10 +144,12 @@ try {
   await expect(page.getByText('Response failed', { exact: true })).toBeVisible()
   await expect(page.getByText('Response stopped. You can continue here.', { exact: true })).toHaveCount(0)
   await expect(page.getByText('Program proposed an invalid transition: Controlled response failure', { exact: true })).toHaveCount(0)
+  await options(page)
   await page.getByRole('button', { name: 'Activity', exact: true }).click()
   await expect(page.getByText('Program proposed an invalid transition: Controlled response failure', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Close activity', exact: true }).click()
   await page.reload()
+  await startupView(page)
   await expect(page.getByText('Response failed', { exact: true })).toBeVisible()
   await expect(composer).toBeEditable()
   await composer.fill('Continue after failure')
@@ -149,6 +157,7 @@ try {
   await expect(page.getByText('Recovered in the same chat.', { exact: true })).toBeVisible()
   await expect(page.getByText('Response failed', { exact: true })).toHaveCount(0)
   await page.reload()
+  await startupView(page)
   await expect(page.getByText('Attachments received.', { exact: true })).toHaveCount(1)
   await expect(page.getByText('Continued in the same chat.', { exact: true })).toHaveCount(1)
   await expect(page.getByText('Recovered in the same chat.', { exact: true })).toHaveCount(1)

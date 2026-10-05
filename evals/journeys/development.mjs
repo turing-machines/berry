@@ -1,3 +1,4 @@
+import {allAgents, history, options} from '../../tests/fixtures/client-navigation.ts'
 import assert from 'node:assert/strict'
 import {mkdirSync, readFileSync, writeFileSync, readdirSync} from 'node:fs'
 import {join} from 'node:path'
@@ -48,12 +49,13 @@ export default async function run(session) {
     await observe()
     await session.connectLocal()
     const composer = page.getByRole('textbox', {name: 'Message', exact: true})
-    await expect(composer).toBeEditable({timeout: 60000})
     await session.attachLocal()
-    await page.getByRole('button', {name: 'Agents', exact: true}).click()
+    await allAgents(page)
     await page.getByRole('button', {name: 'Open Agent Builder', exact: true}).click()
+    await expect(composer).toBeEditable({timeout: 60000})
     await composer.fill(goal + '\nA real food photograph, sample-food.jpg, is available in the workspace for testing the upload.')
     await composer.press('Enter')
+    await options(page)
     await page.getByRole('button', {name: 'Activity', exact: true}).click()
     const developer = (await get('/instances?limit=128')).items.find(item => item.name === 'agent_builder')
     assert.ok(developer)
@@ -89,9 +91,12 @@ export default async function run(session) {
     assert.equal(await app.evaluate(() => globalThis.nativeDialogCalls), 0,
       'Builder browser actions must not open a native modal over the user window')
     assert.ok(live, 'The active model must expose live progress')
+    await options(page)
     await page.getByRole('button', {name: 'Activity', exact: true}).click()
-    if (await page.getByRole('button', {name: 'Close activity', exact: true}).count() === 0)
+    if (await page.getByRole('button', {name: 'Close activity', exact: true}).count() === 0) {
+      await options(page)
       await page.getByRole('button', {name: 'Activity', exact: true}).click()
+    }
     await expect(page.getByText(/Input [\d,]+ · Output [\d,]+ tokens/).first()).toBeVisible()
     await page.screenshot({path: join(artifacts, 'activity.png')})
     const modelCalls = []
@@ -108,8 +113,8 @@ export default async function run(session) {
     assert.equal(service.driver, 'process', 'The requested authored process must own the UI')
     assert.ok(service.configuration.recipient, 'Application IO must belong to the service, surviving its builder')
     const open = async () => {
-      await page.getByRole('button', {name: 'My work', exact: true}).click()
-      await page.getByRole('button', {name: 'Apps & tools', exact: true}).click()
+      await history(page)
+      await page.getByRole('button', {name: 'Tools', exact: true}).click()
       // Hosting does not install an agent. Open the observed running service.
       const card = page.locator('div').filter({has: page.getByRole('button', {name: `Open ${service.name}`, exact: true})})
         .filter({has: page.getByText('running', {exact: true})})
@@ -163,7 +168,7 @@ export default async function run(session) {
     let frame = await open()
     await upload(frame, 'first')
     await page.reload()
-    await expect(page.getByRole('button', {name: 'Agents', exact: true})).toBeVisible({timeout: 60000})
+    await expect(page.getByRole('button', {name: 'Home', exact: true})).toBeVisible({timeout: 60000})
     frame = await open()
     await expect(frame.locator('body')).toContainText(/apple/i, {timeout: 60000})
     await session.close(); app = undefined
@@ -172,7 +177,7 @@ export default async function run(session) {
     assert.ok(firstTrace.writes.length || retainedFiles.length, 'No native or authored-backend diary storage was observed')
     const restarted = Date.now()
     await launch()
-    await expect(page.getByRole('button', {name: 'Agents', exact: true})).toBeVisible({timeout: 60000})
+    await expect(page.getByRole('button', {name: 'Home', exact: true})).toBeVisible({timeout: 60000})
     frame = await open()
     await expect(frame.locator('body')).toContainText(/apple/i, {timeout: 60000})
     await upload(frame, 'after-restart')
@@ -192,7 +197,7 @@ export default async function run(session) {
     writeFileSync(join(artifacts, 'chain.json'), JSON.stringify({service, uploads, trace, retainedFiles}, null, 2))
     assert.deepEqual(errors, [])
     result = {...result, status: 'passed', work: work.outcome.content, modelCalls, liveUsage: live, service: service.name,
-      checks: ['user prompt in installed desktop', 'catalog generation and independent classification', 'live and final tokens', 'open hosted application from My work',
+      checks: ['user prompt in installed desktop', 'catalog generation and independent classification', 'live and final tokens', 'open hosted interface from Tools',
         'real photo upload', 'authored HTTP process → stdio → native agent → actual catalog vision request',
         'automatic durable diary write and displayed result', 'reload persistence', 'backend restart persistence', 'new photo through restored process']}
     console.log(`PASS ${run}/${count}`)

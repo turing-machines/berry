@@ -1,3 +1,4 @@
+import {history} from '../../tests/fixtures/client-navigation.ts'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {join} from 'node:path'
@@ -34,7 +35,7 @@ export default async function(input, tools) {
     return result.outcome!.content as any
   }
   const receipt = await invoke({action: 'notice'})
-  await session.page.getByRole('button', {name: /Notifications \(1\)/}).click()
+  await session.page.getByRole('button', {name: 'Notifications', exact: true}).click()
   await session.expect(session.page.getByText('Review the retained report.', {exact: true})).toBeVisible()
   const notice = await session.wait(() => session.api.resource('notifications', session.signal) as Promise<any>, feed => feed.items[0]?.presentation === 'claimed')
   await session.evidence.json('notice', notice)
@@ -44,8 +45,8 @@ export default async function(input, tools) {
   const contains = (items: any, text: string) => items.items.find((item: any) => item.id === service.id)?.observation?.screen?.lines.join('\n').includes(text)
   await session.wait(services, items => contains(items, 'READY'))
   await invoke({action: 'write', id: service.id, chars: 'AGENT_MARK '})
-  await session.page.getByRole('button', {name: 'My work', exact: true}).click()
-  await session.page.getByRole('button', {name: 'Apps & tools', exact: true}).click()
+  await history(session.page)
+  await session.page.getByRole('button', {name: 'Tools', exact: true}).click()
   await session.page.getByRole('button', {name: 'Open Witness terminal', exact: true}).click()
   const frame = session.page.frameLocator('iframe[title="Witness terminal"]')
   await session.expect(frame.getByText('Shared terminal', {exact: true})).toBeVisible()

@@ -4,13 +4,13 @@ import {Ionicons} from '@expo/vector-icons'
 import {useTheme} from '../theme.tsx'
 import {Button, type IconName} from './button.tsx'
 
-export function CollectionPage({title, description, children}: {title: string; description: string; children: ReactNode}) {
+export function CollectionPage({title, description, children, actions}: {title: string; description: string; children: ReactNode; actions?: ReactNode}) {
   const {color} = useTheme(), {width} = useWindowDimensions()
   return <ScrollView style={{flex: 1, minWidth: 0}} contentContainerStyle={{width: '100%', maxWidth: 1040, alignSelf: 'center', padding: width < 600 ? 18 : 36, gap: 24}}>
-    <View style={{gap: 8}}>
+    <View style={{flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12}}><View style={{gap: 8, flexGrow: 1, flexBasis: 240}}>
       <Text accessibilityRole="header" style={{color: color.ink, fontSize: 28, fontWeight: '700', letterSpacing: -0.6}}>{title}</Text>
-      <Text style={{color: color.secondary, fontSize: 14, lineHeight: 22}}>{description}</Text>
-    </View>
+      <Text style={{color: color.secondary, fontSize: 15, lineHeight: 23}}>{description}</Text>
+    </View>{actions}</View>
     {children}
   </ScrollView>
 }
@@ -20,7 +20,7 @@ export function CollectionSearch({label, value, onChange}: {label: string; value
   return <View style={{flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 12, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface, paddingHorizontal: 14}}>
     <Ionicons name="search-outline" size={18} color={color.muted} />
     <TextInput accessibilityLabel={label} placeholder={label} placeholderTextColor={color.muted} value={value} onChangeText={onChange}
-      style={{flex: 1, minWidth: 0, color: color.ink, fontSize: 14, paddingVertical: 13, outlineWidth: 0}} />
+      style={{flex: 1, minWidth: 0, color: color.ink, fontSize: 15, paddingVertical: 14}} />
     {!!value && <Button label={`Clear ${label.toLowerCase()}`} icon="close-outline" compact onPress={() => onChange('')} />}
   </View>
 }
@@ -46,7 +46,7 @@ export function StatusLabel({label, attention = false}: {label: string; attentio
   const {color} = useTheme()
   return <View style={{flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start'}}>
     <View style={{width: 6, height: 6, borderRadius: 3, backgroundColor: attention ? color.danger : color.muted}} />
-    <Text style={{color: attention ? color.danger : color.secondary, fontSize: 12}}>{label}</Text>
+    <Text style={{color: attention ? color.danger : color.secondary, fontSize: 13}}>{label}</Text>
   </View>
 }
 
@@ -56,9 +56,9 @@ export function Details({label = 'Technical details', children}: {label?: string
   const {color} = useTheme(), [open, setOpen] = useState(false)
   return <View style={{gap: 8}}>
     <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{expanded: open}} onPress={() => setOpen(!open)}
-      style={{flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 40, alignSelf: 'flex-start'}}>
+      style={{flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, alignSelf: 'flex-start'}}>
       <Ionicons name={open ? 'chevron-down' : 'chevron-forward'} size={14} color={color.muted} />
-      <Text style={{color: color.secondary, fontSize: 12}}>{label}</Text>
+      <Text style={{color: color.secondary, fontSize: 14}}>{label}</Text>
     </Pressable>
     {open && <View style={{gap: 8, padding: 14, borderRadius: 10, backgroundColor: color.fill}}>{children}</View>}
   </View>
@@ -66,4 +66,13 @@ export function Details({label = 'Technical details', children}: {label?: string
 
 export function displayName({title, name}: {title?: string; name: string}) {
   return title ?? name.replace(/_/g, ' ').replace(/^./, letter => letter.toUpperCase())
+}
+
+export function AgentIcon({name, large = false}: {name: string; large?: boolean}) {
+  const {color} = useTheme()
+  const initials = name.trim().split(/\s+/).slice(0, 2).map(word => [...word][0]).join('').toLocaleUpperCase()
+  return <View accessible={false} style={{width: large ? 64 : 42, height: large ? 64 : 42, borderRadius: large ? 20 : 13,
+    backgroundColor: color.accentSoft, alignItems: 'center', justifyContent: 'center', flexShrink: 0}}>
+    <Text style={{color: color.accent, fontSize: large ? 23 : 16, fontWeight: '600'}}>{initials || 'A'}</Text>
+  </View>
 }

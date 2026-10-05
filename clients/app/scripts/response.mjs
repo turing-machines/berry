@@ -1,3 +1,4 @@
+import {startupView} from '../../../tests/fixtures/client-navigation.ts'
 import {chromium,expect} from '@playwright/test'
 import assert from 'node:assert/strict'
 import {readFileSync,writeFileSync} from 'node:fs'
@@ -12,6 +13,7 @@ try{
   await page.getByRole('textbox',{name:'Machine address',exact:true}).fill(config.machine)
   await page.getByRole('textbox',{name:'Access token',exact:true}).fill(config.token)
   await page.getByRole('button',{name:'Connect',exact:true}).click()
+  await startupView(page)
   const preview=page.frameLocator('iframe[title="Interface preview"]')
   await expect(preview.getByLabel('Note',{exact:true})).toBeVisible({timeout:15000})
   assert.equal(await preview.locator('#ui-root').evaluate(node=>node.inert),true)
@@ -58,12 +60,14 @@ try{
   await expect(form.getByRole('status')).toHaveText('Action completed.')
   await page.screenshot({path:join(config.artifacts,'saved.png')})
   await page.reload()
+  await startupView(page)
   await expect(page.getByRole('button',{name:'Open interface: Inline note',exact:true})).toBeVisible()
   await expect(page.locator('iframe')).toHaveCount(0)
   // Explicit app theme wins over a contrary operating-system preference.
   await page.getByRole('button',{name:'Settings',exact:true}).click()
   await page.getByRole('button',{name:'Dark',exact:true}).click()
   await page.reload()
+  await startupView(page)
   await page.getByRole('button',{name:'Open interface: Inline note',exact:true}).click()
   await expect(form.locator('html')).toHaveCSS('color-scheme','dark')
   await expect(form.getByRole('button',{name:'Save note',exact:true})).toHaveCSS('background-color','rgb(239, 155, 181)')

@@ -1,3 +1,4 @@
+import {startupView} from '../../../tests/fixtures/client-navigation.ts'
 import {chromium,expect} from '@playwright/test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
@@ -12,6 +13,7 @@ async function connect(){
   await page.getByRole('textbox',{name:'Machine address',exact:true}).fill(config.machine)
   await page.getByRole('textbox',{name:'Access token',exact:true}).fill(config.token)
   await page.getByRole('button',{name:'Connect',exact:true}).click()
+  await startupView(page)
   return page
 }
 try{

@@ -49,7 +49,7 @@ export function AgentUpdate({api, agent, connected, updated, launch}: {
       <Text style={{color: color.ink, fontWeight: '600'}}>Review updated setup</Text>
       <Text style={{color: color.secondary, lineHeight: 22}}>Your agent's instructions and permissions stay the same. This checks its connections without running the agent.</Text>
       {!proposal.after.available && <Text style={{color: color.danger, lineHeight: 22}}>The new setup is not ready. Check component settings before trying again.</Text>}
-      <Text style={{color: color.secondary, lineHeight: 22}}>The update applies to new work. Earlier conversations keep their original setup and history.</Text>
+      <Text style={{color: color.secondary, lineHeight: 22}}>The update applies to new conversations. Earlier conversations keep their original setup and history.</Text>
       <Details>
         <Text selectable style={{color: color.secondary, fontSize: 12}}>Preparation: {proposal.after.root}</Text>
         {changed.map(id => <Text key={id} selectable style={{color: color.secondary, fontSize: 12}}>Changed binding: {id}</Text>)}
@@ -64,8 +64,8 @@ export function AgentUpdate({api, agent, connected, updated, launch}: {
     </> : <>
       <View style={{alignItems: 'flex-start'}}><Button label={busy ? 'Checking…' : 'Check for updates'} accessibilityLabel={`Review resource update for ${label}`} icon="refresh-outline" disabled={busy || !connected} onPress={() => {void review()}} /></View>
       {selected === selection.preparation && <>
-        <Text style={{color: color.secondary}}>Setup updated. Start new work to use it. Earlier conversations are saved.</Text>
-        {launch && <Button label="Start new work" accessibilityLabel={`Start updated ${label}`} primary disabled={busy || !connected || !agent.available} onPress={launch} />}
+        <Text style={{color: color.secondary}}>Setup updated. Start a new conversation to use it. Earlier conversations are saved.</Text>
+        {launch && <Button label="New conversation" accessibilityLabel={`Start updated ${label}`} primary disabled={busy || !connected || !agent.available} onPress={launch} />}
       </>}
     </>}
     {!!error && <View accessibilityRole="alert"><Text style={{color: color.danger}}>The setup could not be updated. Check your components and try again.</Text>

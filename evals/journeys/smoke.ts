@@ -1,3 +1,4 @@
+import {options} from '../../tests/fixtures/client-navigation.ts'
 import type {DesktopSession} from '../windows/session.ts'
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
@@ -50,6 +51,7 @@ export default async function run(session: DesktopSession, input: {holdMs?: numb
   }
   const httpDownload = await downloads(session)
   const {page, expect} = session
+  await page.getByRole('button', {name: 'Open assistant', exact: true}).click()
   const composer = page.getByRole('textbox', {name: 'Message', exact: true})
   await expect(composer).toBeEditable()
   await composer.fill('READY'); await composer.press('Enter')
@@ -57,11 +59,12 @@ export default async function run(session: DesktopSession, input: {holdMs?: numb
   await expect(answer).toBeVisible()
   await composer.fill('Retained draft')
   const opened = session.app.waitForEvent('window')
+  await options(page)
   await page.getByRole('button', {name: 'Open in new window', exact: true}).click()
   const child = await opened
   await expect(child.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable()
   await expect(child.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('')
-  await expect(child.getByRole('button', {name: 'Agents', exact: true})).toHaveCount(0)
+  await expect(child.getByRole('button', {name: 'Home', exact: true})).toHaveCount(0)
   await expect(child.getByText('assistant: READY', {exact: true})).toBeVisible()
   await child.close()
   await expect(composer).toHaveValue('Retained draft')

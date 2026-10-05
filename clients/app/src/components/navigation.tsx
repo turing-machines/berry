@@ -1,44 +1,68 @@
-import {Pressable, ScrollView, Text, View, useWindowDimensions} from 'react-native'
+import {useState} from 'react'
+import {Pressable, Text, View, useWindowDimensions} from 'react-native'
 import {Ionicons} from '@expo/vector-icons'
-import type {IconName} from './button.tsx'
+import {Button, type IconName} from './button.tsx'
+import {AgentIcon, CollectionEmpty, StatusLabel} from './collection.tsx'
+import {Dialog} from '../platform/dialog'
 import {useTheme} from '../theme.tsx'
 
-export function Navigation({place, work, notifications, navigate}: {
-  place: string
-  work: readonly {id: string; title: string; label: string; icon: IconName; selected: boolean; disabled: boolean; open(): void}[]
-  notifications: number | undefined
-  navigate(place: 'agents' | 'resources' | 'settings' | 'notifications'): void
+export type OpenView = Readonly<{id: string; title: string; label: string; icon?: IconName; iconLabel?: string; status: string;
+  attention: boolean; active: boolean; selected: boolean; disabled: boolean; open(): void; close(): void}>
+
+export function Navigation({place, items, background, notifications, navigate}: {
+  place: string; items: readonly OpenView[]; background: readonly OpenView[]; notifications: number | undefined
+  navigate(place: 'home' | 'settings' | 'notifications'): void
 }) {
-  const {color} = useTheme(), wide = useWindowDimensions().width >= 900
-  const item = (label: string, icon: IconName, selected: boolean, onPress: () => void, count?: number, disabled = false, title = label) =>
-    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{selected, disabled}} disabled={disabled}
-      aria-current={selected ? 'page' : undefined} onPress={onPress}
-      style={({pressed}) => ({minHeight: 46, paddingHorizontal: wide ? 12 : 6, paddingVertical: 10, borderRadius: 12,
-        flexDirection: wide ? 'row' : 'column', alignItems: 'center', justifyContent: wide ? 'flex-start' : 'center', gap: wide ? 11 : 5,
-        backgroundColor: selected ? color.accentSoft : pressed ? color.fill : 'transparent', opacity: disabled ? 0.4 : 1})}>
-      <Ionicons name={icon} size={20} color={selected ? color.accent : color.secondary} />
-      <Text numberOfLines={wide ? 1 : 2} style={{...(wide ? {flex: 1} : {maxWidth: '100%', textAlign: 'center'}), fontSize: wide ? 13 : 10, fontWeight: selected ? '600' : '500', color: selected ? color.accent : color.secondary}}>{title}</Text>
-      {!!count && wide && <Text style={{color: color.accent, fontSize: 11, fontWeight: '600'}}>{count}</Text>}
+  const {color} = useTheme(), {width} = useWindowDimensions(), compact = width < 600
+  const [chooser, setChooser] = useState(false)
+  const capacity = Math.max(1, Math.floor((width - 380) / 170))
+  const visible = items.slice(0, capacity), selected = items.find(item => item.selected)
+  if (selected && !visible.includes(selected)) visible[visible.length - 1] = selected
+  const utility = (label: string, icon: IconName, selected: boolean, press: () => void, badge?: number) =>
+    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{selected}}
+      accessibilityHint={badge ? `${badge} ${label === 'Notifications' ? 'unread notifications' : 'closed views with activity or a status to review'}` : undefined}
+      aria-current={selected ? 'page' : undefined} onPress={press}
+      style={({pressed}) => ({flex: compact ? 1 : undefined, minWidth: 56, minHeight: 56, paddingHorizontal: compact ? 4 : 12, paddingVertical: 6,
+        alignItems: 'center', justifyContent: 'center', gap: 4, borderRadius: 14,
+        backgroundColor: selected ? color.accentSoft : pressed ? color.fill : 'transparent'})}>
+      <View style={{flexDirection: 'row', gap: 3, alignItems: 'center'}}><Ionicons name={icon} size={21} color={selected ? color.accent : color.secondary} />
+        {!!badge && <Text style={{color: color.accent, fontSize: 12, fontWeight: '600'}}>{badge > 99 ? '99+' : badge}</Text>}</View>
+      <Text numberOfLines={1} style={{fontSize: 12, color: selected ? color.accent : color.secondary, fontWeight: '500'}}>{label}</Text>
     </Pressable>
-  return <View style={{width: wide ? 224 : 72, backgroundColor: color.panel, borderRightWidth: 1, borderColor: color.border, padding: wide ? 14 : 6, gap: 16}}>
-    <View style={{flexDirection: 'row', alignItems: 'center', justifyContent: wide ? 'flex-start' : 'center', gap: 10, paddingHorizontal: wide ? 12 : 0, paddingVertical: 10}}>
-      <Ionicons name="leaf" size={24} color={color.accent} />
-      {wide && <Text style={{color: color.ink, fontSize: 20, fontWeight: '700', letterSpacing: -0.5}}>Berry</Text>}
+  return <>
+    <View testID="taskbar" style={{flexDirection: 'row', alignItems: 'center', gap: compact ? 0 : 6, padding: 8,
+      backgroundColor: color.panel, borderTopWidth: 1, borderColor: color.border}}>
+      {utility('Home', 'home-outline', place === 'home', () => navigate('home'))}
+      {!compact && <View style={{flex: 1, flexDirection: 'row', minWidth: 0, gap: 6}}>
+        {visible.map(item => <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={item.label}
+          aria-current={item.selected ? 'page' : undefined}
+          accessibilityHint={item.status} accessibilityState={{selected: item.selected, disabled: item.disabled}} disabled={item.disabled} onPress={item.open}
+          style={({pressed}) => ({flexShrink: 1, width: 170, minWidth: 0, minHeight: 56, padding: 6, borderRadius: 14,
+            borderWidth: 1, borderColor: item.selected ? color.accent : 'transparent', backgroundColor: item.selected ? color.accentSoft : pressed ? color.fill : 'transparent',
+            flexDirection: 'row', alignItems: 'center', gap: 8, opacity: item.disabled ? 0.4 : 1})}>
+          {item.icon ? <Ionicons name={item.icon} size={24} color={color.accent} /> : <AgentIcon name={item.iconLabel ?? item.title} />}
+          <View style={{flex: 1, minWidth: 0, gap: 3}}><Text numberOfLines={1} style={{color: color.ink, fontSize: 13, fontWeight: '500'}}>{item.title}</Text>
+            <Text numberOfLines={1} style={{color: item.attention ? color.danger : color.secondary, fontSize: 12}}>{item.status}</Text></View>
+        </Pressable>)}
+      </View>}
+      {utility(compact ? 'Open' : 'All open', 'albums-outline', chooser, () => setChooser(true), background.length || undefined)}
+      {notifications !== undefined && utility('Notifications', 'notifications-outline', place === 'notifications', () => navigate('notifications'), notifications)}
+      {utility('Settings', 'settings-outline', place === 'settings', () => navigate('settings'))}
     </View>
-    <View style={{gap: 4}}>
-      {item('Agents', 'grid-outline', place === 'agents', () => navigate('agents'))}
-      {item('My work', 'albums-outline', place === 'resources', () => navigate('resources'))}
-    </View>
-    <View style={{flex: 1, minHeight: 0, gap: 10}}>
-      {wide && <Text style={{color: color.muted, fontSize: 11, fontWeight: '600', paddingHorizontal: 12}}>OPEN WORK</Text>}
-      <ScrollView style={{flex: 1}} contentContainerStyle={{gap: 3, paddingBottom: 12}}>
-        {work.map(entry => <View key={entry.id}>{item(entry.label, entry.icon, entry.selected, entry.open, undefined, entry.disabled, entry.title)}</View>)}
-        {wide && !work.length && <Text style={{color: color.muted, fontSize: 12, paddingHorizontal: 12, lineHeight: 20}}>Open an agent to begin.</Text>}
-      </ScrollView>
-    </View>
-    <View style={{gap: 4, paddingTop: 10, borderTopWidth: 1, borderColor: color.border}}>
-      {notifications !== undefined && item(`Notifications (${notifications})`, 'notifications-outline', place === 'notifications', () => navigate('notifications'), notifications, false, 'Inbox')}
-      {item('Settings', 'settings-outline', place === 'settings', () => navigate('settings'))}
-    </View>
-  </View>
+    {chooser && <Dialog title="Open agents & tools" close={() => setChooser(false)}>
+      <Text style={{color: color.secondary, fontSize: 14, lineHeight: 21}}>Switch between open views. Closing a view keeps its history and does not stop an active response or service.</Text>
+      {items.map(item => <View key={item.id} style={{padding: 10, borderRadius: 12, backgroundColor: item.selected ? color.accentSoft : color.panel, gap: 4}}>
+        <View style={{flexDirection: 'row', alignItems: 'center'}}><View style={{flex: 1, minWidth: 0}}>
+          <Button label={item.title} accessibilityLabel={item.label} selected={item.selected} disabled={item.disabled} onPress={() => {setChooser(false); item.open()}} />
+        </View><Button label={`Close ${item.title} view`} icon="close-outline" compact disabled={item.disabled} onPress={item.close} /></View>
+        <StatusLabel label={item.status} attention={item.attention} />
+      </View>)}
+      {!items.length && <CollectionEmpty icon="albums-outline" title="Nothing open" description="Choose an agent on Home, or return to an earlier conversation in History." />}
+      {!!background.length && <Text accessibilityRole="header" style={{color: color.ink, fontSize: 16, fontWeight: '600', marginTop: 12}}>In the background</Text>}
+      {background.map(item => <View key={item.id} style={{gap: 4}}>
+        <Button label={item.title} accessibilityLabel={item.label} icon={item.icon ?? 'chatbubble-ellipses-outline'} disabled={item.disabled} onPress={() => {setChooser(false); item.open()}} />
+        <StatusLabel label={item.status} attention={item.attention} />
+      </View>)}
+    </Dialog>}
+  </>
 }

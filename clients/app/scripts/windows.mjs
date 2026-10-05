@@ -1,3 +1,4 @@
+import {options, switchTo} from '../../../tests/fixtures/client-navigation.ts'
 import {_electron, chromium, expect} from '@playwright/test'
 import assert from 'node:assert/strict'
 import {readFileSync, writeFileSync, mkdtempSync, existsSync} from 'node:fs'
@@ -19,12 +20,13 @@ const connection = async page => {
 const observe = page => {page.on('pageerror', error => errors.push(error.message)); page.setDefaultTimeout(15000)}
 const open = async () => {
   const pending = config.executable ? app.waitForEvent('window') : main.waitForEvent('popup')
+  await options(main)
   await main.getByRole('button', {name: 'Open in new window', exact: true}).click()
   const page = await pending
   observe(page)
   if (!config.executable) await connection(page)
   await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable()
-  await expect(page.getByRole('button', {name: 'Agents', exact: true})).toHaveCount(0)
+  await expect(page.getByRole('button', {name: 'Home', exact: true})).toHaveCount(0)
   await expect(page.getByRole('button', {name: /^Switch to /})).toHaveCount(0)
   return page
 }
@@ -38,7 +40,7 @@ try {
   observe(main)
   await connection(main)
   for (let index = 0; index < 10; index++) {
-    await main.getByRole('button', {name: `Switch to tutor ${index + 1}`, exact: true}).click()
+    await switchTo(main, `tutor ${index + 1}`)
     const composer = main.getByRole('textbox', {name: 'Message', exact: true})
     await expect(composer).toBeEditable()
     await composer.fill(`Main draft ${index}`)
@@ -48,6 +50,7 @@ try {
     await page.getByRole('textbox', {name: 'Message', exact: true}).press('Enter')
     await expect(page.getByText(`tutor: View message ${index}`, {exact: true})).toBeVisible()
     await expect(composer).toHaveValue(`Main draft ${index}`)
+    await options(page)
     await page.getByRole('button', {name: 'Activity', exact: true}).click()
     if ([2, 5, 10].includes(windows.length)) samples.push({views: windows.length, status: 'passed'})
   }
@@ -56,7 +59,7 @@ try {
   await page.route('**/messages', route => {held.push(route)})
   await composer.fill('Delayed message'); await composer.press('Enter')
   await expect(page.getByText('Sending…', {exact: true})).toBeVisible()
-  await main.getByRole('button', {name: 'Switch to tutor 2', exact: true}).click()
+  await switchTo(main, 'tutor 2')
   await expect(main.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('Main draft 1')
   const other = windows[1].getByRole('textbox', {name: 'Message', exact: true})
   await other.fill('Independent delivery'); await other.press('Enter')
@@ -72,12 +75,13 @@ try {
   if (config.executable) {
     await page.getByRole('button', {name: 'Close view', exact: true}).click()
     await expect.poll(() => page.isClosed()).toBe(true)
-    await main.getByRole('button', {name: 'Switch to tutor 1', exact: true}).click()
+    await switchTo(main, 'tutor 1')
     const reopened = await open(); windows.push(reopened)
     await expect(reopened.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('Retained window draft')
     await expect(main.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('Main draft 0')
     const shortcut = join(config.artifacts, 'agent.lnk')
     await app.evaluate(({dialog}, filePath) => {dialog.showSaveDialog = async () => ({canceled: false, filePath})}, shortcut)
+    await options(reopened)
     await reopened.getByRole('button', {name: 'Save agent shortcut', exact: true}).click()
     await expect.poll(async () => app.evaluate(({shell}, filePath) => {
       try {return shell.readShortcutLink(filePath).args} catch {return ''}
@@ -93,7 +97,7 @@ try {
     samples.push({scenario: 'shortcut and warm destination activation', status: 'passed'})
   }
   for (const page of windows) if (!page.isClosed()) await page.close()
-  await main.getByRole('button', {name: 'Switch to tutor 10', exact: true}).click()
+  await switchTo(main, 'tutor 10')
   await expect(main.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('Main draft 9')
   if (config.executable) {
     await app.close()
@@ -109,7 +113,7 @@ try {
     assert.equal(await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows().filter(window => window.isVisible()).length), 1)
     await connection(main)
     await expect(main.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('Retained window draft')
-    await expect(main.getByRole('button', {name: 'Agents', exact: true})).toHaveCount(0)
+    await expect(main.getByRole('button', {name: 'Home', exact: true})).toHaveCount(0)
     await expect(main.getByText('tutor: Delayed message', {exact: true})).toBeVisible()
     samples.push({scenario: 'cold destination activation preserves instance and draft', status: 'passed'})
   }

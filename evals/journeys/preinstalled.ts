@@ -1,3 +1,4 @@
+import {allAgents} from '../../tests/fixtures/client-navigation.ts'
 import assert from 'node:assert/strict'
 import type {DesktopSession} from '../windows/session.ts'
 
@@ -8,7 +9,7 @@ export default async function run(session: DesktopSession) {
   assert.deepEqual(names, ['agent_builder', 'assistant'])
   assert.ok(initial.agents.every(agent => agent.available && agent.selection))
   await session.evidence.json('initial', initial)
-  await session.page.getByRole('button', {name: 'Agents', exact: true}).click()
+  await allAgents(session.page)
   await session.page.getByRole('button', {name: 'Open Agent Builder', exact: true}).click()
   await session.expect(session.page.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable()
   const opened = await session.wait(() => session.api.instances(session.signal), items => items.length === 2)

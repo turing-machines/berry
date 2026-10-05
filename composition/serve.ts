@@ -33,7 +33,7 @@ try {
     executionId = (await startAssembly(machine, assembly, Date.now()))
     host = new Host(machine, { entry: assembly.entry, limits: assembly.limits, token,
       ...(process.env.BERRY_CLIENT_ORIGIN === undefined ? {} : { clientOrigin: process.env.BERRY_CLIENT_ORIGIN }),
-      ...(executionId === undefined ? {} : { executionId }) }, new SystemClock(), [...installed.resources(machine), new AssemblyStatus(assembly, new SystemClock()), usageResource(assembly.usage)])
+      ...(executionId === undefined ? {} : { executionId }) }, new SystemClock(), [...installed.resources(machine), new AssemblyStatus(machine, assembly, new SystemClock()), usageResource(assembly.usage)])
   } catch (error) {
     await machine.close()
     throw error

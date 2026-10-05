@@ -1,13 +1,13 @@
+import {allAgents} from '../../tests/fixtures/client-navigation.ts'
 import type {DesktopSession} from '../windows/session.ts'
 
 export default async function run(session: DesktopSession, input: {prompt: string; expected: string; agent: string}) {
   await session.connectLocal()
   const {page, expect} = session
   const openAgent = async () => {
-    if (input.agent === 'assistant') return
     const agent = (await session.api.info(session.signal)).agents.find(item => item.name === input.agent)
     if (!agent) throw new Error('Configured agent is unavailable: ' + input.agent)
-    await session.page.getByRole('button', {name: 'Agents', exact: true}).click()
+    await allAgents(session.page)
     await session.page.getByRole('button', {name: `Open ${agent.title ?? agent.name}`, exact: true}).click()
   }
   await openAgent()

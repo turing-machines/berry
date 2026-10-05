@@ -115,10 +115,11 @@ export class DesktopSession {
   async connectRemote(connection: {url: string; token: string}) {
     // Fresh local machines now open without a model key. Disconnect the trial's
     // local connection before explicitly selecting the remote destination.
-    await this.page.getByRole('button', {name: 'Agents', exact: true}).or(this.page.getByRole('button', {name: 'Connect to a remote machine', exact: true})).first().waitFor()
-    if (await this.page.getByRole('button', {name: 'Agents', exact: true}).isVisible()) {
+    await this.page.getByRole('button', {name: 'Home', exact: true}).or(this.page.getByRole('button', {name: 'Connect to a remote machine', exact: true})).first().waitFor()
+    if (await this.page.getByRole('button', {name: 'Home', exact: true}).isVisible()) {
       await this.page.getByRole('button', {name: 'Settings', exact: true}).click()
       await this.page.getByRole('button', {name: 'General', exact: true}).click()
+      await this.page.getByRole('button', {name: 'Advanced settings', exact: true}).click()
       await this.page.getByRole('button', {name: 'Disconnect', exact: true}).click()
     }
     const remote = this.page.getByRole('button', {name: 'Connect to a remote machine', exact: true})
@@ -128,13 +129,13 @@ export class DesktopSession {
     await this.page.getByRole('textbox', {name: 'Access token', exact: true}).fill(connection.token)
     await this.page.getByRole('button', {name: 'Connect', exact: true}).click()
     this.#api = new Api(connection, this.#request, 'poll')
-    await this.expect(this.page.getByRole('button', {name: 'Agents', exact: true})).toBeVisible()
+    await this.expect(this.page.getByRole('button', {name: 'Home', exact: true})).toBeVisible()
   }
   async connectLocal() {
     await this.attachLocal()
   }
   async attachLocal() {
-    await this.expect(this.page.getByRole('button', {name: 'Agents', exact: true})).toBeVisible({timeout: Math.max(1, this.deadline - Date.now())})
+    await this.expect(this.page.getByRole('button', {name: 'Home', exact: true})).toBeVisible({timeout: Math.max(1, this.deadline - Date.now())})
     const connection = JSON.parse(await readFile(join(this.profile, 'machine/connection.json'), 'utf8'))
     const api = new Api(connection, this.#request, 'poll'), info = await api.info(this.signal)
     if (this.#machineId && info.machineId !== this.#machineId) throw new Error('Restart changed the retained machine identity')

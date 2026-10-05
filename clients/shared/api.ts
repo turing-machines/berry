@@ -9,6 +9,9 @@ export type Page = Awaited<ReturnType<Machine['read']>>
 export type Execution = Awaited<ReturnType<Machine['inspect']>>
 export type Observation = Awaited<ReturnType<Machine['observe']>>
 export type Agent = Readonly<{ id: string; target: string; name: string; title?: string; description: string; conversation: boolean; available: boolean; reason?: string; executionId?: string; instanceId?: string | undefined; selection?: Machine['selections'][number] }>
+export type AssemblyStatus = Readonly<{pending: readonly Readonly<{id: string; reason: string;
+  agents: readonly Readonly<{id: string; name: string; title: string; description: string}>[]}>[]}>
+export type PendingAgent = AssemblyStatus['pending'][number]['agents'][number] & Readonly<{pending: true; available: false; installation: string; reason: string}>
 export type Instance = Awaited<ReturnType<Agents['describe']>>
 type MachineInfo = Readonly<{ machineId: string; generation: number; resettable: boolean; entry?: string; agents: readonly Agent[]; executionId?: string; resources?: readonly string[] }>
 export type Preparation = Machine['installations'][number]

@@ -1,3 +1,4 @@
+import {allAgents, history, startupView} from '../tests/fixtures/client-navigation.ts'
 import assert from 'node:assert/strict'
 import {mkdtempSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
@@ -68,6 +69,7 @@ try {
     await page.getByRole('heading', {name: 'Opening Berry'}).waitFor()
     assert.equal(await page.evaluate(() => (window as any).startupWitness.attempts()), 2)
     await page.evaluate(connection => (window as any).startupWitness.ready(connection), connection)
+    await startupView(page)
     await page.getByRole('textbox', {name: 'Message', exact: true}).waitFor()
     assert.equal(await page.getByRole('heading', {name: 'Opening Berry'}).count(), 0)
     assert.deepEqual(errors, [])
@@ -82,10 +84,10 @@ try {
     const connection = {url: await bare.listen(), token}
     await page.addInitScript(connection => sessionStorage.setItem('berry:connection', JSON.stringify(connection)), connection)
     await page.goto(assets.url)
-    await page.getByText('Your machine is ready. Open an agent to begin.', {exact: true}).waitFor()
+    await page.getByText('Make yourself at home', {exact: true}).waitFor()
     assert.equal(await page.getByRole('textbox', {name: 'Message', exact: true}).count(), 0)
-    await page.getByRole('button', {name: 'Agents', exact: true}).click()
-    await page.getByRole('button', {name: 'Resources', exact: true}).click()
+    await allAgents(page)
+    await history(page)
     assert.equal(empty.executions.length, 0)
     await page.screenshot({path: join(directory, 'machine-without-entry.png')})
   } catch (error) {

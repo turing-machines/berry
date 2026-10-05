@@ -1,3 +1,4 @@
+import {allAgents} from '../../tests/fixtures/client-navigation.ts'
 import assert from 'node:assert/strict'
 import {mkdir, readFile, rm} from 'node:fs/promises'
 import {join} from 'node:path'
@@ -54,7 +55,7 @@ export default async function run(session: DesktopSession) {
     assert.equal(components.selections.find(item => item.id === 'serper')?.selection?.enabled, false)
     assert.deepEqual((await session.api.inspect(execution, session.signal)).outcome, outcome)
     await session.evidence.save('opening/' + opening, Buffer.from(JSON.stringify({agent, selections: components.selections})), 'application/json')
-    await session.page.getByRole('button', {name: 'Agents', exact: true}).click()
+    await allAgents(session.page)
     await session.expect(session.page.getByText('Retained agent with the original search provider', {exact: true})).toBeVisible()
     await session.expect(session.page.getByText(/Unavailable:/)).toHaveCount(0)
     if (!opening) {await session.close(); await session.launch(); await session.attachLocal()}
@@ -75,7 +76,7 @@ export default async function run(session: DesktopSession) {
   const unavailable = (await session.api.info(session.signal)).agents.find(item => item.name === 'upgrade_witness')!
   assert.equal(unavailable.available, false)
   assert.deepEqual(unavailable.selection, selection)
-  await session.page.getByRole('button', {name: 'Agents', exact: true}).click()
+  await allAgents(session.page)
   await session.page.getByRole('button', {name: 'Manage upgrade_witness', exact: true}).click()
   await session.page.getByRole('button', {name: 'Review resource update for upgrade_witness', exact: true}).click()
   await session.page.getByText('Review updated setup', {exact: true}).waitFor()

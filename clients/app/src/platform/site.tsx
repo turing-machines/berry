@@ -72,7 +72,7 @@ export function SiteView({url, name, bridge, format, initial, onResize, inline=f
   return <>{!!error && <Text accessibilityRole="alert" style={{color: color.danger, padding: 16}}>{error}</Text>}{!!loadError &&
     <View accessibilityRole="alert" style={{padding: 24, gap: 12, maxWidth: 640}}>
       <Text style={{color: color.ink, fontSize: 20, fontWeight: '600'}}>This interface could not open</Text>
-      <Text style={{color: color.secondary, fontSize: 14, lineHeight: 21}}>The application may be unavailable or may block embedding. Its server must allow the Berry client in its frame policy.</Text>
+      <Text style={{color: color.secondary, fontSize: 14, lineHeight: 21}}>The interface may be unavailable or may block embedding. Its server must allow the Berry client in its frame policy.</Text>
       <Text selectable style={{color: color.secondary, fontSize: 12}}>{loadError}</Text>
       <View style={{alignSelf: 'flex-start'}}><Button label="Retry interface" icon="refresh-outline" onPress={() => setAttempt(value => value + 1)} /></View>
     </View>}<iframe key={url + ':' + attempt} ref={frame} title={name} src={url} onLoad={() => {if (!loadError) {document.current.loaded = true; present()}}} referrerPolicy={format === 'mcp-app' ? 'origin' : 'no-referrer'}

@@ -35,7 +35,7 @@ export function WorkArea({title, status, problem = false, actions, close, auxili
       flexDirection: 'row', alignItems: 'center', gap: 8, borderBottomWidth: 1, borderColor: color.border}}>
       <View style={{flex: 1, minWidth: 0}}>
         <Text numberOfLines={1} style={{fontSize: 17, fontWeight: '600', color: color.ink}}>{title}</Text>
-        {!!status && <Text numberOfLines={1} style={{fontSize: 10, color: problem ? color.danger : color.muted}}>{status}</Text>}
+        {!!status && <Text numberOfLines={1} style={{fontSize: 13, color: problem ? color.danger : color.secondary}}>{status}</Text>}
       </View>
       <View style={{flexDirection: 'row', gap: 4, alignItems: 'center'}}>
         {actions}

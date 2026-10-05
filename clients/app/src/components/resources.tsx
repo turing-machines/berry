@@ -13,28 +13,29 @@ import type {SurfaceView} from './surface.tsx'
 
 export type ScheduleView = {id: string; configuration: {name: string}; status: string; runs: number; reason?: string}
 
-function instanceStatus(item: Instance) {
+export function instanceStatus(item: Instance) {
   if (!item.available) return 'Needs attention'
   if (item.status === 'unknown') return 'Status unavailable'
-  if (item.status === 'running') return 'Working'
+  if (item.status === 'running') return 'Running'
   if (item.status === 'idle') return item.waitingInput ? 'Waiting for you' : 'Ready'
   return item.outcome ? {completed: 'Finished', cancelled: 'Stopped', failed: 'Failed', deadline: 'Time limit reached', unknown: 'Result unconfirmed'}[item.outcome.status] : 'Finished'
 }
 
-function activityTime(timestamp: number) {
+export function activityTime(timestamp: number) {
   const date = new Date(timestamp), today = new Date()
   if (date.toDateString() === today.toDateString()) return 'Today, ' + date.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})
   return date.toLocaleDateString([], {month: 'short', day: 'numeric', ...(date.getFullYear() !== today.getFullYear() ? {year: 'numeric'} : {})})
 }
 
-export function Resources({state, environment, componentViews, surfaces, pending, services, schedules, schedulesConnected, error,
+export function Resources({tab, navigate, state, environment, componentViews, surfaces, pending, services, schedules, schedulesConnected, error,
   openInstance, openComponent, openSurface, openService, pauseSchedule, openAgents}: {
+  tab: 'recent' | 'tools' | 'scheduled'; navigate(tab: 'recent' | 'tools' | 'scheduled'): void
   state: Snapshot; environment: Environment; componentViews: readonly InstalledComponentView[]; surfaces: readonly SurfaceView[]
   pending: readonly {id: string; error: string}[]; services: readonly ServiceView[]; schedules: readonly ScheduleView[]
   schedulesConnected: boolean; error: string; openInstance(id: string): void; openComponent(view: InstalledComponentView): void
   openSurface(view: SurfaceView): void; openService(id: string): void; pauseSchedule(id: string): void; openAgents(): void
 }) {
-  const {color} = useTheme(), [tab, setTab] = useState<'recent' | 'tools' | 'scheduled'>('recent')
+  const {color} = useTheme()
   const [search, setSearch] = useState(''), [filter, setFilter] = useState<'all' | 'working' | 'attention'>('all')
   const [details, setDetails] = useState<string>()
   const items = [...(state.instances ?? [])].sort((a, b) => b.revision - a.revision)
@@ -42,19 +43,20 @@ export function Resources({state, environment, componentViews, surfaces, pending
   const matching = items.filter(item => [item.title, item.name, item.preview, item.id].some(value => value?.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))
     && (filter === 'all' || (filter === 'working' ? item.status === 'running' : attention(item))))
   const card = {padding: 20, gap: 14, borderRadius: 16, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface} as const
-  return <CollectionPage title="My work" description="Pick up where you left off. Your work stays here when you close a view.">
+  return <CollectionPage title={{recent: 'History', tools: 'Tools', scheduled: 'Scheduled'}[tab]}
+    description={{recent: 'Return to your conversations and results, even after closing a view or removing an agent.', tools: 'Open the tools, saved views and services available on your machine.', scheduled: 'Your reminders and recurring activities.'}[tab]}>
     <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingBottom: 12, borderBottomWidth: 1, borderColor: color.border}}>
-      <Button label="Recent work" icon="time-outline" selected={tab === 'recent'} onPress={() => setTab('recent')} />
-      <Button label="Apps & tools" icon="grid-outline" selected={tab === 'tools'} onPress={() => setTab('tools')} />
-      <Button label="Scheduled" icon="calendar-outline" selected={tab === 'scheduled'} onPress={() => setTab('scheduled')} />
+      <Button label="History" icon="time-outline" selected={tab === 'recent'} onPress={() => navigate('recent')} />
+      <Button label="Tools" icon="construct-outline" selected={tab === 'tools'} onPress={() => navigate('tools')} />
+      <Button label="Scheduled" icon="calendar-outline" selected={tab === 'scheduled'} onPress={() => navigate('scheduled')} />
     </View>
     {state.status !== 'connected' && <Text accessibilityRole="alert" style={{color: color.secondary}}>Reconnecting. This list may not be up to date.</Text>}
     {tab === 'recent' ? <>
       {!!items.length && <>
-        <CollectionSearch label="Find saved work" value={search} onChange={setSearch} />
+        <CollectionSearch label="Search history" value={search} onChange={setSearch} />
         <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 4}}>
-          <Button label="All work" selected={filter === 'all'} onPress={() => setFilter('all')} />
-          <Button label="Working" selected={filter === 'working'} onPress={() => setFilter('working')} />
+          <Button label="All" selected={filter === 'all'} onPress={() => setFilter('all')} />
+          <Button label="Running" selected={filter === 'working'} onPress={() => setFilter('working')} />
           <Button label="Needs attention" selected={filter === 'attention'} onPress={() => setFilter('attention')} />
         </View>
       </>}
@@ -74,7 +76,7 @@ export function Resources({state, environment, componentViews, surfaces, pending
             <Button label={!item.available || item.status === 'terminated' ? 'View history' : 'Open'} accessibilityLabel={`Open instance of ${label}`}
               icon="arrow-forward" disabled={!!state.resetting || !!state.selecting} onPress={() => openInstance(item.id)} />
           </View>
-          {!item.available && <Text style={{color: color.secondary, fontSize: 13, lineHeight: 20}}>Your history is saved. The original setup is unavailable, so this work cannot continue right now.</Text>}
+          {!item.available && <Text style={{color: color.secondary, fontSize: 14, lineHeight: 21}}>Your history is saved. The original setup is unavailable, so this conversation cannot continue right now.</Text>}
           {expanded && <View style={{gap: 10, borderTopWidth: 1, borderColor: color.border, paddingTop: 12}}>
             {state.machineId && state.generation !== undefined && <OpenInstanceWindow environment={environment} label={`Open ${label} in new window`}
               target={{kind: 'instance', machineId: state.machineId, generation: state.generation, id: item.id}} />}
@@ -86,9 +88,9 @@ export function Resources({state, environment, componentViews, surfaces, pending
           </View>}
         </View>
       })}</View>
-      {!matching.length && <CollectionEmpty icon="chatbubbles-outline" title={items.length ? 'No matching work' : 'A place for your work'}
-        description={items.length ? 'Try another search or show all your work.' : 'Open an agent to get started. You can return to your conversations and results here.'}>
-        {items.length ? <Button label="Show all work" onPress={() => {setSearch(''); setFilter('all')}} /> : <Button label="Browse agents" primary onPress={openAgents} />}
+      {!matching.length && <CollectionEmpty icon="chatbubbles-outline" title={items.length ? 'No matching history' : 'No history yet'}
+        description={items.length ? 'Try another search or show all history.' : 'Open an agent to get started. You can return to your conversations and results here.'}>
+        {items.length ? <Button label="Show all history" onPress={() => {setSearch(''); setFilter('all')}} /> : <Button label="Browse agents" primary onPress={openAgents} />}
       </CollectionEmpty>}
     </> : tab === 'tools' ? <>
       {!!componentViews.length && <Text accessibilityRole="header" style={{color: color.ink, fontSize: 16, fontWeight: '600'}}>Tools</Text>}
@@ -122,7 +124,7 @@ export function Resources({state, environment, componentViews, surfaces, pending
           <Button label="Open" accessibilityLabel={`Open ${item.name}`} icon="arrow-forward" onPress={() => openService(item.id)} />
         </View>
       </View>)}
-      {!componentViews.length && !surfaces.length && !pending.length && !services.length && <CollectionEmpty icon="grid-outline" title="No apps or tools to open yet" description="Views from your components and work will appear here when available." />}
+      {!componentViews.length && !surfaces.length && !pending.length && !services.length && <CollectionEmpty icon="grid-outline" title="No tools to open yet" description="Views from your components and agents will appear here when available." />}
     </> : <>
       {schedules.map(item => <View key={item.id} style={card}>
         <Text style={{color: color.ink, fontWeight: '600'}}>{item.configuration.name}</Text>
@@ -131,7 +133,7 @@ export function Resources({state, environment, componentViews, surfaces, pending
         {!!item.reason && <Details><Text selectable style={{color: color.secondary}}>{item.reason}</Text></Details>}
         <View style={{alignItems: 'flex-start'}}><Button label="Pause" accessibilityLabel={`Pause ${item.configuration.name}`} icon="pause-outline" disabled={!schedulesConnected || item.status !== 'active'} onPress={() => pauseSchedule(item.id)} /></View>
       </View>)}
-      {!schedules.length && <CollectionEmpty icon="calendar-outline" title="Nothing scheduled" description="Recurring work and reminders will appear here once they are set up." />}
+      {!schedules.length && <CollectionEmpty icon="calendar-outline" title="Nothing scheduled" description="Reminders and recurring activities will appear here once they are set up." />}
     </>}
     {!!error && <View accessibilityRole="alert"><Text style={{color: color.danger}}>Something needs attention. Check the details before trying again.</Text><Details><Text selectable style={{color: color.secondary}}>{error}</Text></Details></View>}
   </CollectionPage>

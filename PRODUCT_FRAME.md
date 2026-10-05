@@ -1,7 +1,7 @@
 # Berry product frame: the language machine
 
 Date: 2026-09-25
-Updated: 2026-09-26
+Updated: 2026-10-05
 
 Status: accepted product direction from the user's discussion and terminology
 clarifications on these dates. This document defines the intended experience and
@@ -14,6 +14,16 @@ the long-term thesis, the IBM PC analogy and its limits, and the criteria for
 deciding what belongs in the machine.
 
 ## Product definition
+
+Client direction, 2026-10-05: Berry is a generic personal environment for both
+personal and professional use. The installed set of agents determines its purpose.
+The client should use a desktop and taskbar model: launch installed agents,
+switch open instances, and manage installation through familiar interactions.
+The OS analogy does not rename agents to applications or introduce OS entities.
+The [client UX architecture](docs/CLIENT_UX_ARCHITECTURE.md) records the research,
+proposed interaction design, implementation boundaries, and acceptance gates.
+Its implementation record distinguishes the delivered shell scope from remaining
+installation, accessibility, and platform gates.
 
 **Berry is a personal language machine: an environment where a person can
 create, install, and adapt agents and libraries of reusable routines. Agents
@@ -34,10 +44,11 @@ context, and input/output channels. Common execution rules govern invocation,
 parallel work, waiting, cancellation, recovery, and resource use. Agents determine
 how to compose those resources to accomplish their tasks.
 
-The personal assistant is the main agent through which a person works with
-the machine. It helps perform tasks, find and use other agents, install
-libraries, and create or change behavior. It is itself a composition that the
-person can extend.
+The personal assistant is an agent that can help people use the machine, find
+other agents, install libraries, and create or change behavior. It can be the
+person's preferred entry point when installed and selected. It uses the same
+composition and client contracts as other agents; the shell does not require it
+as the center of every environment.
 
 The intended user promise is:
 
@@ -56,9 +67,9 @@ supported contracts and evaluated behavior, not arbitrary component substitution
 
 The user chose the computer and operating-system analogy to explain the
 relationship between an extensible environment, its resources, and independently
-created capabilities. The personal assistant plays the role of the main working
-surface; the native routine format and callable contracts play the role of a
-platform API. The Win32 comparison concerns that role only.
+created capabilities. Installed agents play the familiar role of applications;
+the native routine format and callable contracts play the role of a platform
+API. The Win32 comparison concerns that role only.
 
 Product entities use agent terminology. People create and install **agents and
 libraries**. An agent may have a dedicated interface when its work benefits from
@@ -84,7 +95,7 @@ architecture. Library and meta-harness are user-selected product terms.
 | --- | --- |
 | Language machine | The user's environment, with its own identity, configuration, state, resources, and common execution guarantees. |
 | Agent | A complete solution composed from routines, code, models, tools, data access, optional interfaces, and other agents, or supplied through an external harness. Its behavior can be deterministic, model-directed, or both. |
-| Personal assistant | The main agent for everyday work and for using, creating, and extending capabilities in the machine. |
+| Personal assistant | An agent for everyday assistance and for using, creating, and extending capabilities in the machine; an optional preferred entry point. |
 | Routine | A reusable callable unit of native behavior with an input/output contract and declared connections, implemented through a model or code. A routine can participate in several agent compositions. |
 | Instructions | Content that guides model behavior. Reusable instruction definitions can be included or loaded; they are not independently callable routines. |
 | Library | Reusable routines and supporting code, tool definitions, and evaluations that an agent can use. Its distribution format remains to be specified. |
@@ -94,10 +105,10 @@ architecture. Library and meta-harness are user-selected product terms.
 | Tool | A callable capability for computation, observation, or action. |
 | External harness | The execution implementation brought by an external agent, connected through the capabilities its integration exposes. |
 
-The analogy does not prescribe an OS vocabulary, process model, graphical
-desktop, or platform ABI for Berry. Prefer established AI terminology when
-naming capabilities. Borrow an older term only when the AI vocabulary has no
-suitable name.
+The user's 2026-10-05 direction explicitly adopts a desktop/taskbar interaction
+model. It does not prescribe an OS process model or platform ABI. Keep established
+Berry and AI terminology for entities and capabilities; a familiar application
+experience does not create a second application registry or execution owner.
 
 ## Startup content and the machine
 
@@ -133,13 +144,13 @@ interface. Another agent may provide only a graphical UI, combine both, or work
 without a human-facing interface. Supported interaction capabilities determine
 how the client presents an agent; conversation is not mandatory for an agent.
 
-The Agents view is a launcher for installed agents. The sidebar should represent
-launched instances regardless of whether they use conversation or graphical UI.
-One installed agent can have several independent instances, such as two external
-harness sessions working on separate projects. Opening an existing instance and
-starting another are distinct actions; the personal assistant's one continuing
-chat is its own policy. This is intended behavior, not a claim of delivered
-multi-instance UI or external-harness integration.
+The launcher represents installed public agents. The shared Home and taskbar
+shell separates that launcher from open retained instances, regardless of whether
+they use conversation or graphical UI. One installed agent can have several
+independent instances. Opening an existing instance and starting another remain
+distinct actions, as do presenting another window and starting another instance.
+Current opening behavior and evidence belong to the client and manifest contracts;
+the shell does not establish the separately proposed external-harness support.
 
 Separate reusable definition, installed capability, agent instance, concrete execution, retained
 conversation, interface, and host resource. An installed tracker can remain

@@ -11,7 +11,7 @@ const phases: Readonly<Record<string, string>> = {
   components: 'Preparing your tools',
   assembly: 'Preparing your agents',
   history: 'Opening your saved history',
-  restoring: 'Restoring your work',
+  restoring: 'Restoring your agents',
   services: 'Starting your services',
 }
 
@@ -28,7 +28,7 @@ export function Startup({ state, error, retry, remote }: {
   }, [error])
   useEffect(() => setDetails(false), [error])
   const elapsed = Math.max(0, Math.floor((now - (state?.startedAt ?? now)) / 1000))
-  const label = state?.status === 'Running' ? 'Opening your workspace' : phases[state?.phase ?? 'connecting'] ?? 'Starting your machine'
+  const label = state?.status === 'Running' ? 'Opening Home' : phases[state?.phase ?? 'connecting'] ?? 'Starting your machine'
   return <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32 }}>
     <View style={{ width: '100%', maxWidth: 420, alignItems: 'center', gap: 24 }}>
       <Image source={icon} accessibilityLabel="Berry" style={{ width: 88, height: 88, borderRadius: 22 }} />
@@ -37,7 +37,7 @@ export function Startup({ state, error, retry, remote }: {
           {error ? 'Your machine couldn’t start' : 'Opening Berry'}
         </Text>
         <Text style={{ color: color.secondary, fontSize: 15, lineHeight: 22, textAlign: 'center' }}>
-          {error ? 'Try again to return to your work.' : 'Getting your machine ready, right where you left it.'}
+          {error ? 'Try again to return to your agents.' : 'Getting your machine ready, right where you left it.'}
         </Text>
       </View>
       {error ? <View style={{ width: '100%', gap: 10 }}>
