@@ -6,13 +6,13 @@ import {addUSD, atLeastUSD} from '../../machine/models/cost.ts'
 import {digest, Redactor, writeJson} from '../evidence.ts'
 import {lease} from '../lease.ts'
 import {nightlyConnections} from '../profile.ts'
-import {runTrial, type TrialReport} from '../runner.ts'
+import {runTrial, type TrialReport, type RunOptions} from '../runner.ts'
 import {scenario} from '../scenario.ts'
 import {type Snapshot} from '../snapshot.ts'
 import {prepareDesktop, hostPath, windowsPath, type DesktopRuntime} from '../windows/platform.ts'
 import type {NightCase} from './catalog.ts'
 import {keepAwake} from './power.ts'
-import {coverage} from './coverage.ts'
+import {coverage, coverageSummary} from './coverage.ts'
 
 export type NightPlan = Readonly<{
   version: 1; source: Snapshot; resourceDirectory: string; resource: string
@@ -23,13 +23,15 @@ export type NightPlan = Readonly<{
   cpuSet?: string
   parallelism?: number
   desktopParallelism?: number
+  campaign?: boolean
+  docker?: RunOptions['docker']
 }>
 export type NightResult = {id: string; scenario: string; directory: string; boundary: string; modelMode: string;
   status: TrialReport['status'] | 'not-run' | 'running'; reason?: string; report?: TrialReport; usage?: UsageObservation;
-  budgetUSD?: string; started?: string; finished?: string; exclusive?: boolean}
+  budgetUSD?: string; accountingHold?: string; family?: string; round?: number; input?: Readonly<Record<string, unknown>>; started?: string; finished?: string; exclusive?: boolean}
 type UsageObservation = {at: string; finalized: boolean; usage: {usd: string; completed: number; unknown: number; pending: number; outstanding: number; unpriced: number}}
 export type NightReport = {version: 2; source: string; plan: string; started: string; deadline: string; finished?: string;
-  status: 'running' | 'completed' | 'stopped' | 'error'; reason?: string; active: string[]; budgetUSD: string; estimatedUSD: string;
+  status: 'running' | 'completed' | 'stopped' | 'error'; reason?: string; active: string[]; budgetUSD: string; estimatedUSD: string; heldUSD: string;
   parallelism: number; desktopParallelism: number; peakActive: number; peakDesktopActive: number; trials: NightResult[]}
 
 export function validatePlan(plan: NightPlan) {
@@ -42,6 +44,10 @@ export function validatePlan(plan: NightPlan) {
   const parallelism = plan.parallelism ?? 1, desktop = plan.desktopParallelism ?? 1
   if (!Number.isInteger(parallelism) || parallelism < 1 || parallelism > 4
     || !Number.isInteger(desktop) || desktop < 1 || desktop > parallelism) throw new Error('Nightly concurrency requires 1–4 total workers and no more desktop workers than total workers')
+  if (plan.campaign !== undefined && typeof plan.campaign !== 'boolean') throw new Error('Invalid campaign policy')
+  if (plan.docker !== undefined && (!plan.docker.socket.startsWith('/') || !Number.isSafeInteger(plan.docker.device)
+    || !Number.isSafeInteger(plan.docker.inode))) throw new Error('Invalid prepared Docker resource')
+  if (plan.cases.some(item => item.repeat !== undefined && typeof item.repeat !== 'boolean')) throw new Error('Invalid repetition policy')
   if (plan.cases.some(item => item.exclusive !== undefined && typeof item.exclusive !== 'boolean')) throw new Error('Invalid exclusive case policy')
 }
 
@@ -86,7 +92,7 @@ export async function readUsage(directory: string): Promise<UsageObservation | u
     if (manifest?.desktop) value = await read(join(hostPath(manifest.desktop.root), 'trials', manifest.id, 'usage.json'))
   }
   if (!value) return undefined
-  if (typeof value.finalized !== 'boolean' || typeof value.usage?.usd !== 'string'
+  if (typeof value.at !== 'string' || !Number.isFinite(Date.parse(value.at)) || typeof value.finalized !== 'boolean' || typeof value.usage?.usd !== 'string'
     || ['completed', 'unknown', 'pending', 'outstanding', 'unpriced'].some(key => !Number.isSafeInteger(value.usage[key]) || value.usage[key] < 0)) throw new Error('Invalid retained Usage observation')
   addUSD(value.usage.usd, '0')
   return value
@@ -96,9 +102,9 @@ function render(report: NightReport): string {
   const counts = Object.fromEntries(['pass', 'fail', 'inconclusive', 'error', 'interrupted', 'not-run'].map(status => [status, report.trials.filter(item => item.status === status).length]))
   const failures = report.trials.filter(item => !['pass', 'not-run', 'running'].includes(item.status)).map(item => {
     const error = item.report?.errors[0], grade = item.report?.assessment?.grades.find(grade => grade.required && grade.status !== 'pass')
-    return `- ${item.id}: ${item.reason ?? (error ? error.phase + ': ' + error.message : grade?.explanation ?? 'Inspect retained assessment and evidence.')}`
+    return `- ${item.id}: ${item.accountingHold ?? item.reason ?? (error ? error.phase + ': ' + error.message : grade?.explanation ?? 'Inspect retained assessment and evidence.')}`
   })
-  return `# Nightly evaluation report\n\nStatus: ${report.status}. ${report.reason ?? ''}\n\nSource: ${report.source}\n\nModels: ${nightlyConnections.join(', ')}.\n\nEstimated model cost: $${report.estimatedUSD} of $${report.budgetUSD}. Usage is a catalog estimate, not an invoice; in-flight requests may exceed the threshold.\n\nStarted: ${report.started}. Deadline: ${report.deadline}.\n\nCounts: ${JSON.stringify(counts)}\n\n| Case | Boundary | Models | Result | Evidence |\n| --- | --- | --- | --- | --- |\n` + report.trials.map(item => `| ${item.id} | ${item.boundary} | ${item.modelMode} | ${item.status}${item.reason ? ': ' + item.reason.replaceAll('|', '/') : ''} | [trial](${item.directory}) |`).join('\n')
+  return `# Nightly evaluation report\n\nStatus: ${report.status}. ${report.reason ?? ''}\n\nSource: ${report.source}\n\nModels: ${nightlyConnections.join(', ')}.\n\nEstimated model cost: $${report.estimatedUSD} of $${report.budgetUSD}. Additional allocation held for unresolved charges: $${report.heldUSD}. Usage is a catalog estimate, not an invoice; in-flight requests may exceed the threshold.\n\nStarted: ${report.started}. Deadline: ${report.deadline}.\n\nCounts: ${JSON.stringify(counts)}\n\n| Case | Boundary | Models | Result | Evidence |\n| --- | --- | --- | --- | --- |\n` + report.trials.map(item => `| ${item.id} | ${item.boundary} | ${item.modelMode} | ${item.status}${item.reason ? ': ' + item.reason.replaceAll('|', '/') : ''} | [trial](${item.directory}) |`).join('\n')
     + '\n\nFailures and unknown effects are retained without automatic replay. API and contract witnesses do not establish desktop product quality. Proposed families without an executable case remain coverage gaps; see evals/nightly/scenarios.md.\n'
     + `\nConcurrency: ${report.parallelism} total, at most ${report.desktopParallelism} desktop; observed peaks ${report.peakActive} total and ${report.peakDesktopActive} desktop. Active: ${report.active.join(', ') || 'none'}.\n`
     + (failures.length ? '\n## Findings requiring inspection\n\n' + failures.join('\n') + '\n' : '')
@@ -116,21 +122,23 @@ export async function runNight(plan: NightPlan, directory: string, environment: 
   if (signal?.aborted) abort()
   const parallelism = plan.parallelism ?? 1, desktopParallelism = plan.desktopParallelism ?? 1
   const report: NightReport = {version: 2, source: plan.source.hash, plan: digest(JSON.stringify(plan)), started: new Date(started).toISOString(),
-    deadline: new Date(deadline).toISOString(), status: 'running', active: [], budgetUSD: plan.budgetUSD, estimatedUSD: addUSD(initialUSD, '0'),
+    deadline: new Date(deadline).toISOString(), status: 'running', active: [], budgetUSD: plan.budgetUSD, estimatedUSD: addUSD(initialUSD, '0'), heldUSD: '0',
     parallelism, desktopParallelism, peakActive: 0, peakDesktopActive: 0, trials: []}
   type Completion = {item: NightResult; result?: TrialReport; error?: string}
-  const active = new Map<string, {item: NightResult; done: Promise<Completion>}>()
+  const active = new Map<string, {item: NightResult; done: Promise<Completion>; controller: AbortController}>()
   const observedUSD = () => report.trials.reduce((sum, item) => addUSD(sum, item.usage?.usage.usd ?? '0'), initialUSD)
   let writes: Promise<void> = Promise.resolve()
   const persist = () => {
     report.active = report.trials.filter(item => item.status === 'running').map(item => item.id)
     report.estimatedUSD = observedUSD()
+    report.heldUSD = report.trials.reduce((sum, item) => addUSD(sum, item.accountingHold
+      ? remainingUSD(item.budgetUSD!, item.usage?.usage.usd ?? '0') : '0'), '0')
     // Heartbeats and completions share one ordered writer. Capture each view
     // before asynchronous IO so files never mix different accounting revisions.
     const view: NightReport = JSON.parse(JSON.stringify(report))
     writes = writes.then(async () => {
       await writeJson(join(directory, 'night.json'), view)
-      await writeJson(join(directory, 'coverage.json'), {source: plan.source.hash, obligations: coverage(view.trials)})
+      await writeJson(join(directory, 'coverage.json'), {source: plan.source.hash, summary: coverageSummary(view.trials), obligations: coverage(view.trials)})
       await writeFile(join(directory, 'report.md'), render(view), {mode: 0o600})
     })
     return writes
@@ -140,11 +148,20 @@ export async function runNight(plan: NightPlan, directory: string, environment: 
   let power: Awaited<ReturnType<typeof keepAwake>> | undefined
   const stop = (reason: string) => {report.reason ??= reason; controller.abort(new Error(reason))}
   const watch = async () => {
-    for (const {item} of [...active.values()]) {
-      const usage = await readUsage(item.directory)
-      if (!active.has(item.id) || item.status !== 'running' || !usage) continue
-      item.usage = usage
-      if (usage.usage.unknown || usage.usage.unpriced) stop('Unknown active model charges: ' + item.id)
+    for (const {item, controller: trial} of [...active.values()]) {
+      let failure: string | undefined
+      try {
+        const usage = await readUsage(item.directory)
+        if (!active.has(item.id) || item.status !== 'running') continue
+        if (usage) item.usage = usage
+        if (usage?.usage.unknown || usage?.usage.unpriced) failure = 'Unknown or unpriced model charges'
+        else if (item.modelMode === 'live' && Date.now() - Date.parse(item.usage?.at ?? item.started!) > 60000)
+          failure = 'Model accounting has not been observed for 60 seconds'
+      } catch (error) {failure = 'Unreadable model accounting: ' + redactor.error(error)}
+      if (failure) {
+        item.accountingHold ??= failure
+        trial.abort(new Error(failure))
+      }
     }
     if (atLeastUSD(observedUSD(), plan.budgetUSD)) stop('Estimated model budget reached')
     await persist()
@@ -167,10 +184,11 @@ export async function runNight(plan: NightPlan, directory: string, environment: 
       const usage = await readUsage(item.directory)
       if (usage) item.usage = usage
       if (item.modelMode === 'live' || item.usage) {
-        if (!item.usage?.finalized || item.usage.usage.unknown || item.usage.usage.outstanding || item.usage.usage.unpriced)
-          stop('Missing, unfinished or unknown model charges: ' + item.id)
+        if (!item.usage?.finalized || item.usage.usage.pending || item.usage.usage.unknown || item.usage.usage.outstanding || item.usage.usage.unpriced)
+          item.accountingHold ??= 'Missing, unfinished or unknown final model charges'
+        else delete item.accountingHold
       }
-    } catch (error) {item.reason = redactor.error(error); stop('Unreadable model accounting: ' + item.id)}
+    } catch (error) {item.accountingHold = 'Unreadable final model accounting: ' + redactor.error(error)}
     finally {active.delete(item.id); item.finished = new Date().toISOString()}
     if (atLeastUSD(observedUSD(), plan.budgetUSD)) stop('Estimated model budget reached')
     await persist()
@@ -199,28 +217,50 @@ export async function runNight(plan: NightPlan, directory: string, environment: 
       releases.push(await lease('windows-desktop', directory, hostPath(desktop.root), AbortSignal.any([controller.signal, AbortSignal.timeout(60000)])))
       await writeJson(join(directory, 'desktop.json'), runtime)
     }
-    while (report.trials.some(item => item.status === 'not-run') || active.size) {
+    while (report.trials.some(item => item.status === 'not-run') || active.size || plan.campaign && !controller.signal.aborted) {
       while (!controller.signal.aborted && active.size < parallelism) {
         const running = [...active.values()].map(job => job.item)
         if (running.some(item => item.exclusive)) break
         const desktopActive = running.filter(item => item.boundary === 'desktop').length
-        const index = report.trials.findIndex(item => item.status === 'not-run'
+        let index = report.trials.findIndex(item => item.status === 'not-run'
           && (!item.exclusive || !active.size) && (item.boundary !== 'desktop' || desktopActive < desktopParallelism))
+        if (index < 0 && plan.campaign && !report.trials.some(trial => trial.status === 'not-run') && report.trials.length < 2000) {
+          // Each declared campaign family receives a different deterministic
+          // dataset in a fresh machine. Earlier failures and uncertain receipts
+          // remain retained; neither accepted calls nor original inputs replay.
+          const candidates = plan.cases.filter(item => item.repeat).flatMap(item => {
+            const attempts = report.trials.filter(trial => (trial.family ?? trial.id) === item.id)
+            const last = attempts.at(-1)!
+            return [{item, last, count: attempts.length}]
+          }).filter(({item, last}) => (!item.exclusive || !active.size) && (last.boundary !== 'desktop' || desktopActive < desktopParallelism))
+            .sort((a, b) => a.count - b.count)
+          const next = candidates[0]
+          if (next) {
+            const round = next.count + 1
+            report.trials.push({...next.item, family: next.item.id, round, id: next.item.id + '.round-' + round,
+              input: {...next.item.input, seed: round}, directory: join(directory, 'trials', next.item.id + '.round-' + round),
+              boundary: next.last.boundary, modelMode: next.last.modelMode, status: 'not-run'})
+            index = report.trials.length - 1
+          }
+        }
+        if (index < 0 && plan.campaign && report.trials.length >= 2000 && !active.size) stop('Campaign trial limit reached')
         if (index < 0) break
         const item = report.trials[index]!
         // Allocation and accounting are different: reserve disjoint thresholds
         // from the remaining night budget, and report only real Usage readings.
-        const committed = report.trials.reduce((sum, trial) => addUSD(sum, active.has(trial.id)
+        const committed = report.trials.reduce((sum, trial) => addUSD(sum, active.has(trial.id) || trial.accountingHold
           ? atLeastUSD(trial.usage?.usage.usd ?? '0', trial.budgetUSD!) ? trial.usage!.usage.usd : trial.budgetUSD!
           : trial.usage?.usage.usd ?? '0'), initialUSD)
         const availableUSD = remainingUSD(plan.budgetUSD, committed)
         if (availableUSD === '0') {
-          if (!active.size) stop('Estimated model budget reached')
+          if (!active.size) stop('Model budget is spent or reserved for unresolved charges')
           break
         }
-        // An exclusive benchmark needs no idle-worker reservation. Other tasks
-        // retain a fair share for peers that may become eligible after them.
-        const slots = item.exclusive ? 1 : Math.min(parallelism - active.size, report.trials.filter(trial => trial.status === 'not-run').length)
+        // Campaigns reserve a fair share for the remaining portfolio, so four
+        // early unknown charges cannot consume the entire night allocation.
+        // Ordinary finite batches retain the existing concurrent share policy.
+        const slots = plan.campaign ? Math.max(parallelism, report.trials.filter(trial => trial.status === 'not-run').length)
+          : item.exclusive ? 1 : Math.min(parallelism - active.size, report.trials.filter(trial => trial.status === 'not-run').length)
         const budgetUSD = shareUSD(availableUSD, slots)
         if (budgetUSD === '0') {stop('Remaining model budget is too small to allocate'); break}
         const available = deadline - Date.now() - 90000
@@ -228,13 +268,15 @@ export async function runNight(plan: NightPlan, directory: string, environment: 
         item.status = 'running'; item.budgetUSD = budgetUSD; item.started = new Date().toISOString()
         await persist()
         if (controller.signal.aborted) {item.status = 'not-run'; delete item.started; delete item.budgetUSD; break}
-        const done = runTrial(plan.source, item.directory, {scenario: item.scenario, input: plan.cases[index]!.input ?? {},
-          environment, signal: controller.signal, timeoutMs: Math.min(available, 7200000), requireIsolation: true,
+        const trialController = new AbortController()
+        const done = runTrial(plan.source, item.directory, {scenario: item.scenario, input: item.input ?? {},
+          environment, signal: AbortSignal.any([controller.signal, trialController.signal]), timeoutMs: Math.min(available, 7200000), requireIsolation: true,
           executionProfile: {models: 'deepseek-flash', budgetUSD},
+          ...(plan.docker ? {docker: plan.docker} : {}),
           ...(plan.browser ? {browserDirectory: plan.browser.directory} : {}),
           ...(item.boundary === 'desktop' && runtime ? {runtime} : {})})
           .then(result => ({item, result}), error => ({item, error: redactor.error(error)}))
-        active.set(item.id, {item, done})
+        active.set(item.id, {item, done, controller: trialController})
         report.peakActive = Math.max(report.peakActive, active.size)
         report.peakDesktopActive = Math.max(report.peakDesktopActive, [...active.values()].filter(job => job.item.boundary === 'desktop').length)
         await persist()

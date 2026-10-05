@@ -1,7 +1,9 @@
 import {fork, spawnSync, execFileSync} from 'node:child_process'
 import {randomUUID} from 'node:crypto'
-import {mkdtemp, mkdir, readFile, writeFile, rm, realpath} from 'node:fs/promises'
+import {mkdtemp, mkdir, readFile, writeFile, rm, realpath, stat} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
+import {pathToFileURL} from 'node:url'
+import {scenario as readScenario} from './scenario.ts'
 import {dirname, join, resolve, win32} from 'node:path'
 import {digest, exposedEvidence, Redactor, writeJson} from './evidence.ts'
 import {snapshot, sourcePath, type Snapshot} from './snapshot.ts'
@@ -40,7 +42,18 @@ export type RunOptions = Readonly<{
   executionProfile?: EvaluationProfile
   requireIsolation?: boolean
   browserDirectory?: string
+  docker?: Readonly<{socket: string; device: number; inode: number}>
 }>
+
+// Infrastructure evaluators receive one explicitly captured local daemon socket.
+// Live subjects never receive this host capability or Docker context directories.
+export async function prepareDocker(): Promise<NonNullable<RunOptions['docker']>> {
+  const endpoint = process.env.DOCKER_HOST ?? execFileSync('docker', ['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'], {encoding: 'utf8'}).trim()
+  if (!endpoint.startsWith('unix:///')) throw new Error('Evaluation infrastructure requires a local Unix Docker socket')
+  const socket = await realpath(endpoint.slice('unix://'.length)), info = await stat(socket)
+  if (!info.isSocket()) throw new Error('The selected Docker endpoint is not a socket')
+  return {socket, device: info.dev, inode: info.ino}
+}
 
 const systemEnvironment = () => Object.fromEntries(['PATH', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'PATHEXT', 'LANG', 'LC_ALL']
   .flatMap(key => process.env[key] ? [[key, process.env[key]!]] : []))
@@ -53,6 +66,15 @@ export async function runTrial(source: Snapshot, directory: string, options: Omi
   if (!Number.isSafeInteger(hardMs) || hardMs <= 0 || hardMs > 86_400_000) throw new Error('Invalid trial timeout')
   const module = sourcePath(source.directory, options.scenario)
   if (!source.files[module]) throw new Error('Scenario is absent from the source snapshot: ' + module)
+  const definition = readScenario((await import(pathToFileURL(join(source.directory, module)).href)).default)
+  const resources = reassess ? [] : definition.resources ?? []
+  const docker = resources.includes('docker') ? options.docker : undefined
+  if (resources.includes('docker')) {
+    if (!docker) throw new Error('The infrastructure scenario requires a prepared Docker resource')
+    const info = await stat(docker.socket)
+    if (!info.isSocket() || info.dev !== docker.device || info.ino !== docker.inode) throw new Error('The prepared Docker socket changed')
+    options = {...options, environment: {}}
+  }
   const secrets = Object.values(options.environment ?? {}), redactor = new Redactor(secrets)
   const variant = digest(JSON.stringify({source: source.hash, module, input, timeoutMs: hardMs, executionProfile: options.executionProfile ?? null, desktop: options.runtime ? {identity: options.runtime.identity, playwrightVersion: options.runtime.playwrightVersion} : null}))
   await mkdir(dirname(directory), {recursive: true})
@@ -60,11 +82,12 @@ export async function runTrial(source: Snapshot, directory: string, options: Omi
   // A desktop trial drives a native Windows application and regrading starts no subject; neither is confined here.
   const dependencies = await Promise.all(['', 'clients/app', 'clients/ui-kit'].map(name => realpath(join(source.directory, name, 'node_modules')).catch(() => undefined)))
   const sandbox = options.runtime || reassess ? undefined
-    : isolation({read: [source.directory, ...dependencies.filter(path => path !== undefined), ...(options.browserDirectory ? [options.browserDirectory] : [])], write: [directory]})
+    : isolation({read: [source.directory, ...dependencies.filter(path => path !== undefined), ...(docker ? [docker.socket] : []), ...(options.browserDirectory ? [options.browserDirectory] : [])], write: [directory]})
   if (options.requireIsolation && !sandbox && !options.runtime && !reassess) throw new Error('Required Linux evaluation isolation is unavailable')
   const manifest = {id, variant, scenario: module, source: {hash: source.hash, commit: source.commit, directory: source.directory},
-    started: new Date(started).toISOString(), timeoutMs: hardMs, input, isolation: sandbox ? 'filesystem' : 'none',
+    started: new Date(started).toISOString(), timeoutMs: hardMs, input, isolation: sandbox ? 'filesystem' : 'none', resources,
     ...(options.executionProfile ? {executionProfile: options.executionProfile} : {}),
+    ...(docker ? {docker} : {}),
     ...(options.browserDirectory ? {browserDirectory: options.browserDirectory} : {}),
     ...(options.runtime ? {desktop: options.runtime} : {}), node: process.version, platform: process.platform, architecture: process.arch, ...(reassess ? {reassess} : {})}
   await writeJson(join(directory, 'manifest.json'), redactor.value(manifest))
@@ -78,6 +101,7 @@ export async function runTrial(source: Snapshot, directory: string, options: Omi
       APPDATA: join(profile, 'roaming'), LOCALAPPDATA: join(profile, 'local'),
       XDG_CONFIG_HOME: join(profile, 'config'), XDG_CACHE_HOME: join(profile, 'cache'), XDG_DATA_HOME: join(profile, 'data'),
       ...(options.browserDirectory ? {PLAYWRIGHT_BROWSERS_PATH: options.browserDirectory} : {}),
+      ...(docker ? {DOCKER_HOST: 'unix://' + docker.socket} : {}),
       ...options.environment}, silent: true,
     ...(sandbox ? {execPath: sandbox.command, execArgv: [...sandbox.args]} : {execArgv: []}),
   })
@@ -113,17 +137,32 @@ export async function runTrial(source: Snapshot, directory: string, options: Omi
   // worker's output pipes. End it when the worker exits; what it wrote is still read.
   if (sandbox) child.once('exit', () => kill(true))
   let forceTimer: ReturnType<typeof setTimeout> | undefined
+  let finalizing = false, assessmentMs = 30000, cancelledAt = 0
+  const armForce = () => {
+    clearTimeout(forceTimer)
+    forceTimer = setTimeout(() => kill(true), Math.max(1, cancelledAt + (finalizing ? 35000 + assessmentMs : 5000) - Date.now()))
+  }
   const stop = () => {
     if (interrupted || closed) return
-    interrupted = true; kill(false)
-    forceTimer = setTimeout(() => kill(true), 5000)
+    interrupted = true; cancelledAt = Date.now()
+    // Signalling the entire PID namespace kills its init before collectors can
+    // export History. The exact fork channel requests cooperative cancellation;
+    // an unresponsive worker still loses its whole process group after five seconds.
+    if (child.connected) child.send({type: 'cancel'}, error => {if (error) workerError = redactor.error(error)})
+    armForce()
   }
   let timer = setTimeout(stop, hardMs + 65_000)
   child.on('message', (message: unknown) => {
+    if (message && typeof message === 'object' && 'phase' in message && message.phase === 'collecting') {
+      finalizing = true
+      if (interrupted) armForce()
+      return
+    }
     if (!message || typeof message !== 'object' || !('timeoutMs' in message) || !Number.isSafeInteger(message.timeoutMs)) return
     const milliseconds = Number(message.timeoutMs)
     const assessment = 'assessmentTimeoutMs' in message ? Number(message.assessmentTimeoutMs) : 30000
     if (milliseconds <= 0 || milliseconds > hardMs || !Number.isSafeInteger(assessment) || assessment < 1 || assessment > 600000) return
+    assessmentMs = assessment
     clearTimeout(timer)
     timer = setTimeout(stop, Math.max(1, started + milliseconds + 35_000 + assessment - Date.now()))
   })
@@ -147,7 +186,7 @@ export async function runTrial(source: Snapshot, directory: string, options: Omi
     report = JSON.parse(await readFile(join(directory, 'report.json'), 'utf8'))
     if (report.id !== id || report.variant !== variant || !['pass', 'fail', 'inconclusive', 'error', 'interrupted'].includes(report.status)) throw new Error('Invalid worker report')
     retained = report
-    if (exit !== 0 || workerError || interrupted) throw new Error(workerError ?? 'Worker stopped without clean completion')
+    if (exit !== 0 || workerError || interrupted && report.status !== 'interrupted') throw new Error(workerError ?? 'Worker stopped without clean completion')
   } catch (error) {
     report = {...retained, id, variant, status: interrupted ? 'interrupted' : 'error', elapsedMs: Date.now() - started,
       errors: [...(retained?.errors ?? []), {phase: 'supervisor', message: workerError ?? redactor.error(error)}]}
@@ -173,6 +212,8 @@ export async function runExperiment(options: RunOptions) {
   const releases: (() => Promise<void>)[] = []
   try {
     const source = await snapshot(resolve(options.root), join(directory, 'source'))
+    const definition = readScenario((await import(pathToFileURL(join(source.directory, sourcePath(source.directory, options.scenario))).href)).default)
+    if (definition.resources?.includes('docker')) options = {...options, docker: options.docker ?? await prepareDocker()}
     const waitMs = options.waitResourceMs ?? 14400000
     if (!Number.isSafeInteger(waitMs) || waitMs < 0 || waitMs > 86400000) throw new Error('Invalid resource waiting allowance')
     const wait = waitMs ? AbortSignal.any([AbortSignal.timeout(waitMs), ...(options.signal ? [options.signal] : [])]) : undefined

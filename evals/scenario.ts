@@ -44,6 +44,7 @@ export type Scenario = Readonly<{
   modelMode: 'controlled' | 'recorded' | 'live' | 'none'
   timeoutMs: number
   assessmentTimeoutMs?: number
+  resources?: readonly 'docker'[]
   evidenceBytes: number
   run(context: TrialContext): Promise<void>
   graders: readonly Grader[]
@@ -54,6 +55,7 @@ export function scenario(value: Scenario): Scenario {
   if (!name.test(value.id) || !value.version || !value.description
     || !['contract', 'api', 'desktop'].includes(value.boundary)
     || !['controlled', 'recorded', 'live', 'none'].includes(value.modelMode)
+    || value.resources !== undefined && (!Array.isArray(value.resources) || value.boundary !== 'contract' || value.modelMode === 'live' || value.resources.length !== 1 || value.resources[0] !== 'docker')
     || !Number.isSafeInteger(value.timeoutMs) || value.timeoutMs <= 0 || value.timeoutMs > 86_400_000
     || value.assessmentTimeoutMs !== undefined && (!Number.isSafeInteger(value.assessmentTimeoutMs) || value.assessmentTimeoutMs < 1 || value.assessmentTimeoutMs > 600000)
     || !Number.isSafeInteger(value.evidenceBytes) || value.evidenceBytes <= 0

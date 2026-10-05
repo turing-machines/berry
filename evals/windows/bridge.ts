@@ -8,7 +8,16 @@ import {sourcePath} from '../snapshot.ts'
 
 const config = JSON.parse(await readFile(process.argv[2]!, 'utf8')) as DesktopConfiguration
 const session = new DesktopSession(config)
-let failure: unknown
+let failure: unknown, polling = false
+const cancellation = setInterval(async () => {
+  if (polling) return
+  polling = true
+  try {
+    if (await readFile(join(config.directory, 'cancel.json'), 'utf8').catch(error => {if (error.code !== 'ENOENT') throw error})) session.cancel()
+  } catch (error) {failure ??= error; session.cancel()}
+  finally {polling = false}
+}, 100)
+
 try {
   await session.launch()
   await writeJson(join(config.directory, 'ready.json'), {origin: new URL(session.page.url()).origin, profile: session.profile})
@@ -25,4 +34,4 @@ try {
   if (command.connection) await session.connectRemote(command.connection)
   await journey.default(session, command.input)
 } catch (error) {failure = error; process.exitCode = 1}
-finally {await session.finish(failure)}
+finally {clearInterval(cancellation); await session.finish(failure)}

@@ -19,6 +19,8 @@ The nightly supervisor owns one host allocation and can run up to four isolated
 trials within it, including two independent Windows applications. Shared resource
 leases still serialize competing supervisors. Timing benchmarks run exclusively;
 concurrent model dispatch thresholds are reserved from the same night budget.
+The [first-night review](nightly/review-2026-10-05.md) records the 21-minute stop,
+accounting/cancellation repairs, expanded long-work cases and validation limits.
 
 ## Run
 

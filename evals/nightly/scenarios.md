@@ -9,6 +9,29 @@ and ordinary model/code routines. Large authored applications are essential,
 but smaller tasks also expose capabilities that an application builder might
 never choose. No individual scenario must call every Tool.
 
+## Implemented additions (2026-10-05)
+
+The roadmap below remains broader than the executable catalog. These concrete
+additions now use the shared snapshot, trial, evidence and grading lifecycle:
+
+| Family | Executable case | Mandatory observations |
+| --- | --- | --- |
+| N07/N24 inventory operations | `workflows/operations.ts` | 481 accepted unseen events, duplicate and invalid submissions, concurrent CAS, original and revised preparations, three reopenings. |
+| N18 reconciliation | `workflows/reconciliation.ts` | Six 72–120-invoice inputs, signed payments/refunds, duplicates, invalid/orphan records, currency totals, reopen and revision. |
+| N01/N20 delegated work | `assistant-work.ts` | Six files and 180 records, delegated audit, original source preservation, correction after reopening and retained first report. |
+| N02/N32 context durability | `context-retention.ts` | 64 effects, repeated automatic compaction, complete original evidence and SQLite reopen; controlled generation. |
+| N26 model configuration | `model-configuration.ts` | Real request/stream generation, classifier-selected configuration, Tool masking and no duplicated recorded effect. |
+| N08/N24 mail | `mail-admission.ts` | Controlled inbound lost acknowledgement and uncertain outbound send without replay; no real remote delivery claim. |
+| N31 public protocols | `ui-protocols.ts`, `public-clients.ts` | A2UI/MCP Apps bindings and refusal, official AG-UI client, real CLI export, exact retry and changed-input refusal. |
+| N14/N22 model services | `model-server.ts`, `container-lifecycle.ts` | Exact transport/package contracts, credential removal, uncertain daemon start, reopen and exact-ID cleanup; controlled servers. |
+| N30 OS resource limits | `sandbox.ts`, `workspace-volume.ts` | Real local Docker isolation and aggregate ext4 enforcement, independent writers, ENOSPC preservation, remount/substitution refusal. |
+| N30 accounting | `usage-accounting.ts` | Real Usage owner with controlled charges, parallel reservations, duplicate refusal and durable unknown charges. |
+
+Inventory and reconciliation are seeded campaign families. They use fresh machines
+and changed datasets, including after unsuccessful earlier variants. Earlier
+attempts remain visible, and unresolved spending retains its allocation. Other
+families run once in the core; repeated identical easy prompts are not endurance.
+
 ## Scenario contract
 
 Every implemented case needs an English public brief, explicit resources/grants,

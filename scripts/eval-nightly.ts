@@ -6,6 +6,7 @@ import {setTimeout as delay} from 'node:timers/promises'
 import {pathToFileURL} from 'node:url'
 import {chromium} from 'playwright-core'
 import {snapshot} from '../evals/snapshot.ts'
+import {prepareDocker} from '../evals/runner.ts'
 import {digest, EvidenceReader, writeJson} from '../evals/evidence.ts'
 import {isolation} from '../evals/isolation.ts'
 import {apiCases, canaries, desktopCases, faultCases} from '../evals/nightly/catalog.ts'
@@ -74,7 +75,8 @@ if (operation === 'prepare' && ['api', 'full', 'faults'].includes(selected ?? ''
   const plan: NightPlan = {version: 1, source, resource: 'eval-laptop', resourceDirectory: resourceDirectory(root),
     durationMs: Math.round(Number(options['--hours'] ?? '8') * 3600000), budgetUSD: options['--budget-usd'] ?? '300', minimumFreeBytes: 10737418240,
     parallelism: Number(options['--parallelism'] ?? '4'), desktopParallelism: Number(options['--desktop-parallelism'] ?? Math.min(2, Number(options['--parallelism'] ?? '4'))),
-    preventIdleSleep: true,
+    preventIdleSleep: true, campaign: selected !== 'faults',
+    ...(selected !== 'faults' ? {docker: await prepareDocker()} : {}),
     cpuSet: cpus.slice(0, 4).join(','),
     ...(selected !== 'faults' ? {browser: {directory: dirname(dirname(dirname(executable))), executable, hash: digest(await readFile(executable))}} : {}),
     cases: selected === 'faults' ? faultCases : selected === 'full' ? [...canaries, ...desktopCases, ...apiCases.filter(item => !canaries.some(probe => probe.id === item.id))] : apiCases,
@@ -101,17 +103,18 @@ if (operation === 'prepare' && ['api', 'full', 'faults'].includes(selected ?? ''
     .map(item => item.id === 'desktop-smoke' ? {...item, input: {holdMs: 5000}} : item)
   // Start both Windows witnesses first so the short run observes simultaneous
   // isolated applications while API model probes use the remaining workers.
-  const cases = plan.desktop ? [...desktops, ...probes, desktopCases.find(item => item.id === 'component-settings')!] : probes
+  const infrastructure = plan.cases.filter(item => ['sandbox', 'workspace-volume'].includes(item.id))
+  const cases = plan.desktop ? [...desktops, ...probes, desktopCases.find(item => item.id === 'component-settings')!, ...infrastructure] : [...probes, ...infrastructure]
   const attempt = await mkdtemp(join(directory, 'smoke-'))
   const controller = new AbortController()
   process.once('SIGINT', () => controller.abort()); process.once('SIGTERM', () => controller.abort())
   await verifySource(plan.source)
   const {runNight: runPreparedNight} = await import(pathToFileURL(join(plan.source.directory, 'evals/nightly/runner.ts')).href) as typeof import('../evals/nightly/runner.ts')
-  const report = await runPreparedNight({...plan, cases, budgetUSD, durationMs: 1800000}, attempt, environment(), controller.signal)
+  const report = await runPreparedNight({...plan, campaign: false, cases, budgetUSD, durationMs: 1800000}, attempt, environment(), controller.signal)
   const faults = probes === faultCases
   const passed = report.status === 'completed' && report.trials.every((item, index) => faults
     ? item.status === ['pass', 'fail', 'error', 'error', 'error', 'inconclusive', 'error', 'pass'][index]
-    : item.status === 'pass')
+    : item.status === 'pass' && !item.accountingHold)
   const parallelism = plan.parallelism ?? 1, desktopParallelism = plan.desktopParallelism ?? 1
   const overlap = parallelism === 1 || report.peakActive >= Math.min(parallelism, cases.length)
   const desktopObservation = await desktopConcurrency(report)

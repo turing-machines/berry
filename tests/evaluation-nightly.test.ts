@@ -87,13 +87,13 @@ test('the shared monetary threshold stops the next trial and dispatch refusal st
   assert.match(result.reason!, /budget reached/)
 })
 
-test('an unknown provider charge stops the night with evidence and without retrying the subject', async () => {
+test('a serial unknown charge retains the entire allocation and prevents unfunded admission', async () => {
   const cases = [{id: 'unknown', scenario: 'evals/fixtures/nightly-usage.ts', input: {unknown: true}}, faultCases[0]!]
   const result = await runNight(plan(cases), join(root, 'unknown-night'), {})
   assert.equal(result.status, 'stopped')
   assert.equal(result.trials[0]!.usage?.usage.unknown, 1)
   assert.deepEqual(result.trials.map(item => item.status), ['pass', 'not-run'])
-  assert.match(result.reason!, /unknown model charges/)
+  assert.match(result.reason!, /reserved for unresolved/); assert.equal(result.heldUSD, '300')
 })
 
 test('a stop request and insufficient disk space prevent new admissions and leave explicit not-run rows', async () => {
@@ -174,16 +174,18 @@ test('concurrent machines receive disjoint thresholds and completed spending is 
   }
 })
 
-test('unknown live accounting aborts peers before the uncertain trial finishes and prevents new admissions', async () => {
+test('unknown live accounting quarantines its trial, holds its allocation and lets independent cases finish', async () => {
   const cases = [{id: 'unknown', scenario: 'evals/fixtures/nightly-usage.ts', input: {unknown: true, holdMs: 9000}},
     {id: 'peer', scenario: 'evals/fixtures/lifecycle.ts', input: {delayMs: 9000}}, faultCases[0]!]
   const report = await runNight({...plan(cases), parallelism: 2}, join(root, 'parallel-unknown'), {})
-  assert.equal(report.status, 'stopped', report.reason)
-  assert.match(report.reason!, /Unknown active model charges/)
-  assert.deepEqual(report.trials.map(item => item.status), ['interrupted', 'interrupted', 'not-run'])
+  assert.equal(report.status, 'completed', report.reason)
+  assert.equal(report.heldUSD, '150')
+  assert.match(report.trials[0]!.accountingHold!, /Unknown/)
+  assert.deepEqual(report.trials.map(item => item.status), ['interrupted', 'pass', 'pass'])
   assert.equal(report.trials[0]!.usage?.usage.unknown, 1)
   assert.equal(report.trials[0]!.usage?.usage.outstanding, 1, 'Cancellation must preserve the uncertain dispatch receipt, whether or not cleanup finished')
-  assert.ok(Date.parse(report.finished!) - Date.parse(report.started) < 8000)
+  assert.equal(report.trials[0]!.usage?.finalized, true)
+  assert.equal(report.trials[0]!.usage?.usage.completed, 0, 'The uncertain dispatch is never replayed')
 })
 
 test('cancelling a concurrent night terminates every admitted trial and leaves later cases unstarted', async () => {
@@ -203,6 +205,14 @@ test('cancelling a concurrent night terminates every admitted trial and leaves l
   assert.deepEqual(report.trials.map(item => item.status), ['interrupted', 'interrupted', 'interrupted', 'interrupted', 'not-run', 'not-run'])
   assert.deepEqual(report.active, [])
   assert.equal(report.status, 'stopped')
+  for (const trial of report.trials.slice(0, 4)) {
+    const retained = await EvidenceReader.open(join(trial.directory, 'evidence'))
+    assert.equal(retained.index.sealed, true)
+    assert.deepEqual(retained.index.gaps, [])
+    assert.ok(await retained.json('collected'))
+    assert.equal(await readFile(join(trial.directory, 'cleaned'), 'utf8'), 'yes')
+    assert.ok(!trial.report!.errors.some(item => item.phase === 'supervisor'))
+  }
 })
 
 test('an exclusive timing witness overlaps no other trial while ordinary cases remain concurrent', async () => {
@@ -283,4 +293,26 @@ test('abrupt supervisor loss kills its Linux trial namespace without adopting or
   assert.equal(report.finished, undefined, 'A killed supervisor cannot invent finalization')
   assert.equal(report.status, 'running', 'Status inspection separately reports supervisor-lost')
   assert.equal(report.active.length, 4)
+})
+
+test('a campaign assigns new datasets in fresh trials while retaining failed attempts', async () => {
+  const directory = join(root, 'campaign'), controller = new AbortController()
+  const cases = [{id: 'varied', scenario: 'evals/fixtures/lifecycle.ts', input: {mode: 'fail', delayMs: 100}, repeat: true},
+    {id: 'ordinary', scenario: 'evals/fixtures/lifecycle.ts'}]
+  const running = runNight({...plan(cases), resource: 'campaign-test', campaign: true, parallelism: 2}, directory, {}, controller.signal)
+  const deadline = Date.now() + 10000
+  try {for (;;) {
+    const report = await readFile(join(directory, 'night.json'), 'utf8').then(JSON.parse).catch(() => undefined)
+    if (report?.trials.some((item: {round?: number; status: string}) => item.round === 2 && item.status === 'fail')
+      && report.trials.some((item: {round?: number}) => item.round === 3)) break
+    assert.ok(Date.now() < deadline, 'The campaign did not admit independent datasets: ' + JSON.stringify(report)); await delay(20)
+  }} finally {controller.abort(); await running}
+  const report = await running
+  const attempts = report.trials.filter(item => (item.family ?? item.id) === 'varied')
+  assert.equal(attempts[0]!.status, 'fail')
+  assert.equal(attempts[1]!.status, 'fail')
+  assert.equal(attempts[1]!.input!.seed, 2)
+  assert.equal(attempts[2]!.input!.seed, 3)
+  assert.equal(new Set(attempts.map(item => item.directory)).size, attempts.length)
+  assert.equal(report.trials.filter(item => item.id === 'ordinary').length, 1)
 })

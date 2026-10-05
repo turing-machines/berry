@@ -82,9 +82,10 @@ export default async function run(session) {
     writeFileSync(join(artifacts, 'calls.json'), JSON.stringify(calls, null, 2))
     assert.equal(work?.outcome?.status, 'completed', 'Development did not complete: ' + JSON.stringify(work?.outcome ?? null))
     const receipt = work.outcome.content
-    assert.ok(receipt.preparation && receipt.launcher, JSON.stringify(receipt))
-    const installed = (await session.api.info(session.signal)).agents.filter(item => item.name === receipt.launcher)
-    assert.deepEqual(installed.map(item => item.selection?.preparation), [receipt.preparation])
+    assert.ok(receipt.preparation && Array.isArray(receipt.agents) && receipt.agents.length, JSON.stringify(receipt))
+    const installed = (await session.api.info(session.signal)).agents.filter(item => receipt.agents.includes(item.name))
+    assert.deepEqual(installed.map(item => item.name).sort(), [...receipt.agents].sort())
+    assert.ok(installed.every(item => item.selection?.preparation === receipt.preparation))
     assert.equal(await app.evaluate(() => globalThis.nativeDialogCalls), 0,
       'Builder browser actions must not open a native modal over the user window')
     assert.ok(live, 'The active model must expose live progress')

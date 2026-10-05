@@ -4,6 +4,8 @@ import {join} from 'node:path'
 import type {ElectronApplication, Page} from '../../clients/app/node_modules/playwright-core/index.js'
 import {Api, TransportError} from '../../clients/shared/api.ts'
 import {Evidence, Redactor, writeJson} from '../evidence.ts'
+import {closedUsage} from '../accounting.ts'
+import {Observation} from '../observation.ts'
 import {profileAssembly, type EvaluationProfile} from '../profile.ts'
 import {setTimeout as delay} from 'node:timers/promises'
 import type {DesktopRuntime} from './platform.ts'
@@ -33,8 +35,8 @@ export class DesktopSession {
   #overflow = false
   #captured = false
   #hostConfiguration: string | undefined
-  #usageTimer: ReturnType<typeof setTimeout> | undefined
-  #usagePending: Promise<void> = Promise.resolve()
+  #usageObservation: Observation | undefined
+  readonly #cancellation = new AbortController()
   readonly #request: typeof fetch = async (input, init) => {
     try { return await fetch(input, init) }
     catch (error) {
@@ -54,12 +56,13 @@ export class DesktopSession {
   get api() {if (!this.#api) throw new Error('Desktop machine is not connected'); return this.#api}
   constructor(config: DesktopConfiguration) {
     this.#config = config; this.deadline = config.deadline
-    this.signal = AbortSignal.timeout(Math.max(1, config.deadline - Date.now()))
+    this.signal = AbortSignal.any([this.#cancellation.signal, AbortSignal.timeout(Math.max(1, config.deadline - Date.now()))])
     this.profile = join(config.directory, 'profile'); this.workspace = join(this.profile, 'machine/workspace')
     this.#redactor = new Redactor(Object.values(config.environment))
     this.evidence = new Evidence(join(config.directory, 'evidence'), config.evidenceBytes, this.#redactor)
     this.expect = createRequire(config.runtime.playwright)(config.runtime.playwright).expect
   }
+  cancel() {this.#cancellation.abort(new Error('Desktop evaluation interrupted'))}
   credential(name: string): string {
     const value = this.#config.environment[name]
     if (!value) throw new Error('Missing evaluation credential: ' + name)
@@ -136,18 +139,17 @@ export class DesktopSession {
     const api = new Api(connection, this.#request, 'poll'), info = await api.info(this.signal)
     if (this.#machineId && info.machineId !== this.#machineId) throw new Error('Restart changed the retained machine identity')
     this.#machineId = info.machineId; this.#api = api; this.#accountedApi = api
-    if (this.#config.executionProfile && !this.#usageTimer) {
-      const poll = async () => {
-        await writeJson(join(this.#config.directory, 'usage.json'), {at: new Date().toISOString(), finalized: false,
-          usage: await this.#accountedApi!.resource('usage', AbortSignal.timeout(5000))})
-        this.#usageTimer = setTimeout(() => {this.#usagePending = poll().catch(error => this.#diagnose({type: 'usage-observation', message: this.#redactor.error(error)}))}, 1000)
-      }
-      await poll()
+    if (this.#config.executionProfile && !this.#usageObservation) {
+      this.#usageObservation = new Observation(async () => {
+        const usage = await this.#accountedApi!.resource('usage', AbortSignal.timeout(5000))
+        await writeJson(join(this.#config.directory, 'usage.json'), {at: new Date().toISOString(), finalized: false, usage})
+      }, error => this.#diagnose({type: 'usage-observation', at: Date.now(), message: this.#redactor.error(error)}))
+      await this.#usageObservation.start()
     }
   }
   async close() {
-    clearTimeout(this.#usageTimer); await this.#usagePending; clearTimeout(this.#usageTimer); this.#usageTimer = undefined
-    const usage = this.#accountedApi && this.#config.executionProfile ? await this.#accountedApi.resource('usage', AbortSignal.timeout(5000)).catch(() => undefined) : undefined
+    await this.#usageObservation?.close(); this.#usageObservation = undefined
+    let usage = this.#accountedApi && this.#config.executionProfile ? await this.#accountedApi.resource('usage', AbortSignal.timeout(5000)).catch(() => undefined) : undefined
     const app = this.#application; this.#application = undefined; this.#page = undefined
     if (app) {
       const pid = app.process().pid
@@ -155,6 +157,7 @@ export class DesktopSession {
       await app.close()
       await this.evidence.json(`closed/${this.#launches}`, {at: Date.now(), pid})
     }
+    if (usage && app) usage = await closedUsage(join(this.profile, 'machine/machine.sqlite'), (usage as {since: number}).since, this.#config.executionProfile!.budgetUSD)
     if (usage) await writeJson(join(this.#config.directory, 'usage.json'), {at: new Date().toISOString(), finalized: true, usage})
   }
   async wait<T>(read: () => Promise<T>, done: (value: T) => boolean): Promise<T> {
@@ -166,7 +169,7 @@ export class DesktopSession {
     this.#captured = true
     // Final observation gets one bounded cleanup allowance after the scenario
     // deadline. It cannot restart work or extend the execution's own deadline.
-    const signal = AbortSignal.timeout(Math.max(20000, this.deadline - Date.now()))
+    const signal = AbortSignal.timeout(20000)
     const capture = async (name: string, action: () => Promise<void>) => {
       try {await action()} catch (error) {await this.evidence.gap(name + ': ' + this.#redactor.error(error))}
     }

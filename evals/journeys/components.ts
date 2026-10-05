@@ -11,6 +11,7 @@ export default async function run(session: DesktopSession) {
   await session.connectLocal()
   const read = () => session.api.resource('components', session.signal) as Promise<ComponentSnapshot>
   const initial = await read()
+  assert.deepEqual((await session.api.info(session.signal)).agents, [], 'Initial credential setup requires an isolated machine with no prepared model agents')
   assert.ok(['vault', 'computer', 'browser', 'mcp', 'mail', 'web', 'serper', 'anthropic', 'openrouter'].every(id => initial.selections.some(item => item.id === id)))
   assert.ok(initial.activation.views.some(item => item.owner === 'browser' && item.available))
   await session.page.getByRole('button', {name: 'Settings', exact: true}).click()

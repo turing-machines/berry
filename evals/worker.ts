@@ -13,12 +13,14 @@ const manifest = JSON.parse(await readFile(join(directory, 'manifest.json'), 'ut
 const redactor = new Redactor(credentials(process.env))
 const errors: {phase: string; message: string}[] = []
 const log = async (phase: string, error?: unknown) => {
+  if (phase === 'collecting') process.send?.({phase})
   const record = {at: new Date().toISOString(), phase, ...(error === undefined ? {} : {message: redactor.error(error)})}
   if (error !== undefined) errors.push({phase, message: record.message!})
   await appendFile(join(directory, 'lifecycle.jsonl'), JSON.stringify(record) + '\n', {mode: 0o600})
 }
 const controller = new AbortController()
 const abort = () => controller.abort(new Error('Evaluation interrupted'))
+process.on('message', message => {if (message && typeof message === 'object' && 'type' in message && message.type === 'cancel') abort()})
 process.once('SIGTERM', abort); process.once('SIGINT', abort)
 // Desktop observers have no Linux PID namespace. Loss of the exact fork parent
 // must still close their process pipes so each Windows Job Object loses its

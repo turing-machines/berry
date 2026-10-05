@@ -1,8 +1,9 @@
 # Nightly agent evaluations
 
-Date: 2026-10-04. The executable runner and launch commands are implemented.
-The complete 32-family portfolio below remains a coverage roadmap; runnable
-cases and remaining gaps are reported separately.
+Updated: 2026-10-05. The executable runner uses a bounded campaign: it runs the
+complete selected core, then admits fresh seeded inventory and reconciliation
+workloads until the deadline, budget or stop condition. The 32-family portfolio
+remains a roadmap; implemented witnesses and remaining quality gaps are explicit.
 
 ## Run a prepared night
 
@@ -17,12 +18,13 @@ npm run eval:nightly -- stop /absolute/prepared-night-directory
 `prepare api` selects the API/contract portfolio without a Windows gate.
 `prepare faults` selects controlled evaluator failure witnesses. Preparation
 captures source including dirty files, pins the Windows distribution identity
-and browser executable, checks credential presence and disk reserve, and creates
+and browser executable, pins the local Docker socket, checks credential presence and disk reserve, and creates
 a private directory under `~/.local/state/berry-evals/nightly/`. It starts no
 subject. `smoke` runs real finite/recovery, conversation, image-and-Tool request
 and stream, Builder create/revise/reopen, and (for full nights) controlled and
 live Windows conversation/restart checks, plus the web component-settings journey
-using the pinned full Chromium executable. With the default concurrency it also
+using the pinned full Chromium executable. Docker sandbox and ext4 workspace
+quota checks run against the explicitly pinned cached image. With the default concurrency it also
 requires overlapping ready Windows applications with distinct processes,
 profiles and client ports, using retained launch/close observations. A passing
 smoke certificate must match the exact plan and snapshot. Profiled live trajectory grading checks
@@ -35,11 +37,16 @@ through OpenRouter; classification retains Jev. Model selection happens before
 build/preparation, including the packaged desktop's isolated assembly. The
 normal user's Assistant selection is not changed. Usage remains the machine's
 accounting owner: the supervisor reserves disjoint thresholds for concurrent
-machines before starting them. For example, four initial workers share USD 300
-as USD 75 each; a completed trial returns its unspent allocation after final
-Usage collection. Allocations are not recorded spending. Active observations
-from Linux and Windows contribute to one total, without counting completed
-trials twice. Unknown charges cancel peers and stop new admissions. This is the existing
+machines before starting them. Campaign admission divides remaining funds among
+at least the unstarted core cases, so a few early uncertain charges cannot reserve
+the whole night. Finite smoke batches divide funds among available concurrent
+slots. A completed trial returns unspent allocation only after its machine closes
+and final Usage is read from retained History. Allocations are not spending.
+Linux and Windows observations contribute to one total without double counting.
+Unknown/unpriced charges or accounting stale for 60 seconds cancel only the
+affected trial, retain its full assigned threshold, and leave independently funded
+trials running. `heldUSD` reports the extra unresolved reservation. An actual
+shared budget exhaustion still stops admission and active work. This is the existing
 estimated dispatch threshold, not an invoice or a hard provider spending cap;
 in-flight requests can exceed it. Other accounts/runs and non-model provider
 charges are outside this prepared night's accounting.
@@ -52,17 +59,26 @@ The default is **four simultaneous scenarios, including up to two Windows
 applications**. Set `--parallelism` and `--desktop-parallelism` during preparation
 to lower these bounds. Each Windows application has its own profile, backend,
 ports and Job Object; Playwright addresses that instance. Windows itself does
-not require serial trials. The two History timing benchmarks declare `exclusive`
-and run with no peer trials so their latency grades measure a quiet host.
+not require serial trials. The two History timing benchmarks and Docker infrastructure cases declare
+`exclusive` and run with no peer trials. Other API and Windows tasks overlap.
 
 The supervisor holds `eval-laptop` and the shared Windows lease for its complete
 bounded batch. This keeps other worktrees outside that resource allocation;
 the batch's independent trials can overlap within it. It waits at most one hour
 for the laptop within the total night deadline and retains all
 outcomes. An ordinary failed task does not skip the next independent task.
+After the core is admitted, `repeat` families receive fresh deterministic seeds
+and isolated machines. Several variants can run concurrently. These are new tasks;
+original admissions, inputs, failures and unknown effects are never replayed or
+replaced. A cap of 2,000 trials bounds a pathological rapid-failure campaign.
 There is no automatic replay after a crash or unknown effect. Linux workers
 have mount/PID namespaces and die with their supervisor; Windows resources use
-the existing Job Object owner. Finalization is bounded by the shared evaluator.
+the existing Job Object owner. Cancellation uses the exact worker channel to
+allow evidence collection; unresponsive workers are killed after five seconds.
+Workers entering collection receive a bounded cleanup/grading allowance. Windows
+cancellation reaches DesktopSession before closing its Job Object pipe. Usage
+polling rearms after failed observations and cannot rearm after its owner closes.
+Finalization is bounded by the shared evaluator.
 Ten GiB of free disk is reserved; time, stop-file and disk checks run every two
 seconds. A WSL-owned Windows process prevents automatic idle sleep until close
 or deadline, without changing power settings. Reboot, power loss, manual sleep
@@ -82,13 +98,34 @@ the trial's own writable directory. Network is shared. Subject and evaluator
 still share trial files; this is not a hidden-grader or adversarial security
 boundary. Windows trials use independent profiles, not a VM security boundary.
 
-The executable catalog currently adds spreadsheet analysis, cited document QA
-and dependency planning to the existing Builder workflows. `unattended` uses
-the real Schedules clock when selected by the nightly catalog. Contract, API,
-desktop and live-model results remain distinct. The 36-row `coverage.json`
-keeps unimplemented obligations visible, including full mail delivery, ASR,
-container/quotas, all UI protocol profiles and external benchmarks. A mapped
-witness or successful canary does not establish full task-quality coverage.
+The catalog includes substantial inventory and payment reconciliation Builder
+workflows, delegated multi-file Assistant work, create/revise office applications,
+actual presentations and photo editing, and targeted machine witnesses. Inventory
+exercises more than 500 event submissions, concurrency, duplicate changed payloads,
+revision and three host reopenings. Reconciliation exercises six independently
+seeded batches, refunds, split payments, duplicates, three currencies and revised
+reports. Acceptance uses deterministic reference behavior through public APIs.
+The controlled context-retention witness executes 64 original effects with repeated
+automatic compaction and a SQLite reopen. `unattended` uses the real Schedules clock.
+
+`coverage.json` contains 35 reviewed machine-surface obligations plus the separate
+external Terminal-Bench gap. Every machine row has executable mappings; tests reject
+unmapped catalog cases and distinguish mapping, selection, actual execution and
+required passing grades. This is 100% **mapping of that explicit inventory**, not
+100% behavioral or line/branch coverage. A later failed variant prevents its family
+from becoming a clean pass. Remaining limits include real email delivery, ASR
+recognition quality/provisioned model deployment, protocol-specific visual journeys,
+arbitrary live summary quality, adversarial grader isolation and migration of the
+external Harbor benchmark. Controlled transport or canary success cannot erase them.
+
+Docker access is restricted to declared non-live contract scenarios. Preparation
+records socket path/device/inode; a changed socket is refused. Only that socket is
+exposed, provider credentials are removed, and no Docker context/home is shared.
+Cases require the catalog's exact cached image ID and never pull it implicitly.
+The quota witness runs in a disposable privileged, networkless container; it
+creates its own bounded filesystem, with no writable host volume or user's data.
+Its inner command has a 180-second lifetime bound and cleanup names the original
+container ID. This infrastructure grant is trusted host authority, not agent access.
 
 The nightly program should answer one practical question: **which useful tasks
 can a specific Berry agent and model configuration finish without human repair,

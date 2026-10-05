@@ -30,7 +30,7 @@ export class DesktopDriver {
   private constructor(context: TrialContext, directory: string, process: ProcessDriver, origin: string) {
     this.#context = context; this.#directory = directory; this.#process = process; this.origin = origin
   }
-  static async open(context: TrialContext) {
+  static async open(context: TrialContext, options: {credentials?: readonly string[]} = {}) {
     if (!context.desktop) throw new Error('Desktop scenario requires --desktop and a completed Windows distribution')
     const {desktop} = context
     const manifest = JSON.parse(await readFile(join(context.directory, 'manifest.json'), 'utf8'))
@@ -40,10 +40,17 @@ export class DesktopDriver {
     await writeJson(configuration, {runtime: desktop, dependencies: desktop.dependencies, directory: windowsPath(directory),
       source: windowsPath(process.cwd()), deadline: context.deadline, evidenceBytes: context.evidence.remainingBytes,
       ...(context.executionProfile ? {executionProfile: context.executionProfile} : {}),
-      environment: Object.fromEntries(['OPENROUTER_API_KEY', 'ANTHROPIC_API_KEY', 'SERPER_API_KEY'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : []))})
+      environment: Object.fromEntries((options.credentials ?? ['OPENROUTER_API_KEY', 'ANTHROPIC_API_KEY', 'SERPER_API_KEY']).flatMap(key => process.env[key] ? [[key, process.env[key]!]] : []))})
     context.defer('desktop-credentials', () => rm(configuration, {force: true}))
     const command = [desktop.node, windowsPath(resolve('evals/windows/bootstrap.mjs')), windowsPath(configuration)].map(windowsArgument).join(' ')
-    const child = await ProcessDriver.start(context, 'windows-job', hostPath(desktop.job),
+    let child: ProcessDriver | undefined
+    // Runs before the process collector closes the Job Object lifetime pipe.
+    context.collect('desktop-finalization', async signal => {
+      if (!child) return
+      await writeJson(join(directory, 'cancel.json'), {reason: 'Evaluation is collecting final evidence'})
+      await child.wait(AbortSignal.any([signal, AbortSignal.timeout(25000)]))
+    })
+    child = await ProcessDriver.start(context, 'windows-job', hostPath(desktop.job),
       [String(Math.max(1, context.deadline - Date.now() + 30000)), windowsPath(directory), command], 8388608, true)
     context.collect('desktop', async () => {
       await copyFile(join(directory, 'usage.json'), join(context.directory, 'usage.json')).catch(error => {if (error.code !== 'ENOENT') throw error})

@@ -1,11 +1,11 @@
 import {scenario} from '../scenario.ts'
 import {DesktopDriver} from '../drivers/desktop.ts'
 
-export default scenario({id: 'components', version: '2', boundary: 'desktop', modelMode: 'none',
+export default scenario({id: 'components', version: '3', boundary: 'desktop', modelMode: 'none',
   description: 'The packaged client configures credentials, applies provider settings, edits Mail configuration and removes it without losing prior evidence.',
   timeoutMs: 240000, evidenceBytes: 67108864,
-  async run(context) {const desktop = await DesktopDriver.open(context); await desktop.run('evals/journeys/components.ts')},
-  graders: [{id: 'component-management', version: '2', required: true, async assess(evidence) {
+  async run(context) {const desktop = await DesktopDriver.open(context, {credentials: []}); await desktop.run('evals/journeys/components.ts')},
+  graders: [{id: 'component-management', version: '3', required: true, async assess(evidence) {
     const result = await evidence.json<{settingsApplied: boolean; removalRetained: boolean; originalOutcomeRetained: boolean;
       permissionSelectionApplied: boolean; browserViewAvailable: boolean; credentialsConfigured: boolean; applyReopened: boolean; mailbox: string; inferenceCalls: number}>('desktop/result')
     return {status: result.settingsApplied && result.removalRetained && result.originalOutcomeRetained && result.browserViewAvailable
