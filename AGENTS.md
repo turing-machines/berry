@@ -226,6 +226,21 @@ registered as aliases. See Resources and the Gate 1B execution record.
 
 ## Current development decision: a fresh implementation
 
+Software updates direction (2026-10-05): the user requires one foundation for
+updating the machine runtime, installed components and agent bundles while
+preserving user data. Use OOP through actual existing owners and narrow contracts,
+not a universal Component hierarchy or an additional update registry. Read
+[Updates](docs/UPDATES.md) for primary platform/harness research, the read-only
+legacy audit and ordered acceptance gates. Shared reviews bind machine/generation,
+candidate and State dependency versions; selection commits through existing
+State/History. Runtime inspection uses the candidate's read-only store and current
+record readers without booting components. These first mechanisms do not yet
+deliver migration of existing conversations or a signed desktop updater. The
+latest Home direction is a pinned continuing conversation of the configured
+startup agent; Assistant is a default, any compatible public agent can fill that
+role. That layout and mutable assignment remain implementation gates. Preserve
+original execution history, grants, drafts and application data across changes.
+
 Client UX direction (2026-10-05): the user requires a generic personal environment
 using a desktop/taskbar interaction model. The analogy supplies familiar actions,
 not OS application ontology or product labels: keep agents, tools, views, bundles,

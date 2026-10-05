@@ -1,7 +1,8 @@
 import { compare } from '../utils/string.ts'
 import { hasKeys, isObject } from '../utils/object.ts'
 import { History, type Transaction } from './history/history.ts'
-import { State, stateChange } from './history/state.ts'
+import { State, stateChange, type StateCondition } from './history/state.ts'
+import {reviewUpdate, requireUpdateReview, type UpdateReview, type UpdateOwner} from './updates.ts'
 import { address, immutable, type Json } from './memory/value.ts'
 import { reference, isReference, type Reference } from './memory/memory.ts'
 import { importBundle } from './memory/bundle.ts'
@@ -69,6 +70,14 @@ function describe(load: CompositionLoader, read: (ref: string) => Json, installa
   return {description}
 }
 export type InstallationSelection = Readonly<{ id: string; version: number; root: string | null; preparation?: string }>
+export type InstallationChange = Readonly<{id: string; version: number; root: string | null}>
+export type InstallationReview = UpdateReview & Readonly<{
+  selection: InstallationSelection
+  packages: Readonly<{before: Pick<PackageDefinition, 'name' | 'version'> | null; after: Pick<PackageDefinition, 'name' | 'version'> | null}>
+  agents: Readonly<{before: AgentDeclarations; after: AgentDeclarations}>
+  bindings: Readonly<{added: readonly string[]; removed: readonly string[]; changed: readonly string[]}>
+  permissions: Readonly<{before: readonly string[]; after: readonly string[]}>
+}>
 
 export function readAgentManifestMigration(value: Json): Readonly<{completed: boolean; unnamed: readonly Reference[]; pendingSource?: Reference}> {
   if (value === null) return {completed: false, unnamed: []}
@@ -113,7 +122,7 @@ function description(root: string, permissions: readonly string[], bound: BoundC
 
 // Installation acceptance and current selection are recorded through State.
 // Merely retaining installation-shaped content grants no executable authority.
-export class Installations {
+export class Installations implements UpdateOwner<InstallationChange, InstallationReview, InstallationSelection> {
   readonly #history: History
   readonly #state: State
   readonly #bindings: Bindings
@@ -310,7 +319,7 @@ export class Installations {
   // install had no act for "install the agent" and spent a dozen turns on
   // substitute calls; a proposed selection with a stale version or a content
   // root otherwise fails only after it was accepted.
-  async check(id: string, version: number, root: string): Promise<InstallationSelection> {
+  async check(id: string, version: number, root: string | null): Promise<InstallationSelection> {
     const target = await this.#target(id, root)
     const current = (await this.#state.get('selected.installations', id)).version
     if (current !== version) throw new Error(`Selection ${JSON.stringify(id)} is at version ${current}, not ${version}; `
@@ -318,14 +327,50 @@ export class Installations {
     return immutable({id, version, ...target}) as InstallationSelection
   }
 
-  select(id: string, version: number, root: string | null): Promise<InstallationSelection> {
+  async reviewUpdate(request: InstallationChange): Promise<InstallationReview> {
+    const held = immutable(request)
+    // Discovery reads these collections. Their existing versions cover changes
+    // during the asynchronous checks and before final durable selection.
+    const conditions = ['selected.installations', 'installations', 'machine.components'].map(namespace =>
+      ({namespace, version: this.#state.version(namespace)}))
+    const selection = await this.check(held.id, held.version, held.root)
+    const current = this.#selections.get(held.id)
+    const before = this.entries.find(item => item.root === current?.preparation)
+    const after = this.entries.find(item => item.root === selection.preparation)
+    const beforePackage = current?.root ? await this.#package(current.root) : undefined
+    const afterPackage = selection.root ? await this.#package(selection.root) : undefined
+    const previous = new Map(before?.installation.bindings.map(target => [target.id, target]) ?? [])
+    const candidate = new Map(after?.installation.bindings.map(target => [target.id, target]) ?? [])
+    const evidence = {selection,
+      packages: {before: beforePackage ? {name: beforePackage.name, version: beforePackage.version} : null,
+        after: afterPackage ? {name: afterPackage.name, version: afterPackage.version} : null},
+      agents: {before: beforePackage?.agents ?? {}, after: afterPackage?.agents ?? {}},
+      bindings: {added: [...candidate.keys()].filter(id => !previous.has(id)).sort(),
+        removed: [...previous.keys()].filter(id => !candidate.has(id)).sort(),
+        changed: [...candidate.keys()].filter(id => previous.has(id) && address(candidate.get(id)) !== address(previous.get(id))).sort()},
+      permissions: {before: before?.installation.permissions ?? [], after: after?.installation.permissions ?? []}}
+    if (conditions.some(condition => this.#state.version(condition.namespace) !== condition.version))
+      throw new Error('The configuration changed during review; review again before applying')
+    return immutable({...evidence, ...reviewUpdate({owner: 'bundle', machineId: this.#history.machineId,
+      generation: this.#history.generation, activation: 'new-instances', conditions}, held, evidence)})
+  }
+
+  async applyUpdate(request: InstallationChange, review: string): Promise<InstallationSelection> {
+    const held = immutable(request), current = await this.reviewUpdate(held)
+    requireUpdateReview(review, current)
+    return this.select(held.id, held.version, held.root, current.update.conditions)
+  }
+
+  select(id: string, version: number, root: string | null, conditions: readonly StateCondition[] = []): Promise<InstallationSelection> {
+    const checked = immutable(conditions)
     return this.#history.transaction(async transaction => {
       const target = await this.#target(id, root)
+      this.#state.assertConditions(transaction, checked)
       const current = this.#selections.get(id)
       if (current?.version === version && current.root === target.root && current.preparation === ('preparation' in target ? target.preparation : undefined)) return current
       const value = target.root === null ? null : {content: reference(target.root),
         ...('preparation' in target ? {preparation: reference(target.preparation)} : {})}
-      const selected = await this.#state.commit(transaction, 'selected.installations', id, version, value)
+      const selected = await this.#state.commit(transaction, 'selected.installations', id, version, value, [], undefined, checked)
       const result = immutable({id, version: selected.version, ...target})
       this.#selections.set(id, result)
       this.#selected = undefined

@@ -206,11 +206,16 @@ export class Server {
       } else if (resource === 'installations' && path.length === 1 && request.method === 'GET') {
         json({selections: this.#machine.selections})
       } else if (resource === 'installations' && id && path.length === 2 && request.method === 'POST') {
-        const data = object(await body(request), ['version', 'root'])
-        if (!Number.isSafeInteger(data.version) || Number(data.version) < 0 || data.root !== null && typeof data.root !== 'string') throw new HTTPError(400, 'Selection requires version and root or null')
+        const data = object(await body(request), ['version', 'root', 'dryRun', 'review'])
+        if (!Number.isSafeInteger(data.version) || Number(data.version) < 0 || data.root !== null && typeof data.root !== 'string'
+          || data.dryRun !== undefined && data.dryRun !== true || data.review !== undefined && typeof data.review !== 'string')
+          throw new HTTPError(400, 'Selection requires version and root or null; dryRun reviews without selecting, and review applies the exact reviewed change')
         lifetime.signal.throwIfAborted()
         if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
-        json(await this.#operation(() => this.#machine.selectInstallation(id, data.version as number, data.root as string | null)))
+        const change = {id, version: data.version as number, root: data.root as string | null}
+        json(await this.#operation(async () => data.dryRun ? await this.#machine.reviewInstallation(change)
+          : data.review !== undefined ? this.#machine.updateInstallation(change, data.review as string)
+          : this.#machine.selectInstallation(id, change.version, change.root)))
       } else if (resource === 'calls' && path.length === 1 && request.method === 'GET') {
         json(this.#machine.unresolvedCalls)
       } else if (resource === 'calls' && id && action === 'reconcile' && request.method === 'POST') {

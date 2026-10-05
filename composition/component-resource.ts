@@ -2,7 +2,8 @@ import type {ComponentManager, ComponentRequest, ComponentActivation, ComponentS
 import {componentCapabilities} from '../machine/component-capabilities.ts'
 import type {Machine} from '../machine/machine.ts'
 import type {Clock} from '../machine/control/clock.ts'
-import {address, type Json} from '../machine/memory/value.ts'
+import {type Json} from '../machine/memory/value.ts'
+import {reviewUpdate, requireUpdateReview} from '../machine/updates.ts'
 import type {HostChannel} from '../server/channel.ts'
 import type {ComponentProfile} from '../components/profile.ts'
 import type {MachinePermissions, PermissionSelection} from '../machine/permissions.ts'
@@ -63,8 +64,8 @@ export class ComponentAdministration implements HostChannel {
     const request = input.selection as ComponentRequest | null
     const conditions = []
     if (input.dryRun || input.review !== undefined) {
-      const versions = ['selected.installations', 'installations'].map(namespace => ({namespace, version: this.#machine.state!.version(namespace)}))
-      const check = await this.#manager.check(input.id, Number(input.version), request)
+      const change = {id: input.id, version: Number(input.version), selection: request}
+      const check = await this.#manager.reviewUpdate(change)
       const observations = (await this.#observe(signal)).bindings.filter(item => check.affected.some(affected => affected.id === item.id))
       const capabilities = new Set([...check.affected.flatMap(item => item.capabilities), ...observations.flatMap(item => item.capabilities ?? [])])
       // Model connections and implementation-owned services can be dependencies
@@ -78,13 +79,13 @@ export class ComponentAdministration implements HostChannel {
         return prepared ? [{id: item.id, preparation: prepared.root, uncertain,
           capabilities: prepared.installation.bindings.filter(target => capabilities.has(target.id)).map(target => target.id)}] : []
       })
-      conditions.push({namespace: 'machine.components', version: check.revision}, ...versions)
+      conditions.push(...check.update.conditions)
       if (conditions.some(condition => this.#machine.state!.version(condition.namespace) !== condition.version))
         throw new Error('The configuration changed during review; read current state and review again')
-      const review = address({check, versions, applications, retained: preparations.map(item => item.root).sort()})
-      const result: ComponentReview = {...check, review, applications, retainedPreparations: preparations.length}
+      const result: ComponentReview = {...check, ...reviewUpdate(check.update, change,
+        {check, applications, retained: preparations.map(item => item.root).sort()}), applications, retainedPreparations: preparations.length}
       if (input.dryRun) return result as Json
-      if (input.review !== review) throw new Error('The component review is stale or belongs to another change; review again before saving')
+      requireUpdateReview(input.review!, result)
     }
     const selected = await this.#manager.select(input.id, Number(input.version), request, signal, conditions)
     return {selection: selected, application: 'next-host-open', activation: await this.#observe(signal)} as Json

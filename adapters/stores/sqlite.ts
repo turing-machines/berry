@@ -7,27 +7,33 @@ const applicationId = 0x42455259
 
 export class SqliteStore {
   readonly #db: DatabaseSync
+  readonly #readOnly: boolean
   #closed = false
 
-  constructor(path: string) {
+  constructor(path: string, options: Readonly<{readOnly?: boolean}> = {}) {
     if (path === '' || path === ':memory:') throw new Error('SqliteStore requires a persistent file path')
-    try { closeSync(openSync(path, 'wx', 0o600)) }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error }
-    this.#db = new DatabaseSync(path, { enableForeignKeyConstraints: true, allowExtension: false })
+    this.#readOnly = options.readOnly === true
+    if (!this.#readOnly) {
+      try { closeSync(openSync(path, 'wx', 0o600)) }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error }
+    }
+    this.#db = new DatabaseSync(path, { enableForeignKeyConstraints: true, allowExtension: false, readOnly: this.#readOnly })
     try {
-      this.#db.exec('PRAGMA busy_timeout=0; PRAGMA trusted_schema=OFF; PRAGMA locking_mode=EXCLUSIVE; PRAGMA synchronous=EXTRA')
-      this.#db.exec('BEGIN EXCLUSIVE')
+      this.#db.exec('PRAGMA busy_timeout=0; PRAGMA trusted_schema=OFF')
+      if (this.#readOnly) this.#db.exec('PRAGMA query_only=ON; BEGIN')
+      else this.#db.exec('PRAGMA locking_mode=EXCLUSIVE; PRAGMA synchronous=EXTRA; BEGIN EXCLUSIVE')
       const id = this.#db.prepare('PRAGMA application_id').get()!['application_id']
       const version = this.#db.prepare('PRAGMA user_version').get()!['user_version']
       const tables = this.#db.prepare('SELECT name FROM sqlite_schema').all()
-      if (id === 0 && version === 0 && tables.length === 0) {
+      if (!this.#readOnly && id === 0 && version === 0 && tables.length === 0) {
         this.#db.exec(`CREATE TABLE commits (sequence INTEGER PRIMARY KEY, record TEXT NOT NULL) STRICT;
           PRAGMA application_id=${applicationId}; PRAGMA user_version=1`)
       } else if (id !== applicationId || version !== 1) {
         throw new Error('Not a supported Berry history database')
       }
-      this.#db.exec('COMMIT')
-      this.#db.exec('PRAGMA journal_mode=DELETE; PRAGMA synchronous=EXTRA')
+      // The read transaction pins one database snapshot for the complete probe.
+      // Its connection cannot create a database, repair it, or acquire a writer.
+      if (!this.#readOnly) this.#db.exec('COMMIT; PRAGMA journal_mode=DELETE; PRAGMA synchronous=EXTRA')
       const check = this.#db.prepare('PRAGMA quick_check').all()
       if (check.length !== 1 || check[0]!['quick_check'] !== 'ok') throw new Error('Corrupt history database')
     } catch (error) {
@@ -67,6 +73,7 @@ export class SqliteStore {
   }
 
   reset(sequence: number, record: string): void {
+    this.#writable()
     this.#db.exec('PRAGMA secure_delete=ON')
     this.#write(sequence, record, true)
     this.#db.exec('VACUUM')
@@ -82,6 +89,7 @@ export class SqliteStore {
   }
 
   initialize(records: readonly Readonly<{ sequence: number; record: string }>[]): void {
+    this.#writable()
     if (!records.length || records.some((item, index) => !Number.isSafeInteger(item.sequence) || item.sequence < 0
       || index > 0 && item.sequence !== records[index - 1]!.sequence + 1)) throw new Error('Invalid journal sequence')
     this.#db.exec('BEGIN EXCLUSIVE')
@@ -97,6 +105,7 @@ export class SqliteStore {
   }
 
   #write(sequence: number, record: string, reset: boolean): void {
+    this.#writable()
     this.#db.exec('BEGIN EXCLUSIVE')
     try {
       const next = this.#db.prepare('SELECT COALESCE(MAX(sequence) + 1, 0) AS next FROM commits').get()!['next']
@@ -108,6 +117,10 @@ export class SqliteStore {
       if (this.#db.isTransaction) this.#db.exec('ROLLBACK')
       throw error
     }
+  }
+
+  #writable(): void {
+    if (this.#readOnly) throw new Error('Runtime compatibility inspection is read-only; no history write was accepted')
   }
 
   close(): void {

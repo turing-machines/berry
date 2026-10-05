@@ -2,7 +2,7 @@ import { Control } from './control/control.ts'
 import type { Json } from './memory/value.ts'
 import type { Limits } from './control/limits.ts'
 import type { Message } from './ports/port.ts'
-import type { Installations } from './installations.ts'
+import type { Installations, InstallationChange } from './installations.ts'
 import type { BundleLimits } from './memory/bundle.ts'
 import { executionStatus, type ExecutionView } from './control/execution.ts'
 import type { State } from './history/state.ts'
@@ -65,6 +65,8 @@ export class Machine {
   admit(bytes: Uint8Array): Promise<string> { return this.#control.admit(bytes) }
   get selections() { return this.#installations?.selections ?? [] }
   selectInstallation(id: string, version: number, root: string | null) { return this.#installed().select(id, version, root) }
+  reviewInstallation(change: InstallationChange) { return this.#installed().reviewUpdate(change) }
+  updateInstallation(change: InstallationChange, review: string) { return this.#installed().applyUpdate(change, review) }
   checkInstallation(id: string, version: number, root: string) { return this.#installed().check(id, version, root) }
   prepare(bytes: Uint8Array, permissions: readonly string[]): Promise<string> { return this.#installed().prepare(bytes, permissions) }
   invoke(root: string, entry: string, input: Json | undefined, limits: Limits, requestId?: string, origin?: Json): Promise<string> {

@@ -191,7 +191,14 @@ export class Api {
     return value.instanceId
   }
   async selectInstallation(id: string, version: number, root: string | null, signal: AbortSignal): Promise<Machine['selections'][number]> {
-    return await this.#json(`/installations/${encodeURIComponent(id)}`, signal, {version, root}) as Machine['selections'][number]
+    const review = await this.reviewInstallation(id, version, root, signal)
+    return await this.applyInstallation(id, version, root, review.review, signal)
+  }
+  async reviewInstallation(id: string, version: number, root: string | null, signal: AbortSignal): Promise<Awaited<ReturnType<Machine['reviewInstallation']>>> {
+    return await this.#json(`/installations/${encodeURIComponent(id)}`, signal, {version, root, dryRun: true}) as Awaited<ReturnType<Machine['reviewInstallation']>>
+  }
+  async applyInstallation(id: string, version: number, root: string | null, review: string, signal: AbortSignal): Promise<Machine['selections'][number]> {
+    return await this.#json(`/installations/${encodeURIComponent(id)}`, signal, {version, root, review}) as Machine['selections'][number]
   }
   async reset(generation: number, signal: AbortSignal): Promise<void> {
     await this.#json('/reset', signal, { generation })

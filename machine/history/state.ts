@@ -46,6 +46,9 @@ export class State {
     }
   }
 
+  get machineId(): string { return this.#history.machineId }
+  get generation(): number { return this.#generation }
+
   async get(namespace: string, key: string): Promise<StateValue> {
     if (!this.#history.available || this.#history.generation !== this.#generation) throw new Error('History is unavailable; reopen to reconcile')
     const head = this.#heads.get(location(namespace, key))
@@ -94,8 +97,8 @@ export class State {
   // A domain owner may include newly prepared content in the same accepted
   // transition. The caller holds this History's transaction; no nested queue.
   async commit(transaction: Transaction, namespace: string, key: string, version: number, value: Json,
-    values: readonly Json[] = [], signal?: AbortSignal): Promise<StateValue> {
-    return (await this.#commit(transaction, [{namespace, key, version, value}], values, signal))[0]!
+    values: readonly Json[] = [], signal?: AbortSignal, conditions: readonly StateCondition[] = []): Promise<StateValue> {
+    return (await this.#commit(transaction, [{namespace, key, version, value}], values, signal, conditions))[0]!
   }
 
   // The same atomic batch contract for a domain owner already holding History.
@@ -103,9 +106,9 @@ export class State {
     return this.#commit(transaction, writes, values)
   }
 
-  async #commit(transaction: Transaction, writes: readonly StateWrite[], values: readonly Json[], signal?: AbortSignal, conditions: readonly StateCondition[] = []): Promise<readonly StateValue[]> {
+  assertConditions(transaction: Transaction, conditions: readonly StateCondition[]): void {
     this.#history.assertTransaction(transaction)
-    if (!writes.length || writes.length > 32) throw new Error('Invalid state transaction size')
+    if (!this.#history.available || this.#history.generation !== this.#generation) throw new Error('Machine generation changed or History is unavailable; reopen state')
     if (!Array.isArray(conditions) || conditions.length > 32) throw new Error('Invalid state conditions')
     for (const condition of conditions) {
       if (!isObject(condition) || !hasKeys(condition, ['namespace', 'version'], ['key']) || typeof condition.namespace !== 'string'
@@ -115,6 +118,11 @@ export class State {
         : this.#heads.get(location(condition.namespace, condition.key))?.version ?? 0
       if (current !== condition.version) throw new Error('State version conflict: the reviewed configuration changed; read current state and review again before writing')
     }
+  }
+
+  async #commit(transaction: Transaction, writes: readonly StateWrite[], values: readonly Json[], signal?: AbortSignal, conditions: readonly StateCondition[] = []): Promise<readonly StateValue[]> {
+    this.assertConditions(transaction, conditions)
+    if (!writes.length || writes.length > 32) throw new Error('Invalid state transaction size')
     const names = new Set<string>(), held = immutable(writes)
     const events = held.map(write => {
       const name = location(write.namespace, write.key)

@@ -14,7 +14,7 @@ export type Reply = Readonly<{ id: number; records?: readonly Readonly<{sequence
 
 if (!parentPort) throw new Error('Storage requires a worker port')
 const port = parentPort
-const store = new SqliteStore(workerData.path as string)
+const store = new SqliteStore(workerData.path as string, {readOnly: workerData.readOnly === true})
 port.postMessage({ id: 0 } satisfies Reply)
 port.on('message', (request: Request) => {
   try {

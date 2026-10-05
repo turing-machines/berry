@@ -9,6 +9,7 @@ import type {InstalledComponentView} from './ui/components.ts'
 import type {ResourceDescription} from './resource.ts'
 import type {DeviceDescription} from './device.ts'
 import {componentCapabilities} from './component-capabilities.ts'
+import {reviewUpdate, requireUpdateReview, type UpdateOwner, type UpdateReview} from './updates.ts'
 
 export type ComponentPresentation = Readonly<{
   name: string
@@ -52,7 +53,9 @@ export type ComponentRecord = Readonly<{id: string; version: number; selection: 
 export type ComponentPlan = Readonly<{record: ComponentRecord; available: boolean; reason?: string}>
 export type ComponentCheck = Readonly<{selection: ComponentRecord; revision: number;
   affected: readonly Readonly<{id: string; available: boolean; capabilities: readonly string[]; reason?: string}>[]}>
-export type ComponentReview = ComponentCheck & Readonly<{review: string;
+export type ComponentChange = Readonly<{id: string; version: number; selection: ComponentRequest | null}>
+export type ComponentUpdate = ComponentCheck & UpdateReview
+export type ComponentReview = ComponentUpdate & Readonly<{
   applications: readonly Readonly<{id: string; preparation: string; capabilities: readonly string[]; uncertain: boolean}>[];
   retainedPreparations: number}>
 // Ready means that this revision's contributions were bound. Service health and
@@ -130,7 +133,7 @@ function record(id: string, state: StateValue): ComponentRecord {
 
 // State is authoritative for installed instances. This owner stores no process
 // handles or observed readiness; those belong to the selected implementation.
-export class ComponentManager {
+export class ComponentManager implements UpdateOwner<ComponentChange, ComponentUpdate, ComponentRecord> {
   readonly #state: State
   readonly #packages: ComponentPackage[]
   #opening: Promise<this> | undefined
@@ -217,6 +220,23 @@ export class ComponentManager {
     const value = this.#selection(id, request)
     return record(id, await this.#state.set(namespace, id, version, value as Json, signal,
       [{namespace: 'selected.installations', key: id, version: 0}, ...conditions]))
+  }
+
+  async reviewUpdate(request: ComponentChange): Promise<ComponentUpdate> {
+    const held = immutable(request)
+    const conditions = ['machine.components', 'machine.component-packages', 'selected.installations', 'installations']
+      .map(namespace => ({namespace, version: this.#state.version(namespace)}))
+    const check = await this.check(held.id, held.version, held.selection)
+    if (conditions.some(condition => this.#state.version(condition.namespace) !== condition.version))
+      throw new Error('The configuration changed during review; review again before applying')
+    return immutable({...check, ...reviewUpdate({owner: 'component', machineId: this.#state.machineId,
+      generation: this.#state.generation, activation: 'next-host-open', conditions}, held, check)})
+  }
+
+  async applyUpdate(request: ComponentChange, review: string): Promise<ComponentRecord> {
+    const held = immutable(request), current = await this.reviewUpdate(held)
+    requireUpdateReview(review, current)
+    return this.select(held.id, held.version, held.selection, undefined, current.update.conditions)
   }
 
   #selection(id: string, request: ComponentRequest | null): ComponentSelection | null {
