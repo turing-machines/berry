@@ -1,8 +1,8 @@
 import {isObject} from '../../utils/object.ts'
 import {address, immutable, type Json} from '../memory/value.ts'
-import {ModelCatalog, type ModelSelection, type GenerationConnection} from './catalog.ts'
+import {ModelCatalog, type ModelSelection, type GenerationBinding} from './catalog.ts'
 
-export type ConfiguredGeneration = GenerationConnection & Readonly<{settings: Readonly<Record<string, Json>>}>
+export type ConfiguredGeneration = GenerationBinding & Readonly<{settings: Readonly<Record<string, Json>>}>
 
 // Pure request preparation. Policy runs as ordinary recorded work elsewhere;
 // this owner validates its decision against fixed resources and enabled fields.

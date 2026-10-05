@@ -5,7 +5,7 @@ import {a2uiSnapshotHTML} from '../adapters/a2ui/html.ts'
 import {parseA2UI,formsCatalog,type A2UICatalog,type A2UISnapshot} from '../adapters/a2ui/protocol.ts'
 import {MediaType} from '../utils/media-type.ts'
 import {htmlFiles} from '../server/files.ts'
-import type {ResourceContent} from '../machine/resources.ts'
+import type {ContentResourceData} from '../machine/content-resources.ts'
 import type {UICatalog} from './ui-catalogs.ts'
 import {catalog, catalogId} from '../adapters/a2ui/catalog.ts'
 import {descriptor,documentSchema,instructions} from '../adapters/json-render/catalog.ts'
@@ -26,7 +26,7 @@ export interface UIRenderer {
     read(text:string,complete:boolean):{before:string;after:string;document?:Json;preview?:Json;title?:string;actions?:readonly string[]} | undefined
     preview():ReturnType<typeof htmlFiles>
   }>
-  prepare(resources: readonly ResourceContent[], index: string): RenderedUI | Promise<RenderedUI>
+  prepare(resources: readonly ContentResourceData[], index: string): RenderedUI | Promise<RenderedUI>
 }
 
 export const htmlRenderer: UIRenderer = {format:'html',version:'html-v1',prepare:htmlFiles,

@@ -6,8 +6,9 @@ import {mkdtemp, mkdir, readFile, rename, rm, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join, resolve} from 'node:path'
 import {pathToFileURL} from 'node:url'
-import {Computer} from '../components/computer/computer.ts'
-import {ownerWrite} from '../components/computer/owner.ts'
+import {LocalComputerResource} from '../components/computer/resource.ts'
+import {ownerWrite, OwnerUnavailable} from '../components/computer/owner.ts'
+import {DockerSandboxResource} from '../components/sandbox/resource.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {SecretVault} from './fixtures/secrets.ts'
 import {terminalView} from '../components/computer/terminal.ts'
@@ -24,7 +25,7 @@ async function until<T>(read: () => T | Promise<T>, accept: (value: T) => boolea
 
 test('a PTY has one VT state for human and program input, terminal resizing and late views', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-terminal-'))
-  const computer = new Computer(environment, clock)
+  const computer = new LocalComputerResource('computer', environment, clock)
   // A PTY carries bytes; one data event can combine or split separate writes.
   // Frame the fixture's logical messages without assuming OS chunk boundaries.
   const program = `if (!process.stdin.isTTY) throw Error('A real PTY is required'); process.stdin.setRawMode(true); process.stdout.write('\\x1b[2J\\x1b[3;5HREADY'); let pending = ''; process.stdin.on('data', x => { pending += x.toString(); let end; while ((end = pending.indexOf('\\n')) >= 0) { process.stdout.write('[' + pending.slice(0, end) + ']'); pending = pending.slice(end + 1); } }); setTimeout(()=>process.exit(0),15000)`
@@ -51,24 +52,25 @@ test('SIGKILL of the backend preserves the original process, filtered journal, I
   await custody.set('WITNESS', 'fixture-retained-secret', ['process'])
   const owners = join(directory, 'owners'), id = 'crash-witness'
   const launch = {command: process.execPath, args: ['-e', `require('fs').appendFileSync('starts','once\\n'); process.stdout.write('READY ' + process.env.KEY + '\\n'); process.stdin.on('data', x => {process.stdout.write(x); if(x.toString().includes('FINISH')) process.exit(0)}); setTimeout(()=>process.exit(2),20000)`], cwd: directory, timeout: 21000, bytes: 1048576}
-  const imports = {computer: pathToFileURL(resolve('components/computer/computer.ts')).href, clock: pathToFileURL(resolve('adapters/clock/system.ts')).href, vault: pathToFileURL(resolve('tests/fixtures/secrets.ts')).href}
+  const imports = {computer: pathToFileURL(resolve('components/computer/resource.ts')).href, clock: pathToFileURL(resolve('adapters/clock/system.ts')).href, vault: pathToFileURL(resolve('tests/fixtures/secrets.ts')).href}
   const backendPath = join(directory, 'backend.mjs')
-  await writeFile(backendPath, `import {Computer} from ${JSON.stringify(imports.computer)}; import {SystemClock} from ${JSON.stringify(imports.clock)}; import {SecretVault} from ${JSON.stringify(imports.vault)};
-const c = new Computer(${JSON.stringify(environment)},new SystemClock(),new SecretVault(${JSON.stringify(custody.directory)}),undefined,${JSON.stringify(owners)});
+  await writeFile(backendPath, `import {LocalComputerResource} from ${JSON.stringify(imports.computer)}; import {SystemClock} from ${JSON.stringify(imports.clock)}; import {SecretVault} from ${JSON.stringify(imports.vault)};
+const c = new LocalComputerResource('computer', ${JSON.stringify(environment)},new SystemClock(),new SecretVault(${JSON.stringify(custody.directory)}),undefined,${JSON.stringify(owners)});
 await c.own(${JSON.stringify(id)},${JSON.stringify(launch)},[{name:'KEY',secret:'WITNESS'}]); process.send({ready:true}); setInterval(()=>{},1000)`)
   const backend = fork(backendPath, [], {execArgv: [], stdio: ['ignore', 'ignore', 'inherit', 'ipc']})
-  let handle: Awaited<ReturnType<Computer['attach']>> | undefined
+  let handle: Awaited<ReturnType<LocalComputerResource['attach']>> | undefined
   t.after(async () => {if (backend.exitCode === null && backend.signalCode === null) backend.kill(); await handle?.stop(); await handle?.done; await rm(directory, {recursive: true, force: true})})
   await once(backend, 'message', {signal: AbortSignal.timeout(10000)})
   backend.kill('SIGKILL'); await once(backend, 'exit')
-  const replacement = new Computer(environment, clock, custody, undefined, owners)
+  const replacement = new LocalComputerResource('computer', environment, clock, custody, undefined, owners)
   handle = await replacement.attach(id)
   assert.match((await handle.read()).stdout, /READY \[secret withheld\]/)
+  await assert.rejects(new LocalComputerResource('replacement-installation', environment, clock, custody, undefined, owners).attach(id), /binding changed/)
   assert.equal(await readFile(join(directory, 'starts'), 'utf8'), 'once\n')
   await handle.write('AFTER_RESTART\n', false, AbortSignal.timeout(5000))
   await until(() => handle!.read(), page => page.stdout.includes('AFTER_RESTART'))
   await handle.write('FINISH\n', false, AbortSignal.timeout(5000)); await handle.done
-  await assert.rejects(new Computer({...environment, CHANGED: '1'}, clock, custody, undefined, owners).attach(id), /binding changed/)
+  await assert.rejects(new LocalComputerResource('computer', {...environment, CHANGED: '1'}, clock, custody, undefined, owners).attach(id), /binding changed/)
   const record = join(owners, address(id).slice(7), 'journal.json')
   const retained = await readFile(record, 'utf8')
   assert.equal(retained.includes('fixture-retained-secret'), false)
@@ -85,8 +87,8 @@ test('yielded command sessions recover their exact deadline and output cursor th
   const directory = await mkdtemp(join(tmpdir(), 'berry-session-recovery-'))
   await mkdir(join(directory, 'workspace'))
   const workspace = new Workspace(join(directory, 'workspace'))
-  const computer = () => new Computer(environment, clock, undefined, undefined, join(directory, 'owners'))
-  const first = new Processes(workspace, environment, clock, computer()), reopened = new Processes(workspace, environment, clock, computer())
+  const computer = () => new LocalComputerResource('computer', environment, clock, undefined, undefined, join(directory, 'owners'))
+  const first = new Processes(workspace, clock, computer()), reopened = new Processes(workspace, clock, computer())
   t.after(async () => {await reopened.close(); await first.close(); await workspace.close(); await rm(directory, {recursive: true, force: true})})
   const launched = await first.exec({command: process.execPath, args: ['-e', `process.stdout.write('READY\\n');process.stdin.on('data',x=>{process.stdout.write(x);process.exit(0)})`], timeout: 10000, yield_time_ms: 100},
     {id: 'original-session-call', signal: AbortSignal.timeout(15000)})
@@ -103,7 +105,7 @@ test('yielded command sessions recover their exact deadline and output cursor th
 
 test('an unavailable owner retains uncertainty and refuses input or a replacement launch', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-owner-unavailable-')), owners = join(directory, 'owners')
-  const computer = () => new Computer(environment, clock, undefined, undefined, owners)
+  const computer = () => new LocalComputerResource('computer', environment, clock, undefined, undefined, owners)
   const id = 'unavailable', original = computer()
   const launch = {command: process.execPath, args: ['-e', `process.stdout.write('ORIGINAL\\n');setTimeout(()=>process.exit(0),15000)`], cwd: directory, timeout: 16000, bytes: 65536}
   const processHandle = await original.own(id, launch)
@@ -124,7 +126,7 @@ test('an unavailable owner retains uncertainty and refuses input or a replacemen
 test('unattached command owners retain the eight-process admission bound across backend replacement', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-inherited-commands-')), owners = join(directory, 'owners')
   t.after(() => rm(directory, {recursive: true, force: true}))
-  const computer = new Computer(environment, clock, undefined, undefined, owners)
+  const computer = new LocalComputerResource('computer', environment, clock, undefined, undefined, owners)
   for (let index = 0; index < 8; index++) {
     const root = join(owners, address('command:' + index).slice(7))
     await mkdir(root, {recursive: true})
@@ -170,7 +172,7 @@ test('a journal replace waits out a held file within its bound and reports other
 // came back without `ready`. A read without a cursor is at the owner's own.
 test('an owned process is read at its current cursor while its output is being acknowledged', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-owner-cursor-')), owners = join(directory, 'owners')
-  const computer = new Computer(environment, clock, undefined, undefined, owners)
+  const computer = new LocalComputerResource('computer', environment, clock, undefined, undefined, owners)
   const handle = await computer.own('cursor-witness', {command: process.execPath, args: ['-e', `let n = 0; setInterval(() => process.stdout.write('line ' + (n++) + '\\n'), 10)`], cwd: directory, timeout: 20000, bytes: 65536})
   t.after(async () => {await handle.stop().catch(() => {}); await handle.done.catch(() => {}); await rm(directory, {recursive: true, force: true})})
   await handle.ready
@@ -192,7 +194,7 @@ test('an owned process is read at its current cursor while its output is being a
 test('a cursor given while a command ran stays readable after it exited', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-owner-cuts-')), owners = join(directory, 'owners')
   t.after(() => rm(directory, {recursive: true, force: true}))
-  const computer = new Computer(environment, clock, undefined, undefined, owners)
+  const computer = new LocalComputerResource('computer', environment, clock, undefined, undefined, owners)
   const program = `process.stdout.write('first\\n'); setTimeout(() => {process.stdout.write('second\\n'); setTimeout(() => process.stdout.write('third\\n'), 200)}, 600)`
   const handle = await computer.own('cut-witness', {command: process.execPath, args: ['-e', program], cwd: directory, timeout: 10000, bytes: 65536})
   await handle.ready
@@ -210,4 +212,31 @@ test('a cursor given while a command ran stays readable after it exited', async 
   assert.equal(text, 'first\nsecond\nthird\n', 'Reading on from the given cursor returns exactly the rest')
   assert.deepEqual({stdout: (await handle.read(cursor)).stdout, more: (await handle.read(cursor)).more}, {stdout: '', more: false})
   await assert.rejects(Promise.resolve().then(() => handle.read(cursor + 1000)), new RegExp(`no page at cursor ${cursor + 1000}\\. Its pages start at [0-9, ]+ and its output ends at ${cursor}`))
+})
+
+
+test('persistent owner retains uncertain sandbox allocation before a process handle exists', {skip: process.platform === 'win32'}, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-owner-sandbox-')), owners = join(directory, 'owners')
+  t.after(() => rm(directory, {recursive: true, force: true}))
+  await writeFile(join(directory, 'docker'), `#!${process.execPath}
+const args = process.argv.slice(2);
+if (args[0] === 'info') console.log(JSON.stringify({OSType: 'linux', MemoryLimit: true, PidsLimit: true, CpuCfsQuota: true}));
+else if (args[0] === 'image') console.log(JSON.stringify({Os: 'linux', Id: 'sha256:' + 'a'.repeat(64)}));
+else if (args[0] === 'create') console.log('controlled missing creation identity');
+else process.exitCode = 1;
+`, {mode: 0o700})
+  const sandbox = new DockerSandboxResource('sandbox', {image: 'sha256:' + 'a'.repeat(64), processes: 1},
+    {workspace: directory, environment: {PATH: directory, DOCKER_HOST: 'unix:///controlled-only-no-daemon.sock'}})
+  const computer = new LocalComputerResource('computer', environment, clock, undefined, sandbox, owners)
+  t.after(() => computer.close())
+  await assert.rejects(computer.own('uncertain-sandbox', {command: 'node', cwd: directory, timeout: 5000, bytes: 1024}), OwnerUnavailable)
+  const journal = await until(() => computer.inspect('uncertain-sandbox'), value => value?.finished === true)
+  assert.match(journal!.cleanupFailure!, /no acknowledged container identity/)
+  assert.equal(journal!.observation.state, 'unknown')
+  assert.throws(() => sandbox.reserve(), /capacity/)
+  const same = await computer.attach('uncertain-sandbox')
+  assert.equal((await same.read()).state, 'unknown')
+  await assert.rejects(same.done, /unconfirmed|unavailable|acknowledged/)
+  await assert.rejects(same.stop(), /unconfirmed|unavailable|acknowledged/)
+  assert.throws(() => sandbox.reserve(), /capacity/)
 })

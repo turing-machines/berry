@@ -1,8 +1,9 @@
 import type {ComponentManager, ComponentRequest, ComponentActivation, ComponentSnapshot, ComponentReview} from '../machine/components.ts'
+import {componentCapabilities} from '../machine/component-capabilities.ts'
 import type {Machine} from '../machine/machine.ts'
 import type {Clock} from '../machine/control/clock.ts'
 import {address, type Json} from '../machine/memory/value.ts'
-import type {Resource} from '../server/resource.ts'
+import type {HostChannel} from '../server/channel.ts'
 import type {ComponentProfile} from '../components/profile.ts'
 import type {MachinePermissions, PermissionSelection} from '../machine/permissions.ts'
 import {acquireComponent} from '../components/package.ts'
@@ -10,18 +11,18 @@ import {hasKeys, isObject} from '../utils/object.ts'
 
 // The authenticated administration adapter uses the machine's one installation
 // owner. Selecting infrastructure never grants its operations to an agent.
-export class ComponentAdministration implements Resource {
+export class ComponentAdministration implements HostChannel {
   readonly name = 'components'
   readonly #manager: ComponentManager
   readonly #machine: Machine
   readonly #clock: Clock
   readonly #profiles: readonly ComponentProfile[]
-  readonly #observe: (signal: AbortSignal) => Promise<ComponentActivation>
+  readonly #observe: (signal: AbortSignal, refresh?: string) => Promise<ComponentActivation>
   readonly #authority: MachinePermissions
   readonly #applied: PermissionSelection
   constructor(manager: ComponentManager, machine: Machine, clock: Clock, profiles: readonly ComponentProfile[],
     authority: MachinePermissions, applied: PermissionSelection,
-    observe: (signal: AbortSignal) => Promise<ComponentActivation>) {
+    observe: (signal: AbortSignal, refresh?: string) => Promise<ComponentActivation>) {
     this.#manager = manager; this.#machine = machine; this.#clock = clock
     this.#profiles = profiles; this.#observe = observe
     this.#authority = authority; this.#applied = applied
@@ -34,12 +35,16 @@ export class ComponentAdministration implements Resource {
   }
   async send(input: Json, signal: AbortSignal): Promise<Json> {
     signal.throwIfAborted()
+    if (isObject(input) && input.action === 'refresh-resources') {
+      if (!hasKeys(input, ['action', 'id']) || typeof input.id !== 'string' || !input.id) throw new Error('Refresh resources with {action: "refresh-resources", id}; this only observes the selected component and grants no use')
+      return await this.#observe(signal, input.id) as Json
+    }
     if (isObject(input) && input.action === 'permissions') {
       if (!hasKeys(input, ['action', 'version', 'permissions']) || !Number.isSafeInteger(input.version) || Number(input.version) < 0 || !Array.isArray(input.permissions))
         throw new Error('Select {action: "permissions", version, permissions}; read the current version first. Explicit authorization applies on the next host opening and does not change accepted call grants.')
       const selections = await this.#manager.list()
       const available = new Set([...this.#applied.permissions, ...this.#machine.targets.filter(target => target.kind === 'tool').map(target => target.id),
-        ...selections.flatMap(record => record.selection?.package.capabilities.map(name => record.selection!.package.release && !record.selection!.package.execution ? record.id + '.' + name : name) ?? [])])
+        ...selections.flatMap(record => record.selection ? componentCapabilities(record.selection.package, record.id) : [])])
       if (input.permissions.some(id => typeof id !== 'string' || !available.has(id))) throw new Error('Permission names an unknown capability; install its component before authorization')
       const selected = await this.#authority.select(Number(input.version), input.permissions as string[], signal)
       return {selected, applied: this.#applied, application: 'next-host-open'}

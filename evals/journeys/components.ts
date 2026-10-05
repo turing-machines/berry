@@ -6,14 +6,19 @@ import type {DesktopSession} from '../windows/session.ts'
 import type {ComponentSnapshot} from '../../machine/components.ts'
 import type {SecretsSnapshot} from '../../machine/secrets.ts'
 import {buildComposition} from '../../native/build.ts'
+import {isObject} from '../../utils/object.ts'
 
 export default async function run(session: DesktopSession) {
   await session.connectLocal()
   const read = () => session.api.resource('components', session.signal) as Promise<ComponentSnapshot>
   const initial = await read()
   assert.deepEqual((await session.api.info(session.signal)).agents, [], 'Initial credential setup requires an isolated machine with no prepared model agents')
-  assert.ok(['vault', 'computer', 'browser', 'mcp', 'mail', 'web', 'serper', 'anthropic', 'openrouter'].every(id => initial.selections.some(item => item.id === id)))
+  assert.ok(['vault', 'computer', 'browser', 'mcp', 'mail', 'web', 'serper', 'anthropic', 'openrouter', 'windows-audio'].every(id => initial.selections.some(item => item.id === id)))
   assert.ok(initial.activation.views.some(item => item.owner === 'browser' && item.available))
+  const audio = initial.activation.bindings.find(item => item.id === 'windows-audio')!
+  assert.equal(audio.status, 'ready')
+  assert.ok(Array.isArray(audio.resources))
+  assert.equal(audio.refreshableResources, true)
   await session.page.getByRole('button', {name: 'Settings', exact: true}).click()
   assert.deepEqual(await session.page.getByTestId('settings-tabs').getByRole('button').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))), ['General', 'Components', 'Secrets'])
   await session.page.getByRole('button', {name: 'Secrets', exact: true}).click()
@@ -32,6 +37,25 @@ export default async function run(session: DesktopSession) {
   await assert.rejects(access(join(custody, 'key')), {code: 'ENOENT'})
   await session.page.getByRole('button', {name: 'Components', exact: true}).click()
   assert.equal(await session.page.getByRole('button', {name: 'API keys & credentials', exact: true}).count(), 0)
+  await session.page.getByRole('button', {name: 'Configure windows-audio', exact: true}).click()
+  const audioSettings = session.page.getByTestId('component-windows-audio')
+  await session.expect(audioSettings.getByText('Berry Windows Audio', {exact: true})).toBeVisible()
+  await audioSettings.getByRole('button', {name: 'Refresh resources', exact: true}).click()
+  await session.expect(audioSettings.getByRole('button', {name: 'Refresh resources', exact: true})).toBeEnabled()
+  const deviceSnapshot = await read()
+  assert.deepEqual(deviceSnapshot.selections, initial.selections, 'Read-only device refresh does not rewrite installed configuration')
+  const devices = deviceSnapshot.activation.bindings.find(item => item.id === 'windows-audio')!.resources ?? []
+  for (const resource of devices) {
+    assert.ok('device' in resource)
+    assert.equal(resource.device.environment.kind, 'host')
+    assert.equal(resource.device.reference.component, 'windows-audio')
+    await session.expect(audioSettings.getByText(resource.device.observation.name, {exact: true})).toBeVisible()
+  }
+  // Package schemas contain fields literally named "secret". Retain the full
+  // snapshot as bytes, like the other management snapshots; secret-value
+  // detection still applies without replacing schema declarations by key name.
+  await session.evidence.save('device-ui', Buffer.from(JSON.stringify(deviceSnapshot)), 'application/json')
+  await session.page.getByRole('button', {name: 'Back to components', exact: true}).click()
   await session.page.getByRole('button', {name: 'Configure openrouter', exact: true}).click()
   const provider = session.page.getByTestId('component-openrouter')
   const setSecret = provider.getByRole('button', {name: 'Set secret', exact: true})
@@ -52,6 +76,19 @@ export default async function run(session: DesktopSession) {
   assert.equal(configured.activation.bindings.find(record => record.id === 'openrouter')!.appliedVersion,
     configured.selections.find(record => record.id === 'openrouter')!.version)
   assert.deepEqual((await session.api.info(session.signal)).agents.map(agent => agent.name).sort(), ['agent_builder', 'assistant'])
+  const audioSource = '---\nname: audio_sources\ndescription: Enumerate packaged audio inputs without opening a microphone\nlanguage: javascript\ntools: [windows-audio.devices]\n---\nexport default (_, tools) => tools["windows-audio.devices"]({})'
+  const audioContent = await session.api.admit(buildComposition([{path: 'audio_sources.md', content: audioSource}], 'audio_sources', [], ['windows-audio.devices']), session.signal)
+  const audioPrepared = await session.api.prepare(audioContent, ['windows-audio.devices'], session.signal)
+  const audioExecution = await session.api.invoke(audioPrepared.root, 'audio_sources', 'component-audio-sources', session.signal)
+  const audioObserved = await session.wait(() => session.api.inspect(audioExecution, session.signal), value => value.outcome !== null)
+  assert.equal(audioObserved.outcome?.status, 'completed')
+  assert.deepEqual(audioObserved.calls.map(call => call.target?.definition.name), ['windows-audio.devices'])
+  const audioValue = audioObserved.outcome!.content
+  assert.ok(isObject(audioValue))
+  assert.ok(Array.isArray(audioValue.devices))
+  assert.equal(audioValue.complete, true)
+  assert.equal(audioValue.component, 'windows-audio')
+  await session.evidence.json('audio-sources', {binding: audio, outcome: audioObserved.outcome})
   await session.page.getByRole('button', {name: 'Settings', exact: true}).click()
   await session.page.getByRole('button', {name: 'Components', exact: true}).click()
   await session.page.getByRole('button', {name: 'Agent access', exact: true}).click()
@@ -111,11 +148,11 @@ export default async function run(session: DesktopSession) {
   await session.evidence.save('removed', Buffer.from(JSON.stringify(removed)), 'application/json')
   let inferenceCalls = 0
   for (const instance of await session.api.instances(session.signal)) {
-    // This journey deliberately invoked the addresses program above. Its one
-    // asserted Mail call is not inference; every other idle instance stays empty.
-    if (instance.executionId !== execution && instance.executionId !== unavailable) inferenceCalls += (await session.api.inspect(instance.executionId, session.signal)).calls.length
+    // The two read-only probes above are not inference; every other idle
+    // application instance stays empty.
+    if (![execution, unavailable, audioExecution].includes(instance.executionId)) inferenceCalls += (await session.api.inspect(instance.executionId, session.signal)).calls.length
   }
   assert.equal(inferenceCalls, 0, 'Idle application instances must perform no model work')
   await session.evidence.json('result', {settingsApplied: true, removalRetained: true, originalOutcomeRetained: true,
-    permissionSelectionApplied: true, browserViewAvailable: true, credentialsConfigured: true, applyReopened: true, mailbox: 'fixture@example.com', inferenceCalls})
+    permissionSelectionApplied: true, browserViewAvailable: true, credentialsConfigured: true, applyReopened: true, audioSourcesObserved: true, deviceUiRefreshed: true, mailbox: 'fixture@example.com', inferenceCalls})
 }

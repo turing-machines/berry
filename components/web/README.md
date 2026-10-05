@@ -1,6 +1,10 @@
 
 # Web and search components
 
+Terminology alignment: 2026-10-05; see [Platform terminology](../../docs/TERMINOLOGY.md).
+The SearchResource migration in Gate 1C is a partial, unverified working draft.
+Earlier web witnesses below do not certify that new ownership boundary.
+
 `web_search`, `web_fetch` and `web_preview` are ordinary granted Tools.
 They return values; Control owns call admission, recording and recovery. They do
 not write directly to Memory, change an agent's context or introduce a scheduler.
@@ -29,11 +33,18 @@ both text and binary files. HTTP errors/challenges are never written as files.
 `format: media` returns native media parts; binary without it returns metadata.
 HEAD does not consume or save a body. There is no PDF/document parsing claim.
 
-SearchComponent owns the search Tool contract. SerperComponent is the shipped
-search implementation; WebComponent independently owns fetch and preview. Serper
-settings select a SecretVault name authorized for `search:<instance ID>`. Initial
+SearchComponent activates configured search access. The Gate 1C draft moves the
+semantic search contract to `machine/search.ts` and concrete requests/lifetime to
+SerperSearch or DuckDuckGoSearch in `search.ts`; the ordinary Tool projects that
+same owner. SerperComponent is the shipped installation; WebComponent independently
+owns fetch and preview. PublicHttp is a transport collaborator, not another
+installed component or a mandatory Resource. Serper settings select a machine
+secret reference authorized for `search:<instance ID>`, independent of the selected
+custody vendor. Initial
 `SERPER_API_KEY` values are imported once by production host setup. A missing
-credential reports failure before dispatch and never selects another vendor.
+credential reports failure before dispatch and never selects another vendor. The
+Gate 1C draft captures the credential revision on resource activation and checks
+it on dispatch; account continuity after a rotation is not thereby established.
 DuckDuckGoComponent is an explicitly installable distribution alternative.
 Its challenges or unexpected HTML are errors, not successful empty searches.
 Search snippets are discovery evidence; fetch sources to verify claims. Serper's

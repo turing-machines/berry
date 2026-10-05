@@ -13,7 +13,7 @@ import {Bindings} from '../machine/control/bindings.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import type {Binding} from '../machine/control/step.ts'
-import type {Resource} from '../server/resource.ts'
+import type {HostChannel} from '../server/channel.ts'
 
 const directory = mkdtempSync(join(tmpdir(), 'berry-scroll-ui-'))
 console.log(directory)
@@ -40,7 +40,7 @@ let lines = 40
 const changes = new EventEmitter()
 const output = () => ({items: [{id: 'output', name: 'Output feed', driver: 'process', desired: 'running', status: 'running',
   observation: {stdout: Array.from({length: lines}, (_, index) => `Output line ${index + 1}`).join('\n')}}]})
-const resource: Resource = {name: 'services', read: async () => output(),
+const resource: HostChannel = {name: 'services', read: async () => output(),
   send: async () => {lines += 40; changes.emit('change'); return output()},
   async *subscribe(signal) {
     const updates = on(changes, 'change', {signal})

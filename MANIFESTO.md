@@ -10,6 +10,8 @@ The [product frame](PRODUCT_FRAME.md) defines the intended user experience and
 the agent terminology used to describe it. [Direction](docs/DIRECTION.md) records
 the enduring environment we aim to build, the open-machine analogy, and the
 criteria for architectural and product decisions.
+The [platform dictionary](docs/TERMINOLOGY.md) owns precise entity meanings;
+the [documentation map](docs/README.md) identifies the contract for each boundary.
 
 ## What we are building
 
@@ -28,17 +30,18 @@ criteria for architectural and product decisions.
 
    The machine has its own identity, configuration, state, and resources. Its
    ports exchange text, structured data, images, audio, video, and supported
-   streams. Models are logical components of the machine; adapters connect
-   them to local inference or remote infrastructure.
+   streams. Installed provider components supply model resources backed by local
+   computation or remote infrastructure. The model, its access scope and the
+   installed implementation are distinct.
 
-3. **A machine is an assembly.** A machine is assembled from components:
-   - models of every class;
-   - tools that act on the world;
-   - channels that connect it to people and to the outside: chat, voice, mail,
-     camera, notifications.
+3. **A machine is an assembly.** A defining foundation is extended by configured
+   components that can supply model access, browsers, computer operations,
+   mail, devices and other capabilities. These are diverse resources and
+   operation contracts, not one universal Tool or device hierarchy.
 
-   A model is one kind of component. Components come from many vendors and are
-   replaced through declared contracts. A routine can run on an assembly that
+   Components come from many vendors and are replaced through declared contracts.
+   Component and Resource are separate roots: an implementation supplies access;
+   a resource identifies what is available to use. A routine can run on an assembly that
    meets its requirements. Behavioral suitability after a model change needs
    evaluation; a matching interface alone is insufficient.
 
@@ -55,8 +58,9 @@ criteria for architectural and product decisions.
    An installed agent, a concrete execution, a conversation, and a host resource
    have different lifetimes. Availability over months does not imply continuous
    inference or an endlessly renewed execution. The foundation is computation,
-   data, IO, events, and owned resources through adapters to existing host
-   mechanisms. [Resources](docs/RESOURCES.md) owns these requirements.
+   data, IO, events and operational access to host or external systems.
+   [Resources](docs/RESOURCES.md) owns the access abstraction;
+   [Lifecycles](docs/LIFECYCLES.md) distinguishes native work lifetimes.
 
 ## The center
 
@@ -82,7 +86,8 @@ criteria for architectural and product decisions.
    - resource reservations, deadlines, cancellation, and supervision;
    - recovery from recorded state, with explicit external uncertainty.
 
-   Credential handling belongs to adapters. Approval policies supply scoped
+   Credential custody and scoped use have explicit Secrets/integration owners.
+   Approval policies supply scoped
    authority; Control enforces it without inventing application policy.
 
    Everything that interprets meaning lives in models or in routines, never in the
@@ -98,7 +103,8 @@ criteria for architectural and product decisions.
 
 ## Truth and change
 
-9. **The history is the truth.** The machine records accepted execution in one
+9. **The history is the truth.** The machine records accepted execution and
+   State/domain changes in one
    append-only journal of atomic commits referencing content-addressed immutable
    values. Current execution state, windows and indexes are derived from that
    record and can be rebuilt. The history outlives every model, provider and
@@ -145,8 +151,8 @@ criteria for architectural and product decisions.
     identities have different purposes.
 
 13. **Who decides is separate from what acts.** A routine's decisions may come from
-    a model, from code or from a person. A person answering a question is a
-    component behind a channel, not a special case.
+    a model, from code or from a person. A person's answer enters through an
+    admitted input/interaction contract. The person is not an installed Component.
 
     Deterministic behavior and graphics can participate in an agent without
     requiring model calls for their ordinary operations. Component-internal
@@ -157,17 +163,21 @@ criteria for architectural and product decisions.
     models, and exact logic is written in real code. We do not invent a language
     inside configuration. Configuration is data, and nothing in it executes.
 
-15. **Capabilities are installed, not built into the machine.** They ship as
-    bundles of routines, code, tool definitions, interface assets and evals:
-    memory, reflection, mail, documents, a whole assistant. Compositions using
+15. **Extensions and behavior are installed through their own contracts.**
+    Component packages extend the machine's available implementations. Behavioral
+    bundles carry agents, workflows, libraries and content that use them. For
+    example, a mail component supplies account operations while a mail-handling
+    agent defines what to do with correspondence. History, Control and State
+    remain defining machine subsystems. Compositions using
     existing execution contracts require no core changes. A new interaction lifecycle needs its
     own justified contract. The personal assistant is the first working agent.
 
-    Build the startup bundle before loading its declared main entry. Its
+    Build and prepare startup software before selecting its declared public entry. Its
     behavior stays outside Control. The development agent uses the same build
     mechanism to create, test, install, and run further agents inside Berry.
     A bundle is separate from user history and data. [Bundles](docs/BUNDLES.md)
-    owns the requirements and current implementation gap.
+    owns content preparation and membership; [Components](docs/COMPONENTS.md)
+    owns extension management and activation.
 
 16. **Assemblies are declared and reconciled.** A machine is described by a
     declaration of its components, wiring, installed packages and rules.
@@ -189,8 +199,9 @@ criteria for architectural and product decisions.
     its measured result within that scope.
 
 18. **Neutral by construction.** No model, provider, harness or host is privileged.
-    Vendor harnesses and vendor agents are welcome as components behind our
-    tool definitions. Machine history is authoritative for accepted interactions
+    Components can integrate vendor harnesses and expose their supported access;
+    agents remain behavioral software regardless of who implemented their loop.
+    Machine history is authoritative for accepted interactions
     at its boundary. External harness state may be opaque; its persistence and
     recovery guarantees must be declared rather than assumed equivalent to
     native execution.
@@ -204,11 +215,13 @@ criteria for architectural and product decisions.
 
 19. **Open at the boundary.** We adopt the protocols the ecosystem already shares:
     for tools, for agent-to-agent exchange, for instructions and skills. Foreign
-    packages are accepted as input, sandboxed and under granted authority. We
+    packages use declared acquisition, trust and authority boundaries. Content
+    import does not execute it; trusted host code is not automatically sandboxed.
+    Isolation is a separate implementation guarantee. We
     compete on the machine, not on the wire.
 
     Documented extension contracts should let independent authors create agents,
-    libraries, and adapters. The user's environment should survive supported
+    libraries and component implementations. The user's environment should survive supported
     component changes and allow meaningful export under explicit contracts.
     Earn continued use through utility and reliability. The long-term aim of
     stable contracts does not freeze immature v1 forms or authorize rewriting

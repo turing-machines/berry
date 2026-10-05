@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import {join} from 'node:path'
 import {scenario} from '../scenario.ts'
 import {SecretVault} from '../../tests/fixtures/secrets.ts'
-import {InferenceClient, InferenceRefusal} from '../../components/model-server/client.ts'
-import {InferenceTranscription} from '../../components/model-server/transcription.ts'
+import {ModelServerClient} from '../../components/model-server/client.ts'
+import {ModelServerTranscription} from '../../components/model-server/transcription.ts'
+import {ModelCatalog} from '../../machine/models/catalog.ts'
 import {modelServerPackage} from '../../components/model-server/package.ts'
 import {TranscriptionProfile} from '../../components/model-server/profile.ts'
 import {readComponentPackage} from '../../components/package.ts'
@@ -27,17 +28,23 @@ export default scenario({id: 'model-server', version: '1', boundary: 'contract',
       if (mode === 'missing') throw new Error('Connection closed after submission')
       return Response.json({model: 'speech', revision: 'v1', operation: 'transcription', output: {samples: mode === 'invalid' ? 321 : 320, text: 'Controlled transcript'}, usage: {audioSeconds: 0.02}})
     }
-    const transcription = new InferenceTranscription(new InferenceClient({url, secret: 'MODEL'}, vault, request), 'speech', 'v1')
-    await assert.rejects(transcription.transcribe('AA==', context.signal), InferenceRefusal)
+    const transcription = new ModelServerTranscription('server', 'speech',
+      new ModelServerClient({url, secret: 'MODEL'}, vault, (await vault.use('MODEL', url)).version, request), 'speech', 'v1')
+    context.defer('transcription resource', async () => transcription.close())
+    const binding = new ModelCatalog([transcription]).bindings[0]!
+    assert.ok('tool' in binding)
+    const transcribe = (pcm16: string) => binding.tool.execute({pcm16}, {id: 'transcription-' + mode, signal: context.signal})
+    assert.deepEqual(await transcribe('AA=='), {isError: true, content: {error: {type: 'invalid_audio',
+      message: 'Supply one nonempty mono PCM16 segment of at most 15 seconds at 16000 Hz; segment longer recordings in the composition'}}})
     assert.equal(catalogs, 0)
-    mode = 'changed'; await assert.rejects(transcription.transcribe(pcm16, context.signal), /no computation was submitted/)
+    mode = 'changed'; assert.match(JSON.stringify((await transcribe(pcm16)).content), /no computation was submitted/)
     assert.equal(submissions.length, 0)
-    mode = 'ready'; assert.deepEqual(await transcription.transcribe(pcm16, context.signal), {model: 'speech', revision: 'v1', samples: 320, text: 'Controlled transcript'})
-    mode = 'invalid'; await assert.rejects(transcription.transcribe(pcm16, context.signal), /did not match the submitted segment/)
-    mode = 'missing'; await assert.rejects(transcription.transcribe(pcm16, context.signal), /computation may have run/)
+    mode = 'ready'; assert.deepEqual(await transcribe(pcm16), {isError: false, content: {model: 'speech', revision: 'v1', samples: 320, text: 'Controlled transcript', usage: {audioSeconds: 0.02}}})
+    mode = 'invalid'; await assert.rejects(transcribe(pcm16), /did not match the submitted segment/)
+    mode = 'missing'; await assert.rejects(transcribe(pcm16), /computation may have run/)
     assert.equal(submissions.length, 3)
     await vault.remove('MODEL')
-    await assert.rejects(transcription.transcribe(pcm16, context.signal)); assert.equal(submissions.length, 3)
+    assert.equal((await transcribe(pcm16)).isError, true); assert.equal(submissions.length, 3)
     const program = buildDirectory({type: 'directory', children: [{name: 'server.py', value: {type: 'file', executable: false, blob: Buffer.from('raise RuntimeError("Controlled declaration")').toString('base64')}}]})
     for (const [name, runtime] of [['process', program], ['container', {image: 'sha256:' + 'a'.repeat(64)}]] as const) {
       const bytes = modelServerPackage(runtime, [{capability: 'transcribe', model: 'speech', revision: 'v1'}])

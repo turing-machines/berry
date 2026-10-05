@@ -11,7 +11,7 @@ export interface Storage {
 }
 export type Draft = Readonly<{ text: string; attachments: readonly Part[] }>
 type Pending = Readonly<{ id: string; content: Json }>
-type Saved = Readonly<{ executionId?: string | undefined; draft: Draft; pending?: Pending | undefined }>
+type Saved = Readonly<{ generation?: number; executionId?: string | undefined; draft: Draft; pending?: Pending | undefined }>
 export type ResponseSource=Readonly<{executionId:string;recordId:string}>
 // A progress message groups the lines that connected work reported through the
 // conversation's port: the builder's commentary, not the assistant's answer.
@@ -120,6 +120,63 @@ export class Conversation {
     return write
   }
 
+  #decode(text: string | null): Saved {
+    const saved = text === null ? {draft: empty} : JSON.parse(text) as Saved
+    if (!saved || !saved.draft || typeof saved.draft.text !== 'string' || !Array.isArray(saved.draft.attachments)
+      || saved.executionId !== undefined && typeof saved.executionId !== 'string'
+      || saved.generation !== undefined && (!Number.isSafeInteger(saved.generation) || saved.generation < 0)
+      || saved.pending !== undefined && (typeof saved.pending.id !== 'string' || !Object.hasOwn(saved.pending, 'content')))
+      throw new Error('Saved conversation could not be read')
+    return saved
+  }
+
+  #current(saved: Saved, generation: number): boolean {
+    if (saved.generation !== undefined) return saved.generation === generation
+    const sequence = saved.executionId?.split('/execution/')[1]
+    return generation === 0 || sequence !== undefined && Number(sequence) > generation
+  }
+
+  async #belongs(executionId: string, instanceId: string, signal: AbortSignal): Promise<boolean> {
+    try {
+      const chain = await this.#chain(await this.#api.inspect(executionId, signal), signal)
+      return chain[0]!.id === instanceId
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) return false
+      throw error
+    }
+  }
+
+  async #draft(scope: string, agent: Agent, instance: Instance | undefined, generation: number, signal: AbortSignal,
+    opened: boolean, startup: boolean): Promise<{key: string; saved: Saved; transferred?: string}> {
+    const launcher = `${scope}/agents/${agent.id}`, key = instance ? `${scope}/instances/${instance.id}` : launcher
+    if (key === this.#key) return {key, saved: this.#current(this.#saved, generation) ? this.#saved : {draft: empty}}
+    const text = await this.#storage.read(key)
+    signal.throwIfAborted()
+    if (text !== null) {
+      const saved = this.#decode(text)
+      if (!this.#current(saved, generation)) return {key, saved: {draft: empty}}
+      if (instance && saved.executionId !== undefined && !await this.#belongs(saved.executionId, instance.id, signal))
+        throw new Error('Saved conversation belongs to another instance; its draft and pending input were not changed')
+      return {key, saved}
+    }
+    for (const source of instance ? [launcher, scope] : startup ? [scope] : []) {
+      const original = source === this.#key ? JSON.stringify(this.#saved) : await this.#storage.read(source)
+      signal.throwIfAborted()
+      if (original === null) continue
+      let saved = this.#decode(original)
+      if (!this.#current(saved, generation)) continue
+      const belongs = instance ? saved.executionId !== undefined ? await this.#belongs(saved.executionId, instance.id, signal)
+        : source === launcher && opened : saved.executionId === undefined
+      signal.throwIfAborted()
+      if (!belongs) continue
+      // Edits may continue while reconnecting to this same owner. A storage
+      // snapshot taken before lineage observation must not erase those edits.
+      if (source === this.#key) saved = this.#saved
+      return {key, saved, transferred: source}
+    }
+    return {key, saved: {draft: empty}}
+  }
+
   async connect(open = false): Promise<void> {
     this.#livePresentations.clear()
     this.#lifetime.abort()
@@ -161,55 +218,24 @@ export class Conversation {
         void this.#observeAgents(lifetime.signal)
         return
       }
-      this.#selected = instance?.id ?? agent.id
-      // Before launch a draft belongs to the launcher entry. Once launched,
-      // the initial execution owns it, including after update or removal.
-      const pendingKey = `${scope}/agents/${agent.id}`
-      let key = instance ? `${scope}/instances/${instance.id}` : pendingKey
-      let text = await this.#storage.read(key)
-      let restoredKey: string | undefined
-      // Older clients stored startup work under the machine key. Recover only
-      // a draft whose recorded execution belongs to this exact retained chain;
-      // current startup selection and routine identity cannot prove ownership.
-      if (text === null) for (const candidate of instance ? [pendingKey, scope] : [scope]) {
-        const previous = await this.#storage.read(candidate)
-        if (previous === null) continue
-        const saved = JSON.parse(previous) as Saved
-        let matches = !instance && agent.id === info.entry && saved.executionId === undefined
-        if (instance && typeof saved.executionId === 'string'
-          && Number(saved.executionId.split('/execution/')[1]) > info.generation) {
-          let id = saved.executionId
-          const seen = new Set<string>()
-          for (;;) {
-            if (id === instance.id || id === instance.executionId) {matches = true; break}
-            if (seen.has(id)) throw new Error('Saved conversation history did not advance')
-            seen.add(id)
-            const execution = await this.#api.inspect(id, lifetime.signal)
-            if (!execution.previousExecutionId) break
-            id = execution.previousExecutionId
-          }
-        }
-        if (matches) {text = previous; restoredKey = candidate; break}
-      }
-      const saved = text === null ? { draft: empty } : JSON.parse(text) as Saved
-      if (!saved.draft || typeof saved.draft.text !== 'string' || !Array.isArray(saved.draft.attachments)
-        || saved.executionId !== undefined && typeof saved.executionId !== 'string'
-        || saved.pending !== undefined && (typeof saved.pending.id !== 'string' || !Object.hasOwn(saved.pending, 'content'))) throw new Error('Saved conversation could not be read')
-      lifetime.signal.throwIfAborted()
-      this.#key = key
-      // Execution identities never repeat across reset. Drop the prior local
-      // draft/receipt when its execution predates the retained machine origin.
-      const sequence = saved.executionId?.split('/execution/')[1]
-      this.#saved = info.generation > 0 && (sequence === undefined || Number(sequence) <= info.generation) ? { draft: empty } : saved
-      const id = instance?.executionId ?? (agent.conversation ? agent.executionId ?? (open && agent.available ? await this.#api.openAgent(agent.id, lifetime.signal) : undefined) : undefined)
+      let id = instance?.executionId ?? (agent.conversation ? agent.executionId ?? (open && agent.available ? await this.#api.openAgent(agent.id, lifetime.signal) : undefined) : undefined)
       if (id && !instance) {
         instances = await this.#api.instances(lifetime.signal)
-        instance = instances.find(item => item.executionId === id)
+        instance = instances.find(item => item.executionId === id || item.id === id)
+        if (!instance) {
+          const chain = await this.#chain(await this.#api.inspect(id, lifetime.signal), lifetime.signal)
+          instance = instances.find(item => item.id === chain[0]!.id)
+        }
+        if (!instance) throw new Error('Opened agent instance was not found; no draft or pending input was moved')
+        id = instance.executionId
       }
       lifetime.signal.throwIfAborted()
-      if (instance) key = `${scope}/instances/${instance.id}`
-      this.#key = key
-      this.#saved = { ...this.#saved, executionId: id }
+      const held = await this.#draft(scope, agent, instance, info.generation, lifetime.signal, open && selected === agent.id, agent.id === info.entry)
+      lifetime.signal.throwIfAborted()
+      const saved = held.key === this.#key && this.#current(this.#saved, info.generation) ? this.#saved : held.saved
+      this.#selected = instance?.id ?? agent.id
+      this.#key = held.key
+      this.#saved = {...saved, generation: info.generation, executionId: id}
       await this.#write(`${scope}/selected-agent`, this.#selected)
       lifetime.signal.throwIfAborted()
       this.#cursor = 0
@@ -219,9 +245,10 @@ export class Conversation {
         resources: info.resources ?? [], entry: info.entry, agents: info.agents, instances, instanceId: instance?.id, agentId: agent.id, executionId: id, execution: undefined, messages: [], preview: '', selecting: false,
         draft: this.#saved.draft, pending: this.#saved.pending, sending: false })
       await this.#save()
-      if (restoredKey && restoredKey !== key) await this.#write(restoredKey, JSON.stringify({draft: empty}))
-      if (key !== pendingKey && (instance?.id === agent.instanceId || selected === agent.id))
-        await this.#write(pendingKey, JSON.stringify({draft: empty}))
+      lifetime.signal.throwIfAborted()
+      // Retire only a source actually transferred after verifying its owner,
+      // and only after the complete destination record is durable.
+      if (held.transferred) await this.#write(held.transferred, JSON.stringify({draft: empty, generation: info.generation}))
       lifetime.signal.throwIfAborted()
       if (id) {
         const execution = await this.#api.inspect(id, lifetime.signal)
@@ -364,9 +391,18 @@ export class Conversation {
   async send(): Promise<void> {
     let id = this.#snapshot.executionId
     const agent = selectedAgent(this.#snapshot)
-    if (!agent?.conversation || !agent.available || this.#snapshot.status !== 'connected' || this.#snapshot.sending) return
+    if (!agent?.conversation || !agent.available || this.#snapshot.status !== 'connected' || this.#snapshot.sending || this.#snapshot.selecting) return
     if ('acceptsInput' in agent && !agent.acceptsInput) {
       this.#publish({error: agent.reason ?? 'This instance cannot accept input'})
+      return
+    }
+    if (!this.#snapshot.instanceId) {
+      if (!this.#saved.pending && !this.#saved.draft.text.trim() && !this.#saved.draft.attachments.length) return
+      // Opening selects the same instance-owned draft path used by every other
+      // entry point before any message identity is persisted or dispatched.
+      this.#publish({selecting: true})
+      await this.connect(true)
+      if (this.#snapshot.instanceId && this.#snapshot.agentId === agent.id) await this.send()
       return
     }
     const signal = this.#lifetime.signal
@@ -384,7 +420,7 @@ export class Conversation {
       // Persist the original identity before sending; an acknowledgement may be lost.
       await this.#save()
       signal.throwIfAborted()
-      id ??= await this.#api.openAgent(agent.id, signal)
+      if (!id) throw new Error('Opened conversation has no execution identity')
       signal.throwIfAborted()
       let execution = await this.#api.inspect(id, signal)
       const seen = new Set<string>()
@@ -467,15 +503,21 @@ export class Conversation {
     } catch (error) { if (!signal.aborted) this.#publish({ error: errorText(error) }) }
   }
 
-  async #history(execution: Execution, signal: AbortSignal): Promise<void> {
-    const previous: string[] = [], seen = new Set([execution.id])
+  async #chain(execution: Execution, signal: AbortSignal): Promise<readonly Execution[]> {
+    const chain = [execution], seen = new Set([execution.id])
     while (execution.previousExecutionId) {
       const id = execution.previousExecutionId
       if (seen.has(id)) throw new Error('Conversation history contains a cycle')
-      seen.add(id); previous.push(id)
+      seen.add(id)
       execution = await this.#api.inspect(id, signal)
+      signal.throwIfAborted()
+      chain.push(execution)
     }
-    for (const id of previous.reverse()) {
+    return chain.reverse()
+  }
+
+  async #history(execution: Execution, signal: AbortSignal): Promise<void> {
+    for (const {id} of (await this.#chain(execution, signal)).slice(0, -1)) {
       this.#cursor = 0
       for (;;) {
         const page = await this.#api.read(id, this.#cursor, signal)

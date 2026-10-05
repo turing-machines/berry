@@ -1,12 +1,28 @@
 # Local model server component package
 
+Terminology alignment: 2026-10-05. The installed package, configured service,
+model-access resource and accepted transcription call are separate identities
+under [Platform terminology](../../docs/TERMINOLOGY.md). This server does not
+install an agent; an ASR agent is behavioral bundle content using its capability.
+
 `service/` is a standalone Python 3.12 service. It owns model configuration, artifact
 validation, loading, supported backend implementations, batching and capacity.
 `client.ts` owns the shared HTTP protocol; `transcription.ts` implements the
 finite transcription capability. The client contains no Parakeet decoder or
 model-loading configuration. `profile.ts` binds the supported transcription
-operation; the ordinary `PackageComponent` owns its installation. No dependency
-on the protected legacy tree exists.
+operation; the ordinary `PackageComponent` activates the selected package, while
+ComponentManager owns persisted installation intent and Services owns service
+intent. No dependency on the protected legacy tree exists.
+
+`ModelServerTranscription` extends `TranscriptionResource`, which specializes
+`ModelResource`. It owns the scoped client and exact model revision. The profile
+contributes that object; ModelCatalog publishes its sole authorized, metered Tool
+binding. Ordinary code and a model-offered Tool share that binding and Usage.
+Reported audio seconds are retained; unsupported or absent prices remain unpriced.
+Native prompt routines still use generation/classification semantics; finite ASR
+is an ordinary Tool, not a new routine kind. `inference.transcription.v1` is the
+retained profile ID, not an InferenceComponent family. Further operations follow the single
+[capability plan](../../docs/CAPABILITY_COMPOSITION.md#resource-migration-order).
 
 Configure the server with `INFERENCE_CONFIG`, a JSON object with a `models` list.
 Each entry has `id`, `backend`, backend-owned `options`, and `capacity` with
@@ -34,7 +50,9 @@ The authenticated API is:
 
 Transcription accepts one canonical base64 PCM16 segment: signed little-endian,
 mono, 16000 Hz, at most 15 seconds. It returns the original sample count and text.
-Segmentation and longer workflows belong to compositions. HTTP request and
+Segmentation and longer workflows belong to behavior composed inside an agent
+bundle and executed through Control. Microphone/device capture is a separate
+resource/use contract and is not delivered by this finite HTTP operation. HTTP request and
 response bodies are bounded. Cancellation removes queued work; running work
 retains capacity until the backend finishes. Neither side automatically replays
 an inference after a lost response.
@@ -61,6 +79,13 @@ the published checkpoint digest, loads the real CPU backend through the server
 lifespan, submits one second of silence and closes it. It proves loading and
 finite computation, not recognition quality. Serialize this heavy test with the
 repository's `eval-laptop` resource lease.
+
+The [native audio evaluation](../../evals/README.md#native-audio-and-local-asr)
+additionally starts this actual service in an isolated trial, feeds known speech
+through real ALSA and the reusable capture/transcription composition, and grades
+retained PCM and transcript independently. It selects CPU inference and exact
+artifacts explicitly. Its single English excerpt is not a representative ASR
+benchmark, hardware acceptance, container installation or a streaming profile.
 
 ## Build and install
 
@@ -126,12 +151,15 @@ refuses this independent container driver rather than bypassing that policy.
 Remote engines and multi-host scheduling are outside this driver contract.
 
 Reopen the machine to apply the installation. The selected service is started
-by existing Services; a connection checks the exact ready model and operation
+by existing Services; an operation checks the exact ready model and operation
 before each inference. `speech_home.transcribe` becomes available for an agent's
 explicit preparation grants. Selecting it gives no additional rights to old
 agents. Use Settings → Agent access to authorize the installed capability, then
 reopen before preparing an agent. Authorization and installation have separate
 State versions; old accepted work retains its grants.
+Server catalog observations describe models already available to that service;
+they neither publish remote models nor grant access. A successful `/ready` or
+component binding does not establish recognition quality.
 Two instances use distinct service identities and settings. Removing or
 disabling the instance takes effect on reopen and preserves data and historical
 observations. An unconfirmed process loss never authorizes inference replay.

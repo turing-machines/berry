@@ -20,6 +20,10 @@ models:
 entry: assistant
 startup: true
 permissions:
+  - windows-audio.devices
+  - windows-audio.capture
+  - alsa-audio.devices
+  - alsa-audio.capture
   - openrouter-gpt-6-sol
   - openrouter-gpt-6-sol-stream
   - web_search
@@ -109,6 +113,10 @@ limits:
   concurrency: 2
   timeout: 86400000
 capabilities:
+  - windows-audio.devices
+  - windows-audio.capture
+  - alsa-audio.devices
+  - alsa-audio.capture
   - web_search
   - web_fetch
   - web_preview
@@ -186,6 +194,10 @@ packages:
       computer: computer
   - package: berry/resend@2
   - package: berry/playwright-browser@1
+  - package: berry/windows-audio@2
+    platforms: [win32]
+  - package: berry/alsa-audio@1
+    platforms: [linux]
   - package: berry/web@2
   - package: berry/serper@1
   - package: berry/anthropic@2

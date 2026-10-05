@@ -8,15 +8,17 @@ import {address, type Json} from '../../machine/memory/value.ts'
 import {isReference, reference} from '../../machine/memory/memory.ts'
 import {isObject} from '../../utils/object.ts'
 import {Refusal, type Workspace} from '../../adapters/workspace/workspace.ts'
-import type {ProcessHandle} from './contract.ts'
-import type {Computer} from './computer.ts'
-import {validateEnvironment, type Environment} from '../../adapters/secrets/environment.ts'
+import type {ProcessHandle} from '../../machine/computer.ts'
+import type {LocalComputerResource} from './resource.ts'
+import {validateEnvironment} from '../../adapters/secrets/environment.ts'
+import type {Environment} from '../../machine/secrets.ts'
 import {commandProperties} from './tools.ts'
 import {directoryBundleLimits} from '../../adapters/workspace/directory.ts'
 import {materializeProgram, programEntry} from '../../adapters/workspace/program.ts'
 import {Pty} from './pty.ts'
 import {terminalView} from './terminal.ts'
 import {OwnerUnavailable} from './owner.ts'
+import {SandboxUncertain} from '../sandbox/contract.ts'
 import {dirname} from 'node:path'
 
 import {instancePresentation, type HostedServiceDriver} from '../../machine/service-driver.ts'
@@ -45,9 +47,9 @@ export class ProcessServiceDriver implements HostedServiceDriver {
   readonly #content: Pick<ComponentContent, 'export'>
   readonly #clock: Clock
   readonly #workspace: Workspace
-  readonly #computer: Computer
+  readonly #computer: LocalComputerResource
   #connections: ServiceConnectionAccess | undefined
-  constructor(content: Pick<ComponentContent, 'export'>, clock: Clock, workspace: Workspace, computer: Computer, grants?: readonly string[]) {
+  constructor(content: Pick<ComponentContent, 'export'>, clock: Clock, workspace: Workspace, computer: LocalComputerResource, grants?: readonly string[]) {
     this.#content = content; this.#clock = clock; this.#workspace = workspace; this.#computer = computer
     this.definition = {...native, description: native.description.replace('This is trusted host code, not a sandbox.', computer.description)}
     this.version = address({implementation: 'process-service-v2', workspace: workspace.version, computer: computer.version, durable: computer.durable, grants: grants ?? null, bytes: processIOBytes, inputBytes: processIOBytes, diagnostics: 1024, io: true, definition: native})
@@ -111,7 +113,7 @@ export class ProcessServiceDriver implements HostedServiceDriver {
       }, done: process.done.then(async () => {
         const result = await process.read()
         if (result.reason || result.exitCode !== 0 || result.truncated) throw new Error(result.reason ?? (result.truncated ? 'Service output limit reached' : `Service exited with ${result.signal ?? result.exitCode}`))
-      }).catch(error => {if (error instanceof OwnerUnavailable) throw new ServiceUncertain(error.message); throw error}).finally(cleanup),
+      }).catch(error => {if (error instanceof OwnerUnavailable || error instanceof SandboxUncertain) throw new ServiceUncertain(error.message); throw error}).finally(cleanup),
         close: async () => {try {await terminal?.close(); await process.stop(); await process.done} finally {await cleanup?.()}}}
       if (accepting && args.recipient && !process.finished) this.#connection().attach(id, handle.io!, signal, args.recipient)
       return handle
@@ -178,7 +180,7 @@ export class ProcessServiceDriver implements HostedServiceDriver {
       ...(program ? {program: program.directory} : {}), ...(args.terminal ? {terminal: args.terminal} : {})}, args.environment,
       signal, program ? dirname(program.directory) : undefined)
     } catch (error) {
-      if (error instanceof OwnerUnavailable) throw new ServiceUncertain(error.message)
+      if (error instanceof OwnerUnavailable || error instanceof SandboxUncertain) throw new ServiceUncertain(error.message)
       await program?.close(); throw error
     }
     return this.#handle(id, configuration, signal, process, this.#computer.durable ? undefined : program?.close)

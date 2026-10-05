@@ -7,10 +7,16 @@ import {mkdtempSync, mkdirSync, rmSync, readFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {PublicHttp, publicAddress, webFailure, type WebReader, type WebResponse, WebError} from '../adapters/http/client.ts'
-import {DuckDuckGoSearch, SerperSearch, duckResults} from '../components/web/search.ts'
+import {DuckDuckGoSearch, SerperSearch, duckResults, searchBinding} from '../components/web/search.ts'
+import {DuckDuckGoComponent, SerperComponent} from '../components/web/search-component.ts'
+import {Resource} from '../machine/resource.ts'
+import {SearchResource} from '../machine/search.ts'
+import {Component, ComponentScope} from '../machine/component.ts'
+import {ComponentManager} from '../machine/components.ts'
+import {MemoryStore} from '../adapters/stores/memory.ts'
+import {SystemClock} from '../adapters/clock/system.ts'
 import {readableHTML, pageMetadata} from '../components/web/html.ts'
 import {LinkPreviews} from '../components/web/preview.ts'
-import {SearchComponent} from '../components/web/search-component.ts'
 import {webTools, webLimits} from '../components/web/tools.ts'
 import {Workspace} from '../adapters/workspace/workspace.ts'
 import {compose} from '../composition/compose.ts'
@@ -29,14 +35,7 @@ const directory = (t: TestContext): string => {
   const path = mkdtempSync(join(tmpdir(), 'berry-web-'))
   t.after(() => rmSync(path, {recursive: true, force: true})); return path
 }
-const bindings = (http: WebReader, workspace?: Workspace) => {
-  class ControlledSearch extends SearchComponent {
-    readonly provider = 'duckduckgo'
-    readonly #search = new DuckDuckGoSearch(http)
-    search(query: string, limit: number, signal: AbortSignal) {return this.#search.search(query, limit, signal)}
-  }
-  return [...webTools(http, workspace), ...new ControlledSearch('search').start().bindings!]
-}
+const bindings = (http: WebReader, workspace?: Workspace) => [...webTools(http, workspace), searchBinding(new DuckDuckGoSearch('search', http))]
 async function call(http: WebReader, name: string, args: Json, workspace?: Workspace) {
   const binding = bindings(http, workspace).find(item => item.id === name)!
   assert.ok('tool' in binding)
@@ -121,18 +120,93 @@ test('downloads use existing workspace publication, exact bytes and version conf
 })
 
 const searchHTML = '<div class="result"><a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fone">First <b>result</b></a><a class="result__snippet">Some &amp; useful text</a></div>'
+test('search resources pin supplier and credential revisions without retrying a changed or absent credential', async () => {
+  let version = 'one', requests = 0
+  const destinations: string[] = []
+  const custody = {version: 'namespace', async use(_name: string, destination: string) {
+    destinations.push(destination); return {value: 'controlled-search-key', version}
+  }}
+  const http: WebReader = {async read() {requests++; return reply('{"organic":[]}', 'application/json')}}
+  const resource = new SerperSearch('serper', http, {secret: 'KEY', custody, version})
+  const repeated = new SerperSearch('serper', http, {secret: 'KEY', custody, version})
+  const another = new SerperSearch('another', http, {secret: 'KEY', custody, version})
+  assert.ok(resource instanceof Resource && resource instanceof SearchResource)
+  assert.equal(resource instanceof Component, false)
+  assert.equal(resource.identity, repeated.identity)
+  assert.notEqual(resource.identity, another.identity)
+  assert.deepEqual(resource.interfaces, [{name: 'berry.search', version: 1}])
+  assert.ok(Object.isFrozen(resource.interfaces) && Object.isFrozen(resource.interfaces[0]))
+  const original = searchBinding(resource)
+  assert.ok('tool' in original)
+  assert.equal(original.tool.recover, undefined, 'No hidden retry of a charged request')
+  assert.equal((await original.tool.execute({query: 'test'}, {id: 'search-original', signal: signal()})).isError, false)
+  version = 'two'
+  const refused = await original.tool.execute({query: 'test'}, {id: 'search-stale', signal: signal()})
+  assert.equal(refused.isError, true)
+  assert.match(JSON.stringify(refused.content), /credential changed/)
+  assert.equal(requests, 1)
+  const updated = new SerperSearch('serper', http, {secret: 'KEY', custody, version})
+  assert.notEqual(updated.identity, resource.identity)
+  assert.notEqual(searchBinding(updated).version, original.version)
+  await updated.search('test', 1, signal())
+  assert.equal(requests, 2)
+  const absent = new SerperSearch('serper', http)
+  await assert.rejects(absent.search('test', 1, signal()), /not configured/)
+  assert.equal(requests, 2)
+  assert.deepEqual(destinations, ['search:serper', 'search:serper', 'search:serper'])
+  assert.doesNotMatch(JSON.stringify([resource.identity, original.version, refused]), /controlled-search-key/)
+  for (const search of [resource, repeated, another, updated, absent]) search.close()
+})
+
+test('closing search access cancels in-flight requests and refuses later dispatch without deleting provider data', async () => {
+  let requests = 0
+  const dispatched = Promise.withResolvers<void>()
+  const http: WebReader = {read(_url, _max, requestSignal) {
+    requests++; dispatched.resolve()
+    return new Promise((_resolve, reject) => requestSignal.addEventListener('abort', () => reject(requestSignal.reason), {once: true}))
+  }}
+  const resource = new DuckDuckGoSearch('search', http)
+  const pending = resource.search('test', 1, signal())
+  await dispatched.promise
+  resource.close()
+  await assert.rejects(pending, /closed/)
+  await assert.rejects(resource.search('test', 1, signal()), /closed/)
+  assert.equal(requests, 1)
+})
+
+test('search components contribute the actual resource used by their binding and scope cleanup', async t => {
+  const machine = await compose(new MemoryStore(), [], 1)
+  t.after(() => machine.close())
+  const manager = new ComponentManager(machine.state!, [DuckDuckGoComponent.package, SerperComponent.package])
+  const selected = await manager.select('duckduckgo', 0, {package: 'duckduckgo', revision: '1', enabled: true})
+  const host = {clock: new SystemClock(), environment: {}}
+  const component = new DuckDuckGoComponent(host, selected), scope = new ComponentScope([component])
+  const contribution = await scope.activate(component)
+  assert.equal(contribution.resources![0], component.resource)
+  assert.equal(contribution.bindings![0]!.version, searchBinding(component.resource).version)
+  await scope.close()
+  await assert.rejects(component.resource.search('test', 1, signal()), /closed/)
+  const serper = new SerperComponent(host, await manager.select('serper', 0, {package: 'serper', revision: '1', enabled: true}))
+  const missing = await serper.start()
+  assert.equal(missing.resources![0], serper.resource)
+  const binding = missing.bindings![0]!
+  assert.ok('tool' in binding)
+  assert.equal((await binding.tool.execute({query: 'test'}, {id: 'missing-key', signal: signal()})).isError, true)
+  await serper.close()
+})
+
 test('search providers normalize results and refuse challenges/malformed replies without credential disclosure or fallback', async () => {
   assert.deepEqual(duckResults(searchHTML + searchHTML, 10), [{title: 'First result', url: 'https://example.com/one', snippet: 'Some & useful text'}])
-  assert.equal((await new DuckDuckGoSearch(reader(reply(searchHTML))).search('test', 10, signal())).results.length, 1)
-  await assert.rejects(new DuckDuckGoSearch(reader(reply('<form id="challenge-form">', 'text/html', 202))).search('test', 10, signal()), /challenge/)
-  await assert.rejects(new DuckDuckGoSearch(reader(reply('unexpected'))).search('test', 10, signal()), /no recognized/)
-  assert.deepEqual((await new DuckDuckGoSearch(reader(reply('<div class="no-results">Nothing</div>'))).search('test', 10, signal())).results, [])
+  assert.equal((await new DuckDuckGoSearch('search', reader(reply(searchHTML))).search('test', 10, signal())).results.length, 1)
+  await assert.rejects(new DuckDuckGoSearch('search', reader(reply('<form id="challenge-form">', 'text/html', 202))).search('test', 10, signal()), /challenge/)
+  await assert.rejects(new DuckDuckGoSearch('search', reader(reply('unexpected'))).search('test', 10, signal()), /no recognized/)
+  assert.deepEqual((await new DuckDuckGoSearch('search', reader(reply('<div class="no-results">Nothing</div>'))).search('test', 10, signal())).results, [])
   const http: WebReader = {async read(url, _max, _signal, options) {
     assert.equal(url, 'https://google.serper.dev/search'); assert.equal(options!.headers!['x-api-key'], 'test-key')
     assert.equal(options!.redirects, false); assert.deepEqual(JSON.parse(options!.body!), {q: 'test', num: 1})
     return reply(JSON.stringify({organic: [{link: 'https://example.com', title: 'Example', snippet: 'Source', date: 'Today'}], answerBox: {answer: '42', link: 'https://example.com'}}), 'application/json')
   }}
-  const response = await new SerperSearch(http, 'test-key').search('test', 1, signal())
+  const response = await new SerperSearch('search', http, {secret: 'KEY', version: 'r1', custody: {version: 'custody', async use() {return {value: 'test-key', version: 'r1'}}}}).search('test', 1, signal())
   assert.equal(response.provider, 'serper'); assert.equal(response.answer!.text, '42')
   const bad: WebReader = {async read() { throw new Error('secret-key https://private/query?token=secret') }}
   const result = await call(bad, 'web_fetch', {url: 'https://example.com'})

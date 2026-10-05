@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import {readFile, writeFile, stat} from 'node:fs/promises'
 import {join} from 'node:path'
 import {scenario} from '../scenario.ts'
-import {DockerSandbox} from '../../components/sandbox/component.ts'
-import {Computer} from '../../components/computer/computer.ts'
+import {DockerSandboxComponent} from '../../components/sandbox/component.ts'
+import {LocalComputerResource} from '../../components/computer/resource.ts'
 import {Processes} from '../../components/computer/processes.ts'
 import {Workspace} from '../../adapters/workspace/workspace.ts'
 import {SystemClock} from '../../adapters/clock/system.ts'
@@ -19,14 +19,17 @@ export default scenario({id: 'sandbox', version: '1', boundary: 'contract', mode
     const environment = {PATH: process.env.PATH ?? '', DOCKER_HOST: process.env.DOCKER_HOST}
     const docker = new DockerClient(environment)
     await writeFile(join(context.directory, 'host-private'), 'outside sandbox')
-    const sandbox = new DockerSandbox({environment, workspace: {root: context.workspace}}, {id: 'sandbox', version: 0,
-      selection: {package: DockerSandbox.package, enabled: true, dependencies: {}, configuration: {image, memoryMB: 128, cpus: 0.5, pids: 32, temporaryMB: 8, fileMB: 2, processes: 1}}})
-    await sandbox.start()
+    const component = new DockerSandboxComponent({environment, workspace: {root: context.workspace}}, {id: 'sandbox', version: 0,
+      selection: {package: DockerSandboxComponent.package, enabled: true, dependencies: {}, configuration: {image, memoryMB: 128, cpus: 0.5, pids: 32, temporaryMB: 8, fileMB: 2, processes: 1}}})
+    await component.start()
+    context.defer('sandbox component', () => component.close())
+    const sandbox = component.resource
     const ids: string[] = [], prepare = sandbox.prepare.bind(sandbox)
     sandbox.prepare = async (...args) => {const prepared = await prepare(...args); ids.push(prepared.launch.args.at(-1)!); await context.evidence.json('containers/' + ids.length, {id: ids.at(-1), image}); return prepared}
     const vault = new SecretVault(join(context.directory, 'vault')); await vault.set('FIXTURE', 'controlled-sandbox-key', ['process'])
-    const clock = new SystemClock(), workspace = new Workspace(context.workspace), computer = new Computer({}, clock, vault, sandbox)
-    const processes = new Processes(workspace, {}, clock, computer)
+    const clock = new SystemClock(), workspace = new Workspace(context.workspace), computer = new LocalComputerResource('computer', {}, clock, vault, sandbox)
+    context.defer('computer resource', () => computer.close())
+    const processes = new Processes(workspace, clock, computer)
     context.defer('workspace', () => workspace.close()); context.defer('processes', () => processes.close())
     const call = {id: 'isolation', signal: context.signal}
     const result = await processes.exec({command: 'node', args: ['-e', `const fs=require('fs');let readonly=false;try{fs.writeFileSync('/root-file','blocked')}catch{readonly=true}

@@ -6,12 +6,14 @@ export class ControlledDocker extends DockerClient {
   started = 0
   pulled = 0
   removed = 0
+  inspected = 0
   service = ''
   configuration = ''
   readonly container = 'c'.repeat(64)
   missingStartReply = true
   missingRemoveReply = false
-  constructor() {super({})}
+  objectAbsent = false
+  constructor(environment: Readonly<Record<string, string>> = {}) {super(environment)}
   override async local() {}
   override async run(args: readonly string[], signal?: AbortSignal): Promise<string> {
     if (args[0] === 'info') return JSON.stringify({OSType: 'linux', MemoryLimit: true, PidsLimit: true, CpuCfsQuota: true})
@@ -28,8 +30,9 @@ export class ControlledDocker extends DockerClient {
     }
     if (args[1] === 'start') {this.started++; if (this.missingStartReply) throw new DockerFailure('start', '1', 'Lost acknowledgement'); return ''}
     if (args[1] === 'inspect') {
+      this.inspected++
       assert.equal(args[2], this.container, 'Observation uses the recorded ID, not the name')
-      if (this.removed) throw new DockerFailure('inspect', '1', 'No such container: fixture')
+      if (this.removed || this.objectAbsent) throw new DockerFailure('inspect', '1', 'No such container: fixture')
       return JSON.stringify({id: this.container, image: 'sha256:' + 'a'.repeat(64), state: 'running', running: true, exitCode: 0,
         service: this.service, configuration: this.configuration})
     }
@@ -41,4 +44,3 @@ export class ControlledDocker extends DockerClient {
     throw new Error('Unexpected Docker operation: ' + args.join(' '))
   }
 }
-

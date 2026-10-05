@@ -1,6 +1,8 @@
+import {ControlledGeneration} from './fixtures/model-resource.ts'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {ModelCatalog, type GenerationDescriptor} from '../machine/models/catalog.ts'
+import {ModelCatalog} from '../machine/models/catalog.ts'
+import {type GenerationDescriptor} from '../machine/models/descriptor.ts'
 import type {Generation, GenerationInput, GenerationResult} from '../machine/models/generation.ts'
 import type {Json} from '../machine/memory/value.ts'
 import type {Binding} from '../machine/control/step.ts'
@@ -45,7 +47,7 @@ class Model implements Generation {
 }
 const port='port: {input: true, output: true, limits: {messages: 128, bytes: 65536, pending: 16}}\n'
 async function fixture(depth: number, resident = false) {
-  const model=new Model(), catalog=new ModelCatalog([{descriptor,generation:model}])
+  const model=new Model(), catalog=new ModelCatalog([new ControlledGeneration(descriptor, model, {identity: 'controlled-model'})])
   let finish!: () => void, invocations=0
   const gate=tool(async()=>{invocations++; await new Promise<void>(resolve=>{finish=resolve});return {isError:false,content:'done'}},'gate')
   const definitions=[parseRoutine(`---\nname: main\ndescription: Responsive parent\nconversation: true\nmodel: {provider: test, id: async}\ntools: [child0: async]\n${port}---\nHandle input and call results.`)]

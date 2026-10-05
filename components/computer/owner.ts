@@ -5,13 +5,13 @@ import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {address} from '../../machine/memory/value.ts'
 import type {Clock} from '../../machine/control/clock.ts'
-import type {Environment} from '../../adapters/secrets/environment.ts'
+import type {Environment} from '../../machine/secrets.ts'
 import type {SandboxConfiguration} from '../sandbox/contract.ts'
-import type {Launch, ProcessHandle, ProcessObservation} from './contract.ts'
+import type {Launch, ProcessHandle, ProcessObservation} from '../../machine/computer.ts'
 import {Refusal} from '../../adapters/workspace/workspace.ts'
 
-export type OwnerConfiguration = {version: string; environment: Readonly<Record<string, string>>; secretNamespace?: string;
-  sandbox?: {configuration: SandboxConfiguration; workspace: string; environment: Readonly<Record<string, string>>}}
+export type OwnerConfiguration = {version: string; component: string; directory: string; workspace?: string; environment: Readonly<Record<string, string>>; secretNamespace?: string;
+  sandbox?: {component: string; configuration: SandboxConfiguration; workspace: string; environment: Readonly<Record<string, string>>}}
 export type OwnerStart = {configuration: OwnerConfiguration; launch: Launch; added: Environment; redactions: readonly string[]; cleanup?: string}
 export type OwnerIdentity = {token: string; version: string; port?: number; context: {cwd: string; deadline: number | null}}
 export type OwnerJournal = {token: string; version: string; observation: ProcessObservation; offset: number;

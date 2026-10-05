@@ -1,11 +1,11 @@
 import {Secrets, type SecretsSnapshot} from '../machine/secrets.ts'
 import type {Clock} from '../machine/control/clock.ts'
 import type {Json} from '../machine/memory/value.ts'
-import type {Resource} from '../server/resource.ts'
+import type {HostChannel} from '../server/channel.ts'
 import {hasKeys, isObject} from '../utils/object.ts'
 
 // Authenticated administration; values never enter invocation History.
-export class SecretAdministration implements Resource {
+export class SecretAdministration implements HostChannel {
   readonly name = 'secrets'
   readonly custody: Secrets
   readonly clock: Clock

@@ -57,7 +57,7 @@ test('independent component classes use public contracts and rejected contributi
   await host.open()
   const {machine} = await openAssembly(new MemoryStore(), bytes, host, {}, async () => {throw new Error('Unexpected inference')}, host.code)
   t.after(async () => {await host.close(); await machine.close()})
-  const snapshot = await host.resources(machine).find(resource => resource.name === 'components')!.read(signal()) as ComponentSnapshot
+  const snapshot = await host.channels(machine).find(resource => resource.name === 'components')!.read(signal()) as ComponentSnapshot
   assert.equal(snapshot.activation.bindings.find(item => item.id === 'independent')!.status, 'ready')
   assert.equal(snapshot.activation.bindings.find(item => item.id === 'rejected')!.status, 'failed')
   assert.equal(snapshot.activation.bindings.find(item => item.id === 'dependent')!.status, 'failed')
@@ -130,7 +130,7 @@ test('independent MCP implementations install as packages with optional UI and s
   }
   let owner = await open()
   t.after(async () => {await owner.host.close(); await owner.machine.close()})
-  const admin = owner.host.resources(owner.machine).find(resource => resource.name === 'components')!
+  const admin = owner.host.channels(owner.machine).find(resource => resource.name === 'components')!
   const acquired = await admin.send({action: 'acquire', source, integrity: 'sha256:' + createHash('sha256').update(bytes).digest('hex')}, signal()) as {package: {id: string; revision: string}}
   for (const index of [0, 1]) await admin.send({id: 'provider' + index, version: 0, selection: {package: acquired.package.id, revision: acquired.package.revision,
     enabled: true, configuration: {connections: {remote: {url: urls[index]!}}}}}, signal())
@@ -139,7 +139,7 @@ test('independent MCP implementations install as packages with optional UI and s
   const saved = await Array.fromAsync(store.read())
   await owner.host.close(); await owner.machine.close()
   store = new MemoryStore(saved); owner = await open()
-  const snapshot = await owner.host.resources(owner.machine).find(resource => resource.name === 'components')!.read(signal()) as ComponentSnapshot
+  const snapshot = await owner.host.channels(owner.machine).find(resource => resource.name === 'components')!.read(signal()) as ComponentSnapshot
   assert.equal(snapshot.contract, 'components-v1')
   assert.ok(!snapshot.selections.some(record => record.id === 'computer'), 'Remote capability does not imply local process authority')
   assert.equal(snapshot.activation.views.filter(view => view.available).length, 4)
@@ -158,7 +158,7 @@ test('independent MCP implementations install as packages with optional UI and s
     assert.match(JSON.stringify(result), new RegExp('provider-' + index))
   }
   assert.deepEqual(calls, [1, 1])
-  const management = owner.host.resources(owner.machine).find(resource => resource.name === 'components')!
+  const management = owner.host.channels(owner.machine).find(resource => resource.name === 'components')!
   await management.send({action: 'permissions', version: snapshot.permissions.selected.version, permissions: ['word-count']}, signal())
   await management.send({id: 'provider1', version: snapshot.selections.find(item => item.id === 'provider1')!.version, selection: null}, signal())
   const retained = await Array.fromAsync(store.read())

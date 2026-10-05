@@ -1,5 +1,5 @@
 import type {Assembly} from './assembly.ts'
-import type {Resource} from '../server/resource.ts'
+import type {HostChannel} from '../server/channel.ts'
 import type {Clock} from '../machine/control/clock.ts'
 import type {Machine} from '../machine/machine.ts'
 import {agentId} from '../machine/agents.ts'
@@ -8,7 +8,7 @@ import {packageContent} from '../machine/package.ts'
 
 // Public declarations remain visible before preparation succeeds. Read metadata
 // only from this machine's retained assembly, never from newer distribution defaults.
-export class AssemblyStatus implements Resource {
+export class AssemblyStatus implements HostChannel {
   readonly name = 'assembly'
   readonly #machine: Machine
   readonly #pending: readonly Readonly<{id: string; reason: string; agents: readonly Readonly<{id: string; name: string; title: string; description: string}>[]}>[]

@@ -6,16 +6,17 @@ import {reference, isReference, type Reference} from '../machine/memory/memory.t
 import {address, immutable, type Json} from '../machine/memory/value.ts'
 import {hasKeys, isObject} from '../utils/object.ts'
 import {readPackageSource, verifyPackageBytes} from '../adapters/packages/source.ts'
-import type {ComponentProfile} from './profile.ts'
+import type {ComponentProfile, ProfileCapability} from './profile.ts'
 import type {SecretResolver} from '../machine/secrets.ts'
 import type {Services} from '../machine/services.ts'
 import type {BoundComponent} from './contracts.ts'
-import type {Resource} from '../server/resource.ts'
+import type {HostChannel} from '../server/channel.ts'
 import type {Clock} from '../machine/control/clock.ts'
-import {Component, type ComponentInstance} from '../machine/component.ts'
+import {Component} from '../machine/component.ts'
 import type {Binding} from '../machine/control/step.ts'
 import type {ComponentView} from '../machine/ui/components.ts'
 import {validateSchema, validateValue, type Schema} from '../machine/control/tool-definition.ts'
+import {isModelOperationResource, type ModelOperationResource} from '../machine/models/resource.ts'
 import {programEntry} from '../adapters/workspace/program.ts'
 import {directoryBundleLimits, readDirectory} from '../adapters/workspace/directory.ts'
 
@@ -105,8 +106,10 @@ export async function acquireComponent(machine: ComponentContent, manager: Compo
 
 // This implementation owns a packaged component's binding and exact service
 // references. Services remains the only owner of process intent and recovery.
-export class PackageComponent extends Component<BoundComponent> {
-  readonly #bindings: ComponentInstance<Binding>[] = []
+type PackageCapabilities = BoundComponent & Readonly<{models: readonly ModelOperationResource[]}>
+
+export class PackageComponent extends Component<PackageCapabilities> {
+  readonly #capabilities: ProfileCapability[] = []
   #views: readonly ComponentView[] = []
   get views(): readonly ComponentView[] {return this.#views}
   readonly #machine: ComponentContent
@@ -121,7 +124,7 @@ export class PackageComponent extends Component<BoundComponent> {
     this.#machine = machine; this.#record = record; this.#profiles = profiles
     this.#secrets = secrets; this.#clock = clock; this.#services = services
   }
-  async start(): Promise<BoundComponent> {
+  async start(): Promise<PackageCapabilities> {
     const machine = this.#machine, record = this.#record, profiles = this.#profiles,
       secrets = this.#secrets, clock = this.#clock, services = this.#services
     const selected = record.selection!
@@ -153,11 +156,12 @@ export class PackageComponent extends Component<BoundComponent> {
         } catch (error) {owner.error = error instanceof Error ? error.message : 'Component service activation failed'; throw error}
       })()
     }
-    const bindings = Object.entries(definition.capabilities).map(([name, capability]) => {
+    const bindings: Binding[] = [], models: ModelOperationResource[] = []
+    for (const [name, capability] of Object.entries(definition.capabilities)) {
       const profile = profiles.find(profile => profile.id === capability.profile)!
       const resolver = secrets(profile.credentials?.(capability.definition, connections) ?? [])
-      const instance = profile.bind(
-      record.id + '.' + name, capability.definition, connections, resolver, async () => {
+      const instance = await profile.bind(
+      {component: record.id, id: name, identity: address({release: selected.package.revision, configuration: selected.configuration ?? null})}, capability.definition, connections, resolver, async () => {
         if (capability.service) {
           await open(capability.service)
           const owner = owners.get(capability.service)!
@@ -165,12 +169,13 @@ export class PackageComponent extends Component<BoundComponent> {
           if (!isObject(observation) || observation.desired !== 'running' || observation.status !== 'running') throw new Error('Component service is not running; no replacement was started')
         }
       }, configuration)
-      this.#bindings.push(instance)
+      this.#capabilities.push(instance)
       const binding = instance.value
       if (binding.id !== record.id + '.' + name) throw new Error('Capability profile returned a different identity')
-      return {...binding, version: address({release: selected.package.revision, configuration: selected.configuration ?? null, binding: binding.version})}
-    })
-    const resource: Resource = {name: 'component-' + address(record.id).slice(7, 39),
+      if (isModelOperationResource(binding)) models.push(binding)
+      else bindings.push({...binding, version: address({release: selected.package.revision, configuration: selected.configuration ?? null, binding: binding.version})})
+    }
+    const resource: HostChannel = {name: 'component-' + address(record.id).slice(7, 39),
       open: async () => {for (const name of owners.keys()) await open(name).catch(() => {})},
       read: async signal => {
         signal.throwIfAborted()
@@ -182,11 +187,13 @@ export class PackageComponent extends Component<BoundComponent> {
       async *subscribe(signal) {while (!signal.aborted) {yield await this.read(signal); await clock.wait(1000, signal)}},
     }
     this.#views = (definition.views ?? []).map(view => ({...view, resource: resource.name}))
-    return {bindings, resources: [resource]}
+    const instances = this.#capabilities
+    Object.freeze(models)
+    return {bindings, models, channels: [resource], get resources() {return [...models, ...instances.flatMap(instance => instance.resources ?? [])]}}
   }
   override async close(): Promise<void> {
     const errors: unknown[] = []
-    for (const instance of this.#bindings.splice(0).reverse()) try {await instance.close?.()} catch (error) {errors.push(error)}
+    for (const instance of this.#capabilities.splice(0).reverse()) try {await instance.close?.()} catch (error) {errors.push(error)}
     if (errors.length) throw new AggregateError(errors, 'Component capability cleanup is unconfirmed')
   }
 }

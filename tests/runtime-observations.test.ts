@@ -1,6 +1,8 @@
+import {ControlledGeneration} from './fixtures/model-resource.ts'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {ModelCatalog, type GenerationDescriptor} from '../machine/models/catalog.ts'
+import {ModelCatalog} from '../machine/models/catalog.ts'
+import {type GenerationDescriptor} from '../machine/models/descriptor.ts'
 import type {Generation, GenerationInput, GenerationResult} from '../machine/models/generation.ts'
 import type {Binding} from '../machine/control/step.ts'
 import {Services} from '../machine/services.ts'
@@ -56,7 +58,7 @@ test('model observes its service owner, preserves receipts across restart and fi
       else assert.deepEqual(resources, [], 'narrowed grants must remove prior resource visibility')
       return {isError: false, content: response()}
     }}
-  const catalog = new ModelCatalog([{descriptor, generation: model}])
+  const catalog = new ModelCatalog([new ControlledGeneration(descriptor, model, {identity: 'controlled-model'})])
   const definition = parseRoutine('---\nname: main\ndescription: Observation witness\nmodel: {provider: fixture, id: fixture}\ntools: [start_resource, stop_resource]\nconversation: true\nport: {input: true, output: true, limits: {messages: 32, bytes: 16384, pending: 4}}\n---\nWork.')
   const routine = composeRoutines([definition], catalog, [start, stop], ['model', 'start_resource', 'stop_resource']).routines[0]!
   const bindings = [...catalog.bindings, start, stop, routine.binding]

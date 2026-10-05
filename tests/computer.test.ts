@@ -1,3 +1,4 @@
+import {LocalComputerResource} from '../components/computer/resource.ts'
 import {OpenRouterComponent} from '../components/openrouter/component.ts'
 import {AnthropicComponent} from '../components/anthropic/component.ts'
 import { test, type TestContext } from 'node:test'
@@ -32,7 +33,7 @@ test('large requested waits yield within host policy without rejecting input or 
       return super.wait(ms === Processes.maxWait ? 1 : ms,signal)
     }
   }()
-  const processes = new Processes(workspace,environment,clock), tools = processTools(processes)
+  const processes = new Processes(workspace, clock, new LocalComputerResource('computer', environment, clock)), tools = processTools(processes)
   t.after(async()=>{await processes.close();await workspace.close();await rm(root,{recursive:true,force:true})})
   const invoke = (name:string,args:Json)=>tools.find(tool=>tool.definition.name===name)!.execute(args,{id:name,signal})
   const first = await invoke('exec',{command:process.execPath,args:['-e',"process.stdin.resume()"],yield_time_ms:120000,timeout:120000})
@@ -73,7 +74,7 @@ test('a refused command string explains argv without running a shell or rejectin
 
 async function fixture(t: TestContext) {
   const root = await mkdtemp(join(tmpdir(), 'berry-computer-')), workspace = new Workspace(root)
-  const processes = new Processes(workspace, environment, clock), tools = processTools(processes)
+  const processes = new Processes(workspace, clock, new LocalComputerResource('computer', environment, clock)), tools = processTools(processes)
   t.after(async () => { await processes.close(); await workspace.close(); await rm(root, { recursive: true, force: true }) })
   let calls = 0
   const call = (name: string, args: Json, abort = signal) => tools.find(tool => tool.definition.name === name)!
@@ -239,7 +240,7 @@ test('accepted process observations survive recovery while host handles are neve
   assert.equal(session.stdout, 'recorded')
   await first.control.close()
   await f.processes.close()
-  const fresh = new Processes(f.workspace, environment, clock), tools = processTools(fresh)
+  const fresh = new Processes(f.workspace, clock, new LocalComputerResource('computer', environment, clock)), tools = processTools(fresh)
   t.after(() => fresh.close())
   const restored = await setup([main, ...tools.map(tool => ({ id: tool.definition.name, version: fresh.version, tool }))],
     new MemoryStore(await Array.fromAsync(first.store.read())))
@@ -275,17 +276,17 @@ test('the host runtime is named node when the configured PATH resolves it to thi
   const root = await mkdtemp(join(tmpdir(), 'berry-runtime-name-')), workspace = new Workspace(root)
   t.after(() => rm(root, {recursive: true, force: true}))
   const own = dirname(realpathSync(process.execPath)), base = process.env.SystemRoot ? {SystemRoot: process.env.SystemRoot} : {}
-  const named = new Processes(workspace, {...base, PATH: own}, clock)
+  const named = new Processes(workspace, clock, new LocalComputerResource('computer', {...base, PATH: own}, clock))
   assert.equal(named.runtime, 'node')
   const [exec] = processTools(named)
   assert.match(exec!.definition.description, /Node runtime: "node"\./)
   const result = await exec!.execute({command: 'node', args: ['-p', 'process.execPath']}, {id: 'runtime-name', signal})
   assert.equal(realpathSync((result.content as Observation).stdout.trim()), realpathSync(process.execPath), 'The short name runs this executable')
   // Hidden: no node on the configured PATH. Shadowed: another file named node comes first.
-  assert.equal(new Processes(workspace, {...base, PATH: root}, clock).runtime, process.execPath)
+  assert.equal(new Processes(workspace, clock, new LocalComputerResource('computer', {...base, PATH: root}, clock)).runtime, process.execPath)
   const shadow = join(root, 'shadow')
   await mkdir(shadow)
   await writeFile(join(shadow, process.platform === 'win32' ? 'node.exe' : 'node'), '')
-  assert.equal(new Processes(workspace, {...base, PATH: shadow + delimiter + own}, clock).runtime, process.execPath)
+  assert.equal(new Processes(workspace, clock, new LocalComputerResource('computer', {...base, PATH: shadow + delimiter + own}, clock)).runtime, process.execPath)
   await named.close()
 })

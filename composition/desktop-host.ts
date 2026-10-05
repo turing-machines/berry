@@ -54,7 +54,7 @@ try {
       progress('restoring')
       const executionId = await startAssembly(machine, assembly, Date.now(), true)
       host = new Host(machine, { entry: assembly.entry, limits: assembly.limits, token, clientOrigin: origin,
-        ...(executionId ? { executionId } : {}) }, new SystemClock(), [...installed.resources(machine), new AssemblyStatus(machine, assembly, new SystemClock()), usageResource(assembly.usage)],
+        ...(executionId ? { executionId } : {}) }, new SystemClock(), [...installed.channels(machine), new AssemblyStatus(machine, assembly, new SystemClock()), usageResource(assembly.usage)],
       () => reset.request(machine.id, machine.generation))
     } catch (error) { await machine.close(); throw error }
     progress('services')
@@ -66,7 +66,7 @@ try {
       mkdirSync(dirname(endpoint), { recursive: true, mode: 0o700 })
       writeFileSync(endpoint + '.tmp', JSON.stringify(connection), { mode: 0o600 })
       renameSync(endpoint + '.tmp', endpoint)
-      const imports = await installed.resources(machine).find(resource => resource.name === 'secrets')!.read(new AbortController().signal) as {imports: readonly unknown[]}
+      const imports = await installed.channels(machine).find(resource => resource.name === 'secrets')!.read(new AbortController().signal) as {imports: readonly unknown[]}
       process.send!({ type: 'ready', connection, credentialsImported: imports.imports.length === 0 })
     }
     await host.closed

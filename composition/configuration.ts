@@ -1,7 +1,7 @@
 import type {Machine} from '../machine/machine.ts'
 import type {ComponentManager} from '../machine/components.ts'
 import type {Clock} from '../machine/control/clock.ts'
-import type {Resource} from '../server/resource.ts'
+import type {HostChannel} from '../server/channel.ts'
 import {isReference} from '../machine/memory/memory.ts'
 import {isObject, hasKeys} from '../utils/object.ts'
 import type {Json} from '../machine/memory/value.ts'
@@ -11,7 +11,7 @@ import {assemblyConfiguration} from './assembly.ts'
 // Configuration is a projection of the existing authoritative selections. It
 // never mirrors them into a second file or creates another installation journal.
 // Component activation and behavioral preparation retain their own contracts.
-export class MachineConfiguration implements Resource {
+export class MachineConfiguration implements HostChannel {
   readonly name = 'configuration'
   readonly #machine: Machine
   readonly #components: ComponentManager

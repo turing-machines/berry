@@ -1,3 +1,4 @@
+import {ControlledGeneration} from './fixtures/model-resource.ts'
 import {describedProviders} from './fixtures/model-providers.ts'
 import {OpenRouterComponent} from '../components/openrouter/component.ts'
 import {AnthropicComponent} from '../components/anthropic/component.ts'
@@ -11,7 +12,8 @@ import { OpenRouterGeneration } from '../components/openrouter/generation.ts'
 import { parseRoutine } from '../native/parse.ts'
 import { composeRoutines } from '../composition/native.ts'
 import { readGeneration } from '../machine/models/generation.ts'
-import { ModelCatalog, type GenerationDescriptor, type ModelDescriptor } from '../machine/models/catalog.ts'
+import {ModelCatalog} from '../machine/models/catalog.ts'
+import {type GenerationDescriptor, type ModelDescriptor} from '../machine/models/descriptor.ts'
 import type { Binding } from '../machine/control/step.ts'
 import type { Schema } from '../machine/control/tool-definition.ts'
 import { address, type Json } from '../machine/memory/value.ts'
@@ -55,8 +57,7 @@ async function fixture(t: TestContext, tools: readonly Binding[] = [], catalogSo
     // Retry waits (at most about 20 seconds) pass immediately; stream silence allowances stay real.
     if (ms >= 25000) await new SystemClock().wait(ms, signal)
   }}
-  const catalog = fastClock ? new ModelCatalog(data.models.map(descriptor => ({descriptor: descriptor as GenerationDescriptor,
-    generation: new OpenRouterGeneration(descriptor as GenerationDescriptor, 'fixture-key', send, clock)})), data.preference)
+  const catalog = fastClock ? new ModelCatalog(data.models.map(descriptor => (new ControlledGeneration(descriptor as GenerationDescriptor, new OpenRouterGeneration(descriptor as GenerationDescriptor, 'fixture-key', send, clock, {identity: 'controlled-model'}), {identity: 'controlled-model'}))), data.preference)
     : models(catalogSource, { openrouter: 'fixture-key' }, send, connections)
   const selected = catalog.resolve(selection, needs)
   const definition = parseRoutine(`---\nname: stream-test\ndescription: Test streaming generation\n${stringify({ model: selection })}${tools.length ? `tools: [${tools.map(t => t.id).join(', ')}]\n` : ''}${output ? stringify({ output }) : ''}${port ? stringify({ port }) : ''}---\nAnswer using the supplied tools when needed.\n`)

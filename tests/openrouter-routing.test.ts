@@ -1,3 +1,4 @@
+import {ControlledGeneration} from './fixtures/model-resource.ts'
 import {OpenRouterComponent} from '../components/openrouter/component.ts'
 import {AnthropicComponent} from '../components/anthropic/component.ts'
 import {test, type TestContext} from 'node:test'
@@ -6,7 +7,8 @@ import {createServer, type ServerResponse} from 'node:http'
 import {setTimeout as delay} from 'node:timers/promises'
 import {models, describeModels} from '../composition/models.ts'
 import {OpenRouterGeneration} from '../components/openrouter/generation.ts'
-import {ModelCatalog, type GenerationDescriptor} from '../machine/models/catalog.ts'
+import {ModelCatalog} from '../machine/models/catalog.ts'
+import {type GenerationDescriptor} from '../machine/models/descriptor.ts'
 import {readGeneration} from '../machine/models/generation.ts'
 import {StreamTimeout} from '../components/openrouter/timeout.ts'
 import {composeRoutines} from '../composition/native.ts'
@@ -59,8 +61,8 @@ async function fixture(t: TestContext, route = connection) {
   const clock = new ManualClock()
   const descriptor = describeModels(source, [route]).models[0] as GenerationDescriptor
   const adapter = new OpenRouterGeneration(descriptor, 'fixture-key', (url, init) =>
-    fetch(new URL(new URL(String(url)).pathname, origin), init), clock)
-  const catalog = new ModelCatalog([{descriptor, generation: adapter}], [route])
+    fetch(new URL(new URL(String(url)).pathname, origin), init), clock, {identity: 'controlled-model'})
+  const catalog = new ModelCatalog([new ControlledGeneration(descriptor, adapter, {identity: 'controlled-model'})], [route])
   const definition = parseRoutine('---\nname: witness\ndescription: Exercise provider routing.\nmodel:\n  select:\n    operation: generation\n    interaction: stream\n---\nComplete the request.')
   const routine = composeRoutines([definition], catalog, [], [route]).routines[0]!
   const c = await setup([...catalog.bindings, routine.binding])

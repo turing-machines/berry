@@ -8,7 +8,7 @@ import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {SecretVault} from './fixtures/secrets.ts'
 import {SecretGuard, validateEnvironment} from '../adapters/secrets/environment.ts'
-import {Computer} from '../components/computer/computer.ts'
+import {LocalComputerResource} from '../components/computer/resource.ts'
 import {Processes} from '../components/computer/processes.ts'
 import {Workspace} from '../adapters/workspace/workspace.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
@@ -28,9 +28,9 @@ test('custody encrypts values, authorizes exact destinations, sees rotation and 
   assert.deepEqual(await vault.list(), [{name: 'CREDENTIAL', uses: ['process'], hint: 'Fixture credential'}])
   await assert.rejects(vault.use('CREDENTIAL', 'mcp:https://example.com/mcp'), /unavailable/)
   const reopened = new SecretVault(vault.directory)
-  assert.equal(await reopened.use('CREDENTIAL', 'process'), secret)
+  assert.equal((await reopened.use('CREDENTIAL', 'process')).value, secret)
   await vault.set('CREDENTIAL', secret + '-rotated', ['process'])
-  assert.equal(await reopened.use('CREDENTIAL', 'process'), secret + '-rotated')
+  assert.equal((await reopened.use('CREDENTIAL', 'process')).value, secret + '-rotated')
   await vault.remove('CREDENTIAL')
   await assert.rejects(reopened.use('CREDENTIAL', 'process'), /unavailable/)
   await vault.set('CREDENTIAL', secret, ['process'])
@@ -58,8 +58,8 @@ test('commands and services share credential injection and filtered output; deni
   const workspace = new Workspace(workspacePath), vault = new SecretVault(join(directory, 'custody')), clock = new SystemClock()
   await vault.set('CREDENTIAL', secret, ['process'])
   await vault.set('DENIED', secret + '-denied', ['mcp:https://example.com/mcp'])
-  const computer = new Computer({PATH: process.env.PATH ?? '', ...(process.env.SystemRoot ? {SystemRoot: process.env.SystemRoot} : {})}, clock, vault)
-  const processes = new Processes(workspace, {}, clock, computer)
+  const computer = new LocalComputerResource('computer', {PATH: process.env.PATH ?? '', ...(process.env.SystemRoot ? {SystemRoot: process.env.SystemRoot} : {})}, clock, vault)
+  const processes = new Processes(workspace, clock, computer)
   const machine = await compose(new MemoryStore(), [], 1), hosting = new Hosting(machine, clock, [new HttpServiceDriver(machine, clock), new ProcessServiceDriver(machine, clock, workspace, computer, [])], [])
   t.after(async () => {await hosting.resource.close?.(); await machine.close(); await processes.close(); await workspace.close(); await rm(directory, {recursive: true, force: true})})
   const fragments: unknown[] = []

@@ -4,7 +4,7 @@ import { validateOutput } from '../machine/control/tool-definition.ts'
 import { callReceipt, type Call, type Outcome, type Target } from '../machine/control/call.ts'
 import type {GenerationConfiguration} from '../machine/models/configuration.ts'
 import {readToolChoice, allowsTool, type ToolChoice} from '../machine/models/tool-choice.ts'
-import type { ModelConnection } from '../machine/models/catalog.ts'
+import type {TextModelBinding} from '../machine/models/catalog.ts'
 import type {ModelState} from '../machine/models/state.ts'
 import { readGeneration, type GenerationObservation, type CallNotification } from '../machine/models/generation.ts'
 import { readClassification, classificationRequests, type Questions, type Answer } from '../machine/models/classification.ts'
@@ -63,7 +63,7 @@ export class ModelRoutine {
   readonly #reserve: number
   readonly #content: ContentBindings | undefined
   readonly #source: ModelRoutineDefinition
-  readonly #model: ModelConnection & { settings: Readonly<Record<string, Json>> }
+  readonly #model: TextModelBinding & { settings: Readonly<Record<string, Json>> }
   readonly #tools: ReadonlyMap<string, Dependency>
   readonly #composition: Json
   readonly #context: ContextPolicy | undefined
@@ -73,7 +73,7 @@ export class ModelRoutine {
   readonly #management: ContextManagement
   readonly #template: Readonly<{definition: InstructionTemplate; parts: readonly TemplatePart[]; readers: readonly Dependency[]}> | undefined
 
-  constructor(management: ContextManagement, source: ModelRoutineDefinition, model: ModelConnection & { settings: Readonly<Record<string, Json>> },
+  constructor(management: ContextManagement, source: ModelRoutineDefinition, model: TextModelBinding & { settings: Readonly<Record<string, Json>> },
     composition: Json, tools: readonly Dependency[], permissions: readonly string[], context?: ContextPolicy, summary?: Dependency,
     id = source.definition.name, content?: ContentBindings, transfer?: (input: Json | undefined, output: Json) => Step['next'],
     configuration?: Readonly<{policy: GenerationConfiguration; dependency: Dependency}>,
@@ -422,7 +422,7 @@ export class ModelRoutine {
   // its output port. A structured final value is data for the next position or
   // caller; streaming it, or publishing a rejected attempt at it, would present
   // a report as prose. Commentary beside tool calls is published once complete.
-  #streams(model: ModelConnection): boolean {
+  #streams(model: TextModelBinding): boolean {
     return !!this.#source.port?.output && model.descriptor.interaction === 'stream' && this.#source.definition.output === undefined
   }
 

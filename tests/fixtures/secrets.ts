@@ -1,16 +1,19 @@
+import type {Environment} from '../../machine/secrets.ts'
 import {SecretVault as Vault} from '../../components/secrets/vault.ts'
-import type {SecretResolver} from '../../machine/secrets.ts'
-import {resolveEnvironment, type Environment} from '../../adapters/secrets/environment.ts'
+import type {SecretResolver, SecretUse} from '../../machine/secrets.ts'
+import {SecretUnavailable} from '../../machine/secrets.ts'
+import {resolveEnvironment} from '../../adapters/secrets/environment.ts'
 
 // Controlled fixture convenience. Production consumers receive SecretResolver;
 // test setup performs explicit reads before writes through the store's CAS API.
 export class SecretVault extends Vault implements SecretResolver {
-  get version() {return this.identity}
+  constructor(directory: string) {super('vault', directory)}
+  get version() {return this.storeIdentity}
   async list() {return (await this.inspect()).entries}
-  async use(name: string, destination: string): Promise<string> {
+  async use(name: string, destination: string): Promise<SecretUse> {
     const entry = await this.read(name)
-    if (!entry?.uses.includes(destination)) throw new Error(`Secret ${name} is unavailable for destination ${destination}`)
-    return entry.value
+    if (!entry?.uses.includes(destination)) throw new SecretUnavailable(`Secret ${name} is unavailable for destination ${destination}`)
+    return {value: entry.value, version: entry.version}
   }
   async set(name: string, value: string, uses: readonly string[], hint = ''): Promise<void> {
     const snapshot = await this.inspect()

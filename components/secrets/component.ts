@@ -27,8 +27,8 @@ export class BerryVaultComponent extends Component<ComponentContribution> {
   start(): ComponentContribution {
     // An unavailable encrypted file remains inspectable through recovery settings.
     // Resolution and mutation report failure without replacing it.
-    this.#vault = new SecretVault(this.#directory, this.#protection)
-    return {secrets: this.#vault}
+    this.#vault = new SecretVault(this.id, this.#directory, this.#protection)
+    return {secrets: this.#vault, resources: [this.#vault]}
   }
   override async close(): Promise<void> {this.#vault?.close(); this.#vault = undefined}
 }

@@ -12,11 +12,11 @@ import { exportBundle, importBundle } from '../machine/memory/bundle.ts'
 import { Surfaces, UIRefusal, type Publication, type UIAction } from '../machine/ui/surfaces.ts'
 import { readSurface, type SurfaceReference } from '../machine/ui/content.ts'
 import { hasKeys, isObject } from '../utils/object.ts'
-import { buildResources, readResources, type ResourceContent, type Resource as ContentResource } from '../machine/resources.ts'
+import { buildContentResources, readContentResources, type ContentResourceData, type ContentResource } from '../machine/content-resources.ts'
 import { htmlRenderer, type UIRenderer } from './ui-renderers.ts'
 import { Site } from '../server/site.ts'
 import { uiClient, uiContext } from '../server/ui-client.ts'
-import type { Resource } from '../server/resource.ts'
+import type { HostChannel } from '../server/channel.ts'
 import { actionSchema, type InterfaceOffer } from '../machine/interfaces.ts'
 import {UIActions, type ToolAction} from './ui-actions.ts'
 import {UIInputs} from './ui-input.ts'
@@ -49,7 +49,7 @@ export class UIHost {
   readonly surfaces: Surfaces
   readonly bindings: readonly Binding[]
   readonly instanceScope: InstanceScope
-  readonly resource: Resource
+  readonly resource: HostChannel
   readonly #machine: Machine
   readonly #mounts = new Map<string, Mount>()
   readonly #previews = new Map<string,Promise<{site:Site;url:string}>>()
@@ -362,9 +362,9 @@ export class UIHost {
     if(!renderer?.document)throw new UIRefusal('UI renderer has no structured document contract: '+input.format)
     try {
       const index='ui://document/index'
-      const resources:ResourceContent[]=[{uri:index,mimeType:renderer.document.mimeType,
+      const resources:ContentResourceData[]=[{uri:index,mimeType:renderer.document.mimeType,
         blob:Buffer.from(renderer.document.encode(input.document),'utf8').toString('base64')}]
-      const retained=buildResources(memory,resources)
+      const retained=buildContentResources(memory,resources)
       const rendered=await renderer.prepare(resources,index)
       if(rendered.actions?.some(name=>!actions.some(action=>action.name===name)))throw new UIRefusal('UI document names an action that is not bound by its publisher')
       return {format:input.format,content:{resources:reference(memory.put(retained as Json)),index,renderer:renderer.version}}
@@ -381,7 +381,7 @@ export class UIHost {
     const graph = importBundle(await this.#machine.export(direct ? root : this.#installed(root).composition.$ref))
     const read = (ref: string) => graph.memory.get(ref)
     const resources=direct ? read(graph.root) as readonly ContentResource[] : this.#machine.installations.find(item => item.root === root)!.description.resources ?? []
-    try { return await renderer.prepare(readResources(read,resources), value.index) }
+    try { return await renderer.prepare(readContentResources(read,resources), value.index) }
     catch (error) { throw new UIRefusal(error instanceof Error ? error.message : 'Invalid UI resources') }
   }
 

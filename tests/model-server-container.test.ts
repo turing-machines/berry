@@ -18,7 +18,7 @@ import {compose} from '../composition/compose.ts'
 import {ContainerServiceDriver} from '../components/container/driver.ts'
 import {Services} from '../machine/services.ts'
 import {modelServerPackage} from '../components/model-server/package.ts'
-import {InferenceClient} from '../components/model-server/client.ts'
+import {ModelServerClient} from '../components/model-server/client.ts'
 import type {ComponentSnapshot} from '../machine/components.ts'
 import {buildComposition} from '../native/build.ts'
 
@@ -54,11 +54,11 @@ test('a self-contained model image installs through the common package and execu
     .flatMap(name => process.env[name] ? [[name, process.env[name]!]] : []))
   const probe = await compose(new MemoryStore(), [], 1), clock = new SystemClock()
   cleanup.push(() => probe.close())
-  const services = new Services(probe.state!, [new ContainerServiceDriver(new DockerClient(environment), new ComponentAccess(probe, clock, 'container').state, vault, probe.id)])
+  const services = new Services(probe.state!, [new ContainerServiceDriver('container', new DockerClient(environment), new ComponentAccess(probe, clock, 'container').state, vault, probe.id)])
   cleanup.push(() => services.close())
   const started = await services.start('catalog probe', 'container', {image, ...settings}, false, 'catalog-probe', signal)
   assert.equal(started.status, 'running', JSON.stringify(started))
-  const client = new InferenceClient({url, secret: 'MODEL'}, vault)
+  const client = new ModelServerClient({url, secret: 'MODEL'}, vault, (await vault.use('MODEL', url)).version)
   const ready = async (observe?: () => Promise<unknown>) => {
     for (;;) {
       signal.throwIfAborted()
@@ -88,7 +88,7 @@ test('a self-contained model image installs through the common package and execu
   }
   let owner = await open()
   cleanup.push(async () => {try {await owner.host.close()} finally {await owner.machine.close()}})
-  const admin = owner.host.resources(owner.machine).find(resource => resource.name === 'components')!
+  const admin = owner.host.channels(owner.machine).find(resource => resource.name === 'components')!
   const acquired = await admin.send({action: 'acquire', source, integrity: 'sha256:' + createHash('sha256').update(bytes).digest('hex')}, signal) as {package: {id: string; revision: string}}
   await admin.send({id: 'speech', version: 0, selection: {package: acquired.package.id, revision: acquired.package.revision, enabled: true,
     configuration: {services: {server: settings}, connections: {server: {url, secret: 'MODEL'}}}}}, signal)
@@ -97,7 +97,7 @@ test('a self-contained model image installs through the common package and execu
   const saved = await Array.fromAsync(store.read())
   await owner.host.close(); await owner.machine.close()
   store = new MemoryStore(saved); owner = await open()
-  const resource = owner.host.resources(owner.machine).find(resource => resource.name.startsWith('component-'))!
+  const resource = owner.host.channels(owner.machine).find(resource => resource.name.startsWith('component-'))!
   await resource.open!()
   assert.equal(await ready(), revision)
   const bundle = buildComposition([{path: 'transcribe.md', content: '---\nname: transcribe\ndescription: Transcribe an original finite segment\nlanguage: javascript\ntools: [speech.transcribe]\n---\nexport default (input, tools) => tools["speech.transcribe"](input)'}], 'transcribe', [], ['speech.transcribe'])

@@ -3,20 +3,41 @@ import {isObject} from '../../utils/object.ts'
 import {challenged, cleanText, decodeText, safeLink} from './html.ts'
 import {WebError, type WebReader} from '../../adapters/http/client.ts'
 
-export type SearchResult = {title: string; url: string; snippet?: string; date?: string}
-export type SearchResponse = {provider: string; results: SearchResult[]; answer?: {text: string; title?: string; url?: string}}
-export interface Search {
-  readonly provider: string
-  search(query: string, limit: number, signal: AbortSignal): Promise<SearchResponse>
+import {SearchResource, type SearchResult, type SearchResponse} from '../../machine/search.ts'
+import type {SecretResolver} from '../../machine/secrets.ts'
+import {address} from '../../machine/memory/value.ts'
+import type {Binding} from '../../machine/control/step.ts'
+import {validateInput} from '../../machine/control/tool-definition.ts'
+import {webFailure} from '../../adapters/http/client.ts'
+import {webLimits} from './tools.ts'
+
+export function searchBinding(resource: SearchResource): Binding {
+  const definition = {name: 'web_search', description: `Search the public web with ${resource.provider}; returns titles, source URLs and snippets, not full page evidence. Open relevant sources with web_fetch. Provider challenges/failures are errors, never empty results. No cookies or browser interaction. One request, no hidden retry or fallback.`,
+    input: {type: 'object' as const, properties: {query: {type: 'string' as const, description: 'Search query, 1–4096 characters.'},
+      limit: {type: 'integer' as const, minimum: 1, maximum: 20, description: 'Maximum results, defaults to 10.'}}, required: ['query'], additionalProperties: false}}
+  return {id: definition.name, version: address({implementation: 'web-v1', limits: webLimits, definition, resource: resource.identity}), tool: {definition,
+    execute: async (args, call) => {
+      validateInput(definition, args); call.signal.throwIfAborted()
+      const {query, limit = 10} = args as {query: string; limit?: number}
+      const signal = AbortSignal.any([call.signal, AbortSignal.timeout(webLimits.timeoutMs)])
+      try {
+        if (!query.trim() || query.length > 4096) throw new WebError('invalid_query', 'Search query requires 1–4096 characters')
+        return {isError: false, content: await resource.search(query, limit, signal)}
+      } catch (error) {call.signal.throwIfAborted(); return {isError: true, content: webFailure(error, signal)}}
+    }}}
 }
 
 // DuckDuckGo's documented non-JavaScript page is an HTML interface, not a
 // promised API. A challenge or unrecognized page cannot mean zero results.
-export class DuckDuckGoSearch implements Search {
+export class DuckDuckGoSearch extends SearchResource {
   readonly provider = 'duckduckgo'
   readonly #http: WebReader
-  constructor(http: WebReader) { this.#http = http }
+  constructor(component: string, http: WebReader) {
+    super(component, 'search', address({component, provider: 'duckduckgo', route: 'https://html.duckduckgo.com/html/'}))
+    this.#http = http
+  }
   async search(query: string, limit: number, signal: AbortSignal): Promise<SearchResponse> {
+    signal = AbortSignal.any([signal, this.lifetime.signal]); signal.throwIfAborted()
     const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`
     const response = await this.#http.read(url, 1048576, signal)
     const html = decodeText(response)
@@ -56,17 +77,26 @@ export function duckResults(html: string, limit: number): SearchResult[] {
     .map(result => ({...result, title: cleanText(result.title, 512) || result.url, ...(result.snippet ? {snippet: cleanText(result.snippet, 2048)} : {})}))
 }
 
-export class SerperSearch implements Search {
+export class SerperSearch extends SearchResource {
   readonly provider = 'serper'
   readonly #http: WebReader
-  readonly #key: string
-  constructor(http: WebReader, key: string) {
-    if (!key.trim() || /[\r\n]/.test(key)) throw new Error('Invalid Serper credential')
-    this.#http = http; this.#key = key
+  readonly #access: Readonly<{secret: string; custody: SecretResolver; version: string}> | undefined
+  constructor(component: string, http: WebReader, access?: Readonly<{secret: string; custody: SecretResolver; version: string}>) {
+    super(component, 'search', address({component, provider: 'serper', route: 'https://google.serper.dev/search',
+      credential: access ? {reference: access.secret, custody: access.custody.version, version: access.version} : null}))
+    this.#http = http; this.#access = access ? Object.freeze({...access}) : undefined
   }
   async search(query: string, limit: number, signal: AbortSignal): Promise<SearchResponse> {
+    signal = AbortSignal.any([signal, this.lifetime.signal]); signal.throwIfAborted()
+    const access = this.#access
+    if (!access) throw new WebError('provider_error', 'Serper is not configured. Store a Serper credential and select its custody name in this component. No search was dispatched.')
+    const credential = await access.custody.use(access.secret, 'search:' + this.component)
+    if (credential.version !== access.version) throw new WebError('provider_error', 'Selected search credential changed; prepare a new resource. No search was dispatched.')
+    const key = credential.value
+    if (!key.trim() || /[\r\n]/.test(key)) throw new WebError('provider_error', 'Invalid Serper credential; no search was dispatched')
+    signal.throwIfAborted()
     const response = await this.#http.read('https://google.serper.dev/search', 1048576, signal, {
-      method: 'POST', redirects: false, headers: {'content-type': 'application/json', 'x-api-key': this.#key}, body: JSON.stringify({q: query, num: limit}),
+      method: 'POST', redirects: false, headers: {'content-type': 'application/json', 'x-api-key': key}, body: JSON.stringify({q: query, num: limit}),
     })
     if (response.status !== 200) throw new WebError('provider_error', `Serper returned HTTP ${response.status}`)
     let data: unknown

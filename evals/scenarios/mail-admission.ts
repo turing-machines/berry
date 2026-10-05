@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {join} from 'node:path'
 import {scenario} from '../scenario.ts'
 import {ComponentAccess} from '../../composition/component-access.ts'
-import {ResendMailProvider} from '../../components/mail/resend.ts'
+import {ResendMailResource} from '../../components/mail/resend.ts'
 import {Mail} from '../../components/mail/mail.ts'
 import {SecretVault} from '../../tests/fixtures/secrets.ts'
 import {Workspace} from '../../adapters/workspace/workspace.ts'
@@ -23,13 +23,15 @@ export default scenario({id: 'mail-admission', version: '1', boundary: 'contract
     await vault.set('MAIL', 'controlled-mail-fixture', ['mail:https://api.resend.com'])
     let reads = 0, sends = 0, body = 'Original correspondence', uncertain = false
     const requests: unknown[] = []
-    const provider = new ResendMailProvider({id: 'personal', provider: 'resend', address: 'machine@example.invalid', secret: 'MAIL'}, vault, workspace, {read: async (url, _, __, options = {}) => {
+    const provider = new ResendMailResource('mail', {id: 'personal', provider: 'resend', address: 'machine@example.invalid', secret: 'MAIL'},
+      await vault.use('MAIL', 'mail:https://api.resend.com'), vault, workspace, {read: async (url, _, __, options = {}) => {
       requests.push({url, body: options.body ?? null})
       if (url.endsWith('/emails')) {sends++; if (uncertain) throw new Error('Connection lost after submission'); return {url, status: 200, headers: {}, bytes: Buffer.from('{"id":"sent-1"}')}}
       const value = url.includes('?limit=') ? {data: [{id: 'received-1'}], has_more: false}
         : (reads++, {id: 'received-1', to: ['machine@example.invalid'], from: 'sender@example.invalid', subject: 'Retained evidence', text: body, attachments: []})
       return {url, status: 200, headers: {}, bytes: Buffer.from(JSON.stringify(value))}
     }})
+    context.defer('mail resource', () => provider.close())
     const driver: Binding = {id: 'driver', version: '1', definition: {name: 'driver', description: 'Controlled mail admission'},
       step: ({input, state, results}) => state === null ? {state: true, calls: [{target: 'mail', args: input!}], consume: []}
         : {state, calls: [], consume: results.map(item => item.id), result: results[0]!.outcome}}

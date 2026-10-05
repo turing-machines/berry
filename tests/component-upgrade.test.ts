@@ -12,6 +12,7 @@ import {HostComponents} from '../composition/components.ts'
 import {ComponentManager} from '../machine/components.ts'
 import {DuckDuckGoComponent, SerperComponent} from '../components/web/search-component.ts'
 import {targetOf} from '../machine/control/step.ts'
+import {retiredSearchBinding} from './fixtures/retired-search.ts'
 
 const legacyWeb = {id: 'web', revision: '1', dependencies: [], capabilities: ['web_search', 'web_fetch', 'web_preview']}
 const limits = {calls: 4, steps: 8, concurrency: 1, timeout: 10000}
@@ -26,11 +27,7 @@ for (const Search of [DuckDuckGoComponent, SerperComponent]) test(`Web ownership
   await writeFile(join(directory, 'assembly.yaml'), stringify({capabilities: ['web_search'], packages: [{id: 'agent', package: './manifest.yaml'}],
     entry: 'agent', permissions: ['web_search'], limits}))
   const bytes = await buildAssembly(join(directory, 'assembly.yaml'))
-  const provider = new Search({clock: new SystemClock(), environment: {}}, {id: 'legacy-search', version: 0, selection: null})
-  const legacyBinding = provider.start().bindings![0]!
-  assert.equal(legacyBinding.version, Search === DuckDuckGoComponent
-    ? 'sha256:fbdf6537584268bd08bcebba62233adc3d90ff301538184f438bc7f003db29b4'
-    : 'sha256:9571d44f2c9df827aaf5cc402d022896af7e0b6d0d6da3722150a388f976541a', 'The migration recognizes the exact retired Tool revision')
+  const legacyBinding = retiredSearchBinding(Search === DuckDuckGoComponent ? 'duckduckgo' : 'serper')
   let store = new MemoryStore()
   const initial = await openAssembly(store, bytes, [legacyBinding], {}, noNetwork, runtime)
   const manager = new ComponentManager(initial.machine.state!, [legacyWeb])
@@ -48,8 +45,9 @@ for (const Search of [DuckDuckGoComponent, SerperComponent]) test(`Web ownership
     try {
       assert.deepEqual(reopened.machine.selections, [selected], 'No application is re-prepared or re-selected')
       assert.deepEqual(reopened.machine.installations[0]!.installation, prepared.installation)
-      assert.equal(reopened.machine.installations[0]!.available, true, reopened.machine.installations[0]!.reason)
-      assert.deepEqual(reopened.machine.targets.find(target => target.id === 'web_search'), targetOf(legacyBinding))
+      assert.equal(reopened.machine.installations[0]!.available, false, 'New supplier-scoped access cannot inherit an unscoped historical acceptance')
+      assert.equal(reopened.machine.installations[0]!.reason, 'Installed resource is unavailable or changed: web_search')
+      assert.notDeepEqual(reopened.machine.targets.find(target => target.id === 'web_search'), targetOf(legacyBinding))
       assert.deepEqual(reopened.machine.inspect(execution).outcome, outcome)
       const components = new ComponentManager(reopened.machine.state!, [])
       if (Search === DuckDuckGoComponent) {
@@ -65,7 +63,7 @@ for (const Search of [DuckDuckGoComponent, SerperComponent]) test(`Web ownership
   // the changed capability, not merely a derived agent hash, and retains work.
   const other = Search === DuckDuckGoComponent ? SerperComponent : DuckDuckGoComponent
   const changed = new other({clock: new SystemClock(), environment: {}}, {id: 'other', version: 0, selection: null})
-  const incompatible = await openAssembly(new MemoryStore(journal), bytes, changed.start().bindings!, {}, noNetwork, runtime)
+  const incompatible = await openAssembly(new MemoryStore(journal), bytes, (await changed.start()).bindings!, {}, noNetwork, runtime)
   try {
     assert.equal(incompatible.machine.installations[0]!.available, false)
     assert.equal(incompatible.machine.installations[0]!.reason, 'Installed resource is unavailable or changed: web_search')
@@ -84,5 +82,5 @@ for (const Search of [DuckDuckGoComponent, SerperComponent]) test(`Web ownership
     assert.deepEqual(await incompatible.machine.run(updated), outcome)
     assert.equal(incompatible.machine.installations.find(item => item.root === prepared.root)!.available, false, 'Old preparations are never rebound to new semantics')
     assert.deepEqual(incompatible.machine.inspect(execution).outcome, outcome)
-  } finally {await incompatible.machine.close()}
+  } finally {await incompatible.machine.close(); await changed.close()}
 })

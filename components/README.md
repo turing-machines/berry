@@ -3,8 +3,12 @@
 The normative architecture is [Components](../docs/COMPONENTS.md). Primary-source
 comparisons and the current refactor execution record are in
 [Modular platforms](../docs/MODULAR_PLATFORM_RESEARCH_2026_10_04.md).
-This tracked guide describes executable contracts; a target requirement is not a
-claim of universal package compatibility.
+This guide follows [Platform terminology](../docs/TERMINOLOGY.md). It describes
+implemented contracts and explicitly labeled future work. Current Resource owners
+and finite transcription are covered by the
+[resource execution record](../docs/CAPABILITY_COMPOSITION.md#18-current-resource-owners-and-finite-transcription).
+Older test counts and desktop deliveries below certify
+only their recorded source/artifact, not the current working tree.
 
 ## Owners
 
@@ -23,7 +27,8 @@ claim of universal package compatibility.
 | `machine/services.ts` | The one service-intent and recovery owner. |
 | `components/secrets/component.ts`, `vault.ts` | Managed Berry Vault, encrypted values, destination grants and atomic revision checks. |
 | `machine/secrets.ts` | Store family and consumer interfaces; immutable State references and scoped resolution, with no duplicate grants or values. |
-| `composition/secret-resource.ts` | The authenticated Secrets administration resource, shared by Settings, contextual setup and the connected CLI. |
+| `machine/device.ts`, `machine/audio.ts`, `components/audio/` | Device access/observation and AudioCapture contracts; configured WASAPI/ALSA packages supply per-device owners, bounded capture and retained provenance. |
+| `composition/secret-resource.ts` | The authenticated Secrets HostChannel, shared by Settings, contextual setup and the connected CLI; distinct from the supplied custody Resource. |
 
 Control, History, State, Schedules, application Installations and UI authority
 remain machine foundation. Components supply capabilities. Behavioral bundles
@@ -34,35 +39,86 @@ use those capabilities through ordinary preparation and Control.
 `Component<T>` is the lifecycle base. Concrete classes own their actual clients,
 configuration and cleanup. Family bases own real shared behavior or operations:
 
-- `computer/contract.ts`: ComputerComponent and the optional ProcessExecutor
-  contract. `LocalComputerComponent` owns local launch, workspace operations,
-  durable process journals and its contributed process service driver. A remote
-  implementation need not provide local-path execution or inherit those journals.
-- `mail/component.ts`: MailComponent shares admission, queues and cursor behavior.
-  `ResendComponent` supplies Resend mailboxes; `ResendMailProvider` owns wire
-  requests and the provider cursor. Send-only providers need no inbox interface.
+- `computer/contract.ts`: ComputerComponent supplies a ProcessResource.
+  `machine/computer.ts` owns the process-only family and handle contract; it
+  promises no local filesystem, GUI or isolation. LocalComputerResource in
+  `computer/resource.ts` owns local execution, command sessions and durable-owner
+  access. Its component constructs and contributes that owner and the process
+  service driver. Services still owns intent; a remote implementation need not
+  inherit local process journals. The shared host Workspace is borrowed.
+  Optional `ProcessExecutor.directory(path)` resolves a working directory in
+  that supplier's execution scope. LocalComputerResource uses its supplied
+  Workspace and refuses when that policy is absent or the owner is closed.
+- `mail/component.ts`: MailComponent activates configured MailResource owners
+  through `machine/mail.ts`, with optional sender/inbox interfaces.
+  `ResendMailResource` owns provider requests, captured credential scope and
+  cancellation. `mail/mail.ts` supplies the machine-bound admission queue and
+  cursor/delivery operations through existing State/Endpoint. It has no second
+  mailbox registry. A send-only implementation need not implement an inbox.
 - `models/provider.ts`: ModelProviderComponent contributes itself through the
   ordinary component lifecycle and defines description/connection operations.
   It imposes no credential or transport requirement. AnthropicComponent and
   OpenRouterComponent own their `models.yaml`, normalization and wire protocols;
   their API-key custody uses `models/credential.ts`. Models remain resources of
   the configured instance, not separately installed components.
-- `web/search-component.ts`: SearchComponent owns the search Tool contract.
-  SerperComponent supplies Serper. DuckDuckGoComponent is an explicit alternative;
+- `web/search-component.ts`: SearchComponent activates search access.
+  `machine/search.ts` owns SearchResource; concrete SerperSearch and
+  DuckDuckGoSearch owners supply ordinary Tool projections. SerperComponent supplies Serper. DuckDuckGoComponent is an explicit alternative;
   a missing Serper credential never switches vendors. WebComponent independently
   owns HTTP fetch and preview.
 - `browser/`: the Playwright implementation and optional view. A remote browser
   can supply another compatible implementation without this concrete object.
-- `sandbox/`: DockerSandbox is an installed owner of isolation settings and launch preparation. Local Computer selects it through an optional `docker-process-sandbox-v1` dependency. A host-required boundary cannot be removed or weakened through installation settings.
+- `sandbox/`: DockerSandboxComponent supplies DockerSandboxResource, which owns
+  the Docker client, isolation configuration and process-capacity accounting.
+  Local Computer selects this concrete durable-owner integration through its
+  optional `docker-process-sandbox-v1` dependency. A host-required boundary cannot
+  be removed or weakened through installation settings. This local contract is
+  not a mandatory superclass for other sandbox vendors.
 - `container/`: the Docker service implementation and immutable image acquisition.
 - `mcp/`: MCP connections and discovery. Computer is an optional selected
   dependency: HTTP-only MCP works without it; process transport requires the
-  public ProcessExecutor contract. No concrete local Computer import is allowed.
+  public process contract and its supplier-owned working-directory policy.
+  MCP never infers a host Workspace path for a third-party process supplier.
+  `mcp/connections.ts` admits configurations and serializes operations;
+  each `mcp/resource.ts` owner holds its actual client, transport, catalog
+  observations and credential scope. Multiple Tools share that connection.
+  Its identity denotes a local connection incarnation, not an upstream session
+  ID or an MCP Resource URI. Closing releases access; rediscovery waits for old
+  cleanup and requires a new catalog choice. No concrete local Computer import
+  or alternate process-launch path is allowed.
 - `model-server/`: separately running model infrastructure, operation profiles
   and package construction. Parakeet belongs in the server, not the client adapter.
 
 MCP is one possible internal protocol, not the base class of every component.
 Shared codecs/HTTP libraries are not additional fake installed components.
+
+A model provider's `connect` result requires an opaque, nonsecret `identity` for
+the concrete resource/account/route scope. The catalog combines that identity
+with execution-relevant descriptor fields; price, documentation source and
+observation date are retained observations. A provider may supply `authorize()`
+to check current access before dispatch and recovery. This check must not submit
+model work. Failure before dispatch records a refusal without a Usage receipt;
+failure during recovery preserves the earlier uncertainty. API-key components
+capture a custody value revision and recheck its current destination grant.
+Credential revision is not proof of the provider's upstream account identity.
+Local implementations need neither API keys nor an authorization callback.
+
+Mail retains its existing correspondence namespace while pinning the selected
+resource in State after validated discovery and before retaining a delivery or
+admitting input. A credential refusal cannot reserve an empty correspondence
+scope. The resource identity captures configured
+access and the custody revision; it does not attest which upstream account a key
+represents. Reopening unchanged access preserves that scope. A changed resource
+cannot adopt its cursor or pending delivery. Historical correspondence records
+without a resource pin remain retained and refuse automatic continuation; they
+require explicit reconciliation, or a distinct mailbox ID for new correspondence.
+Neither choice authorizes replay of an uncertain send. Pending original message
+bytes survive a lost input acknowledgement; Endpoint remains the receipt owner.
+An explicitly unavailable credential still permits configured address discovery.
+That resource refuses provider requests and cannot adopt a later key; configuring
+custody and reopening selects a new identity. Only the shared `SecretUnavailable`
+condition permits this unavailable-access construction. Storage IO, integrity and
+other operational errors propagate instead of being disguised as missing setup.
 
 ## One descriptor
 
@@ -122,7 +178,8 @@ waiting for its subscription to catch up; it does not become a selection owner.
 2. **Install** an exact release under a local instance ID with configuration and
    dependency selections. State CAS prevents a stale editor overwriting a choice.
 3. **Configure credentials** through authenticated custody administration. Settings
-   contain names, never secret values. Snapshots return names, hints and permitted
+   contain immutable secret reference IDs, never secret values. Snapshots return
+   separate reference IDs, display names, hints and permitted
    destinations. Rotation/removal does not erase a component or its history.
 4. **Apply** by reopening the host. Desktop Settings can request reopening of the
    connected local machine; the request cannot reopen a different remote machine.
@@ -171,12 +228,39 @@ A trusted `ComponentType` has a static package descriptor and a constructor
 receiving ComponentHost, the installed ComponentRecord and explicitly bound
 component dependencies. It returns an actual Component owner, not a factory of
 anonymous wrappers. `start()` publishes a ComponentContribution: bindings,
-providers, service drivers, resources, environment observations or optional views.
+providers, service drivers, host channels, environment observations or optional views.
+Its optional `resources`, and those returned by a machine-bound contribution,
+project actual supplied owners. A dynamic implementation may expose a getter;
+MCP exposes its current connection owners as opening, disconnect and replacement
+proceed through their existing lifecycle. Management derives descriptions at read time, validates
+supplier/local identities and interface declarations, and reports `resourceError`
+if a dynamic description fails. It does not cache a second writable inventory or
+grant authority from discovery. A resource description alone establishes neither
+connection health nor operation success.
+Callable model admission captures and validates the actual model objects once,
+including their supplying component and connection IDs. The accepted model
+references feed the existing ModelCatalog; subsequent resource observations
+cannot add, replace or remove those callable bindings. This typed admission
+snapshot is local to the attachment, not another resource inventory.
+Ordinary bindings, scoped bindings, machine-bound contributions, provider
+inventories and connection methods are captured at admission as well. Publishing
+uses those accepted callable snapshots; reading a later getter cannot change them.
+Channel/driver lists, environment values and view declarations use the same
+capture boundary. The component's private mutable operational state remains with
+its original owner.
+
+A provider's ID is its supplying component installation ID. Its validated
+inventory and captured connection method supply the existing ModelCatalog.
+Management reads the catalog's actual resource owners alongside current resource
+contributions, so provider-created model connections are visible too. The same
+object already contributed by a package, such as finite ASR, is shown once.
+Distinct owners claiming the same local resource ID remain an observation error;
+discovery cannot substitute a different object behind an accepted model binding.
 Late machine access is scoped through BindingContext. It is not a security
 sandbox for trusted host code.
 
 The catalog can contain competing implementations. Activation rejects conflicts
-in actual binding, driver, provider, resource and environment identities before
+in actual binding, driver, provider, channel and environment identities before
 publishing that owner's contributions. Independent roots remain available.
 Physical profile and operation names still determine whether two instances can
 coexist; removing the canonical-ID restriction is not proof that every vendor
@@ -188,6 +272,11 @@ defaults, contracts and views. Capability profiles receive the complete selected
 configuration, alongside explicit connection data. Current profiles implement
 MCP HTTP and transcription. Managed programs and containers use existing Services.
 Unknown profiles fail before activation.
+Each `ProfileCapability.value` supplies exactly the declared instance-prefixed
+Binding or ModelOperationResource and is captured once. Optional profile
+`resources` describe additional live owners; they never implicitly export a model
+capability. A model intended for invocation must be the value of its own declared
+capability.
 
 Acquired `host-module-v1` releases retain a program directory and `.mjs` entry.
 They require implementation presentation, capability IDs, dependencies and explicit
@@ -205,19 +294,43 @@ prove that arbitrary trusted JavaScript obeys those requirements or terminates.
 Profile version `host-module-v1` is the compatibility boundary; an incompatible
 future SDK needs another profile and explicit migration/conformance.
 
-Host module capability names are declared global identities. Declarative profile
+Host module capability names may be exact global identities, including directly
+supplied ModelOperationResource connection IDs. ModelProvider descriptions retain
+their separate explicit catalog contract and require no duplicate per-model
+capability list. Declarative profile
 capabilities are instance-prefixed. Conflicting active owners fail admission; a
 new vendor never silently replaces another implementation. A host class can bind
 other host-class dependencies. It cannot currently depend on a later Services-backed
 profile instance; that unsupported graph is refused. Profile instances may depend
 on already admitted implementations. No second manager or service supervisor exists.
 
-Optional views identify an owned resource and supported renderer profile. Current
-clients render browser and JSON observation views. Unsupported optional views are
+A host package that supports several installations may declare
+`capabilities: ['{id}.read']`. The exact leading `{id}.` prefix resolves to the
+installation ID; its implementation must return that same binding, for example
+`first.read`. Arbitrary template expressions and implicit aliases are unsupported.
+The pure `machine/component-capabilities.ts` projection is shared by admission,
+change review, unavailable-capability reporting and the settings permission UI.
+Final names and expansion collisions are validated before selection changes State.
+`tests/component-capabilities.test.ts` exercises an independently acquired host
+package with two installations, separate resources and grants, and removal of one
+without removing or changing the other.
+
+Optional views identify a contributed HostChannel through their existing
+`resource` selector and a supported renderer profile. The selector is not a
+runtime Resource identity. Current clients render browser and JSON observation views. Unsupported optional views are
 visible as unavailable; they do not grant an application surface's authority.
 Headless component execution does not need a renderer.
 
 ## Verification and remaining boundaries
+
+The focused Mail/MCP slice is exercised by `tests/mail.test.ts` and
+`tests/mcp.test.ts`: resource ownership, unchanged access on reopening, refusal
+after credential replacement, retained input after lost acknowledgement, scoped
+MCP cleanup, joined process startup/shutdown and no uncertain-effect replay.
+`tests/computer-resource.test.ts` covers the local directory policy and borrowed
+Workspace lifetime. Controlled HTTP fixtures and local stdio establish these
+contracts, not upstream account attestation, live Resend quality or complete
+working-tree acceptance.
 
 Provider descriptions enter ModelCatalog only through activated contributions.
 The distribution has no separate provider registry. Assemblies may set model
@@ -226,9 +339,15 @@ an independent provider needs no central model row or vendor branch. Two instanc
 of the same shipped provider use separate connection namespaces and credential
 destinations. `tests/provider-components.test.ts` exercises acquired provider
 code, two agents, replacement/removal, preserved outcomes and separate accounts.
+`tests/components.test.ts` also witnesses one-time admission of changing
+contribution getters, preserved Tool/connection methods after mutation, provider
+supplier refusal with healthy peers retained, and catalog-derived observations
+without duplicating directly supplied model resources.
 These controlled checks do not establish external account continuity or real
 supplier compatibility. Catalogs currently use packaged, dated descriptions;
-automatic discovery and independent pricing revisions remain undelivered.
+automatic discovery remains undelivered. The later completed connection/accounting
+slice separates execution identity from price/source/date and pins dispatch
+tariffs; it does not implement a live price-refresh service or commercial settlement.
 
 Production-hardening witnesses in `tests/component-changes.test.ts` cover atomic
 review invalidation and impact on two selected agents. `tests/component-recovery.test.ts`
@@ -262,12 +381,12 @@ uncertainty and restoration. `evals/scenarios/machine-configuration.ts` observes
 the flat configuration and a partly available agent in the packaged Windows
 client without inference or a real search request.
 
-The configuration follow-up passed the full check (1,108 passing tests, five
+The dated configuration follow-up passed the full check (1,108 passing tests, five
 infrastructure skips), followed by 47 targeted assembly/configuration checks.
 Packaged configuration, settings and retained-agent upgrade passed on artifact
 `c2f3f10dea82092c599c911cda7d35affb4ea3883e1799f3af1b41c7ec0743eb`
 at `/tmp/berry-eval-XFdpIA`, `/tmp/berry-eval-nniTSd` and `/tmp/berry-eval-rd0VwT`.
-That artifact is delivered in `C:\Berry`. A later source fix pins Tailwind input
+That artifact was delivered in `C:\Berry` during the recorded configuration journey. A later source fix pins Tailwind input
 discovery; its generated UI bytes equal this tested artifact, and its 47-test
 UI/installation run passed. The two selected delivery agents were prepared from
 their unchanged retained source/grants against the new UI catalog; both remained
@@ -317,7 +436,7 @@ activation, update and retained outcomes after removal. These checks do not prov
 native Windows acceptance, arbitrary vendor behavior or live model quality.
 
 Settings exposes General, Components and Secrets in that order. Secrets is the
-one credential management page and uses the `secrets` resource. Components keeps
+one credential management page and uses the `secrets` HostChannel. Components keeps
 its credential-reference fields, but no longer carries a nested credentials page,
 credential snapshots or credential mutation actions. Package `credentials` metadata
 declares field paths (including `*` for account arrays), exact destinations and
@@ -329,11 +448,15 @@ Storage components declare `secret-store-v1` and contribute `SecretStore` throug
 their ordinary Component lifecycle. The store owns values, hints, destination
 grants and atomic expected-revision writes; read-only stores omit `write`. State
 owns immutable reference-to-store/account/item associations. Consumer `SecretResolver`
-exposes only scoped `use`; runtime scopes are declared separately as `secretUses`.
+exposes only scoped `use`, returning the private value and its opaque revision;
+runtime scopes are declared separately as `secretUses`. Storage `read` supplies
+that revision atomically with the value and grants. Unrelated store writes do not
+change a value revision. Model connections recheck current access and their pinned
+revision before dispatch; a revision is not proof of an upstream account.
 Declarative execution profiles derive exact reference/destination pairs from
 admitted connection inputs. Same-name items in other stores are never substitutes.
-The local implementation, worker reconstruction path and offline CLI writer have
-been replaced by this contract. Trusted host modules remain unsandboxed.
+The former host-global custody path, worker vault reconstruction and offline CLI
+writer have been removed; the installed vault uses this shared contract. Trusted host modules remain unsandboxed.
 
 New environment imports use the package's declared variable name, such as
 `OPENROUTER_API_KEY`; named installations append an uppercase instance suffix.
@@ -365,10 +488,12 @@ safeStorage; headless hosts without a key protector use the documented private
 key-file mode. Neither selected store removal nor component removal deletes values.
 The low-level model
 connection API still accepts an explicitly injected key for controlled tools/tests;
-it is not a second managed credential store. Model keys are captured for an opened
-host; rotation/removal takes effect on reopening, while new process/mail/search
-uses resolve custody at dispatch. No claim of revoking a remote request already sent
-is made.
+it is not a second managed credential store. Model resources capture a revision
+and recheck current destination grants before dispatch; rotation requires a new
+resource construction. Processes resolve credentials once at launch. Search,
+Mail, MCP and transcription also pin access revisions; their focused witnesses
+do not prove upstream account continuity or interchangeable account rotation.
+No local change revokes a remote request already sent.
 
 The Secrets refactor passed the common check (1,136 tests, five skips), the browser
 settings journey and the packaged Windows component journey. The latter verifies
@@ -443,3 +568,89 @@ file plus byte digest in Settings, select its instance/configuration and exact
 trust, then apply. Agent authorization remains a separate explicit operation.
 The test also demonstrates update, disabling, return to the prior release,
 removal and historical outcome preservation through the normal administration API.
+
+## Resource implementations
+
+The public SDK exports Resource and specialized ProcessResource, MailResource,
+SearchResource, SecretStore, BrowserResource and model operation families.
+A model provider's connect returns the concrete resource,
+whose implementation owns the SDK client, immutable descriptor and captured
+access identity. The catalog derives selection and authorized, metered bindings
+from that owner; old descriptor/operation connection records are not accepted.
+ModelResource does not impose finite Tool methods: those belong to its
+GenerationResource, ClassificationResource and TranscriptionResource specializations. The SDK also
+exports their operation input/output types and descriptor types.
+An independently installed implementation is exercised in
+[provider-components.test.ts](../tests/provider-components.test.ts).
+
+PlaywrightBrowserComponent interprets installation settings and publishes one
+PlaywrightBrowserResource. That resource owns the MCP connection, context,
+serialized operations and cleanup; BrowserView projects the same context and
+shares its operation queue. BrowserResource has no Playwright or UI dependency.
+Its finite Tools use ordinary machine bindings. Direct test/script consumers
+construct the resource, not a component with a second execution facade.
+
+Closing the resource fences new and queued work, waits for local cleanup and
+releases its use once. Local contexts are owned. CDP connections are borrowed:
+even browser_close disconnects without requesting closure of external pages or
+the browser service. Explicit browser_tabs close targets a particular tab.
+Configured remote endpoints affect identity; a host-owned embedded profile's
+disposable bridge address does not. The old browser version omitted installation
+and endpoint scope and is not accepted as an alias of the strengthened binding.
+History stays readable; new work requires a compatible preparation.
+[browser-resource.test.ts](../tests/browser-resource.test.ts) checks ownership,
+queue shutdown, independent contexts and actual CDP page preservation.
+
+Host presentation uses ComponentContribution.channels and HostChannel; retained
+package content uses ContentResource. Neither inherits Resource. The published
+HTTP resources route and packaged resources representation are unchanged.
+The [Resource contract](../docs/RESOURCES.md) specifies the root; the
+[capability plan](../docs/CAPABILITY_COMPOSITION.md#resource-migration-order)
+tracks remaining integrations and device migrations, plus verification evidence.
+The SDK exports actual supported families; concrete MCP session and Docker
+implementation owners do not require artificial universal base classes.
+Each opened-use handle and pure Tool must retain its own semantics rather than
+inherit Resource solely to populate this projection.
+
+
+## Computer and sandbox extraction witness (2026-10-05)
+
+This bounded Gate 1C slice uses the public ProcessResource family and the actual
+LocalComputerResource implementation. The old `computer/computer.ts` owner is
+removed, with no ComputerResource alias or forwarding execution object. Command
+Tools, persistent services, PTY views and MCP process transport keep their
+existing operation boundaries. Processes remains the command-session collaborator;
+ProcessOwners owns authenticated worker access and its observation journal.
+Neither becomes another machine scheduler or service-intent store.
+
+LocalComputerComponent releases its command sessions and refuses new launches
+when closed. It does not close the borrowed host Workspace. Service handles and
+persistent workers retain their existing lifetimes; Services remains responsible
+for admitted service intent. File/retained-directory bindings continue to use the
+shared Workspace's original version and Content access.
+
+The local process binding now captures its supplying installation, environment,
+credential namespace, sandbox scope, absolute owner-journal location and workspace
+version. Sandbox scope includes installation, configuration, workspace and Docker
+client environment. These are configuration-scope identities, not physical host
+or daemon-incarnation attestations. Historical bindings that omitted these scopes
+are not accepted as aliases. Existing evidence is retained; a different scope
+cannot adopt an earlier process or silently become a new accepted binding.
+
+Sandbox creation must return an exact container ID before start or removal can
+use it. A generated name is only a diagnostic locator. Missing creation identity
+or failed cleanup retains uncertainty and occupied capacity; repeated close
+observes the same cleanup result. A persistent worker records `unknown` and
+cleanup failure even when no ProcessHandle was obtained, preserving captured
+program data. A proven refusal before any owner existed releases its unused
+capacity through the existing ownership evidence.
+
+The isolated focused run passed **57 tests**, with one explicit real-Docker test
+skipped because `BERRY_TEST_SANDBOX_IMAGE` was unset. After the final journal-state
+correction, all **nine** process-ownership tests passed again. The witness covers
+resource scope changes, borrowed-workspace cleanup, command and PTY behavior,
+service connections, lost sandbox creation identity, cleanup failure, concurrent
+close and persistent uncertainty before process-handle creation. It does not
+certify real Docker enforcement, Windows delivery, arbitrary remote process
+providers or completion of the other Gate 1C families. Common type/architecture
+checks belong to the integrated gate, not these focused results.

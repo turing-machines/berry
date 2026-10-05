@@ -1,6 +1,7 @@
 import type {Clock} from '../control/clock.ts'
-import type {ModelConnection, ModelDescriptor} from './catalog.ts'
-import {readModelDescriptor} from './catalog.ts'
+import type {ModelOperationResource} from './resource.ts'
+import type {ModelDescriptor} from './descriptor.ts'
+import {readModelDescriptor} from './descriptor.ts'
 import {immutable} from '../memory/value.ts'
 import {isObject, hasKeys} from '../../utils/object.ts'
 
@@ -18,9 +19,12 @@ export function readModelInventory(value: unknown, owner?: string): ModelInvento
 
 // Descriptions are a pure snapshot of this provider's resources. Discovery IO
 // belongs to its lifecycle, never to selection. connect performs no inference or
-// IO; credentials never enter a retained descriptor.
+// IO; credentials never enter a retained descriptor. The connection must supply
+// its concrete resource/route identity separately from descriptive observations.
+// An authorization recheck precedes dispatch; failed recovery authorization
+// retains uncertainty. A credential revision alone proves no upstream account.
 export type ModelProvider = Readonly<{
   id: string
   describe(): ModelInventory
-  connect(descriptor: ModelDescriptor, credential: string | undefined, send: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>, clock: Clock): ModelConnection | undefined
+  connect(descriptor: ModelDescriptor, credential: string | undefined, send: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>, clock: Clock): ModelOperationResource | undefined
 }>

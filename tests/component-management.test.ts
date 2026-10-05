@@ -57,7 +57,7 @@ test('credential management returns only metadata and selected model custody nev
   const store = new MemoryStore(), machine = await compose(store, [], 1)
   t.after(async () => {await host.close(); await machine.close(); await rm(directory, {recursive: true, force: true})})
   await host.bind(machine, [], {version: 'fixture', entries: () => []})
-  const resources = host.resources(machine)
+  const resources = host.channels(machine)
   const components = resources.find(resource => resource.name === 'components')!
   const admin = resources.find(resource => resource.name === 'secrets')!
   assert.equal(resources.filter(resource => resource.name === 'secrets').length, 1)
@@ -74,11 +74,11 @@ test('credential management returns only metadata and selected model custody nev
   for (const action of ['credential.set', 'credential.remove'])
     await assert.rejects(components.send({action, name: 'router', value: secret, uses: ['model:openrouter'], hint: ''}, signal), /Select/)
   const vault = new SecretVault(state + '.secrets')
-  assert.equal(await vault.use('router', 'model:openrouter'), secret, 'Administration and components use the same stored value')
+  assert.equal((await vault.use('router', 'model:openrouter')).value, secret, 'Administration and components use the same stored value')
   await assert.rejects(admin.send({action: 'set', name: 'router', value: secret, uses: ['model:openrouter'], hint: '', extra: secret}, signal), error => {
     assert.ok(error instanceof Error && !error.message.includes(secret)); return true
   })
-  assert.equal(await vault.use('router', 'model:openrouter'), secret, 'Invalid input leaves the saved credential intact')
+  assert.equal((await vault.use('router', 'model:openrouter')).value, secret, 'Invalid input leaves the saved credential intact')
   const component = new OpenRouterComponent({clock: new SystemClock(), environment: {}, secrets: vault}, {id: 'openrouter', version: 1,
     selection: {package: OpenRouterComponent.package, enabled: true, dependencies: {}, configuration: {secret: 'missing'}}})
   await assert.rejects(component.start(), /unavailable for destination/)
@@ -131,7 +131,7 @@ test('a managed machine opens without model credentials and installs its absent 
   assert.equal(machine.selections.length, 0)
   assert.equal(machine.executions.length, 0)
   assert.deepEqual(opened.assembly.pending?.map(item => item.id), ['assistant'])
-  assert.ok(host.resources(machine).some(resource => resource.name === 'components'))
+  assert.ok(host.channels(machine).some(resource => resource.name === 'components'))
   const originalId = machine.id
   await host.release(machine); await machine.close()
   machine = (await openAssembly(new MemoryStore(await Array.fromAsync(store.read())), bytes, host, {openrouter: 'controlled-not-dispatched'}, noNetwork, host.code)).machine
@@ -146,7 +146,7 @@ test('imported setup credentials use custody once and deletion cannot be undone 
   const directory = await mkdtemp(join(tmpdir(), 'berry-credential-import-'))
   const machine = await compose(new MemoryStore(), [], 1), vault = new SecretVault(join(directory, 'custody'))
   t.after(async () => {await machine.close(); await rm(directory, {recursive: true, force: true})})
-  const custody = new Secrets(machine.state!, vault.identity)
+  const custody = new Secrets(machine.state!, vault.storeIdentity)
   custody.admit('vault', 'Fixture vault', vault)
   const manager = new ComponentManager(machine.state!, [OpenRouterComponent.package])
   await manager.initialize([{id: 'openrouter', selection: {package: 'openrouter', revision: '2', enabled: true}}])
@@ -154,7 +154,7 @@ test('imported setup credentials use custody once and deletion cannot be undone 
   await importCredentials(machine.state!, manager, custody, [imported])
   const installed = await manager.read('openrouter')
   assert.deepEqual(installed.selection!.configuration, {secret: imported.name})
-  assert.equal(await vault.use(imported.name, imported.destination), imported.value)
+  assert.equal((await vault.use(imported.name, imported.destination)).value, imported.value)
   await vault.remove(imported.name)
   await manager.select('openrouter', installed.version, {package: 'openrouter', revision: '2', enabled: true, configuration: {}})
   await importCredentials(machine.state!, manager, custody, [imported])
@@ -165,14 +165,14 @@ test('imported setup credentials use custody once and deletion cannot be undone 
 
 test('sandbox is an independently selected dependency and host isolation cannot be bypassed by removing its selection', async t => {
   const {LocalComputerComponent} = await import('../components/computer/component.ts')
-  const {DockerSandbox} = await import('../components/sandbox/component.ts')
+  const {DockerSandboxComponent} = await import('../components/sandbox/component.ts')
   const {migrateComponentSelections} = await import('../composition/component-migrations.ts')
   const machine = await compose(new MemoryStore(), [], 1)
   t.after(() => machine.close())
   const old = {id: 'computer', revision: '1', dependencies: [], capabilities: LocalComputerComponent.package.capabilities}
   let manager = new ComponentManager(machine.state!, [old])
   await manager.select('computer', 0, {package: 'computer', revision: '1', enabled: true, configuration: {}})
-  manager = new ComponentManager(machine.state!, [LocalComputerComponent.package, DockerSandbox.package])
+  manager = new ComponentManager(machine.state!, [LocalComputerComponent.package, DockerSandboxComponent.package])
   await migrateComponentSelections(manager, true)
   assert.equal((await manager.plan()).get('computer')?.available, false)
   const configuration = {image: 'sha256:' + 'a'.repeat(64)}
@@ -195,7 +195,15 @@ test('HTTP-only MCP activates without Computer while a process transport refuses
   await http.close()
   const process = new MCPComponent(host, {id: 'process-mcp', version: 1, selection: {package: MCPComponent.package, enabled: true, dependencies: {},
     configuration: {connect: {transports: ['stdio'], tools: []}}}}, new Map())
-  assert.throws(() => process.start(), /process|Computer|computer|workspace/)
+  const binding = process.start().bindings?.[0]
+  assert.ok(binding && 'tool' in binding)
+  assert.equal(binding.id, 'mcp')
+  const call = {id: 'missing-executor-fixture', signal: AbortSignal.timeout(1000)}
+  const inspected = await binding.tool.execute({action: 'servers'}, call)
+  assert.equal(inspected.isError, false, 'Configured connections remain inspectable without an executor')
+  const refused = await binding.tool.execute({action: 'connect', configuration: {id: 'local', transport: 'stdio', command: 'never-executed-fixture', tools: []}}, call)
+  assert.equal(refused.isError, true)
+  assert.match(JSON.stringify(refused.content), /explicit working-directory policy; no process was launched/)
   await process.close()
 })
 

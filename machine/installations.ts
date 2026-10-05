@@ -13,12 +13,12 @@ import type {ExecutionView} from './control/execution.ts'
 import { validateDefinition } from './control/tool-definition.ts'
 import { validatePort } from './ports/port.ts'
 import {packageContent, readPackage, type AgentDeclaration, type AgentDeclarations, type PackageDefinition} from './package.ts'
-import type {Resource} from './resources.ts'
+import type {ContentResource} from './content-resources.ts'
 import type {InterfaceOffer} from './interfaces.ts'
 
 export type Entry = Readonly<{ name: string; target: string; permissions: readonly string[]; conversation?: true }>
 export type BoundComposition = Readonly<{ bindings: readonly Binding[]; exports: readonly Entry[] }>
-export type CompositionDescription = Readonly<{entry?: string; resources?: readonly Resource[]; interfaces?: readonly InterfaceOffer[]}>
+export type CompositionDescription = Readonly<{entry?: string; resources?: readonly ContentResource[]; interfaces?: readonly InterfaceOffer[]}>
 export type CompositionLoader = ((read: (ref: string) => Json, root: string, permissions: readonly string[], resources: readonly Binding[]) => BoundComposition) & {
   // Presentation metadata comes from the retained composition, independently of
   // whether its resources can currently bind. Exports alone imply no launcher.

@@ -1,7 +1,8 @@
 import type {ComponentRecord} from '../../machine/components.ts'
 import type {ComponentHost} from '../host.ts'
-import type {SecretResolver} from '../../machine/secrets.ts'
+import type {SecretResolver, SecretUse} from '../../machine/secrets.ts'
 import {validateValue} from '../../machine/control/tool-definition.ts'
+import {address} from '../../machine/memory/value.ts'
 
 // Shared by API-key implementations; local and other authentication schemes do
 // not inherit this requirement. A configured reference never falls back to a key.
@@ -12,7 +13,8 @@ export class ModelCredential {
   readonly #id: string
   readonly #custody: SecretResolver | undefined
   readonly #secret: string | undefined
-  #value: string | undefined
+  #value: SecretUse | undefined
+  #closed = false
   constructor(id: string, host?: ComponentHost, installation?: ComponentRecord) {
     this.#id = id
     const configuration = installation?.selection?.configuration ?? {}
@@ -21,11 +23,24 @@ export class ModelCredential {
     this.#custody = host?.secrets
   }
   async open(): Promise<void> {
+    if (this.#closed) throw new Error('Model credential owner is closed')
     if (this.#secret !== undefined) {
       if (!this.#custody) throw new Error('Model credential custody is unavailable')
       this.#value = await this.#custody.use(this.#secret, 'model:' + this.#id)
     }
   }
-  resolve(supplied: string | undefined): string | undefined {return this.#secret === undefined ? supplied : this.#value}
-  close(): void {this.#value = undefined}
+  resolve(supplied: string | undefined): SecretUse | undefined {
+    if (this.#closed) throw new Error('Model credential owner is closed')
+    // Explicit host API keys have no custody owner. Their private digest only
+    // contributes to the final binding hash; it is never a public account claim.
+    return this.#secret === undefined ? supplied ? {value: supplied, version: address({provider: this.#id, key: supplied})} : undefined : this.#value
+  }
+  async authorize(selected: SecretUse): Promise<void> {
+    if (this.#closed) throw new Error('Model credential owner is closed')
+    if (this.#secret !== undefined) {
+      const current = await this.#custody!.use(this.#secret, 'model:' + this.#id)
+      if (current.version !== selected.version) throw new Error('Selected model credential changed; prepare an explicit new connection')
+    }
+  }
+  close(): void {this.#value = undefined; this.#closed = true}
 }

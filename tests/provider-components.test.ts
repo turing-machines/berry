@@ -1,4 +1,6 @@
 import {test} from 'node:test'
+import {Resource} from '../machine/resource.ts'
+import {GenerationResource} from '../machine/models/resource.ts'
 import assert from 'node:assert/strict'
 import {mkdtemp, writeFile, readFile, rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
@@ -10,12 +12,13 @@ import {OpenRouterComponent} from '../components/openrouter/component.ts'
 import {HostComponents} from '../composition/components.ts'
 import {buildAssembly, openAssembly} from '../composition/assembly.ts'
 import {models} from '../composition/models.ts'
+import {modelBindingVersion} from '../machine/models/resource.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {buildDirectory} from '../adapters/workspace/directory.ts'
 import {exportBundle, importBundle} from '../machine/memory/bundle.ts'
 import {reference} from '../machine/memory/memory.ts'
-import {address, type Json} from '../machine/memory/value.ts'
+import {type Json} from '../machine/memory/value.ts'
 import {packageBundle} from '../machine/package.ts'
 import type {ComponentSnapshot} from '../machine/components.ts'
 import {buildComposition} from '../native/build.ts'
@@ -42,6 +45,9 @@ test('configured provider instances namespace models and dispatch with their own
       assert.ok(owner.describe().models.every(model => model.provider === owner.id && model.connection.startsWith(owner.id + '-')))
       const descriptor = owner.describe().models.find(model => model.connection === owner.id + '-haiku')!
       const selected = catalog.resolve({provider: owner.id, id: descriptor.id}, {operation: 'generation', tools: false, structured_output: false}, new Set([descriptor.connection]))
+      assert.ok(selected.resource instanceof Resource && selected.resource instanceof GenerationResource)
+      assert.equal(selected.resource.component, owner.id)
+      assert.equal(selected.resource.id, descriptor.connection)
       const result = await selected.generation.execute(selected.generation.prepare({instructions: 'Reply.', tools: [], turns: []}, selected.settings),
         {id: owner.id, signal: AbortSignal.timeout(5000)})
       assert.equal(result.isError, false)
@@ -72,7 +78,7 @@ test('an independently acquired provider supplies two agents without a central m
     store = new MemoryStore(records)
     owner = await open(source)
   }
-  const admin = () => owner.host.resources(owner.machine).find(resource => resource.name === 'components')!
+  const admin = () => owner.host.channels(owner.machine).find(resource => resource.name === 'components')!
   const signal = () => AbortSignal.timeout(10000)
   const release = async (revision: string) => {
     const descriptor = {connection: 'local.reply', version: revision, provider: 'local', id: 'reply', operation: 'generation',
@@ -80,15 +86,17 @@ test('an independently acquired provider supplies two agents without a central m
       max_output_tokens: 1024, tools: false, structured_output: false,
       settings: {type: 'object', properties: {max_output_tokens: {type: 'integer', minimum: 1, maximum: 1024}}, additionalProperties: false}, defaults: {max_output_tokens: 1024}, pricing: null,
       source: 'fixture:independent-local-provider', observed_at: '2026-10-04'}
-    const source = `import {ModelProviderComponent} from './berry-sdk.mjs';
+    const source = `import {ModelProviderComponent, GenerationResource} from './berry-sdk.mjs';
 export default class LocalModels extends ModelProviderComponent {
   constructor(host, record) {super(record.id);}
   describe() {return {models: [${JSON.stringify(descriptor)}], preference: ['local.reply']};}
   connect(descriptor) {
-    return {descriptor, generation: {definition: {name: 'generate', description: 'Controlled independent model'},
-      prepare(input) {return {instructions: input.instructions};},
+    return new class extends GenerationResource {
+      definition = {name: 'generate', description: 'Controlled independent model'};
+      constructor() {super(descriptor, {identity: 'local-fixture-resource'});}
+      prepare(input) {return {instructions: input.instructions};}
       async execute() {return {isError: false, content: {status: 'completed', text: 'Reply ${revision}', calls: [], continuation: null, usage: null, metadata: null}};}
-    }};
+    }();
   }
 }`
     const program = buildDirectory({type: 'directory', children: [{name: 'entry.mjs', value: {type: 'file', executable: false, blob: Buffer.from(source).toString('base64')}}]})
@@ -142,7 +150,8 @@ test('retained assembly model snapshots preserve exact bindings while installed 
   let store = new MemoryStore(), host = await new HostComponents(undefined, undefined, {packages: [], capabilities: []}).open()
   let opened = await openAssembly(store, historical, host, {openrouter: 'fixture-no-inference'}, noNetwork)
   t.after(async () => {await host.close(); await opened.machine.close(); await rm(directory, {recursive: true, force: true})})
-  const originalVersion = address(original.models[0])
+  const originalVersion = modelBindingVersion(opened.assembly.catalog.resolve({provider: 'openrouter', id: original.models[0].id},
+    {operation: 'generation', tools: false, structured_output: false}, new Set(['openrouter-haiku'])))
   assert.equal(opened.machine.targets.find(target => target.id === 'openrouter-haiku')!.version, originalVersion)
   const bundle = buildComposition([{path: 'agent.md', content: '---\nname: agent\ndescription: Retain an accepted provider binding.\nmodel: {select: {operation: generation}}\n---\nReply.'}], 'agent')
   const prepared = await opened.machine.prepare(bundle, ['openrouter-haiku'])

@@ -1,3 +1,4 @@
+import {LocalComputerResource} from '../components/computer/resource.ts'
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises'
@@ -20,7 +21,7 @@ function port(emit: (message: Parameters<Port['emit']>[0]) => number | Promise<n
 }
 async function fixture(t: TestContext) {
   const root = await mkdtemp(join(tmpdir(), 'berry-exec-'))
-  const processes = new Processes(new Workspace(root), { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) }, clock)
+  const processes = new Processes(new Workspace(root), clock, new LocalComputerResource('computer', { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) }, clock))
   const exec = processTools(processes)[0]!
   t.after(async () => { await processes.close(); await rm(root, { recursive: true, force: true }) })
   const run = (code: string, options: { signal?: AbortSignal; port?: Port; timeout?: number } = {}) => exec.execute({
@@ -147,7 +148,7 @@ test('port publication failure stops the process and rejects success', async t =
 
 test('unconfirmed cleanup refuses later commands before effects and retains its diagnostic', { skip: process.platform === 'win32' }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'berry-cleanup-')), workspace = new Workspace(root)
-  const processes = new Processes(workspace, { PATH: '/usr/bin:/bin' }, clock), exec = processTools(processes)[0]!
+  const processes = new Processes(workspace, clock, new LocalComputerResource('computer', { PATH: '/usr/bin:/bin' }, clock)), exec = processTools(processes)[0]!
   let escaped = 0
   t.after(async () => {
     if (escaped) { try { process.kill(escaped, 'SIGKILL') } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error } }
@@ -185,7 +186,7 @@ test('recorded exec progress survives recovery without repeating a possibly exec
   await first.control.close()
   await f.processes.close()
   const observed = await readFile(join(f.root, 'effects'), 'utf8')
-  const freshProcesses = new Processes(new Workspace(f.root), { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' }, clock)
+  const freshProcesses = new Processes(new Workspace(f.root), clock, new LocalComputerResource('computer', { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' }, clock))
   const fresh = processTools(freshProcesses)[0]!
   t.after(async () => await freshProcesses.close())
   let dispatches = 0

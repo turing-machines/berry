@@ -1,13 +1,13 @@
 import type {Machine} from '../machine/machine.ts'
 import type {Agents} from '../machine/agents.ts'
-import type {Resource} from '../server/resource.ts'
+import type {HostChannel} from '../server/channel.ts'
 import {address,encode} from '../machine/memory/value.ts'
 import {isObject} from '../utils/object.ts'
 import {runInput,event,textEvents,TextProjection} from '../adapters/ag-ui/protocol.ts'
 
 // One protocol run invokes one ordinary finite export. History already owns
 // the full input, identity, fixed deadline, calls and outcome. No thread registry.
-export function agUI(machine:Machine,agents:Agents):Resource {
+export function agUI(machine:Machine,agents:Agents):HostChannel {
   const identity=(target:string,threadId:string,runId:string)=>`agui:${address([target,threadId,runId]).slice(7)}`
   return {name:'ag-ui',
     read:async()=>({protocolVersion:'1.0',profile:'berry-finite-runs-v1',endpoint:'/resources/ag-ui/events',

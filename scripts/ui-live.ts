@@ -34,7 +34,7 @@ const id=(await startAssembly(machine,assembly,Date.now()))!
 const {serveAssets}=await import(new URL('../clients/desktop/assets.mjs',import.meta.url).href)
 const assets=await serveAssets(resolve('clients/app/dist'),0),token=randomBytes(32).toString('hex')
 const host=new Host(machine,{token,entry:assembly.entry,executionId:id,
-  clientOrigin:assets.url,limits:assembly.limits},new SystemClock(),installed.resources(machine))
+  clientOrigin:assets.url,limits:assembly.limits},new SystemClock(),installed.channels(machine))
 const browser=await chromium.launch({headless:true,channel:'chromium'})
 const page=await browser.newPage({viewport:{width:1100,height:1000}}),errors:string[]=[]
 page.on('pageerror',error=>errors.push(error.message))
@@ -131,7 +131,7 @@ try{
   if(scenario!=='choices') assert.ok(loaded>=0,'The assistant must load the shared UI instructions')
   if(scenario==='choices')assert.ok(calls.some(call=>call.target?.definition.name==='request_user_input'&&call.outcome?.status==='completed'))
   else {
-    const ui=installed.resources(machine).find(resource=>resource.name==='ui')!
+    const ui=installed.channels(machine).find(resource=>resource.name==='ui')!
     const retained=await ui.read(new AbortController().signal) as {items:unknown[]}
     assert.ok(retained.items.length,'A document must be admitted by the UI owner')
   }
@@ -146,7 +146,7 @@ try{
     assert.ok(saved,'The submitted note must have a durable machine write')
     const input=await machine.value(saved.args!) as {key:string;value:Json}
     assert.ok(JSON.stringify(input.value).includes('A note saved through installed components'))
-    const ui=await installed.resources(machine).find(resource=>resource.name==='ui')!.read(new AbortController().signal) as {items:{instanceId?:string}[]}
+    const ui=await installed.channels(machine).find(resource=>resource.name==='ui')!.read(new AbortController().signal) as {items:{instanceId?:string}[]}
     const instance=ui.items.find(item=>item.instanceId)?.instanceId
     const namespace=saved.target?.definition.name==='set_instance_state'?'instance:'+address(instance!).slice(7):'user'
     assert.equal(address((await machine.state!.get(namespace,input.key)).value),address(input.value),'Verify durable data independently of the UI status label')

@@ -1,7 +1,7 @@
 import {sourceFields} from './definition.ts'
 import {connectionFields, nextFields} from './links.ts'
 import {schemaTypes, schemaKeywords} from '../machine/control/tool-definition.ts'
-import {modelSelectionFields, modelOperations, modelInteractions} from '../machine/models/catalog.ts'
+import {modelSelectionFields, textModelOperations, modelInteractions} from '../machine/models/catalog.ts'
 import {portFields, portLimitFields} from '../machine/ports/port.ts'
 import {compactionFields} from '../machine/context/compaction.ts'
 import {instructionTemplateContract} from './template.ts'
@@ -60,7 +60,7 @@ correction before publishing effects; a downstream throw alone provides no repai
 Models
 Use either model.select or model.provider plus model.id, never both.
 select accepts only: ${modelSelectionFields.join(', ')}.
-select.operation is required: ${modelOperations.join(', ')}.
+select.operation is required: ${textModelOperations.join(', ')}.
 select.interaction is optional: ${modelInteractions.join(', ')}.
 input_modalities/output_modalities/supported_parameters are arrays of catalog
 strings. tool_choice is an array of supported modes. context_length has exactly

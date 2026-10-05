@@ -13,9 +13,9 @@ import { MemoryStore } from '../adapters/stores/memory.ts'
 import { ask, configuration, token } from './fixtures/server-bindings.ts'
 import {hostAgentMachine} from './fixtures/host-agent.ts'
 import type { Json } from '../machine/memory/value.ts'
-import type { Resource } from '../server/resource.ts'
+import type { HostChannel } from '../server/channel.ts'
 
-async function fixture(t: TestContext, store?: FaultStore, clientOrigin?: string, resources: readonly Resource[] = []) {
+async function fixture(t: TestContext, store?: FaultStore, clientOrigin?: string, resources: readonly HostChannel[] = []) {
   const history = await History.open(store ?? new MemoryStore(), () => 'server-test')
   const bindings = new Bindings([ask])
   const control = await Control.open(history, bindings, new SystemClock(), 2)
@@ -65,7 +65,7 @@ test('bundle capacity refusal remains a complete HTTP error rather than a trunca
 test('response expiry returns a complete diagnostic and releases a read without cancelling machine work', async t => {
   const arrived = Promise.withResolvers<void>()
   let aborted = false
-  const resource: Resource = {name: 'slow', read: signal => new Promise((_resolve, reject) => {
+  const resource: HostChannel = {name: 'slow', read: signal => new Promise((_resolve, reject) => {
     arrived.resolve()
     signal.addEventListener('abort', () => {aborted = true; reject(signal.reason)}, {once: true})
   }), async send() {return null}, async *subscribe() {}}
@@ -86,7 +86,7 @@ test('response expiry returns a complete diagnostic and releases a read without 
 
 test('host resources inherit HTTP authority and release transient observers without replaying actions', async t => {
   let writes = 0, detached = false
-  const resource: Resource = { name: 'browser', read: async () => ({ writes }), send: async () => ({ writes: ++writes }),
+  const resource: HostChannel = { name: 'browser', read: async () => ({ writes }), send: async () => ({ writes: ++writes }),
     async *subscribe(signal) {
       try {
         yield { type: 'state', writes }

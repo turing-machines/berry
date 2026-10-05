@@ -1,10 +1,12 @@
+import {ControlledGeneration, ControlledClassification} from './fixtures/model-resource.ts'
 import {after, test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {Scalar, stringify} from 'yaml'
 import {JavaScript} from '../adapters/code/javascript.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
-import {ModelCatalog, type GenerationDescriptor, type ClassificationDescriptor} from '../machine/models/catalog.ts'
+import {ModelCatalog} from '../machine/models/catalog.ts'
+import {type GenerationDescriptor, type ClassificationDescriptor} from '../machine/models/descriptor.ts'
 import type {Generation, GenerationInput, GenerationResult} from '../machine/models/generation.ts'
 import type {Classification, ClassificationInput} from '../machine/models/classification.ts'
 import {importBundle} from '../machine/memory/bundle.ts'
@@ -61,7 +63,7 @@ function fixture(respond:(input:GenerationInput)=>GenerationResult, choose: stri
       })),usage:{},metadata:null}}
     },
   }
-  return {generations,classifications,catalog:new ModelCatalog([{descriptor:generator,generation},{descriptor:classifier,classification}])}
+  return {generations,classifications,catalog:new ModelCatalog([new ControlledGeneration(generator, generation, {identity: 'controlled-model'}),new ControlledClassification(classifier, classification, {identity: 'controlled-model'})])}
 }
 function bind(sources:ReturnType<typeof source>[], catalog:ModelCatalog, entry='main', tools:Parameters<typeof loadComposition>[3]=[], permissions=['generate','classify'], requirements:string[]=[]) {
   const bytes=buildComposition(sources,entry,[],requirements), graph=importBundle(bytes)

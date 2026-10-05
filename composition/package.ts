@@ -3,7 +3,7 @@ import {readPackageSource, verifyPackageBytes} from '../adapters/packages/source
 import {packageBundle, packageContent, readPackageMetadata, type PackageMetadata} from '../machine/package.ts'
 import {Memory, reference} from '../machine/memory/memory.ts'
 import {exportBundle, importBundle} from '../machine/memory/bundle.ts'
-import {buildResources} from '../machine/resources.ts'
+import {buildContentResources} from '../machine/content-resources.ts'
 import {readCompiledSource} from '../native/compile.ts'
 import {readComposition} from '../native/build.ts'
 import {parseYaml} from '../utils/yaml.ts'
@@ -68,7 +68,7 @@ function readPlugin(files: ReadonlyMap<string, Uint8Array>): {metadata: Omit<Pac
 function skillLibrary(files: ReadonlyMap<string, Uint8Array>, skills: readonly Skill[]): Uint8Array {
   const memory = new Memory()
   const uri = (path: string) => `file:///${path.split('/').map(encodeURIComponent).join('/')}`
-  const resources = buildResources(memory, [...files].map(([path, bytes]) => ({uri: uri(path),
+  const resources = buildContentResources(memory, [...files].map(([path, bytes]) => ({uri: uri(path),
     mimeType: /\.(md|txt|py|js|mjs|sh|yaml|yml|json|toml)$/i.test(path) ? 'text/plain; charset=utf-8' : 'application/octet-stream',
     blob: Buffer.from(bytes).toString('base64')})))
   const exports = [...skills].sort((a, b) => compare(a.name, b.name)).map(skill => reference(memory.put(readCompiledSource({

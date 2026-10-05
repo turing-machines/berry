@@ -27,7 +27,7 @@ const {machine,assembly}=await openAssembly(join(directory,'machine.sqlite'),awa
   {openrouter:process.env.OPENROUTER_API_KEY??''},fetch,installed.code)
 const {serveAssets}=await import(new URL('../../clients/desktop/assets.mjs',import.meta.url).href)
 const assets=await serveAssets(resolve('clients/app/dist'),0)
-const host=new Host(machine,{clientOrigin:assets.url,entry:assembly.entry,limits:assembly.limits,token:'p'.repeat(48)},new SystemClock(),installed.resources(machine))
+const host=new Host(machine,{clientOrigin:assets.url,entry:assembly.entry,limits:assembly.limits,token:'p'.repeat(48)},new SystemClock(),installed.channels(machine))
 const browser=await chromium.launch({headless:true,channel:'chromium'})
 const signal=new AbortController().signal
 let inspectedPage: import('playwright-core').Page | undefined

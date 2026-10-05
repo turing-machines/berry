@@ -5,7 +5,7 @@ import type { Machine } from '../machine/machine.ts'
 import type { Agents } from '../machine/agents.ts'
 import { address, immutable, type Json } from '../machine/memory/value.ts'
 import type { Message } from '../machine/ports/port.ts'
-import type { Resource } from './resource.ts'
+import type { HostChannel } from './channel.ts'
 import { HTTPError, object, body, bodyBytes } from './request.ts'
 import { bundleLimits, validateBundleLimits } from '../machine/memory/bundle.ts'
 import { validateLimits, type Limits } from '../machine/control/limits.ts'
@@ -31,7 +31,7 @@ export class Server {
   readonly #configuration: Configuration
   readonly #http: HTTPServer
   readonly #settle: (error?: unknown) => void
-  readonly #resources: ReadonlyMap<string, Resource>
+  readonly #resources: ReadonlyMap<string, HostChannel>
   readonly #reset: (() => void) | undefined
   #resetting = false
   #port: number | undefined
@@ -39,7 +39,7 @@ export class Server {
   #stopping = false
   #fault: unknown
 
-  constructor(machine: Machine, agents: Agents, configuration: Configuration, clock: Clock, resources: readonly Resource[] = [], reset?: () => void) {
+  constructor(machine: Machine, agents: Agents, configuration: Configuration, clock: Clock, resources: readonly HostChannel[] = [], reset?: () => void) {
     this.#reset = reset
     if (resources.some(resource => !/^[a-z][a-z0-9-]{0,63}$/.test(resource.name))
       || new Set(resources.map(resource => resource.name)).size !== resources.length) throw new Error('Invalid host resources')

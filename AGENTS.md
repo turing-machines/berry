@@ -3,6 +3,14 @@
 Persistent project instructions for coding agents working in
 `/home/costa-al/berry`, the Berry language machine.
 
+Integration direction (2026-10-05): the user requested merging the complete
+capability/resource/device refactor into `main` and continuing in this checkout.
+Preserve main's Home/taskbar shell, configured-agent visibility, retained public
+opening provenance and evaluation isolation while using the refactor's Resource,
+ContentResource, HostChannel and device contracts. Architecture documents remain
+local under the existing ignore policy and are reconciled in this checkout;
+the old refactor worktree is no longer the active development destination.
+
 Architecture clarification (2026-10-03): the machine is the foundational system,
 with its own defining modules and authoritative mechanisms. Keep machine modules,
 installed capability components, application bundles, language implementations and
@@ -14,6 +22,66 @@ supervision or evidence. Do not add wrappers over wrappers; a new object must ow
 an actual resource, state or lifecycle that cannot reasonably belong to an
 existing owner. The user authorized the full refactor across the subsystem audit,
 with these boundaries and preservation of user state.
+
+Platform terminology review (2026-10-05): the user paused the Resource refactor
+to request an industry/code/paper study and a complete entity dictionary before
+the subsequent refactor. Read [Platform terminology](docs/TERMINOLOGY.md) for
+cross-subsystem meanings, ownership tests and source-audit findings; specialized
+contracts retain their schema/lifecycle authority and Capability composition owns
+the resource/capability refactor sequence. Component and Resource are separate roots; provider,
+driver and adapter are qualified roles, and protocol is an interaction contract.
+Resource.identity denotes implementation-defined access scope, not attested
+continuity of external objects or sessions. No class is required for every noun,
+and no extra registry, wrapper or grant store follows from the glossary.
+The user subsequently resumed implementation and removal of superseded paths.
+Current owner migrations and finite transcription are recorded in
+[Capability composition](docs/CAPABILITY_COMPOSITION.md#18-current-resource-owners-and-finite-transcription);
+research alone does not certify code, and the record's evidence limits still apply.
+The follow-up captures callable/provider admission once, projects model owners
+from ModelCatalog, and supports installation-relative host declarations through
+`machine/component-capabilities.ts`. The initial finite Windows slice used
+AudioCaptureResource; the subsequent device follow-up below replaces that live
+owner with per-device access. An accepted capture is a bounded use, never an
+installed DeviceComponent. Keep original packet observations and partial bytes;
+stop, drain and History admission are separate facts. See the
+[follow-up record](docs/CAPABILITY_COMPOSITION.md#19-composed-audio-admission-and-delivery)
+and `components/audio/README.md`. Controlled audio and remote-job witnesses do not
+establish physical microphone quality or a production external job service.
+The [documentation map](docs/README.md) assigns current contract owners and
+classifies dated research/audits. The glossary's coverage assessment is the
+semantic baseline for the inventoried platform, not certification of unfinished
+code or future device/stream/federation contracts. Preserve dated evidence;
+update a law at its owner and link it from overviews instead of duplicating plans.
+
+Device architecture re-audit (2026-10-05): the user requires platform-agnostic
+device contracts for Windows, Linux, macOS and other supported hosts. Host OS
+and host/client/remote device location are separate axes. Read
+[Devices](docs/DEVICES.md) for the `Device extends Resource` boundary,
+distinct from backing equipment, installed Component and opened use. It is not
+an abstract Component subtype. The authorized follow-up implements this Device
+base, finite NativeAudioDevice ownership and independent WASAPI/ALSA helpers.
+DeviceReference.instance denotes a supplied object's lifetime, not physical
+incarnation. Discovery and explicit management refresh share supplier-owned
+objects; loss/withdrawal never revives an old reference. Keep native APIs inside
+concrete components; discovery does not admit executable bindings or grant use.
+Do not add a parallel DeviceResource, mandatory DeviceComponent superclass,
+second inventory or forwarding provider. Capability composition owns the only
+ordered follow-up; the linked research records primary-source evidence and limits.
+Platform conditions in package configuration resolve at construction and persist
+as concrete selections. macOS capture, live client/remote integrations, physical
+hardware fault acceptance and continuous streams remain unclaimed by this slice.
+
+Audio execution follow-up (2026-10-05): finite capture, continuous acquisition and
+stateful ASR are distinct contracts. ALSA drain/EAGAIN requires observed stopped
+state; cleanup drop may confirm stop without confirming drain. Reject contradictory
+native receipts rather than invent completion. `bundles/audio-capture` composes
+the existing finite capture and transcription operations, retaining original
+outcomes and refusing ASR on incomplete or reported-gapped capture without retry.
+This is bundle policy, not a restriction on every agent. The isolated
+`evals/scenarios/audio-native.ts` uses real ALSA software input and actual local
+Parakeet with retained bytes, exact model revision and independent text grading;
+it proves neither physical microphone behavior nor continuous recording. See
+[the execution record](docs/CAPABILITY_COMPOSITION.md#21-audio-execution-research-and-finite-asr-acceptance).
 
 ## Persistent language rule
 
@@ -88,6 +156,19 @@ families or refactoring their integration, read
 requirements and ordered gates, not a claim of delivered broader model support.
 Component management and native authoring retain their existing contract owners.
 
+Connection identity refactor (2026-10-04, isolated capability-composition branch):
+ModelCatalog derives one binding from the execution projection and the concrete
+connection identity. Price/provenance observations remain in original Usage
+receipts; recovery settles them once at the original tariff. SecretStore.read
+returns an opaque value revision, and the sole SecretResolver.use returns
+{value, version}. Model components check that revision and current grants before
+dispatch; failed recovery authorization preserves uncertainty. Keep the abstract
+Component unchanged. No old binding aliases or string-returning credential path
+exist. Preserve historical bytes and unavailable original preparations. A routine
+that explicitly consumes catalog prices still captures those as behavioral input.
+Automatic catalog refresh, verified upstream account continuity and broader model
+operations are not delivered by this first implementation slice.
+
 - Use the IBM PC analogy for replaceable components, published boundaries, and
   independent extension. Keep AI-era product vocabulary; the analogy proves
   neither market inevitability nor a business model.
@@ -108,6 +189,40 @@ Component management and native authoring retain their existing contract owners.
   loading, and build/install/run as the current foundation priority. Broader
   ambition does not authorize speculative schedulers, deferred integrations,
   version changes, or user-state resets.
+
+Resource root migration (2026-10-05, isolated capability-composition branch):
+`machine/resource.ts` owns the independent Resource root: opaque identity and
+family-derived local ID, component provenance and versioned interfaces. It has
+no Tool or universal lifecycle dependency. `machine/models/resource.ts` owns
+model descriptors and authorization scope; concrete Anthropic/OpenRouter
+operations inherit the specialized generation/classification resources.
+Resource and ModelResource bases impose no finite Tool methods; these belong to
+the operation specializations. The cross-platform re-audit is recorded in
+docs/RESOURCE_RESEARCH_2026_10_05.md and its normative decisions in Resources.
+The catalog admits these owners and derives execution projections with the existing
+authorization, accounting and binding formula. It does not admit old connection
+records. Description validation lives in `machine/models/descriptor.ts`.
+Packaged bytes use `machine/content-resources.ts`; HTTP presentation uses
+`server/channel.ts` HostChannel and component contributions use `channels`.
+Retained content keys, HTTP resource routes and accepted binding identities stay
+unchanged. The public component SDK exports the real resource classes. Browser
+ownership is implemented by the subsequent Gate 1B below; remaining families follow
+[Capability composition](docs/CAPABILITY_COMPOSITION.md#resource-migration-order).
+
+Browser resource migration (2026-10-05, isolated capability-composition branch):
+`machine/browser.ts` owns the family contract; PlaywrightBrowserResource owns
+the context, MCP client/server, serialized operations and cleanup. The component
+owns installation settings and contribution, with no direct open/tools/view API.
+BrowserView and Tool bindings use that same resource. Close fences admission and
+queued work and drains cleanup. A local context is owned; a CDP connection is
+borrowed. browser_close disconnects borrowed use without bulk page closure;
+browser_tabs closes an explicitly named tab. Playwright can project pages from
+different external contexts into one CDP context, so its page list is not an
+ownership boundary. Host embedded mode is explicit; its ephemeral bridge locator
+does not replace a stable profile scope. Configured remote routes do affect
+identity. Strengthened browser bindings include resource scope; old weaker
+bindings remain unavailable with their original History, never auto-rebound or
+registered as aliases. See Resources and the Gate 1B execution record.
 
 ## Current development decision: a fresh implementation
 
@@ -1339,7 +1454,7 @@ Native boundary audit (2026-09-30): source-language implementation lives in
 frontmatter, source linking, connection expressions, binding and model/code
 execution. `machine/control/` owns the generic Step/Call/transfer/port guarantees;
 `invoke` shares one recorded single-call implementation between native lowering
-and UI Tool actions. `machine/resources.ts` owns language-independent URI/MIME
+and UI Tool actions. `machine/content-resources.ts` owns language-independent URI/MIME
 content and read_resource; `server/files.ts` maps it to HTTP paths. Native build
 checks resource presence, never renderer-specific HTML. Development/get_context
 Tools and runtime UI action binding belong to `composition/`, not the compiler.
@@ -2014,8 +2129,9 @@ the next explicit user message can continue retained state in a new execution.
 Read [MANIFESTO.md](MANIFESTO.md) for the standing design convictions and
 [PRODUCT_FRAME.md](PRODUCT_FRAME.md) for the accepted product scope and vocabulary.
 [PRODUCT_HYPOTHESIS.md](PRODUCT_HYPOTHESIS.md) records market and business hypotheses.
-Use [Resources](docs/RESOURCES.md) for the computer capabilities and lifetimes
-beneath agents and [Bundles](docs/BUNDLES.md) for source build and installation.
+Use [Resources](docs/RESOURCES.md) for the operational Resource root,
+[Lifecycles](docs/LIFECYCLES.md) for native lifecycle observations, and
+[Bundles](docs/BUNDLES.md) for content preparation and software membership.
 Use [docs/IMPLEMENTATION_REFERENCE.md](docs/IMPLEMENTATION_REFERENCE.md) for the
 current design baseline and [docs/HISTORY.md](docs/HISTORY.md) for the selected
 history model and recording contract. Model descriptors, settings, selection,
@@ -2198,10 +2314,11 @@ Changes to their allowed dependencies belong in `scripts/arch-check.ts`.
 | `PRODUCT_FRAME.md` | Accepted product scope, agents and libraries, user journeys, and the meta-harness framing. |
 | `PRODUCT_HYPOTHESIS.md` | Adoption, competitive, validation, and business hypotheses within the product frame. |
 | `docs/DIRECTION.md` | Long-term open-machine thesis, IBM PC analogy and its limits, architectural decision criteria, and primary evidence. |
-| `docs/` | New implementation references, selected design contracts, and supporting reviews. |
-| `docs/RESOURCES.md` | Resource foundation, agent and host lifetimes, and proposed scenario witnesses. |
+| `docs/` | Governing contracts, current maps and dated evidence, classified in `docs/README.md`. |
+| `docs/TERMINOLOGY.md` | Shared meanings, entity/value/role/contract distinctions, ownership and coverage audit. |
+| `docs/RESOURCES.md` | Independent Resource root, access identity/provenance, specialized interfaces and ownership invariants. |
 | `docs/EXTERNAL_HARNESSES.md` | Revisable reference for deferred harness integration: inspected kagent mechanisms, proposed Berry boundaries, and future acceptance scenarios; not a delivered API. |
-| `docs/BUNDLES.md` | Shared graph-closure serialization and its build, exchange, startup, installation and activation requirements, with legacy evidence and current gaps. |
+| `docs/BUNDLES.md` | Shared graph-closure serialization, content exchange, loading, preparation and software membership; component activation is separate. |
 | `docs/CONTENT.md` | Generic addressed reads, retained context references, native interface projection, grants and recovery. |
 | `machine/` | Machine facade, Control, execution contracts, immutable graph memory and bundles, History, bounded message ports and live subscriptions, model catalog/operation contracts, and explicit context selection. |
 | `machine/memory/` | Generic immutable values, explicit references, graph linking, shared closure traversal, bounded value cache and canonical bundle encoding, independent of execution and History. |
@@ -2224,7 +2341,7 @@ Changes to their allowed dependencies belong in `scripts/arch-check.ts`.
 | `adapters/code/` | Bounded QuickJS guest execution and worker transport behind the injected code runtime contract. |
 | `native/` | Native language definitions, parsing, compilation, linking, composition loading and model/code execution over public machine contracts; no live Machine access or host Tools. |
 | `native/content.ts` | Native content presentation and permitted interface projection over addressed reads and Context references. |
-| `machine/resources.ts` | Packaged URI/MIME descriptors and addressed base64 bytes, with an ordinary scoped `read_resource` Tool; no host filesystem or network lookup. |
+| `machine/content-resources.ts` | Packaged URI/MIME descriptors and addressed base64 bytes, with an ordinary scoped `read_resource` Tool; no host filesystem or network lookup. |
 | `composition/hosting.ts` | Validated packaged resources projected into ordinary web paths; static content needs no native entry or model. |
 | `assemblies/` | Machine declarations selecting packages, model preference, default manifest installations, entry, permissions and limits. Provider components own model descriptions. |
 | `bundles/text/` | Code and native-routine examples, word-count Tool, and classification questions. |

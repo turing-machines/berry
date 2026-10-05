@@ -18,7 +18,7 @@ export type ClassificationInput = Readonly<{ state: Json; questions: Questions; 
 export type ClassificationResult = Readonly<{ answers: Readonly<Record<string, Answer>>; usage: Json; metadata: Json }>
 
 export interface Classification extends Tool {
-  readonly admission?: Json
+  readonly admission?: Json | undefined
   prepare(input: ClassificationInput, settings: Readonly<Record<string, Json>>): Json
 }
 

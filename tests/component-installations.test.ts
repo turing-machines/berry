@@ -48,7 +48,8 @@ test('an acquired package uses retained programs, namespaced instances and the e
   class ValueProfile implements ComponentProfile {
     readonly id = 'fixture.value'
     validate(value: Json) {if (typeof value !== 'string') throw new Error('Expected fixture text')}
-    bind(name: string, value: Json, _connections: unknown, _secrets: unknown, ready: () => Promise<void>) {
+    bind(scope: {component: string; id: string}, value: Json, _connections: unknown, _secrets: unknown, ready: () => Promise<void>) {
+      const name = scope.component + '.' + scope.id
       return {value: {id: name, version: 'fixture-value-v1', tool: {definition: {name, description: 'Controlled package value'},
         execute: async () => {await ready(); return {isError: false, content: value}}}}}
     }
@@ -63,7 +64,7 @@ test('an acquired package uses retained programs, namespaced instances and the e
   }
   let owner = await open()
   t.after(async () => {await owner.host.close(); await owner.machine.close(); await rm(directory, {recursive: true, force: true})})
-  const administration = owner.host.resources(owner.machine).find(item => item.name === 'components')!
+  const administration = owner.host.channels(owner.machine).find(item => item.name === 'components')!
   const acquired = await administration.send({action: 'acquire', source, integrity: 'sha256:' + createHash('sha256').update(bytes).digest('hex')}, signal()) as {package: {id: string; revision: string}}
   assert.ok(!owner.machine.targets.some(item => item.id === 'first.read'))
   await assert.rejects(administration.send({id: 'invalid/name', version: 0, selection: {package: acquired.package.id,
@@ -80,7 +81,7 @@ test('an acquired package uses retained programs, namespaced instances and the e
   const bundles = ['reader', 'auditor'].map(name => buildComposition([{path: name + '.md', content:
     `---\nname: ${name}\ndescription: Read an explicitly authorized component\nlanguage: javascript\ntools: [first.read]\n---\nexport default (input, tools) => tools["first.read"](input)`}], name, [], ['first.read']))
   await assert.rejects(owner.machine.prepare(bundles[0]!, ['first.read']), /exceeds the machine grant/)
-  const permissions = owner.host.resources(owner.machine).find(item => item.name === 'components')!
+  const permissions = owner.host.channels(owner.machine).find(item => item.name === 'components')!
   const before = await permissions.read(signal()) as ComponentSnapshot
   await assert.rejects(permissions.send({action: 'permissions', version: before.permissions.selected.version,
     permissions: ['unknown.operation']}, signal()), /unknown capability/)
@@ -102,7 +103,7 @@ test('an acquired package uses retained programs, namespaced instances and the e
     assert.match(JSON.stringify(await owner.machine.run(execution)), /original/)
   }
   assert.notEqual(roots[0], roots[1], 'Independent agents use the same authorized component')
-  const resources = owner.host.resources(owner.machine).filter(item => item.name.startsWith('component-'))
+  const resources = owner.host.channels(owner.machine).filter(item => item.name.startsWith('component-'))
   assert.equal(resources.length, 2)
   assert.ok(resources.every(item => /^[a-z][a-z0-9-]{0,63}$/.test(item.name)))
   for (const resource of resources) await resource.open!()
@@ -111,7 +112,7 @@ test('an acquired package uses retained programs, namespaced instances and the e
     assert.ok(observed.services[0]!.service)
     assert.equal(observed.services[0]!.observation.state, 'running')
   }
-  const hostView = await owner.host.resources(owner.machine).find(item => item.name === 'components')!.read(signal())
+  const hostView = await owner.host.channels(owner.machine).find(item => item.name === 'components')!.read(signal())
   assert.match(JSON.stringify(hostView), /first:worker/)
   assert.match(JSON.stringify(hostView), /second:worker/)
 })
@@ -164,7 +165,7 @@ test('removed preinstalled components never activate on reopening and independen
   let owner = await open()
   t.after(async () => {await owner.host.close(); await owner.machine.close()})
   assert.equal(opens, 1, 'No speculative machine activates a component')
-  const resource = owner.host.resources(owner.machine).find(resource => resource.name === 'components')!
+  const resource = owner.host.channels(owner.machine).find(resource => resource.name === 'components')!
   const manager = new ComponentManager(owner.machine.state!, [])
   for (const id of ['device', 'computer', 'openrouter']) {
     const selected = await manager.read(id)

@@ -73,7 +73,9 @@ the shared contextual editor, then edits Mail configuration and Agent access,
 distinguishes pending selection from applied activation, reopens the same isolated
 machine, observes the configured mailbox without network access, and removes the
 component while preserving its earlier outcome. It also checks the optional
-Browser view. Supply a completed `--desktop` distribution; the scenario supplies
+Browser view and enumerates audio endpoints through the packaged Windows Audio
+component's granted `devices` Tool, without opening a microphone. It also checks
+actual device names and explicit read-only refresh in component Settings. Supply a completed `--desktop` distribution; the scenario supplies
 its own non-provider fixture value through the UI. This is a management and
 lifecycle witness, not real mail delivery or model quality.
 
@@ -213,6 +215,68 @@ POSIX supervision also terminates the worker's remaining ordinary process group
 after a crash. The Windows desktop driver owns its descendants through a Job
 Object; ordinary detached descendants are included. Generic ProcessDriver alone
 is not Windows crash containment; use DesktopDriver for native product journeys.
+
+## Native audio and local ASR
+
+`evals/scenarios/audio-native.ts` is a Linux contract/integration witness. It
+starts the existing local model service with Parakeet, configures one private
+ALSA file PCM backed by the null plugin, and invokes the ordinary
+`berry/audio-capture` composition. No host microphone is opened. Capture bytes,
+model revision, original outcomes, all calls, reopened observations, Usage and
+full History remain available to an independent grader. The grader compares
+retained source/captured PCM directly and computes normalized word error rate
+from the actual transcription outcome; its threshold is 0.15 on the supplied
+excerpt only. This is not a representative ASR benchmark, device fault test,
+component installation journey or Windows/macOS product acceptance.
+
+Provision dependencies explicitly before the run. The input is:
+
+```json
+{"provision":"/absolute/real/node_modules/.berry-audio-eval"}
+```
+
+The directory must live under this worktree's real `node_modules` directory,
+which the existing isolation already mounts read-only. Do not broaden the mount
+to a user home, arbitrary model cache or an existing machine. Required layout:
+
+| Path | Required content |
+| --- | --- |
+| `runtime/` | A complete Python 3.12 installation accessible inside the existing dependency mount. A symlink to an otherwise hidden user installation is insufficient. |
+| `venv/bin/python` | A venv based on that runtime, with `components/model-server/service/requirements.txt`. For CPU evaluation, install the pinned CPU Torch 2.8.0 wheel explicitly before the remaining requirements; no CUDA packages are needed. |
+| `models/parakeet.nemo` | Exact published artifact selected by `components/model-server/service/models.json`. |
+| `models/tokenizer.model` | Tokenizer from the pinned nano-parakeet source revision in the requirements. |
+| `artifacts.json` | `{weights: {url, sha256}, tokenizer: {url, sha256}}`, with actual SHA-256 digests; additional provenance is retained unchanged. The service validates both artifacts before loading. |
+| `speech.pcm` | Explicit known speech, signed little-endian PCM16 mono at 16000 Hz, from 1 to 240000 samples. |
+| `speech.json` | `{source, source_sha256, pcm_sha256, samples, reference, scope}`: original source URL and hash, PCM hash/count, reference transcript and the limited evaluation scope. |
+
+The 2026-10-05 trial used Python 3.12.14, Torch 2.8.0+cpu, the service's pinned
+requirements, CPU with two threads and no quantization. Its model artifact was
+NVIDIA Parakeet TDT 0.6B v3 at revision
+`541d1f99c6b0c3cd0b11a95167540bb8edefd82b`, weights SHA-256
+`3cbdc85877e668ca7b82d0d56770eb1fac76691f55d6b97545e8d61ca588d10d`.
+The tokenizer SHA-256 was
+`eacec2b0a77f336d4a2ca4a25a7047575d3c2b74de47e997f4c205126ed3135e`.
+Its source was `samples/jfk.wav` at ggml-org/whisper.cpp commit
+`60c0be6ac8fa71b1a2ae2dd938a31a34a508e774`; all 176000 PCM samples were used.
+The source WAV SHA-256 was
+`59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e`, and decoded
+PCM SHA-256 was `a29462b8ebd467318000e683b9117ade46230d3255ed2024e7db894abd9b38c9`.
+Exact URLs, source reference and installed dependency versions are retained in
+the trial's `source`, `artifacts` and `runtime` evidence. Transitive dependencies
+are observed, not claimed to be fully locked by the service requirements.
+
+```sh
+npm run eval -- run evals/scenarios/audio-native.ts --input /tmp/audio-case.json --resource eval-laptop
+npm run eval -- assess /tmp/berry-eval-<experiment>/trials/001 --scenario evals/scenarios/audio-native.ts
+```
+
+The scenario never downloads dependencies or contacts an existing model server.
+Its own ProcessDriver owns the local service and cleanup. Linux must supply
+`libasound.so.2`, its file/null plugins and `/usr/bin/python3` for the capture
+helper. Remove only the dedicated temporary provisioning directory after the
+last trial if no longer needed; the sealed evidence remains independently
+gradable without Python or the large model checkpoint. Regrading never runs
+capture or inference again.
 
 ## Ownership and reproducibility
 
@@ -553,8 +617,10 @@ machine policy.
 `evals/scenarios/component-upgrade.ts` checks a retained Web v1 search-dependent
 agent in the packaged Windows backend. The isolated fixture holds an accepted
 preparation and a separate completed observation. The journey checks unchanged
-selection, original search provider, availability and retained observation across
-two openings. Run without provider credentials and with `--desktop`. It does not
+selection, original search provider and retained observation across two openings.
+Retired unscoped search acceptance remains unavailable until an explicit resource
+update; current providers never recreate the historical binding as an alias.
+Run without provider credentials and with `--desktop`. It does not
 send search requests or evaluate model quality. The ordinary controlled tests in
 `tests/component-upgrade.test.ts` additionally execute the retained native agent
 and cover both original search providers and an explicitly incompatible change.

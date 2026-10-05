@@ -12,6 +12,9 @@ contracts. Market and business assumptions remain in the
 [product hypothesis](PRODUCT_HYPOTHESIS.md). [Direction](docs/DIRECTION.md) owns
 the long-term thesis, the IBM PC analogy and its limits, and the criteria for
 deciding what belongs in the machine.
+The [platform dictionary](docs/TERMINOLOGY.md) owns technical meanings. Product
+words such as agent or application do not turn installed components, resources
+and machine subsystems into the same entity.
 
 ## Product definition
 
@@ -199,9 +202,9 @@ The intended interaction follows progressive disclosure:
 4. Apply those instructions and invoke the appropriate routines and tools.
 
 A routine can be offered as a skill, and a skill can guide the use of several
-routines from a library. Skill activation brings guidance and capabilities into
-use by the current agent. Calling a native routine still follows its callable
-contract; activation alone does not create an independently working agent.
+routines from a library. Skill activation means presenting guidance and already
+granted callable interfaces to the current agent. Calling a native routine still
+follows its callable contract; reading guidance creates no independently working agent.
 The same library can serve the personal assistant and other agents.
 
 For example, while preparing a project plan, the assistant can discover a
@@ -217,12 +220,14 @@ composition uses the general [addressed content contract](docs/CONTENT.md).
 The native foundation reads ordinary values and retains selected references;
 callable interfaces are a projection of known content and existing grants.
 It has no separate skill source kind, activation Tool, or active-skill state.
-Standard skill-directory ingestion is a later integration over that foundation.
+Supported Agent Skills imports map into that foundation through the
+[package contract](docs/PACKAGES.md); importing content neither executes it nor grants access.
 
-Installation, activation, and invocation remain distinct. Activation uses the
-agent's granted resources and cannot manufacture authority. The technical
-recording, dependency, and update requirements have one home in
-[Bundles](docs/BUNDLES.md#installation-activation-and-invocation).
+Preparation, selected membership, content presentation and invocation remain
+distinct. Skill activation in this product sense is not Component activation.
+Neither presentation nor package membership manufactures authority. Recording,
+dependency and update requirements belong to
+[Bundles](docs/BUNDLES.md#preparation-selection-content-presentation-and-invocation).
 
 ## Agents that work in the background
 

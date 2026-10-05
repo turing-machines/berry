@@ -1,8 +1,10 @@
+import {ControlledGeneration} from './fixtures/model-resource.ts'
 import { test } from 'node:test'
 import { Context } from '../machine/context/context.ts'
 import { summaryInput } from '../machine/context/compaction.ts'
 import assert from 'node:assert/strict'
-import { ModelCatalog, type GenerationDescriptor } from '../machine/models/catalog.ts'
+import {ModelCatalog} from '../machine/models/catalog.ts'
+import {type GenerationDescriptor} from '../machine/models/descriptor.ts'
 import type { Generation, GenerationInput, GenerationResult } from '../machine/models/generation.ts'
 import type { Json } from '../machine/memory/value.ts'
 import { composeRoutines } from '../composition/native.ts'
@@ -37,7 +39,7 @@ class Model implements Generation {
 }
 function fixture(options = '{max_tokens: 100, keep_turns: 0, summary: compaction}', echo = tool(async args => ({ isError: false, content: String(args) }))) {
   const model = new Model()
-  const catalog = new ModelCatalog([{ descriptor, generation: model }])
+  const catalog = new ModelCatalog([new ControlledGeneration(descriptor, model, {identity: 'controlled-model'})])
   const definitions = [source('main', `tools: [echo: async]\ncompaction: ${options}\n`), source('compaction')]
   const routines = composeRoutines(definitions, catalog, [echo], ['model', 'echo', 'compaction']).routines
   const main = routines.find(routine => routine.binding.id === 'main')!

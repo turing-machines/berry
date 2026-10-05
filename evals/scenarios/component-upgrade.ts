@@ -8,7 +8,7 @@ export default scenario({id: 'component-upgrade', version: '1', boundary: 'deskt
   graders: [{id: 'retained-agent', version: '1', required: true, async assess(evidence) {
     const result = await evidence.json<{available: boolean; selectionRetained: boolean; outcomeRetained: boolean; resourceUpdated: boolean; reopenings: number; inferenceCalls: number}>('desktop/result')
     return {status: result.available && result.selectionRetained && result.outcomeRetained && result.resourceUpdated && result.reopenings === 2 && result.inferenceCalls === 0 ? 'pass' : 'fail',
-      explanation: 'The packaged backend retains the exact accepted search dependency, agent selection and prior outcome across migration and reopening. No external search or model quality is measured.',
+      explanation: 'The packaged backend retains historical acceptance, selection and completed work, refuses implicit adoption of supplier-scoped search, and activates the reviewed resource update. No external search or model quality is measured.',
       evidence: ['desktop/before.bundle', 'desktop/opening/0', 'desktop/opening/1', 'desktop/updated', 'desktop/result', 'desktop/history.bundle']}
   }}],
 })

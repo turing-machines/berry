@@ -3,7 +3,9 @@ import {join} from 'node:path'
 import {scenario} from '../scenario.ts'
 import {trajectory} from '../graders/trajectory.ts'
 import {contextPolicy} from '../../composition/context-policy.ts'
-import {ModelCatalog, type GenerationDescriptor} from '../../machine/models/catalog.ts'
+import {ModelCatalog} from '../../machine/models/catalog.ts'
+import type {GenerationDescriptor} from '../../machine/models/descriptor.ts'
+import {ControlledGeneration} from '../../tests/fixtures/model-resource.ts'
 import type {Generation, GenerationInput, GenerationResult} from '../../machine/models/generation.ts'
 import {composeRoutines} from '../../composition/native.ts'
 import {parseRoutine} from '../../native/parse.ts'
@@ -42,7 +44,7 @@ export default scenario({id: 'context-retention', version: '1', boundary: 'contr
       },
     }
     const effect = tool(async () => ({isError: false, content: `original-effect-${++effects}`}), 'effect')
-    const catalog = new ModelCatalog([{descriptor, generation}])
+    const catalog = new ModelCatalog([new ControlledGeneration(descriptor, generation)])
     const source = parseRoutine('---\nname: main\ndescription: Repeated default compaction\nmodel: {provider: fixture, id: fixture}\ntools: [effect]\n---\nComplete the original task.')
     const routine = composeRoutines([source], catalog, [effect], ['model', 'effect']).routines[0]!
     const bindings = [...catalog.bindings, effect, routine.binding]

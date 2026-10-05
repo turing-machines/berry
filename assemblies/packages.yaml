@@ -3,7 +3,7 @@
 - package: berry/local-computer@2
   module: ../components/computer/component.ts#LocalComputerComponent
 - package: berry/docker-sandbox@1
-  module: ../components/sandbox/component.ts#DockerSandbox
+  module: ../components/sandbox/component.ts#DockerSandboxComponent
 - package: berry/docker-services@1
   module: ../components/container/component.ts#DockerContainerComponent
   profiles:
@@ -16,6 +16,10 @@
   module: ../components/mail/resend-component.ts#ResendComponent
 - package: berry/playwright-browser@1
   module: ../components/browser/component.ts#PlaywrightBrowserComponent
+- package: berry/windows-audio@2
+  module: ../components/audio/component.ts#WindowsAudioComponent
+- package: berry/alsa-audio@1
+  module: ../components/audio/alsa-component.ts#AlsaAudioComponent
 - package: berry/web@2
   module: ../components/web/component.ts#WebComponent
 - package: berry/serper@1

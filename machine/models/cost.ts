@@ -1,8 +1,8 @@
 import {isObject} from '../../utils/object.ts'
-import type {ModelDescriptor} from './catalog.ts'
+import type {ModelDescriptor} from './descriptor.ts'
 
 // Decimal USD arithmetic preserves the catalog's precision, including prices
-// smaller than a cent. Division by a million only changes the decimal scale.
+// smaller than a cent. Quantity scaling never multiplies floating-point USD.
 function decimal(value: string): {units: bigint; scale: number} {
   if (!/^\d+(\.\d+)?$/.test(value) || value.length > 128) throw new Error('Expected a nonnegative decimal amount of at most 128 characters')
   const [whole, fraction = ''] = value.split('.')
@@ -23,11 +23,27 @@ export function atLeastUSD(left: string, right: string): boolean {
 
 export type Cost = Readonly<{usd: string; basis: 'catalog_estimate'; quantities: Readonly<Record<string, number>>}> | Readonly<{usd: null; reason: string}>
 
-// The same two reported token shapes as tokenUsage. No tokenizer, inferred
-// missing input/output count, or provider invoice is substituted for evidence.
+// Use only supported reported counters. No inferred duration, tokenizer,
+// missing input/output count, or provider invoice substitutes for evidence.
 export function modelCost(descriptor: ModelDescriptor, usage: unknown): Cost {
   const unknown = (reason: string): Cost => ({usd: null, reason})
   if (!isObject(usage)) return unknown('The operation reported no usage')
+  if (descriptor.operation === 'transcription') {
+    const seconds = usage.audioSeconds
+    if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0 || seconds > Number.MAX_SAFE_INTEGER)
+      return unknown('Missing or invalid reported audioSeconds counter')
+    if (!descriptor.pricing?.length) return unknown('No catalog pricing is declared for the reported audio usage')
+    const rate = descriptor.pricing[0]!
+    if (descriptor.pricing.length !== 1 || rate.quantity !== 'audio_seconds' || rate.unit !== 'second' || rate.currency !== 'USD'
+      || rate.min_prompt_tokens !== undefined) return unknown('Audio pricing requires one unconditional USD rate per audio second')
+    if (!/^\d+(\.\d+)?$/.test(rate.amount) || rate.amount.length > 128) return unknown('Catalog amount exceeds the supported decimal precision')
+    // Price the reported JSON number's decimal representation, including small
+    // scientific notation. Do not round or derive duration from input samples.
+    const [significand, exponent = '0'] = String(seconds).split('e'), quantity = decimal(significand!), amount = decimal(rate.amount)
+    const usd = format(amount.units * quantity.units, amount.scale + quantity.scale - Number(exponent))
+    if (usd.length > 128) return unknown('Calculated audio cost exceeds the supported decimal precision')
+    return {usd, basis: 'catalog_estimate', quantities: {audio_seconds: seconds}}
+  }
   const count = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
   const details = isObject(usage.prompt_tokens_details) ? usage.prompt_tokens_details : {}
   const chat = 'prompt_tokens' in usage

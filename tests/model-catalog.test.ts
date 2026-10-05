@@ -1,3 +1,4 @@
+import {ControlledGeneration} from './fixtures/model-resource.ts'
 import {describedProviders} from './fixtures/model-providers.ts'
 import {OpenRouterComponent} from '../components/openrouter/component.ts'
 import {AnthropicComponent} from '../components/anthropic/component.ts'
@@ -5,7 +6,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { models, describeModels } from '../composition/models.ts'
-import { ModelCatalog, readModelDescriptor, type ModelDescriptor } from '../machine/models/catalog.ts'
+import {ModelCatalog} from '../machine/models/catalog.ts'
+import {readModelDescriptor, type ModelDescriptor} from '../machine/models/descriptor.ts'
 import {readProviderDescriptions} from '../components/models/descriptions.ts'
 
 const source = [new OpenRouterComponent(), new AnthropicComponent()]
@@ -48,7 +50,7 @@ test('catalog selections pin preparation and execution methods without freezing 
     prepare() { return ++this.prepared },
     async execute() { return { isError: false, content: 'Original execution' } },
   }
-  const catalog = new ModelCatalog([{ descriptor, generation }])
+  const catalog = new ModelCatalog([new ControlledGeneration(descriptor, generation, {identity: 'controlled-model'})])
   generation.prepare = () => 999
   generation.execute = async () => ({ isError: false, content: 'Changed execution' })
   generation.definition.description = 'Changed definition'

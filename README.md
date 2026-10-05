@@ -54,8 +54,9 @@ separates the measured responsiveness gain from write and replay limits.
 
 The [product direction](PRODUCT_FRAME.md) is an environment for creating,
 installing, and using agents and libraries, including deterministic behavior and
-dedicated interfaces. [Resources](docs/RESOURCES.md) defines the foundation beneath
-them; [Bundles](docs/BUNDLES.md) defines implemented memory, closure, and startup
+dedicated interfaces. [Terminology](docs/TERMINOLOGY.md) distinguishes foundation
+subsystems, installed components, resources and behavioral software;
+[Resources](docs/RESOURCES.md) defines operational access. [Bundles](docs/BUNDLES.md) defines memory, closure, and startup
 contracts, source linking, and installation. [Development](docs/DEVELOPMENT.md)
 describes the implemented in-machine build/install/run journey.
 
@@ -273,7 +274,7 @@ selects one of several agents with `entry: installation_id#agent_id`. Existing
 machines retain their saved package set, including removal tombstones, across
 distribution changes. Replacing source files does not update an accepted
 installation: build, prepare and explicitly select the new revision. The
-authenticated `configuration` resource exposes current package selections and
+authenticated `configuration` HostChannel exposes current package selections and
 version-checked edits through their existing owners.
 
 | Operation | Effect |
@@ -425,10 +426,11 @@ declared component credential fields reuse its picker and private creation form.
 Component settings retain references only. Berry Vault is the default managed
 storage component, with encrypted custody at `<state-file>.secrets/`. Independent
 storage components implement the same `secret-store-v1` contract. References pin
-the exact store/account; an unavailable store never selects another account.
+the selected store custody namespace and item; they do not attest an upstream
+account or store incarnation. An unavailable store never silently selects another.
 
 The connected `npm run cli -- secrets` lists metadata. `secret-write` reads one
-private JSON command from stdin and calls the same authenticated Secrets resource.
+private JSON command from stdin and calls the same authenticated Secrets HostChannel.
 Use `create`, `replace`, `remove` or `bind` with the observed `revision`; creation
 also requires `name`, `store` and `identity`. Replacement and removal require the
 entry's immutable `id`, not its display name. New environment imports use names
@@ -785,7 +787,8 @@ are at `/tmp/berry-workspace-live-KBQn9G/`.
   test concurrency. YAML frontmatter and model declarations use the pinned
   `yaml` parser. Anthropic uses its official SDK; OpenRouter uses the official
   OpenAI SDK for OpenRouter Chat Completions and the official TypeSafe SDK for
-  OpenRouter System One. SDK dependencies stay inside adapters.
+  OpenRouter System One. Provider SDK dependencies stay with their concrete components;
+  shared wire helpers remain adapters without another provider owner.
 - Native text routines with tool calls and attached routine calls, persisted
   model selection and requests, provider continuation, and schema-checked output.
 - Classification routines with schema-shaped output, recorded model answers, complete
@@ -822,8 +825,10 @@ The current machine API is for its trusted owner, not a multi-user access bounda
 ## Design and verification
 
 - [Product frame](PRODUCT_FRAME.md): agents, libraries, the personal assistant, and the language machine's product scope.
-- [Resources](docs/RESOURCES.md): computer capabilities, distinct lifetimes, and proposed scenario checks.
-- [Bundles](docs/BUNDLES.md): build, startup, installation, activation, and the legacy comparison.
+- [Documentation map](docs/README.md): governing contracts, current maps and dated research/audits.
+- [Terminology](docs/TERMINOLOGY.md): platform entities, roles, contracts, identities and refactor criteria.
+- [Resources](docs/RESOURCES.md): independent operational access root and specialized family boundaries.
+- [Bundles](docs/BUNDLES.md): content closure, loading, preparation and software membership.
 - [Development](docs/DEVELOPMENT.md): native creation Tools, installation authority, revisions and restart.
 - [Tasks](docs/TASKS.md): shared goal execution, model work, classification, feedback and asynchronous callers.
 - [Implementation reference](docs/IMPLEMENTATION_REFERENCE.md): scope and stages.
@@ -906,7 +911,7 @@ On 2026-09-27, feedback and resources passed with Jev review. An earlier reuse r
 failed because the conversation rewrote a constraint; delegation now forwards
 retained data in code, and the full reuse case subsequently passed. Failed and
 subsequent runs remain distinguished in
-[Development](docs/DEVELOPMENT.md#verification).
+[Development](docs/DEVELOPMENT.md#historical-verification-before-agent-builder).
 
 `npm run test:live` separately runs paid, real-provider checks using configured
 keys, including the optional root `.env`. Cases run sequentially with at most
@@ -1066,7 +1071,7 @@ witnesses. Independent SQLite reads confirmed single outcomes and retained text.
 Assembly loading adds strict configuration and active-binding witnesses. Three
 actual CLI assemblies (code report, streamed report and Jev classification)
 passed, including reopening without new calls or history changes. See
-[Assembly verification](docs/ASSEMBLY.md#verified-implementation) for scope and
+[Assembly verification](docs/ASSEMBLY.md#commands-and-witnesses) for scope and
 artifacts.
 The assembly stage passed 141 tests and checked 40 source files. Workspace
 verification extends those checks with actual filesystem and process witnesses.

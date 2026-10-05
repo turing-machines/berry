@@ -67,7 +67,7 @@ export type GenerationInput = Readonly<{
 // Preparation is pure. Its credential-free result is recorded before execute.
 // Continuation data belongs to the selected adapter, never to Control.
 export interface Generation extends Tool {
-  readonly admission?: Json
+  readonly admission?: Json | undefined
   prepare(input: GenerationInput, settings: Readonly<Record<string, Json>>, contextChanged?: boolean): Json
 }
 

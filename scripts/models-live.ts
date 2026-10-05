@@ -18,7 +18,7 @@ import { Machine } from '../machine/machine.ts'
 import type { Binding } from '../machine/control/step.ts'
 import { History } from '../machine/history/history.ts'
 import type { Json } from '../machine/memory/value.ts'
-import type { ModelDescriptor, GenerationDescriptor } from '../machine/models/catalog.ts'
+import type {ModelDescriptor, GenerationDescriptor} from '../machine/models/descriptor.ts'
 import { readGeneration } from '../machine/models/generation.ts'
 import { parseRoutine } from '../native/parse.ts'
 import type { RoutineDefinition } from '../native/definition.ts'
@@ -159,6 +159,7 @@ async function check(descriptor: ModelDescriptor, name: string, work: () => Prom
 
 console.log(`Live model artifacts: ${directory}`)
 for (const descriptor of selected) {
+  if (descriptor.operation !== 'generation' && descriptor.operation !== 'classification') throw new Error('This live scenario requires a text model operation')
   if (descriptor.operation === 'classification') {
     await check(descriptor, 'schema-probability-choices', async () => {
       const source = parseRoutine(childSource.replace('typesafe/jev-1.13', descriptor.id))
