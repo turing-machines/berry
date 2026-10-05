@@ -6,8 +6,8 @@ import {closure} from '../machine/memory/closure.ts'
 import {bundleLimits} from '../machine/memory/bundle.ts'
 import { contentToolName, type Dependency } from './content.ts'
 import { isRoutine } from './definition.ts'
-import { Resources } from '../machine/resources.ts'
-import type { ModelCatalog } from '../machine/models/catalog.ts'
+import { ContentResourceReader } from '../machine/content-resources.ts'
+import type {ModelCatalog} from '../machine/models/catalog.ts'
 import type { BoundComposition, CompositionLoader } from '../machine/installations.ts'
 import { targetOf, type Binding } from '../machine/control/step.ts'
 import type { CodeRuntime } from '../machine/code.ts'
@@ -67,7 +67,7 @@ export function loadComposition(management: ContextManagement, read: (ref: strin
     const readers = new Set([reader.binding.id])
     imports.set('load', { binding: reader.binding, permissions: [] })
     if (source.definition.resources) {
-      const binding = new Resources(read, source.definition.resources).binding()
+      const binding = new ContentResourceReader(read, source.definition.resources).binding()
       imports.set('read_resource', { binding, permissions: [] })
       dependencies.set(binding.id, binding)
     }

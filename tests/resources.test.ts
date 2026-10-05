@@ -14,14 +14,14 @@ import { compose } from '../composition/compose.ts'
 import { buildAssembly, openAssembly, checkAssembly } from '../composition/assembly.ts'
 import {buildFile} from '../composition/build.ts'
 import { models } from '../composition/models.ts'
-import { ModelCatalog } from '../machine/models/catalog.ts'
+import {ModelCatalog} from '../machine/models/catalog.ts'
 import { exportBundle, importBundle } from '../machine/memory/bundle.ts'
 import { address, type Json } from '../machine/memory/value.ts'
 import { reference } from '../machine/memory/memory.ts'
 import { buildComposition, readComposition } from '../native/build.ts'
 import { compositionLoader } from '../composition/native.ts'
 import { developmentTools } from '../composition/development.ts'
-import type { ResourceContent } from '../machine/resources.ts'
+import type { ContentResourceData } from '../machine/content-resources.ts'
 import type { Source } from '../native/compile.ts'
 
 const javascript = new JavaScript()
@@ -40,7 +40,7 @@ function code(name: string, body: string, tools = ['read_resource']): Source {
   return { path: `${name}.md`, content: `---\n${stringify({ name, description: 'Packaged resource witness', language: 'javascript', input: { type: 'object' }, output: { type: 'object' }, tools })}---\n${body}` }
 }
 const reader = code('reader', `export default async function(input, tools) { return tools['read_resource'](input) }`)
-const resource = (uri = 'file:///data.bin', blob = Buffer.from([0, 255, 128, 10]).toString('base64')): ResourceContent => ({ uri, mimeType: 'application/octet-stream', blob })
+const resource = (uri = 'file:///data.bin', blob = Buffer.from([0, 255, 128, 10]).toString('base64')): ContentResourceData => ({ uri, mimeType: 'application/octet-stream', blob })
 const build = (contents = [resource()]) => buildComposition([reader], 'reader', [], [], [], contents)
 
 const builds = buildFixture()

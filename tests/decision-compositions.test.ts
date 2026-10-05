@@ -1,10 +1,12 @@
+import type {ClassificationResource, GenerationResource} from '../machine/models/resource.ts'
+import {ControlledClassification, ControlledGeneration} from './fixtures/model-resource.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import { Cascade } from '../bundles/decisions/cascade.ts'
 import { Search, candidatesSchema } from '../bundles/decisions/search.ts'
 import { targetOf, type Binding } from '../machine/control/step.ts'
-import { ModelCatalog, type ClassificationConnection, type GenerationConnection } from '../machine/models/catalog.ts'
+import {ModelCatalog} from '../machine/models/catalog.ts'
 import type { ClassificationInput, ClassificationResult, Answer } from '../machine/models/classification.ts'
 import type { GenerationInput } from '../machine/models/generation.ts'
 import { immutable, type Json } from '../machine/memory/value.ts'
@@ -28,8 +30,8 @@ function components(judge: (input: ClassificationInput) => ClassificationResult,
   const common = { version: 'fixture-v1', provider: 'fixture', input_modalities: ['text'], interaction: 'request' as const,
     context_length: 4096, pricing: null, source: 'fixture', observed_at: '2026-09-25' }
   const definition = { name: 'model', description: 'Controlled model fixture', input: { type: 'object' as const }, output: { type: 'object' as const } }
-  const classifier: ClassificationConnection = {identity: 'controlled-model', descriptor: { ...common, connection: 'judge', id: 'judge', operation: 'classification',
-    output_modalities: ['decisions'], settings: { type: 'object', properties: {}, additionalProperties: false }, defaults: {} }, classification: {
+  const classifier: ClassificationResource = new ControlledClassification({ ...common, connection: 'judge', id: 'judge', operation: 'classification',
+    output_modalities: ['decisions'], settings: { type: 'object', properties: {}, additionalProperties: false }, defaults: {} }, {
     definition,
     prepare(input) { return immutable({ fixture: input }) },
     async execute(args) {
@@ -37,11 +39,11 @@ function components(judge: (input: ClassificationInput) => ClassificationResult,
       requests.push({ target: 'judge', input })
       return { isError: false, content: judge(input) }
     },
-  } }
-  const generator = (id: string): GenerationConnection => ({identity: 'controlled-model', descriptor: { ...common, connection: id, id, operation: 'generation',
+  }, {identity: 'controlled-model'})
+  const generator = (id: string): GenerationResource => (new ControlledGeneration({ ...common, connection: id, id, operation: 'generation',
     output_modalities: ['text'], tools: true, structured_output: true, max_output_tokens: 256,
     settings: { type: 'object', properties: { max_output_tokens: { type: 'integer', minimum: 1, maximum: 256 } },
-      required: ['max_output_tokens'], additionalProperties: false }, defaults: { max_output_tokens: 256 } }, generation: {
+      required: ['max_output_tokens'], additionalProperties: false }, defaults: { max_output_tokens: 256 } }, {
     definition,
     prepare(input) { return immutable({ fixture: input }) },
     async execute(args) {
@@ -50,7 +52,7 @@ function components(judge: (input: ClassificationInput) => ClassificationResult,
       return { isError: false, content: { status: 'completed', text: generate(input, id), calls: [],
         continuation: null, usage: { fixture: true }, metadata: { fixture: true } } }
     },
-  } })
+  }, {identity: 'controlled-model'}))
   const fast = generator('fast')
   const strong = generator('strong')
   return { classifier, fast, strong, requests, bindings: new ModelCatalog([classifier, fast, strong]).bindings }
@@ -116,15 +118,15 @@ test('low routing confidence chooses strong and missing model authority cannot d
 test('cascade does not turn transport failure or incomplete generation into another model attempt', async () => {
   for (const failure of ['http', 'transport', 'refused', 'incomplete']) {
     const c = components(input => judgments(input, { route: 'fast' }))
-    const fast: GenerationConnection = { ...c.fast, generation: {
-      definition: c.fast.generation.definition,
-      prepare: (input, settings) => c.fast.generation.prepare(input, settings),
+    const fast = new ControlledGeneration(c.fast.descriptor, {
+      definition: c.fast.definition,
+      prepare: (input, settings) => c.fast.prepare(input, settings),
       async execute() {
         if (failure === 'http') return { isError: true, content: 'Controlled HTTP failure' }
         if (failure === 'transport') throw new Error('Controlled uncertain transport')
         return { isError: false, content: { status: failure, text: '', calls: [], continuation: null, usage: {}, metadata: {} } }
       },
-    } }
+    }, {identity: c.fast.identity})
     const app = new Cascade(c.classifier, fast, c.strong)
     const { control } = await setup([...new ModelCatalog([c.classifier, fast, c.strong]).bindings, app.binding])
     const id = await control.start('cascade', request, app.permissions, limits)
@@ -215,7 +217,7 @@ test('changed model defaults invalidate a suspended composition instead of silen
   await flush()
   const records = await Array.fromAsync(first.store.read())
   await first.control.close()
-  const changed = new Cascade(c.classifier, { ...c.fast, descriptor: { ...c.fast.descriptor, defaults: { max_output_tokens: 128 } } }, c.strong)
+  const changed = new Cascade(c.classifier, new ControlledGeneration({...c.fast.descriptor, defaults: {max_output_tokens: 128}}, c.fast, {identity: c.fast.identity}), c.strong)
   const second = await setup([...c.bindings, changed.binding], new MemoryStore(records))
   assert.equal((await second.control.run(id)).status, 'failed')
   assert.deepEqual(c.requests.map(r => r.target), ['judge'])

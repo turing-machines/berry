@@ -1,7 +1,7 @@
-import type { ResourceContent } from '../machine/resources.ts'
+import type { ContentResourceData } from '../machine/content-resources.ts'
 import { MediaType } from '../utils/media-type.ts'
 
-export function htmlFiles(resources: readonly ResourceContent[], index: string) {
+export function htmlFiles(resources: readonly ContentResourceData[], index: string) {
   const entry = resources.find(resource => resource.uri === index)
   if (!entry || new MediaType(entry.mimeType).essence !== 'text/html') throw new Error('Site index must be a packaged HTML resource')
   if (new URL(index).search || new URL(index).hash) throw new Error('HTML index must not contain a query or fragment')

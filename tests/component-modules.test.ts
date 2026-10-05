@@ -71,7 +71,7 @@ export default class IndependentComponent extends Component {
   let store = new MemoryStore(), host = await new HostComponents({workspace, state: join(directory, 'state'), environment: {}}, undefined, {packages: [], capabilities: ['word-count']}).open()
   let machine = await compose(store, [], 1)
   await host.bind(machine, [], {version: 'fixture', entries: () => []})
-  const admin = () => host.resources(machine).find(resource => resource.name === 'components')!
+  const admin = () => host.channels(machine).find(resource => resource.name === 'components')!
   const signal = () => AbortSignal.timeout(15000)
   const probe: Binding = {id: 'module-probe', version: '1', definition: {name: 'module-probe', description: 'Controlled component consumer'},
     step: ({calls, results}) => calls.length ? {state: null, consume: results.map(result => result.id), calls: [], result: results[0]!.outcome}

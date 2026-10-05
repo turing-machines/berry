@@ -101,7 +101,7 @@ test('failed site response remains evidence but cannot dispatch a write or becom
   }
   // Independent counterfactual: bypass the injected dialect on the same fixture.
   const selected = models(source, { openrouter: 'test-key' }, fetch).resolve(selection(false), needs)
-  const identity = new OpenRouterGeneration(selected.descriptor, 'test-key', async () => Response.json(failed), new SystemClock())
+  const identity = new OpenRouterGeneration(selected.descriptor, 'test-key', async () => Response.json(failed), new SystemClock(), {identity: 'controlled-model'})
   const raw = readGeneration((await identity.execute(identity.prepare(empty, selected.settings), { id: 'identity', signal: new AbortController().signal })).content)
   assert.equal(raw.status, 'completed')
   assert.match(raw.text, /<function_calls>/)

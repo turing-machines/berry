@@ -4,7 +4,8 @@ import {ModelCredential} from '../models/credential.ts'
 import {readProviderDescriptions} from '../models/descriptions.ts'
 import type {ComponentRecord} from '../../machine/components.ts'
 import type {ComponentHost} from '../host.ts'
-import type {ModelDescriptor, ModelConnection} from '../../machine/models/catalog.ts'
+import type {ModelDescriptor} from '../../machine/models/descriptor.ts'
+import type {ModelOperationResource} from '../../machine/models/resource.ts'
 import type {Clock} from '../../machine/control/clock.ts'
 import {AnthropicGeneration} from './generation.ts'
 import {address} from '../../machine/memory/value.ts'
@@ -23,12 +24,11 @@ export class AnthropicComponent extends ModelProviderComponent {
   }
   override async start() {await this.#credential.open(); return {providers: [this]}}
   describe() {return this.#models}
-  connect(descriptor: ModelDescriptor, credential: string | undefined, send: typeof fetch, clock: Clock): ModelConnection | undefined {
+  connect(descriptor: ModelDescriptor, credential: string | undefined, send: typeof fetch, clock: Clock): ModelOperationResource | undefined {
     if (descriptor.provider !== this.id) throw new Error('Model connection belongs to another provider')
     const selected = this.#credential.resolve(credential)
     if (descriptor.operation !== 'generation') throw new Error(`Unsupported provider operation: ${descriptor.provider}/${descriptor.operation}`)
-    return selected ? {descriptor, identity: address({endpoint: AnthropicGeneration.endpoint, credential: selected.version}), authorize: () => this.#credential.authorize(selected),
-      generation: new AnthropicGeneration(descriptor, selected.value, send, clock)} : undefined
+    return selected ? new AnthropicGeneration(descriptor, selected.value, send, clock, {identity: address({endpoint: AnthropicGeneration.endpoint, credential: selected.version}), authorize: () => this.#credential.authorize(selected)}) : undefined
   }
   override async close() {this.#credential.close()}
 }

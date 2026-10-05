@@ -1,7 +1,7 @@
 import type { Json } from '../machine/memory/value.ts'
 
-// Host resources have disposable observations, unlike recorded execution ports.
-export interface Resource {
+// Host channels have disposable observations, unlike recorded execution ports.
+export interface HostChannel {
   readonly name: string
   open?(): Promise<void>
   close?(): Promise<void>

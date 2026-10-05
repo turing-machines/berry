@@ -6,7 +6,7 @@ import type {Tool} from '../machine/control/tool.ts'
 import {validateInput, type Schema} from '../machine/control/tool-definition.ts'
 import {address, encode, immutable, type Json} from '../machine/memory/value.ts'
 import {Observations} from '../machine/observations.ts'
-import type {Resource} from '../server/resource.ts'
+import type {HostChannel} from '../server/channel.ts'
 import {textEvidence} from '../machine/context/evidence.ts'
 import type {Entry} from '../machine/installations.ts'
 
@@ -22,7 +22,7 @@ export class Communication {
   readonly #configured: ConfiguredExecutions | undefined
   readonly observations: Observations
   readonly bindings: readonly Binding[]
-  readonly resource: Resource
+  readonly resource: HostChannel
 
   constructor(machine: Machine, clock: Clock, grants: readonly string[], configured?: ConfiguredExecutions) {
     this.#machine = machine

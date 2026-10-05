@@ -1,3 +1,4 @@
+import {GenerationResource, type ModelAccess} from '../../machine/models/resource.ts'
 import {presentInput} from '../../adapters/models/input.ts'
 import {portableExchange} from '../../adapters/models/replay.ts'
 import Anthropic from '@anthropic-ai/sdk'
@@ -6,9 +7,9 @@ import { immutable, encode, type Json } from '../../machine/memory/value.ts'
 import { normalizeUsage } from '../../adapters/models/usage.ts'
 import { validateValue, type ToolDefinition, type Schema } from '../../machine/control/tool-definition.ts'
 import type { ToolResult } from '../../machine/control/tool.ts'
-import type { Generation, GenerationInput, GenerationResult, GenerationObservation} from '../../machine/models/generation.ts'
+import type { GenerationInput, GenerationResult, GenerationObservation} from '../../machine/models/generation.ts'
 import {readToolChoice, supportsToolChoice} from '../../machine/models/tool-choice.ts'
-import type { GenerationDescriptor } from '../../machine/models/catalog.ts'
+import type {GenerationDescriptor} from '../../machine/models/descriptor.ts'
 import { toolSchema, toolCall, outputSchema, outputInstructions, outputText, toolContent, budgetMessage, callNotification, portMessage } from '../../adapters/models/format.ts'
 import { userContent } from './content.ts'
 import {anthropicDialect} from './dialect.ts'
@@ -23,16 +24,16 @@ import { contextError, inputLimit } from '../../machine/models/input.ts'
 
 type Prepared = Readonly<{ body: Readonly<Record<string, Json>>; tools: readonly ToolDefinition[]; output?: Schema; retry?: Retry }>
 
-export class AnthropicGeneration implements Generation {
+export class AnthropicGeneration extends GenerationResource {
   static readonly endpoint = 'https://api.anthropic.com'
   readonly recover = recoverInference
   readonly definition: ToolDefinition = { name: 'generate', description: 'Generate the next response from a prepared model request.',
     input: { type: 'object' }, output: { type: 'object' } }
-  readonly #descriptor: GenerationDescriptor
   readonly #client: Anthropic
   readonly #clock: Clock
 
-  constructor(descriptor: GenerationDescriptor, key: string, send: typeof fetch, clock: Clock) {
+  constructor(descriptor: GenerationDescriptor, key: string, send: typeof fetch, clock: Clock, access: ModelAccess) {
+    super(descriptor, access)
     if (!key) throw new Error('Anthropic API key is required')
     if (descriptor.tool_choice?.includes('allowed_tools')) throw new Error('Anthropic Messages does not support allowed_tools without removing definitions')
     if (descriptor.operation !== 'generation' || descriptor.interaction !== 'request'
@@ -40,28 +41,27 @@ export class AnthropicGeneration implements Generation {
       || descriptor.output_modalities.join() !== 'text') {
       throw new Error('Unsupported Anthropic generation modalities')
     }
-    this.#descriptor = immutable(descriptor)
     this.#clock = clock
     this.#client = new Anthropic({ apiKey: key, authToken: null, baseURL: AnthropicGeneration.endpoint,
       fetch: send, fetchOptions: { redirect: 'error' }, maxRetries: 0, logLevel: 'off' })
   }
 
   prepare(input: GenerationInput, settings: Readonly<Record<string, Json>>, contextChanged = false): Json {
-    validateValue(settings, this.#descriptor.settings)
+    validateValue(settings, this.descriptor.settings)
     if (Object.keys(settings).some(k => !['max_output_tokens', 'effort', 'temperature'].includes(k))) throw new Error('Unsupported Anthropic setting')
     const max = settings.max_output_tokens
-    if (!Number.isSafeInteger(max) || typeof max !== 'number' || max < 1 || max > this.#descriptor.max_output_tokens) {
+    if (!Number.isSafeInteger(max) || typeof max !== 'number' || max < 1 || max > this.descriptor.max_output_tokens) {
       throw new Error('Invalid output token allowance')
     }
     if (settings.temperature !== undefined && (typeof settings.temperature !== 'number' || settings.temperature < 0 || settings.temperature > 1)) {
       throw new Error('Invalid temperature')
     }
-    if (input.tools.length && !this.#descriptor.tools || input.output && !this.#descriptor.structured_output) throw new Error('Unsupported generation capability')
+    if (input.tools.length && !this.descriptor.tools || input.output && !this.descriptor.structured_output) throw new Error('Unsupported generation capability')
     const toolChoice = readToolChoice(input.toolChoice, input.tools)
-    if (typeof toolChoice !== 'string' || !supportsToolChoice(this.#descriptor.tool_choice, toolChoice)) {
+    if (typeof toolChoice !== 'string' || !supportsToolChoice(this.descriptor.tool_choice, toolChoice)) {
       throw new Error(`Anthropic Messages does not support the requested tool_choice ${typeof toolChoice === 'string' ? toolChoice : toolChoice.type}; tool definitions cannot be removed`)
     }
-    const content = (value: Json) => userContent(value, this.#descriptor.input_modalities)
+    const content = (value: Json) => userContent(value, this.descriptor.input_modalities)
     const schema = input.output === undefined ? undefined : outputSchema(input.output)
     const wireSchema = schema && outputGrammar(schema)
     const instructions = outputInstructions(input.instructions, wireSchema === undefined ? schema : undefined)
@@ -100,7 +100,7 @@ export class AnthropicGeneration implements Generation {
     const output_config: Record<string, Json> = {}
     if (settings.effort !== undefined) output_config.effort = settings.effort
     if (wireSchema) output_config.format = { type: 'json_schema', schema: wireSchema }
-    const body = { model: this.#descriptor.id, ...(instructionsOnly ? {} : { system: instructions }), messages, max_tokens: max,
+    const body = { model: this.descriptor.id, ...(instructionsOnly ? {} : { system: instructions }), messages, max_tokens: max,
       ...(settings.temperature === undefined ? {} : { temperature: settings.temperature }),
       ...(Object.keys(output_config).length ? { output_config } : {}),
       ...(toolChoice === 'none' && input.tools.length ? {tool_choice: {type: 'none'}} : {}),
@@ -117,12 +117,12 @@ export class AnthropicGeneration implements Generation {
   #capacity(request: Prepared) {
     const textual = JSON.parse(JSON.stringify(request.body, (_key, value) =>
       value && typeof value === 'object' && ['image', 'document'].includes(value.type) ? {type: value.type} : value)) as Json
-    return inputLimit(textual, this.#descriptor.context_length, request.body.max_tokens as number)
+    return inputLimit(textual, this.descriptor.context_length, request.body.max_tokens as number)
   }
 
   async execute(args: unknown, call: Readonly<{ id: string; signal: AbortSignal }>): Promise<ToolResult> {
     const request = immutable(args) as Prepared
-    if (!request || !request.body || request.body.model !== this.#descriptor.id || !Array.isArray(request.tools)) {
+    if (!request || !request.body || request.body.model !== this.descriptor.id || !Array.isArray(request.tools)) {
       return { isError: true, content: 'Invalid prepared model request' }
     }
     const matches = (dialect: Dialect) => encode(request.body.tools ?? []) === encode(request.tools.map(tool => ({
@@ -142,7 +142,7 @@ export class AnthropicGeneration implements Generation {
       call.signal.throwIfAborted()
       if (error instanceof Anthropic.APIError && error.status !== undefined) {
         if (error.status === 400 && /prompt is too long/i.test(JSON.stringify(error.error)))
-          return {isError: true, content: contextError(this.#descriptor.context_length)}
+          return {isError: true, content: contextError(this.descriptor.context_length)}
         return { isError: true, content: apiError('Anthropic', error.status, error.headers, this.#clock.now()) }
       }
       if (error instanceof Anthropic.APIConnectionError) return { isError: true, content: apiError('Anthropic', undefined) }

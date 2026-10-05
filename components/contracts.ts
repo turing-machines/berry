@@ -8,7 +8,7 @@ import type {Recipient} from '../machine/endpoint.ts'
 import type {Message} from '../machine/ports/port.ts'
 import type {ModelProvider} from '../machine/models/provider.ts'
 import type {HostedServiceDriver} from '../machine/service-driver.ts'
-import type {Resource} from '../server/resource.ts'
+import type {HostChannel} from '../server/channel.ts'
 import type {ComponentView} from '../machine/ui/components.ts'
 
 export interface ComponentContent {
@@ -30,7 +30,7 @@ export interface ComponentInputs {
 // facade. State collections and input receipt identities are component-scoped.
 // This interface is a dependency boundary, not a sandbox for host code.
 export type BindingContext = Readonly<{machineId: string; content: ComponentContent; state: ComponentState; inputs: ComponentInputs}>
-export type BoundComponent = Readonly<{bindings: readonly Binding[]; resources?: readonly Resource[];
+export type BoundComponent = Readonly<{bindings: readonly Binding[]; channels?: readonly HostChannel[];
   scope?(id: string, connections: readonly string[]): Binding}>
 export type ComponentContribution = Readonly<{
   secrets?: SecretStore
@@ -38,7 +38,7 @@ export type ComponentContribution = Readonly<{
   views?: readonly ComponentView[]
   providers?: readonly ModelProvider[]
   bindings?: readonly Binding[]
-  resources?: readonly Resource[]
+  channels?: readonly HostChannel[]
   drivers?: readonly HostedServiceDriver[]
   scope?(id: string, connections: readonly string[]): Binding
   bind?(context: BindingContext): ComponentInstance<BoundComponent> | Promise<ComponentInstance<BoundComponent>>

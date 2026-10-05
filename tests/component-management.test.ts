@@ -57,7 +57,7 @@ test('credential management returns only metadata and selected model custody nev
   const store = new MemoryStore(), machine = await compose(store, [], 1)
   t.after(async () => {await host.close(); await machine.close(); await rm(directory, {recursive: true, force: true})})
   await host.bind(machine, [], {version: 'fixture', entries: () => []})
-  const resources = host.resources(machine)
+  const resources = host.channels(machine)
   const components = resources.find(resource => resource.name === 'components')!
   const admin = resources.find(resource => resource.name === 'secrets')!
   assert.equal(resources.filter(resource => resource.name === 'secrets').length, 1)
@@ -131,7 +131,7 @@ test('a managed machine opens without model credentials and installs its absent 
   assert.equal(machine.selections.length, 0)
   assert.equal(machine.executions.length, 0)
   assert.deepEqual(opened.assembly.pending?.map(item => item.id), ['assistant'])
-  assert.ok(host.resources(machine).some(resource => resource.name === 'components'))
+  assert.ok(host.channels(machine).some(resource => resource.name === 'components'))
   const originalId = machine.id
   await host.release(machine); await machine.close()
   machine = (await openAssembly(new MemoryStore(await Array.fromAsync(store.read())), bytes, host, {openrouter: 'controlled-not-dispatched'}, noNetwork, host.code)).machine

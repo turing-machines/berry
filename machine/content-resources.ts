@@ -9,10 +9,10 @@ import type { Binding } from './control/step.ts'
 import type { Tool } from './control/tool.ts'
 import { validateInput } from './control/tool-definition.ts'
 
-export type ResourceContent = Readonly<{ uri: string; mimeType: string; blob: string }>
-export type Resource = Readonly<{ uri: string; mimeType: string; blob: Reference }>
+export type ContentResourceData = Readonly<{ uri: string; mimeType: string; blob: string }>
+export type ContentResource = Readonly<{ uri: string; mimeType: string; blob: Reference }>
 
-function validate(resource: ResourceContent, index: number): void {
+function validate(resource: ContentResourceData, index: number): void {
   if (!resource || !hasKeys(resource, ['blob', 'mimeType', 'uri']) || typeof resource.uri !== 'string') throw new Error('Invalid resource')
   const uri = new URL(resource.uri)
   if (uri.href !== resource.uri || uri.username || uri.password) throw new Error('Resource URI must be canonical and without credentials')
@@ -20,7 +20,7 @@ function validate(resource: ResourceContent, index: number): void {
   validateBase64(resource.blob, `resources[${index}].blob (${resource.uri})`)
 }
 
-export function buildResources(memory: Memory, contents: readonly ResourceContent[]): readonly Resource[] {
+export function buildContentResources(memory: Memory, contents: readonly ContentResourceData[]): readonly ContentResource[] {
   if (!Array.isArray(contents) || contents.length > bundleLimits.values) throw new Error('Invalid resource list')
   let bytes = 0
   const resources = contents.map((content, index) => {
@@ -33,7 +33,7 @@ export function buildResources(memory: Memory, contents: readonly ResourceConten
   return immutable(resources)
 }
 
-export function readResources(read: (ref: string) => Json, resources: readonly Resource[]): readonly ResourceContent[] {
+export function readContentResources(read: (ref: string) => Json, resources: readonly ContentResource[]): readonly ContentResourceData[] {
   if (!Array.isArray(resources) || !resources.length || resources.length > bundleLimits.values) throw new Error('Invalid composition resources')
   const contents = resources.map((resource, index) => {
     if (!resource || !hasKeys(resource, ['blob', 'mimeType', 'uri']) || !isReference(resource.blob)) throw new Error('Invalid resource reference')
@@ -48,14 +48,14 @@ export function readResources(read: (ref: string) => Json, resources: readonly R
 }
 
 // A URI selects admitted content. It never resolves a host path or fetches a URL.
-export class Resources implements Tool {
+export class ContentResourceReader implements Tool {
   readonly definition
-  readonly #contents: ReadonlyMap<string, ResourceContent>
-  readonly #resources: readonly Resource[]
+  readonly #contents: ReadonlyMap<string, ContentResourceData>
+  readonly #resources: readonly ContentResource[]
 
-  constructor(read: (ref: string) => Json, resources: readonly Resource[]) {
+  constructor(read: (ref: string) => Json, resources: readonly ContentResource[]) {
     this.#resources = immutable(resources)
-    const contents = readResources(read, this.#resources)
+    const contents = readContentResources(read, this.#resources)
     this.#contents = new Map(contents.map(content => [content.uri, immutable(content)]))
     this.definition = immutable({ name: 'read_resource', description: 'Read the exact immutable packaged resource selected by an advertised URI. Use encoding:utf8 to inspect text, JSON or source; base64 returns native media content with the packaged MIME type. The URI identifies retained bytes and does not fetch a URL or read a host path. Reading a script does not execute it. Follow packaged relative references through their corresponding admitted resource URIs.',
       input: { type: 'object' as const, properties: {

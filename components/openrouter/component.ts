@@ -4,7 +4,8 @@ import {ModelCredential} from '../models/credential.ts'
 import {readProviderDescriptions} from '../models/descriptions.ts'
 import type {ComponentRecord} from '../../machine/components.ts'
 import type {ComponentHost} from '../host.ts'
-import type {ModelDescriptor, ModelConnection} from '../../machine/models/catalog.ts'
+import type {ModelDescriptor} from '../../machine/models/descriptor.ts'
+import type {ModelOperationResource} from '../../machine/models/resource.ts'
 import type {Clock} from '../../machine/control/clock.ts'
 import {OpenRouterGeneration} from './generation.ts'
 import {OpenRouterClassification} from './classification.ts'
@@ -34,17 +35,17 @@ export class OpenRouterComponent extends ModelProviderComponent {
     return isObject(value) && value.operation === 'generation' && (value.interaction === 'request' || value.interaction === 'stream') && isObject(value.settings)
       ? {...value, settings: generationSettings(value.settings, value.interaction)} : value
   }
-  connect(descriptor: ModelDescriptor, credential: string | undefined, send: typeof fetch, clock: Clock): ModelConnection | undefined {
+  connect(descriptor: ModelDescriptor, credential: string | undefined, send: typeof fetch, clock: Clock): ModelOperationResource | undefined {
     if (descriptor.provider !== this.id) throw new Error('Model connection belongs to another provider')
     const selected = this.#credential.resolve(credential)
     if (!selected) return undefined
     const scope = {identity: address({endpoint: descriptor.operation === 'generation' ? OpenRouterGeneration.endpoint : OpenRouterClassification.endpoint,
       credential: selected.version}), authorize: () => this.#credential.authorize(selected)}
     return descriptor.operation === 'generation'
-      ? {...scope, descriptor, generation: new OpenRouterGeneration(descriptor, selected.value, send, clock,
+      ? new OpenRouterGeneration(descriptor, selected.value, send, clock, scope,
         descriptor.id === 'minimax/minimax-m3' ? minimaxDialect : descriptor.id.startsWith('anthropic/') ? anthropicDialect
-          : descriptor.id.startsWith('deepseek/') ? deepseekDialect : plainDialect)}
-      : {...scope, descriptor, classification: new OpenRouterClassification(descriptor, selected.value, send, clock)}
+          : descriptor.id.startsWith('deepseek/') ? deepseekDialect : plainDialect)
+      : new OpenRouterClassification(descriptor, selected.value, send, clock, scope)
   }
   override async close() {this.#credential.close()}
 }

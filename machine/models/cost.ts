@@ -1,5 +1,5 @@
 import {isObject} from '../../utils/object.ts'
-import type {ModelDescriptor} from './catalog.ts'
+import type {ModelDescriptor} from './descriptor.ts'
 
 // Decimal USD arithmetic preserves the catalog's precision, including prices
 // smaller than a cent. Division by a million only changes the decimal scale.

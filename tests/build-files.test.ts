@@ -11,7 +11,7 @@ import {developmentAccess, developmentTools, type BuildFiles} from '../compositi
 import {buildFile} from '../composition/build.ts'
 import {importBundle} from '../machine/memory/bundle.ts'
 import {readComposition} from '../native/build.ts'
-import {readResources} from '../machine/resources.ts'
+import {readContentResources} from '../machine/content-resources.ts'
 import type {Json} from '../machine/memory/value.ts'
 import {TestClock} from './helpers.ts'
 
@@ -55,7 +55,7 @@ test('CLI and workspace manifests capture identical closures without copying, fi
   const routine = definition.routines[0]!
   assert.ok('code' in routine)
   assert.equal(routine.modules?.['helper.mjs'], 'export default () => "captured dependency"')
-  const resources = readResources(read, definition.definition.resources!)
+  const resources = readContentResources(read, definition.definition.resources!)
   assert.equal(Buffer.from(resources.find(item => item.uri.endsWith('index.html'))!.blob, 'base64').toString(), text)
   assert.deepEqual(Buffer.from(resources.find(item => item.uri.endsWith('data.bin'))!.blob, 'base64'), bytes)
   const before = machine.revision

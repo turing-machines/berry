@@ -88,7 +88,7 @@ test('a self-contained model image installs through the common package and execu
   }
   let owner = await open()
   cleanup.push(async () => {try {await owner.host.close()} finally {await owner.machine.close()}})
-  const admin = owner.host.resources(owner.machine).find(resource => resource.name === 'components')!
+  const admin = owner.host.channels(owner.machine).find(resource => resource.name === 'components')!
   const acquired = await admin.send({action: 'acquire', source, integrity: 'sha256:' + createHash('sha256').update(bytes).digest('hex')}, signal) as {package: {id: string; revision: string}}
   await admin.send({id: 'speech', version: 0, selection: {package: acquired.package.id, revision: acquired.package.revision, enabled: true,
     configuration: {services: {server: settings}, connections: {server: {url, secret: 'MODEL'}}}}}, signal)
@@ -97,7 +97,7 @@ test('a self-contained model image installs through the common package and execu
   const saved = await Array.fromAsync(store.read())
   await owner.host.close(); await owner.machine.close()
   store = new MemoryStore(saved); owner = await open()
-  const resource = owner.host.resources(owner.machine).find(resource => resource.name.startsWith('component-'))!
+  const resource = owner.host.channels(owner.machine).find(resource => resource.name.startsWith('component-'))!
   await resource.open!()
   assert.equal(await ready(), revision)
   const bundle = buildComposition([{path: 'transcribe.md', content: '---\nname: transcribe\ndescription: Transcribe an original finite segment\nlanguage: javascript\ntools: [speech.transcribe]\n---\nexport default (input, tools) => tools["speech.transcribe"](input)'}], 'transcribe', [], ['speech.transcribe'])

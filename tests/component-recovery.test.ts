@@ -31,7 +31,7 @@ test('a failed acquired update leaves SQLite administration usable and an explic
     owner = await new HostComponents({workspace, state: join(directory, 'machine.sqlite'), environment: {}}, undefined, {packages: [], capabilities: ['word-count']}).open()
     machine = (await openAssembly(join(directory, 'machine.sqlite'), assembly, owner, {}, async () => {throw new Error('No network is authorized')}, owner.code)).machine
   }
-  const admin = () => owner!.resources(machine!).find(resource => resource.name === 'components')!
+  const admin = () => owner!.channels(machine!).find(resource => resource.name === 'components')!
   const signal = () => AbortSignal.timeout(15000)
   const snapshot = async () => await admin().read(signal()) as ComponentSnapshot
   const release = async (version: string, broken: boolean) => {

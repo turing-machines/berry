@@ -3,7 +3,7 @@ import type { Machine } from '../machine/machine.ts'
 import type { Clock } from '../machine/control/clock.ts'
 import { Server, type Configuration as ServerConfiguration } from '../server/http.ts'
 import { Agents, type Configuration as AgentConfiguration } from '../machine/agents.ts'
-import type { Resource } from '../server/resource.ts'
+import type { HostChannel } from '../server/channel.ts'
 
 // The host owns the running machine. HTTP listeners own only their connections;
 // another transport may use the same machine without becoming its lifetime owner.
@@ -11,7 +11,7 @@ export class Host {
   readonly server: Server
   readonly closed: Promise<void>
   readonly #machine: Machine
-  readonly #resources: readonly Resource[]
+  readonly #resources: readonly HostChannel[]
   readonly #listeners = new Set<Pick<Server, 'closed' | 'close'>>()
   readonly #unwatch: () => void
   readonly #settle: (error?: unknown) => void
@@ -21,7 +21,7 @@ export class Host {
   #stopping = false
   #fault: unknown
 
-  constructor(machine: Machine, configuration: AgentConfiguration & ServerConfiguration, clock: Clock, resources: readonly Resource[] = [], reset?: () => void) {
+  constructor(machine: Machine, configuration: AgentConfiguration & ServerConfiguration, clock: Clock, resources: readonly HostChannel[] = [], reset?: () => void) {
     this.#machine = machine
     const agents = new Agents(machine, { ...(configuration.entry ? {entry: configuration.entry} : {}), limits: configuration.limits,
       ...(configuration.executionId ? { executionId: configuration.executionId } : {}) }, clock)

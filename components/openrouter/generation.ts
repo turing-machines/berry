@@ -1,3 +1,4 @@
+import {GenerationResource, type ModelAccess} from '../../machine/models/resource.ts'
 import {presentInput} from '../../adapters/models/input.ts'
 import {portableExchange} from '../../adapters/models/replay.ts'
 import OpenAI from 'openai'
@@ -5,10 +6,10 @@ import { immutable, encode, type Json } from '../../machine/memory/value.ts'
 import { normalizeUsage } from '../../adapters/models/usage.ts'
 import { validateValue, type ToolDefinition, type Schema } from '../../machine/control/tool-definition.ts'
 import type { ToolResult } from '../../machine/control/tool.ts'
-import type { Generation, GenerationInput, GenerationResult, GenerationObservation} from '../../machine/models/generation.ts'
+import type { GenerationInput, GenerationResult, GenerationObservation} from '../../machine/models/generation.ts'
 import {readToolChoice, supportsToolChoice, type ToolChoice} from '../../machine/models/tool-choice.ts'
 import {isObject} from '../../utils/object.ts'
-import type { GenerationDescriptor } from '../../machine/models/catalog.ts'
+import type {GenerationDescriptor} from '../../machine/models/descriptor.ts'
 import type { Clock } from '../../machine/control/clock.ts'
 import type { Port } from '../../machine/ports/port.ts'
 import { streamCompletion, StreamError } from './stream.ts'
@@ -32,24 +33,23 @@ import {outputGrammar} from './output.ts'
 
 type Prepared = Readonly<{ body: Readonly<Record<string, Json>>; tools: readonly ToolDefinition[]; output?: Schema; retry?: Retry; stream_timeout?: StreamTimeouts }>
 
-export class OpenRouterGeneration implements Generation {
+export class OpenRouterGeneration extends GenerationResource {
   static readonly endpoint = 'https://openrouter.ai/api/v1'
   readonly recover = recoverInference
   readonly definition: ToolDefinition = { name: 'generate', description: 'Generate the next response from a prepared model request.',
     input: { type: 'object' }, output: { type: 'object' } }
-  readonly #descriptor: GenerationDescriptor
   readonly #client: OpenAI
   readonly #clock: Clock
   readonly #dialect: Dialect
 
-  constructor(descriptor: GenerationDescriptor, key: string, send: typeof fetch, clock: Clock, dialect: Dialect = plainDialect) {
+  constructor(descriptor: GenerationDescriptor, key: string, send: typeof fetch, clock: Clock, access: ModelAccess, dialect: Dialect = plainDialect) {
+    super(descriptor, access)
     if (!key) throw new Error('OpenRouter API key is required')
     if (descriptor.operation !== 'generation'
       || descriptor.input_modalities.some(modality => !['text', 'image', 'audio', 'video', 'file'].includes(modality))
       || descriptor.output_modalities.join() !== 'text') {
       throw new Error('Unsupported OpenRouter generation modalities')
     }
-    this.#descriptor = immutable(descriptor)
     this.#clock = clock
     this.#dialect = dialect
     this.#client = new OpenAI({ apiKey: key, baseURL: OpenRouterGeneration.endpoint, organization: null, project: null,
@@ -58,19 +58,19 @@ export class OpenRouterGeneration implements Generation {
   }
 
   prepare(input: GenerationInput, settings: Readonly<Record<string, Json>>, contextChanged = false): Json {
-    validateValue(settings, this.#descriptor.settings)
+    validateValue(settings, this.descriptor.settings)
     if (Object.keys(settings).some(k => !['max_output_tokens', 'effort', 'temperature', 'extra_body', 'stream_timeout'].includes(k))) throw new Error('Unsupported OpenRouter setting')
     if (settings.extra_body !== undefined) validateValue(settings.extra_body,
       {type: 'object', properties: {provider: {type: 'object'}}, required: ['provider'], additionalProperties: false})
     const routing = providerRouting((settings.extra_body as {provider: Json} | undefined)?.provider, this.#routingSchema())
-    const timeout = this.#descriptor.interaction === 'stream' ? streamTimeouts(settings.stream_timeout) : undefined
+    const timeout = this.descriptor.interaction === 'stream' ? streamTimeouts(settings.stream_timeout) : undefined
     if (!timeout && settings.stream_timeout !== undefined) throw new Error('Stream timeouts require streaming interaction')
     const max = settings.max_output_tokens
-    if (!Number.isSafeInteger(max) || typeof max !== 'number' || max < 1 || max > this.#descriptor.max_output_tokens) throw new Error('Invalid output token allowance')
+    if (!Number.isSafeInteger(max) || typeof max !== 'number' || max < 1 || max > this.descriptor.max_output_tokens) throw new Error('Invalid output token allowance')
     if (settings.temperature !== undefined && (typeof settings.temperature !== 'number' || settings.temperature < 0 || settings.temperature > 2)) throw new Error('Invalid temperature')
-    if (input.tools.length && !this.#descriptor.tools || input.output && !this.#descriptor.structured_output) throw new Error('Unsupported generation capability')
+    if (input.tools.length && !this.descriptor.tools || input.output && !this.descriptor.structured_output) throw new Error('Unsupported generation capability')
     const toolChoice = this.#toolChoice(readToolChoice(input.toolChoice, input.tools), routing)
-    const content = (value: Json) => userContent(value, this.#descriptor.input_modalities)
+    const content = (value: Json) => userContent(value, this.descriptor.input_modalities)
     const schema = input.output === undefined ? undefined : outputSchema(input.output)
     // The output contract describes the final answer, not intermediate tool use.
     // A wire grammar applies to this entire response and can suppress tool calls
@@ -111,7 +111,7 @@ export class OpenRouterGeneration implements Generation {
     for (const notification of input.notifications ?? []) messages.push({role: 'user', content: content(callNotification(notification))})
     for (const message of input.messages ?? []) messages.push({ role: 'user', content: content(portMessage(message)) })
     if (input.budget) messages.push({ role: 'user', content: budgetMessage(input.budget, input.observation, input.callModes, previous, !budgeted) })
-    const streaming = this.#descriptor.interaction === 'stream'
+    const streaming = this.descriptor.interaction === 'stream'
     const files = messages.some(value => {
       const message = value as Record<string, Json>
       return Array.isArray(message.content) && message.content.some(part => part && typeof part === 'object' && 'type' in part && part.type === 'file')
@@ -120,10 +120,10 @@ export class OpenRouterGeneration implements Generation {
       const message = value as Record<string, Json>
       return Array.isArray(message.content) && message.content.some(part => part && typeof part === 'object' && 'type' in part && part.type !== 'text')
     })
-    const wireSchema = input.tools.length === 0 && !media && schema ? outputGrammar(schema, this.#descriptor.id) : undefined
+    const wireSchema = input.tools.length === 0 && !media && schema ? outputGrammar(schema, this.descriptor.id) : undefined
     const plugins: Json[] = files ? [{ id: 'file-parser', pdf: { engine: 'native' } }] : []
     if (wireSchema && !streaming) plugins.push({ id: 'response-healing' })
-    const body = { model: this.#descriptor.id, messages, max_tokens: max, stream: streaming,
+    const body = { model: this.descriptor.id, messages, max_tokens: max, stream: streaming,
       ...(plugins.length ? { plugins } : {}),
       ...(streaming ? { stream_options: { include_usage: true } } : {}),
       provider: routing,
@@ -145,17 +145,17 @@ export class OpenRouterGeneration implements Generation {
     const textual = JSON.parse(JSON.stringify(request.body, (_key, value) =>
       value && typeof value === 'object' && ['image_url', 'video_url', 'input_audio', 'file'].includes(value.type)
         ? {type: value.type} : value)) as Json
-    return inputLimit(textual, this.#descriptor.context_length, request.body.max_tokens as number)
+    return inputLimit(textual, this.descriptor.context_length, request.body.max_tokens as number)
   }
 
-  #routingSchema(): Schema | undefined { return this.#descriptor.settings.properties?.extra_body?.properties?.provider }
+  #routingSchema(): Schema | undefined { return this.descriptor.settings.properties?.extra_body?.properties?.provider }
 
   #toolChoice(choice: ToolChoice, routing: Readonly<Record<string, Json>>): Json {
     const mode = typeof choice === 'string' ? choice : choice.type
-    if (!supportsToolChoice(this.#descriptor.tool_choice, mode)) {
+    if (!supportsToolChoice(this.descriptor.tool_choice, mode)) {
       throw new Error(`This OpenRouter connection does not support tool_choice ${mode}; tool definitions cannot be removed`)
     }
-    if (typeof choice === 'object' && (!this.#descriptor.id.startsWith('openai/')
+    if (typeof choice === 'object' && (!this.descriptor.id.startsWith('openai/')
       || !Array.isArray(routing.only) || routing.only.length !== 1 || routing.only[0] !== 'openai'
       || routing.allow_fallbacks !== false)) {
       throw new Error('OpenRouter allowed_tools requires the verified OpenAI route with only: [openai] and allow_fallbacks: false')
@@ -165,9 +165,9 @@ export class OpenRouterGeneration implements Generation {
 
   async execute(args: unknown, call: Readonly<{ id: string; signal: AbortSignal; port?: Port }>): Promise<ToolResult> {
     const request = immutable(args) as Prepared
-    if (!request || !request.body || request.body.model !== this.#descriptor.id || !Array.isArray(request.tools)
-      || request.body.stream !== (this.#descriptor.interaction === 'stream')
-      || request.body.stream && (!call.port || !this.#descriptor.port)) {
+    if (!request || !request.body || request.body.model !== this.descriptor.id || !Array.isArray(request.tools)
+      || request.body.stream !== (this.descriptor.interaction === 'stream')
+      || request.body.stream && (!call.port || !this.descriptor.port)) {
       return { isError: true, content: 'Invalid prepared model request' }
     }
     // Accepted requests from before the explicit opt-out keep their exact wire
@@ -210,7 +210,7 @@ export class OpenRouterGeneration implements Generation {
       call.signal.throwIfAborted()
       if (error instanceof OpenAI.APIError && error.status !== undefined) {
         if (error.status === 400 && /context_length_exceeded|maximum context length|prompt is too long/i.test(JSON.stringify(error.error)))
-          return {isError: true, content: contextError(this.#descriptor.context_length)}
+          return {isError: true, content: contextError(this.descriptor.context_length)}
       }
       const failure = generationError(error, this.#clock.now())
       // Without an HTTP response, keep the sanitized transport cause beside the retry
@@ -224,7 +224,7 @@ export class OpenRouterGeneration implements Generation {
     const decoder = this.#dialect.text()
     let body: Record<string, Json>
     try { body = request.body.stream
-      ? await streamCompletion(response as AsyncIterable<unknown> & { controller: AbortController }, { ...call, port: call.port! }, this.#clock, this.#descriptor.port!.limits.bytes, decoder, timeout!)
+      ? await streamCompletion(response as AsyncIterable<unknown> & { controller: AbortController }, { ...call, port: call.port! }, this.#clock, this.descriptor.port!.limits.bytes, decoder, timeout!)
       : response as unknown as Record<string, Json>
     } catch (error) {
       call.signal.throwIfAborted()

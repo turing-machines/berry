@@ -1,9 +1,11 @@
+import {ControlledGeneration} from './fixtures/model-resource.ts'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {mkdtemp, rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {ModelCatalog, type GenerationDescriptor} from '../machine/models/catalog.ts'
+import {ModelCatalog} from '../machine/models/catalog.ts'
+import {type GenerationDescriptor} from '../machine/models/descriptor.ts'
 import {address, immutable, type Json} from '../machine/memory/value.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {compose} from '../composition/compose.ts'
@@ -15,6 +17,9 @@ import {SecretVault} from '../components/secrets/vault.ts'
 import {OpenRouterComponent} from '../components/openrouter/component.ts'
 import {models} from '../composition/models.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
+import {Resource} from '../machine/resource.ts'
+import {Component} from '../machine/component.ts'
+import {GenerationResource, ClassificationResource} from '../machine/models/resource.ts'
 
 const descriptor: GenerationDescriptor = {connection: 'local.generate', version: 'fixture', provider: 'local', id: 'fixture',
   operation: 'generation', input_modalities: ['text'], output_modalities: ['text'], interaction: 'request', context_length: 4096,
@@ -29,11 +34,38 @@ test('catalog admission requires a concrete resource identity and registers no s
   const generation = {definition: {name: 'generate', description: 'Identity admission witness'}, prepare: () => null,
     execute: async () => ({isError: false, content: null})}
   for (const identity of [undefined, '', ' ', 1]) {
-    assert.throws(() => new ModelCatalog([{descriptor, generation, identity} as never]), /implementation-owned identity/)
+    assert.throws(() => new ControlledGeneration(descriptor, generation, {identity: identity as never}), /implementation-owned identity/)
   }
-  const catalog = new ModelCatalog([{descriptor, generation, identity: 'local-account-one'}])
+  const catalog = new ModelCatalog([new ControlledGeneration(descriptor, generation, {identity: 'local-account-one'})])
   assert.equal(catalog.bindings.length, 1)
   assert.notEqual(catalog.bindings[0]!.version, address(descriptor))
+  assert.throws(() => new ModelCatalog([{descriptor, generation, identity: 'old-record'} as never]), /requires a model resource/)
+  assert.equal(catalog.bindings[0]!.version, address({model: (({pricing: _pricing, source: _source, observed_at: _observed, ...execution}) => execution)(descriptor),
+    connection: 'local-account-one'}), 'The resource migration preserves the existing binding representation')
+})
+
+test('model resources pin immutable descriptions and derive their interfaces from the implemented operation', () => {
+  const input = structuredClone(descriptor)
+  const resource = new ControlledGeneration(input, {definition: {name: 'generate', description: 'Resource witness'},
+    prepare: () => null, execute: async () => ({isError: false, content: null})}, {identity: 'account-one'})
+  assert.ok(resource instanceof Resource)
+  assert.ok(resource instanceof GenerationResource)
+  assert.ok(!(resource instanceof Component))
+  assert.equal(resource.id, descriptor.connection)
+  assert.equal(resource.component, descriptor.provider)
+  assert.deepEqual(resource.interfaces, [{name: 'berry.generation', version: 1}])
+  assert.ok(Object.isFrozen(resource.interfaces) && Object.isFrozen(resource.interfaces[0]))
+  Object.assign(input, {connection: 'replacement', provider: 'replacement', pricing: null})
+  assert.deepEqual(resource.descriptor, descriptor)
+  assert.throws(() => Object.assign(resource.descriptor, {provider: 'replacement'}), TypeError)
+  assert.throws(() => Object.assign(resource, {identity: 'replacement'}), TypeError)
+  assert.throws(() => new ControlledGeneration({...descriptor, operation: 'classification'} as never, resource), /descriptor|resource/)
+  const owner = new OpenRouterComponent()
+  const classification = owner.describe().models.find(item => item.operation === 'classification')!
+  const classifier = owner.connect(classification, 'controlled-key', async () => {throw new Error('Construction must not dispatch')}, new SystemClock())!
+  assert.ok(classifier instanceof ClassificationResource)
+  assert.deepEqual(classifier.interfaces, [{name: 'berry.classification', version: 1}])
+  assert.equal(classifier.component, owner.id)
 })
 
 test('price observations preserve prepared execution across reopen; changed resource identity refuses substitution', async t => {
@@ -44,10 +76,10 @@ test('price observations preserve prepared execution across reopen; changed reso
     load.describe = (...args) => compositionLoader(catalog, ['local.generate']).describe!(...args)
     const machine = await compose(store, machine => {
       usage = new Usage(machine.state!, machine.revision)
-      catalog = new ModelCatalog([{descriptor: current, identity, generation: {
+      catalog = new ModelCatalog([new ControlledGeneration(current, {
         definition: {name: 'generate', description: 'Controlled finite model'}, prepare: input => immutable(input),
         execute: async () => {calls++; return {isError: false, content: {status: 'completed', text: 'Observed reply', calls: [],
-          continuation: null, metadata: null, usage: {input_tokens: 1000000, output_tokens: 0}}}}}},
+          continuation: null, metadata: null, usage: {input_tokens: 1000000, output_tokens: 0}}}}}, {identity: identity}),
       ], [], usage)
       return catalog.bindings
     }, 1, {load})
@@ -138,10 +170,9 @@ test('custody observations are atomic, stable across unrelated changes and fence
 
 test('unknown authorization during recovery preserves uncertainty and never invokes a foreign owner', async () => {
   let allowed = true, recovered = 0
-  const catalog = new ModelCatalog([{descriptor, identity: 'original-resource', authorize: async () => {if (!allowed) throw new Error('Unavailable')},
-    generation: {definition: {name: 'generate', description: 'Recovery witness'}, prepare: () => null,
+  const catalog = new ModelCatalog([new ControlledGeneration(descriptor, {definition: {name: 'generate', description: 'Recovery witness'}, prepare: () => null,
       execute: async () => {throw new Error('Lost acknowledgement')},
-      recover: async () => {recovered++; return {isError: false, content: 'Observed original result'}}}}])
+      recover: async () => {recovered++; return {isError: false, content: 'Observed original result'}}}, {identity: 'original-resource', authorize: async () => {if (!allowed) throw new Error('Unavailable')}})])
   const model = catalog.resolve({provider: 'local', id: 'fixture'}, {operation: 'generation', tools: false, structured_output: false})
   const call = {id: 'unknown-call', signal: AbortSignal.timeout(1000)}
   allowed = false

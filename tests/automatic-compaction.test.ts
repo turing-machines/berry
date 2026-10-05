@@ -1,10 +1,12 @@
+import {ControlledGeneration} from './fixtures/model-resource.ts'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {ModelConstraintError} from '../machine/models/constraints.ts'
 import {inputLimit} from '../machine/models/input.ts'
 import {Compaction} from '../machine/context/compaction.ts'
 import {contextPolicy} from '../composition/context-policy.ts'
-import {ModelCatalog, type GenerationDescriptor} from '../machine/models/catalog.ts'
+import {ModelCatalog} from '../machine/models/catalog.ts'
+import {type GenerationDescriptor} from '../machine/models/descriptor.ts'
 import type {Generation, GenerationInput, GenerationResult} from '../machine/models/generation.ts'
 import {readContent} from '../machine/ports/content.ts'
 import type {Json} from '../machine/memory/value.ts'
@@ -46,7 +48,7 @@ test('repeated default compaction advances durable base across restart and retai
     },
   }
   const effect = tool(async () => ({isError: false, content: `original-effect-${++effects}`}), 'effect')
-  const catalog = new ModelCatalog([{identity: 'controlled-model', descriptor, generation}])
+  const catalog = new ModelCatalog([new ControlledGeneration(descriptor, generation, {identity: 'controlled-model'})])
   const source = parseRoutine('---\nname: main\ndescription: Repeated default compaction\nmodel: {provider: fixture, id: fixture}\ntools: [effect]\n---\nComplete the original task.')
   const routine = composeRoutines([source], catalog, [effect], ['model', 'effect']).routines[0]!
   const bindings = [...catalog.bindings, effect, routine.binding]
@@ -113,8 +115,8 @@ function fixture(overflow = false, large = false, outputTokens = 512, preflight 
     : large ? 'Evidence💚'.repeat(5000) : 'Observed result'}), 'effect')
   assert.ok('tool' in effect)
   const effectBinding = {...effect, tool: {...effect.tool, definition: {...effect.tool.definition, output: {}}}}
-  const catalog = new ModelCatalog([{identity: 'controlled-model', descriptor: {...descriptor, max_output_tokens: outputTokens,
-    context_length: Math.max(descriptor.context_length, outputTokens * 2), defaults: {max_output_tokens: outputTokens}}, generation: model}])
+  const catalog = new ModelCatalog([new ControlledGeneration({...descriptor, max_output_tokens: outputTokens,
+    context_length: Math.max(descriptor.context_length, outputTokens * 2), defaults: {max_output_tokens: outputTokens}}, model, {identity: 'controlled-model'})])
   // No compaction field, dependency, grant or summary routine.
   const source = parseRoutine('---\nname: nested\ndescription: Default context witness\nmodel: {provider: fixture, id: fixture}\ntools: [effect]\n---\nComplete the task.')
   const routine = composeWithPolicy(management, [source], catalog, [effectBinding], ['model', 'effect']).routines[0]!
@@ -284,7 +286,7 @@ test('concurrent agents compact independently under the shared model capacity', 
     effects.set(name, (effects.get(name) ?? 0) + 1)
     return {isError: false, content: name}
   }, 'effect')
-  const catalog = new ModelCatalog([{identity: 'controlled-model', descriptor, generation: model}])
+  const catalog = new ModelCatalog([new ControlledGeneration(descriptor, model, {identity: 'controlled-model'})])
   const routine = composeRoutines([parseRoutine('---\nname: worker\ndescription: Independent agent\nmodel: {provider: fixture, id: fixture}\ntools: [effect]\n---\nPerform work.')],
     catalog, [effect], ['model', 'effect']).routines[0]!
   const {control} = await setup([...catalog.bindings, effect, routine.binding], new MemoryStore(), undefined, 2)

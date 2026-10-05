@@ -8,7 +8,7 @@ import {validateInput, type ToolDefinition} from '../machine/control/tool-defini
 import type {ServiceHandle} from '../machine/services.ts'
 import {Site} from '../server/site.ts'
 import {htmlFiles} from '../server/files.ts'
-import {readResources} from '../machine/resources.ts'
+import {readContentResources} from '../machine/content-resources.ts'
 import {isObject} from '../utils/object.ts'
 import {instancePresentation, type HostedServiceDriver} from '../machine/service-driver.ts'
 
@@ -40,7 +40,7 @@ export class HttpServiceDriver implements HostedServiceDriver {
     const {root, index} = this.#configuration(configuration)
     const source = this.#installed(root), graph = importBundle(await this.#machine.export(source.composition.$ref))
     const resources = this.#machine.installations.find(item => item.root === root)!.description.resources ?? []
-    return htmlFiles(readResources(ref => graph.memory.get(ref), resources), index)
+    return htmlFiles(readContentResources(ref => graph.memory.get(ref), resources), index)
   }
   async prepare(input: Json): Promise<Json> {return {...input as Record<string, Json>, root: reference((input as {root: string}).root)}}
   async validate(configuration: Json): Promise<void> {await this.#content(configuration)}

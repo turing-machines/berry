@@ -4,7 +4,7 @@ import type {Binding} from '../machine/control/step.ts'
 import type {ToolResult} from '../machine/control/tool.ts'
 import {validateInput, type ToolDefinition} from '../machine/control/tool-definition.ts'
 import {address} from '../machine/memory/value.ts'
-import type {Resource} from '../server/resource.ts'
+import type {HostChannel} from '../server/channel.ts'
 import {isObject} from '../utils/object.ts'
 
 type Notice = {id: string; title: string; text: string; createdAt: number; execution: string; call: string;
@@ -18,7 +18,7 @@ const definition: ToolDefinition = {name: 'notify', description: 'Publish an exa
 // user/client observations, never synthetic assistant output or model input.
 export class Notifications {
   readonly binding: Binding
-  readonly resource: Resource
+  readonly resource: HostChannel
   #tail: Promise<unknown> = Promise.resolve()
   #queued = 0
   constructor(machine: Machine, clock: Clock) {

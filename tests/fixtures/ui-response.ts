@@ -1,10 +1,12 @@
+import {ControlledGeneration} from './model-resource.ts'
 import {instanceTools} from '../../composition/instance.ts'
 import {compose} from '../../composition/compose.ts'
 import {UIHost} from '../../composition/ui-host.ts'
 import {jsonRenderer} from '../../composition/ui-renderers.ts'
 import {SystemClock} from '../../adapters/clock/system.ts'
 import {MemoryStore} from '../../adapters/stores/memory.ts'
-import {ModelCatalog,type GenerationDescriptor} from '../../machine/models/catalog.ts'
+import {ModelCatalog} from '../../machine/models/catalog.ts'
+import {type GenerationDescriptor} from '../../machine/models/descriptor.ts'
 import type {Generation,GenerationResult} from '../../machine/models/generation.ts'
 import {compositionLoader} from '../../composition/native.ts'
 import {buildComposition} from '../../native/build.ts'
@@ -34,7 +36,7 @@ export async function uiResponseFixture(options:{text?:string;paused?:boolean;st
       await Promise.race([resume.promise,new Promise<void>((_,reject)=>call.signal.addEventListener('abort',()=>reject(call.signal.reason),{once:true}))])
       return {isError:false,content:{status:options.status??'completed',text,calls:[],continuation:null,usage:null,metadata:null}}
     }}
-  const catalog=new ModelCatalog([{identity: 'controlled-model', descriptor,generation}]),grants=['model','show_ui','set_state']
+  const catalog=new ModelCatalog([new ControlledGeneration(descriptor, generation, {identity: 'controlled-model'})]),grants=['model','show_ui','set_state']
   let ui!:UIHost
   const machine=await compose(new MemoryStore(),machine=>{ui=new UIHost(machine,clock,[jsonRenderer]);return [...catalog.bindings,...ui.bindings,...instanceTools(machine,ui.instanceScope),...stateTools(machine.state!,'user')]},2,
     {load:compositionLoader(catalog,grants)})

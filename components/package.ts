@@ -10,7 +10,7 @@ import type {ComponentProfile} from './profile.ts'
 import type {SecretResolver} from '../machine/secrets.ts'
 import type {Services} from '../machine/services.ts'
 import type {BoundComponent} from './contracts.ts'
-import type {Resource} from '../server/resource.ts'
+import type {HostChannel} from '../server/channel.ts'
 import type {Clock} from '../machine/control/clock.ts'
 import {Component, type ComponentInstance} from '../machine/component.ts'
 import type {Binding} from '../machine/control/step.ts'
@@ -170,7 +170,7 @@ export class PackageComponent extends Component<BoundComponent> {
       if (binding.id !== record.id + '.' + name) throw new Error('Capability profile returned a different identity')
       return {...binding, version: address({release: selected.package.revision, configuration: selected.configuration ?? null, binding: binding.version})}
     })
-    const resource: Resource = {name: 'component-' + address(record.id).slice(7, 39),
+    const resource: HostChannel = {name: 'component-' + address(record.id).slice(7, 39),
       open: async () => {for (const name of owners.keys()) await open(name).catch(() => {})},
       read: async signal => {
         signal.throwIfAborted()
@@ -182,7 +182,7 @@ export class PackageComponent extends Component<BoundComponent> {
       async *subscribe(signal) {while (!signal.aborted) {yield await this.read(signal); await clock.wait(1000, signal)}},
     }
     this.#views = (definition.views ?? []).map(view => ({...view, resource: resource.name}))
-    return {bindings, resources: [resource]}
+    return {bindings, channels: [resource]}
   }
   override async close(): Promise<void> {
     const errors: unknown[] = []

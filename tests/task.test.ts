@@ -1,9 +1,11 @@
+import {ControlledGeneration, ControlledClassification} from './fixtures/model-resource.ts'
 import {after, test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {JavaScript} from '../adapters/code/javascript.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
-import {ModelCatalog, type GenerationDescriptor} from '../machine/models/catalog.ts'
+import {ModelCatalog} from '../machine/models/catalog.ts'
+import {type GenerationDescriptor} from '../machine/models/descriptor.ts'
 import {ModelConstraintError} from '../machine/models/constraints.ts'
 import type {Generation, GenerationInput, GenerationResult} from '../machine/models/generation.ts'
 import type {Json} from '../machine/memory/value.ts'
@@ -54,7 +56,7 @@ test('general task performs real tool work, retains exact goals and observations
     return answer(JSON.stringify({summary: stages === 1 ? 'Value saved; verification remains.' : 'Read back 42.',
       deliverable: 42, remaining: stages === 1 ? ['Read the stored value.'] : [], blockers: []}))
   })
-  const catalog = new ModelCatalog([{identity: 'controlled-model', descriptor, generation: model}, choices.resolve({select: {operation: 'classification'}}, {operation: 'classification'})])
+  const catalog = new ModelCatalog([new ControlledGeneration(descriptor, model, {identity: 'controlled-model'}), choices.resolve({select: {operation: 'classification'}}, {operation: 'classification'}).resource])
   const effects = [tool(async input => {writes++; stored = input as Json; return {isError: false, content: {saved: true}}}, 'save'),
     tool(async () => ({isError: false, content: stored}), 'read')]
   const grants = ['model', 'task_classifier', 'save', 'read', 'inspect_agent']
@@ -121,13 +123,13 @@ test('async caller skips simple input and receives independent task completions 
   }, 'task_execute')
 
   const choices = taskCatalog(() => ({decision: 'completed', reason: 'goal_met'}))
-  const catalog = new ModelCatalog([{identity: 'controlled-model', descriptor, generation: generation(input => {
+  const catalog = new ModelCatalog([new ControlledGeneration(descriptor, generation(input => {
     seen.push(input)
     if (input.messages?.some(item => item.content === 'Two complex goals')) return {...answer('Starting'), status: 'tool_calls', calls: [
       {id: 'one', name: 'task', args: {goal: 'first'}}, {id: 'two', name: 'task', args: {goal: 'second'}},
     ]}
     return answer(input.messages?.length ? 'Direct answer' : input.notifications?.length ? 'Task result received' : 'Tasks accepted')
-  })}, choices.resolve({select: {operation: 'classification'}}, {operation: 'classification'})])
+  }), {identity: 'controlled-model'}), choices.resolve({select: {operation: 'classification'}}, {operation: 'classification'}).resource])
   const main = parseRoutine(`---
 name: main
 description: Controlled task caller
@@ -180,13 +182,13 @@ test('a failed independent review retains completed work without rerunning the w
     const prior = taskCatalog(() => ({decision: 'completed', reason: 'goal_met'}))
       .resolve({select: {operation: 'classification'}}, {operation: 'classification'})
     const failure = {error: {type: phase === 'prepare' ? 'context_length_exceeded' : 'api_error'}}
-    const catalog = new ModelCatalog([{...prior, classification: {...prior.classification,
+    const catalog = new ModelCatalog([new ControlledClassification(prior.descriptor, {...prior.classification,
       prepare(input, settings) {
         if (phase === 'prepare' && Object.hasOwn(input.state as object, 'input')) throw new ModelConstraintError(failure)
         return prior.classification.prepare(input, settings)
       },
       async execute() {requests++; return {isError: true, content: failure}},
-    }}])
+    }, {identity: prior.identity})])
     const report = {summary: 'The authorized effect completed.', deliverable: {receipt: 'exact-effect'}}
     const worker = tool(async () => {effects++; return {isError: false, content: {...progress('unchanged'), report}}}, 'task_execute')
 

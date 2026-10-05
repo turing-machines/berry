@@ -1,3 +1,4 @@
+import {ControlledGeneration} from './fixtures/model-resource.ts'
 import {buildFixture} from './fixtures/build.ts'
 import { developmentAccess } from '../composition/development.ts'
 import { after, test } from 'node:test'
@@ -7,7 +8,8 @@ import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { ModelCatalog, type GenerationDescriptor } from '../machine/models/catalog.ts'
+import {ModelCatalog} from '../machine/models/catalog.ts'
+import {type GenerationDescriptor} from '../machine/models/descriptor.ts'
 import type { Generation, GenerationInput, GenerationResult } from '../machine/models/generation.ts'
 import { address, type Json } from '../machine/memory/value.ts'
 import { Memory, reference } from '../machine/memory/memory.ts'
@@ -91,7 +93,7 @@ function model(respond: (input: GenerationInput) => GenerationResult | Promise<G
       return { isError: false, content: await respond(input) }
     },
   }
-  return { catalog: new ModelCatalog([{identity: 'controlled-model', descriptor: d, generation }]), requests }
+  return { catalog: new ModelCatalog([new ControlledGeneration(d, generation, {identity: 'controlled-model'})]), requests }
 }
 function source(name = 'agent', body = 'First revision.', fields = '') {
   return { path: `${name}.md`, content: `---\nname: ${name}\ndescription: Installation witness\nmodel: {select: {operation: generation}}\n${fields}---\n${body}` }
@@ -481,7 +483,7 @@ test('a new preferred model does not escape an existing installation grant or pr
   const newer = model(() => answer('NEW'), {...descriptor, connection: 'new-model', id: 'new-generation'})
   const needs = {operation: 'generation' as const, tools: false, structured_output: false}
   const selection = {select: {operation: 'generation' as const}}
-  const catalog = new ModelCatalog([newer.catalog.resolve(selection, needs), old.catalog.resolve(selection, needs)], ['new-model', 'model'])
+  const catalog = new ModelCatalog([newer.catalog.resolve(selection, needs).resource, old.catalog.resolve(selection, needs).resource], ['new-model', 'model'])
   const grants = ['new-model', 'model']
   const reopened = await compose(path, catalog.bindings, 1, {load: compositionLoader(catalog, grants)})
   t.after(() => reopened.close())

@@ -1,3 +1,4 @@
+import {ControlledGeneration} from './fixtures/model-resource.ts'
 import { after, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
@@ -8,7 +9,8 @@ import { JavaScript } from '../adapters/code/javascript.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import { Content } from '../machine/content.ts'
 import { Memory, reference } from '../machine/memory/memory.ts'
-import { ModelCatalog, type GenerationDescriptor } from '../machine/models/catalog.ts'
+import {ModelCatalog} from '../machine/models/catalog.ts'
+import {type GenerationDescriptor} from '../machine/models/descriptor.ts'
 import type { Generation, GenerationInput, GenerationResult } from '../machine/models/generation.ts'
 import { buildComposition, exportedReference, readComposition } from '../native/build.ts'
 import { compositionLoader, loadComposition } from '../composition/native.ts'
@@ -62,7 +64,7 @@ function fixture(respond: (input: GenerationInput, index: number) => GenerationR
       return { isError: false, content: respond(args as GenerationInput, requests.length - 1) }
     },
   }
-  return { catalog: new ModelCatalog([{identity: 'controlled-model', descriptor, generation }]), requests }
+  return { catalog: new ModelCatalog([new ControlledGeneration(descriptor, generation, {identity: 'controlled-model'})]), requests }
 }
 function bound(bytes: Uint8Array, catalog: ModelCatalog, scoped = true) {
   const decoded = importBundle(bytes)
@@ -135,8 +137,8 @@ test('loading content and compacting opaque reasoning retain completed effects t
         ...(index === 2 ? {} : {tool_calls: [{id: `call-${index}`, type: 'function', function: {name,
           arguments: JSON.stringify(index === 0 ? {from: /reference: (sha256:[0-9a-f]{64})/.exec(body.messages[0].content)![1]} : {input: 'Task'})}}]}),
       }}], usage: {prompt_tokens: 100, completion_tokens: 20}})
-    }, new SystemClock())
-    const catalog = new ModelCatalog([{identity: 'controlled-model', descriptor: selected, generation}])
+    }, new SystemClock(), {identity: 'controlled-model'})
+    const catalog = new ModelCatalog([new ControlledGeneration(selected, generation, {identity: 'controlled-model'})])
     const bytes = buildComposition([main(compact ? {compaction: {max_tokens: 1, keep_turns: 1}} : {}), guide(), check()], 'main')
     const b = bound(bytes, catalog), {control, history} = await setup(b.bindings)
     try {

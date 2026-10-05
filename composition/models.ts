@@ -1,4 +1,5 @@
-import {ModelCatalog, type ModelConnection, type ModelAccounting} from '../machine/models/catalog.ts'
+import type {ModelOperationResource} from '../machine/models/resource.ts'
+import {ModelCatalog, type ModelAccounting} from '../machine/models/catalog.ts'
 import {readModelInventory, type ModelProvider, type ModelInventory} from '../machine/models/provider.ts'
 import {address, immutable} from '../machine/memory/value.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
@@ -25,7 +26,7 @@ export function models(providers: readonly ModelProvider[], keys: ModelKeys, sen
   accounting?: ModelAccounting, preference: readonly string[] = []): ModelCatalog {
   const data = describeModels(providers, selected), supplied = new Map(providers.map(provider => [provider.id, provider]))
   if (new Set(preference).size !== preference.length || preference.some(id => typeof id !== 'string' || !id.trim())) throw new Error('Invalid model preference')
-  const connections: ModelConnection[] = []
+  const connections: ModelOperationResource[] = []
   for (const descriptor of data.models) {
     const provider = supplied.get(descriptor.provider)!
     const connection = provider.connect(descriptor, keys[provider.id], send, new SystemClock())

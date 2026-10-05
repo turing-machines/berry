@@ -8,7 +8,7 @@ import { validateLimits, type Limits } from '../machine/control/limits.ts'
 import { readComposition, exportedReference } from '../native/build.ts'
 import { importBundle } from '../machine/memory/bundle.ts'
 import {reference} from '../machine/memory/memory.ts'
-import { readResources } from '../machine/resources.ts'
+import { readContentResources } from '../machine/content-resources.ts'
 import { textEvidence } from '../machine/context/evidence.ts'
 import { MediaType } from '../utils/media-type.ts'
 import { packageMetadataSchema, readPackageMetadata } from '../machine/package.ts'
@@ -197,7 +197,7 @@ export function developmentTools(machine: DevelopmentAccess, permissions: readon
           selections: machine.selections.filter(item => item.preparation === installation.root),
           ...(installation.available ? {} : { reason: installation.reason }),
           composition: source.definition, sources: [...source.sources].map(([address, value]) => ({ address, ...value.source })),
-          resources: source.definition.resources ? readResources(ref => graph.memory.get(ref), source.definition.resources).map(resource => {
+          resources: source.definition.resources ? readContentResources(ref => graph.memory.get(ref), source.definition.resources).map(resource => {
             const {blob, ...metadata} = resource
             const mime = new MediaType(resource.mimeType)
             return /^(text\/|application\/(javascript|json|xml)|image\/svg\+xml)/.test(mime.essence)

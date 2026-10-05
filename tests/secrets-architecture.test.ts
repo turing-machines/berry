@@ -216,7 +216,7 @@ test('corrupted custody and an unfinished import leave authenticated management 
   const machine = await compose(new MemoryStore(), [], 1)
   t.after(async () => {await host.close(); await machine.close()})
   await host.bind(machine, [], {version: store.identity, entries: () => []})
-  const resources = host.resources(machine)
+  const resources = host.channels(machine)
   assert.ok(resources.some(resource => resource.name === 'components'))
   const snapshot = await resources.find(resource => resource.name === 'secrets')!.read(signal()) as SecretsSnapshot
   assert.equal(snapshot.stores[0]!.available, false)
@@ -302,7 +302,7 @@ test('host construction admits an independent storage vendor, resolves a configu
     {packages: [{package: 'external-store@one'}, {package: 'berry/openrouter@2'}], capabilities: ['word-count']}, [], [], [RemoteStore]).open()
   t.after(() => host.close())
   await host.bind(machine, [], {version: 'fixture', entries: () => []})
-  let resources = host.resources(machine)
+  let resources = host.channels(machine)
   const admin = resources.find(resource => resource.name === 'secrets')!
   await admin.send({action: 'bind', name: 'selected', revision: 'one', store: 'external-store', identity: 'external-account', item: 'token'}, signal())
   const manager = new ComponentManager(machine.state!, [RemoteStore.package, OpenRouterComponent.package])
@@ -313,7 +313,7 @@ test('host construction admits an independent storage vendor, resolves a configu
   const original = await manager.read('external-store')
   await manager.select('external-store', original.version, null)
   await host.release(machine); await host.bind(machine, [], {version: 'fixture', entries: () => []})
-  resources = host.resources(machine)
+  resources = host.channels(machine)
   const snapshot = await resources.find(resource => resource.name === 'secrets')!.read(signal()) as SecretsSnapshot
   assert.equal(snapshot.entries.find(entry => entry.name === 'selected')!.available, false)
   assert.equal(reads, 1, 'Removal never reads a replacement store')

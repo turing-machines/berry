@@ -1,3 +1,5 @@
+import type {ClassificationResource, GenerationResource} from '../machine/models/resource.ts'
+import {ControlledGeneration, ControlledClassification} from './fixtures/model-resource.ts'
 import { after, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -5,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { JavaScript } from '../adapters/code/javascript.ts'
 import { compose } from '../composition/compose.ts'
-import { ModelCatalog, type ClassificationConnection, type GenerationConnection } from '../machine/models/catalog.ts'
+import {ModelCatalog} from '../machine/models/catalog.ts'
 import type { ClassificationInput } from '../machine/models/classification.ts'
 import type { GenerationInput } from '../machine/models/generation.ts'
 import type { CodeRuntime } from '../machine/code.ts'
@@ -42,10 +44,10 @@ function catalog(choice: 'ready' | 'revise') {
   const common = { version: 'fixture-v1', provider: 'fixture', input_modalities: ['text'], interaction: 'request' as const,
     context_length: 4096, pricing: null, source: 'Controlled code routine witness', observed_at: '2026-09-26' }
   const definition = { name: 'model', description: 'Controlled model', input: { type: 'object' as const }, output: { type: 'object' as const } }
-  const generator: GenerationConnection = {identity: 'controlled-model', descriptor: { ...common, connection: 'generate', id: 'generate', operation: 'generation',
+  const generator: GenerationResource = new ControlledGeneration({ ...common, connection: 'generate', id: 'generate', operation: 'generation',
     output_modalities: ['text'], tools: true, structured_output: true, max_output_tokens: 512,
     settings: { type: 'object', properties: { max_output_tokens: { type: 'integer' } }, required: ['max_output_tokens'], additionalProperties: false },
-    defaults: { max_output_tokens: 512 } }, generation: {
+    defaults: { max_output_tokens: 512 } }, {
     definition, prepare: input => immutable(input),
     async execute(args) {
       const input = args as GenerationInput
@@ -54,9 +56,9 @@ function catalog(choice: 'ready' | 'revise') {
       return { isError: false, content: { status: 'completed', text: value.draft ? value.instruction : 'First draft.',
         calls: [], continuation: null, usage: {}, metadata: {} } }
     },
-  } }
-  const classifier: ClassificationConnection = {identity: 'controlled-model', descriptor: { ...common, connection: 'judge', id: 'judge', operation: 'classification',
-    output_modalities: ['decisions'], settings: { type: 'object', properties: {}, additionalProperties: false }, defaults: {} }, classification: {
+  }, {identity: 'controlled-model'})
+  const classifier: ClassificationResource = new ControlledClassification({ ...common, connection: 'judge', id: 'judge', operation: 'classification',
+    output_modalities: ['decisions'], settings: { type: 'object', properties: {}, additionalProperties: false }, defaults: {} }, {
     definition, prepare: input => immutable(input),
     async execute(args) {
       const input = args as ClassificationInput
@@ -64,7 +66,7 @@ function catalog(choice: 'ready' | 'revise') {
       return { isError: false, content: { answers: { quality: { type: 'choice', choice, confidence: 0.9,
         probabilities: { ready: choice === 'ready' ? 0.9 : 0.1, revise: choice === 'revise' ? 0.9 : 0.1 } } }, usage: {}, metadata: {} } }
     },
-  } }
+  }, {identity: 'controlled-model'})
   return { catalog: new ModelCatalog([generator, classifier]), requests }
 }
 

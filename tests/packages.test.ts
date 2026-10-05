@@ -1,3 +1,4 @@
+import {ControlledGeneration} from './fixtures/model-resource.ts'
 import {after, test} from 'node:test'
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
@@ -19,11 +20,12 @@ import {decodePackage} from '../composition/package.ts'
 import {buildFile} from '../composition/build.ts'
 import {compose} from '../composition/compose.ts'
 import {developmentAccess, developmentTools} from '../composition/development.ts'
-import {ModelCatalog, type GenerationDescriptor} from '../machine/models/catalog.ts'
+import {ModelCatalog} from '../machine/models/catalog.ts'
+import {type GenerationDescriptor} from '../machine/models/descriptor.ts'
 import type {Generation, GenerationInput, GenerationResult} from '../machine/models/generation.ts'
 import {buildComposition, readComposition} from '../native/build.ts'
 import {compositionLoader} from '../composition/native.ts'
-import {readResources, Resources} from '../machine/resources.ts'
+import {readContentResources, ContentResourceReader} from '../machine/content-resources.ts'
 import {cli, machineClient} from './fixtures/cli.ts'
 
 const runtime = new JavaScript()
@@ -125,9 +127,9 @@ test('skill and plugin archives lower to content libraries, preserve bytes and n
   assert.deepEqual(composition.definition.requirements, [])
   assert.equal(composition.exports[0]!.definition.name, 'sample')
   assert.equal((composition.exports[0] as {instructions: string}).instructions.includes('{{env.secret}}'), false)
-  const resources = readResources(ref => memory.get(ref), composition.definition.resources!)
+  const resources = readContentResources(ref => memory.get(ref), composition.definition.resources!)
   assert.equal(Buffer.from(resources.find(item => item.uri === 'file:///sample/SKILL.md')!.blob, 'base64').toString(), skill())
-  const reader = new Resources(ref => memory.get(ref), composition.definition.resources!)
+  const reader = new ContentResourceReader(ref => memory.get(ref), composition.definition.resources!)
   const read = await reader.execute({uri: 'file:///sample/SKILL.md', encoding: 'utf8'}, {id: 'read', signal: signal()})
   assert.deepEqual(read, {isError: false, content: {parts: [{text: skill()}]}})
   const machine = await compose(new MemoryStore(), [], 1, {load})
@@ -199,7 +201,7 @@ test('two model consumers activate the same imported skill using ordinary load a
       }
       return {isError: false, content: result}
     }}
-  const catalog = new ModelCatalog([{identity: 'controlled-model', descriptor, generation}])
+  const catalog = new ModelCatalog([new ControlledGeneration(descriptor, generation, {identity: 'controlled-model'})])
   const machine = await compose(new MemoryStore(), [], 2, {load: compositionLoader(catalog, ['model'], runtime)})
   t.after(() => machine.close())
   for (const name of ['first', 'second']) {

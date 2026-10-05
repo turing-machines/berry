@@ -1,10 +1,10 @@
 import type {Assembly} from './assembly.ts'
-import type {Resource} from '../server/resource.ts'
+import type {HostChannel} from '../server/channel.ts'
 import type {Clock} from '../machine/control/clock.ts'
 
 // A projection of this opening's default-application preparation. Component
 // activation and application Installations retain their separate owners.
-export class AssemblyStatus implements Resource {
+export class AssemblyStatus implements HostChannel {
   readonly name = 'assembly'
   readonly #assembly: Assembly
   readonly #clock: Clock

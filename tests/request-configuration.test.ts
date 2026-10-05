@@ -1,10 +1,12 @@
+import {ControlledGeneration, ControlledClassification} from './fixtures/model-resource.ts'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {stringify} from 'yaml'
 import {setTimeout} from 'node:timers/promises'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {recoverInference} from '../adapters/models/recovery.ts'
-import {ModelCatalog, type GenerationDescriptor, type ClassificationDescriptor} from '../machine/models/catalog.ts'
+import {ModelCatalog} from '../machine/models/catalog.ts'
+import {type GenerationDescriptor, type ClassificationDescriptor} from '../machine/models/descriptor.ts'
 import {GenerationConfiguration} from '../machine/models/configuration.ts'
 import type {GenerationInput, GenerationResult} from '../machine/models/generation.ts'
 import {ModelConstraintError} from '../machine/models/constraints.ts'
@@ -42,7 +44,7 @@ function fixture(decide: (input: ClassificationInput) => number = () => 0,
   const requests: {input: GenerationInput; settings: Json; id: string}[] = [], choices: ClassificationInput[] = []
   let interrupt = false
   const catalog = new ModelCatalog([
-    ...['first', 'second'].map(id => ({identity: 'controlled-model', descriptor: {...descriptor(id), context_length: capacities[id] ?? common.context_length}, generation: {
+    ...['first', 'second'].map(id => (new ControlledGeneration({...descriptor(id), context_length: capacities[id] ?? common.context_length}, {
       definition: {name: id, description: id}, recover: recoverInference,
       prepare: (input: GenerationInput, settings: Readonly<Record<string, Json>>) => ({input, settings}),
       async execute(args: unknown) {
@@ -51,8 +53,8 @@ function fixture(decide: (input: ClassificationInput) => number = () => 0,
         if (interrupt) {interrupt = false; return new Promise<never>(() => {})}
         return {content: respond(input, id), isError: false}
       },
-    }})),
-    {identity: 'controlled-model', descriptor: {...classifier, context_length: capacities.classify ?? common.context_length}, classification: {definition: {name: 'classify', description: 'Classify'},
+    }, {identity: 'controlled-model'}))),
+    new ControlledClassification({...classifier, context_length: capacities.classify ?? common.context_length}, {definition: {name: 'classify', description: 'Classify'},
       prepare: (input: ClassificationInput) => {
         ModelConstraintError.check(inputLimit(input, capacities.classify ?? common.context_length))
         return input
@@ -63,7 +65,7 @@ function fixture(decide: (input: ClassificationInput) => number = () => 0,
         const choice = String(decide(input))
         return {isError: false, content: {answers: Object.fromEntries(Object.entries(input.questions).map(([name, question]) =>
           [name, {type: 'choice', choice, confidence: 1, probabilities: Object.fromEntries(Object.keys(question.criteria!).map(label => [label, label === choice ? 1 : 0]))}])), usage: {}, metadata: null}}
-      }}},
+      }}, {identity: 'controlled-model'}),
   ])
   return {catalog, requests, choices, interrupt: () => {interrupt = true}}
 }
@@ -183,7 +185,7 @@ test('configuration cannot select unavailable tools or models, or hide settings 
   assert.throws(() => configuration.choose({model: {provider: 'test', id: 'first', temperature: 0}}, [], false), /identity only/)
   assert.throws(() => new GenerationConfiguration(catalog, model, base, ['port'], new Set(['first'])), /supported generation/)
   const {tool_choice: _modes, ...plain} = descriptor('no-tools')
-  const noTools = new ModelCatalog([base, {identity: 'controlled-model', descriptor: {...plain, tools: false}, generation: base.generation}])
+  const noTools = new ModelCatalog([base.resource, new ControlledGeneration({...plain, tools: false}, base.generation, {identity: 'controlled-model'})])
   const mask = new GenerationConfiguration(noTools, model, base, ['model', 'tools'], new Set(['first', 'no-tools']))
   assert.throws(() => mask.choose({model: {provider: 'test', id: 'no-tools'}, tools: []}, ['alpha'], false), /tools are unsupported/)
 })

@@ -2,7 +2,7 @@ import type {ComponentManager, ComponentRequest, ComponentActivation, ComponentS
 import type {Machine} from '../machine/machine.ts'
 import type {Clock} from '../machine/control/clock.ts'
 import {address, type Json} from '../machine/memory/value.ts'
-import type {Resource} from '../server/resource.ts'
+import type {HostChannel} from '../server/channel.ts'
 import type {ComponentProfile} from '../components/profile.ts'
 import type {MachinePermissions, PermissionSelection} from '../machine/permissions.ts'
 import {acquireComponent} from '../components/package.ts'
@@ -10,7 +10,7 @@ import {hasKeys, isObject} from '../utils/object.ts'
 
 // The authenticated administration adapter uses the machine's one installation
 // owner. Selecting infrastructure never grants its operations to an agent.
-export class ComponentAdministration implements Resource {
+export class ComponentAdministration implements HostChannel {
   readonly name = 'components'
   readonly #manager: ComponentManager
   readonly #machine: Machine

@@ -56,7 +56,7 @@ export default scenario({id: 'component-settings', version: '1', boundary: 'cont
         undefined, {packages: [{package: 'berry/vault@1'}, {package: 'berry/openrouter@2'}], capabilities: ['word-count']}).open()
       const {machine, assembly} = await openAssembly(join(context.directory, 'machine.sqlite'), assemblyBytes, owner, {}, async () => {throw new Error('Unexpected inference')}, owner.code)
       const token = randomBytes(32).toString('hex')
-      host = new Host(machine, {entry: assembly.entry, limits: assembly.limits, token, clientOrigin: assets.url}, new SystemClock(), owner.resources(machine))
+      host = new Host(machine, {entry: assembly.entry, limits: assembly.limits, token, clientOrigin: assets.url}, new SystemClock(), owner.channels(machine))
       connection = {url: await host.listen(), token}; api = new Api(connection, fetch, 'poll')
     }
     context.collect('history', async signal => {if (api) await context.evidence.save('history.bundle', api.export(undefined, signal), 'application/json')})

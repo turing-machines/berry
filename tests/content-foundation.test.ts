@@ -20,7 +20,7 @@ import {JavaScript} from '../adapters/code/javascript.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {Memory} from '../machine/memory/memory.ts'
 import {exportBundle, importBundle} from '../machine/memory/bundle.ts'
-import {buildResources} from '../machine/resources.ts'
+import {buildContentResources} from '../machine/content-resources.ts'
 import {ModelCatalog} from '../machine/models/catalog.ts'
 import type {CompositionLoader} from '../machine/installations.ts'
 import {buildComposition, readComposition} from '../native/build.ts'
@@ -59,7 +59,7 @@ test('content selection survives without a loader and never acquires executable 
 })
 
 test('a non-native loader supplies static UI and HTTP hosting through the common description', async t => {
-  const memory = new Memory(), resources = buildResources(memory, [{uri: 'file:///index.html', mimeType: 'text/html', blob: Buffer.from('<h1>Independent format</h1>').toString('base64')}])
+  const memory = new Memory(), resources = buildContentResources(memory, [{uri: 'file:///index.html', mimeType: 'text/html', blob: Buffer.from('<h1>Independent format</h1>').toString('base64')}])
   const root = memory.put({kind: 'test-document', files: resources})
   const load: CompositionLoader = () => ({bindings: [], exports: []})
   load.describe = (read, root) => ({resources: (read(root) as {files: typeof resources}).files,

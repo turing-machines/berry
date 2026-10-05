@@ -1,3 +1,4 @@
+import {ControlledGeneration, ControlledClassification} from './fixtures/model-resource.ts'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
@@ -7,7 +8,8 @@ import {contextTool} from '../composition/context.ts'
 import {buildComposition} from '../native/build.ts'
 import {loadComposition} from '../composition/native.ts'
 import {JavaScript} from '../adapters/code/javascript.ts'
-import {ModelCatalog, type GenerationDescriptor, type ClassificationDescriptor} from '../machine/models/catalog.ts'
+import {ModelCatalog} from '../machine/models/catalog.ts'
+import {type GenerationDescriptor, type ClassificationDescriptor} from '../machine/models/descriptor.ts'
 import type {Generation, GenerationInput, GenerationResult} from '../machine/models/generation.ts'
 import type {Classification, ClassificationInput} from '../machine/models/classification.ts'
 import type {Json} from '../machine/memory/value.ts'
@@ -55,7 +57,7 @@ test('ordinary native router preserves requests, selects one of parallel instanc
         return [name, {type: 'choice', choice, confidence: 1, probabilities: Object.fromEntries(Object.keys(question.criteria!).map(label => [label, label === choice ? 1 : 0]))}]
       })), usage: null, metadata: null}}
     }}
-  const catalog = new ModelCatalog([{identity: 'controlled-model', descriptor, generation: generator}, {identity: 'controlled-model', descriptor: classifier, classification: choose}])
+  const catalog = new ModelCatalog([new ControlledGeneration(descriptor, generator, {identity: 'controlled-model'}), new ControlledClassification(classifier, choose, {identity: 'controlled-model'})])
   const context = contextTool({atCall: id => machine.queries.atCall(id), value: ref => machine.value(ref), describeState: view => machine.describeState(view)})
   const peer: Binding = {id: 'agent_builder', version: '1', definition: {name: 'agent_builder', description: 'Controlled second consumer'},
     port: {input: true, output: true, limits: {messages: 64, bytes: 65536, pending: 8}},

@@ -318,6 +318,10 @@ shared_conversation`}], null, ['shared_conversation']), {name: 'test/shared-agen
   assert.equal(client.snapshot().agentId, editor.id)
   assert.equal(client.snapshot().draft.text, 'Editor draft')
   assert.equal(selectedAgent(client.snapshot())!.title, 'Copy Editor')
+  // Host drives newly opened conversations asynchronously. Let that accepted
+  // work settle before attributing a revision change to read-only selection.
+  await until(() => fixture.machine.queries.list({active: true, roots: true, limit: 100}).items
+    .every(item => fixture.machine.inspect(item.id).status === 'idle'))
   const before = fixture.machine.revision
   await client.selectInstance(coachInstance)
   assert.equal(client.snapshot().agentId, coach.id)

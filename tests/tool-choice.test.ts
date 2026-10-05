@@ -1,9 +1,11 @@
+import {ControlledGeneration} from './fixtures/model-resource.ts'
 import {OpenRouterComponent} from '../components/openrouter/component.ts'
 import {AnthropicComponent} from '../components/anthropic/component.ts'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {models, describeModels} from '../composition/models.ts'
-import {ModelCatalog, readModelDescriptor} from '../machine/models/catalog.ts'
+import {ModelCatalog} from '../machine/models/catalog.ts'
+import {readModelDescriptor} from '../machine/models/descriptor.ts'
 import {GenerationConfiguration} from '../machine/models/configuration.ts'
 import {readToolChoice, type ToolChoice} from '../machine/models/tool-choice.ts'
 import type {GenerationInput, GenerationTurn} from '../machine/models/generation.ts'
@@ -91,7 +93,7 @@ test('catalog exposes mask modes, selects compatible connections and refuses uns
     assert.throws(() => readModelDescriptor({...capable.descriptor, tool_choice}), /tool_choice/)
   }
   const {tool_choice: _modes, ...unsupported} = capable.descriptor
-  const unknown = new ModelCatalog([{identity: 'controlled-model', descriptor: unsupported, generation: capable.generation}])
+  const unknown = new ModelCatalog([new ControlledGeneration(unsupported, capable.generation, {identity: 'controlled-model'})])
   assert.throws(() => unknown.resolve(selection, needs), /unsupported/)
   assert.throws(() => catalog.resolve({...selection, extra_body: {provider: {only: ['azure'], allow_fallbacks: true}}}, needs), /settings/)
   const raw = describeModels(declarations, ['openrouter-gpt-6-luna']).models[0]!

@@ -99,7 +99,7 @@ test('one package configuration survives edits, removal, changed defaults and re
   const accepted = machine!.selections[0]!, identity = machine!.id
   const work = await machine!.invoke(accepted.preparation!, 'agent', undefined, {...limits, deadline: Date.now() + 10000})
   assert.deepEqual(await machine!.run(work), {status: 'completed', content: 'retained'})
-  const resource = () => host!.resources(machine!).find(item => item.name === 'configuration')!
+  const resource = () => host!.channels(machine!).find(item => item.name === 'configuration')!
   let snapshot = await resource().read(signal()) as any
   assert.deepEqual(snapshot.configuration.packages.map((item: any) => item.package), ['berry/web@2', accepted.root])
   await resource().send({id: 'web', version: snapshot.versions.web, selection: null}, signal())
@@ -151,7 +151,7 @@ test('a distribution loads an independent component through its declaration with
   t.after(async () => {await host.close(); await machine.close()})
   assert.equal((await new ComponentManager(machine.state!, []).read('independent')).selection!.package.id, 'example/independent')
   assert.ok(host.inspect().host.some(item => item.id === 'independent' && item.status === 'ready'))
-  const resource = host.resources(machine).find(item => item.name === 'configuration')!
+  const resource = host.channels(machine).find(item => item.name === 'configuration')!
   const current = await resource.read(signal()) as any
   await resource.send({id: 'independent', version: current.versions.independent, selection: null}, signal())
   const records = await Array.fromAsync(store.read())

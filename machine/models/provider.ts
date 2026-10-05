@@ -1,6 +1,7 @@
 import type {Clock} from '../control/clock.ts'
-import type {ModelConnection, ModelDescriptor} from './catalog.ts'
-import {readModelDescriptor} from './catalog.ts'
+import type {ModelOperationResource} from './resource.ts'
+import type {ModelDescriptor} from './descriptor.ts'
+import {readModelDescriptor} from './descriptor.ts'
 import {immutable} from '../memory/value.ts'
 import {isObject, hasKeys} from '../../utils/object.ts'
 
@@ -25,5 +26,5 @@ export function readModelInventory(value: unknown, owner?: string): ModelInvento
 export type ModelProvider = Readonly<{
   id: string
   describe(): ModelInventory
-  connect(descriptor: ModelDescriptor, credential: string | undefined, send: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>, clock: Clock): ModelConnection | undefined
+  connect(descriptor: ModelDescriptor, credential: string | undefined, send: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>, clock: Clock): ModelOperationResource | undefined
 }>

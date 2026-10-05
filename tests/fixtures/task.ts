@@ -1,5 +1,7 @@
+import {ControlledClassification} from './model-resource.ts'
 import {readFileSync} from 'node:fs'
-import {ModelCatalog, type ClassificationDescriptor} from '../../machine/models/catalog.ts'
+import {ModelCatalog} from '../../machine/models/catalog.ts'
+import {type ClassificationDescriptor} from '../../machine/models/descriptor.ts'
 import type {ClassificationInput} from '../../machine/models/classification.ts'
 import type {Json} from '../../machine/memory/value.ts'
 import {parseSource} from '../../native/parse.ts'
@@ -25,12 +27,12 @@ export function classified(input: ClassificationInput, values: Record<string, st
   })), usage: {}, metadata: null} as Json}
 }
 export function taskCatalog(decide: (input: any) => {decision: string; reason: string}) {
-  return new ModelCatalog([{identity: 'controlled-model', descriptor: taskDescriptor, classification: {
+  return new ModelCatalog([new ControlledClassification(taskDescriptor, {
     definition: {name: 'classify', description: 'Controlled task classification'},
     prepare: input => input as Json,
     async execute(args) {
       const input = args as ClassificationInput
       return classified(input, decide((input.state as {input: unknown}).input))
     },
-  }}])
+  }, {identity: 'controlled-model'})])
 }

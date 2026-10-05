@@ -1,3 +1,4 @@
+import {ControlledGeneration, ControlledClassification} from './fixtures/model-resource.ts'
 import {OpenRouterComponent} from '../components/openrouter/component.ts'
 import {AnthropicComponent} from '../components/anthropic/component.ts'
 import {test} from 'node:test'
@@ -53,7 +54,7 @@ test('one catalog boundary meters generation and classification and retains tota
   if (classification.operation !== 'classification') throw new Error('Fixture requires classification')
   let dispatches = 0
   const fixture = {...operation, prepare: () => null, execute: async () => { dispatches++; return response }}
-  const bound = new ModelCatalog([{identity: 'controlled-model', descriptor, generation: fixture}, {identity: 'controlled-model', descriptor: classification, classification: fixture}], [], usage)
+  const bound = new ModelCatalog([new ControlledGeneration(descriptor, fixture, {identity: 'controlled-model'}), new ControlledClassification(classification, fixture, {identity: 'controlled-model'})], [], usage)
   const generation = bound.resolve({provider: descriptor.provider, id: descriptor.id}, {operation: 'generation', tools: false, structured_output: false})
   assert.equal((await generation.generation.execute(null, call('one'))).isError, false)
   const classify = bound.resolve({provider: classification.provider, id: classification.id}, {operation: 'classification'})
@@ -67,6 +68,25 @@ test('one catalog boundary meters generation and classification and retains tota
   assert.deepEqual(await reopened.read(), before)
   assert.equal((await reopened.bind(descriptor, fixture).execute(null, call('three'))).isError, true)
   assert.equal(dispatches, 1)
+})
+
+test('a second catalog binds the resource owner without inheriting the first catalog accounting', async t => {
+  if (descriptor.operation !== 'generation') throw new Error('Fixture requires generation')
+  const firstHistory = await History.open(new MemoryStore(), () => 'first'), secondHistory = await History.open(new MemoryStore(), () => 'second')
+  t.after(async () => {await firstHistory.close(); await secondHistory.close()})
+  const firstUsage = new Usage(new State(firstHistory), firstHistory.revision), secondUsage = new Usage(new State(secondHistory), secondHistory.revision)
+  let dispatches = 0
+  const resource = new ControlledGeneration(descriptor, {...operation, prepare: () => null,
+    execute: async () => {dispatches++; return response}})
+  const needs = {operation: 'generation' as const, tools: false, structured_output: false}
+  const selection = {provider: descriptor.provider, id: descriptor.id}
+  const first = new ModelCatalog([resource], [], firstUsage).resolve(selection, needs)
+  const second = new ModelCatalog([first.resource], [], secondUsage).resolve(selection, needs)
+  assert.equal(second.resource, resource)
+  assert.equal((await second.generation.execute(null, call('one'))).isError, false)
+  assert.equal(dispatches, 1)
+  assert.equal((await firstUsage.read() as {usd: string}).usd, '0')
+  assert.equal((await secondUsage.read() as {usd: string}).usd, '0.2')
 })
 
 test('parallel dispatches settle once; unknown effects stop a configured threshold without replay', async t => {

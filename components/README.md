@@ -182,7 +182,7 @@ A trusted `ComponentType` has a static package descriptor and a constructor
 receiving ComponentHost, the installed ComponentRecord and explicitly bound
 component dependencies. It returns an actual Component owner, not a factory of
 anonymous wrappers. `start()` publishes a ComponentContribution: bindings,
-providers, service drivers, resources, environment observations or optional views.
+providers, service drivers, host channels, environment observations or optional views.
 Late machine access is scoped through BindingContext. It is not a security
 sandbox for trusted host code.
 
@@ -458,3 +458,23 @@ file plus byte digest in Settings, select its instance/configuration and exact
 trust, then apply. Agent authorization remains a separate explicit operation.
 The test also demonstrates update, disabling, return to the prior release,
 removal and historical outcome preservation through the normal administration API.
+
+## Resource implementations
+
+The public SDK exports Resource, ModelResource, GenerationResource and
+ClassificationResource. A model provider's connect returns the concrete resource,
+whose implementation owns the SDK client, immutable descriptor and captured
+access identity. The catalog derives selection and authorized, metered bindings
+from that owner; old descriptor/operation connection records are not accepted.
+ModelResource does not impose finite Tool methods: those belong to its
+GenerationResource and ClassificationResource specializations. The SDK also
+exports their operation input/output types and descriptor types.
+An independently installed implementation is exercised in
+[provider-components.test.ts](../tests/provider-components.test.ts).
+
+Host presentation uses ComponentContribution.channels and HostChannel; retained
+package content uses ContentResource. Neither inherits Resource. The published
+HTTP resources route and packaged resources representation are unchanged.
+The [Resource contract](../docs/RESOURCES.md) specifies the root; the
+[capability plan](../docs/CAPABILITY_COMPOSITION.md#resource-migration-order)
+tracks the remaining browser and device migrations.

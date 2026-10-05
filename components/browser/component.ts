@@ -85,7 +85,7 @@ export class PlaywrightBrowserComponent extends Component<ComponentContribution>
   async start(): Promise<ComponentContribution> {
     await this.open()
     return {bindings: this.tools.map(tool => ({id: tool.definition.name, version: this.version, tool})),
-      resources: this.#configuration ? [this.view] : [],
+      channels: this.#configuration ? [this.view] : [],
       views: this.#configuration ? [{id: 'browser', title: 'Browser', profile: 'browser', resource: this.view.name}] : []}
   }
 

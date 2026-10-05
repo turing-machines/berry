@@ -1,8 +1,10 @@
+import {ControlledGeneration} from './fixtures/model-resource.ts'
 import {OpenRouterComponent} from '../components/openrouter/component.ts'
 import {AnthropicComponent} from '../components/anthropic/component.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ModelCatalog, type GenerationDescriptor } from '../machine/models/catalog.ts'
+import {ModelCatalog} from '../machine/models/catalog.ts'
+import {type GenerationDescriptor} from '../machine/models/descriptor.ts'
 import type { Generation, GenerationInput, GenerationResult } from '../machine/models/generation.ts'
 import type { Json } from '../machine/memory/value.ts'
 import { composeRoutines } from '../composition/native.ts'
@@ -34,7 +36,7 @@ class Model implements Generation {
   }
 }
 function fixture(extra = '', echo = tool(async () => ({ isError: false, content: 'evidence' }))) {
-  const model = new Model(), catalog = new ModelCatalog([{identity: 'controlled-model', descriptor, generation: model }])
+  const model = new Model(), catalog = new ModelCatalog([new ControlledGeneration(descriptor, model, {identity: 'controlled-model'})])
   const definitions = [source('main', port + 'tools: [echo: async]\n' + extra), source('compaction')]
   const routines = composeRoutines(definitions, catalog, [echo], ['model', 'echo', 'compaction']).routines
   const main = routines.find(routine => routine.binding.id === 'main')!

@@ -56,7 +56,7 @@ const classifier = catalog.resolve(choose(0), { operation: 'classification' })
 const fast = catalog.resolve(choose(1), { operation: 'generation', tools: false, structured_output: false })
 const strong = catalog.resolve(choose(2), { operation: 'generation', tools: false, structured_output: true })
 assert.deepEqual([classifier, fast, strong].map(c => c.descriptor.connection), args, 'Resolution must preserve the requested connections')
-const cascade = new Cascade(classifier, fast, strong)
+const cascade = new Cascade(classifier.resource, fast.resource, strong.resource)
 
 async function execute(app: { binding: Binding; permissions: readonly string[] }, input: Json,
   extra: readonly Binding[] = [], restart = true) {
@@ -137,7 +137,7 @@ async function search(candidates: readonly { id: string; text: string }[], query
     definition: { name: 'retrieve', description: 'Return the explicit local evaluation corpus, without performing external search.', input: { type: 'string' }, output: candidatesSchema },
     async execute() { return { isError: false, content: candidates } },
   } }
-  const app = new Search(targetOf(retrieval), classifier, strong)
+  const app = new Search(targetOf(retrieval), classifier.resource, strong.resource)
   const result = await execute(app, query, [retrieval], candidates.length > 0)
   const output = result.outcome.content as { answer: string; citations: string[]; selected: { id: string; text: string }[] }
   assert.deepEqual(output.selected.map(c => c.id), expected, 'Only query-relevant candidates must reach generation')

@@ -8,7 +8,7 @@ import type {Clock} from '../machine/control/clock.ts'
 import {validateInput, type ToolDefinition, type Schema} from '../machine/control/tool-definition.ts'
 import {address, type Json} from '../machine/memory/value.ts'
 import {isObject} from '../utils/object.ts'
-import type {Resource} from '../server/resource.ts'
+import type {HostChannel} from '../server/channel.ts'
 import {Refusal} from '../adapters/workspace/workspace.ts'
 import {resolveInstance, type InstanceScope} from './instance.ts'
 import {InvocationRefusal} from '../machine/invocation-authority.ts'
@@ -25,8 +25,8 @@ export class Hosting {
   readonly schedules: Schedules
   readonly connections: ServiceConnections
   readonly bindings: readonly Binding[]
-  readonly resource: Resource
-  readonly scheduleResource: Resource
+  readonly resource: HostChannel
+  readonly scheduleResource: HostChannel
 
   constructor(machine: Machine, clock: Clock, drivers: readonly HostedServiceDriver[], grants?: readonly string[], instanceScope?: InstanceScope,
     selected?: (owner: NonNullable<Service['component']>) => boolean) {

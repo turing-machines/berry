@@ -1,3 +1,4 @@
+import {ControlledGeneration} from './fixtures/model-resource.ts'
 import {OpenRouterComponent} from '../components/openrouter/component.ts'
 import {AnthropicComponent} from '../components/anthropic/component.ts'
 import {TestComponent} from './fixtures/component.ts'
@@ -178,12 +179,12 @@ test('two machines share host construction and retain separate bound resources a
   const bytes = await buildAssembly(declaration)
   let sharedOpens = 0, sharedCloses = 0
   const host = await new HostComponents(undefined, undefined, assemblyConfiguration(bytes), [{targets: [], component: new TestComponent('shared-surface', [], () => ({value: {
-    resources: [{name: 'shared', open: async () => {sharedOpens++}, close: async () => {sharedCloses++},
+    channels: [{name: 'shared', open: async () => {sharedOpens++}, close: async () => {sharedCloses++},
       read: async () => 'shared', send: async () => null, subscribe: async function* () {yield 'shared'}}],
     views: [{id: 'observation', title: 'Shared observation', profile: 'json', resource: 'shared'},
       {id: 'unsupported', title: 'Future view', profile: 'future-profile', resource: 'shared'}],
   }, close: async () => {sharedCloses++}}))}, {targets: ['probe'],
-    component: new TestComponent('bound-probe', [], () => ({value: {bind: ({machineId}) => ({value: {bindings: [probe], resources: [{name: 'owner',
+    component: new TestComponent('bound-probe', [], () => ({value: {bind: ({machineId}) => ({value: {bindings: [probe], channels: [{name: 'owner',
       read: async () => machineId, send: async () => null, subscribe: async function* () {yield machineId},
     }]}, close: async () => {closed.push(machineId)}})}})),
   }]).open()
@@ -193,7 +194,7 @@ test('two machines share host construction and retain separate bound resources a
   t.after(async () => {await first.close(); await second.close()})
   assert.equal(closed.length, 0, 'Managed components activate only for the actual machine')
   const signal = new AbortController().signal
-  const resource = (machine: typeof first, name: string) => host.resources(machine).find(item => item.name === name)!
+  const resource = (machine: typeof first, name: string) => host.channels(machine).find(item => item.name === name)!
   const components = await resource(first, 'components').read(signal) as {activation: {views: {id: string; available: boolean}[]}}
   assert.equal(components.activation.views.find(item => item.id === 'observation')!.available, true)
   assert.equal(components.activation.views.find(item => item.id === 'unsupported')!.available, true, 'The host validates ownership; renderer support belongs to each client')
@@ -203,7 +204,7 @@ test('two machines share host construction and retain separate bound resources a
   assert.equal(await resource(first, 'owner').read(signal), first.id)
   assert.equal(await resource(second, 'owner').read(signal), second.id)
   await host.release(first)
-  assert.throws(() => host.resources(first), /unavailable/)
+  assert.throws(() => host.channels(first), /unavailable/)
   assert.equal(sharedCloses, 0, 'Releasing one machine does not dispose the host surface')
   assert.equal(await resource(second, 'owner').read(signal), second.id)
   await host.close()
@@ -266,7 +267,7 @@ test('two accepted agents reuse a scoped mailbox across reopening and refuse rep
   owner = await open(true, true)
   assert.ok(roots.every(root => owner.machine.installations.find(item => item.root === root)?.available), 'Changed host defaults cannot replace an accepted mailbox')
   await invoke(0)
-  const administration = owner.host.resources(owner.machine).find(resource => resource.name === 'components')!
+  const administration = owner.host.channels(owner.machine).find(resource => resource.name === 'components')!
   const snapshot = await administration.read(new AbortController().signal) as {selections: import('../machine/components.ts').ComponentRecord[]}
   const selected = snapshot.selections.find(item => item.id === 'mail')!
   await administration.send({id: 'mail', version: selected.version, selection: {package: 'mail', revision: '2', enabled: true,
@@ -288,8 +289,8 @@ test('a contributed model provider builds and binds without adding a branch to t
   const provider: ModelProvider = {id: 'local-fixture', describe: () => ({models: [descriptor], preference: ['local-model']}), connect(descriptor, credential) {
     assert.equal(credential, undefined, 'Local providers need no artificial credential')
     if (descriptor.operation !== 'generation') throw new Error('Unsupported operation')
-    return {identity: 'controlled-model', descriptor, generation: {definition: {name: 'generate', description: 'Controlled local generation'}, prepare: () => null,
-      execute: async () => ({isError: false, content: 'Local reply'})}}
+    return new ControlledGeneration(descriptor, {definition: {name: 'generate', description: 'Controlled local generation'}, prepare: () => null,
+      execute: async () => ({isError: false, content: 'Local reply'})}, {identity: 'controlled-model'})
   }}
   const host = await new HostComponents(undefined, undefined, {packages: [], capabilities: []}, [{targets: [], component: new TestComponent('local-provider', [], () => ({value: {providers: [provider]}}))}]).open()
   t.after(() => host.close())

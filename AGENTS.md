@@ -122,6 +122,25 @@ operations are not delivered by this first implementation slice.
   ambition does not authorize speculative schedulers, deferred integrations,
   version changes, or user-state resets.
 
+Resource root migration (2026-10-05, isolated capability-composition branch):
+`machine/resource.ts` owns the independent Resource root: opaque identity and
+family-derived local ID, component provenance and versioned interfaces. It has
+no Tool or universal lifecycle dependency. `machine/models/resource.ts` owns
+model descriptors and authorization scope; concrete Anthropic/OpenRouter
+operations inherit the specialized generation/classification resources.
+Resource and ModelResource bases impose no finite Tool methods; these belong to
+the operation specializations. The cross-platform re-audit is recorded in
+docs/RESOURCE_RESEARCH_2026_10_05.md and its normative decisions in Resources.
+The catalog admits these owners and derives execution projections with the existing
+authorization, accounting and binding formula. It does not admit old connection
+records. Description validation lives in `machine/models/descriptor.ts`.
+Packaged bytes use `machine/content-resources.ts`; HTTP presentation uses
+`server/channel.ts` HostChannel and component contributions use `channels`.
+Retained content keys, HTTP resource routes and accepted binding identities stay
+unchanged. The public component SDK exports the real resource classes. Browser,
+device and other resource families remain subsequent gates in
+[Capability composition](docs/CAPABILITY_COMPOSITION.md#resource-migration-order).
+
 ## Current development decision: a fresh implementation
 
 Public agent manifests (2026-10-04): `manifest.yaml` owns a bundle's optional
@@ -1281,7 +1300,7 @@ Native boundary audit (2026-09-30): source-language implementation lives in
 frontmatter, source linking, connection expressions, binding and model/code
 execution. `machine/control/` owns the generic Step/Call/transfer/port guarantees;
 `invoke` shares one recorded single-call implementation between native lowering
-and UI Tool actions. `machine/resources.ts` owns language-independent URI/MIME
+and UI Tool actions. `machine/content-resources.ts` owns language-independent URI/MIME
 content and read_resource; `server/files.ts` maps it to HTTP paths. Native build
 checks resource presence, never renderer-specific HTML. Development/get_context
 Tools and runtime UI action binding belong to `composition/`, not the compiler.
@@ -2166,7 +2185,7 @@ Changes to their allowed dependencies belong in `scripts/arch-check.ts`.
 | `adapters/code/` | Bounded QuickJS guest execution and worker transport behind the injected code runtime contract. |
 | `native/` | Native language definitions, parsing, compilation, linking, composition loading and model/code execution over public machine contracts; no live Machine access or host Tools. |
 | `native/content.ts` | Native content presentation and permitted interface projection over addressed reads and Context references. |
-| `machine/resources.ts` | Packaged URI/MIME descriptors and addressed base64 bytes, with an ordinary scoped `read_resource` Tool; no host filesystem or network lookup. |
+| `machine/content-resources.ts` | Packaged URI/MIME descriptors and addressed base64 bytes, with an ordinary scoped `read_resource` Tool; no host filesystem or network lookup. |
 | `composition/hosting.ts` | Validated packaged resources projected into ordinary web paths; static content needs no native entry or model. |
 | `assemblies/` | Machine declarations selecting packages, model preference, default manifest installations, entry, permissions and limits. Provider components own model descriptions. |
 | `bundles/text/` | Code and native-routine examples, word-count Tool, and classification questions. |

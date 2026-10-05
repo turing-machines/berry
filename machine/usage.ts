@@ -1,7 +1,8 @@
 import type {Tool, ToolResult} from './control/tool.ts'
 import {State} from './history/state.ts'
 import {address, type Json} from './memory/value.ts'
-import type {ModelAccounting, ModelDescriptor} from './models/catalog.ts'
+import type {ModelAccounting} from './models/catalog.ts'
+import type {ModelDescriptor} from './models/descriptor.ts'
 import {addUSD, atLeastUSD, modelCost, type Cost} from './models/cost.ts'
 import {isObject} from '../utils/object.ts'
 

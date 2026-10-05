@@ -7,7 +7,7 @@ import { exportBundle, importBundle } from '../machine/memory/bundle.ts'
 import { link } from '../machine/memory/link.ts'
 import { Compiler, readCompiledSource, type Source, type CompiledSource } from './compile.ts'
 import { isRoutine, type RoutineDefinition, type SourceDefinition } from './definition.ts'
-import { buildResources, readResources, type Resource, type ResourceContent } from '../machine/resources.ts'
+import { buildContentResources, readContentResources, type ContentResource, type ContentResourceData } from '../machine/content-resources.ts'
 import { readInterfaces, type InterfaceOffer } from '../machine/interfaces.ts'
 import {packageContent} from '../machine/package.ts'
 import {InstructionTemplate} from './template.ts'
@@ -22,17 +22,17 @@ export type CompositionDefinition = Readonly<{
   exports: readonly Reference[]
   requirements: readonly string[]
   imports?: readonly CompositionImport[]
-  resources?: readonly Resource[]
+  resources?: readonly ContentResource[]
   interfaces?: readonly InterfaceOffer[]
 }>
 
 export function buildComposition(sources: readonly Source[], entry: string | null, exports: readonly string[] = [],
-  requirements: readonly string[] = [], imports: readonly BuildImport[] = [], resources: readonly ResourceContent[] = [], interfaces: readonly InterfaceOffer[] = []): Uint8Array {
+  requirements: readonly string[] = [], imports: readonly BuildImport[] = [], resources: readonly ContentResourceData[] = [], interfaces: readonly InterfaceOffer[] = []): Uint8Array {
   if (!Array.isArray(interfaces)) throw new Error('Interfaces must be an array')
   const memory = new Memory()
   if (requirements.includes('load') || imports.some(item => item.name === 'load')) throw new Error('Content load identity is reserved')
   const importedSources = new Map<string, { ref: string; source?: SourceDefinition }>()
-  const retained = buildResources(memory, resources)
+  const retained = buildContentResources(memory, resources)
   if (retained.length && (requirements.includes('read_resource') || imports.some(item => item.name === 'read_resource'))) throw new Error('Conflicting resource tool identity')
   const dependencies = imports.map(item => {
     if (!/^[a-zA-Z0-9_.-]{1,128}$/.test(item.name) || requirements.includes(item.name)) throw new Error('Invalid or conflicting import name')
@@ -118,7 +118,7 @@ export function readComposition(read: (ref: string) => Json, root: string): Comp
     if (!ref) throw new Error(`Import is not a public export: ${item.export}`)
     return ref.$ref
   }))
-  const resources = definition.resources === undefined ? [] : readResources(read, definition.resources)
+  const resources = definition.resources === undefined ? [] : readContentResources(read, definition.resources)
   if (definition.resources !== undefined) {
     if (imported.has('read_resource')) throw new Error('Conflicting resource tool identity')
     imported.add('read_resource')
