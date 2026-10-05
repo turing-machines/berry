@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { spawn } from 'node:child_process'
-import { PlaywrightBrowserComponent } from '../components/browser/component.ts'
+import { PlaywrightBrowserResource } from '../components/browser/resource.ts'
 import { Host } from '../composition/host.ts'
 import { Machine } from '../machine/machine.ts'
 import { Control } from '../machine/control/control.ts'
@@ -18,7 +18,7 @@ const directory = mkdtempSync(join(tmpdir(), 'berry-browser-ui-'))
 console.log(`Browser dock artifacts: ${directory}`)
 const { serveAssets } = await import(new URL('../clients/desktop/assets.mjs', import.meta.url).href)
 const assets = await serveAssets(resolve('clients/app/dist'), 0)
-const browser = await new PlaywrightBrowserComponent({ workspace: directory, profile: join(directory, 'profile'), headless: true, environment: { PATH: process.env.PATH! } }).open()
+const browser = await new PlaywrightBrowserResource('browser', { workspace: directory, profile: join(directory, 'profile'), headless: true, environment: { PATH: process.env.PATH! } }).open()
 const clock = new SystemClock()
 const machine = new Machine((await Control.open((await History.open(new MemoryStore(), () => 'browser-ui')), new Bindings([ask]), clock, 1)))
 const server = new Host(machine, { ...configuration, clientOrigin: assets.url }, clock, [browser.view])

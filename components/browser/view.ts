@@ -3,13 +3,14 @@ import { randomUUID } from 'node:crypto'
 import { navigationURL } from './navigation.ts'
 import type { BrowserContext, Page } from 'playwright-core'
 import type { Json } from '../../machine/memory/value.ts'
+import type {HostChannel} from '../../server/channel.ts'
 
 type Tab = { id: string; page: Page; title: string }
 type Invoke = (name: string, args: Json, signal: AbortSignal) => Promise<void>
 type Act = (action: () => Promise<void>, signal: AbortSignal) => Promise<void>
 
-// One view of the adapter's existing pages. Frames are transient, never History.
-export class BrowserView {
+// One view of the resource's existing pages. Frames are transient, never History.
+export class BrowserView implements HostChannel {
   readonly name = 'browser'
   readonly #invoke: Invoke
   readonly #act: Act

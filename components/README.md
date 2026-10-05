@@ -461,8 +461,8 @@ removal and historical outcome preservation through the normal administration AP
 
 ## Resource implementations
 
-The public SDK exports Resource, ModelResource, GenerationResource and
-ClassificationResource. A model provider's connect returns the concrete resource,
+The public SDK exports Resource, ModelResource, GenerationResource,
+ClassificationResource and BrowserResource. A model provider's connect returns the concrete resource,
 whose implementation owns the SDK client, immutable descriptor and captured
 access identity. The catalog derives selection and authorized, metered bindings
 from that owner; old descriptor/operation connection records are not accepted.
@@ -472,9 +472,27 @@ exports their operation input/output types and descriptor types.
 An independently installed implementation is exercised in
 [provider-components.test.ts](../tests/provider-components.test.ts).
 
+PlaywrightBrowserComponent interprets installation settings and publishes one
+PlaywrightBrowserResource. That resource owns the MCP connection, context,
+serialized operations and cleanup; BrowserView projects the same context and
+shares its operation queue. BrowserResource has no Playwright or UI dependency.
+Its finite Tools use ordinary machine bindings. Direct test/script consumers
+construct the resource, not a component with a second execution facade.
+
+Closing the resource fences new and queued work, waits for local cleanup and
+releases its use once. Local contexts are owned. CDP connections are borrowed:
+even browser_close disconnects without requesting closure of external pages or
+the browser service. Explicit browser_tabs close targets a particular tab.
+Configured remote endpoints affect identity; a host-owned embedded profile's
+disposable bridge address does not. The old browser version omitted installation
+and endpoint scope and is not accepted as an alias of the strengthened binding.
+History stays readable; new work requires a compatible preparation.
+[browser-resource.test.ts](../tests/browser-resource.test.ts) checks ownership,
+queue shutdown, independent contexts and actual CDP page preservation.
+
 Host presentation uses ComponentContribution.channels and HostChannel; retained
 package content uses ContentResource. Neither inherits Resource. The published
 HTTP resources route and packaged resources representation are unchanged.
 The [Resource contract](../docs/RESOURCES.md) specifies the root; the
 [capability plan](../docs/CAPABILITY_COMPOSITION.md#resource-migration-order)
-tracks the remaining browser and device migrations.
+tracks remaining integrations and device migrations, plus verification evidence.

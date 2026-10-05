@@ -11,7 +11,7 @@ const executable = process.argv[2]
 if (!executable) throw new Error('Supply the installed Berry executable')
 const directory = mkdtempSync(join(tmpdir(), 'berry-browser-observations-'))
 console.log(directory)
-const {BrowserComponent} = await import(pathToFileURL(join(dirname(executable), 'resources/runtime/host/components/browser/component.ts')))
+const {PlaywrightBrowserResource} = await import(pathToFileURL(join(dirname(executable), 'resources/runtime/host/components/browser/resource.ts')))
 const environment = {...process.env}
 delete environment.OPENROUTER_API_KEY
 const app = await _electron.launch({executablePath: executable, args: [`--user-data-dir=${join(directory, 'profile')}`, '--client-port=0'], env: environment, timeout: 60000})
@@ -44,7 +44,7 @@ try {
   }, {directory, module: process.env.BERRY_BROWSER_HOST_MODULE})
   await new Promise(resolve => site.listen(0, '127.0.0.1', resolve))
   const url = `http://127.0.0.1:${site.address().port}/`
-  browser = await new BrowserComponent({workspace: directory, profile: join(directory, 'unused-profile'), headless: false, environment: {}, cdpEndpoint: endpoint}).open()
+  browser = await new PlaywrightBrowserResource('browser', {embedded: true, workspace: directory, profile: join(directory, 'unused-profile'), headless: false, environment: {}, cdpEndpoint: endpoint}).open()
   const call = async (name, args) => {
     const result = await browser.tools.find(tool => tool.definition.name === name).execute(args, {id: name, signal: AbortSignal.timeout(30000)})
     assert.equal(result.isError, false, JSON.stringify(result))
@@ -97,7 +97,7 @@ try {
   // A lost driver must release its pending dialog without applying the change.
   // Disconnect CDP without closing its pages, then reconnect to that same guest.
   driver = await chromium.connectOverCDP(endpoint, {noDefaults: true})
-  const page = await driver.contexts()[0].newPage()
+  const page = driver.contexts()[0].pages()[0]
   await page.goto(url)
   page.on('dialog', () => {})
   const pending = page.waitForEvent('dialog')

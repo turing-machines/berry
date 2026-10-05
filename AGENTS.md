@@ -137,9 +137,24 @@ records. Description validation lives in `machine/models/descriptor.ts`.
 Packaged bytes use `machine/content-resources.ts`; HTTP presentation uses
 `server/channel.ts` HostChannel and component contributions use `channels`.
 Retained content keys, HTTP resource routes and accepted binding identities stay
-unchanged. The public component SDK exports the real resource classes. Browser,
-device and other resource families remain subsequent gates in
+unchanged. The public component SDK exports the real resource classes. Browser
+ownership is implemented by the subsequent Gate 1B below; remaining families follow
 [Capability composition](docs/CAPABILITY_COMPOSITION.md#resource-migration-order).
+
+Browser resource migration (2026-10-05, isolated capability-composition branch):
+`machine/browser.ts` owns the family contract; PlaywrightBrowserResource owns
+the context, MCP client/server, serialized operations and cleanup. The component
+owns installation settings and contribution, with no direct open/tools/view API.
+BrowserView and Tool bindings use that same resource. Close fences admission and
+queued work and drains cleanup. A local context is owned; a CDP connection is
+borrowed. browser_close disconnects borrowed use without bulk page closure;
+browser_tabs closes an explicitly named tab. Playwright can project pages from
+different external contexts into one CDP context, so its page list is not an
+ownership boundary. Host embedded mode is explicit; its ephemeral bridge locator
+does not replace a stable profile scope. Configured remote routes do affect
+identity. Strengthened browser bindings include resource scope; old weaker
+bindings remain unavailable with their original History, never auto-rebound or
+registered as aliases. See Resources and the Gate 1B execution record.
 
 ## Current development decision: a fresh implementation
 

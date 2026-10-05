@@ -19,6 +19,7 @@ function files(directory: string): string[] {
 
 function allowed(from: string, to: string): boolean {
   if (from === 'machine/resource.ts') return false
+  if (from === 'machine/browser.ts') return ['machine/resource.ts', 'machine/control/tool.ts', 'machine/control/step.ts'].includes(to)
   if (to === 'components/secrets/vault.ts') return from === 'components/secrets/component.ts'
   if (to === 'adapters/secrets/vault.ts' || to === 'composition/secrets.ts') return false
   if (from.startsWith('composition/') && to.startsWith('native/') && !nativeIntegrations.has(from)) return false

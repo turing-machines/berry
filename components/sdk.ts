@@ -16,6 +16,7 @@ export type {Generation, GenerationInput, GenerationResult} from '../machine/mod
 export type {Classification, ClassificationInput, ClassificationResult} from '../machine/models/classification.ts'
 export type {HostChannel} from '../server/channel.ts'
 export {Resource} from '../machine/resource.ts'
+export {BrowserResource} from '../machine/browser.ts'
 export type {ResourceInterface} from '../machine/resource.ts'
 export {ModelResource, GenerationResource, ClassificationResource} from '../machine/models/resource.ts'
 export type {ModelAccess, ModelOperationResource} from '../machine/models/resource.ts'

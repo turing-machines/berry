@@ -7,7 +7,7 @@ import {tmpdir} from 'node:os'
 import {dirname, join, resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {setTimeout as delay} from 'node:timers/promises'
-import {BrowserComponent} from '../../../components/browser/component.ts'
+import {PlaywrightBrowserResource} from '../../../components/browser/resource.ts'
 import {chromium} from 'playwright-core'
 
 if (process.platform !== 'win32' || !process.argv[2]) throw Error('Supply the installed Windows executable using native Node')
@@ -62,7 +62,7 @@ try {
   }
   connection = JSON.parse(readFileSync(join(directory, 'ready.json'), 'utf8'))
   await new Promise(resolve => site.listen(0, '127.0.0.1', resolve))
-  browser = await new BrowserComponent({workspace: directory, profile: join(directory, 'unused'), environment: {}, cdpEndpoint: connection.endpoint}).open()
+  browser = await new PlaywrightBrowserResource('browser', {embedded: true, headless: true, workspace: directory, profile: join(directory, 'unused'), environment: {}, cdpEndpoint: connection.endpoint}).open()
   const call = async (name, args) => {
     const result = await browser.tools.find(tool => tool.definition.name === name).execute(args, {id: name, signal: AbortSignal.timeout(15000)})
     assert.equal(result.isError, false, JSON.stringify(result)); return JSON.stringify(result.content)
@@ -118,15 +118,15 @@ try {
   }
   assert.equal(writes, 6)
   await browser.close(); browser = undefined
-  // Closing the adapter deliberately closes its pages. A transport disconnect
-  // leaves guests alive; exercise that distinct lifecycle without an observer.
+  // Releasing the resource leaves borrowed guests alive. Exercise raw transport
+  // disconnection and resource reconnection against that same retained guest.
   driver = await chromium.connectOverCDP(connection.endpoint, {noDefaults:true})
-  const retained = await driver.contexts()[0].newPage()
+  const retained = driver.contexts()[0].pages()[0]
   await retained.goto(`http://127.0.0.1:${site.address().port}/`)
   await retained.locator('#save').click({timeout:10000})
   await retained.getByText('Saved', {exact:true}).waitFor()
   await driver.close(); driver = undefined
-  browser = await new BrowserComponent({workspace:directory,profile:join(directory,'unused'),environment:{},cdpEndpoint:connection.endpoint}).open()
+  browser = await new PlaywrightBrowserResource('browser', {embedded: true, headless: true, workspace:directory,profile:join(directory,'unused'),environment:{},cdpEndpoint:connection.endpoint}).open()
   const reconnected = await browser.tools.find(tool=>tool.definition.name==='browser_click').execute({target:'#save'},
     {id:'reconnected',signal:AbortSignal.timeout(15000)})
   assert.equal(reconnected.isError,false,JSON.stringify(reconnected))
