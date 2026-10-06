@@ -395,6 +395,19 @@ The isolated process-loss witness is tests/cloud-generation-recovery.test.ts.
 Practical quota bounds, live packaged consumption and hosted production remain
 separate gates; this change is not a public deployment or new Windows acceptance.
 
+Universal account direction (2026-10-06): account registration, sign-in, profile,
+plans and allowances belong to the built-in RN/Expo application shared by desktop,
+web and mobile. They must not require installing a Cloud component or opening a
+separate account website. `composition/cloud-account.ts` owns the machine-bound
+connection; common State and Secrets retain affinity and credentials. Cloud keeps
+supplier keys, commercial admission and settlement. Preserve exact connection,
+enrollment and model identities when migrating a previous installation. The
+shared screen is `clients/app/src/components/cloud-account.tsx`; platform modules
+own only genuinely different payment/custody/transport primitives. Read
+`composition/CLOUD_ACCOUNT.md` and the private universal-account research for
+implemented scope and acceptance limits. A shared mobile build is not proof of
+independent mobile authentication or storefront payment acceptance.
+
 Cloud project boundary (2026-10-04): Berry Cloud lives in the private `cloud/`
 submodule, backed by `turing-machines/berry-cloud`. Use the product name Berry
 Cloud and the repository name berry-cloud without generational suffixes or a

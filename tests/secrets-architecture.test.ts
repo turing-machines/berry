@@ -23,7 +23,6 @@ import {packageBundle} from '../machine/package.ts'
 import {secretNamespace, migrateSecretReferences, migrateSecretNames} from '../composition/secret-migrations.ts'
 import {address} from '../machine/memory/value.ts'
 import {BerryVaultComponent} from '../components/secrets/component.ts'
-import {BerryCloudComponent} from '../components/cloud/component.ts'
 
 async function fixture(t: {after(fn: () => Promise<void>): void}) {
   const directory = await mkdtemp(join(tmpdir(), 'berry-secret-contract-'))
@@ -37,9 +36,9 @@ const signal = () => AbortSignal.timeout(10000)
 
 test('managed custody admits only declared pairs and preserves grants with stale value and store fencing', async t => {
   const {machine, secrets, store, history} = await fixture(t)
-  const manager = new ComponentManager(machine.state!, [BerryCloudComponent.package, OpenRouterComponent.package])
-  const record = await manager.select('cloud', 0, {package: 'berry-cloud', revision: '1', enabled: true})
-  const custody = secrets.managed(record), destination = 'cloud:cloud', name = 'BERRY_CLOUD'
+  const manager = new ComponentManager(machine.state!, [OpenRouterComponent.package])
+  const destination = 'cloud:cloud', name = 'BERRY_CLOUD'
+  const custody = secrets.manage('Berry Account', [{name, destination}])
   const selected = () => store.inspect().then(value => ({store: 'vault', identity: store.storeIdentity, revision: value.revision}))
   assert.equal(await custody.read(name, destination), null)
   await assert.rejects(custody.create('another', destination, await selected(), 'controlled-value'), /outside/)

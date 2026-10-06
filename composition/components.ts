@@ -36,6 +36,7 @@ import {PackageComponent} from '../components/package.ts'
 import type {ComponentProfile} from '../components/profile.ts'
 import type {Services} from '../machine/services.ts'
 import type {ComponentHost, ComponentType} from '../components/host.ts'
+import {openCloudAccount} from './cloud-account.ts'
 import type {InstalledComponentView} from '../machine/ui/components.ts'
 import {readModelInventory, type ModelProvider} from '../machine/models/provider.ts'
 import type {ModelCatalog} from '../machine/models/catalog.ts'
@@ -253,6 +254,10 @@ export class HostComponents implements MachineComponents {
         ...(request.trusted === undefined ? {} : {trusted: request.trusted})}}]
     }))
     const secrets = new Secrets(machine.state!, await secretNamespace(machine.state!, manager, machine.id, this.#context?.state, previouslyConfigured))
+    let account: Awaited<ReturnType<typeof openCloudAccount>> | undefined
+    let accountFailure: string | undefined
+    try {account = await openCloudAccount(machine, secrets, manager, this.#clock)}
+    catch (error) {accountFailure = error instanceof Error ? error.message : 'Account access could not be opened'}
     let plan = await manager.plan()
     const observations: ComponentObservation[] = [...plan].map(([id, entry]) => ({id, revision: entry.record.selection?.package.revision ?? null,
       appliedVersion: entry.record.version, status: entry.available ? 'pending' : 'unavailable', ...(entry.reason ? {reason: entry.reason} : {})}))
@@ -263,7 +268,7 @@ export class HostComponents implements MachineComponents {
     }
     const instances = new Map<string, Component<ComponentContribution>>()
     const modules: ComponentModule[] = [], implementations = new Map<string, ComponentConstructor>()
-    const attachments: {close(): Promise<void>}[] = []
+    const attachments: {close(): Promise<void>}[] = account ? [account] : []
     const scope = new ComponentScope([])
     try {
       for (const [id, entry] of plan) if (entry.available && entry.record.selection?.package.execution === 'host-module-v1') {
@@ -280,8 +285,8 @@ export class HostComponents implements MachineComponents {
       await construct(true)
       scope.add([...instances.values()])
       const contributions: {registration: ComponentRegistration; value: ComponentContribution; attached?: ComponentInstance<BoundComponent>; scoped: readonly Binding[]; models: readonly ModelOperationResource[]}[] = []
-      const channelNames = new Set(['configuration', 'components', 'secrets', 'ui', 'services', 'schedules', 'notifications', 'observations'])
-      const driverNames = new Set(['http']), providerNames = new Set<string>(), bindingNames = new Set(internalNames), environmentNames = new Set<string>()
+      const channelNames = new Set(['account', 'configuration', 'components', 'secrets', 'ui', 'services', 'schedules', 'notifications', 'observations'])
+      const driverNames = new Set(['http']), providerNames = new Set<string>(account ? [account.id] : []), bindingNames = new Set(internalNames), environmentNames = new Set<string>()
       const activated = new Set<string>()
       const activate = async (registration: ComponentRegistration) => {
         if (activated.has(registration.component.id) || !available(registration.component.id)) return
@@ -426,6 +431,11 @@ export class HostComponents implements MachineComponents {
           }
         })}
       this.#attachments.set(machine, held)
+      if (account) {held.providers = [...held.providers, account]; held.channels.push(account)}
+      else {
+        const read = async () => ({contract: 'berry-cloud-account-v1', phase: 'unavailable', message: accountFailure ?? 'Account unavailable', busy: false})
+        held.channels.push({name: 'account', read, send: async () => {throw new Error(accountFailure)}, subscribe: async function* () {yield await read()}})
+      }
       const add = (items: readonly Binding[]) => bindings.push(...items.filter(item => wants([item.id])))
       add([{id: 'word-count', version: '1', tool: new WordCount()}, {id: 'text-report', version: '1', definition: reportDefinition, step: report}])
       add(stateTools(machine.state!, 'user'))

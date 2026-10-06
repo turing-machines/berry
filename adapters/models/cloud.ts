@@ -8,10 +8,10 @@ import {validateValue, type ToolDefinition, type Schema} from '../../machine/con
 import type {Tool, ToolResult} from '../../machine/control/tool.ts'
 import {immutable, type Json} from '../../machine/memory/value.ts'
 import {hasKeys, isObject} from '../../utils/object.ts'
-import {chatMessages, replayContinuation} from '../../adapters/models/chat.ts'
-import {inputText, modelContent, outputInstructions, outputSchema, outputText, toolSchema, toolCall} from '../../adapters/models/format.ts'
-import {modelJson} from '../../adapters/models/json-text.ts'
-import {normalizeUsage} from '../../adapters/models/usage.ts'
+import {chatMessages, replayContinuation} from './chat.ts'
+import {inputText, modelContent, outputInstructions, outputSchema, outputText, toolSchema, toolCall} from './format.ts'
+import {modelJson} from './json-text.ts'
+import {normalizeUsage} from './usage.ts'
 
 type Prepared = Readonly<{serviceRevision: string; input: string; tools: readonly ToolDefinition[]; output?: Schema}>
 

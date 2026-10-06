@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto'
 import {GatewayClient, type ModelProfile, type ChatSubmission, type OperationPage, type Observation} from '@berry/cloud-client/gateway'
-import {CloudGeneration} from '../../components/cloud/generation.ts'
+import {CloudGeneration} from '../../adapters/models/cloud.ts'
 import type {GenerationDescriptor} from '../../machine/models/descriptor.ts'
 
 export const enrollmentId = 'cf0e6d98-3ba5-4a42-8b8a-79ddc08f69e2'

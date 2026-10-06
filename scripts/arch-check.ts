@@ -18,6 +18,8 @@ function files(directory: string): string[] {
 }
 
 function allowed(from: string, to: string): boolean {
+  if (from.startsWith('clients/app/') && to === 'machine/secret-names.ts') return true
+  if (['composition/cloud-account.ts', 'adapters/models/cloud.ts'].includes(from) && to === '@berry/cloud-client/gateway') return true
   if (from === 'machine/resource.ts') return false
   if (from === 'machine/browser.ts') return ['machine/resource.ts', 'machine/control/tool.ts', 'machine/control/step.ts'].includes(to)
   if (to === 'components/secrets/vault.ts') return from === 'components/secrets/component.ts'
@@ -67,7 +69,6 @@ function allowed(from: string, to: string): boolean {
   if (from === 'components/sandbox/component.ts' && to === 'components/computer/contract.ts') return true
   if (from === 'components/sdk.ts' && ['components/computer/contract.ts', 'components/mail/component.ts', 'components/web/search-component.ts'].includes(to)) return true
   if (from.startsWith('components/')) return to.startsWith('node:') || to.startsWith('adapters/') || to.startsWith('server/')
-    || from.startsWith('components/cloud/') && ['@berry/cloud-client', '@berry/cloud-client/gateway'].includes(to)
     || to.startsWith('components/' + from.split('/')[1] + '/')
     || ['components/contracts.ts', 'components/host.ts', 'components/profile.ts', 'components/models/provider.ts', 'components/models/credential.ts', 'components/models/descriptions.ts'].includes(to)
     || from === 'components/host.ts' && to === 'components/sandbox/contract.ts'

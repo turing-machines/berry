@@ -9,7 +9,6 @@ import {BrowserHost} from './browser.mjs'
 import {Presentations} from './presentations.mjs'
 import {destination, destinationURL, parseDestination} from './generated/destination.mjs'
 import {connection as readConnection} from './generated/connection.mjs'
-import {accountLink} from './generated/account-link.mjs'
 import {shortcutContent} from './shortcuts.mjs'
 
 BrowserHost.configure(app)
@@ -125,11 +124,6 @@ else {
       if (!source.connection || source.identity?.machineId !== target.machineId || source.identity.generation !== target.generation) throw new Error('Connect to the destination machine before opening another view')
       const {view: _view, ...result} = await presentations.create(target, source.connection)
       return result
-    })
-    ipcMain.handle('account:open', async (event, value, machineId) => {
-      const view = presentations.trusted(event), url = accountLink(value)
-      if (view.identity?.machineId !== machineId || !machine.owns(view.connection, machineId)) throw new Error('Open account sign-in from this desktop\'s local machine')
-      await shell.openExternal(url)
     })
     ipcMain.handle('view:close', event => {const view = presentations.trusted(event); if (view.target) view.window.close()})
     const notices = new Set()

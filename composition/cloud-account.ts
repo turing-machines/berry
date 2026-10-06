@@ -1,19 +1,57 @@
 import {randomBytes, randomUUID} from 'node:crypto'
-import {NativeLogin} from '@berry/cloud-client'
-import type {NativeSession} from '@berry/cloud-client'
 import {GatewayClient, readModelProfile, type ModelProfile} from '@berry/cloud-client/gateway'
-import {Component} from '../../machine/component.ts'
-import type {ComponentRecord} from '../../machine/components.ts'
-import type {CredentialStoreSelection, ManagedCredential} from '../../machine/secrets.ts'
-import {address, encode, type Json} from '../../machine/memory/value.ts'
-import {readModelInventory, type ModelInventory, type ModelProvider} from '../../machine/models/provider.ts'
-import type {ModelDescriptor, GenerationDescriptor} from '../../machine/models/descriptor.ts'
-import type {Clock} from '../../machine/control/clock.ts'
-import {CloudGeneration} from './generation.ts'
-import type {HostChannel} from '../../server/channel.ts'
-import type {ComponentHost} from '../host.ts'
-import type {ComponentContribution} from '../contracts.ts'
-import {hasKeys, isObject, mergeConfiguration} from '../../utils/object.ts'
+import type {CredentialStoreSelection, ManagedCredential, ManagedCredentials, SecretsSnapshot} from '../machine/secrets.ts'
+import {address, encode, type Json} from '../machine/memory/value.ts'
+import {readModelInventory, type ModelInventory, type ModelProvider} from '../machine/models/provider.ts'
+import type {ModelDescriptor, GenerationDescriptor} from '../machine/models/descriptor.ts'
+import type {Clock} from '../machine/control/clock.ts'
+import {CloudGeneration} from '../adapters/models/cloud.ts'
+import type {HostChannel} from '../server/channel.ts'
+import type {ComponentState} from '../components/contracts.ts'
+import {hasKeys, isObject} from '../utils/object.ts'
+import type {Machine} from '../machine/machine.ts'
+import type {Secrets} from '../machine/secrets.ts'
+import type {ComponentManager} from '../machine/components.ts'
+
+export type CloudAccountHost = Readonly<{clock: Clock; machineId: string; state: ComponentState;
+  credentials: ManagedCredentials; stores(): Promise<SecretsSnapshot>}>
+export type CloudAccountConfiguration = Readonly<{id: string; origin: string; secret: string}>
+
+export async function openCloudAccount(machine: Machine, secrets: Secrets, manager: ComponentManager, clock: Clock): Promise<CloudAccount> {
+  const state = machine.state!, namespace = 'machine.cloud-account'
+  let selected = await state.get(namespace, 'configuration')
+  if (selected.value === null) {
+    const candidates = (await manager.list()).filter(record => record.selection?.package.id === 'berry-cloud')
+    if (candidates.length > 1) throw new Error('Multiple saved Cloud connections need an explicit migration selection; all original credentials and model identities are retained')
+    const prior = candidates[0], configuration = prior?.selection?.configuration
+    if (prior?.selection?.enabled === false) throw new Error('The saved Cloud selection is disabled. Enable or remove that selection before migrating; its credentials and model identities were retained')
+    if (configuration !== undefined && !isObject(configuration)) throw new Error('Invalid retained Cloud configuration')
+    const config = {id: prior?.id ?? 'berry-cloud', origin: configuration?.origin ?? 'https://billing.stage.strawberry.ai',
+      secret: configuration?.secret ?? 'BERRY_CLOUD', namespace: prior ? 'component:' + address([prior.id, 'account']).slice(7) : namespace,
+      predecessor: prior ? {id: prior.id, version: prior.version} : null}
+    selected = await state.set(namespace, 'configuration', selected.version, config, undefined,
+      prior ? [{namespace: 'machine.components', key: prior.id, version: prior.version}] : [{namespace: 'machine.components', version: state.version('machine.components')}])
+  }
+  const config = selected.value
+  if (!isObject(config) || !hasKeys(config, ['id', 'origin', 'secret', 'namespace', 'predecessor'])
+    || typeof config.id !== 'string' || typeof config.origin !== 'string' || typeof config.secret !== 'string' || typeof config.namespace !== 'string') throw new Error('Invalid retained account configuration')
+  const scope = config.namespace
+  const account = new CloudAccount({clock, machineId: machine.id, credentials: secrets.manage('Berry Account', [{name: config.secret, destination: `cloud:${config.id}`}]),
+    stores: () => secrets.snapshot(), state: {get: (_collection, key) => state.get(scope, key),
+      set: (_collection, key, version, value, signal) => state.set(scope, key, version, value, signal),
+      keys: (_collection, filter, after, limit) => state.keys(scope, filter, after, limit)}}, {id: config.id, origin: config.origin, secret: config.secret})
+  await account.start()
+  if (config.predecessor !== null) {
+    const prior = config.predecessor
+    if (!isObject(prior) || typeof prior.id !== 'string' || typeof prior.version !== 'number') throw new Error('Invalid account migration receipt')
+    const record = await manager.read(prior.id)
+    if (record.selection) {
+      if (record.version !== prior.version || record.selection.package.id !== 'berry-cloud') throw new Error('Cloud selection changed during migration; the original account was retained')
+      await manager.select(prior.id, prior.version, null, undefined, [{namespace, key: 'configuration', version: selected.version}])
+    }
+  }
+  return account
+}
 
 type Identity = {id: string; origin: string; machineId: string; enrollmentId: string; subject: string | null; accountId: string | null; email: string | null}
 type Key = {secret: string; expiresAt: string; revision: string}
@@ -28,43 +66,46 @@ class CloudFailure extends Error {
 const uuid = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value)
 const key = (value: unknown) => isObject(value) && typeof value.secret === 'string' && /^[A-Za-z0-9_-]{43}$/.test(value.secret)
   && typeof value.expiresAt === 'string' && Number.isFinite(Date.parse(value.expiresAt))
+async function responseBody(response: Response, maximum = 262144): Promise<unknown> {
+  const reader = response.body?.getReader()
+  if (!reader) throw new CloudFailure(0)
+  const chunks: Uint8Array[] = []; let size = 0
+  try {
+    for (;;) {const next = await reader.read(); if (next.done) break; size += next.value.length; if (size > maximum) {await reader.cancel(); throw new CloudFailure(0)} chunks.push(next.value)}
+    return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown
+  } catch {throw new CloudFailure(0)} finally {reader.releaseLock()}
+}
 
-/** Owns one optional account connection. State owns affinity; Secrets owns all credential material. */
-export class BerryCloudComponent extends Component<ComponentContribution> implements HostChannel, ModelProvider {
-  static readonly package = {id: 'berry-cloud', revision: '1', dependencies: [], capabilities: [],
-    presentation: {name: 'Berry Cloud', description: 'Connect a local machine to your Berry account and shared allowances.', publisher: 'Berry', version: '1', family: 'account'},
-    credentials: [{path: ['secret'], destination: 'cloud:{id}', managed: true}],
-    configuration: {type: 'object' as const, properties: {
-      origin: {type: 'string' as const, description: 'Exact HTTPS account origin. The current staging service is https://billing.stage.strawberry.ai.'},
-      secret: {type: 'string' as const, description: 'The credential reference managed through Secrets. Use a different name for each connection.'},
-    }, required: ['origin', 'secret'], additionalProperties: false}, defaults: {origin: 'https://billing.stage.strawberry.ai', secret: 'BERRY_CLOUD'}}
-  readonly #host: ComponentHost
+/** Built-in account access. State owns affinity; Secrets owns all credentials. */
+export class CloudAccount implements HostChannel, ModelProvider {
+  readonly id: string
+  readonly #host: CloudAccountHost
   readonly #origin: string
   readonly #secret: string
   readonly #destination: string
   readonly #stop = new AbortController()
-  #login: NativeLogin | undefined
-  #work: Promise<void> | undefined
   #busy = false
   #phase = 'saved'
   #message = 'Refresh to verify the saved connection with Cloud.'
   #quotas: Json = []
   #verifiedAt: string | null = null
+  #profile: Json = null
+  #catalog: Json = null
+  #billing: Json = null
+  #periods: Json = []
   #inventory: ModelInventory = readModelInventory({models: [], preference: []})
   #models: Models | undefined
   #scope: Identity | undefined
-  constructor(host: ComponentHost, installation: ComponentRecord) {
-    super(installation.id)
-    const config = mergeConfiguration(BerryCloudComponent.package.defaults, installation.selection?.configuration)
-    if (!isObject(config) || !hasKeys(config, ['origin', 'secret']) || typeof config.origin !== 'string' || typeof config.secret !== 'string'
+  constructor(host: CloudAccountHost, config: CloudAccountConfiguration) {
+    this.id = config.id
+    if (!isObject(config) || !hasKeys(config, ['id', 'origin', 'secret']) || typeof config.origin !== 'string' || typeof config.secret !== 'string'
       || !/^[A-Za-z][A-Za-z0-9_.-]{0,127}$/.test(config.secret)) throw new ConnectionRefusal('Configure the account origin and one secret reference')
     const url = new URL(config.origin)
     if (url.origin !== config.origin || url.username || url.password || url.protocol !== 'https:' && !(url.protocol === 'http:' && url.hostname === '127.0.0.1')) throw new ConnectionRefusal('Account origin requires HTTPS or an isolated IPv4 loopback service')
-    if (!host.access || !host.credentials) throw new ConnectionRefusal('Cloud connection requires machine State and managed credential custody')
     this.#host = host; this.#origin = config.origin; this.#secret = config.secret; this.#destination = `cloud:${this.id}`
   }
-  get name() {return `cloud-${address(this.id).slice(7, 55)}`}
-  async start(): Promise<ComponentContribution> {
+  get name() {return 'account'}
+  async start(): Promise<void> {
     this.#scope = (await this.#identity()).value
     this.#models = (await this.#readModels(this.#scope)).value
     this.#inventory = readModelInventory({models: this.#models.profiles.map(profile => ({
@@ -77,7 +118,6 @@ export class BerryCloudComponent extends Component<ComponentContribution> implem
       defaults: {max_output_tokens: Math.min(4096, profile.outputTokens)}, pricing: null,
       source: this.#origin + '/api/device/models', observed_at: this.#models!.observedAt!,
     })), preference: this.#models.active.map(revision => `${this.id}-${revision.slice(7)}`)}, this.id)
-    return {providers: [this], channels: [this], views: [{id: 'account', title: 'Berry Cloud', profile: 'berry-cloud-account-v1', resource: this.name}]}
   }
   describe() {return this.#inventory}
   connect(descriptor: ModelDescriptor, credential: string | undefined, send: typeof fetch, _clock: Clock): CloudGeneration {
@@ -92,7 +132,7 @@ export class BerryCloudComponent extends Component<ComponentContribution> implem
       this.#models.active.includes(profile.revision) && Date.parse(profile.expiresAt) > this.#host.clock.now())
   }
   async #readModels(identity: Identity): Promise<{value: Models; version: number}> {
-    const found = await this.#host.access!.state.get('account', 'models')
+    const found = await this.#host.state.get('account', 'models')
     if (found.value === null) return {version: found.version, value: {connection: identity.id, accountId: identity.accountId,
       enrollmentId: identity.enrollmentId, observedAt: null, profiles: [], active: []}}
     const value = found.value
@@ -129,13 +169,13 @@ export class BerryCloudComponent extends Component<ComponentContribution> implem
       profiles.set(profile.revision, profile)
     }
     if (profiles.size > 512) throw new ConnectionRefusal('The retained model catalog is full. Original recovery profiles were preserved; no catalog change was saved.')
-    await this.#host.access!.state.set('account', 'models', saved.version, {connection: identity.id, accountId: identity.accountId,
+    await this.#host.state.set('account', 'models', saved.version, {connection: identity.id, accountId: identity.accountId,
       enrollmentId: identity.enrollmentId, observedAt: observed.observedAt, profiles: [...profiles.values()], active: observed.models.map(profile => profile.revision)})
     this.#message = observed.models.length ? 'Cloud models saved. Reopen the machine to apply changed model availability; existing work keeps its original connections.'
       : 'No Cloud models are currently available for this account. Existing model requests retain their original recovery access.'
   }
   async #identity(): Promise<{value: Identity; version: number}> {
-    const state = this.#host.access!.state
+    const state = this.#host.state
     let found = await state.get('account', 'identity')
     if (found.value === null) found = await state.set('account', 'identity', found.version, {
       id: randomUUID(), origin: this.#origin, machineId: randomUUID(), enrollmentId: randomUUID(), subject: null, accountId: null, email: null,
@@ -144,11 +184,11 @@ export class BerryCloudComponent extends Component<ComponentContribution> implem
     if (!isObject(value) || !hasKeys(value, ['id', 'origin', 'machineId', 'enrollmentId', 'subject', 'accountId', 'email'])
       || !uuid(value.id) || !uuid(value.machineId) || !uuid(value.enrollmentId) || value.origin !== this.#origin
       || value.subject !== null && typeof value.subject !== 'string' || value.accountId !== null && !uuid(value.accountId)
-      || value.email !== null && typeof value.email !== 'string') throw new ConnectionRefusal('This connection belongs to its original account origin. Restore that origin or install a separate connection.')
+      || value.email !== null && typeof value.email !== 'string') throw new ConnectionRefusal('This connection belongs to its original account origin. Restore the original account configuration.')
     return {value: value as Identity, version: found.version}
   }
   async #load(): Promise<{observed: ManagedCredential; value: Credentials} | null> {
-    const observed = await this.#host.credentials!.read(this.#secret, this.#destination)
+    const observed = await this.#host.credentials.read(this.#secret, this.#destination)
     if (!observed) return null
     let value: unknown
     try {value = JSON.parse(observed.value)} catch {throw new ConnectionRefusal('The saved Cloud credential is invalid. Inspect its original custody in Secrets.')}
@@ -160,10 +200,10 @@ export class BerryCloudComponent extends Component<ComponentContribution> implem
   }
   async #save(value: Credentials, observed: ManagedCredential | null, selected?: CredentialStoreSelection): Promise<void> {
     this.#stop.signal.throwIfAborted()
-    if (observed) await this.#host.credentials!.replace(this.#secret, this.#destination, observed, JSON.stringify(value))
+    if (observed) await this.#host.credentials.replace(this.#secret, this.#destination, observed, JSON.stringify(value))
     else {
       if (!selected) throw new ConnectionRefusal('Select the original credential store before signing in')
-      await this.#host.credentials!.create(this.#secret, this.#destination, selected, JSON.stringify(value))
+      await this.#host.credentials.create(this.#secret, this.#destination, selected, JSON.stringify(value))
     }
   }
   async #request(path: string, session: string, method = 'GET', input?: Json, expected?: ManagedCredential): Promise<unknown> {
@@ -176,41 +216,92 @@ export class BerryCloudComponent extends Component<ComponentContribution> implem
     }
     let response: Response
     try {response = await fetch(this.#origin + path, {method, redirect: 'error', signal: AbortSignal.any([this.#stop.signal, AbortSignal.timeout(15000)]),
-      headers: {authorization: `Bearer ${session}`, ...(input === undefined ? {} : {'content-type': 'application/json'})}, ...(input === undefined ? {} : {body: JSON.stringify(input)})})}
+      headers: {origin: this.#origin, authorization: `Bearer ${session}`, ...(input === undefined ? {} : {'content-type': 'application/json'})}, ...(input === undefined ? {} : {body: JSON.stringify(input)})})}
     catch {throw new CloudFailure(0)}
     if (!response.ok) {await response.body?.cancel(); throw new CloudFailure(response.status)}
-    const reader = response.body?.getReader()
-    if (!reader) throw new CloudFailure(0)
-    const chunks: Uint8Array[] = []; let size = 0
-    try {
-      for (;;) {const next = await reader.read(); if (next.done) break; size += next.value.length; if (size > 262144) {await reader.cancel(); throw new CloudFailure(0)} chunks.push(next.value)}
-      return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown
-    } catch {throw new CloudFailure(0)} finally {reader.releaseLock()}
+    return responseBody(response)
   }
-  async #begin(selected: CredentialStoreSelection) {
-    const held = await this.#load()
-    if (held && (held.observed.revision !== selected.revision || held.observed.reference.store !== selected.store || held.observed.reference.identity !== selected.identity)) throw new ConnectionRefusal('Credential storage changed. Refresh before signing in.')
-    if (held?.value.disconnecting) throw new ConnectionRefusal('Resume the pending disconnect before signing in')
-    if (held?.value.session) {
-      try {
-        const current = await this.#request('/api/auth/get-session?disableRefresh=true&disableCookieCache=true', held.value.session)
-        if (current !== null) throw new ConnectionRefusal('A session is already saved. Resume the connection or disconnect it before signing in again.')
-      }
-      catch (error) {if (!(error instanceof CloudFailure) || error.status !== 401) throw error}
+  async #authenticate(input: Record<string, Json>) {
+    const action = input.action
+    const paths: Record<string, string> = {signin: 'sign-in/email', signup: 'sign-up/email', verify: 'send-verification-email', reset: 'request-password-reset'}
+    const path = paths[String(action)]
+    if (!path || typeof input.email !== 'string' || input.email.length > 254 || !input.email.includes('@')) throw new ConnectionRefusal('Enter a valid email address')
+    const fields: Record<string, Json> = {email: input.email}
+    if (action === 'signin' || action === 'signup') {
+      if (typeof input.password !== 'string' || input.password.length < 12 || input.password.length > 128) throw new ConnectionRefusal('Use a password with 12–128 characters')
+      fields.password = input.password
     }
-    const login = await NativeLogin.open(this.#origin)
-    this.#login = login; this.#phase = 'signing-in'; this.#message = 'Finish sign-in in the browser on this computer.'
-    this.#work = login.authenticated.then(session => this.#accept(session, held?.observed ?? null, selected))
-      .catch(error => {this.#phase = 'pending'; this.#message = error instanceof CloudFailure || error instanceof ConnectionRefusal ? error.message : 'Sign-in was not confirmed. Refresh the connection and inspect Secrets before starting again.'})
-      .finally(() => {login.close(); if (this.#login === login) this.#login = undefined; this.#busy = false; this.#work = undefined})
+    if (action === 'signup') {
+      if (typeof input.name !== 'string' || !input.name.trim() || input.name.length > 128) throw new ConnectionRefusal('Enter your profile name')
+      fields.name = input.name.trim()
+    }
+    if (action === 'signup' || action === 'verify') fields.callbackURL = this.#origin + '/account'
+    if (action === 'reset') fields.redirectTo = this.#origin + '/reset-password'
+    const held = await this.#load()
+    if (held?.value.disconnecting) throw new ConnectionRefusal('Finish signing out before signing in')
+    if (held?.value.session && action !== 'reset') {
+      const session = await this.#request('/api/auth/get-session?disableRefresh=true&disableCookieCache=true', held.value.session)
+      if (session !== null) throw new ConnectionRefusal('An account session is already saved. Resume it or sign out first.')
+    }
+    let selected: CredentialStoreSelection | undefined
+    if (action === 'signin') {
+      if (held) selected = {...held.observed.reference, revision: held.observed.revision}
+      else {
+        const stores = (await this.#host.stores()).stores.filter(store => store.available && store.writable)
+        const store = stores.find(store => store.id === 'vault') ?? (stores.length === 1 ? stores[0] : undefined)
+        if (!store) throw new ConnectionRefusal('Set up a writable credential store in Settings → Secrets before signing in')
+        selected = {store: store.id, identity: store.identity, revision: store.revision}
+      }
+    }
+    const response = await fetch(this.#origin + '/api/auth/' + path, {method: 'POST', redirect: 'error',
+      headers: {origin: this.#origin, 'content-type': 'application/json'}, body: JSON.stringify(fields),
+      signal: AbortSignal.any([this.#stop.signal, AbortSignal.timeout(15000)])})
+    // Better Auth's signed header, never the unsigned token in its JSON body.
+    const token = response.headers.get('set-auth-token')
+    const result = await responseBody(response, 65536)
+    if (!response.ok) throw new ConnectionRefusal(response.status === 403 ? 'Verify your email before signing in. You can resend the verification email.'
+      : response.status === 429 ? 'Too many attempts. Wait before trying again.' : 'Account request was declined. Check your details and try again.')
+    if (action === 'signin') {
+      if (!token || !/^[^\s]{1,4096}$/.test(token) || !isObject(result) || !isObject(result.user)
+        || typeof result.user.id !== 'string' || typeof result.user.email !== 'string' || result.user.emailVerified !== true) throw new CloudFailure(0)
+      await this.#accept({token, subject: result.user.id, email: result.user.email}, held?.observed ?? null, selected!)
+      if (this.#phase === 'connected') await this.#refreshModels()
+    } else {
+      this.#phase = 'signed-out'
+      this.#message = action === 'reset' ? 'If this account exists, a password reset email is on its way.' : 'Check your email for the verification link, then sign in here.'
+    }
   }
-  async #accept(session: NativeSession, observed: ManagedCredential | null, selected: CredentialStoreSelection) {
+  async #accountAction(input: Record<string, Json>) {
+    const held = await this.#load()
+    if (!held?.value.session || held.value.disconnecting) throw new ConnectionRefusal('Sign in before changing your account')
+    if (input.action === 'profile') {
+      if (!hasKeys(input, ['action', 'name']) || typeof input.name !== 'string' || !input.name.trim() || input.name.length > 128) throw new ConnectionRefusal('Enter a profile name with 1–128 characters')
+      await this.#request('/api/auth/update-user', held.value.session, 'POST', {name: input.name.trim()})
+    } else if (input.action === 'checkout') {
+      if (!hasKeys(input, ['action', 'id', 'priceId']) || !uuid(input.id) || typeof input.priceId !== 'string' || !/^price_[A-Za-z0-9]{1,128}$/.test(input.priceId)) throw new ConnectionRefusal('Choose an available plan from the current catalog')
+      const previous = await this.#host.state.get('account', 'purchase')
+      const proposal = {id: input.id, priceId: input.priceId}
+      if (previous.value !== null && encode(previous.value) !== encode(proposal)) throw new ConnectionRefusal('Resume the original saved purchase before choosing another plan')
+      const saved = previous.value === null ? await this.#host.state.set('account', 'purchase', previous.version, proposal) : previous
+      await this.#request('/api/billing/checkouts', held.value.session, 'POST', {...proposal, presentation: 'embedded_page'})
+      await this.#host.state.set('account', 'purchase', saved.version, null)
+    } else if (input.action === 'cancel-checkout') {
+      if (!hasKeys(input, ['action', 'id']) || !uuid(input.id)) throw new ConnectionRefusal('Select the original purchase')
+      await this.#request(`/api/billing/checkouts/${input.id}/cancel`, held.value.session, 'POST', {})
+    } else if (input.action === 'catalog') {
+      if (!hasKeys(input, ['action', 'after']) || typeof input.after !== 'string' || input.after.length > 128) throw new ConnectionRefusal('Use the observed catalog cursor')
+      this.#catalog = await this.#request('/api/catalog?after=' + encodeURIComponent(input.after), held.value.session) as Json
+      return
+    }
+    await this.#refresh()
+  }
+  async #accept(session: {token: string; subject: string; email: string}, observed: ManagedCredential | null, selected: CredentialStoreSelection) {
     let saved = false
     this.#phase = 'pending'; this.#message = 'Saving authorization and connecting the local machine.'
     try {
       const identity = await this.#identity()
       if (identity.value.subject !== null && identity.value.subject !== session.subject) throw new ConnectionRefusal('Sign in to the account already linked to this connection')
-      if (identity.value.subject === null) await this.#host.access!.state.set('account', 'identity', identity.version, {...identity.value, subject: session.subject, email: session.email})
+      if (identity.value.subject === null) await this.#host.state.set('account', 'identity', identity.version, {...identity.value, subject: session.subject, email: session.email})
       await this.#save({connection: identity.value.id, session: session.token, credential: null, pending: null, disconnecting: false}, observed, selected)
       saved = true
       await this.#resume()
@@ -229,7 +320,7 @@ export class BerryCloudComponent extends Component<ComponentContribution> implem
     if (!isObject(session) || !isObject(session.user) || session.user.id !== identity.value.subject || session.user.emailVerified !== true) throw new CloudFailure(401)
     const account = await this.#request('/api/account', token, 'POST', {})
     if (!isObject(account) || !uuid(account.id) || identity.value.accountId !== null && identity.value.accountId !== account.id) throw new ConnectionRefusal('The saved session does not match the original account')
-    if (identity.value.accountId === null) await this.#host.access!.state.set('account', 'identity', identity.version, {...identity.value, accountId: account.id})
+    if (identity.value.accountId === null) await this.#host.state.set('account', 'identity', identity.version, {...identity.value, accountId: account.id})
     if (!held.value.pending && held.value.credential && !rotate) {
       try {
         const device = await this.#request('/api/device', held.value.credential.secret)
@@ -279,6 +370,12 @@ export class BerryCloudComponent extends Component<ComponentContribution> implem
       ? [{unit: item.unit as string, available: item.available as string, reserved: item.reserved as string, charged: item.charged as string}] : [])
     this.#phase = 'connected'; this.#message = 'Account and local machine access verified. Allowances are shared across your account.'
     this.#verifiedAt = new Date().toISOString()
+    this.#periods = Array.isArray(result.periods) ? result.periods : []
+    const session = await this.#request('/api/auth/get-session?disableRefresh=true&disableCookieCache=true', held.value.session)
+    if (!isObject(session) || !isObject(session.user) || session.user.id !== identity.subject) throw new CloudFailure(401)
+    this.#profile = {name: typeof session.user.name === 'string' ? session.user.name : '', email: identity.email}
+    this.#catalog = await this.#request('/api/catalog', held.value.session) as Json
+    this.#billing = await this.#request('/api/billing', held.value.session) as Json
   }
   async #disconnect() {
     let held = await this.#load()
@@ -287,6 +384,7 @@ export class BerryCloudComponent extends Component<ComponentContribution> implem
     if (held.value.session) try {await this.#request('/api/auth/sign-out', held.value.session, 'POST', {})} catch (error) {if (!(error instanceof CloudFailure) || error.status !== 401) throw error}
     await this.#save({...held.value, session: null, credential: null, pending: null, disconnecting: false}, held.observed)
     this.#phase = 'signed-out'; this.#quotas = []; this.#message = 'Disconnected. Your local machine, history and account allowances are retained.'
+    this.#profile = null; this.#catalog = null; this.#billing = null
   }
   async read(signal: AbortSignal): Promise<Json> {
     signal.throwIfAborted()
@@ -294,43 +392,59 @@ export class BerryCloudComponent extends Component<ComponentContribution> implem
     let phase = this.#phase, message = this.#message, credential: Key | null = null
     try {
       const held = await this.#load(); credential = held?.value.credential ?? null
-      // Observe the operation after asynchronous custody reads so a completed
-      // browser attempt cannot appear idle while still showing its old link.
       phase = this.#phase; message = this.#message
       if (!this.#busy && (!held || !held.value.session)) {
         phase = 'signed-out'
-        message = !held && identity.subject ? 'Local credentials are missing. Remote sessions may remain active; inspect your browser account or sign in again.' : 'Sign in to connect this local machine.'
+        if (!held && identity.subject) message = 'Local credentials are missing. Remote sessions may remain active; restore Secrets or sign in again.'
+        else if (this.#phase === 'saved') message = 'Sign in to connect this local machine.'
       }
       if (!this.#busy && held?.value.disconnecting) phase = 'disconnecting'
       if (!this.#busy && held?.value.pending && phase !== 'expired') phase = 'pending'
     } catch {phase = 'unavailable'; message = 'Credential custody is unavailable. Restore or inspect the saved reference in Secrets.'}
     const models = (await this.#readModels(identity)).value
-    return {contract: 'berry-cloud-account-v1', origin: this.#origin, secret: this.#secret, machineId: this.#host.access!.machineId,
+    const pendingPurchase = (await this.#host.state.get('account', 'purchase')).value
+    return {contract: 'berry-cloud-account-v1', origin: this.#origin, secret: this.#secret, machineId: this.#host.machineId,
       phase, message, busy: this.#busy, email: identity.email, accountId: identity.accountId, enrollmentId: identity.enrollmentId,
       expiresAt: credential?.expiresAt ?? null, revision: credential?.revision ?? null, verifiedAt: this.#verifiedAt,
       models: {observedAt: models.observedAt, available: models.active.length, applied: this.#models?.active.length ?? 0,
         reopenRequired: encode(models.active) !== encode(this.#models?.active ?? [])},
-      quotas: phase === 'connected' ? this.#quotas : [], browserURL: phase === 'signing-in' ? this.#login?.url ?? null : null}
+      profile: phase === 'connected' ? this.#profile : null, catalog: phase === 'connected' ? this.#catalog : null,
+      billing: phase === 'connected' ? this.#billing : null,
+      periods: phase === 'connected' ? this.#periods : [], pendingPurchase,
+      quotas: phase === 'connected' ? this.#quotas : []}
   }
   async send(input: Json, signal: AbortSignal): Promise<Json> {
     signal.throwIfAborted(); this.#stop.signal.throwIfAborted()
     if (!isObject(input) || typeof input.action !== 'string') throw new ConnectionRefusal('Select a Cloud connection action')
-    if (input.action === 'cancel' && hasKeys(input, ['action'])) {this.#login?.close(); await this.#work; return this.read(signal)}
-    if (this.#busy) throw new ConnectionRefusal('Wait for the current connection action or cancel browser sign-in')
-    if (input.action === 'begin') {
-      if (!hasKeys(input, ['action', 'store', 'identity', 'revision']) || typeof input.store !== 'string' || typeof input.identity !== 'string' || typeof input.revision !== 'string') throw new ConnectionRefusal('Select the observed secret store before signing in')
-    } else if (!['resume', 'refresh', 'models', 'rotate', 'disconnect'].includes(input.action) || !hasKeys(input, ['action'])) throw new ConnectionRefusal('Unsupported Cloud connection action')
+    if (this.#busy) throw new ConnectionRefusal('Wait for the current account action')
+    if (input.action === 'payment') {
+      if (!hasKeys(input, ['action', 'id']) || !uuid(input.id)) throw new ConnectionRefusal('Select the original purchase')
+      const held = await this.#load()
+      if (!held?.value.session || held.value.disconnecting) throw new ConnectionRefusal('Sign in before opening payment')
+      const payment = await this.#request(`/api/billing/checkouts/${input.id}/payment`, held.value.session)
+      if (!isObject(payment) || !hasKeys(payment, ['clientSecret', 'publishableKey']) || typeof payment.clientSecret !== 'string' || typeof payment.publishableKey !== 'string') throw new CloudFailure(0)
+      return {origin: this.#origin, clientSecret: payment.clientSecret, publishableKey: payment.publishableKey}
+    }
+    if (['signin', 'signup', 'verify', 'reset'].includes(input.action)) {
+      const fields = input.action === 'signup' ? ['action', 'email', 'password', 'name'] : input.action === 'signin' ? ['action', 'email', 'password'] : ['action', 'email']
+      if (!hasKeys(input, fields)) throw new ConnectionRefusal('Unsupported account form fields')
+    } else if (!['profile', 'checkout', 'cancel-checkout', 'catalog'].includes(input.action)
+      && (!['resume', 'refresh', 'models', 'rotate', 'disconnect'].includes(input.action) || !hasKeys(input, ['action']))) throw new ConnectionRefusal('Unsupported Cloud connection action')
     this.#busy = true
+    const previousPhase = this.#phase
     try {
-      if (input.action === 'begin') await this.#begin({store: input.store as string, identity: input.identity as string, revision: input.revision as string})
+      if (['signin', 'signup', 'verify', 'reset'].includes(input.action)) await this.#authenticate(input)
+      else if (['profile', 'checkout', 'cancel-checkout', 'catalog'].includes(input.action)) await this.#accountAction(input)
       else if (input.action === 'disconnect') await this.#disconnect()
       else if (input.action === 'refresh') await this.#refresh()
       else if (input.action === 'models') await this.#refreshModels()
       else await this.#resume(input.action === 'rotate')
-    } catch (error) {this.#phase = error instanceof CloudFailure && error.status === 401 ? 'expired' : 'pending'; this.#message = error instanceof CloudFailure || error instanceof ConnectionRefusal ? error.message : 'Connection could not be confirmed. Inspect Secrets and resume the retained operation.'}
-    finally {if (!this.#login) this.#busy = false}
+    } catch (error) {this.#phase = error instanceof CloudFailure && error.status === 401 ? 'expired'
+      : previousPhase === 'connected' && ['profile', 'checkout', 'cancel-checkout', 'catalog'].includes(input.action) ? 'connected' : 'pending'
+      this.#message = error instanceof CloudFailure || error instanceof ConnectionRefusal ? error.message : 'Connection could not be confirmed. Inspect Secrets and resume the retained operation.'}
+    finally {this.#busy = false}
     return this.read(signal)
   }
   async *subscribe(signal: AbortSignal) {while (!signal.aborted) {yield await this.read(signal); await this.#host.clock.wait(1000, signal)}}
-  override async close() {this.#stop.abort(); this.#login?.close(); await this.#work}
+  async close() {this.#stop.abort()}
 }

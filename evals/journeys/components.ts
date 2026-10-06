@@ -20,7 +20,7 @@ export default async function run(session: DesktopSession) {
   assert.ok(Array.isArray(audio.resources))
   assert.equal(audio.refreshableResources, true)
   await session.page.getByRole('button', {name: 'Settings', exact: true}).click()
-  assert.deepEqual(await session.page.getByTestId('settings-tabs').getByRole('button').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))), ['General', 'Components', 'Secrets'])
+  assert.deepEqual(await session.page.getByTestId('settings-tabs').getByRole('button').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))), ['General', 'Components', 'Secrets', 'Account'])
   await session.page.getByRole('button', {name: 'Secrets', exact: true}).click()
   await session.page.getByRole('button', {name: 'Add credential', exact: true}).click()
   const credential = 'controlled-component-credential-value'

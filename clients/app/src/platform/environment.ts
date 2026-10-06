@@ -3,11 +3,9 @@ import type {Environment, Startup} from './contracts.ts'
 import {destination, destinationURL, parseDestination, type Destination, type PresentationResult} from '../../../shared/destination.ts'
 import type { Part } from '../../../../machine/ports/content.ts'
 import { MediaType } from '../../../../utils/media-type.ts'
-import {accountLink} from '../../../shared/account-link.ts'
 
 declare global {
   interface Window { berry?: { connection(): Promise<Connection | null>; reopen(machineId: string): Promise<Connection>
-    openAccount(url: string, machineId: string): Promise<void>
     view: {id: string; dedicated: boolean; destination?: Destination}
     savedConnection(): Promise<Connection | null>
     saveConnection(connection: Connection | null, identity?: {machineId: string; generation: number}): Promise<void>
@@ -43,7 +41,6 @@ export const environment: Environment = {
   ...(window.berry ? { local: { connection: () => window.berry!.connection(), reopen: (machineId: string) => window.berry!.reopen(machineId),
     onStartup: (listener: (state: Startup) => void) => window.berry!.onStartup(listener) } } : {}),
   request: (url, init) => fetch(url, init),
-  ...(window.berry ? {openAccount: (url: string, machineId: string) => window.berry!.openAccount(accountLink(url), machineId)} : {}),
   ...(window.berry ? {notify: (notice: {title: string; text: string}) => window.berry!.notify(notice)} : {}),
   identity: () => crypto.randomUUID(),
   presentation: {

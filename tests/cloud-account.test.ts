@@ -1,21 +1,20 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {createServer, get} from 'node:http'
-import {createHash, randomUUID} from 'node:crypto'
+import {createServer} from 'node:http'
+import {randomUUID} from 'node:crypto'
 import {mkdtemp, readFile, rm} from 'node:fs/promises'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
-import {setTimeout as delay} from 'node:timers/promises'
-import {BerryCloudComponent} from '../components/cloud/component.ts'
+import {CloudAccount, openCloudAccount} from '../composition/cloud-account.ts'
+import {ComponentManager} from '../machine/components.ts'
+import {HostComponents} from '../composition/components.ts'
 import {SecretVault} from '../components/secrets/vault.ts'
 import {Secrets} from '../machine/secrets.ts'
-import type {Json} from '../machine/memory/value.ts'
-import {ComponentManager} from '../machine/components.ts'
+import {address, type Json} from '../machine/memory/value.ts'
 import {ComponentAccess} from '../composition/component-access.ts'
 import {compose} from '../composition/compose.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
-import {accountLink} from '../clients/shared/account-link.ts'
 import {Host} from '../composition/host.ts'
 import {Api} from '../clients/shared/api.ts'
 import {profile} from './fixtures/cloud-model.ts'
@@ -35,18 +34,19 @@ async function fixture(t: {after(fn: () => Promise<void>): void}) {
   const state = {subject: 'fixture-person', accountId: randomUUID(), machineId: '', active: '', expires: false,
     enrollment: null as Credential | null, machineKey: '', drop: '', grants: 0, failLogout: false, failWrite: false,
     login: null as URL | null, proposals: [] as unknown[], errors: [] as unknown[], logouts: 0, usedCodes: new Set<string>(),
-    models: [profile] as ModelProfile[], discoveries: 0, discoveryAccount: ''}
+    models: [profile] as ModelProfile[], discoveries: 0, discoveryAccount: '', profileName: 'Fixture person', forms: [] as unknown[], purchases: [] as {id: string; priceId: string}[]}
   const server = createServer((req, res) => {void (async () => {
     const url = new URL(req.url!, 'http://127.0.0.1'), chunks = await Array.fromAsync(req), input = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : null
     const reply = (value: unknown, status = 200) => {res.writeHead(status, {'content-type': 'application/json'}); res.end(JSON.stringify(value))}
     const auth = req.headers.authorization?.slice(7)
-    if (url.pathname === '/api/auth/electron/token') {
-      assert.equal(input.state, state.login!.searchParams.get('state'))
-      assert.equal(createHash('sha256').update(input.code_verifier).digest('base64url'), state.login!.searchParams.get('code_challenge'))
-      assert.ok(!state.usedCodes.has(input.token)); state.usedCodes.add(input.token)
+    if (['/api/auth/sign-up/email', '/api/auth/send-verification-email', '/api/auth/request-password-reset'].includes(url.pathname)) {
+      state.forms.push(input); reply({success: true}); return
+    }
+    if (url.pathname === '/api/auth/sign-in/email') {
+      assert.equal(input.email, 'fixture@example.invalid'); assert.equal(input.password, 'controlled-password')
       state.active = 'fixture-session-' + randomUUID(); state.expires = false
       res.setHeader('set-auth-token', state.active)
-      reply({user: {id: state.subject, email: 'fixture@example.invalid', emailVerified: true}}); return
+      reply({token: 'unsigned-body-token', user: {id: state.subject, email: 'fixture@example.invalid', emailVerified: true}}); return
     }
     if (url.pathname === '/api/auth/sign-out') {
       if (state.failLogout) {res.destroy(); return}
@@ -61,8 +61,19 @@ async function fixture(t: {after(fn: () => Promise<void>): void}) {
       reply({contract: 'berry-cloud-models-v1', enrollmentId: state.enrollment!.id, accountId: state.discoveryAccount || state.accountId,
         observedAt: new Date().toISOString(), models: state.models}); return
     }
-    if (url.pathname === '/api/auth/get-session') {reply(auth === state.active && !state.expires ? {user: {id: state.subject, emailVerified: true}} : null); return}
+    if (url.pathname === '/api/auth/get-session') {reply(auth === state.active && !state.expires ? {user: {id: state.subject, name: state.profileName, emailVerified: true}} : null); return}
     if (auth !== state.active || state.expires) {reply({}, 401); return}
+    if (url.pathname === '/api/catalog') {reply({offers: [], meters: {}, checkout: [], next: null}); return}
+    if (url.pathname === '/api/billing') {reply({purchases: [], mode: 'test', portal: false}); return}
+    if (url.pathname === '/api/auth/update-user') {state.profileName = input.name; reply({status: true}); return}
+    if (url.pathname === '/api/billing/checkouts') {
+      const saved = await machine.state!.get('component:' + address(['cloud', 'account']).slice(7), 'purchase')
+      assert.deepEqual(saved.value, {id: input.id, priceId: input.priceId}, 'Purchase intent precedes dispatch')
+      assert.equal(input.presentation, 'embedded_page')
+      if (!state.purchases.some(item => item.id === input.id)) state.purchases.push(input)
+      if (state.drop === 'purchase') {state.drop = ''; res.destroy(); return}
+      reply({id: input.id, phase: 'prepared'}); return
+    }
     if (url.pathname === '/api/account') {
       reply(req.method === 'POST' ? {id: state.accountId} : {account: {id: state.accountId}, quotas: [{unit: 'tokens', available: '100', reserved: '0', charged: '0'}]}); return
     }
@@ -90,30 +101,18 @@ async function fixture(t: {after(fn: () => Promise<void>): void}) {
     reply({}, 404)
   })().catch(error => {state.errors.push(error); res.writeHead(500); res.end('{}')})})
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  const address = server.address(); assert.ok(address && typeof address !== 'string')
-  const origin = `http://127.0.0.1:${address.port}`
-  const manager = new ComponentManager(machine.state!, [BerryCloudComponent.package])
-  const record = await manager.select('cloud', 0, {package: 'berry-cloud', revision: '1', enabled: true, configuration: {origin}})
-  const custody = secrets.managed(record)
-  const host = {clock, environment: {}, access: new ComponentAccess(machine, clock, 'cloud'), credentials: {
+  const listener = server.address(); assert.ok(listener && typeof listener !== 'string')
+  const origin = `http://127.0.0.1:${listener.port}`
+  const record = {id: 'cloud', origin, secret: 'BERRY_CLOUD'}
+  const custody = secrets.manage('Cloud fixture', [{name: 'BERRY_CLOUD', destination: 'cloud:cloud'}])
+  const host = {clock, machineId: machine.id, state: new ComponentAccess(machine, clock, 'cloud').state, stores: () => secrets.snapshot(), credentials: {
     ...custody, async replace(...args: Parameters<typeof custody.replace>) {if (state.failWrite) throw new Error('Controlled custody interruption'); return custody.replace(...args)},
   }}
-  let component = new BerryCloudComponent(host, record); await component.start()
+  let component = new CloudAccount(host, record); await component.start()
   const read = () => component.read(signal()) as Promise<View>
   const send = (input: Json) => component.send(input, signal()) as Promise<View>
-  const settle = async () => {
-    for (let attempt = 0; attempt < 500; attempt++) {const view = await read(); if (!view.busy) {assert.deepEqual(state.errors, []); return view}; await delay(10)}
-    throw new Error('Connection did not settle')
-  }
-  const login = async () => {
-    const view = await send({action: 'begin', store: 'vault', identity: store.storeIdentity, revision: (await store.inspect()).revision})
-    assert.equal(view.phase, 'signing-in', view.message); state.login = new URL(view.browserURL!)
-    const callback = new URL(`http://127.0.0.1:${state.login.searchParams.get('port')}/account/callback`)
-    callback.searchParams.set('state', state.login.searchParams.get('state')!); callback.searchParams.set('code', randomUUID().replaceAll('-', ''))
-    await new Promise<void>((resolve, reject) => {get(callback, {headers: {'sec-fetch-mode': 'navigate'}}, response => {response.resume(); response.once('end', resolve)}).once('error', reject)})
-    return settle()
-  }
-  const reopen = async () => {await component.close(); component = new BerryCloudComponent(host, record); await component.start(); return read()}
+  const login = () => send({action: 'signin', email: 'fixture@example.invalid', password: 'controlled-password'})
+  const reopen = async () => {await component.close(); component = new CloudAccount(host, record); await component.start(); return read()}
   t.after(async () => {await component.close(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); store.close(); await machine.close(); await rm(directory, {recursive: true, force: true})})
   return {read, send, login, reopen, state, store, secrets, history, host, record, machine, channel: () => component}
 }
@@ -127,6 +126,73 @@ test('the Cloud view is admitted through the real machine HTTP host and exposes 
   assert.equal(before.phase, 'signed-out')
   assert.equal(f.state.grants, 0)
   assert.equal(before.enrollmentId, (await f.read()).enrollmentId)
+  const connected = await api.resource('account', signal(), {action: 'signin', email: 'fixture@example.invalid', password: 'controlled-password'}) as View
+  assert.equal(connected.phase, 'connected')
+  assert.ok(!JSON.stringify(connected).includes(f.state.active))
+  assert.equal(JSON.parse((await f.store.read('BERRY_CLOUD'))!.value).session, f.state.active)
+  assert.ok(!JSON.stringify(await Array.fromAsync(f.history.read())).includes('controlled-password'))
+})
+
+test('the built-in account exists without an installed Cloud package or provider credentials', async t => {
+  const history = new MemoryStore(), machine = await compose(history, [], 1)
+  const components = await new HostComponents(undefined, [], {packages: []}).open()
+  t.after(async () => {await components.close(); await machine.close()})
+  await components.bind(machine, [], {version: 'fixture', entries: () => []})
+  const channel = components.channels(machine).find(channel => channel.name === 'account')
+  assert.ok(channel)
+  assert.equal((await channel.read(signal()) as View).phase, 'signed-out')
+  assert.deepEqual(components.activeProviders(machine).map(provider => provider.describe().models), [[]])
+})
+
+test('migration cannot enable a disabled Cloud selection or discard its custody', async t => {
+  const f = await fixture(t); await f.login()
+  const pkg = {id: 'berry-cloud', revision: '1', dependencies: [], capabilities: [], configuration: {type: 'object' as const, additionalProperties: true}}
+  const manager = new ComponentManager(f.machine.state!, [pkg])
+  const original = await manager.select('cloud', 0, {package: pkg.id, revision: pkg.revision, enabled: false, configuration: {origin: f.record.origin, secret: f.record.secret}})
+  const credential = await f.store.read('BERRY_CLOUD'), identity = await f.read()
+  await assert.rejects(openCloudAccount(f.machine, f.secrets, manager, f.host.clock), /selection is disabled/)
+  assert.deepEqual(await manager.read('cloud'), original)
+  assert.deepEqual(await f.store.read('BERRY_CLOUD'), credential)
+  assert.equal((await f.read()).enrollmentId, identity.enrollmentId)
+  assert.equal((await f.machine.state!.get('machine.cloud-account', 'configuration')).value, null)
+})
+
+test('migration preserves original State, custody, enrollment and accepted model bindings without an installation', async t => {
+  const f = await fixture(t); await f.login(); await f.reopen()
+  const old = f.channel(), model = old.describe().models[0]!, binding = modelBindingVersion(old.connect(model, undefined, fetch, f.host.clock))
+  const before = await f.read(), custody = await f.store.read('BERRY_CLOUD')
+  const pkg = {id: 'berry-cloud', revision: '1', dependencies: [], capabilities: [], configuration: {type: 'object' as const, additionalProperties: true}}
+  const manager = new ComponentManager(f.machine.state!, [pkg])
+  await manager.select('cloud', 0, {package: pkg.id, revision: pkg.revision, enabled: true, configuration: {origin: f.record.origin, secret: f.record.secret}})
+  await old.close()
+  const migrated = await openCloudAccount(f.machine, f.secrets, manager, f.host.clock)
+  t.after(() => migrated.close())
+  assert.equal((await manager.read('cloud')).selection, null)
+  assert.equal((await migrated.read(signal()) as View).enrollmentId, before.enrollmentId)
+  assert.equal(modelBindingVersion(migrated.connect(model, undefined, fetch, f.host.clock)), binding)
+  assert.deepEqual(await f.store.read('BERRY_CLOUD'), custody)
+  await migrated.close()
+  const reopened = await openCloudAccount(f.machine, f.secrets, manager, f.host.clock)
+  t.after(() => reopened.close())
+  assert.equal((await reopened.read(signal()) as View).enrollmentId, before.enrollmentId)
+})
+
+test('native forms retain no password and signup allocates no machine; profile and purchase recovery share the account', async t => {
+  const f = await fixture(t)
+  const signup = await f.send({action: 'signup', email: 'fixture@example.invalid', password: 'controlled-password', name: 'Fixture'})
+  assert.equal(signup.phase, 'signed-out'); assert.match(signup.message, /Check your email/)
+  assert.equal(f.state.machineId, ''); assert.equal(await f.store.read('BERRY_CLOUD'), null)
+  await f.login()
+  await f.send({action: 'profile', name: 'Updated name'})
+  assert.equal(f.state.profileName, 'Updated name')
+  const purchase = {action: 'checkout', id: randomUUID(), priceId: 'price_fixture'}
+  f.state.drop = 'purchase'
+  await f.send(purchase)
+  await f.reopen(); await f.send({action: 'refresh'})
+  assert.match((await f.send({...purchase, id: randomUUID()})).message, /original saved purchase/)
+  await f.send(purchase)
+  assert.equal(f.state.purchases.length, 1)
+  assert.ok(!JSON.stringify(await Array.fromAsync(f.history.read())).includes('controlled-password'))
 })
 
 test('lost issue and rotation acknowledgements replay exact retained proposals after reopening without duplicate grants', async t => {
@@ -188,7 +254,7 @@ test('expired authorization can be restored, another account is refused, and an 
   f.state.subject = 'fixture-person'
   assert.equal((await f.login()).phase, 'connected')
   assert.equal((await f.read()).enrollmentId, initial.enrollmentId)
-  const changed = new BerryCloudComponent(f.host, {...f.record, selection: {...f.record.selection!, configuration: {origin: 'https://example.invalid'}}})
+  const changed = new CloudAccount(f.host, {...f.record, origin: 'https://example.invalid'})
   t.after(() => changed.close())
   await assert.rejects(changed.start(), /original account origin/)
 })
@@ -202,24 +268,16 @@ test('failed durable proposal storage refuses dispatch without forgetting the wo
   assert.equal(f.state.grants, 1)
 })
 
-test('browser destinations allow only account pages and exact public PKCE parameters', () => {
-  const login = 'https://accounts.example/connect?port=14500&state=' + 'a'.repeat(43) + '&code_challenge=' + 'b'.repeat(43)
-  assert.equal(accountLink(login), login)
-  assert.equal(accountLink('https://accounts.example/billing'), 'https://accounts.example/billing')
-  for (const value of [login + '&token=secret', login + '#fragment', login.replace('14500', '65536'), 'file:///billing', 'berry://billing',
-    'https://user:password@accounts.example/billing', 'https://accounts.example/elsewhere', 'http://accounts.example/billing']) assert.throws(() => accountLink(value))
-})
-
 test('model discovery is explicit, scoped and retained across reopening without replacing accepted resources', async t => {
   const f = await fixture(t)
   assert.deepEqual(f.channel().describe().models, [])
   await f.login()
-  assert.equal(f.state.discoveries, 0)
+  assert.equal(f.state.discoveries, 1)
   const saved = await f.send({action: 'models'})
   assert.equal(saved.models.available, 1); assert.equal(saved.models.applied, 0); assert.equal(saved.models.reopenRequired, true)
   assert.deepEqual(f.channel().describe().models, [], 'Refresh cannot mutate the current host inventory')
   await f.reopen()
-  assert.equal(f.state.discoveries, 1, 'Opening and reading a machine must work without discovery IO')
+  assert.equal(f.state.discoveries, 2, 'Opening and reading a machine must work without discovery IO')
   const first = f.channel().describe().models[0]!
   assert.equal(first.pricing, null); assert.equal(first.provider, 'cloud')
   const send: typeof fetch = async () => {throw new Error('Construction and authorization perform no provider HTTP')}

@@ -19,6 +19,7 @@ import {Notifications, useNotifications} from './notifications.tsx'
 import type { SurfaceReference } from '../../../../machine/ui/content.ts'
 import {ComponentSettings, ComponentViewPane} from './component-settings.tsx'
 import {SecretSettings} from './secret-settings.tsx'
+import {CloudAccount} from './cloud-account.tsx'
 import {Agents} from './agents.tsx'
 import {Resources, instanceStatus, type ScheduleView} from './resources.tsx'
 import {Navigation, useTaskbarPosition, type OpenView, type TaskbarPosition} from './navigation.tsx'
@@ -49,7 +50,7 @@ export function Workspace({ conversation, api, environment, disconnect, reopen, 
     const back = BackHandler.addEventListener('hardwareBackPress', () => {showHome(); return true})
     return () => back.remove()
   }, [dedicated, place])
-  const [settingsTab, setSettingsTab] = useState<'general' | 'components' | 'secrets'>('general')
+  const [settingsTab, setSettingsTab] = useState<'general' | 'components' | 'secrets' | 'account'>('general')
   const settingsScroll = useRef<ScrollView>(null)
   const components = useResource<ComponentSnapshot>(api, 'components', !dedicated && (state.resources?.includes('components') ?? false))
   const assembly = useResource<AssemblyStatus>(api, 'assembly', !dedicated && (state.resources?.includes('assembly') ?? false))
@@ -143,7 +144,7 @@ export function Workspace({ conversation, api, environment, disconnect, reopen, 
     <View testID="workspace-content" style={{flex: 1, minHeight: 0, minWidth: 0}}>
     {place === 'home' && !isHome ? <Home state={state} pendingAgents={pendingAgents} agents={showAgents}
       configure={configure} retry={() => {void conversation.connect()}} />
-      : place === 'component' && componentView ? <ComponentViewPane key={`${componentView.owner}/${componentView.revision}/${componentView.id}`} api={api} environment={environment} view={componentView} close={() => {setComponentView(undefined); showResources('tools')}} />
+      : place === 'component' && componentView ? <ComponentViewPane key={`${componentView.owner}/${componentView.revision}/${componentView.id}`} api={api} view={componentView} close={() => {setComponentView(undefined); showResources('tools')}} />
       : place === 'notifications' ? <Notifications api={api} feed={notifications} /> : place === 'resources' ? <Resources state={state} environment={environment} tab={resourceTab} navigate={showResources}
         componentViews={components.value?.activation.views ?? []} surfaces={surfaces.value?.items ?? []} pending={surfaces.value?.pending ?? []}
         services={services.value?.items ?? []} schedules={schedules.value?.items ?? []} schedulesConnected={schedules.connected}
@@ -168,6 +169,7 @@ export function Workspace({ conversation, api, environment, disconnect, reopen, 
         <Button label="General" icon="options-outline" selected={settingsTab === 'general'} onPress={() => {setSettingsTab('general'); settingsScroll.current?.scrollTo({y: 0, animated: false})}} />
         {state.resources?.includes('components') && <Button label="Components" icon="cube-outline" selected={settingsTab === 'components'} onPress={() => {setSettingsTab('components'); settingsScroll.current?.scrollTo({y: 0, animated: false})}} />}
         {state.resources?.includes('secrets') && <Button label="Secrets" icon="key-outline" selected={settingsTab === 'secrets'} onPress={() => {setSettingsTab('secrets'); settingsScroll.current?.scrollTo({y: 0, animated: false})}} />}
+        {state.resources?.includes('account') && <Button label="Account" icon="person-circle-outline" selected={settingsTab === 'account'} onPress={() => {setSettingsTab('account'); settingsScroll.current?.scrollTo({y: 0, animated: false})}} />}
       </View>
       {settingsTab === 'components' && state.resources?.includes('components') ? <>
         {!!assembly.value?.pending.length && <View style={{gap: 8, padding: 16, borderRadius: 14, backgroundColor: color.notice}}>
@@ -176,7 +178,8 @@ export function Workspace({ conversation, api, environment, disconnect, reopen, 
           <Details>{assembly.value.pending.map(item => <Text key={item.id} selectable style={{color: color.noticeInk, fontSize: 12}}>{item.id}: {item.reason}</Text>)}</Details>
         </View>}
         <ComponentSettings api={api} onNavigate={() => settingsScroll.current?.scrollTo({y: 0, animated: false})} {...(reopen ? {apply: reopen} : {})} />
-      </> : settingsTab === 'secrets' && state.resources?.includes('secrets') ? <SecretSettings api={api} /> : <>
+      </> : settingsTab === 'secrets' && state.resources?.includes('secrets') ? <SecretSettings api={api} />
+        : settingsTab === 'account' && state.resources?.includes('account') ? <CloudAccount api={api} environment={environment} {...(reopen ? {apply: reopen} : {})} /> : <>
       <View style={{ gap: 12 }}><Text style={{ color: color.secondary, fontSize: 13 }}>Appearance</Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{(['system', 'light', 'dark'] as ThemeMode[]).map(value => <Button key={value} label={value[0]!.toUpperCase() + value.slice(1)} selected={mode === value} onPress={() => setMode(value)} />)}</View>
         {!!themeError && <Text style={{ color: color.danger }}>{themeError}</Text>}

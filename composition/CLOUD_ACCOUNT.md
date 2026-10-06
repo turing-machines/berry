@@ -1,61 +1,63 @@
-# Berry Cloud connection
+# Berry Account
 
-Install **Berry Cloud** through Settings → Components, apply changes, then open
-**Berry Cloud** under Tools. Choose a writable store and select **Sign in or
-create account**, followed by **Open browser to sign in**. The browser must run
-on the same computer as the desktop's local backend. The current default origin
-is the isolated staging service, `https://billing.stage.strawberry.ai`.
+Open **Settings → Account** in the shared RN/Expo application. Sign-in,
+registration, verification resend, profile editing, allowances, plans and add-ons
+are built-in screens. No Cloud component installation or browser sign-in handoff
+is required. The default account service is the isolated staging origin,
+`https://billing.stage.strawberry.ai`.
 
-The package is optional (`berry/cloud@1`), contributes discovered text model
-resources, and does not provision a hosted machine. An existing machine gets no new package
-merely because a distribution advertises it. A second connection needs its own
-component ID and configured secret reference. Account affinity and the original
-origin remain fixed for each connection; install a separate connection to select
-another account or origin.
+`composition/cloud-account.ts` owns the machine's account connection and its
+`account` HTTP channel. `clients/app/src/components/cloud-account.tsx` is the
+shared screen; platform payment modules contain only payment presentation.
+Desktop runs the local machine; web and mobile builds use the same account
+screen on their connected machine. Independent web/mobile login before connecting
+to a machine is not delivered by this transport. Local operation with other
+providers remains available without a Berry account.
 
 ## Custody and recovery
 
-Component-scoped State retains stable directory/enrollment IDs, the account
-subject and the account ID. The common Secrets owner stores one encrypted
-credential value containing the native human session, machine credential, exact
-pending issue/rotation proposal and disconnect intent. The component never stores
-bearers in configuration, History, renderer responses or browser preferences.
-Common Secrets selects storage; Berry Vault keeps its existing OS protection.
+Machine State retains connection affinity, directory/enrollment IDs, the subject,
+exact model profiles and pending purchase intent. The existing Secrets owner
+retains the signed human session, enrollment credential, exact pending key
+proposal and disconnect intent. Credentials never enter History, configuration
+or account view responses. Passwords are submitted once and are not persisted.
+Better Auth owns authentication and requires the canonical account Origin;
+the host consumes its signed `set-auth-token` header, never the unsigned body token.
 
-The account component uses the public `@berry/cloud-client` package's finite PKCE
-loopback owner and gateway transport with scoped operation receipts and bounded
-read-only response recovery. The desktop bridge accepts an exact account URL from a trusted local
-machine view; it has no account HTTP proxy or credential API. Cancellation closes
-the listener. Closing or removing the component releases its local resources and
-preserves saved State and custody; it does not claim remote revocation.
+Sign-in retains session custody before account/local enrollment. It does not
+allocate hosted compute or storage. Key rotation retains its exact proposal before
+dispatch. **Resume account connection** recovers that proposal. **Sign out**
+retains its intent and clears access only after remote revocation is confirmed.
+Removing local custody alone cannot establish remote logout.
 
-Before issuing or replacing a key, the component saves the exact key, expiry and
-expected Cloud revision. **Resume connection** reuses that proposal after a lost
-acknowledgement or reopen. A stale or revoked credential grant refuses dispatch.
-The current seven-day machine credential is renewable through **Renew machine
-access** while the human session remains valid. Expired human authorization needs
-fresh browser consent. No timer extends it silently.
+One previously selected account installation migrates through ComponentManager
+without copying credentials or changing its State namespace, origin, connection,
+enrollment or accepted model identity. Its former selection is removed only after
+the account opens. Multiple saved connections require explicit migration selection;
+no account is guessed and all original records remain retained. A disabled saved
+selection is not automatically enabled by migration.
 
-**Disconnect account** saves its intent before remote logout. Local session and
-key material are cleared only after the server confirms logout or rejects the
-session as unauthorized. A failed acknowledgement remains resumable. Deleting a
-local secret cannot prove remote logout; the view states that remote sessions
-may remain. Reauthorization retains the same enrollment identity and replaces its
-credential. It does not create an extra hosted machine or another allowance.
+Cloud owns the catalog, commercial grants, provider keys and billing. Plans and
+add-ons are data. Checkout IDs are retained before dispatch; uncertain responses
+resume the original purchase. Opening a payment or receiving its completion callback
+does not grant quota: only reconciled funding can do that. Payment observations
+poll at five-second intervals for at most twelve attempts per unchanged state.
 
-Account balances are server observations with a verification timestamp. There
-is no background Cloud polling. The local view stream reads custody only; explicit
-refresh or connection operations contact Cloud.
+The desktop/web payment adapter presents an isolated Stripe document, passing
+only the current payment's client secret. No account bearer or machine bridge is
+available to Stripe scripts. Purchases require the server's publishable-key
+configuration; native storefront purchases are disabled until their distribution
+contract is implemented. Plan access and allowance display remain shared.
 
 ## Models and shared funding
 
-After signing in, select **Refresh Cloud models**. Cloud publishes only configured
+Sign-in refreshes available models. **Refresh available models** requests another observation. Cloud publishes only configured
 profiles eligible under the account's current service grants. This observation
-reserves nothing. Reopen the machine to apply changed model availability; normal
+reserves nothing. Select **Apply Cloud models** to reopen the machine with changed model availability; normal
 opening uses the saved catalog without a network discovery request. The existing
 machine permission ceiling still controls which models a bundle may select.
 
-The component implements `ModelProvider` and supplies `CloudGeneration` resources
+The account connection implements `ModelProvider` and supplies `adapters/models/cloud.ts` generation resources
 through the ordinary model catalog. Profiles are finite text request/reply, with
 explicitly advertised client function tools and local final-output validation.
 They do not advertise streaming, media, classification or vendor reasoning controls.
@@ -95,8 +97,49 @@ host Step and the real model binding, not a packaged assistant journey.
 
 ## Evidence
 
+The [universal account research](../cloud/docs/research/2026-10-06-universal-account.md)
+owns the current platform decision and primary-source review. Controlled tests
+now submit shared native forms over the real machine HTTP channel, check signed
+session custody, preserve model bindings through installation migration and
+refuse automatic activation of a disabled selection. Purchase recovery keeps its
+original ID and terms after a lost acknowledgement. Existing model recovery
+witnesses retain their original dispatch and GET-only recovery boundaries.
+
+The Windows account scenario now opens the built-in Settings tab, exercises a
+local form refusal and verifies account identity across reopening. It neither
+installs an account component nor starts a browser sign-in flow. Cloud separately
+checks its actual signed Better Auth session contract and renders a real sandbox
+Stripe card field inside the isolated payment shell. Rendering is not a completed
+embedded card payment or a 3DS acceptance witness. Android and iOS exports prove
+shared-source bundling, not native device or storefront acceptance.
+
+Verified delivery, 2026-10-06: Cloud passed 174 tests; the final focused parent
+run passed 76 tests in the working checkout and 74 in the prepared commit snapshot
+(which excludes unrelated in-progress tests). Both TypeScript projects and the
+359-file architecture check passed in that snapshot. The working tree still has
+an unrelated Terminal Bench dependency violation; no green full-check claim is
+made for those changes.
+
+The final Windows witness passed at `/tmp/berry-eval-Bjc9jI/trials/001`, source
+`75949615ca1aa4ed9ec6ee9e83c1c584c6c297bf7609c217d2398b3424565d98`, desktop
+`0ed4c5134fcd1f24fb5515ba1ff52bacf7649056b64881607ca11b1dcdce1f75`.
+Android and iOS exports are retained in `/tmp/berry-account-native-final`.
+The verified desktop was delivered differentially to `C:\Berry`: 17 changed
+files and three retired files, with changed bytes verified. Read-only delivery
+observations retained machine/generation, Home, both instances and installation
+selections; the built-in `account` channel is available. History advanced from
+9182 to 9186 during normal opening. Delivery receipts are
+`/tmp/berry-account-delivery-before.json`, `/tmp/berry-account-delivery.json` and
+`/tmp/berry-account-delivery-after.json`. The destination was not used as a test
+fixture; no login, purchase or model call was exercised there.
+
+## Retained earlier evidence
+
+The following records describe the implementation at their stated dates. They
+do not describe the current account entry point or certify the current artifact.
+
 The design follows the Cloud repository's
-[desktop custody research](../../cloud/docs/research/2026-10-05-desktop-custody-and-connection.md).
+[desktop custody research](../cloud/docs/research/2026-10-05-desktop-custody-and-connection.md).
 `tests/cloud-account.test.ts` exercises the real public Node client, encrypted
 Vault custody, actual loopback callbacks and a controlled Cloud HTTP fixture.
 It covers lost issue/rotation acknowledgements across reopen, exact replay,
@@ -136,7 +179,7 @@ passed. This does not add a model binding or replace the earlier desktop product
 acceptance with a new Windows build.
 
 Model binding update on 2026-10-05: the discovery and binding
-[research](../../cloud/docs/research/2026-10-05-model-discovery-and-machine-binding.md)
+[research](../cloud/docs/research/2026-10-05-model-discovery-and-machine-binding.md)
 is implemented. Root/client TypeScript and the 355-file architecture check pass.
 The full sequential test run passes 1,281 tests with five skips. New controlled
 witnesses cover explicit catalog refresh, account scope, immutable profiles,

@@ -6,6 +6,8 @@ import type {Tool} from './control/tool.ts'
 import {address, type Json} from './memory/value.ts'
 import {isObject, hasKeys, mergeConfiguration} from '../utils/object.ts'
 import {Resource, type ResourceInterface} from './resource.ts'
+import {secretName} from './secret-names.ts'
+export {validSecretName, secretName, credentialName} from './secret-names.ts'
 
 export type SecretMetadata = Readonly<{name: string; uses: readonly string[]; hint: string; origin?: string}>
 export type SecretValue = Readonly<{value: string; uses: readonly string[]; hint: string; origin?: string}>
@@ -75,16 +77,6 @@ export type SecretsSnapshot = Readonly<{contract: 'secrets-v1'; stores: readonly
   imports: readonly Readonly<{name: string; status: string; reason: string}>[]}>
 const references = 'machine.secret-references'
 export const credentialImports = 'machine.component-credential-imports'
-export function validSecretName(name: string): boolean {return /^[A-Za-z][A-Za-z0-9_.-]{0,127}$/.test(name)}
-export function secretName(name: string): void {
-  if (!validSecretName(name)) throw new Error('Use a secret name starting with a letter and containing letters, numbers, dots, underscores or hyphens')
-}
-export function credentialName(environment: readonly string[] | undefined, instance: string, pkg: string): string | undefined {
-  const name = environment?.[0]
-  if (!name) return undefined
-  const suggested = name + (instance === pkg ? '' : '_' + instance.replace(/[^A-Za-z0-9_]/g, '_').toUpperCase())
-  return validSecretName(suggested) ? suggested : undefined
-}
 
 // State owns immutable reference-to-store associations, never credential values
 // or a second copy of grants. Store lifetime is owned by ComponentScope.
@@ -217,7 +209,12 @@ export class Secrets {
       || (pkg?.secretUses ?? []).some(allowed => allowed.endsWith('*') ? destination.startsWith(allowed.slice(0, -1)) : allowed === destination))
   }
   managed(record: ComponentRecord): ManagedCredentials {
-    const requirements = this.#requirements(record, true)
+    return this.manage(record.id, this.#requirements(record, true))
+  }
+  // Host facilities declare their exact custody scope without inventing a
+  // removable component installation. Stores and grants remain authoritative.
+  manage(owner: string, uses: readonly Readonly<{name: string; destination: string}>[]): ManagedCredentials {
+    const requirements = uses.map(use => ({...use}))
     const allowed = (name: string, destination: string) => {
       if (!requirements.some(use => use.name === name && use.destination === destination)) throw new SecretUnavailable('Credential management is outside the configured managed field')
     }
@@ -235,7 +232,7 @@ export class Secrets {
       create: async (name: string, destination: string, selected: CredentialStoreSelection, value: string) => {
         allowed(name, destination); check(value)
         await this.create(name, {store: selected.store, identity: selected.identity, item: name}, selected.revision,
-          {value, uses: [destination], hint: `Managed credential for ${record.id}`})
+          {value, uses: [destination], hint: `Managed credential for ${owner}`})
       },
       replace: async (name: string, destination: string, observed: ManagedCredential, value: string) => {
         check(value)

@@ -87,7 +87,7 @@ export default scenario({id: 'component-settings', version: '1', boundary: 'cont
     const bytes = packageBundle(exportBundle(memory, root), {name: 'independent/audio', version: '2.4'})
     const file = join(context.directory, 'audio.bundle'); await writeFile(file, bytes)
     await open(); await connect()
-    assert.deepEqual(await page.getByTestId('settings-tabs').getByRole('button').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))), ['General', 'Components', 'Secrets'])
+    assert.deepEqual(await page.getByTestId('settings-tabs').getByRole('button').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))), ['General', 'Components', 'Secrets', 'Account'])
     assert.equal(await page.getByRole('button', {name: 'API keys & credentials', exact: true}).count(), 0, 'Components has no duplicate secrets management page')
     const resourceObservation = (await read()).activation.bindings.find(item => item.id === 'vault')!
     assert.equal(resourceObservation.status, 'ready')
