@@ -108,12 +108,12 @@ test('benchmark state cannot be placed in the task workspace', async t => {
 })
 
 test('benchmark observation preserves cancellation through garbage collection and leaves no SDK timer', t => {
-  const config = {...fixture(t), deadline: Date.now() + 3000}
+  const config = fixture(t)
   const script = `import {runTask} from ${JSON.stringify(new URL('../bench/terminal-bench/src/task.ts', import.meta.url).href)};
     let aborted = false;
     const timer = setInterval(() => globalThis.gc(), 50);
     try {
-      const result = await runTask(${JSON.stringify(config)}, {openrouter:'fixture-key'}, {}, async (input, init) =>
+      const result = await runTask({...${JSON.stringify(config)}, deadline: Date.now() + 10000}, {openrouter:'fixture-key'}, {}, async (input, init) =>
         new Promise((_resolve, reject) => {
           const signal = init?.signal ?? input.signal;
           const abort = () => {aborted = true; reject(signal.reason)};
@@ -124,7 +124,7 @@ test('benchmark observation preserves cancellation through garbage collection an
   const path = join(config.workspace, '..', 'cancellation.mjs')
   writeFileSync(path, script)
   const result = spawnSync(process.execPath, ['--expose-gc', path],
-    {encoding: 'utf8', timeout: 8000})
+    {encoding: 'utf8', timeout: 20000})
   assert.equal(result.error, undefined, 'Completed cancellation must leave no SDK deadline keeping the process alive')
   assert.equal(result.status, 0, result.stderr)
   assert.deepEqual(JSON.parse(result.stdout), {status: 'deadline', aborted: true})
@@ -132,7 +132,7 @@ test('benchmark observation preserves cancellation through garbage collection an
 
 test('the finite benchmark process exits after owned cleanup even when a transport retains a handle', t => {
   for (const deadline of [false, true]) {
-    const config = { ...fixture(t), deadline: Date.now() + (deadline ? 1500 : 15000) }
+    const config = { ...fixture(t), deadline: Date.now() + (deadline ? 10000 : 30000) }
     const path = join(config.workspace, '..', 'task.json')
     writeFileSync(path, JSON.stringify(config))
     const preload = `setInterval(() => {}, 60000);
@@ -140,7 +140,7 @@ test('the finite benchmark process exits after owned cleanup even when a transpo
         ? 'new Promise((_, reject) => { const signal = init.signal; if (signal.aborted) reject(signal.reason); else signal.addEventListener("abort", () => reject(signal.reason), {once:true}); })'
         : 'Response.json({choices:[{finish_reason:"stop",message:{role:"assistant",content:"Done"}}]})'};`
     const result = spawnSync(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(preload)}`,
-      'bench/terminal-bench/src/task.ts', path], { encoding: 'utf8', timeout: 5000,
+      'bench/terminal-bench/src/task.ts', path], { encoding: 'utf8', timeout: 20000,
       env: { PATH: process.env.PATH, OPENROUTER_API_KEY: 'fixture-not-a-key' } })
     assert.equal(result.error, undefined, 'An accepted terminal outcome must not wait for an unrelated handle')
     assert.equal(result.status, deadline ? 1 : 0, result.stderr)

@@ -424,6 +424,8 @@ do not prove real mail delivery or perform legacy receiving-domain cutover.
 Account mail execution (2026-10-06): `berry/account-mail@1` supplies ordinary
 MailResources through the existing account enrollment credential collaborator.
 Its Tool is installation-relative (`cloud-mail.mail` in the default assembly).
+Mail's provider-facing function label is separately qualified for model API
+grammar; it does not replace the original binding identity or grant address.
 Cloud owns account correspondence and its shared provider dispatch journal;
 the machine retains per-consumer cursors and input admission through existing
 Mail, State, Endpoint and History. Installation, Cloud read/send permissions and

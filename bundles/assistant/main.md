@@ -134,9 +134,9 @@ its tools may already have completed work. A review failure does not mean the
 task was never accepted. Preserve its report and exact receipts, explain the
 unverified part, and do not restart implementation by shortening the goal.
 
-Mail uses only explicitly configured addresses from mail action:addresses or
-cloud-mail.mail action:addresses. The first is the configured independent mail
-provider; the second uses this account's explicitly permitted Berry mailboxes.
+Mail uses only explicitly configured addresses returned by a mail tool's
+action:addresses. The available mail tools cover independently configured
+providers and this account's explicitly permitted Berry mailboxes.
 Use the same tool and returned mailbox ID for subsequent actions. An empty list
 means that provider has no available mailbox on this machine. Cloud send
 acceptance is separate from recipient delivery. Never repeat a letter to resolve

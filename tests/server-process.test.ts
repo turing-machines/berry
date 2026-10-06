@@ -46,7 +46,7 @@ async function launch(t: TestContext, args: string[], environment: NodeJS.Proces
     const response = await fetch(`${address.url}/ports/${encodeURIComponent(id)}/events?after=${after}`, {
       headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(5000),
     })
-    let buffer = ''
+    let buffer = '', last: unknown
     const decoder = new TextDecoder()
     for await (const chunk of response.body!) {
       buffer += decoder.decode(chunk, { stream: true })
@@ -55,10 +55,11 @@ async function launch(t: TestContext, args: string[], environment: NodeJS.Proces
         const block = buffer.slice(0, index)
         buffer = buffer.slice(index + 2)
         const page = JSON.parse(block.split('\n').find(line => line.startsWith('data: '))!.slice(6))
+        last = page
         if (until(page)) return page
       }
     }
-    throw new Error('Server closed before expected observation')
+    throw new Error(`Server closed before expected observation: ${JSON.stringify(last)}`)
   }
   return { ...address, child, exited, request, observe }
 }

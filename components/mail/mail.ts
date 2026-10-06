@@ -17,6 +17,11 @@ const definition: ToolDefinition = {name: 'mail', description: 'Use host-configu
     recipient: recipientSchema,
     after: {type: 'string', description: 'Optional existing provider message ID establishing the initial coverage boundary. Only used when this mailbox/recipient has no retained cursor. Omit to receive the available backlog, up to 500 messages per complete scan. Later calls must omit it or repeat the exact initial boundary.'},
   }, required: ['action'], additionalProperties: false}, output: {type: 'object'}}
+
+// A provider-facing function label is not an installation/grant address. Keep
+// original valid labels; qualify other installations without lossy replacement.
+const declaredDefinition = (id: string): ToolDefinition => ({...definition,
+  name: /^[a-zA-Z0-9_-]{1,64}$/.test(id) ? id : `mail_${address(id).slice(7, 39)}`})
 type Input = Letter & {action: string; mailbox?: string; id?: string; recipient?: Recipient; after?: string}
 
 // Scoped views share the original mailbox owner and its admission queue. Their
@@ -33,7 +38,7 @@ export class Mail {
   scope(id: string, connections: readonly string[]): Binding {
     const held = Object.freeze([...connections]), boxes = this.#boxes
     if (!id || !held.length || new Set(held).size !== held.length || held.some(name => !boxes.has(name))) throw new Error('Mail scope requires distinct configured mailbox IDs')
-    const scoped = {...definition, name: id, description: definition.description + ' This capability is limited to these mailbox IDs: ' + held.join(', ') + '. A receive recipient must fit the calling execution\'s own resource grants; this view grants no wider delegation authority.'}
+    const scoped = {...declaredDefinition(id), description: definition.description + ' This capability is limited to these mailbox IDs: ' + held.join(', ') + '. A receive recipient must fit the calling execution\'s own resource grants; this view grants no wider delegation authority.'}
     return {id, version: address({implementation: 'mail-scope-v1', definition: scoped, mailboxes: held.map(name => boxes.get(name)!.version)}), tool: {definition: scoped,
       execute: async (value, call) => {
         validateInput(scoped, value)
@@ -62,8 +67,8 @@ export class Mail {
     if (boxes.size !== mailboxes.length || boxes.size > 16) throw new Error('Configure at most 16 unique mailboxes')
     this.#access = access
     this.#boxes = boxes
-    const declared = {...definition, name: installation}
-    this.binding = {id: declared.name, version: address({implementation: 'mail-v1', definition: declared, mailboxes: mailboxes.map(box => box.version)}), tool: {definition: declared,
+    const declared = declaredDefinition(installation)
+    this.binding = {id: installation, version: address({implementation: 'mail-v1', definition: declared, mailboxes: mailboxes.map(box => box.version)}), tool: {definition: declared,
       execute: this.execute.bind(this),
     }}
   }
