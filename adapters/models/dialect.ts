@@ -1,7 +1,18 @@
 import type { Schema } from '../../machine/control/tool-definition.ts'
 import type { Json } from '../../machine/memory/value.ts'
+import {isObject, hasKeys} from '../../utils/object.ts'
 
 export type ToolCodec = Readonly<{ schema: Schema; decode(value: Json): Json }>
+
+/** Preserve a root alternative schema inside a reversible object parameter. */
+export function objectToolCodec(schema: Schema): ToolCodec {
+  if (!['anyOf', 'oneOf', 'allOf', 'enum', 'const', 'not'].some(key => key in schema)) return {schema, decode: value => value}
+  return {schema: {type: 'object', properties: {input: schema}, required: ['input'], additionalProperties: false},
+    decode(value) {
+      if (!isObject(value) || !hasKeys(value, ['input'])) throw new Error('This tool requires its complete declared argument under input, without additional envelope fields')
+      return value.input!
+    }}
+}
 
 export interface TextDecoder {
   readonly value: string

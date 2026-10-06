@@ -33,7 +33,8 @@ export class CloudClassification extends ClassificationResource {
   override get admission(): Json {
     return {...textInputPolicy, request_maximum: textInputCapacity(this.#profile.inputTokens),
       question_maximum: textInputCapacity(this.#profile.contextTokens), funding: 'current-account-period',
-      reservation: {input: this.#profile.inputTokens, output: this.#profile.outputTokens, basis: 'verified-full-native-ceilings'},
+      reservation: {input: this.#profile.inputTokens, output: this.#profile.outputTokens, basis: this.#profile.reservation === 'estimated-tokens-v1'
+        ? 'server-estimated-input-with-bounded-company-coverage' : 'verified-full-native-ceilings'},
       includes: 'Complete shared state, instructions and every criterion. Local byte capacity is a planning estimate, never billing authority.',
       recovery: 'Read the original Cloud operation; missing output never permits another classification.'}
   }

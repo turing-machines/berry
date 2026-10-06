@@ -1,5 +1,6 @@
 import {GatewayClient, GatewayFailure, type GenerationProfile, type ChatSubmission, type Replay, type OperationPage} from '@berry/cloud-client/gateway'
 import {ResponsesStream} from '@berry/cloud-client/responses'
+import {ChatStream, readChatInput} from '@berry/cloud-client/chat'
 import {GenerationResource, type ModelAccess} from '../../machine/models/resource.ts'
 import type {GenerationDescriptor} from '../../machine/models/descriptor.ts'
 import {readGeneration, type GenerationInput, type GenerationResult} from '../../machine/models/generation.ts'
@@ -14,8 +15,9 @@ import {modelJson} from './json-text.ts'
 import {normalizeUsage} from './usage.ts'
 import {MediaType} from '../../utils/media-type.ts'
 import {cloudSubmission} from './cloud-operation.ts'
+import {objectToolCodec} from './dialect.ts'
 
-type Prepared = Readonly<{serviceRevision: string; input: string; tools: readonly ToolDefinition[]; output?: Schema}>
+type Prepared = Readonly<{serviceRevision: string; input: string; tools: readonly ToolDefinition[]; output?: Schema; toolCodec?: 'object-root-v1'}>
 
 function textContent(value: Json): string {
   const media = modelContent(value)
@@ -25,16 +27,17 @@ function textContent(value: Json): string {
     return part.text
   }).join('\n')
 }
-function imageContent(value: Json): Json {
+function imageContent(value: Json, chat = false): Json {
   const media = modelContent(value)
   if (!media) return inputText(value)
   return media.parts.map(part => {
-    if ('text' in part) return {type: 'input_text', text: part.text}
+    if ('text' in part) return {type: chat ? 'text' : 'input_text', text: part.text}
     const mime = new MediaType(part.mediaType)
     if (!('raw' in part) || Object.keys(mime.parameters).length || !['image/png', 'image/jpeg', 'image/webp'].includes(mime.essence)) {
       throw new Error('This Cloud profile requires immutable inline PNG, JPEG or WebP image bytes without MIME parameters; URLs and other media cannot be counted as the same retained input')
     }
-    return {type: 'input_image', image_url: mime.dataURL(part.raw), detail: 'auto'}
+    return chat ? {type: 'image_url', image_url: {url: mime.dataURL(part.raw), detail: 'auto'}}
+      : {type: 'input_image', image_url: mime.dataURL(part.raw), detail: 'auto'}
   })
 }
 
@@ -45,8 +48,9 @@ export class CloudGeneration extends GenerationResource {
   readonly #client: GatewayClient
   readonly #profile: GenerationProfile
   readonly #active: boolean
-  get #stream() {return this.#profile.profile === 'berry-cloud-responses-stream-v1'}
-  get #expanded() {return this.#stream || this.#profile.profile === 'berry-cloud-responses-request-v1'}
+  get #responses() {return this.#profile.profile.startsWith('berry-cloud-responses-')}
+  get #stream() {return ['berry-cloud-responses-stream-v1', 'berry-cloud-chat-stream-v1'].includes(this.#profile.profile)}
+  get #expanded() {return this.#stream || ['berry-cloud-responses-request-v1', 'berry-cloud-chat-request-v1'].includes(this.#profile.profile)}
   constructor(descriptor: GenerationDescriptor, profile: GenerationProfile, client: GatewayClient, access: ModelAccess, active: boolean) {
     super(descriptor, access)
     this.#profile = profile; this.#client = client; this.#active = active
@@ -55,7 +59,8 @@ export class CloudGeneration extends GenerationResource {
     return !this.#active ? 'This Cloud model profile is retained for recovery. Refresh Cloud models and reopen the machine to select an available profile.' : undefined
   }
   override get admission(): Json {
-    return {funding: 'current-account-period', inputReservation: this.#profile.profile !== 'berry-cloud-text-v1' ? 'supplier-counted-native-input' : 'verified-full-context-ceiling',
+    return {funding: 'current-account-period', inputReservation: this.#profile.reservation === 'estimated-tokens-v1'
+      ? 'server-estimated-input-with-bounded-company-coverage' : this.#responses ? 'supplier-counted-native-input' : 'verified-full-context-ceiling',
       inputTokens: this.#profile.contextTokens, outputTokens: this.#profile.outputTokens,
       recovery: 'Read the original Cloud operation; missing output never permits resubmission.'}
   }
@@ -67,8 +72,8 @@ export class CloudGeneration extends GenerationResource {
     if (input.tools.length > (this.#expanded ? 128 : 32) || input.tools.length && !this.#profile.tools || input.output && !this.#profile.structuredOutput) throw new Error('Unsupported Cloud generation capability')
     const choice = readToolChoice(input.toolChoice, input.tools)
     if (typeof choice !== 'string') throw new Error('This Cloud profile supports auto and none tool choice only')
-    const responses = this.#profile.profile !== 'berry-cloud-text-v1'
-    const messages = chatMessages(input, outputInstructions(input.instructions, input.output && outputSchema(input.output)), this.#expanded ? imageContent : textContent, turn => {
+    const responses = this.#responses
+    const messages = chatMessages(input, outputInstructions(input.instructions, input.output && outputSchema(input.output)), this.#expanded ? value => imageContent(value, !responses) : textContent, turn => {
       if (responses) {
         const original = turn.response.continuation
         if (!Array.isArray(original)) throw new Error('Cloud Responses continuation requires its original output items')
@@ -92,18 +97,24 @@ export class CloudGeneration extends GenerationResource {
       ...(settings.temperature === undefined ? {} : {temperature: settings.temperature}),
       ...(input.tools.length ? {tools: input.tools.map(tool => {
         if (!/^[a-zA-Z0-9_-]{1,64}$/.test(tool.name)) throw new Error('Tool name is not supported by this Cloud profile')
-        const declaration = {name: tool.name, description: tool.description, parameters: toolSchema(tool), strict: false}
+        const schema = toolSchema(tool)
+        const declaration = {name: tool.name, description: tool.description,
+          parameters: this.#expanded && !responses ? objectToolCodec(schema).schema : schema, strict: false}
         return responses ? {type: 'function', ...declaration} : {type: 'function', function: declaration}
       }), ...(choice === 'auto' ? {} : {tool_choice: choice})} : {})}
     const source = JSON.stringify(body)
     if (nativeInput.length > (this.#expanded ? 512 : 128) || Buffer.byteLength(source) > (this.#expanded ? 786432 : 24576)) throw new Error(this.#expanded
-      ? 'Cloud Responses requests allow at most 512 input items and 768 KiB of complete input, including images and tools; reduce the input before preparing another request'
+      ? 'Cloud generation requests allow at most 512 input items and 768 KiB of complete input, including images and tools; reduce the input before preparing another request'
       : 'Cloud text requests allow at most 128 input items and 24 KiB of complete input; select a smaller context before preparing another request')
-    return immutable({serviceRevision: this.#profile.revision, input: source, tools: input.tools, ...(input.output === undefined ? {} : {output: input.output})})
+    if (this.#expanded && !responses) readChatInput(source, {stream: this.#stream, outputTokens: this.#profile.outputTokens,
+      tools: this.#profile.tools, structuredOutput: this.#profile.structuredOutput})
+    return immutable({serviceRevision: this.#profile.revision, input: source, tools: input.tools,
+      ...(this.#expanded && !responses ? {toolCodec: 'object-root-v1'} : {}), ...(input.output === undefined ? {} : {output: input.output})})
   }
   #request(args: unknown, callId: string): {prepared: Prepared; submission: ChatSubmission} {
     const prepared = immutable(args) as Prepared
-    if (!isObject(prepared) || !hasKeys(prepared, ['serviceRevision', 'input', 'tools'], ['output'])
+    if (!isObject(prepared) || !hasKeys(prepared, ['serviceRevision', 'input', 'tools'], ['output', 'toolCodec'])
+      || prepared.toolCodec !== undefined && prepared.toolCodec !== 'object-root-v1'
       || prepared.serviceRevision !== this.#profile.revision || typeof prepared.input !== 'string' || !Array.isArray(prepared.tools)) throw new Error('Invalid retained Cloud model request')
     // The globally scoped machine call ID survives process loss. UUIDv8 carries
     // this deterministic mapping; no additional mutable execution index exists.
@@ -135,7 +146,7 @@ export class CloudGeneration extends GenerationResource {
   }
   #observe(call: Parameters<Tool['execute']>[1]) {
     if (!this.#stream) return undefined
-    const decoder = new ResponsesStream()
+    const decoder = this.#responses ? new ResponsesStream() : new ChatStream()
     let format: string | undefined
     return {decoder, observe: async (page: OperationPage) => {
       for (const observation of page.observations) {
@@ -148,11 +159,11 @@ export class CloudGeneration extends GenerationResource {
         // writing History for every token. Journal boundaries survive reconnect;
         // native sequence bounds identify the same text on every replay.
         const sequence = deltas.length === 1 ? String(deltas[0]!.sequence) : `${deltas[0]!.sequence}-${deltas.at(-1)!.sequence}`
-        await call.port?.emit({id: `${call.id}/responses/${sequence}`, kind: 'message', content: deltas.map(delta => delta.text).join('')})
+        await call.port?.emit({id: `${call.id}/${this.#responses ? 'responses' : 'chat'}/${sequence}`, kind: 'message', content: deltas.map(delta => delta.text).join('')})
       }
     }}
   }
-  #result(request: Prepared, replay: Replay, stream?: ResponsesStream): ToolResult | undefined {
+  #result(request: Prepared, replay: Replay, stream?: ResponsesStream | ChatStream): ToolResult | undefined {
     if (replay.state === 'cancelled') return {isError: true, content: {error: 'Cloud cancelled this operation before dispatch.', receipt: replay.page as unknown as Json}}
     if (replay.state !== 'complete' || replay.format !== 'json' && !(this.#stream && replay.format === 'sse')) return undefined
     // Ordered observations retain the exact bytes once, independently of parsing
@@ -160,29 +171,34 @@ export class CloudGeneration extends GenerationResource {
     const {observations: _pageObservations, ...receipt} = replay.page!
     const evidence = {receipt, providerId: replay.providerId, observations: replay.observations} as unknown as Json
     if (!replay.success) return {isError: true, content: {error: 'Cloud retained a complete supplier error. No replacement request was sent.', evidence}}
+    let body: unknown
     if (this.#stream) {
       if (!stream?.finish() || stream.providerId !== replay.providerId) return undefined
-      return this.#responsesResult(request, stream.terminal, replay.providerId, evidence)
+      body = stream.terminal
+    } else {
+      try {body = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(replay.body))} catch {return undefined}
     }
-    let body: unknown
-    try {body = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(replay.body))} catch {return undefined}
-    if (this.#profile.profile !== 'berry-cloud-text-v1') return this.#responsesResult(request, body, replay.providerId, evidence)
-    if (!isObject(body) || body.model !== this.#profile.model || !Array.isArray(body.choices) || body.choices.length !== 1) return undefined
+    if (this.#responses) return this.#responsesResult(request, body, replay.providerId, evidence)
+    if (!isObject(body) || body.id !== replay.providerId || body.model !== this.#profile.model || !Array.isArray(body.choices) || body.choices.length !== 1) return undefined
     const choice = body.choices[0]
     if (!isObject(choice) || !isObject(choice.message) || choice.message.role !== 'assistant' || typeof choice.finish_reason !== 'string') return undefined
     const message = choice.message
     if (message.content !== null && typeof message.content !== 'string') return undefined
-    let text = message.content ?? ''
+    if (message.refusal !== undefined && message.refusal !== null && typeof message.refusal !== 'string') return undefined
+    let text = (message.content ?? '') + (message.refusal ?? '')
     const status: GenerationResult['status'] = message.refusal || choice.finish_reason === 'content_filter' ? 'refused'
       : choice.finish_reason === 'stop' ? 'completed' : choice.finish_reason === 'tool_calls' ? 'tool_calls' : 'incomplete'
     const calls: GenerationResult['calls'][number][] = [], wire: Json[] = []
     if (status === 'tool_calls') {
-      if (!Array.isArray(message.tool_calls) || !message.tool_calls.length || message.tool_calls.length > 32) return undefined
+      if (!Array.isArray(message.tool_calls) || !message.tool_calls.length || message.tool_calls.length > (this.#expanded ? 128 : 32)) return undefined
       for (const native of message.tool_calls) {
         if (!isObject(native) || native.type !== 'function' || typeof native.id !== 'string' || !isObject(native.function)
           || typeof native.function.name !== 'string' || typeof native.function.arguments !== 'string') return undefined
         const name = native.function.name, args = native.function.arguments
-        calls.push(toolCall(native.id, name, request.tools, () => modelJson(args)))
+        calls.push(toolCall(native.id, name, request.tools, () => {
+          const declared = request.tools.find(tool => tool.name === name)
+          return request.toolCodec && declared ? objectToolCodec(toolSchema(declared)).decode(modelJson(args)) : modelJson(args)
+        }))
         wire.push({id: native.id, type: 'function', function: {name, arguments: args}})
       }
     } else if (status === 'completed' && Array.isArray(message.tool_calls) && message.tool_calls.length) return undefined
