@@ -408,6 +408,19 @@ own only genuinely different payment/custody/transport primitives. Read
 implemented scope and acceptance limits. A shared mobile build is not proof of
 independent mobile authentication or storefront payment acceptance.
 
+Account mail settings (2026-10-06): an issued mailbox belongs to the account;
+machines receive explicit Read/Send access and agents retain ordinary machine
+grants. Read docs/MAIL.md and docs/MAIL_UI_RESEARCH_2026_10_06.md before extending
+the shared Account → Email screen. The existing account channel uses the public
+Cloud metadata codec, State for one exact pending mutation, and Secrets for
+session custody. Refresh never writes; resume retains the original identity and
+revision; dismissal cannot undo an already accepted Cloud effect. Keep drafts
+separate from server observations and require review after a conflicting change.
+Platform checkboxes own actual keyboard/checked semantics; no second session,
+grant or mail execution manager is introduced. Reserved addresses explicitly
+report delivery not connected. The packaged controlled peer and database tests
+do not prove real mail delivery or perform legacy receiving-domain cutover.
+
 Cloud project boundary (2026-10-04): Berry Cloud lives in the private `cloud/`
 submodule, backed by `turing-machines/berry-cloud`. Use the product name Berry
 Cloud and the repository name berry-cloud without generational suffixes or a

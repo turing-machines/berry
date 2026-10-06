@@ -15,7 +15,7 @@ export async function snapshot(root: string, destination: string): Promise<Snaps
   const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8').catch(error => {if (error.code === 'ENOENT') return '{}'; throw error}))
   const cloudClient = manifest.dependencies?.['@berry/cloud-client'] === 'file:cloud/client'
   const clientFiles = cloudClient ? ['package.json', 'native-login.js', 'native-login.d.ts',
-    'gateway.js', 'gateway.d.ts', 'operation.js', 'operation.d.ts', 'README.md'].map(name => 'cloud/client/' + name) : []
+    'gateway.js', 'gateway.d.ts', 'operation.js', 'operation.d.ts', 'mailboxes.js', 'mailboxes.d.ts', 'README.md'].map(name => 'cloud/client/' + name) : []
   names.push(...clientFiles)
   const files: Record<string, string> = {}
   const commit = execFileSync('git', ['rev-parse', 'HEAD'], {cwd: root, encoding: 'utf8'}).trim()

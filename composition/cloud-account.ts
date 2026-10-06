@@ -1,4 +1,5 @@
 import {randomBytes, randomUUID} from 'node:crypto'
+import {readMailDirectory, readMailbox, readMailboxAccess, type MailDirectory} from '@berry/cloud-client/mailboxes'
 import {GatewayClient, readModelProfile, type ModelProfile} from '@berry/cloud-client/gateway'
 import type {CredentialStoreSelection, ManagedCredential, ManagedCredentials, SecretsSnapshot} from '../machine/secrets.ts'
 import {address, encode, type Json} from '../machine/memory/value.ts'
@@ -61,7 +62,8 @@ type Models = {connection: string; accountId: string | null; enrollmentId: strin
 class ConnectionRefusal extends Error {}
 class CloudFailure extends Error {
   readonly status: number
-  constructor(status: number) {super(status === 401 ? 'Sign in again to restore account access.' : 'Cloud did not confirm the request. The saved operation is retained; resume it when access returns.'); this.status = status}
+  readonly confirmedRefusal: boolean
+  constructor(status: number, detail?: string) {super(status === 401 ? 'Sign in again to restore account access.' : detail ?? 'Cloud did not confirm the request. The saved operation is retained; resume it when access returns.'); this.status = status; this.confirmedRefusal = detail !== undefined}
 }
 const uuid = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value)
 const key = (value: unknown) => isObject(value) && typeof value.secret === 'string' && /^[A-Za-z0-9_-]{43}$/.test(value.secret)
@@ -93,6 +95,9 @@ export class CloudAccount implements HostChannel, ModelProvider {
   #catalog: Json = null
   #billing: Json = null
   #periods: Json = []
+  #mail: {directory: MailDirectory; machines: {id: string; kind: 'local' | 'hosted'}[]; thisMachineId: string} | null = null
+  #mailFresh = false
+  #mailMessage = ''
   #inventory: ModelInventory = readModelInventory({models: [], preference: []})
   #models: Models | undefined
   #scope: Identity | undefined
@@ -218,8 +223,113 @@ export class CloudAccount implements HostChannel, ModelProvider {
     try {response = await fetch(this.#origin + path, {method, redirect: 'error', signal: AbortSignal.any([this.#stop.signal, AbortSignal.timeout(15000)]),
       headers: {origin: this.#origin, authorization: `Bearer ${session}`, ...(input === undefined ? {} : {'content-type': 'application/json'})}, ...(input === undefined ? {} : {body: JSON.stringify(input)})})}
     catch {throw new CloudFailure(0)}
-    if (!response.ok) {await response.body?.cancel(); throw new CloudFailure(response.status)}
-    return responseBody(response)
+    if (!response.ok) {
+      let detail: string | undefined
+      if (path.startsWith('/api/mailboxes')) {
+        try {
+          const value = await responseBody(response, 4096)
+          const statuses: Record<string, number> = {invalid: 400, absent: 404, conflict: 409, capacity: 429, state: 409}
+          if (isObject(value) && isObject(value.error) && statuses[String(value.error.code)] === response.status
+            && typeof value.error.message === 'string' && value.error.message.length <= 512 && !/[\u0000-\u001f]/.test(value.error.message)) detail = value.error.message
+        } catch { /* An unreadable refusal does not establish the result of a saved mutation. */ }
+      } else await response.body?.cancel()
+      throw new CloudFailure(response.status, detail)
+    }
+    return responseBody(response, path.startsWith('/api/mailboxes') ? 524288 : 262144)
+  }
+
+  async #refreshMail(): Promise<void> {
+    this.#mailFresh = false
+    const held = await this.#load(), identity = (await this.#identity()).value
+    if (!held?.value.session || held.value.disconnecting || !identity.accountId) throw new ConnectionRefusal('Sign in before managing email')
+    const directory = readMailDirectory(await this.#request('/api/mailboxes', held.value.session), identity.accountId)
+    const machines: {id: string; kind: 'local' | 'hosted'}[] = []
+    let after: string | undefined
+    for (let page = 0; page < 3; page++) {
+      const values = await this.#request('/api/machines' + (after ? '?after=' + after : ''), held.value.session)
+      if (!Array.isArray(values) || values.length > 50) throw new ConnectionRefusal('Cloud returned an invalid machine list; refresh email settings')
+      for (const value of values) {
+        if (!isObject(value) || !uuid(value.id) || value.accountId !== identity.accountId || !['local', 'hosted'].includes(String(value.kind))
+          || machines.some(machine => machine.id === value.id) || machines.length >= 100) throw new ConnectionRefusal('Cloud machine ownership could not be confirmed')
+        machines.push({id: value.id, kind: value.kind as 'local' | 'hosted'})
+      }
+      if (values.length < 50) break
+      after = machines.at(-1)!.id
+    }
+    if (directory.access.some(permission => !machines.some(machine => machine.id === permission.machineId))) {
+      throw new ConnectionRefusal('The account machine list changed while loading email access; refresh it')
+    }
+    this.#mail = {directory, machines, thisMachineId: identity.machineId}
+    this.#mailFresh = true; this.#mailMessage = ''
+  }
+
+  async #mailAction(input: Record<string, Json>): Promise<void> {
+    if (input.action === 'mail-refresh') {
+      if (!hasKeys(input, ['action'])) throw new ConnectionRefusal('Refresh email without mutation fields')
+      await this.#refreshMail(); return
+    }
+    const held = await this.#load(), identity = (await this.#identity()).value
+    if (!held?.value.session || held.value.disconnecting || !identity.accountId) throw new ConnectionRefusal('Sign in before managing email')
+    let saved = await this.#host.state.get('account', 'mail-request')
+    if (input.action === 'mail-resume' || input.action === 'mail-dismiss') {
+      if (!hasKeys(input, ['action', 'requestId']) || !isObject(saved.value) || saved.value.requestId !== input.requestId) {
+        throw new ConnectionRefusal('The saved email request changed; refresh and inspect it')
+      }
+      if (input.action === 'mail-dismiss') {
+        await this.#host.state.set('account', 'mail-request', saved.version, null)
+        this.#mailFresh = false; this.#mailMessage = 'Saved request dismissed. This does not undo a change already accepted by Cloud. Refresh email before making another change.'
+        return
+      }
+    } else {
+      this.#validateMailRequest(input)
+      if (saved.value !== null) throw new ConnectionRefusal('Resume or dismiss the saved email request before making another change')
+      saved = await this.#host.state.set('account', 'mail-request', saved.version, {requestId: randomUUID(), accountId: identity.accountId, input})
+    }
+    const proposal = saved.value
+    if (!isObject(proposal) || !uuid(proposal.requestId) || proposal.accountId !== identity.accountId || !isObject(proposal.input)) {
+      throw new ConnectionRefusal('The saved email request does not match this account')
+    }
+    const request = proposal.input
+    this.#validateMailRequest(request)
+    let path: string, body: Json, method = 'POST'
+    if (request.action === 'mail-default' && hasKeys(request, ['action'])) {path = '/api/mailboxes/default'; body = {}}
+    else if (request.action === 'mail-create' && hasKeys(request, ['action', 'id']) && uuid(request.id)) {path = '/api/mailboxes'; body = {id: request.id}}
+    else if (request.action === 'mail-rename' && uuid(request.id) && hasKeys(request, ['action', 'id', 'expectedRevision', 'handle'])) {
+      path = `/api/mailboxes/${request.id}/name`; body = {expectedRevision: request.expectedRevision!, handle: request.handle!}
+    } else if (request.action === 'mail-access' && uuid(request.id) && uuid(request.machineId) && hasKeys(request, ['action', 'id', 'machineId', 'expectedRevision', 'mode'])) {
+      path = `/api/mailboxes/${request.id}/access/${request.machineId}`; method = 'PUT'; body = {expectedRevision: request.expectedRevision!, mode: request.mode!}
+    } else throw new ConnectionRefusal('The saved email request is invalid; inspect it before dismissing')
+    this.#mailFresh = false
+    try {
+      const result = await this.#request(path, held.value.session, method, body, held.observed)
+      if (request.action === 'mail-access') {
+        const permission = readMailboxAccess(result)
+        if (permission.mailboxId !== request.id || permission.machineId !== request.machineId || permission.mode !== request.mode) throw new CloudFailure(0)
+      } else {
+        const box = readMailbox(result, identity.accountId)
+        if (request.action === 'mail-default' ? !box.isDefault : box.id !== request.id || request.action === 'mail-rename' && box.handle !== request.handle) throw new CloudFailure(0)
+      }
+    } catch (error) {
+      if (input.action !== 'mail-resume' && error instanceof CloudFailure && error.confirmedRefusal && [400, 404, 409, 429].includes(error.status)) {
+        await this.#host.state.set('account', 'mail-request', saved.version, null)
+      }
+      throw error
+    }
+    await this.#host.state.set('account', 'mail-request', saved.version, null)
+    try {await this.#refreshMail(); this.#mailMessage = 'Email settings saved.'}
+    catch {this.#mailMessage = 'The change was confirmed, but the latest email settings could not be loaded. Refresh email.'}
+  }
+  #validateMailRequest(input: Record<string, Json>): void {
+    const fields: Record<string, string[]> = {'mail-default': ['action'], 'mail-create': ['action', 'id'],
+      'mail-rename': ['action', 'id', 'expectedRevision', 'handle'], 'mail-access': ['action', 'id', 'machineId', 'expectedRevision', 'mode']}
+    const expected = fields[String(input.action)]
+    if (!expected || !hasKeys(input, expected) || input.action !== 'mail-default' && !uuid(input.id)
+      || ['mail-rename', 'mail-access'].includes(String(input.action)) && (typeof input.expectedRevision !== 'string'
+        || !/^(0|[1-9][0-9]{0,18})$/.test(input.expectedRevision) || BigInt(input.expectedRevision) > 9223372036854775807n)
+      || input.action === 'mail-rename' && (input.expectedRevision === '0' || typeof input.handle !== 'string' || !/^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$/.test(input.handle))
+      || input.action === 'mail-access' && (!uuid(input.machineId) || !['none', 'read', 'send', 'read-send'].includes(String(input.mode)))) {
+      throw new ConnectionRefusal('Use a mailbox name of 3–32 lowercase letters, digits or internal hyphens, and the latest observed permission or address revision.')
+    }
   }
   async #authenticate(input: Record<string, Json>) {
     const action = input.action
@@ -385,6 +495,7 @@ export class CloudAccount implements HostChannel, ModelProvider {
     await this.#save({...held.value, session: null, credential: null, pending: null, disconnecting: false}, held.observed)
     this.#phase = 'signed-out'; this.#quotas = []; this.#message = 'Disconnected. Your local machine, history and account allowances are retained.'
     this.#profile = null; this.#catalog = null; this.#billing = null
+    this.#mail = null; this.#mailFresh = false; this.#mailMessage = ''
   }
   async read(signal: AbortSignal): Promise<Json> {
     signal.throwIfAborted()
@@ -403,6 +514,7 @@ export class CloudAccount implements HostChannel, ModelProvider {
     } catch {phase = 'unavailable'; message = 'Credential custody is unavailable. Restore or inspect the saved reference in Secrets.'}
     const models = (await this.#readModels(identity)).value
     const pendingPurchase = (await this.#host.state.get('account', 'purchase')).value
+    const pendingMail = (await this.#host.state.get('account', 'mail-request')).value
     return {contract: 'berry-cloud-account-v1', origin: this.#origin, secret: this.#secret, machineId: this.#host.machineId,
       phase, message, busy: this.#busy, email: identity.email, accountId: identity.accountId, enrollmentId: identity.enrollmentId,
       expiresAt: credential?.expiresAt ?? null, revision: credential?.revision ?? null, verifiedAt: this.#verifiedAt,
@@ -410,6 +522,7 @@ export class CloudAccount implements HostChannel, ModelProvider {
         reopenRequired: encode(models.active) !== encode(this.#models?.active ?? [])},
       profile: phase === 'connected' ? this.#profile : null, catalog: phase === 'connected' ? this.#catalog : null,
       billing: phase === 'connected' ? this.#billing : null,
+      mail: phase === 'connected' ? {data: this.#mail, fresh: this.#mailFresh, message: this.#mailMessage, pending: pendingMail} : null,
       periods: phase === 'connected' ? this.#periods : [], pendingPurchase,
       quotas: phase === 'connected' ? this.#quotas : []}
   }
@@ -428,20 +541,27 @@ export class CloudAccount implements HostChannel, ModelProvider {
     if (['signin', 'signup', 'verify', 'reset'].includes(input.action)) {
       const fields = input.action === 'signup' ? ['action', 'email', 'password', 'name'] : input.action === 'signin' ? ['action', 'email', 'password'] : ['action', 'email']
       if (!hasKeys(input, fields)) throw new ConnectionRefusal('Unsupported account form fields')
-    } else if (!['profile', 'checkout', 'cancel-checkout', 'catalog'].includes(input.action)
+    } else if (!['profile', 'checkout', 'cancel-checkout', 'catalog', 'mail-refresh', 'mail-default', 'mail-create', 'mail-rename', 'mail-access', 'mail-resume', 'mail-dismiss'].includes(input.action)
       && (!['resume', 'refresh', 'models', 'rotate', 'disconnect'].includes(input.action) || !hasKeys(input, ['action']))) throw new ConnectionRefusal('Unsupported Cloud connection action')
     this.#busy = true
     const previousPhase = this.#phase
     try {
       if (['signin', 'signup', 'verify', 'reset'].includes(input.action)) await this.#authenticate(input)
       else if (['profile', 'checkout', 'cancel-checkout', 'catalog'].includes(input.action)) await this.#accountAction(input)
+      else if (input.action.startsWith('mail-')) {this.#mailMessage = ''; await this.#mailAction(input)}
       else if (input.action === 'disconnect') await this.#disconnect()
       else if (input.action === 'refresh') await this.#refresh()
       else if (input.action === 'models') await this.#refreshModels()
       else await this.#resume(input.action === 'rotate')
     } catch (error) {this.#phase = error instanceof CloudFailure && error.status === 401 ? 'expired'
-      : previousPhase === 'connected' && ['profile', 'checkout', 'cancel-checkout', 'catalog'].includes(input.action) ? 'connected' : 'pending'
-      this.#message = error instanceof CloudFailure || error instanceof ConnectionRefusal ? error.message : 'Connection could not be confirmed. Inspect Secrets and resume the retained operation.'}
+      : previousPhase === 'connected' && (['profile', 'checkout', 'cancel-checkout', 'catalog'].includes(input.action) || input.action.startsWith('mail-')) ? 'connected' : 'pending'
+      this.#message = error instanceof CloudFailure || error instanceof ConnectionRefusal ? error.message : input.action.startsWith('mail-')
+        ? 'Email settings could not be confirmed. Refresh to inspect the current state; any saved request remains available.'
+        : 'Connection could not be confirmed. Inspect Secrets and resume the retained operation.'
+      if (input.action.startsWith('mail-')) {
+        this.#mailMessage = input.action === 'mail-refresh' && error instanceof CloudFailure && error.status === 404
+          ? 'Email settings are not available from this account service yet. Your account remains connected.' : this.#message
+      }}
     finally {this.#busy = false}
     return this.read(signal)
   }

@@ -21,9 +21,12 @@ import {profile} from './fixtures/cloud-model.ts'
 import type {ModelProfile} from '@berry/cloud-client/gateway'
 import {modelBindingVersion} from '../machine/models/resource.ts'
 
+import {MailDirectoryPeer} from './fixtures/mail-directory.ts'
+import type {MailSettings} from '../clients/shared/mail.ts'
+
 const signal = () => AbortSignal.timeout(10000)
 type View = {phase: string; message: string; busy: boolean; browserURL: string | null; enrollmentId: string; revision: string | null; accountId: string | null;
-  models: {available: number; applied: number; reopenRequired: boolean}}
+  models: {available: number; applied: number; reopenRequired: boolean}; mail: MailSettings | null}
 type Credential = {id: string; machineId: string; accountId: string; revision: string; expiresAt: string; revokedAt: string | null; sessionBound: boolean}
 
 async function fixture(t: {after(fn: () => Promise<void>): void}) {
@@ -35,6 +38,7 @@ async function fixture(t: {after(fn: () => Promise<void>): void}) {
     enrollment: null as Credential | null, machineKey: '', drop: '', grants: 0, failLogout: false, failWrite: false,
     login: null as URL | null, proposals: [] as unknown[], errors: [] as unknown[], logouts: 0, usedCodes: new Set<string>(),
     models: [profile] as ModelProfile[], discoveries: 0, discoveryAccount: '', profileName: 'Fixture person', forms: [] as unknown[], purchases: [] as {id: string; priceId: string}[]}
+  const mail = new MailDirectoryPeer(state.accountId)
   const server = createServer((req, res) => {void (async () => {
     const url = new URL(req.url!, 'http://127.0.0.1'), chunks = await Array.fromAsync(req), input = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : null
     const reply = (value: unknown, status = 200) => {res.writeHead(status, {'content-type': 'application/json'}); res.end(JSON.stringify(value))}
@@ -63,6 +67,15 @@ async function fixture(t: {after(fn: () => Promise<void>): void}) {
     }
     if (url.pathname === '/api/auth/get-session') {reply(auth === state.active && !state.expires ? {user: {id: state.subject, name: state.profileName, emailVerified: true}} : null); return}
     if (auth !== state.active || state.expires) {reply({}, 401); return}
+    if (url.pathname.startsWith('/api/mailboxes') || url.pathname === '/api/machines') {
+      if (req.method !== 'GET') {
+        const saved = await host.state.get('account', 'mail-request')
+        assert.ok(saved.value && typeof saved.value === 'object' && 'input' in saved.value, 'Mail intent precedes dispatch')
+      }
+      const result = mail.handle(url.pathname, req.method!, input)
+      if (result.drop) {res.destroy(); return}
+      reply(result.body, result.status); return
+    }
     if (url.pathname === '/api/catalog') {reply({offers: [], meters: {}, checkout: [], next: null}); return}
     if (url.pathname === '/api/billing') {reply({purchases: [], mode: 'test', portal: false}); return}
     if (url.pathname === '/api/auth/update-user') {state.profileName = input.name; reply({status: true}); return}
@@ -114,8 +127,94 @@ async function fixture(t: {after(fn: () => Promise<void>): void}) {
   const login = () => send({action: 'signin', email: 'fixture@example.invalid', password: 'controlled-password'})
   const reopen = async () => {await component.close(); component = new CloudAccount(host, record); await component.start(); return read()}
   t.after(async () => {await component.close(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); store.close(); await machine.close(); await rm(directory, {recursive: true, force: true})})
-  return {read, send, login, reopen, state, store, secrets, history, host, record, machine, channel: () => component}
+  return {read, send, login, reopen, state, mail, store, secrets, history, host, record, machine, channel: () => component}
 }
+
+test('mail reads allocate nothing; names, aliases and machine permissions use the account transport', async t => {
+  const f = await fixture(t)
+  await f.login()
+  f.mail.machines.push({id: f.state.machineId, accountId: f.state.accountId, kind: 'local'})
+  const initial = await f.send({action: 'mail-refresh'})
+  assert.equal(initial.mail!.data!.thisMachineId, f.state.machineId)
+  assert.equal(initial.mail!.data!.directory.delivery, 'not-connected')
+  assert.equal(f.mail.boxes.length, 0)
+  await f.send({action: 'mail-default'})
+  const box = f.mail.boxes[0]!
+  const renamed = await f.send({action: 'mail-rename', id: box.id, expectedRevision: '1', handle: 'my-address'})
+  assert.equal(renamed.mail!.data!.directory.mailboxes[0]!.address, 'my-address@mail.example.test')
+  assert.deepEqual(renamed.mail!.data!.directory.mailboxes[0]!.aliases, [box.address])
+  await f.send({action: 'mail-access', id: box.id, machineId: f.state.machineId, expectedRevision: '0', mode: 'read-send'})
+  const revoked = await f.send({action: 'mail-access', id: box.id, machineId: f.state.machineId, expectedRevision: '1', mode: 'none'})
+  assert.equal(revoked.mail!.data!.directory.access[0]!.mode, 'none')
+  assert.equal(f.mail.boxes.length, 1)
+  assert.deepEqual(f.state.errors, [])
+})
+
+test('lost mail acknowledgements retain the original proposal through reconstruction without duplicate allocation', async t => {
+  const f = await fixture(t); await f.login()
+  const id = randomUUID(); f.mail.drop = true
+  const unknown = await f.send({action: 'mail-create', id})
+  const pending = unknown.mail!.pending!
+  assert.deepEqual(pending.input, {action: 'mail-create', id})
+  assert.equal(f.mail.boxes.length, 1)
+  await f.reopen(); await f.send({action: 'refresh'})
+  assert.deepEqual((await f.read()).mail!.pending, pending)
+  await f.send({action: 'mail-create', id: randomUUID()})
+  assert.equal(f.mail.boxes.length, 1)
+  const result = await f.send({action: 'mail-resume', requestId: pending.requestId})
+  assert.equal(result.mail!.pending, null)
+  assert.equal(result.mail!.data!.directory.mailboxes[0]!.id, id)
+  assert.equal(f.mail.boxes.length, 1)
+  assert.deepEqual(f.state.errors, [])
+})
+
+test('confirmed input refusals clear only a new proposal; uncertainty followed by conflict needs inspection', async t => {
+  const f = await fixture(t); await f.login(); await f.send({action: 'mail-default'})
+  const box = f.mail.boxes[0]!
+  const refused = await f.send({action: 'mail-rename', id: box.id, expectedRevision: '1', handle: 'support'})
+  assert.match(refused.mail!.message, /reserved/)
+  assert.equal(refused.mail!.pending, null)
+  assert.equal(refused.phase, 'connected')
+  f.mail.drop = true
+  const unknown = await f.send({action: 'mail-rename', id: box.id, expectedRevision: '1', handle: 'first-change'})
+  f.mail.handle(`/api/mailboxes/${box.id}/name`, 'POST', {expectedRevision: '2', handle: 'other-machine'})
+  const pending = unknown.mail!.pending!
+  const conflict = await f.send({action: 'mail-resume', requestId: pending.requestId})
+  assert.deepEqual(conflict.mail!.pending, pending)
+  await f.send({action: 'mail-refresh'})
+  assert.equal((await f.read()).mail!.data!.directory.mailboxes[0]!.handle, 'other-machine')
+  await f.send({action: 'mail-dismiss', requestId: pending.requestId})
+  assert.equal((await f.read()).mail!.pending, null)
+  assert.equal(f.mail.boxes[0]!.handle, 'other-machine')
+})
+
+test('unavailable and foreign mail observations do not replace retained data or break the account', async t => {
+  const f = await fixture(t); await f.login(); await f.send({action: 'mail-default'})
+  const data = (await f.read()).mail!.data
+  f.mail.foreign = true
+  const invalid = await f.send({action: 'mail-refresh'})
+  assert.equal(invalid.phase, 'connected'); assert.equal(invalid.mail!.fresh, false)
+  assert.deepEqual(invalid.mail!.data, data)
+  f.mail.unavailable = true
+  assert.match((await f.send({action: 'mail-refresh'})).mail!.message, /not available/)
+  f.state.expires = true
+  const expired = await f.send({action: 'mail-refresh'})
+  assert.equal(expired.mail, null)
+})
+
+test('malformed success retains mail intent and invalid retained proposals cannot dispatch', async t => {
+  const f = await fixture(t); await f.login(); f.mail.malformed = true
+  const unknown = await f.send({action: 'mail-create', id: randomUUID()})
+  assert.ok(unknown.mail!.pending)
+  const saved = await f.host.state.get('account', 'mail-request')
+  assert.ok(saved.value && typeof saved.value === 'object' && !Array.isArray(saved.value))
+  await f.host.state.set('account', 'mail-request', saved.version, {...saved.value,
+    input: {action: 'mail-rename', id: f.mail.boxes[0]!.id, expectedRevision: '1', handle: '../invalid'}})
+  const before = f.mail.requests.length
+  await f.send({action: 'mail-resume', requestId: unknown.mail!.pending!.requestId})
+  assert.equal(f.mail.requests.length, before)
+  assert.ok((await f.read()).mail!.pending)
+})
 
 test('the Cloud view is admitted through the real machine HTTP host and exposes only local observations', async t => {
   const f = await fixture(t), token = 'controlled-host-access-' + randomUUID()

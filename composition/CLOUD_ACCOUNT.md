@@ -16,6 +16,14 @@ providers remains available without a Berry account.
 
 ## Custody and recovery
 
+Account → Email observes reserved mailbox names and independent machine Read/Send
+permissions through the public Cloud codec. Existing State retains one exact
+pending mutation before dispatch; Secrets retains session custody. Refresh reads
+only, Resume repeats the original identity and revision, and Dismiss cannot undo
+a remote effect. Conflicting server observations preserve local edits for review.
+Reserved addresses explicitly report that delivery is not connected. See
+[Mail](../docs/MAIL.md) and [the acceptance record](../docs/MAIL_UI_RESEARCH_2026_10_06.md).
+
 Machine State retains connection affinity, directory/enrollment IDs, the subject,
 exact model profiles and pending purchase intent. The existing Secrets owner
 retains the signed human session, enrollment credential, exact pending key

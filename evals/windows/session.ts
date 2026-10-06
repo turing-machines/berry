@@ -10,11 +10,17 @@ import {profileAssembly, type EvaluationProfile} from '../profile.ts'
 import {setTimeout as delay} from 'node:timers/promises'
 import type {DesktopRuntime} from './platform.ts'
 import type {Json} from '../../machine/memory/value.ts'
+import {randomUUID} from 'node:crypto'
+import {accountService} from '../fixtures/account-service.ts'
+import {History} from '../../machine/history/history.ts'
+import {State} from '../../machine/history/state.ts'
+import {FileStore} from '../../adapters/stores/file.ts'
 
 export type DesktopConfiguration = {
   runtime: DesktopRuntime; directory: string; source: string; dependencies: string; deadline: number;
   environment: Record<string, string>; evidenceBytes: number
   executionProfile?: EvaluationProfile
+  account?: boolean
 }
 export class DesktopSession {
   readonly evidence: Evidence
@@ -36,6 +42,7 @@ export class DesktopSession {
   #captured = false
   #hostConfiguration: string | undefined
   #usageObservation: Observation | undefined
+  #account: Awaited<ReturnType<typeof accountService>> | undefined
   readonly #cancellation = new AbortController()
   readonly #request: typeof fetch = async (input, init) => {
     try { return await fetch(input, init) }
@@ -54,6 +61,7 @@ export class DesktopSession {
   get app() {if (!this.#application) throw new Error('Desktop is closed'); return this.#application}
   get page() {if (!this.#page) throw new Error('Desktop has no page'); return this.#page}
   get api() {if (!this.#api) throw new Error('Desktop machine is not connected'); return this.#api}
+  get account() {if (!this.#account) throw new Error('The isolated account peer has not started'); return this.#account}
   constructor(config: DesktopConfiguration) {
     this.#config = config; this.deadline = config.deadline
     this.signal = AbortSignal.any([this.#cancellation.signal, AbortSignal.timeout(Math.max(1, config.deadline - Date.now()))])
@@ -73,6 +81,16 @@ export class DesktopSession {
     if (this.#application) throw new Error('Desktop is already running')
     if (this.#captured) throw new Error('Final desktop evidence is already captured')
     await mkdir(this.workspace, {recursive: true})
+    if (this.#config.account && !this.#account) {
+      this.#account = await accountService()
+      const history = await History.open(new FileStore(join(this.profile, 'machine/machine.sqlite')), randomUUID)
+      try {
+        const state = new State(history), saved = await state.get('machine.cloud-account', 'configuration')
+        if (saved.value !== null) throw new Error('Expected an unconfigured trial account')
+        await state.set('machine.cloud-account', 'configuration', saved.version, {id: 'berry-cloud', origin: this.#account.origin,
+          secret: 'BERRY_CLOUD', namespace: 'machine.cloud-account', predecessor: null})
+      } finally {await history.close()}
+    }
     if (hostConfiguration !== undefined) {
       this.#hostConfiguration = join(this.profile, 'host-configuration.json')
       await writeFile(this.#hostConfiguration, JSON.stringify(hostConfiguration), {mode: 0o600})
@@ -135,11 +153,21 @@ export class DesktopSession {
     await this.attachLocal()
   }
   async attachLocal() {
-    await this.expect(this.page.getByRole('button', {name: 'Home', exact: true})).toBeVisible({timeout: Math.max(1, this.deadline - Date.now())})
+    await this.expect(this.page.getByRole('button', {name: 'Home', exact: true}).or(this.page.getByTestId('account-gate'))).toBeVisible({timeout: Math.max(1, this.deadline - Date.now())})
     const connection = JSON.parse(await readFile(join(this.profile, 'machine/connection.json'), 'utf8'))
     const api = new Api(connection, this.#request, 'poll'), info = await api.info(this.signal)
     if (this.#machineId && info.machineId !== this.#machineId) throw new Error('Restart changed the retained machine identity')
     this.#machineId = info.machineId; this.#api = api; this.#accountedApi = api
+    if (this.#account) {
+      const account = await api.resource('account', this.signal) as {phase: string}
+      if (account.phase === 'signed-out') {
+        const peer = this.#account
+        peer.state.registered = true; peer.state.verified = true; peer.state.name = 'Evaluation account'; peer.state.password = 'controlled-evaluation-password'
+        const accepted = await api.resource('account', this.signal, {action: 'signin', email: peer.email, password: peer.state.password}) as {phase: string}
+        if (accepted.phase !== 'connected') throw new Error('The controlled evaluation account could not sign in')
+      }
+      await this.expect(this.page.getByRole('button', {name: 'Home', exact: true})).toBeVisible()
+    }
     if (this.#config.executionProfile && !this.#usageObservation) {
       this.#usageObservation = new Observation(async () => {
         const usage = await this.#accountedApi!.resource('usage', AbortSignal.timeout(5000))
@@ -195,7 +223,7 @@ export class DesktopSession {
       await this.capture()
     } finally {
       try {await this.close()}
-      finally {await this.evidence.seal(); await writeFile(join(this.#config.directory, 'finished'), 'closed', {mode: 0o600})}
+      finally {await this.#account?.close(); await this.evidence.seal(); await writeFile(join(this.#config.directory, 'finished'), 'closed', {mode: 0o600})}
     }
   }
 }

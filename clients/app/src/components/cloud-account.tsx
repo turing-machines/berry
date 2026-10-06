@@ -1,12 +1,14 @@
 import {useEffect, useRef, useState} from 'react'
 import {Text, TextInput, View} from 'react-native'
 import type {Api} from '../../../shared/api.ts'
+import type {MailSettings} from '../../../shared/mail.ts'
 import type {Json} from '../../../../machine/memory/value.ts'
 import type {Environment} from '../platform/contracts.ts'
 import {useResource} from '../resource.ts'
 import {useTheme} from '../theme.tsx'
 import {Payment, supportsPayment, type PaymentDetails} from '../platform/payment'
 import {Button} from './button.tsx'
+import {AccountMail} from './account-mail.tsx'
 
 type Purchase = {id: string; product: string; kind: string; offerRevision: string; phase: string; blocking: boolean; cancelRequested: boolean;
   fulfillment: {state: string} | null}
@@ -19,7 +21,7 @@ type Account = {contract: 'berry-cloud-account-v1'; origin: string; phase: strin
   periods?: {offerRevision: string; startsAt: string; endsAt: string}[];
   catalog?: {offers: Offer[]; meters: Record<string, {unit: string}>; checkout: {offerRevision: string; priceId: string}[]; next: string | null} | null;
   billing?: {mode: string | null; embedded?: boolean; purchases: Purchase[]} | null;
-  pendingPurchase?: {id: string; priceId: string} | null}
+  pendingPurchase?: {id: string; priceId: string} | null; mail?: MailSettings | null}
 
 function price(offer: Offer['offer']) {
   if (!offer.price) return 'Free'
@@ -93,6 +95,7 @@ export function CloudAccount({api, environment, apply}: {api: Api; environment: 
         <Text selectable style={{color: color.ink}}>{value.profile?.email ?? value.email}</Text>
         {field('Profile name', name, setName)}
         <Button label="Save profile" disabled={disabled || name === value.profile?.name} onPress={() => {void act({action: 'profile', name})}} />
+        <AccountMail account={{value, act, disabled}} identity={environment.identity} />
         <Text accessibilityRole="header" style={{color: color.ink, fontSize: 20}}>Usage and allowances</Text>
         {value.quotas?.map((item, index) => <Text key={index} style={{color: color.ink}}>{item.available} {item.unit} available · {item.charged} used · {item.reserved} reserved</Text>)}
         <Button label="Refresh account" disabled={disabled} onPress={() => {void act({action: 'refresh'})}} />

@@ -1,5 +1,13 @@
 # Evaluation harness
 
+`evals/scenarios/account-mail.ts` verifies Account → Email against a controlled
+HTTP peer in an isolated Windows profile. It checks rename/aliases, clipboard,
+Read/Send permissions, revocation, conflicting edits and exact pending-request
+recovery after restart. Use a completed `--desktop` distribution and
+`--resource eval-laptop`, with `OPENROUTER_API_KEY=fixture-no-inference`.
+The fixture never sends email or calls models. PostgreSQL ownership and actual
+delivery are separate acceptance boundaries.
+
 One runner evaluates machine contracts and agents running on the machine.
 A scenario defines interactions and criteria. Drivers own temporary resources;
 graders read retained evidence. None of these introduce machine execution types,

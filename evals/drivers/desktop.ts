@@ -30,7 +30,7 @@ export class DesktopDriver {
   private constructor(context: TrialContext, directory: string, process: ProcessDriver, origin: string) {
     this.#context = context; this.#directory = directory; this.#process = process; this.origin = origin
   }
-  static async open(context: TrialContext, options: {credentials?: readonly string[]} = {}) {
+  static async open(context: TrialContext, options: {credentials?: readonly string[]; account?: boolean} = {}) {
     if (!context.desktop) throw new Error('Desktop scenario requires --desktop and a completed Windows distribution')
     const {desktop} = context
     const manifest = JSON.parse(await readFile(join(context.directory, 'manifest.json'), 'utf8'))
@@ -38,6 +38,7 @@ export class DesktopDriver {
     await mkdir(directory, {recursive: true})
     await context.evidence.json('desktop/location', {directory, profile: join(directory, 'profile')})
     await writeJson(configuration, {runtime: desktop, dependencies: desktop.dependencies, directory: windowsPath(directory),
+      ...(options.account ? {account: true} : {}),
       source: windowsPath(process.cwd()), deadline: context.deadline, evidenceBytes: context.evidence.remainingBytes,
       ...(context.executionProfile ? {executionProfile: context.executionProfile} : {}),
       environment: Object.fromEntries((options.credentials ?? ['OPENROUTER_API_KEY', 'ANTHROPIC_API_KEY', 'SERPER_API_KEY']).flatMap(key => process.env[key] ? [[key, process.env[key]!]] : []))})
