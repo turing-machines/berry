@@ -20,6 +20,7 @@ import {Api} from '../clients/shared/api.ts'
 import {profile} from './fixtures/cloud-model.ts'
 import type {ModelProfile} from '@berry/cloud-client/gateway'
 import {modelBindingVersion} from '../machine/models/resource.ts'
+import {MachinePermissions} from '../machine/permissions.ts'
 
 const signal = () => AbortSignal.timeout(10000)
 type View = {phase: string; message: string; busy: boolean; browserURL: string | null; enrollmentId: string; revision: string | null; accountId: string | null;
@@ -105,7 +106,9 @@ async function fixture(t: {after(fn: () => Promise<void>): void}) {
   const origin = `http://127.0.0.1:${listener.port}`
   const record = {id: 'cloud', origin, secret: 'BERRY_CLOUD'}
   const custody = secrets.manage('Cloud fixture', [{name: 'BERRY_CLOUD', destination: 'cloud:cloud'}])
-  const host = {clock, machineId: machine.id, state: new ComponentAccess(machine, clock, 'cloud').state, stores: () => secrets.snapshot(), credentials: {
+  const permissions = new MachinePermissions(machine.state!)
+  await permissions.initialize(['existing-local-capability'])
+  const host = {clock, machineId: machine.id, permissions, namespace: 'component:' + address(['cloud', 'account']).slice(7), state: new ComponentAccess(machine, clock, 'cloud').state, stores: () => secrets.snapshot(), credentials: {
     ...custody, async replace(...args: Parameters<typeof custody.replace>) {if (state.failWrite) throw new Error('Controlled custody interruption'); return custody.replace(...args)},
   }}
   let component = new CloudAccount(host, record); await component.start()
@@ -322,4 +325,33 @@ test('changed discovery bytes cannot overwrite a saved profile and pending rotat
   await f.send({action: 'resume'})
   await current.authorize()
   await assert.rejects(resource.authorize(), /abort/i, 'Closed owners cannot retain credential access')
+})
+
+test('Cloud model selection requires the reviewed profile and permission versions and preserves existing authority', async t => {
+  const f = await fixture(t)
+  f.state.models = [{...profile, profile: 'berry-cloud-responses-stream-v1'}]
+  await f.login()
+  const observe = () => f.channel().read(signal()) as Promise<{models: {review: string; selectionRequired: boolean; reopenRequired: boolean}}>
+  const view = await observe(), before = await f.host.permissions.read()
+  assert.ok('review' in view.models && 'selectionRequired' in view.models)
+  assert.deepEqual(before.permissions, ['existing-local-capability'], 'Discovery grants nothing')
+  assert.equal(view.models.selectionRequired, true)
+  await f.host.permissions.select(before.version, [...before.permissions, 'independent-capability'])
+  await assert.rejects(f.send({action: 'apply-models', review: view.models.review!}), /models or machine permissions changed/)
+  assert.equal((await f.host.permissions.read()).permissions.length, 2)
+  const reviewed = await observe()
+  assert.ok('review' in reviewed.models)
+  const applied = await f.channel().send({action: 'apply-models', review: reviewed.models.review!}, signal())
+  assert.deepEqual(applied, {applied: reviewed.models.review})
+  assert.deepEqual((await f.host.permissions.read()).permissions, ['existing-local-capability', 'independent-capability', `cloud-${profile.revision.slice(7)}`])
+  await f.reopen()
+  const descriptor = f.channel().describe().models[0]!
+  assert.equal(descriptor.interaction, 'stream'); assert.deepEqual(descriptor.input_modalities, ['text', 'image'])
+  const read = await observe()
+  assert.ok('review' in read.models)
+  assert.equal(read.models.reopenRequired, false)
+  f.state.models = []
+  await f.send({action: 'models'})
+  await assert.rejects(f.send({action: 'apply-models', review: read.models.review!}), /models or machine permissions changed/)
+  assert.equal((await f.host.permissions.read()).permissions.length, 3, 'Removal cannot rewrite earlier grants')
 })

@@ -124,7 +124,16 @@ export function CloudAccount({api, environment, apply}: {api: Api; environment: 
           {purchase.blocking && !['complete', 'manual'].includes(purchase.phase) && !purchase.cancelRequested && <Button label="Cancel purchase" disabled={disabled} onPress={() => {setPayment(undefined); void act({action: 'cancel-checkout', id: purchase.id})}} />}
         </View>)}
         {!!payment && <><Payment details={payment} complete={() => {setPayment(undefined); void act({action: 'refresh'})}} /><Button label="Close payment" onPress={() => setPayment(undefined)} /></>}
-        {!!value.models?.reopenRequired && !!apply && <Button label="Apply Cloud models" disabled={disabled} onPress={() => {void apply().catch(() => setError('Model activation was not confirmed. Your saved account remains available.'))}} />}
+        {!!value.models?.reopenRequired && !!apply && <>
+          <Text style={{color: color.secondary}}>Allow this machine to use the {value.models.available} available Berry Cloud models for new work using your account allowance. Existing conversations keep their original connections.</Text>
+          <Button label="Apply Cloud models" disabled={disabled} onPress={() => {void (async () => {
+            if ('review' in value.models! && typeof value.models.review === 'string') {
+              const result = await act({action: 'apply-models', review: value.models.review})
+              if (!result || typeof result !== 'object' || !('applied' in result) || result.applied !== value.models.review) throw new Error('Model selection was not confirmed')
+            }
+            await apply()
+          })().catch(() => setError('Model activation was not confirmed. Your saved account remains available.'))}} />
+        </>}
         <Button label="Refresh available models" disabled={disabled} onPress={() => {void act({action: 'models'})}} />
         <Button label="Renew machine access" disabled={disabled} onPress={() => {void act({action: 'rotate'})}} />
       </>}

@@ -20,6 +20,7 @@ function files(directory: string): string[] {
 function allowed(from: string, to: string): boolean {
   if (from.startsWith('clients/app/') && to === 'machine/secret-names.ts') return true
   if (['composition/cloud-account.ts', 'adapters/models/cloud.ts'].includes(from) && to === '@berry/cloud-client/gateway') return true
+  if (from === 'adapters/models/cloud.ts' && to === '@berry/cloud-client/responses') return true
   if (from === 'machine/resource.ts') return false
   if (from === 'machine/browser.ts') return ['machine/resource.ts', 'machine/control/tool.ts', 'machine/control/step.ts'].includes(to)
   if (to === 'components/secrets/vault.ts') return from === 'components/secrets/component.ts'

@@ -7,7 +7,8 @@ export type Snapshot = Readonly<{directory: string; hash: string; commit: string
 
 export async function snapshot(root: string, destination: string): Promise<Snapshot> {
   const names = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {cwd: root, encoding: 'utf8'}).split('\0').filter(Boolean)
-  // Only the public, dependency-free Cloud client is part of this subject.
+  // Only the public Cloud client is part of this subject; its declared parser
+  // dependency is captured by the parent dependency closure.
   // Server code, private deployment material and other gitlinks stay outside it.
   const gitlinks = execFileSync('git', ['ls-files', '--stage', '-z'], {cwd: root, encoding: 'utf8'}).split('\0')
     .filter(record => record.startsWith('160000 ')).map(record => record.slice(record.indexOf('\t') + 1))
@@ -15,7 +16,7 @@ export async function snapshot(root: string, destination: string): Promise<Snaps
   const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8').catch(error => {if (error.code === 'ENOENT') return '{}'; throw error}))
   const cloudClient = manifest.dependencies?.['@berry/cloud-client'] === 'file:cloud/client'
   const clientFiles = cloudClient ? ['package.json', 'native-login.js', 'native-login.d.ts',
-    'gateway.js', 'gateway.d.ts', 'operation.js', 'operation.d.ts', 'README.md'].map(name => 'cloud/client/' + name) : []
+    'gateway.js', 'gateway.d.ts', 'operation.js', 'operation.d.ts', 'responses.js', 'responses.d.ts', 'README.md'].map(name => 'cloud/client/' + name) : []
   names.push(...clientFiles)
   const files: Record<string, string> = {}
   const commit = execFileSync('git', ['rev-parse', 'HEAD'], {cwd: root, encoding: 'utf8'}).trim()
