@@ -39,7 +39,7 @@ export class CloudGeneration extends GenerationResource {
     return !this.#active ? 'This Cloud model profile is retained for recovery. Refresh Cloud models and reopen the machine to select an available profile.' : undefined
   }
   override get admission(): Json {
-    return {funding: 'current-account-period', inputReservation: 'verified-full-context-ceiling',
+    return {funding: 'current-account-period', inputReservation: this.#profile.profile === 'berry-cloud-responses-v1' ? 'supplier-counted-native-input' : 'verified-full-context-ceiling',
       inputTokens: this.#profile.contextTokens, outputTokens: this.#profile.outputTokens,
       recovery: 'Read the original Cloud operation; missing output never permits resubmission.'}
   }
@@ -51,19 +51,36 @@ export class CloudGeneration extends GenerationResource {
     if (input.tools.length > 32 || input.tools.length && !this.#profile.tools || input.output && !this.#profile.structuredOutput) throw new Error('Unsupported Cloud generation capability')
     const choice = readToolChoice(input.toolChoice, input.tools)
     if (typeof choice !== 'string') throw new Error('This Cloud profile supports auto and none tool choice only')
+    const responses = this.#profile.profile === 'berry-cloud-responses-v1'
     const messages = chatMessages(input, outputInstructions(input.instructions, input.output && outputSchema(input.output)), textContent, turn => {
+      if (responses) {
+        const original = turn.response.continuation
+        if (!Array.isArray(original)) throw new Error('Cloud Responses continuation requires its original output items')
+        return original.map(item => {
+          if (!isObject(item) || item.type !== 'function_call' || typeof item.arguments !== 'string') return item
+          try {JSON.parse(item.arguments); return item} catch { /* Preserve rejected source in History; encode it as data for replay. */ }
+          if (!turn.response.calls.some(call => call.id === item.call_id && call.error) || !turn.results.some(result => result.id === item.call_id && result.outcome.status === 'failed')) throw new Error('Malformed function continuation requires its recorded rejection')
+          return {...item, arguments: JSON.stringify({invalid_json_arguments: item.arguments})}
+        })
+      }
       const message = replayContinuation(turn)
       if (!isObject(message) || message.role !== 'assistant') throw new Error('Cloud text continuation requires its original assistant message')
       return message
     })
-    const body = {messages, stream: false, max_tokens: max,
+    const nativeInput = responses ? messages.flatMap(message => {
+      if (Array.isArray(message)) return message
+      if (!isObject(message)) throw new Error('Invalid Cloud Responses input message')
+      return [message.role === 'tool' ? {type: 'function_call_output', call_id: message.tool_call_id!, output: message.content!} : message]
+    }) : messages
+    const body = {...(responses ? {input: nativeInput, max_output_tokens: max} : {messages, max_tokens: max}), stream: false,
       ...(settings.temperature === undefined ? {} : {temperature: settings.temperature}),
       ...(input.tools.length ? {tools: input.tools.map(tool => {
         if (!/^[a-zA-Z0-9_-]{1,64}$/.test(tool.name)) throw new Error('Tool name is not supported by this Cloud profile')
-        return {type: 'function', function: {name: tool.name, description: tool.description, parameters: toolSchema(tool), strict: false}}
+        const declaration = {name: tool.name, description: tool.description, parameters: toolSchema(tool), strict: false}
+        return responses ? {type: 'function', ...declaration} : {type: 'function', function: declaration}
       }), ...(choice === 'auto' ? {} : {tool_choice: choice})} : {})}
     const source = JSON.stringify(body)
-    if (messages.length > 128 || Buffer.byteLength(source) > 24576) throw new Error('Cloud text requests allow at most 128 messages and 24 KiB of complete input; select a smaller context before preparing another request')
+    if (nativeInput.length > 128 || Buffer.byteLength(source) > 24576) throw new Error('Cloud text requests allow at most 128 input items and 24 KiB of complete input; select a smaller context before preparing another request')
     return immutable({serviceRevision: this.#profile.revision, input: source, tools: input.tools, ...(input.output === undefined ? {} : {output: input.output})})
   }
   #request(args: unknown, callId: string): {prepared: Prepared; submission: ChatSubmission} {
@@ -108,6 +125,7 @@ export class CloudGeneration extends GenerationResource {
     if (!replay.success) return {isError: true, content: {error: 'Cloud retained a complete supplier error. No replacement request was sent.', evidence}}
     let body: unknown
     try {body = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(replay.body))} catch {return undefined}
+    if (this.#profile.profile === 'berry-cloud-responses-v1') return this.#responsesResult(request, body, replay.providerId, evidence)
     if (!isObject(body) || body.model !== this.#profile.model || !Array.isArray(body.choices) || body.choices.length !== 1) return undefined
     const choice = body.choices[0]
     if (!isObject(choice) || !isObject(choice.message) || choice.message.role !== 'assistant' || typeof choice.finish_reason !== 'string') return undefined
@@ -134,6 +152,40 @@ export class CloudGeneration extends GenerationResource {
       usage: normalizeUsage((body.usage ?? null) as Json, ['prompt_tokens', 'completion_tokens']),
       metadata: {model: body.model, finish_reason: choice.finish_reason, cloud: evidence},
       ...(status === 'incomplete' && choice.finish_reason === 'length' ? {incomplete_details: {reason: 'max_output_tokens'}} : {})})
+    return {isError: false, content: result as unknown as Json}
+  }
+  #responsesResult(request: Prepared, body: unknown, providerId: string | null, evidence: Json): ToolResult | undefined {
+    if (!isObject(body) || body.model !== this.#profile.model || body.id !== providerId || !Array.isArray(body.output)
+      || !['completed', 'incomplete'].includes(String(body.status))) return undefined
+    const calls: GenerationResult['calls'][number][] = []
+    let text = '', refused = false
+    for (const item of body.output) {
+      if (!isObject(item)) return undefined
+      if (item.type === 'message') {
+        if (item.role !== 'assistant' || !Array.isArray(item.content) || body.status === 'completed' && item.status !== 'completed') return undefined
+        for (const part of item.content) {
+          if (!isObject(part)) return undefined
+          if (part.type === 'output_text' && typeof part.text === 'string') text += part.text
+          else if (part.type === 'refusal' && typeof part.refusal === 'string') {refused = true; text += part.refusal}
+          else return undefined
+        }
+      } else if (item.type === 'function_call') {
+        if (typeof item.call_id !== 'string' || typeof item.name !== 'string' || typeof item.arguments !== 'string') return undefined
+        if (body.status === 'completed') {
+          if (item.status !== 'completed' || calls.length === 32 || calls.some(call => call.id === item.call_id)) return undefined
+          const args = item.arguments
+          calls.push(toolCall(item.call_id, item.name, request.tools, () => modelJson(args)))
+        }
+      } else return undefined // Unsupported reasoning or server tools remain evidence, never silently dropped.
+    }
+    if (refused && calls.length) return undefined
+    const status: GenerationResult['status'] = body.status === 'incomplete' ? 'incomplete' : refused ? 'refused' : calls.length ? 'tool_calls' : 'completed'
+    let error: string | undefined
+    if (status === 'completed' && request.output) try {text = outputText(text, request.output)} catch (cause) {error = (cause as Error).message}
+    const result = readGeneration({status, text, calls, ...(error ? {error} : {}), continuation: body.output,
+      usage: normalizeUsage((body.usage ?? null) as Json, ['input_tokens', 'output_tokens']),
+      metadata: {model: body.model, response_status: String(body.status), cloud: evidence},
+      ...(status === 'incomplete' && isObject(body.incomplete_details) && body.incomplete_details.reason === 'max_output_tokens' ? {incomplete_details: {reason: 'max_output_tokens'}} : {})})
     return {isError: false, content: result as unknown as Json}
   }
 }
