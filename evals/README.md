@@ -1,5 +1,26 @@
 # Evaluation harness
 
+`cloud-auth-mail` is an explicitly selected live Cloud notification witness.
+Its input specifies the public staging `origin`, an already reserved isolated
+`dev-witness-...` or `dev-berry-...` recipient `address`, its receiving `webhook`,
+and an accessible `chromium` executable. The address must not belong to a human
+or an existing authentication account. Only this scenario and `resend-receiving`
+import `RESEND_API_KEY`. It requests signup, verification resend and password
+reset once each, observes their actual delivered content, follows links in a
+fresh browser, and checks password replacement, old-session revocation and
+single-use reset. Read-only polling tolerates a newly listed event's temporarily
+unavailable content; it never retries notification requests. Test sessions are
+closed, and the dormant test identity remains; no account activation, quota,
+enrollment or inference is requested. Full notification links stay in private
+trial evidence. Regrading performs no network operations. Use a short persistent
+temporary root, for example `TMPDIR=$PWD/artifacts/e`, to retain records across
+host restarts without exceeding Chromium's Unix socket path limit.
+
+`cloud-recovery` is the read-only post-deployment counterpart. Supply `origin`,
+`chromium` and the reviewed `scriptSha256`; it matches the deployed asset bytes
+and checks missing, rejected and invalid reset links. It makes only GET requests
+and needs no provider or user credentials.
+
 `mail-component-upgrade` seeds only its isolated Windows machine with the exact
 Resend 2 and Account Mail 1 descriptors retained from `f4f19e68`, then chooses
 Resend 3 and Account Mail 2 through the packaged component settings UI. It checks
