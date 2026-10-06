@@ -99,6 +99,15 @@ external dispatch. Restoring the component clears the warning while preserving
 the accepted preparation and prior result. Browser overrides survive reopening.
 Supply `--desktop`; no provider credential or inference is needed.
 
+`evals/scenarios/cloud-account.ts` installs the optional Berry Cloud component in
+a packaged Windows machine, opens and cancels its PKCE attempt, checks the narrow
+browser IPC and retains the same identity across reopen. The OS browser launch
+is intercepted in the evaluator, so no user browser profile or live account is
+used. Supply `--desktop` and `--resource eval-laptop`; no credentials are needed.
+This verifies account management UI and native plumbing, not completed live login
+or billed inference. The public Cloud client is captured with source snapshots;
+private Cloud server and deployment files remain excluded.
+
 `evals/scenarios/mcp-connections.ts` checks dynamic MCP on a packaged Windows
 host with MCP settings selected through component administration: denied authority before process start,
 exact catalog replacement, stale-call refusal and no automatic restart of a

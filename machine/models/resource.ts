@@ -25,6 +25,8 @@ export abstract class ModelResource<D extends ModelDescriptor = ModelDescriptor>
   get descriptor(): D {return this.#descriptor}
   get id(): string {return this.#descriptor.connection}
   get component(): string {return this.#descriptor.provider}
+  // New selection can be unavailable while the original recovery interface remains usable.
+  get unavailable(): string | undefined {return undefined}
   async authorize(): Promise<void> {await this.#authorize?.()}
 }
 

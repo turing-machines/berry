@@ -1,8 +1,8 @@
 import {test, before, after} from 'node:test'
 import assert from 'node:assert/strict'
 import {mkdir, mkdtemp, readFile, writeFile, rm, readdir} from 'node:fs/promises'
-import {tmpdir} from 'node:os'
-import {join} from 'node:path'
+import {tmpdir, userInfo} from 'node:os'
+import {join, dirname, relative, sep} from 'node:path'
 import {Evidence, EvidenceReader, Redactor} from '../evals/evidence.ts'
 import {snapshot, sourcePath, type Snapshot} from '../evals/snapshot.ts'
 import {runTrial} from '../evals/runner.ts'
@@ -239,10 +239,12 @@ test('a Linux trial cannot read host files or see host processes outside its own
   const report = await runTrial(source, directory, {scenario: witness, input: {probe: marker}})
   assert.equal(report.status, 'pass', JSON.stringify(report))
   assert.equal(JSON.parse(await readFile(join(directory, 'manifest.json'), 'utf8')).isolation, 'filesystem')
-  const {reach} = await (await EvidenceReader.open(join(directory, 'evidence'))).json<{reach: {probe: string; home: number; processes: number}}>('result')
+  const {reach} = await (await EvidenceReader.open(join(directory, 'evidence'))).json<{reach: {probe: string; home: string[]; processes: number}}>('result')
   assert.equal(reach.probe, 'ENOENT', 'A host file outside the trial is absent, not merely unreadable')
   // The user's real home keeps only the parents of the bound runtime and dependency paths; the namespace holds only the trial's processes.
-  assert.ok(reach.home <= 2, 'home entries: ' + reach.home)
+  const allowed = new Set([dirname(dirname(process.execPath)), source.directory, directory, ...source.dependencies ?? []]
+    .map(path => relative(userInfo().homedir, path)).filter(path => !path.startsWith('..')).map(path => path.split(sep)[0]))
+  assert.ok(reach.home.every(name => allowed.has(name)), 'Unexpected home entry: ' + reach.home.filter(name => !allowed.has(name)).join(', '))
   assert.ok(reach.processes <= 8, 'visible processes: ' + reach.processes)
   assert.equal(await readFile(join(directory, 'workspace', 'owned.txt'), 'utf8'), directory, 'The trial still owns its directory')
 })

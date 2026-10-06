@@ -1,27 +1,32 @@
 import {execFileSync} from 'node:child_process'
-import {readFile, mkdir, writeFile, lstat, realpath, symlink} from 'node:fs/promises'
+import {readFile, mkdir, writeFile, lstat, realpath, symlink, readdir} from 'node:fs/promises'
 import {dirname, isAbsolute, join, relative, resolve, sep} from 'node:path'
 import {digest, writeJson} from './evidence.ts'
 
-export type Snapshot = Readonly<{directory: string; hash: string; commit: string; files: Readonly<Record<string, string>>}>
+export type Snapshot = Readonly<{directory: string; hash: string; commit: string; files: Readonly<Record<string, string>>; dependencies?: readonly string[]}>
 
 export async function snapshot(root: string, destination: string): Promise<Snapshot> {
   const names = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {cwd: root, encoding: 'utf8'}).split('\0').filter(Boolean)
-  // Gitlinks are independent repositories, not ordinary source files. Private
-  // cloud code and the legacy tree are outside this evaluator's subject.
+  // Only the public, dependency-free Cloud client is part of this subject.
+  // Server code, private deployment material and other gitlinks stay outside it.
   const gitlinks = execFileSync('git', ['ls-files', '--stage', '-z'], {cwd: root, encoding: 'utf8'}).split('\0')
     .filter(record => record.startsWith('160000 ')).map(record => record.slice(record.indexOf('\t') + 1))
   for (const name of ['catalog.json', 'client.js', 'style.css', 'stream.js', 'stream.d.ts']) names.push('adapters/json-render/dist/' + name)
+  const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8').catch(error => {if (error.code === 'ENOENT') return '{}'; throw error}))
+  const cloudClient = manifest.dependencies?.['@berry/cloud-client'] === 'file:cloud/client'
+  const clientFiles = cloudClient ? ['package.json', 'native-login.js', 'native-login.d.ts',
+    'gateway.js', 'gateway.d.ts', 'operation.js', 'operation.d.ts', 'README.md'].map(name => 'cloud/client/' + name) : []
+  names.push(...clientFiles)
   const files: Record<string, string> = {}
   const commit = execFileSync('git', ['rev-parse', 'HEAD'], {cwd: root, encoding: 'utf8'}).trim()
   await mkdir(destination, {recursive: true})
   for (const name of [...new Set(names)].sort()) {
     // Secrets and user machines never belong in a runnable source snapshot.
-    if (['berry', 'cloud', ...gitlinks].some(path => name === path || name.startsWith(path + '/'))
+    if (!clientFiles.includes(name) && ['berry', 'cloud', ...gitlinks].some(path => name === path || name.startsWith(path + '/'))
       || /(^|\/)(\.env(?:\..*)?|node_modules|\.git)(\/|$)/.test(name) || /\.(?:sqlite|db|pem|key)$/.test(name)) continue
     const path = join(root, name)
     const info = await lstat(path).catch(error => { if (error.code === 'ENOENT') return undefined; throw error })
-    if (!info) continue
+    if (!info) {if (clientFiles.includes(name)) throw new Error('Missing public Cloud client: ' + name); continue}
     if (!info.isFile()) throw new Error('Source snapshot requires ordinary files: ' + name)
     const bytes = await readFile(path)
     files[name] = digest(bytes)
@@ -30,14 +35,24 @@ export async function snapshot(root: string, destination: string): Promise<Snaps
   }
   // Runtime dependencies are shared read-only by convention; their lockfiles
   // are pinned above. Installing dependencies during trials is unsupported.
+  const dependencies: string[] = []
   for (const directory of ['', 'clients/app', 'clients/ui-kit']) {
     const path = join(root, directory, 'node_modules')
     if (await lstat(path).catch(() => undefined)) {
       await mkdir(join(destination, directory), {recursive: true})
-      await symlink(await realpath(path), join(destination, directory, 'node_modules'), 'junction')
+      const source = await realpath(path), target = join(destination, directory, 'node_modules')
+      dependencies.push(source)
+      if (!directory && cloudClient) {
+        // An ordinary workspace link would follow mutable source outside the
+        // trial. Overlay this one package with its captured bytes instead.
+        await mkdir(join(target, '@berry'), {recursive: true})
+        for (const name of await readdir(source)) if (name !== '@berry') await symlink(join(source, name), join(target, name), 'junction')
+        for (const name of await readdir(join(source, '@berry')).catch(() => [])) if (name !== 'cloud-client') await symlink(join(source, '@berry', name), join(target, '@berry', name), 'junction')
+        await symlink(join(destination, 'cloud/client'), join(target, '@berry/cloud-client'), 'junction')
+      } else await symlink(source, target, 'junction')
     }
   }
-  const result = {directory: destination, hash: digest(JSON.stringify(files)), commit, files}
+  const result = {directory: destination, hash: digest(JSON.stringify(files)), commit, files, dependencies}
   await writeJson(join(destination, 'snapshot.json'), result)
   return result
 }

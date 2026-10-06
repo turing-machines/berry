@@ -23,6 +23,7 @@ import {packageBundle} from '../machine/package.ts'
 import {secretNamespace, migrateSecretReferences, migrateSecretNames} from '../composition/secret-migrations.ts'
 import {address} from '../machine/memory/value.ts'
 import {BerryVaultComponent} from '../components/secrets/component.ts'
+import {BerryCloudComponent} from '../components/cloud/component.ts'
 
 async function fixture(t: {after(fn: () => Promise<void>): void}) {
   const directory = await mkdtemp(join(tmpdir(), 'berry-secret-contract-'))
@@ -33,6 +34,41 @@ async function fixture(t: {after(fn: () => Promise<void>): void}) {
   return {directory, history, machine, store, secrets, admin: new SecretAdministration(secrets, new SystemClock())}
 }
 const signal = () => AbortSignal.timeout(10000)
+
+test('managed custody admits only declared pairs and preserves grants with stale value and store fencing', async t => {
+  const {machine, secrets, store, history} = await fixture(t)
+  const manager = new ComponentManager(machine.state!, [BerryCloudComponent.package, OpenRouterComponent.package])
+  const record = await manager.select('cloud', 0, {package: 'berry-cloud', revision: '1', enabled: true})
+  const custody = secrets.managed(record), destination = 'cloud:cloud', name = 'BERRY_CLOUD'
+  const selected = () => store.inspect().then(value => ({store: 'vault', identity: store.storeIdentity, revision: value.revision}))
+  assert.equal(await custody.read(name, destination), null)
+  await assert.rejects(custody.create('another', destination, await selected(), 'controlled-value'), /outside/)
+  await assert.rejects(custody.create(name, 'cloud:another', await selected(), 'controlled-value'), /outside/)
+  const ordinary = secrets.managed(await manager.select('router', 0, {package: 'openrouter', revision: '2', enabled: true}))
+  await assert.rejects(ordinary.create('OPENROUTER_API_KEY', 'model:router', await selected(), 'controlled-value'), /outside/)
+  await custody.create(name, destination, await selected(), 'controlled-first')
+  const original = (await custody.read(name, destination))!
+  assert.deepEqual((await secrets.inspect(name))!.uses, [destination])
+  await secrets.change(name, original.revision, {value: 'controlled-first', uses: [destination, 'process'], hint: 'Human hint', origin: 'fixture'})
+  await assert.rejects(custody.replace(name, destination, original, 'controlled-stale'), /changed/)
+  const observed = (await custody.read(name, destination))!
+  await custody.replace(name, destination, observed, 'controlled-rotated')
+  const rotated = (await custody.read(name, destination))!
+  assert.notEqual(rotated.version, original.version)
+  assert.deepEqual((await store.read(name))!.uses, [destination, 'process'])
+  assert.equal((await store.read(name))!.hint, 'Human hint')
+  assert.equal((await store.read(name))!.origin, 'fixture')
+  await secrets.change(name, rotated.revision, {value: 'controlled-rotated', uses: ['process'], hint: ''})
+  await assert.rejects(custody.read(name, destination), /unavailable/)
+  await assert.rejects(custody.replace(name, destination, rotated, 'controlled-denied'), /unavailable/)
+  await secrets.change(name, (await store.inspect()).revision, null)
+  assert.equal(await custody.read(name, destination), null)
+  await assert.rejects(custody.replace(name, destination, rotated, 'controlled-recreated'), /changed/)
+  secrets.withdraw('vault')
+  await assert.rejects(custody.read(name, destination), /not redirected/)
+  assert.ok(!JSON.stringify(await Array.fromAsync(history.read())).includes('controlled-'))
+  assert.ok(!(await readFile(join(store.directory, 'vault'), 'utf8')).includes('controlled-'))
+})
 
 test('a declarative package cannot claim a storage family without an implementation profile', () => {
   const memory = new Memory(), root = memory.put({implementation: 'component-v1', dependencies: [], capabilities: {}, services: {}, contracts: ['secret-store-v1']})

@@ -18,7 +18,7 @@ export type ComponentPresentation = Readonly<{
   version: string
   family: string
 }>
-export type ComponentCredential = Readonly<{path: readonly string[]; destination: string; environment?: readonly string[]}>
+export type ComponentCredential = Readonly<{path: readonly string[]; destination: string; environment?: readonly string[]; managed?: boolean}>
 export type ComponentPackage = Readonly<{
   id: string
   revision: string
@@ -98,7 +98,7 @@ export function readComponentDescriptor(value: unknown): ComponentPackage {
   if (value.secretUses !== undefined && (!Array.isArray(value.secretUses) || value.secretUses.some(use => typeof use !== 'string' || !use || use.length > 512
     || use === '*' || use.slice(0, -1).includes('*')))) throw new Error('Invalid runtime secret destinations')
   if (value.credentials !== undefined && (!Array.isArray(value.credentials) || value.credentials.length > 32 || value.credentials.some(field => !isObject(field)
-    || !hasKeys(field, ['path', 'destination'], ['environment']) || !Array.isArray(field.path) || !field.path.length || field.path.length > 32
+    || !hasKeys(field, ['path', 'destination'], ['environment', 'managed']) || field.managed !== undefined && typeof field.managed !== 'boolean' || !Array.isArray(field.path) || !field.path.length || field.path.length > 32
     || field.path.some(key => typeof key !== 'string' || !key || key.length > 128) || typeof field.destination !== 'string' || !field.destination || field.destination.includes('*')
     || field.environment !== undefined && (!Array.isArray(field.environment) || field.environment.some(name => typeof name !== 'string' || !/^[A-Z][A-Z0-9_]*$/.test(name))))))
     throw new Error('Invalid component credential fields')

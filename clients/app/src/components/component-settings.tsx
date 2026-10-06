@@ -14,6 +14,8 @@ import {ComponentCredentialField} from './secret-settings.tsx'
 import {credentialName} from '../../../../machine/secrets.ts'
 import type {SecretsSnapshot} from '../../../../machine/secrets.ts'
 import {ConfigurationForm} from './configuration-form.tsx'
+import type {Environment} from '../platform/contracts.ts'
+import {CloudAccount} from './cloud-account.tsx'
 
 export function ComponentSettings({api, apply, onNavigate}: {api: Api; apply?(): Promise<void>; onNavigate(): void}) {
   const {color} = useTheme(), snapshot = useResource<ComponentSnapshot>(api, 'components', true)
@@ -398,9 +400,10 @@ function ComponentPermissions({api, snapshot, connected}: {api: Api; snapshot: C
   </View>
 }
 
-export function ComponentViewPane({api, view, close}: {api: Api; view: InstalledComponentView; close(): void}) {
+export function ComponentViewPane({api, view, close, environment}: {api: Api; view: InstalledComponentView; close(): void; environment: Environment}) {
   const {color} = useTheme(), observation = useResource<Json>(api, view.resource, view.available && view.profile === 'json')
   if (view.available && view.profile === 'browser') return <BrowserPane api={api} resource={view.resource} close={close} />
+  if (view.available && view.profile === 'berry-cloud-account-v1') return <CloudAccount api={api} resource={view.resource} environment={environment} close={close} />
   return <ScrollView style={{flex: 1}} contentContainerStyle={{padding: 24, gap: 12}}>
     <Text style={{color: color.ink, fontSize: 20}}>{view.title}</Text><Button label="Close component view" onPress={close} />
     <Text selectable style={{color: color.secondary}}>{view.available && view.profile === 'json'

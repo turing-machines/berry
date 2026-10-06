@@ -2,16 +2,18 @@ import type {Component} from '../machine/component.ts'
 import type {ComponentPackage, ComponentRecord} from '../machine/components.ts'
 import type {ComponentContribution} from './contracts.ts'
 import type {Workspace} from '../adapters/workspace/workspace.ts'
-import type {SecretResolver, SecretKeyProtection} from '../machine/secrets.ts'
+import type {SecretResolver, SecretKeyProtection, ManagedCredentials} from '../machine/secrets.ts'
 import type {Clock} from '../machine/control/clock.ts'
 import type {SandboxConfiguration} from './sandbox/contract.ts'
 import type {BindingContext} from './contracts.ts'
 
-// Foundational host facilities plus a consumer-only, installation-scoped resolver.
+// Foundational host facilities and an installation-scoped secret resolver.
+// Explicit managed credential fields may also receive narrowly scoped mutation.
 // Storage implementations are selected and activated through ComponentScope.
 export type ComponentHost = Readonly<{
   workspace?: Workspace
   secrets?: SecretResolver
+  credentials?: ManagedCredentials
   keyProtection?: SecretKeyProtection
   clock: Clock
   environment: Readonly<Record<string, string>>

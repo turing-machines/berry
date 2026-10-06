@@ -78,6 +78,7 @@
   "dependencies": {
     "@ag-ui/core": "1.0.1",
     "@anthropic-ai/sdk": "0.128.0",
+    "@berry/cloud-client": "file:cloud/client",
     "@modelcontextprotocol/sdk": "1.30.1",
     "@playwright/mcp": "0.0.82",
     "@typesafe-ai/sdk": "0.6.0",

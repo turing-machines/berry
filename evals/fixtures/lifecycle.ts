@@ -15,7 +15,7 @@ export default scenario({
       ...(typeof context.input.note === 'string' ? {note: context.input.note} : {}),
       // What a process of this trial can reach on the evaluating host.
       ...(typeof context.input.probe === 'string' ? {reach: {probe: await readFile(context.input.probe, 'utf8').catch(error => error.code),
-        home: (await readdir(userInfo().homedir).catch(() => [])).length, processes: (await readdir('/proc').catch(() => [])).filter(name => /^\d+$/.test(name)).length}} : {})})
+        home: await readdir(userInfo().homedir).catch(() => []), processes: (await readdir('/proc').catch(() => [])).filter(name => /^\d+$/.test(name)).length}} : {})})
     context.defer('owned-resource', async () => {
       await writeFile(join(context.directory, 'cleaned'), 'yes')
       if (mode === 'cleanup-error') throw new Error('Injected cleanup failure')

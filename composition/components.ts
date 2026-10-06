@@ -206,7 +206,9 @@ export class HostComponents implements MachineComponents {
     if (!Type) throw new Error('Shipped component implementation is unavailable: ' + selected.package.id)
     const dependencies = new Map<string, Component<ComponentContribution>>()
     for (const [role, dependency] of Object.entries(selected.dependencies)) dependencies.set(role, await this.#construct(dependency, plan, instances, machine, grants, implementations, secrets))
-    const component = new Type({...this.#context!, ...(selected.package.contracts?.includes('secret-store-v1') && this.#options?.keyProtection ? {keyProtection: this.#options.keyProtection} : {}), secrets: secrets.consumer(entry.record), permissions: grants, access: new ComponentAccess(machine, this.#clock, id, grants)}, entry.record, dependencies)
+    const component = new Type({...this.#context!, ...(selected.package.contracts?.includes('secret-store-v1') && this.#options?.keyProtection ? {keyProtection: this.#options.keyProtection} : {}), secrets: secrets.consumer(entry.record),
+      ...(selected.package.credentials?.some(field => field.managed) ? {credentials: secrets.managed(entry.record)} : {}),
+      permissions: grants, access: new ComponentAccess(machine, this.#clock, id, grants)}, entry.record, dependencies)
     const expected = new Set(dependencies.values())
     if (component.id !== id || component.dependencies.length !== expected.size || component.dependencies.some(dependency => !expected.has(dependency as Component<ComponentContribution>))) {
       await component.close()

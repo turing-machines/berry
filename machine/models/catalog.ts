@@ -60,6 +60,7 @@ export class ModelCatalog {
       const authorize = resource.authorize.bind(resource)
       const execute = metered.execute.bind(metered), recover = metered.recover?.bind(metered)
       const configured = Object.freeze({ definition: immutable(operation.definition),
+        ...(operation.unavailable === undefined ? {} : {unavailable: operation.unavailable}),
         ...(operation.admission === undefined ? {} : {admission: immutable(operation.admission)}),
         prepare: operation.prepare.bind(operation), execute: async (...args: Parameters<Tool['execute']>) => {
           const call = args[1]
@@ -129,11 +130,12 @@ export class ModelCatalog {
     })
   }
 
-  describe(connections: ReadonlySet<string>): Readonly<{ models: readonly (ModelDescriptor & {admission?: Json})[]; preference: readonly string[] }> {
+  describe(connections: ReadonlySet<string>): Readonly<{ models: readonly (ModelDescriptor & {admission?: Json; unavailable?: string})[]; preference: readonly string[] }> {
     return immutable({
       models: this.#connections.filter(item => connections.has(item.descriptor.connection)).map(item => {
         const d = item.descriptor, operation = 'generation' in item ? item.generation : 'classification' in item ? item.classification : item.transcription
         return {...d, ...(d.operation === 'generation' ? {tool_choice: d.tools ? d.tool_choice ?? ['auto', 'none'] as const : []} : {}),
+          ...(operation.unavailable === undefined ? {} : {unavailable: operation.unavailable}),
           ...(operation.admission === undefined ? {} : {admission: operation.admission})}
       })
         .sort((a, b) => compare(a.connection, b.connection)),
@@ -157,6 +159,8 @@ export class ModelCatalog {
       if ('tools' in needs && d.operation === 'transcription') continue
       if (needs.operation !== undefined && d.operation !== needs.operation) continue
       const reasons: string[] = []
+      const operation = 'generation' in connection ? connection.generation : 'classification' in connection ? connection.classification : connection.transcription
+      if (operation.unavailable !== undefined) reasons.push(operation.unavailable)
       if (provider !== undefined && (d.provider !== provider || d.id !== id)) reasons.push('provider/id do not match')
       if ('tools' in needs && d.operation === 'generation') {
         if (needs.tools && !d.tools) reasons.push('tools are unsupported')

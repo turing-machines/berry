@@ -1,12 +1,10 @@
 import {GenerationResource, type ModelAccess} from '../../machine/models/resource.ts'
-import {presentInput} from '../../adapters/models/input.ts'
-import {portableExchange} from '../../adapters/models/replay.ts'
 import OpenAI from 'openai'
 import { immutable, encode, type Json } from '../../machine/memory/value.ts'
 import { normalizeUsage } from '../../adapters/models/usage.ts'
 import { validateValue, type ToolDefinition, type Schema } from '../../machine/control/tool-definition.ts'
 import type { ToolResult } from '../../machine/control/tool.ts'
-import type { GenerationInput, GenerationResult, GenerationObservation} from '../../machine/models/generation.ts'
+import type { GenerationInput, GenerationResult} from '../../machine/models/generation.ts'
 import {readToolChoice, supportsToolChoice, type ToolChoice} from '../../machine/models/tool-choice.ts'
 import {isObject} from '../../utils/object.ts'
 import type {GenerationDescriptor} from '../../machine/models/descriptor.ts'
@@ -15,10 +13,10 @@ import type { Port } from '../../machine/ports/port.ts'
 import { streamCompletion, StreamError } from './stream.ts'
 import { transportError } from '../../adapters/models/transport.ts'
 import { errorDiagnostic } from '../../utils/error.ts'
-import { toolSchema, toolCall, markupCall, outputSchema, outputInstructions, outputText, toolContent, budgetMessage, callNotification, portMessage } from '../../adapters/models/format.ts'
+import { toolSchema, toolCall, markupCall, outputSchema, outputInstructions, outputText } from '../../adapters/models/format.ts'
 import { modelJson } from '../../adapters/models/json-text.ts'
 import { userContent } from './content.ts'
-import { replayContinuation } from './continuation.ts'
+import {chatMessages, replayContinuation} from '../../adapters/models/chat.ts'
 import { readRetry, waitForRetry } from '../../adapters/models/retry.ts'
 import { recoverInference } from '../../adapters/models/recovery.ts'
 import { generationError, responseError } from './error.ts'
@@ -78,20 +76,7 @@ export class OpenRouterGeneration extends GenerationResource {
     // Constrain the wire only for tool-free text requests. Independent media
     // and schema capabilities do not establish their combined serving route.
     const instructions = outputInstructions(input.instructions, schema)
-    const messages: Json[] = [{ role: 'system', content: instructions }]
-    if (input.input !== undefined) messages.push({ role: 'user', content: content(presentInput(input.input,input.inputSchema)) })
-    if (input.summary !== undefined) messages.push({ role: 'user', content: `Context summary (derived from earlier completed exchanges):\n${input.summary}` })
-    let previous: GenerationObservation | undefined, budgeted = false
-    for (const turn of input.turns) {
-      for (const notification of turn.notifications ?? []) messages.push({role: 'user', content: content(callNotification(notification))})
-      for (const message of turn.messages ?? []) messages.push({ role: 'user', content: content(portMessage(message)) })
-      if (turn.budget) messages.push({ role: 'user', content: budgetMessage(turn.budget, turn.observation, turn.callModes, previous, !budgeted) })
-      budgeted ||= turn.budget !== undefined
-      previous = turn.observation
-      if (turn.replay === 'portable') {
-        messages.push({role: 'user', content: content(portableExchange(turn))})
-        continue
-      }
+    const messages = chatMessages(input, instructions, content, turn => {
       const continuation = turn.response.continuation as Record<string, Json>
       if (!continuation || continuation.role !== 'assistant') throw new Error('Invalid OpenRouter continuation')
       // Plain reasoning text is replayable data. Encrypted, signed or unknown
@@ -102,15 +87,8 @@ export class OpenRouterGeneration extends GenerationResource {
           || typeof detail.text !== 'string' || Object.keys(detail).some(key => !['type', 'text', 'format', 'index'].includes(key))))) {
         throw new Error('Context edit cannot replay OpenRouter reasoning under a changed prefix')
       }
-      messages.push(replayContinuation(turn))
-      for (const result of turn.results) messages.push({ role: 'tool', tool_call_id: result.id,
-        content: result.outcome.status === 'completed'
-          ? result.outcome.content === '' ? '' : toolContent(result.outcome.content, content)
-          : encode(result.outcome) })
-    }
-    for (const notification of input.notifications ?? []) messages.push({role: 'user', content: content(callNotification(notification))})
-    for (const message of input.messages ?? []) messages.push({ role: 'user', content: content(portMessage(message)) })
-    if (input.budget) messages.push({ role: 'user', content: budgetMessage(input.budget, input.observation, input.callModes, previous, !budgeted) })
+      return replayContinuation(turn)
+    })
     const streaming = this.descriptor.interaction === 'stream'
     const files = messages.some(value => {
       const message = value as Record<string, Json>

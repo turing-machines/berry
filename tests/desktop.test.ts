@@ -238,9 +238,16 @@ test('desktop awaits backend readiness past the old deadline, shares startup and
   await new Promise<void>(resolve => setImmediate(resolve))
   assert.equal(machine.status, 'Starting', 'A live backend must not be killed by a readiness deadline')
   t.mock.timers.reset()
-  assert.ok(await start)
+  const connected = await start
+  assert.ok(connected)
   assert.equal(machine.status, 'Running')
   assert.ok(states.includes('launching') && states.includes('history'))
+  assert.equal(machine.owns(connected, 'fixture'), true)
+  assert.equal(machine.owns(connected, 'another-machine'), false)
+  assert.equal(machine.owns({...connected, token: 'another-token'}, 'fixture'), false)
+  assert.equal(machine.owns({...connected, url: 'https://example.invalid'}, 'fixture'), false)
+  await machine.stop()
+  assert.equal(machine.owns(connected, 'fixture'), false)
 })
 
 test('explicit stop cancels a backend waiting for readiness and allows a fresh attempt', async t => {

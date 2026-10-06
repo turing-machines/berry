@@ -1,7 +1,7 @@
 import {test, before, after} from 'node:test'
 import assert from 'node:assert/strict'
 import {execFileSync, spawn} from 'node:child_process'
-import {mkdtemp, mkdir, readFile, writeFile, rm} from 'node:fs/promises'
+import {mkdtemp, mkdir, readFile, writeFile, rm, symlink} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
@@ -44,6 +44,33 @@ test('evaluation selection pins generation and classification before compilation
   assert.ok(!selected.permissions.some((name: string) => name.includes('gpt-') || name.includes('claude')))
   assert.deepEqual(selected.limits, parse(original).limits)
   assert.equal(await readFile('assemblies/assistant.yaml', 'utf8'), original)
+})
+
+test('a captured Cloud client resolves its own immutable bytes instead of the live workspace package link', async () => {
+  const directory = join(root, 'client-fixture'); await mkdir(join(directory, 'cloud/client'), {recursive: true})
+  const git = (...args: string[]) => execFileSync('git', args, {cwd: directory, encoding: 'utf8'})
+  git('init', '-q')
+  await writeFile(join(directory, 'package.json'), JSON.stringify({type: 'module', dependencies: {'@berry/cloud-client': 'file:cloud/client'}}))
+  await writeFile(join(directory, 'probe.mjs'), "import {value} from '@berry/cloud-client'; import {gateway} from '@berry/cloud-client/gateway'; process.stdout.write(value + ':' + gateway)")
+  await writeFile(join(directory, 'cloud/client/package.json'), JSON.stringify({name: '@berry/cloud-client', type: 'module', exports: {'.': './native-login.js', './gateway': './gateway.js'}}))
+  for (const name of ['native-login.d.ts', 'gateway.d.ts', 'operation.d.ts', 'README.md']) await writeFile(join(directory, 'cloud/client', name), 'fixture')
+  await writeFile(join(directory, 'cloud/client/native-login.js'), "export const value = 'captured'")
+  await writeFile(join(directory, 'cloud/client/operation.js'), "export const stamp = 'captured-operation'")
+  await writeFile(join(directory, 'cloud/client/gateway.js'), "import {stamp} from './operation.js'; export const gateway = stamp")
+  await writeFile(join(directory, 'cloud/private.txt'), 'excluded')
+  git('add', 'package.json', 'probe.mjs'); git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture')
+  git('update-index', '--add', '--cacheinfo', `160000,${git('rev-parse', 'HEAD').trim()},cloud`)
+  await mkdir(join(directory, 'node_modules/@berry'), {recursive: true})
+  await symlink(join(directory, 'cloud/client'), join(directory, 'node_modules/@berry/cloud-client'))
+  const captured = await snapshot(directory, join(root, 'captured-client'))
+  await writeFile(join(directory, 'cloud/client/native-login.js'), "export const value = 'changed'")
+  await writeFile(join(directory, 'cloud/client/operation.js'), "export const stamp = 'changed-operation'")
+  assert.equal(execFileSync(process.execPath, ['probe.mjs'], {cwd: captured.directory, encoding: 'utf8'}), 'captured:captured-operation')
+  assert.equal(execFileSync(process.execPath, ['probe.mjs'], {cwd: directory, encoding: 'utf8'}), 'changed:changed-operation')
+  assert.ok(captured.files['cloud/client/native-login.js'])
+  assert.ok(captured.files['cloud/client/gateway.js'])
+  assert.ok(captured.files['cloud/client/operation.js'])
+  assert.equal(captured.files['cloud/private.txt'], undefined)
 })
 
 test('profile grading rejects another connection or another reported model even when the task completed', async () => {

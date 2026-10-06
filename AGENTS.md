@@ -380,6 +380,21 @@ current startup selection is unavailable or removed; a live host pointer is not
 its membership owner.
 The controlled Windows witness is evals/scenarios/client-navigation.ts.
 
+Cloud model binding (2026-10-05): the optional Berry Cloud component now implements
+ModelProvider with explicit, bounded funded-profile discovery through the public
+Cloud client. State retains exact profiles; reopening applies changed availability.
+Removed profiles remain for read-only recovery but cannot be newly selected.
+History retains prepared input; the globally scoped Control call ID determines
+one Cloud operation. Ledger alone resolves `periodId: "current"` once. Key rotation
+does not change account/enrollment/profile identity; every request rechecks common
+Secrets custody. Recovery never submits inference. Keep original supplier bytes
+as ordered observations, separate from finite text continuation. Shared Chat
+chronology lives in adapters/models/chat.ts, not another component's internals.
+Read components/cloud/README.md and the pinned Cloud discovery/binding research.
+The isolated process-loss witness is tests/cloud-generation-recovery.test.ts.
+Practical quota bounds, live packaged consumption and hosted production remain
+separate gates; this change is not a public deployment or new Windows acceptance.
+
 Cloud project boundary (2026-10-04): Berry Cloud lives in the private `cloud/`
 submodule, backed by `turing-machines/berry-cloud`. Use the product name Berry
 Cloud and the repository name berry-cloud without generational suffixes or a

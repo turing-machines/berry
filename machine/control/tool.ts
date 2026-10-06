@@ -7,7 +7,7 @@ export type ToolResult = Readonly<{ isError: boolean; content: Json }>
 
 export interface Tool {
   readonly definition: ToolDefinition
-  readonly unavailable?: string
+  readonly unavailable?: string | undefined
   // Optional immutable documentation owned by this installed Tool. Native load
   // may read this explicit graph under the Tool grant; it confers no authority.
   readonly content?: Readonly<{root: string; get(address: string): Json}>

@@ -80,7 +80,7 @@ export async function runTrial(source: Snapshot, directory: string, options: Omi
   await mkdir(dirname(directory), {recursive: true})
   await mkdir(directory)
   // A desktop trial drives a native Windows application and regrading starts no subject; neither is confined here.
-  const dependencies = await Promise.all(['', 'clients/app', 'clients/ui-kit'].map(name => realpath(join(source.directory, name, 'node_modules')).catch(() => undefined)))
+  const dependencies = source.dependencies ?? await Promise.all(['', 'clients/app', 'clients/ui-kit'].map(name => realpath(join(source.directory, name, 'node_modules')).catch(() => undefined)))
   const sandbox = options.runtime || reassess ? undefined
     : isolation({read: [source.directory, ...dependencies.filter(path => path !== undefined), ...(docker ? [docker.socket] : []), ...(options.browserDirectory ? [options.browserDirectory] : [])], write: [directory]})
   if (options.requireIsolation && !sandbox && !options.runtime && !reassess) throw new Error('Required Linux evaluation isolation is unavailable')

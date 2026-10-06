@@ -143,7 +143,7 @@ export function Workspace({ conversation, api, environment, disconnect, reopen, 
     <View testID="workspace-content" style={{flex: 1, minHeight: 0, minWidth: 0}}>
     {place === 'home' && !isHome ? <Home state={state} pendingAgents={pendingAgents} agents={showAgents}
       configure={configure} retry={() => {void conversation.connect()}} />
-      : place === 'component' && componentView ? <ComponentViewPane key={`${componentView.owner}/${componentView.revision}/${componentView.id}`} api={api} view={componentView} close={() => {setComponentView(undefined); showResources('tools')}} />
+      : place === 'component' && componentView ? <ComponentViewPane key={`${componentView.owner}/${componentView.revision}/${componentView.id}`} api={api} environment={environment} view={componentView} close={() => {setComponentView(undefined); showResources('tools')}} />
       : place === 'notifications' ? <Notifications api={api} feed={notifications} /> : place === 'resources' ? <Resources state={state} environment={environment} tab={resourceTab} navigate={showResources}
         componentViews={components.value?.activation.views ?? []} surfaces={surfaces.value?.items ?? []} pending={surfaces.value?.pending ?? []}
         services={services.value?.items ?? []} schedules={schedules.value?.items ?? []} schedulesConnected={schedules.connected}

@@ -67,6 +67,7 @@ function allowed(from: string, to: string): boolean {
   if (from === 'components/sandbox/component.ts' && to === 'components/computer/contract.ts') return true
   if (from === 'components/sdk.ts' && ['components/computer/contract.ts', 'components/mail/component.ts', 'components/web/search-component.ts'].includes(to)) return true
   if (from.startsWith('components/')) return to.startsWith('node:') || to.startsWith('adapters/') || to.startsWith('server/')
+    || from.startsWith('components/cloud/') && ['@berry/cloud-client', '@berry/cloud-client/gateway'].includes(to)
     || to.startsWith('components/' + from.split('/')[1] + '/')
     || ['components/contracts.ts', 'components/host.ts', 'components/profile.ts', 'components/models/provider.ts', 'components/models/credential.ts', 'components/models/descriptions.ts'].includes(to)
     || from === 'components/host.ts' && to === 'components/sandbox/contract.ts'

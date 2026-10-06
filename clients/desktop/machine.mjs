@@ -53,6 +53,10 @@ export class DesktopMachine {
   constructor(options) { this.#options = options }
   get status() { return this.#status }
   get startup() { return { status: this.#status, phase: this.#phase, startedAt: this.#startedAt } }
+  owns(connection, machineId) {
+    return this.#status === 'Running' && !!this.#connection && this.#connection.machineId === machineId
+      && this.#connection.url === connection?.url && this.#connection.token === connection?.token
+  }
   #change(status, phase = this.#phase) {
     this.#status = status
     this.#phase = phase

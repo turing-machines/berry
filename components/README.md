@@ -458,6 +458,27 @@ admitted connection inputs. Same-name items in other stores are never substitute
 The former host-global custody path, worker vault reconstruction and offline CLI
 writer have been removed; the installed vault uses this shared contract. Trusted host modules remain unsandboxed.
 
+An explicit `credentials` field with `managed: true` may receive
+`ComponentHost.credentials`. This narrowly scoped capability delegates creation
+and replacement to the same Secrets owner. Human setup selects an observed
+writable store. Replacement checks both the value version and store revision,
+preserves destination grants and metadata, and never recreates a removed value.
+Ordinary consumer fields and `secretUses` wildcard declarations do not grant
+mutation. Storage implementations still own encryption and atomic writes.
+
+The optional `berry/cloud@1` package uses this contract for browser account
+authorization and recoverable local-machine enrollment. Its view is available
+under Tools after installation and reopening; it is not a distribution default.
+Explicit model discovery saves immutable funded text profiles in component State;
+after reopening, the same component supplies normal model resources. History and
+Control own accepted calls, while the public Cloud client recovers their exact
+remote operation through reads only. Removed profiles retain recovery access
+without becoming eligible for new selection. Model capability, account funding
+and machine permission remain independent checks.
+See [Cloud account connection](cloud/README.md) for its authority, recovery and
+acceptance boundaries. Cloud funding and provider execution stay outside the
+machine's credential owner.
+
 New environment imports use the package's declared variable name, such as
 `OPENROUTER_API_KEY`; named installations append an uppercase instance suffix.
 The shared contextual editor suggests the same name. Import provenance is a

@@ -42,8 +42,14 @@ for (const path of ['machine', 'server', 'adapters', 'components', 'native', 'ut
 }
 if (platform === 'win32') buildWindowsAudio(join(host, 'components/audio/wasapi.exe'))
 const npm = process.env.npm_execpath
+// Only the public, selected Cloud client package enters the machine distribution.
+cpSync(resolve('cloud/client'), join(host, 'cloud/client'), {recursive: true})
 if (!npm) throw new Error('Build the runtime through npm run desktop:runtime')
 run(process.execPath, [npm, 'ci', '--omit=dev', '--ignore-scripts', '--no-bin-links', '--no-audit', '--no-fund'], host)
+// npm's local-package symlink is not portable to a Windows distribution.
+const cloudClient = join(host, 'node_modules/@berry/cloud-client')
+rmSync(cloudClient, {force: true})
+cpSync(join(host, 'cloud/client'), cloudClient, {recursive: true})
 // PTY is a native host facility. Windows/macOS ship pinned N-API prebuilds;
 // Linux builds this one reviewed dependency for its actual target ABI.
 if (platform === 'linux') {

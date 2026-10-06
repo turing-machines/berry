@@ -58,6 +58,15 @@ export interface SecretResolver {
   readonly version: string
   use(name: string, destination: string): Promise<SecretUse>
 }
+export type ManagedCredential = SecretUse & Readonly<{revision: string; reference: SecretReference}>
+export type CredentialStoreSelection = Readonly<{store: string; identity: string; revision: string}>
+// Only explicitly managed, configured credential fields may use this capability.
+// Human setup selects custody; replacement never widens the existing grants.
+export interface ManagedCredentials {
+  read(name: string, destination: string): Promise<ManagedCredential | null>
+  create(name: string, destination: string, selected: CredentialStoreSelection, value: string): Promise<void>
+  replace(name: string, destination: string, observed: ManagedCredential, value: string): Promise<void>
+}
 export type SecretReference = Readonly<{store: string; identity: string; item: string}>
 export type SecretObservation = SecretMetadata & Readonly<{id: string; store: string; identity: string; item: string; revision: string; available: boolean}>
 export type SecretStoreObservation = Readonly<{id: string; identity: string; name: string; available: boolean; writable: boolean; revision: string;
@@ -190,7 +199,7 @@ export class Secrets {
     }
     return {contract: 'secrets-v1', stores, entries: entries.sort((a, b) => a.name.localeCompare(b.name)), imports}
   }
-  consumer(record: ComponentRecord): SecretResolver {
+  #requirements(record: ComponentRecord, managed = false): readonly {name: string; destination: string}[] {
     const pkg = record.selection?.package, configuration = mergeConfiguration(pkg?.defaults, record.selection?.configuration)
     const requirements: {name: string; destination: string}[] = []
     const visit = (value: unknown, path: readonly string[], destination: string) => {
@@ -199,9 +208,43 @@ export class Secrets {
       if (path[0] === '*') for (const item of Object.values(value)) visit(item, path.slice(1), destination)
       else visit((value as Record<string, unknown>)[path[0]!], path.slice(1), destination)
     }
-    for (const field of pkg?.credentials ?? []) visit(configuration, field.path, field.destination.replaceAll('{id}', record.id))
+    for (const field of pkg?.credentials ?? []) if (!managed || field.managed) visit(configuration, field.path, field.destination.replaceAll('{id}', record.id))
+    return requirements
+  }
+  consumer(record: ComponentRecord): SecretResolver {
+    const requirements = this.#requirements(record), pkg = record.selection?.package
     return this.#resolver((name, destination) => requirements.some(use => use.name === name && use.destination === destination)
       || (pkg?.secretUses ?? []).some(allowed => allowed.endsWith('*') ? destination.startsWith(allowed.slice(0, -1)) : allowed === destination))
+  }
+  managed(record: ComponentRecord): ManagedCredentials {
+    const requirements = this.#requirements(record, true)
+    const allowed = (name: string, destination: string) => {
+      if (!requirements.some(use => use.name === name && use.destination === destination)) throw new SecretUnavailable('Credential management is outside the configured managed field')
+    }
+    const read = async (name: string, destination: string) => {
+      allowed(name, destination)
+      const metadata = await this.inspect(name)
+      if (!metadata) return null
+      const value = await this.scoped([{name, destination}]).use(name, destination)
+      if ((await this.inspect(name))?.revision !== metadata.revision) throw new Error('Credential store changed during observation; read it again')
+      return {metadata, value: {...value, revision: metadata.revision, reference: metadata.reference}}
+    }
+    const check = (value: string) => {if (typeof value !== 'string' || !value || value.length > 16384) throw new Error('Managed credential must contain 1–16384 characters')}
+    return Object.freeze({
+      read: async (name: string, destination: string) => (await read(name, destination))?.value ?? null,
+      create: async (name: string, destination: string, selected: CredentialStoreSelection, value: string) => {
+        allowed(name, destination); check(value)
+        await this.create(name, {store: selected.store, identity: selected.identity, item: name}, selected.revision,
+          {value, uses: [destination], hint: `Managed credential for ${record.id}`})
+      },
+      replace: async (name: string, destination: string, observed: ManagedCredential, value: string) => {
+        check(value)
+        const current = await read(name, destination)
+        if (!current || current.value.version !== observed.version || current.value.revision !== observed.revision) throw new Error('Managed credential changed; inspect before resuming')
+        const {uses, hint, origin} = current.metadata
+        await this.change(name, observed.revision, {value, uses, hint, ...(origin === undefined ? {} : {origin})})
+      },
+    })
   }
   scoped(requirements: readonly Readonly<{name: string; destination: string}>[]): SecretResolver {
     const scope = requirements.map(requirement => ({...requirement}))
