@@ -15,7 +15,7 @@ import {buildComposition} from '../../native/build.ts'
 import type {Binding} from '../../machine/control/step.ts'
 import type {Json} from '../../machine/memory/value.ts'
 
-export default scenario({id: 'mail-admission', version: '1', boundary: 'contract', modelMode: 'controlled', timeoutMs: 60000, evidenceBytes: 33554432,
+export default scenario({id: 'mail-admission', version: '2', boundary: 'contract', modelMode: 'controlled', timeoutMs: 60000, evidenceBytes: 33554432,
   description: 'Real mail adapter and native admission retain incoming correspondence through lost acknowledgement; uncertain outgoing submission is never retried. Provider HTTP is controlled and no real mail is sent.',
   async run(context) {
     const workspace = new Workspace(context.workspace), code = new JavaScript(), vault = new SecretVault(join(context.directory, 'vault'))
@@ -23,12 +23,15 @@ export default scenario({id: 'mail-admission', version: '1', boundary: 'contract
     await vault.set('MAIL', 'controlled-mail-fixture', ['mail:https://api.resend.com'])
     let reads = 0, sends = 0, body = 'Original correspondence', uncertain = false
     const requests: unknown[] = []
-    const provider = new ResendMailResource('mail', {id: 'personal', provider: 'resend', address: 'machine@example.invalid', secret: 'MAIL'},
+    const provider = new ResendMailResource('mail', {id: 'personal', provider: 'resend', address: 'machine@example.invalid', secret: 'MAIL',
+      webhook: '11111111-1111-4111-8111-111111111111'},
       await vault.use('MAIL', 'mail:https://api.resend.com'), vault, workspace, {read: async (url, _, __, options = {}) => {
       requests.push({url, body: options.body ?? null})
       if (url.endsWith('/emails')) {sends++; if (uncertain) throw new Error('Connection lost after submission'); return {url, status: 200, headers: {}, bytes: Buffer.from('{"id":"sent-1"}')}}
-      const value = url.includes('?limit=') ? {data: [{id: 'received-1'}], has_more: false}
-        : (reads++, {id: 'received-1', to: ['machine@example.invalid'], from: 'sender@example.invalid', subject: 'Retained evidence', text: body, attachments: []})
+      const value = url.includes('?limit=') ? {data: [{id: 'event-1'}], has_more: false}
+        : url.endsWith('/events/event-1') ? {id: 'event-1', type: 'email.received', payload: {type: 'email.received',
+          data: {email_id: 'received-1', to: ['machine@example.invalid']}}}
+        : (reads++, {id: 'received-1', to: ['header-only@example.invalid'], from: 'sender@example.invalid', subject: 'Retained evidence', text: body, attachments: []})
       return {url, status: 200, headers: {}, bytes: Buffer.from(JSON.stringify(value))}
     }})
     context.defer('mail resource', () => provider.close())

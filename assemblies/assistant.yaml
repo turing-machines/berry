@@ -194,8 +194,8 @@ packages:
   - package: berry/mcp@2
     dependencies:
       computer: computer
-  - package: berry/resend@2
-  - package: berry/account-mail@1
+  - package: berry/resend@3
+  - package: berry/account-mail@2
   - package: berry/playwright-browser@1
   - package: berry/windows-audio@2
     platforms: [win32]

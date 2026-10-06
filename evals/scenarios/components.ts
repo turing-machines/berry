@@ -1,7 +1,7 @@
 import {scenario} from '../scenario.ts'
 import {DesktopDriver} from '../drivers/desktop.ts'
 
-export default scenario({id: 'components', version: '4', boundary: 'desktop', modelMode: 'none',
+export default scenario({id: 'components', version: '5', boundary: 'desktop', modelMode: 'none',
   description: 'The packaged client configures credentials, applies provider settings, edits Mail configuration and removes it without losing prior evidence.',
   timeoutMs: 240000, evidenceBytes: 67108864,
   async run(context) {const desktop = await DesktopDriver.open(context, {credentials: []}); await desktop.run('evals/journeys/components.ts')},

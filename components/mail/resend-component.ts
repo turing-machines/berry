@@ -6,14 +6,15 @@ import type {ComponentHost} from '../host.ts'
 import type {ComponentRecord} from '../../machine/components.ts'
 import {SecretUnavailable, type SecretUse} from '../../machine/secrets.ts'
 
-export type ResendConfiguration = Readonly<{id: string; address: string; secret: string}>
+export type ResendConfiguration = Readonly<{id: string; address: string; secret: string; webhook?: string}>
 
 export class ResendComponent extends MailComponent {
-  static readonly package = {credentials: [{path: ['*', 'secret'], destination: 'mail:https://api.resend.com'}], id: 'mail', revision: '2',
-    presentation: {name: 'Berry Resend Mail', description: 'Send mail and receive correspondence using Resend accounts.', publisher: 'Berry', version: '2', family: 'mail'}, dependencies: [], capabilities: ['mail'], defaults: [], configuration: {
+  static readonly package = {credentials: [{path: ['*', 'secret'], destination: 'mail:https://api.resend.com'}], id: 'mail', revision: '3',
+    presentation: {name: 'Berry Resend Mail', description: 'Use your own Resend credential to send mail. Receive through an explicitly selected Resend webhook event source.', publisher: 'Berry', version: '3', family: 'mail'}, dependencies: [], capabilities: ['mail'], defaults: [], configuration: {
     type: 'array' as const, description: 'Configured mailboxes. Secret names refer to credential custody; never enter credential values here.', maxItems: 16,
     items: {type: 'object' as const, properties: {id: {type: 'string' as const}, address: {type: 'string' as const},
-      secret: {type: 'string' as const, description: 'Credential custody name authorized for mail:https://api.resend.com.'}}, required: ['id', 'address', 'secret'], additionalProperties: false}}}
+      secret: {type: 'string' as const, description: 'Credential custody name authorized for mail:https://api.resend.com.'},
+      webhook: {type: 'string' as const, description: 'Optional existing Resend webhook UUID subscribed to email.received. Receiving reads its authenticated event history and requires API access to those events. Omit for sending only. Berry does not create, replay or change the webhook.'}}, required: ['id', 'address', 'secret'], additionalProperties: false}}}
   readonly #host: ComponentHost
   readonly #configuration: readonly ResendConfiguration[]
   readonly #resources: MailResource[] = []

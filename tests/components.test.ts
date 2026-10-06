@@ -346,7 +346,7 @@ test('separately granted connection views retain identity when another account i
   const registration = {targets: ['probe'], component: new TestComponent('probe', [], () => ({value: {bindings: [probe]}}))}
   const open = async (extra: boolean) => {
     await writeFile(declaration, stringify({capabilities: ['probe', 'mail.personal', 'mcp.docs', 'word-count'],
-      packages: [{package: 'probe@1'}, {package: 'berry/resend@2', config: [{id: 'personal', address: 'personal@example.com', secret: 'PERSONAL'},
+      packages: [{package: 'probe@1'}, {package: 'berry/resend@3', config: [{id: 'personal', address: 'personal@example.com', secret: 'PERSONAL'},
         ...(extra ? [{id: 'other', address: 'other@example.com', secret: 'OTHER'}] : [])]},
       {package: 'berry/mcp@2', config: {servers: [{id: 'docs', transport: 'http', url: 'https://docs.example.com/mcp', tools: ['read']},
         ...(extra ? [{id: 'other', transport: 'http', url: 'https://other.example.com/mcp', tools: ['write']}] : [])]}}],
@@ -365,8 +365,13 @@ test('separately granted connection views retain identity when another account i
     const id = await second.start('probe', {target, args}, ['mail.personal', 'mcp.docs'], {calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 10000})
     return second.run(id)
   }
-  assert.deepEqual(await run('mail.personal', {action: 'addresses'}), {status: 'completed', content: {mailboxes: [{id: 'personal', address: 'personal@example.com'}]}})
-  assert.match(JSON.stringify(await run('mail.personal', {action: 'read', mailbox: 'personal', id: 'fixture'})), /credential was unavailable when this resource was activated/)
+  const mailDiscovery = await run('mail.personal', {action: 'addresses'})
+  assert.equal(mailDiscovery.status, 'completed')
+  const boxes = (mailDiscovery as unknown as {content: {mailboxes: {id: string; address: string; receiving: unknown; sending: {maximumTextBytes: number}}[]}}).content.mailboxes
+  assert.equal(boxes.length, 1)
+  assert.equal(boxes[0]!.id, 'personal'); assert.equal(boxes[0]!.address, 'personal@example.com')
+  assert.equal(boxes[0]!.receiving, null); assert.equal(boxes[0]!.sending.maximumTextBytes, 262144)
+  assert.match(JSON.stringify(await run('mail.personal', {action: 'read', mailbox: 'personal', id: 'fixture'})), /does not support/)
   assert.match(JSON.stringify(await run('mail.personal', {action: 'read', mailbox: 'other'})), /outside this mail capability/)
   const servers = await run('mcp.docs', {action: 'servers'})
   assert.ok(!JSON.stringify(servers).includes('other'))
@@ -427,7 +432,7 @@ test('two accepted agents reuse a scoped mailbox across reopening and refuse rep
   const declaration = join(directory, 'assembly.yaml')
   let store = new MemoryStore()
   const open = async (extra: boolean, replaced = false) => {
-    await writeFile(declaration, stringify({capabilities: ['mail.personal'], packages: [{package: 'berry/resend@2',
+    await writeFile(declaration, stringify({capabilities: ['mail.personal'], packages: [{package: 'berry/resend@3',
       config: [{id: 'personal', address: replaced ? 'replacement@example.com' : 'personal@example.com', secret: 'PERSONAL'},
         ...(extra ? [{id: 'other', address: 'other@example.com', secret: 'OTHER'}] : [])]}], entry: null, permissions: ['mail.personal'],
       limits: {calls: 8, steps: 16, concurrency: 1, timeout: 10000}}))
@@ -477,7 +482,7 @@ test('two accepted agents reuse a scoped mailbox across reopening and refuse rep
   const administration = owner.host.channels(owner.machine).find(resource => resource.name === 'components')!
   const snapshot = await administration.read(new AbortController().signal) as {selections: import('../machine/components.ts').ComponentRecord[]}
   const selected = snapshot.selections.find(item => item.id === 'mail')!
-  await administration.send({id: 'mail', version: selected.version, selection: {package: 'mail', revision: '2', enabled: true,
+  await administration.send({id: 'mail', version: selected.version, selection: {package: 'mail', revision: '3', enabled: true,
     configuration: [{id: 'personal', address: 'replacement@example.com', secret: 'PERSONAL'}]}}, new AbortController().signal)
   await close()
   owner = await open(false)

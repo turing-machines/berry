@@ -11,10 +11,6 @@ export async function migrateComponentSelections(manager: ComponentManager, sand
     {id: 'anthropic', revision: '1', dependencies: [], capabilities: []},
     {id: 'openrouter', revision: '1', dependencies: [], capabilities: []},
   ]
-  const oldMail: ComponentPackage = {id: 'mail', revision: '1', dependencies: [], capabilities: ['mail'], configuration: {
-    type: 'array', description: 'Configured mailboxes. Secret names refer to credential custody; never enter credential values here.', maxItems: 16,
-    items: {type: 'object', properties: {id: {type: 'string'}, provider: {type: 'string'}, address: {type: 'string'},
-      secret: {type: 'string', description: 'Credential custody name.'}, settings: {}}, required: ['id', 'provider', 'address'], additionalProperties: false}}}
   const records = await manager.list()
   // Web v1 chose a provider before preparing an agent. Preserve that recorded
   // choice when splitting ownership, independently of today's credentials. These
@@ -76,13 +72,6 @@ export async function migrateComponentSelections(manager: ComponentManager, sand
       && (selected.configuration === undefined || isObject(selected.configuration) && Object.keys(selected.configuration).length === 0)) {
       await manager.select(record.id, record.version, {package: computer.id, revision: computer.revision, enabled: selected.enabled,
         dependencies: sandbox ? {'docker-process-sandbox-v1': 'docker-sandbox'} : {}, configuration: {}})
-      continue
-    }
-    const mail = manager.packages.find(pkg => pkg.id === 'mail' && pkg.revision === '2' && !pkg.release)
-    if (mail && componentMeaning(selected.package) === componentMeaning({...oldMail, capabilities: mail.capabilities}) && Array.isArray(selected.configuration)
-      && selected.configuration.every(account => isObject(account) && account.provider === 'resend' && account.settings === undefined && typeof account.secret === 'string')) {
-      const configuration = selected.configuration.map(account => {const {provider: _provider, ...rest} = account as Record<string, import('../machine/memory/value.ts').Json>; return rest})
-      await manager.select(record.id, record.version, {package: mail.id, revision: mail.revision, enabled: selected.enabled, dependencies: selected.dependencies, configuration})
       continue
     }
     const old = previous.find(pkg => componentMeaning(pkg) === componentMeaning(selected.package))

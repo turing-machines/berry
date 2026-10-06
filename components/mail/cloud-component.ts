@@ -6,8 +6,8 @@ import type {ComponentRecord} from '../../machine/components.ts'
 import type {ComponentContribution} from '../contracts.ts'
 
 export class CloudMailComponent extends MailComponent {
-  static readonly package = {id: 'cloud-mail', revision: '1',
-    presentation: {name: 'Berry Account Mail', description: 'Use account-owned Berry mailboxes with independent read and send access for this machine.', publisher: 'Berry', version: '1', family: 'mail'},
+  static readonly package = {id: 'cloud-mail', revision: '2',
+    presentation: {name: 'Berry Account Mail', description: 'Use account-owned Berry mailboxes with independent read and send access for this machine.', publisher: 'Berry', version: '2', family: 'mail'},
     dependencies: [], capabilities: ['{id}.mail'], defaults: {mailboxes: [], profile: ''}, configuration: {
       type: 'object' as const, properties: {
         mailboxes: {type: 'array' as const, maxItems: 16, items: {type: 'string' as const}, description: 'Optional distinct mailbox IDs. Empty selects all mailboxes Cloud currently permits this machine to use.'},

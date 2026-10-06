@@ -435,6 +435,17 @@ The first profile is bounded plaintext, with incoming attachment metadata but no
 attachment bytes. Read `docs/MAIL.md` and the private Cloud mailbox contract;
 provider keys and human sessions must not enter this component or the renderer.
 
+Mail boundary follow-up (2026-10-06): read docs/MAIL.md and its boundary study.
+Sender/inbox interfaces revision 2 describe per-resource limits, routing and
+identifiers through the existing scoped addresses action. Resend revision 3
+requires a selected webhook event source for authenticated envelope receiving;
+without it only sending is offered. Never use To/Bcc/received_for as recipient
+authority or reinterpret earlier message-ID cursors as event IDs. Account Mail
+revision 2 keeps the public Cloud boundary. Apply ordinary component updates;
+do not alias old bindings, rewrite History or silently widen grants. Cloud's
+shared ResendClient owns transport only; machine admission and Cloud mailbox,
+quota and dispatch owners remain separate.
+
 Cloud project boundary (2026-10-04): Berry Cloud lives in the private `cloud/`
 submodule, backed by `turing-machines/berry-cloud`. Use the product name Berry
 Cloud and the repository name berry-cloud without generational suffixes or a

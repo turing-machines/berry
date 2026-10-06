@@ -127,7 +127,9 @@ export default async function run(session: DesktopSession) {
   const prepared = await session.api.prepare(content, ['mail'], session.signal)
   const execution = await session.api.invoke(prepared.root, 'addresses', 'component-mail-addresses', session.signal)
   const observed = await session.wait(() => session.api.inspect(execution, session.signal), value => value.outcome !== null)
-  assert.deepEqual(observed.outcome, {status: 'completed', content: {mailboxes: [{id: 'fixture', address: 'fixture@example.com'}]}})
+  assert.deepEqual(observed.outcome, {status: 'completed', content: {mailboxes: [{id: 'fixture', address: 'fixture@example.com', provider: 'resend',
+    sending: {maximumRecipients: 20, maximumRecipientsPerField: 10, maximumSubjectCharacters: 500, maximumTextBytes: 262144,
+      attachments: {maximumCount: 10, maximumBytes: 4194304}}, receiving: null}]}})
   assert.deepEqual(observed.calls.map(call => call.target?.definition.name), ['mail'], 'The controlled probe performs exactly its one mailbox observation')
   await session.page.getByRole('button', {name: 'Settings', exact: true}).click()
   await session.page.getByRole('button', {name: 'Components', exact: true}).click()

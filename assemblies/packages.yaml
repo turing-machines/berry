@@ -12,9 +12,9 @@
   module: ../components/mcp/component.ts#MCPComponent
   profiles:
     - ../components/mcp/profile.ts#MCPProfile
-- package: berry/resend@2
+- package: berry/resend@3
   module: ../components/mail/resend-component.ts#ResendComponent
-- package: berry/account-mail@1
+- package: berry/account-mail@2
   module: ../components/mail/cloud-component.ts#CloudMailComponent
 - package: berry/playwright-browser@1
   module: ../components/browser/component.ts#PlaywrightBrowserComponent

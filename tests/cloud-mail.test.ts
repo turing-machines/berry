@@ -80,7 +80,7 @@ test('installed account mail contributes its own declared Tool and Resource thro
   const bound = component.bind(new ComponentAccess(machine, new SystemClock(), component.id)); t.after(() => bound.close())
   assert.deepEqual(componentCapabilities(CloudMailComponent.package, component.id), ['personal-account.mail'])
   assert.equal(bound.value.bindings[0]!.id, 'personal-account.mail'); assert.equal(component.resources[0]!.component, component.id)
-  assert.deepEqual(component.resources[0]!.interfaces, [{name: 'berry.mail.sender', version: 1}, {name: 'berry.mail.inbox', version: 1}])
+  assert.deepEqual(component.resources[0]!.interfaces, [{name: 'berry.mail.sender', version: 2}, {name: 'berry.mail.inbox', version: 2}])
   const sent = await f.resource.send({to: ['recipient@example.test'], subject: 'Original', text: 'Complete body'}, 'original-call', AbortSignal.timeout(5000)) as {accepted: boolean; delivery: string}
   assert.equal(sent.accepted, true, JSON.stringify(sent)); assert.equal(sent.delivery, 'unconfirmed'); assert.equal(f.counts().posts, 1)
   await assert.rejects(f.resource.send({to: ['recipient@example.test'], subject: 'Attachment', text: 'Body', attachments: [{path: 'file'}]}, 'attachment', AbortSignal.timeout(5000)), /without attachments/)
@@ -91,6 +91,28 @@ test('uncertain Cloud submission is visible and cannot trigger a second HTTP POS
   const result = await f.resource.send({to: ['recipient@example.test'], subject: 'Original', text: 'Body'}, 'lost-call', AbortSignal.timeout(5000)) as {accepted: null; operationId: string; meaning: string}
   assert.equal(result.accepted, null); assert.match(result.operationId, /^[a-f0-9-]{36}$/); assert.match(result.meaning, /Do not resend/)
   assert.equal(f.counts().posts, 1)
+})
+
+test('mail discovery exposes per-resource capabilities through the original grant scope', async t => {
+  const f = await fixture(t), machine = await compose(new MemoryStore(), [], 1)
+  t.after(() => machine.close())
+  const readOnly = new CloudMailResource('cloud-mail', f.connection.identity, {...f.box, id: randomUUID()}, {...f.access, mode: 'read'}, undefined, true, f.client)
+  const sendOnly = new CloudMailResource('cloud-mail', f.connection.identity, {...f.box, id: randomUUID()}, {...f.access, mode: 'send'}, f.profile, true, f.client)
+  const mail = new Mail(new ComponentAccess(machine, new SystemClock(), 'cloud-mail'), [f.resource, readOnly, sendOnly])
+  t.after(async () => {await mail.close(); await readOnly.close(); await sendOnly.close()})
+  const call = {id: 'discovery', signal: AbortSignal.timeout(5000)}
+  const result = await mail.binding.tool.execute({action: 'addresses'}, call)
+  assert.deepEqual(result.content, {mailboxes: [f.resource, readOnly, sendOnly].map(box => ({id: box.id, address: box.configuration.address,
+    provider: 'berry-cloud', sending: box.sender ? {maximumRecipients: 10, maximumRecipientsPerField: 10, maximumSubjectCharacters: 998,
+      maximumTextBytes: 16384, attachments: null} : null, receiving: box.inbox?.receiving ?? null}))})
+  const scoped = mail.scope('mail.readonly', [readOnly.id]) as Extract<Binding, {tool: unknown}>
+  const projection = await scoped.tool.execute({action: 'addresses'}, call)
+  assert.deepEqual(projection.content, {mailboxes: [{id: readOnly.id, address: readOnly.configuration.address,
+    provider: 'berry-cloud', sending: null, receiving: readOnly.receiving}]})
+  assert.equal(f.counts().posts, 0); assert.equal(f.counts().reads, 0)
+  await assert.rejects(f.resource.send({to: Array(6).fill('to@example.test'), cc: Array(5).fill('cc@example.test'), subject: 'Too many', text: 'Body'}, 'invalid', call.signal), /total recipients/)
+  await assert.rejects(f.resource.send({to: ['to@example.test'], subject: 'Too large', text: 'x'.repeat(16385)}, 'invalid', call.signal), /16384/)
+  assert.equal(f.counts().posts, 0)
 })
 test('a composed agent receives original Cloud correspondence once through existing Endpoint and State; revocation blocks subsequent reads', async t => {
   const f = await fixture(t), code = new JavaScript(), clock = new SystemClock(), catalog = new ModelCatalog([])

@@ -55,6 +55,11 @@ configuration and cleanup. Family bases own real shared behavior or operations:
   cancellation. `mail/mail.ts` supplies the machine-bound admission queue and
   cursor/delivery operations through existing State/Endpoint. It has no second
   mailbox registry. A send-only implementation need not implement an inbox.
+  Sender/inbox revision 2 publishes concrete limits and receiving identifiers
+  through the existing scoped `addresses` action. Resend revision 3 requires an
+  explicit existing webhook event source for envelope-authorized receiving;
+  omitting it supplies sending only. Berry Account Mail revision 2 uses the public
+  Cloud contract, with its own rights and limits. See [Mail](../docs/MAIL.md).
 - `models/provider.ts`: ModelProviderComponent contributes itself through the
   ordinary component lifecycle and defines description/connection operations.
   It imposes no credential or transport requirement. AnthropicComponent and
@@ -525,9 +530,10 @@ generation, credential metadata and existing component statuses were preserved;
 Berry Vault became a ready managed installation and the raw master-key file was
 removed only after successful protected reopening.
 
-Resend revision 2 exposes only mailbox identity, address and custody name. Exact
-recognized revision-1 settings migrate to it while the provider's operational
-configuration/version stays identical. MCP revision 2 preserves the selected Computer dependency while allowing HTTP-only
+The earlier Resend revision 2 exposed mailbox identity, address and custody name.
+Its bounded revision-1 migration is retired with that implementation. Revision 3
+changes receiving authority and requires ordinary explicit component update; it
+does not convert old inbox cursors or rebind retained work. MCP revision 2 preserves the selected Computer dependency while allowing HTTP-only
 instances to omit it. Computer revision 2 names its optional sandbox dependency; Web revision 2 separates fetch/preview from Serper; provider
 revision 2 introduces custody references. Historical selections/results are never
 rewritten. Unsupported old settings stay unavailable for explicit correction.

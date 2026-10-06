@@ -122,9 +122,9 @@ test('one package configuration survives edits, removal, changed defaults and re
   let snapshot = await resource().read(signal()) as any
   assert.deepEqual(snapshot.configuration.packages.map((item: any) => item.package), ['berry/web@2', accepted.root])
   await resource().send({id: 'web', version: snapshot.versions.web, selection: null}, signal())
-  await resource().send({id: 'mail', version: 0, selection: {package: 'berry/resend@2'}}, signal())
+  await resource().send({id: 'mail', version: 0, selection: {package: 'berry/resend@3'}}, signal())
   snapshot = await resource().read(signal()) as any
-  assert.ok(snapshot.configuration.packages.some((item: any) => item.package === 'berry/resend@2' && !('config' in item)))
+  assert.ok(snapshot.configuration.packages.some((item: any) => item.package === 'berry/resend@3' && !('config' in item)))
   await assert.rejects(resource().send({id: 'mail', version: 0, selection: null}, signal()), /version conflict/)
   await close()
   await writeFile(declaration, stringify({...initial, packages: [...initial.packages, {package: 'berry/serper@1'}]}))
@@ -141,7 +141,7 @@ test('one package configuration survives edits, removal, changed defaults and re
   await resource().send({id: accepted.id, version: accepted.version, selection: null}, signal())
   await close(); await open()
   snapshot = await resource().read(signal()) as any
-  assert.deepEqual(snapshot.configuration.packages, [{package: 'berry/resend@2'}])
+  assert.deepEqual(snapshot.configuration.packages, [{package: 'berry/resend@3'}])
   assert.equal(machine!.selections[0]!.root, null)
 })
 

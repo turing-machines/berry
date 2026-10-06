@@ -1,5 +1,25 @@
 # Evaluation harness
 
+`mail-component-upgrade` seeds only its isolated Windows machine with the exact
+Resend 2 and Account Mail 1 descriptors retained from `f4f19e68`, then chooses
+Resend 3 and Account Mail 2 through the packaged component settings UI. It checks
+saved configuration, permissions and completed work across reopening, without
+credentials, provider requests or correspondence. Use a completed `--desktop`
+distribution and `--resource eval-laptop`.
+
+`resend-receiving` is an explicitly selected, read-only live provider witness.
+Supply a JSON input with `address`, `webhook`, `event`, `email` (the original
+received-email ID), and `textSha256` (SHA-256 of the original synthetic letter's
+UTF-8 plain text after trimming its trailing whitespace). Use only designated
+test correspondence. Run `npm run eval -- run evals/scenarios/resend-receiving.ts
+--input /path/to/input.json --resource eval-laptop` with `RESEND_API_KEY` already
+set. This credential is imported only for that explicit scenario. The witness
+reads the selected original letter, reopens its resource, checks the coverage
+boundary and refuses another recipient before loading content. It never sends,
+replays a webhook or changes provider settings; regrading never contacts Resend.
+Full letter evidence remains in the private trial. Sending, all customer account
+permissions and long-term provider retention are separate acceptance boundaries.
+
 `evals/scenarios/account-mail.ts` verifies Account → Email against a controlled
 HTTP peer in an isolated Windows profile. It checks rename/aliases, clipboard,
 Read/Send permissions, revocation, conflicting edits and exact pending-request
