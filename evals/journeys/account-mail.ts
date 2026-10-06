@@ -95,6 +95,10 @@ export default async function run(session: DesktopSession) {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
   await session.evidence.save('mail-narrow.png', await page.screenshot(), 'image/png')
   await session.evidence.json('mail-state', (await read()).mail)
+  peer.delivery = 'connected'
+  await page.getByRole('button', {name: 'Refresh email', exact: true}).click()
+  await expect(page.getByText(/^Receiving is connected\. Sending also requires an available mail allowance\./)).toBeVisible()
+  await expect(page.getByText('Delivery not connected. Reserved addresses cannot send or receive messages yet.', {exact: true})).toHaveCount(0)
   peer.unavailable = true
   await page.getByRole('button', {name: 'Refresh email', exact: true}).click()
   await expect(page.getByText('Email settings are not available from this account service yet. Your account remains connected.', {exact: true})).toBeVisible()

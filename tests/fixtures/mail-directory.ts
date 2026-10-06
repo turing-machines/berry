@@ -12,6 +12,7 @@ export class MailDirectoryPeer {
   unavailable = false
   foreign = false
   malformed = false
+  delivery: 'not-connected' | 'connected' = 'not-connected'
   constructor(accountId: string) {this.accountId = accountId}
   handle(path: string, method: string, input: any) {
     this.requests.push({path, method, input})
@@ -23,7 +24,7 @@ export class MailDirectoryPeer {
     const fail = (status: number, code: string, message: string) => ({status, body: {error: {code, message}}, drop: false})
     if (this.unavailable) return {status: 404, body: {}, drop: false}
     if (path === '/api/machines') return ok(this.machines)
-    if (path === '/api/mailboxes' && method === 'GET') return ok({domain: 'mail.example.test', delivery: 'not-connected',
+    if (path === '/api/mailboxes' && method === 'GET') return ok({domain: 'mail.example.test', delivery: this.delivery,
       mailboxes: this.boxes.map(box => this.foreign ? {...box, accountId: randomUUID()} : box), access: this.access})
     if (path === '/api/mailboxes/default' || path === '/api/mailboxes' && method === 'POST') {
       let box = this.boxes.find(box => path.endsWith('/default') ? box.isDefault : box.id === input.id)
