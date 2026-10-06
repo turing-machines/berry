@@ -256,7 +256,7 @@ export class HostComponents implements MachineComponents {
     const secrets = new Secrets(machine.state!, await secretNamespace(machine.state!, manager, machine.id, this.#context?.state, previouslyConfigured))
     let account: Awaited<ReturnType<typeof openCloudAccount>> | undefined
     let accountFailure: string | undefined
-    try {account = await openCloudAccount(machine, secrets, manager, this.#clock)}
+    try {account = await openCloudAccount(machine, secrets, manager, this.#clock, authority)}
     catch (error) {accountFailure = error instanceof Error ? error.message : 'Account access could not be opened'}
     let plan = await manager.plan()
     const observations: ComponentObservation[] = [...plan].map(([id, entry]) => ({id, revision: entry.record.selection?.package.revision ?? null,

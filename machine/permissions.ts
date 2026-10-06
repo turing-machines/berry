@@ -1,4 +1,4 @@
-import type {State} from './history/state.ts'
+import type {State, StateCondition} from './history/state.ts'
 import {immutable} from './memory/value.ts'
 import {hasKeys, isObject} from '../utils/object.ts'
 
@@ -29,9 +29,9 @@ export class MachinePermissions {
     return {version: held.version, permissions: permissions(held.value.permissions)}
   }
 
-  async select(version: number, requested: readonly string[], signal?: AbortSignal): Promise<PermissionSelection> {
+  async select(version: number, requested: readonly string[], signal?: AbortSignal, conditions: readonly StateCondition[] = []): Promise<PermissionSelection> {
     const value = permissions(requested)
-    const held = await this.#state.set('machine.permissions', 'host', version, {permissions: value}, signal)
+    const held = await this.#state.set('machine.permissions', 'host', version, {permissions: value}, signal, conditions)
     return {version: held.version, permissions: value}
   }
 }
