@@ -21,6 +21,10 @@ import {profile} from './fixtures/cloud-model.ts'
 import type {ModelProfile} from '@berry/cloud-client/gateway'
 import {modelBindingVersion} from '../machine/models/resource.ts'
 import {MachinePermissions} from '../machine/permissions.ts'
+import {CloudClassification} from '../adapters/models/cloud-classification.ts'
+import {CloudGeneration} from '../adapters/models/cloud.ts'
+import {classificationProfile, classificationInput} from './fixtures/cloud-classification.ts'
+
 
 import {MailDirectoryPeer} from './fixtures/mail-directory.ts'
 import type {MailSettings} from '../clients/shared/mail.ts'
@@ -419,6 +423,7 @@ test('changed discovery bytes cannot overwrite a saved profile and pending rotat
   f.state.drop = 'enroll'
   await f.send({action: 'rotate'})
   const current = f.channel().connect(first, undefined, fetch, f.host.clock)
+  assert.ok(current instanceof CloudGeneration)
   await assert.rejects(current.authorize(), /original Cloud account connection/)
   assert.equal(await current.recover(current.prepare({instructions: 'Reply', tools: [], turns: []}, first.defaults), {id: 'machine/call/1/0', signal: signal()}), undefined)
   await f.send({action: 'resume'})
@@ -453,4 +458,22 @@ test('Cloud model selection requires the reviewed profile and permission version
   await f.send({action: 'models'})
   await assert.rejects(f.send({action: 'apply-models', review: read.models.review!}), /models or machine permissions changed/)
   assert.equal((await f.host.permissions.read()).permissions.length, 3, 'Removal cannot rewrite earlier grants')
+})
+
+test('Cloud discovery admits classification through the existing model provider and preserves it for recovery', async t => {
+  const f = await fixture(t)
+  f.state.models = [profile, classificationProfile]
+  await f.login(); await f.send({action: 'models'}); await f.reopen()
+  const descriptor = f.channel().describe().models.find(model => model.operation === 'classification')!
+  assert.equal(descriptor.interaction, 'request'); assert.deepEqual(descriptor.output_modalities, ['decisions'])
+  const model = f.channel().connect(descriptor, undefined, fetch, f.host.clock)
+  assert.ok(model instanceof CloudClassification)
+  const prepared = model.prepare(classificationInput, {})
+  await model.authorize()
+  f.state.models = [profile]; await f.send({action: 'models'}); await f.reopen()
+  const archivedDescriptor = f.channel().describe().models.find(model => model.operation === 'classification')!
+  const archived = f.channel().connect(archivedDescriptor, undefined, fetch, f.host.clock)
+  assert.ok(archived instanceof CloudClassification)
+  assert.equal(archived.identity, model.identity)
+  assert.ok(prepared); assert.match(archived.unavailable!, /retained for recovery/)
 })

@@ -7,6 +7,7 @@ import {readModelInventory, type ModelInventory, type ModelProvider} from '../ma
 import type {ModelDescriptor, GenerationDescriptor} from '../machine/models/descriptor.ts'
 import type {Clock} from '../machine/control/clock.ts'
 import {CloudGeneration} from '../adapters/models/cloud.ts'
+import {CloudClassification} from '../adapters/models/cloud-classification.ts'
 import type {HostChannel} from '../server/channel.ts'
 import type {ComponentState} from '../components/contracts.ts'
 import {hasKeys, isObject} from '../utils/object.ts'
@@ -117,14 +118,18 @@ export class CloudAccount implements HostChannel, ModelProvider {
     this.#models = (await this.#readModels(this.#scope)).value
     this.#inventory = readModelInventory({models: this.#models.profiles.map(profile => ({
       connection: `${this.id}-${profile.revision.slice(7)}`, version: profile.revision, provider: this.id, id: profile.model,
-      operation: 'generation', input_modalities: profile.profile === 'berry-cloud-responses-stream-v1' ? ['text', 'image'] : ['text'], output_modalities: ['text'],
+      ...(profile.profile === 'berry-cloud-classification-v1' ? {
+        operation: 'classification', input_modalities: ['text'], output_modalities: ['decisions'], interaction: 'request',
+        context_length: profile.contextTokens, max_input_tokens: profile.inputTokens,
+        settings: {type: 'object', properties: {}, additionalProperties: false}, defaults: {},
+      } : {operation: 'generation', input_modalities: ['berry-cloud-responses-request-v1', 'berry-cloud-responses-stream-v1'].includes(profile.profile) ? ['text', 'image'] : ['text'], output_modalities: ['text'],
       interaction: profile.profile === 'berry-cloud-responses-stream-v1' ? 'stream' : 'request',
       ...(profile.profile === 'berry-cloud-responses-stream-v1' ? {port: {input: false, output: true, limits: {messages: 16384, bytes: 2097152, pending: 1}}} : {}),
       context_length: profile.contextTokens, max_output_tokens: profile.outputTokens, tools: profile.tools,
       tool_choice: profile.tools ? ['auto', 'none'] : [], structured_output: profile.structuredOutput,
       settings: {type: 'object', properties: {max_output_tokens: {type: 'integer', minimum: 1, maximum: profile.outputTokens},
         temperature: {type: 'number', minimum: 0, maximum: 2}}, required: ['max_output_tokens'], additionalProperties: false},
-      defaults: {max_output_tokens: Math.min(4096, profile.outputTokens)}, pricing: null,
+      defaults: {max_output_tokens: Math.min(4096, profile.outputTokens)}}), pricing: null,
       source: this.#origin + '/api/device/models', observed_at: this.#models!.observedAt!,
     })), preference: this.#models.active.map(revision => `${this.id}-${revision.slice(7)}`)}, this.id)
   }
@@ -136,16 +141,24 @@ export class CloudAccount implements HostChannel, ModelProvider {
       origin: this.#origin, accountId: scope.accountId, enrollmentId: scope.enrollmentId,
       credential: (signal: AbortSignal) => this.#device(scope, signal)}
   }
-  connect(descriptor: ModelDescriptor, credential: string | undefined, send: typeof fetch, _clock: Clock): CloudGeneration {
+  connect(descriptor: GenerationDescriptor, credential: string | undefined, send: typeof fetch, clock: Clock): CloudGeneration
+  connect(descriptor: ModelDescriptor, credential: string | undefined, send: typeof fetch, clock: Clock): CloudGeneration | CloudClassification
+  connect(descriptor: ModelDescriptor, credential: string | undefined, send: typeof fetch, clock: Clock): CloudGeneration | CloudClassification {
     const original = this.#inventory.models.find(model => model.connection === descriptor.connection)
-    if (!this.#scope || !this.#models || descriptor.operation !== 'generation' || encode(original) !== encode(descriptor)
+    if (!this.#scope || !this.#models || encode(original) !== encode(descriptor)
       || credential !== undefined) throw new ConnectionRefusal('Cloud models require the original saved profile and managed account custody')
     const profile = this.#models.profiles.find(profile => profile.revision === descriptor.version)!
     const scope = this.#scope
     const access = {identity: address({origin: this.#origin, connection: scope.id, enrollmentId: scope.enrollmentId,
       accountId: scope.accountId, profile: profile.revision}), authorize: async () => {await this.#device(scope, this.#stop.signal)}}
-    return new CloudGeneration(descriptor as GenerationDescriptor, profile, this.#gateway(scope, send), access,
-      this.#models.active.includes(profile.revision) && Date.parse(profile.expiresAt) > this.#host.clock.now())
+    const active = this.#models.active.includes(profile.revision) && Date.parse(profile.expiresAt) > this.#host.clock.now()
+    if (profile.profile === 'berry-cloud-classification-v1' && descriptor.operation === 'classification') {
+      return new CloudClassification(descriptor, profile, this.#gateway(scope, send), clock, access, active)
+    }
+    if (profile.profile !== 'berry-cloud-classification-v1' && descriptor.operation === 'generation') {
+      return new CloudGeneration(descriptor as GenerationDescriptor, profile, this.#gateway(scope, send), access, active)
+    }
+    throw new ConnectionRefusal('Cloud operation does not match its retained profile')
   }
   async #readModels(identity: Identity): Promise<{value: Models; version: number}> {
     const found = await this.#host.state.get('account', 'models')

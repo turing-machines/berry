@@ -1,10 +1,10 @@
 import {createHash} from 'node:crypto'
-import {GatewayClient, type ModelProfile, type ChatSubmission, type OperationPage, type Observation} from '@berry/cloud-client/gateway'
+import {GatewayClient, type GenerationProfile, type ChatSubmission, type OperationPage, type Observation} from '@berry/cloud-client/gateway'
 import {CloudGeneration} from '../../adapters/models/cloud.ts'
 import type {GenerationDescriptor} from '../../machine/models/descriptor.ts'
 
 export const enrollmentId = 'cf0e6d98-3ba5-4a42-8b8a-79ddc08f69e2'
-export const profile: ModelProfile = {profile: 'berry-cloud-text-v1', revision: 'sha256:' + 'a'.repeat(64), service: 'text',
+export const profile: GenerationProfile = {profile: 'berry-cloud-text-v1', revision: 'sha256:' + 'a'.repeat(64), service: 'text',
   model: 'fixture/text', meter: 'sha256:' + 'b'.repeat(64), contextTokens: 8192, outputTokens: 1024,
   tools: true, structuredOutput: true, expiresAt: '2099-01-01T00:00:00.000Z'}
 export const descriptor: GenerationDescriptor = {connection: 'cloud-text', version: profile.revision, provider: 'cloud', id: profile.model,

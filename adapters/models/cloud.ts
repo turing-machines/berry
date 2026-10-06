@@ -1,5 +1,4 @@
-import {createHash} from 'node:crypto'
-import {GatewayClient, GatewayFailure, type ModelProfile, type ChatSubmission, type Replay, type OperationPage} from '@berry/cloud-client/gateway'
+import {GatewayClient, GatewayFailure, type GenerationProfile, type ChatSubmission, type Replay, type OperationPage} from '@berry/cloud-client/gateway'
 import {ResponsesStream} from '@berry/cloud-client/responses'
 import {GenerationResource, type ModelAccess} from '../../machine/models/resource.ts'
 import type {GenerationDescriptor} from '../../machine/models/descriptor.ts'
@@ -14,6 +13,7 @@ import {inputText, modelContent, outputInstructions, outputSchema, outputText, t
 import {modelJson} from './json-text.ts'
 import {normalizeUsage} from './usage.ts'
 import {MediaType} from '../../utils/media-type.ts'
+import {cloudSubmission} from './cloud-operation.ts'
 
 type Prepared = Readonly<{serviceRevision: string; input: string; tools: readonly ToolDefinition[]; output?: Schema}>
 
@@ -43,10 +43,11 @@ export class CloudGeneration extends GenerationResource {
   readonly definition: ToolDefinition = {name: 'generate', description: 'Generate one response using the account allowance and retained Cloud operation.',
     input: {type: 'object'}, output: {type: 'object'}}
   readonly #client: GatewayClient
-  readonly #profile: ModelProfile
+  readonly #profile: GenerationProfile
   readonly #active: boolean
   get #stream() {return this.#profile.profile === 'berry-cloud-responses-stream-v1'}
-  constructor(descriptor: GenerationDescriptor, profile: ModelProfile, client: GatewayClient, access: ModelAccess, active: boolean) {
+  get #expanded() {return this.#stream || this.#profile.profile === 'berry-cloud-responses-request-v1'}
+  constructor(descriptor: GenerationDescriptor, profile: GenerationProfile, client: GatewayClient, access: ModelAccess, active: boolean) {
     super(descriptor, access)
     this.#profile = profile; this.#client = client; this.#active = active
   }
@@ -63,11 +64,11 @@ export class CloudGeneration extends GenerationResource {
     validateValue(settings, this.descriptor.settings)
     const max = settings.max_output_tokens
     if (typeof max !== 'number' || !Number.isSafeInteger(max) || max < 1 || max > this.#profile.outputTokens) throw new Error('Invalid Cloud output allowance')
-    if (input.tools.length > (this.#stream ? 128 : 32) || input.tools.length && !this.#profile.tools || input.output && !this.#profile.structuredOutput) throw new Error('Unsupported Cloud generation capability')
+    if (input.tools.length > (this.#expanded ? 128 : 32) || input.tools.length && !this.#profile.tools || input.output && !this.#profile.structuredOutput) throw new Error('Unsupported Cloud generation capability')
     const choice = readToolChoice(input.toolChoice, input.tools)
     if (typeof choice !== 'string') throw new Error('This Cloud profile supports auto and none tool choice only')
     const responses = this.#profile.profile !== 'berry-cloud-text-v1'
-    const messages = chatMessages(input, outputInstructions(input.instructions, input.output && outputSchema(input.output)), this.#stream ? imageContent : textContent, turn => {
+    const messages = chatMessages(input, outputInstructions(input.instructions, input.output && outputSchema(input.output)), this.#expanded ? imageContent : textContent, turn => {
       if (responses) {
         const original = turn.response.continuation
         if (!Array.isArray(original)) throw new Error('Cloud Responses continuation requires its original output items')
@@ -95,8 +96,8 @@ export class CloudGeneration extends GenerationResource {
         return responses ? {type: 'function', ...declaration} : {type: 'function', function: declaration}
       }), ...(choice === 'auto' ? {} : {tool_choice: choice})} : {})}
     const source = JSON.stringify(body)
-    if (nativeInput.length > (this.#stream ? 512 : 128) || Buffer.byteLength(source) > (this.#stream ? 786432 : 24576)) throw new Error(this.#stream
-      ? 'Cloud streaming requests allow at most 512 input items and 768 KiB of complete input, including images and tools; reduce the input before preparing another request'
+    if (nativeInput.length > (this.#expanded ? 512 : 128) || Buffer.byteLength(source) > (this.#expanded ? 786432 : 24576)) throw new Error(this.#expanded
+      ? 'Cloud Responses requests allow at most 512 input items and 768 KiB of complete input, including images and tools; reduce the input before preparing another request'
       : 'Cloud text requests allow at most 128 input items and 24 KiB of complete input; select a smaller context before preparing another request')
     return immutable({serviceRevision: this.#profile.revision, input: source, tools: input.tools, ...(input.output === undefined ? {} : {output: input.output})})
   }
@@ -106,10 +107,7 @@ export class CloudGeneration extends GenerationResource {
       || prepared.serviceRevision !== this.#profile.revision || typeof prepared.input !== 'string' || !Array.isArray(prepared.tools)) throw new Error('Invalid retained Cloud model request')
     // The globally scoped machine call ID survives process loss. UUIDv8 carries
     // this deterministic mapping; no additional mutable execution index exists.
-    const bytes = createHash('sha256').update('berry-cloud-machine-call-v1\0').update(callId).digest().subarray(0, 16)
-    bytes[6] = (bytes[6]! & 15) | 128; bytes[8] = (bytes[8]! & 63) | 128
-    const hex = bytes.toString('hex'), id = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
-    return {prepared, submission: {id, periodId: 'current', serviceRevision: prepared.serviceRevision, input: prepared.input}}
+    return {prepared, submission: cloudSubmission(callId, prepared)}
   }
   async execute(args: unknown, call: Parameters<Tool['execute']>[1]): Promise<ToolResult> {
     if (this.#stream && !call.port) throw new Error('Streaming Cloud generation requires its admitted output Port')
@@ -168,7 +166,7 @@ export class CloudGeneration extends GenerationResource {
     }
     let body: unknown
     try {body = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(replay.body))} catch {return undefined}
-    if (this.#profile.profile === 'berry-cloud-responses-v1') return this.#responsesResult(request, body, replay.providerId, evidence)
+    if (this.#profile.profile !== 'berry-cloud-text-v1') return this.#responsesResult(request, body, replay.providerId, evidence)
     if (!isObject(body) || body.model !== this.#profile.model || !Array.isArray(body.choices) || body.choices.length !== 1) return undefined
     const choice = body.choices[0]
     if (!isObject(choice) || !isObject(choice.message) || choice.message.role !== 'assistant' || typeof choice.finish_reason !== 'string') return undefined
@@ -215,7 +213,7 @@ export class CloudGeneration extends GenerationResource {
       } else if (item.type === 'function_call') {
         if (typeof item.call_id !== 'string' || typeof item.name !== 'string' || typeof item.arguments !== 'string') return undefined
         if (body.status === 'completed') {
-          if (item.status !== 'completed' || calls.length === (this.#stream ? 128 : 32) || calls.some(call => call.id === item.call_id)) return undefined
+          if (item.status !== 'completed' || calls.length === (this.#expanded ? 128 : 32) || calls.some(call => call.id === item.call_id)) return undefined
           const args = item.arguments
           calls.push(toolCall(item.call_id, item.name, request.tools, () => modelJson(args)))
         }

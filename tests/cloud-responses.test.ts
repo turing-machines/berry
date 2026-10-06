@@ -9,10 +9,10 @@ const input: GenerationInput = {instructions: 'Preserve original observations.',
 const call = {id: 'responses/machine/call/1', signal: AbortSignal.timeout(10000)}
 const answer = {id: 'gen-controlled', model: profile.model, status: 'completed', output: [{id: 'msg-1', type: 'message', role: 'assistant', status: 'completed',
   content: [{type: 'output_text', text: 'Original Responses output', annotations: []}]}], usage: {input_tokens: 12, output_tokens: 4, total_tokens: 16, input_tokens_details: {cached_tokens: 5}}}
-function fixture() {
+function fixture(expanded = false) {
   let accepted: ChatSubmission, body: unknown = answer
   const methods: string[] = []
-  const model = new CloudGeneration(descriptor, {...profile, profile: 'berry-cloud-responses-v1'}, new GatewayClient('https://cloud.example', enrollmentId,
+  const model = new CloudGeneration(descriptor, {...profile, profile: expanded ? 'berry-cloud-responses-request-v1' : 'berry-cloud-responses-v1'}, new GatewayClient('https://cloud.example', enrollmentId,
     async () => 'x'.repeat(43), async (_url, init) => {
       methods.push(init!.method!)
       if (init!.method === 'POST') {accepted = JSON.parse(String(init!.body)); throw new Error('Lost acknowledgement')}
@@ -35,6 +35,21 @@ test('Responses preparation and recovery preserve native items without a synthet
   assert.deepEqual(next.input.at(-1), answer.output[0])
   assert.deepEqual((await f.model.recover(prepared, call))!.content, result)
   assert.deepEqual(f.methods, ['POST', 'GET', 'GET'])
+})
+
+test('finite Responses carry full task instructions, tool catalogs and immutable images through recovery', async () => {
+  const f = fixture(true), image = {parts: [{mediaType: 'image/png', raw: Buffer.alloc(40000, 1).toString('base64')}]}
+  const tools = Array.from({length: 64}, (_, i) => ({name: `tool_${i}`, description: 'A controlled task tool', input: {type: 'object' as const}}))
+  const prepared = f.model.prepare({...input, instructions: 'x'.repeat(30000), input: image, tools}, descriptor.defaults) as {input: string}
+  const wire = JSON.parse(prepared.input)
+  assert.equal(wire.stream, false); assert.equal(wire.tools.length, 64)
+  assert.equal(wire.input[1].content[0].image_url, 'data:image/png;base64,' + image.parts[0]!.raw)
+  const result = (await f.model.execute(prepared, call)).content as GenerationResult
+  assert.equal(result.text, 'Original Responses output')
+  assert.deepEqual((await f.model.recover(prepared, call))!.content, result)
+  assert.deepEqual(f.methods, ['POST', 'GET', 'GET'])
+  assert.throws(() => fixture().model.prepare({...input, instructions: 'x'.repeat(30000)}, descriptor.defaults), /24 KiB/)
+  assert.throws(() => f.model.prepare({...input, input: 'x'.repeat(786433)}, descriptor.defaults), /768 KiB/)
 })
 
 test('Responses function proposals retain exact arguments and replay a rejected proposal only with its paired failure', async () => {
