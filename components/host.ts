@@ -11,6 +11,10 @@ import type {BindingContext} from './contracts.ts'
 // Explicit managed credential fields may also receive narrowly scoped mutation.
 // Storage implementations are selected and activated through ComponentScope.
 export type ComponentHost = Readonly<{
+  // Account custody supplies only the enrolled machine credential. Human
+  // sessions and provider keys never enter installed capability components.
+  accountConnection?(): Promise<Readonly<{identity: string; origin: string; accountId: string; enrollmentId: string;
+    credential(signal: AbortSignal): Promise<string>}> | undefined>
   workspace?: Workspace
   secrets?: SecretResolver
   credentials?: ManagedCredentials

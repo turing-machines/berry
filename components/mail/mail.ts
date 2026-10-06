@@ -57,12 +57,13 @@ export class Mail {
   // A cursor acknowledges Endpoint admission, not model processing or an external
   // business effect. State retains that cursor and the exact pending input, so an
   // uncertain admission never causes another fetch to replace the original bytes.
-  constructor(access: BindingContext, mailboxes: readonly MailResource[]) {
+  constructor(access: BindingContext, mailboxes: readonly MailResource[], installation = 'mail') {
     const boxes = new Map(mailboxes.map(box => [box.configuration.id, box]))
     if (boxes.size !== mailboxes.length || boxes.size > 16) throw new Error('Configure at most 16 unique mailboxes')
     this.#access = access
     this.#boxes = boxes
-    this.binding = {id: definition.name, version: address({implementation: 'mail-v1', definition, mailboxes: mailboxes.map(box => box.version)}), tool: {definition,
+    const declared = {...definition, name: installation}
+    this.binding = {id: declared.name, version: address({implementation: 'mail-v1', definition: declared, mailboxes: mailboxes.map(box => box.version)}), tool: {definition: declared,
       execute: this.execute.bind(this),
     }}
   }

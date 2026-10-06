@@ -125,6 +125,13 @@ export class CloudAccount implements HostChannel, ModelProvider {
     })), preference: this.#models.active.map(revision => `${this.id}-${revision.slice(7)}`)}, this.id)
   }
   describe() {return this.#inventory}
+  async accountConnection() {
+    const scope = (await this.#identity()).value
+    if (!scope.accountId) return undefined
+    return {identity: address({origin: this.#origin, connection: scope.id, accountId: scope.accountId, enrollmentId: scope.enrollmentId}),
+      origin: this.#origin, accountId: scope.accountId, enrollmentId: scope.enrollmentId,
+      credential: (signal: AbortSignal) => this.#device(scope, signal)}
+  }
   connect(descriptor: ModelDescriptor, credential: string | undefined, send: typeof fetch, _clock: Clock): CloudGeneration {
     const original = this.#inventory.models.find(model => model.connection === descriptor.connection)
     if (!this.#scope || !this.#models || descriptor.operation !== 'generation' || encode(original) !== encode(descriptor)

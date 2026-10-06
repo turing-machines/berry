@@ -51,7 +51,7 @@ function MailboxCard({box, account}: {box: Mailbox; account: MailController}) {
   const changed = normalized !== box.handle, stale = !!draft && draft.revision !== box.revision
   const disabled = account.disabled || !mail.fresh || !!mail.pending
   return <View style={{gap: 12, padding: 16, borderWidth: 1, borderColor: color.border, borderRadius: 12}}>
-    <Text style={{color: color.secondary}}>{box.isDefault ? 'Default reserved address' : 'Reserved address'}</Text>
+    <Text style={{color: color.secondary}}>{box.isDefault ? 'Default mailbox' : 'Mailbox'}</Text>
     <Text selectable accessibilityLabel={`Email address: ${box.address}`} style={{color: color.ink, fontSize: 18, fontWeight: '600'}}>{box.address}</Text>
     <Button label="Copy address" accessibilityLabel={`Copy ${box.address}`} onPress={() => {
       void setStringAsync(box.address).then(ok => setCopy(ok ? 'Address copied.' : 'Copy was unavailable. Select the address to copy it.'))
@@ -91,7 +91,9 @@ export function AccountMail({account, identity}: {account: MailController; ident
       setOpen(!open); if (!open) void account.act({action: 'mail-refresh'})
     }} />
     <View style={{gap: 12, display: open ? 'flex' : 'none'}}>
-      <Text style={{color: color.secondary}}>Delivery not connected. Reserved addresses cannot send or receive messages yet.</Text>
+      <Text style={{color: color.secondary}}>{data?.directory.delivery === 'connected'
+        ? 'Receiving is connected. Sending also requires an available mail allowance. Install Berry Account Mail, save this machine’s access, then reopen the machine to apply it. Agents use their own machine permissions.'
+        : 'Delivery not connected. Reserved addresses cannot send or receive messages yet.'}</Text>
       {!!mail?.message && <Text accessibilityLiveRegion="polite" accessibilityRole={account.value?.feedback === 'error' ? 'alert' : 'text'}
         style={{color: account.value?.feedback === 'error' ? color.danger : color.ink}}>{mail.message}</Text>}
       {!!pending && <View style={{gap: 10, padding: 12, backgroundColor: color.fill, borderRadius: 10}}>

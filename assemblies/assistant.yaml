@@ -83,6 +83,7 @@ permissions:
   - list_secrets
   - mcp
   - mail
+  - cloud-mail.mail
   - notify
   - write_stdin
   - browser_navigate
@@ -161,6 +162,7 @@ capabilities:
   - list_secrets
   - mcp
   - mail
+  - cloud-mail.mail
   - notify
   - write_stdin
   - browser_navigate
@@ -193,6 +195,7 @@ packages:
     dependencies:
       computer: computer
   - package: berry/resend@2
+  - package: berry/account-mail@1
   - package: berry/playwright-browser@1
   - package: berry/windows-audio@2
     platforms: [win32]

@@ -198,7 +198,7 @@ export class HostComponents implements MachineComponents {
   get code(): JavaScript {if (!this.#code) throw new Error('Host bootstrap is not open'); return this.#code}
   get files() {return this.#workspace ? workspaceBuildInput(this.#workspace) : undefined}
 
-  async #construct(id: string, plan: ReadonlyMap<string, ComponentPlan>, instances: Map<string, Component<ComponentContribution>>, machine: Machine, grants: readonly string[], implementations: ReadonlyMap<string, ComponentConstructor>, secrets: Secrets): Promise<Component<ComponentContribution>> {
+  async #construct(id: string, plan: ReadonlyMap<string, ComponentPlan>, instances: Map<string, Component<ComponentContribution>>, machine: Machine, grants: readonly string[], implementations: ReadonlyMap<string, ComponentConstructor>, secrets: Secrets, accountConnection?: ComponentHost['accountConnection']): Promise<Component<ComponentContribution>> {
     if (instances.has(id)) return instances.get(id)!
     const entry = plan.get(id)
     if (!entry?.available || !entry.record.selection) throw new Error('Component dependency is unavailable: ' + id)
@@ -206,10 +206,10 @@ export class HostComponents implements MachineComponents {
     const Type = implementations.get(id) ?? this.#types.find(type => type.package.id === selected.package.id && type.package.revision === selected.package.revision)
     if (!Type) throw new Error('Shipped component implementation is unavailable: ' + selected.package.id)
     const dependencies = new Map<string, Component<ComponentContribution>>()
-    for (const [role, dependency] of Object.entries(selected.dependencies)) dependencies.set(role, await this.#construct(dependency, plan, instances, machine, grants, implementations, secrets))
+    for (const [role, dependency] of Object.entries(selected.dependencies)) dependencies.set(role, await this.#construct(dependency, plan, instances, machine, grants, implementations, secrets, accountConnection))
     const component = new Type({...this.#context!, ...(selected.package.contracts?.includes('secret-store-v1') && this.#options?.keyProtection ? {keyProtection: this.#options.keyProtection} : {}), secrets: secrets.consumer(entry.record),
       ...(selected.package.credentials?.some(field => field.managed) ? {credentials: secrets.managed(entry.record)} : {}),
-      permissions: grants, access: new ComponentAccess(machine, this.#clock, id, grants)}, entry.record, dependencies)
+      ...(accountConnection ? {accountConnection} : {}), permissions: grants, access: new ComponentAccess(machine, this.#clock, id, grants)}, entry.record, dependencies)
     const expected = new Set(dependencies.values())
     if (component.id !== id || component.dependencies.length !== expected.size || component.dependencies.some(dependency => !expected.has(dependency as Component<ComponentContribution>))) {
       await component.close()
@@ -279,7 +279,7 @@ export class HostComponents implements MachineComponents {
       const storage = (id: string) => plan.get(id)?.record.selection?.package.contracts?.includes('secret-store-v1') === true
       const construct = async (stores: boolean) => {
         for (const [id, entry] of plan) if (entry.available && (implementations.has(id) || this.#types.some(type => type.package.id === entry.record.selection?.package.id)) && storage(id) === stores) {
-          try {await this.#construct(id, plan, instances, machine, grants, implementations, secrets)} catch (error) {failed(id, error)}
+          try {await this.#construct(id, plan, instances, machine, grants, implementations, secrets, account?.accountConnection.bind(account))} catch (error) {failed(id, error)}
         }
       }
       await construct(true)

@@ -421,6 +421,18 @@ grant or mail execution manager is introduced. Reserved addresses explicitly
 report delivery not connected. The packaged controlled peer and database tests
 do not prove real mail delivery or perform legacy receiving-domain cutover.
 
+Account mail execution (2026-10-06): `berry/account-mail@1` supplies ordinary
+MailResources through the existing account enrollment credential collaborator.
+Its Tool is installation-relative (`cloud-mail.mail` in the default assembly).
+Cloud owns account correspondence and its shared provider dispatch journal;
+the machine retains per-consumer cursors and input admission through existing
+Mail, State, Endpoint and History. Installation, Cloud read/send permissions and
+agent grants remain separate. Changed discovery is applied on machine reopening;
+revocation is enforced by Cloud before new use. Never resend an uncertain letter.
+The first profile is bounded plaintext, with incoming attachment metadata but no
+attachment bytes. Read `docs/MAIL.md` and the private Cloud mailbox contract;
+provider keys and human sessions must not enter this component or the renderer.
+
 Cloud project boundary (2026-10-04): Berry Cloud lives in the private `cloud/`
 submodule, backed by `turing-machines/berry-cloud`. Use the product name Berry
 Cloud and the repository name berry-cloud without generational suffixes or a
