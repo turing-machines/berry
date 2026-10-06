@@ -28,17 +28,32 @@ if (stripeFile) {
 }
 const stop = new AbortController()
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => stop.abort())
-const cloud = spawn(process.execPath, ['scripts/dev.ts', instance], {cwd: resolve('cloud'), env: environment, stdio: 'inherit'})
-const cloudExit = new Promise<number | null>((resolve, reject) => {cloud.once('exit', resolve); cloud.once('error', reject)})
+type Ready = {contract: string; id: string; pid: number; origin: string; connection: string}
+const readyFile = resolve('cloud/.state/development', instance, 'ready.json')
+const readReady = () => readFile(readyFile, 'utf8').then(value => JSON.parse(value) as Ready).catch(error => {if (error.code !== 'ENOENT') throw error})
+let ready = await readReady(), cloud: ReturnType<typeof spawn> | undefined, cloudExit: Promise<number | null> | undefined
+if (ready?.contract === 'berry-cloud-development-v1' && ready.origin === `http://127.0.0.1:${port}`) {
+  try {
+    const response = await fetch(ready.origin + '/__dev/status', {signal: AbortSignal.timeout(3000)})
+    const observed = await response.json() as {id: string; instance: string}
+    if (!response.ok || observed.id !== ready.id || observed.instance !== instance) ready = undefined
+  } catch {ready = undefined}
+} else ready = undefined
+if (ready) {
+  if (stripeFile) throw new Error('Configure Stripe in the running development service; an attached desktop cannot replace its environment')
+  console.log(`Using running development Cloud: ${ready.origin}/__dev. Closing this launcher will leave Cloud running.`)
+} else {
+  cloud = spawn(process.execPath, ['scripts/dev.ts', instance], {cwd: resolve('cloud'), env: environment, stdio: 'inherit'})
+  cloudExit = new Promise<number | null>((resolve, reject) => {cloud!.once('exit', resolve); cloud!.once('error', reject)})
+}
 let job: ReturnType<typeof spawn> | undefined, jobExit: Promise<number | null> | undefined
 try {
-  const readyFile = resolve('cloud/.state/development', instance, 'ready.json'), deadline = Date.now() + 120000
-  let ready: {id: string; pid: number; origin: string; connection: string} | undefined
+  const deadline = Date.now() + 120000
   while (!ready) {
     stop.signal.throwIfAborted()
-    if (cloud.exitCode !== null) throw new Error('Development Cloud failed before readiness')
-    const value = await readFile(readyFile, 'utf8').then(JSON.parse).catch(error => {if (error.code !== 'ENOENT') throw error})
-    if (value?.pid === cloud.pid && value.contract === 'berry-cloud-development-v1') ready = value
+    if (cloud!.exitCode !== null) throw new Error('Development Cloud failed before readiness')
+    const value = await readReady()
+    if (value && value.pid === cloud!.pid && value.contract === 'berry-cloud-development-v1') ready = value
     if (Date.now() >= deadline) throw new Error('Development Cloud startup deadline exceeded')
     if (!ready) await delay(100)
   }
@@ -57,13 +72,15 @@ try {
     console.log(`Isolated development desktop: ${profile}`)
     console.log('Create an account in Berry, verify it in the local mailbox, sign in, then open Account → Manage account → Connection details → Apply Cloud models. Home opens Cloud probe.')
   }
-  await Promise.race([cloudExit, ...(jobExit ? [jobExit] : []), new Promise<void>(resolve => {if (stop.signal.aborted) resolve(); else stop.signal.addEventListener('abort', () => resolve(), {once: true})})])
+  if (cloudExit || jobExit) await Promise.race([...(cloudExit ? [cloudExit] : []), ...(jobExit ? [jobExit] : []), new Promise<void>(resolve => {if (stop.signal.aborted) resolve(); else stop.signal.addEventListener('abort', () => resolve(), {once: true})})])
 } catch (error) {if (!stop.signal.aborted) {console.error((error as Error).message); process.exitCode = 1}}
 finally {
   try {job?.stdin?.end(); if (jobExit) await jobExit.catch(() => {})}
   finally {
-    if (cloud.exitCode === null) cloud.kill('SIGTERM')
-    const code = await cloudExit
-    if (code !== 0 && !stop.signal.aborted) process.exitCode = 1
+    if (cloud?.exitCode === null) cloud.kill('SIGTERM')
+    if (cloudExit) {
+      const code = await cloudExit
+      if (code !== 0 && !stop.signal.aborted) process.exitCode = 1
+    }
   }
 }
