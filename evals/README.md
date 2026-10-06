@@ -684,3 +684,33 @@ Run without provider credentials and with `--desktop`. It does not
 send search requests or evaluate model quality. The ordinary controlled tests in
 `tests/component-upgrade.test.ts` additionally execute the retained native agent
 and cover both original search providers and an explicitly incompatible change.
+
+## Hosted runtime artifact
+
+`hosted-runtime` version 1 runs the ordinary machine in two successive isolated
+runsc containers on an explicitly selected Linux administrator SSH connection.
+Build `deploy/machine/Dockerfile` and load that exact image on the host first.
+The JSON input supplies `image` (the host daemon's immutable image ID),
+`host` (`root@hostname`), `identity` and `knownHosts` (absolute local paths). The
+key is read by SSH, never copied into the snapshot, record or remote container.
+Strict host-key checking is mandatory. Run with `--resource eval-laptop`.
+The explicit `ssh` infrastructure resource requires `modelMode: none` and binds
+only those two validated files into evaluation isolation. Provider environment
+and ambient SSH agents are omitted; changed file identities refuse admission.
+Ordinary agent scenarios and reassessment receive no SSH resource. The fixture
+passes `-F /dev/null`, so host SSH configuration cannot introduce other identities
+or proxy commands. This capability belongs to a trusted infrastructure evaluator,
+not to the machine under test or a model-directed routine.
+
+The trial provisions its own 256 MiB ext4 filesystem through the existing public
+`scripts/workspace-volume.py`. It verifies a real finite machine execution,
+retained History and identity after stop/release/reopen, an unauthenticated
+refusal, disk exhaustion, a read-only code tree and termination of a live child
+process. No provider credentials or inference, account, payment, email, customer
+state or public network route participates. The remote record and detached disk
+remain under `/var/lib/berry-evaluations/<trial>`; cleanup removes only confirmed
+stopped container identities. Unconfirmed cleanup remains an explicit failure.
+The evaluator retains full History, source identity and original host readings.
+Regrading does not contact the host. Offline sandbox acceptance does not qualify
+networked tenant execution, Fleet fencing, browser compatibility, pressure/load
+limits, backups, cross-host migration or a commercial hosting service.

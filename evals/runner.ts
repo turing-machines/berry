@@ -43,6 +43,7 @@ export type RunOptions = Readonly<{
   requireIsolation?: boolean
   browserDirectory?: string
   docker?: Readonly<{socket: string; device: number; inode: number}>
+  ssh?: Readonly<Record<'identity' | 'knownHosts', Readonly<{path: string; device: number; inode: number}>>>
 }>
 
 // Infrastructure evaluators receive one explicitly captured local daemon socket.
@@ -53,6 +54,21 @@ export async function prepareDocker(): Promise<NonNullable<RunOptions['docker']>
   const socket = await realpath(endpoint.slice('unix://'.length)), info = await stat(socket)
   if (!info.isSocket()) throw new Error('The selected Docker endpoint is not a socket')
   return {socket, device: info.dev, inode: info.ino}
+}
+
+// Only a model-free infrastructure evaluator may receive these two exact files.
+// No SSH directory, ambient agent socket, user profile or credential bytes enter
+// the source snapshot or manifest. Reassessment receives neither resource.
+export async function prepareSSH(input: Readonly<Record<string, unknown>>): Promise<NonNullable<RunOptions['ssh']>> {
+  const capture = async (name: 'identity' | 'knownHosts') => {
+    const path = input[name]
+    if (typeof path !== 'string' || resolve(path) !== path || await realpath(path) !== path) throw new Error('SSH evaluation files must be exact canonical absolute paths')
+    const info = await stat(path)
+    if (!info.isFile() || info.size > (name === 'identity' ? 16384 : 1048576)
+      || name === 'identity' && (info.mode & 0o077) !== 0) throw new Error('SSH evaluation requires a private identity file and bounded known-hosts file')
+    return {path, device: info.dev, inode: info.ino}
+  }
+  return {identity: await capture('identity'), knownHosts: await capture('knownHosts')}
 }
 
 const systemEnvironment = () => Object.fromEntries(['PATH', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'PATHEXT', 'LANG', 'LC_ALL']
@@ -69,10 +85,17 @@ export async function runTrial(source: Snapshot, directory: string, options: Omi
   const definition = readScenario((await import(pathToFileURL(join(source.directory, module)).href)).default)
   const resources = reassess ? [] : definition.resources ?? []
   const docker = resources.includes('docker') ? options.docker : undefined
+  const ssh = resources.includes('ssh') ? options.ssh : undefined
   if (resources.includes('docker')) {
     if (!docker) throw new Error('The infrastructure scenario requires a prepared Docker resource')
     const info = await stat(docker.socket)
     if (!info.isSocket() || info.dev !== docker.device || info.ino !== docker.inode) throw new Error('The prepared Docker socket changed')
+    options = {...options, environment: {}}
+  }
+  if (resources.includes('ssh')) {
+    if (!ssh) throw new Error('The infrastructure scenario requires a prepared SSH resource')
+    const observed = await prepareSSH(input)
+    if (JSON.stringify(observed) !== JSON.stringify(ssh)) throw new Error('The prepared SSH files changed')
     options = {...options, environment: {}}
   }
   const secrets = Object.values(options.environment ?? {}), redactor = new Redactor(secrets)
@@ -82,12 +105,14 @@ export async function runTrial(source: Snapshot, directory: string, options: Omi
   // A desktop trial drives a native Windows application and regrading starts no subject; neither is confined here.
   const dependencies = source.dependencies ?? await Promise.all(['', 'clients/app', 'clients/ui-kit'].map(name => realpath(join(source.directory, name, 'node_modules')).catch(() => undefined)))
   const sandbox = options.runtime || reassess ? undefined
-    : isolation({read: [source.directory, ...dependencies.filter(path => path !== undefined), ...(docker ? [docker.socket] : []), ...(options.browserDirectory ? [options.browserDirectory] : [])], write: [directory]})
+    : isolation({read: [source.directory, ...dependencies.filter(path => path !== undefined), ...(docker ? [docker.socket] : []),
+      ...(ssh ? [ssh.identity.path, ssh.knownHosts.path] : []), ...(options.browserDirectory ? [options.browserDirectory] : [])], write: [directory]})
   if (options.requireIsolation && !sandbox && !options.runtime && !reassess) throw new Error('Required Linux evaluation isolation is unavailable')
   const manifest = {id, variant, scenario: module, source: {hash: source.hash, commit: source.commit, directory: source.directory},
     started: new Date(started).toISOString(), timeoutMs: hardMs, input, isolation: sandbox ? 'filesystem' : 'none', resources,
     ...(options.executionProfile ? {executionProfile: options.executionProfile} : {}),
     ...(docker ? {docker} : {}),
+    ...(ssh ? {ssh} : {}),
     ...(options.browserDirectory ? {browserDirectory: options.browserDirectory} : {}),
     ...(options.runtime ? {desktop: options.runtime} : {}), node: process.version, platform: process.platform, architecture: process.arch, ...(reassess ? {reassess} : {})}
   await writeJson(join(directory, 'manifest.json'), redactor.value(manifest))
@@ -214,6 +239,7 @@ export async function runExperiment(options: RunOptions) {
     const source = await snapshot(resolve(options.root), join(directory, 'source'))
     const definition = readScenario((await import(pathToFileURL(join(source.directory, sourcePath(source.directory, options.scenario))).href)).default)
     if (definition.resources?.includes('docker')) options = {...options, docker: options.docker ?? await prepareDocker()}
+    if (definition.resources?.includes('ssh')) options = {...options, ssh: options.ssh ?? await prepareSSH(options.input ?? {})}
     const waitMs = options.waitResourceMs ?? 14400000
     if (!Number.isSafeInteger(waitMs) || waitMs < 0 || waitMs > 86400000) throw new Error('Invalid resource waiting allowance')
     const wait = waitMs ? AbortSignal.any([AbortSignal.timeout(waitMs), ...(options.signal ? [options.signal] : [])]) : undefined
