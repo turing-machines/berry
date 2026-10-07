@@ -1,6 +1,7 @@
 import {test, type TestContext} from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtemp, mkdir, writeFile, readFile, rm, symlink, chmod} from 'node:fs/promises'
+import {mkdtemp, mkdir, writeFile, readFile, rm, symlink, chmod, utimes, stat} from 'node:fs/promises'
+import {setTimeout} from 'node:timers/promises'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {createHash} from 'node:crypto'
@@ -77,4 +78,64 @@ test('bounded discovery refuses unsupported scopes and honors cancellation befor
     await chmod(f.command, 0o600)
     assert.equal((await discoverRuntimes([profile], f.scope, f.signal)).candidates.length, 0)
   }
+})
+
+test('discovery captures validated profiles and search scope before yielding', async t => {
+  const f = await fixture(t), local = join(f.workspace, 'controlled')
+  await writeFile(local, f.bytes, {mode: 0o700})
+  const mutable = structuredClone(profile), scope = {...f.scope, paths: [f.bin]}
+  const commands = mutable.commands[process.platform] as string[], args = mutable.args as string[]
+  const pending = discoverRuntimes([mutable], scope, f.signal)
+  // Mutation after admission must neither change launch arguments nor replace
+  // a validated basename with traversal into a workspace-owned entrypoint.
+  commands[0] = '../workspace/controlled'
+  args[0] = '--changed'
+  scope.workspace = f.bin
+  scope.paths[0] = f.workspace
+  const observed = await pending
+  assert.deepEqual(observed.candidates.map(item => ({path: item.path, args: item.args})), [{path: f.command, args: ['acp']}])
+  await assert.rejects(readFile(f.sentinel), {code: 'ENOENT'})
+})
+
+test('byte review retains the selected candidate even if its caller changes the input object', async t => {
+  const f = await fixture(t), second = join(f.root, 'second')
+  await mkdir(second); await writeFile(join(second, 'controlled'), f.bytes + '# second\n', {mode: 0o700})
+  const scope = {...f.scope, paths: [f.bin, second]}
+  const {candidates} = await discoverRuntimes([profile], scope, f.signal)
+  const selected = structuredClone(candidates[0]!), pending = inspectRuntime(selected, scope, [profile], f.signal)
+  Object.assign(selected, candidates[1])
+  assert.deepEqual((await pending).candidate, candidates[0])
+  await assert.rejects(readFile(f.sentinel), {code: 'ENOENT'})
+})
+
+test('unreadable locations keep absence unknown without hiding successfully observed candidates', async t => {
+  const f = await fixture(t), loop = join(f.root, 'loop')
+  await symlink(loop, loop, 'junction')
+  const scope = {...f.scope, paths: [loop, f.bin]}
+  const observed = await discoverRuntimes([profile], scope, f.signal)
+  assert.equal(observed.incomplete, true)
+  assert.equal(observed.inaccessible, 1)
+  assert.deepEqual(observed.candidates.map(item => item.path), [f.command])
+  // An unrelated inaccessible directory does not invalidate exact positive evidence.
+  assert.equal((await inspectRuntime(observed.candidates[0]!, scope, [profile], f.signal)).candidate.path, f.command)
+  const missing = await discoverRuntimes([profile], {...f.scope, paths: [join(f.root, 'absent')]}, f.signal)
+  assert.deepEqual(missing, {candidates: [], incomplete: false, inaccessible: 0})
+})
+
+test('restoring file size and modification time does not restore a reviewed observation', async t => {
+  const f = await fixture(t)
+  await utimes(f.command, 0, 0)
+  const {candidates} = await discoverRuntimes([profile], f.scope, f.signal)
+  const before = await stat(f.command, {bigint: true})
+  // A metadata observation is not byte attestation. Exercise an actually
+  // changed timestamp rather than assuming sub-millisecond filesystem ticks.
+  await setTimeout(100)
+  await writeFile(f.command, f.bytes.replace('unexpected', 'substitute'))
+  await utimes(f.command, 0, 0)
+  const after = await stat(f.command, {bigint: true})
+  assert.equal(after.size, before.size)
+  assert.equal(after.mtimeNs, before.mtimeNs)
+  assert.notEqual(after.ctimeNs, before.ctimeNs)
+  await assert.rejects(inspectRuntime(candidates[0]!, f.scope, [profile], f.signal), /changed/)
+  await assert.rejects(readFile(f.sentinel), {code: 'ENOENT'})
 })

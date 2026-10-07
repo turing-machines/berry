@@ -24,13 +24,17 @@ export type RuntimeCandidate = Readonly<{
   resolved: string
   args: readonly string[]
   link?: string
-  observation: Readonly<{device: string; inode: string; bytes: string; modified: string}>
+  observation: Readonly<{device: string; inode: string; bytes: string; modified: string; changed: string}>
 }>
 
 // A discovery result describes an entrypoint, not its dependencies, identity,
 // credentials or protocol compatibility. Review and handshake are separate.
 export async function discoverRuntimes(profiles: readonly RuntimeProfile[], scope: DiscoveryScope, signal: AbortSignal) {
   signal.throwIfAborted()
+  // Type-level readonly does not capture inputs across filesystem waits.
+  // Reuse the platform's JSON snapshot law before validating or yielding.
+  profiles = immutable(profiles)
+  scope = immutable(scope)
   if (scope.platform !== process.platform) throw new Error('Discovery must run in the selected machine execution scope')
   const path = scope.platform === 'win32' ? win32 : posix
   const absolute = (value: string) => scope.platform === 'win32' ? /^[a-z]:[\\/]/i.test(value) : path.isAbsolute(value)
@@ -73,7 +77,7 @@ export async function discoverRuntimes(profiles: readonly RuntimeProfile[], scop
         const file = await lstat(resolved, {bigint: true})
         if (!file.isFile() || file.isSymbolicLink() || file.size === 0n || file.size > 268_435_456n) continue
         if (scope.platform !== 'win32' && !(file.mode & 0o111n)) continue
-        const observation = {device: String(file.dev), inode: String(file.ino), bytes: String(file.size), modified: String(file.mtimeNs)}
+        const observation = {device: String(file.dev), inode: String(file.ino), bytes: String(file.size), modified: String(file.mtimeNs), changed: String(file.ctimeNs)}
         const value = {profile: profile.id, title: profile.title, platform: scope.platform, path: location, resolved,
           args: profile.args, observation, ...(entry.isSymbolicLink() ? {link: await readlink(location)} : {})}
         candidates.push({id: address(value), ...value})
@@ -81,13 +85,15 @@ export async function discoverRuntimes(profiles: readonly RuntimeProfile[], scop
     }
   }
   signal.throwIfAborted()
-  return immutable({candidates, incomplete: eligible.length > 64, inaccessible})
+  return immutable({candidates, incomplete: eligible.length > 64 || inaccessible > 0, inaccessible})
 }
 
 // Called after a person chooses the observed candidate. Pin only bytes that
 // were actually read; a digest of this entrypoint is not a dependency-closure
 // attestation for a borrowed runtime. No version command or login is executed.
 export async function inspectRuntime(candidate: RuntimeCandidate, scope: DiscoveryScope, profiles: readonly RuntimeProfile[], signal: AbortSignal) {
+  signal.throwIfAborted()
+  candidate = immutable(candidate)
   const found = (await discoverRuntimes(profiles, scope, signal)).candidates.find(item => item.id === candidate.id)
   if (!found || address(found) !== address(candidate)) throw new Error('The detected runtime changed; refresh and review it again before connecting')
   const file = await open(found.resolved, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
@@ -95,7 +101,8 @@ export async function inspectRuntime(candidate: RuntimeCandidate, scope: Discove
     const info = await file.stat({bigint: true})
     const same = (info: BigIntStats) => info.isFile()
       && String(info.dev) === found.observation.device && String(info.ino) === found.observation.inode
-      && String(info.size) === found.observation.bytes && 'mtimeNs' in info && String(info.mtimeNs) === found.observation.modified
+      && String(info.size) === found.observation.bytes && String(info.mtimeNs) === found.observation.modified
+      && String(info.ctimeNs) === found.observation.changed
     if (!same(info)) throw new Error('The detected runtime changed while opening')
     const digest = createHash('sha256'), buffer = Buffer.alloc(65536)
     let offset = 0
