@@ -155,6 +155,12 @@ test('local sends clear restored reading positions before dispatch, including re
     assert.equal(client.hasNewer, false)
     await client.connect()
     assert.equal(client.snapshot().anchor, null)
+    assert.equal((await agents.history(id)).total, 82)
+    // Input admission and its SSE projection can complete on different turns.
+    const until = Date.now() + 2000
+    while (client.snapshot().history?.total !== 82 && Date.now() < until) {
+      await new Promise(resolve => setTimeout(resolve, 5))
+    }
     assert.equal(client.snapshot().history!.total, 82)
     assert.equal(attempts, 3)
   } finally {client.close(); await server.close()}

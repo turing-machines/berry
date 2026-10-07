@@ -30,6 +30,23 @@ acceptance records.
 
 ## Other platform witnesses
 
+`cloud-host-relay` version 1 composes the private Cloud relay, local authenticated
+edge, two ordinary gVisor machines and actual isolated Fleet/session rows. In a frozen Cloud copy,
+run `node scripts/test.ts --host-relay` with `BERRY_CLOUD_HOST_INPUT` naming the
+reviewed SSH paths, private machine image, public volume helper and an unused
+private `subnet` such as `10.239.62.0/24`. Pass its emitted `input.json` to
+`npm run eval -- run evals/scenarios/cloud-host-relay.ts --input /path/to/input.json
+--resource eval-laptop`. No remote effect starts before that scenario's one POST.
+The bounded fixture retains its private database and remote roots; the grader
+requires cross-account refusal, continued SSE, actual session revocation,
+control-loss fencing, retained original History and independent physical cleanup.
+Actual Auth signup, controlled in-memory verification delivery and sign-in issue
+the signed test sessions. Readiness is an explicit operator fixture. The transport
+uses pinned SSH connections and private TLS; this is not public ingress deployment,
+real email, shared client UX, automatic readiness publication, provider egress or
+density acceptance. Prepare the fixture after the shared evaluation resource is
+available; its finite waiting lifetime does not renew while another trial runs.
+
 `cloud-private-network` grades two separate ordinary machines on the published
 private gVisor host network profile. Its explicit input pins a preloaded machine
 image, reviewed SSH identity/known-hosts paths, a private IPv4 `/24`, and the
