@@ -77,4 +77,10 @@ test('a mount receipt cannot substitute a different publication, revision or exe
   assert.throws(() => readResolvedSurface({...receipt, surface: 'surface:' + 'b'.repeat(64)}, source), /publication identity/)
   assert.throws(() => readResolvedSurface({...receipt, url: 'javascript:alert(1)'}, source), /mount URL/)
   assert.throws(() => readResolvedSurface({...receipt, url: 'https://user:password@example.com'}, source), /mount URL/)
+  const inputRequest={question:'Choose',multiple:false,allowText:true,options:[]}
+  assert.throws(() => readResolvedSurface({...receipt,inputRequest},source),/native input/)
+  assert.throws(() => readResolvedSurface({...receipt,format:'input'},source),/native input/)
+  assert.throws(() => readResolvedSurface({...receipt,format:'input',inputRequest},source),/native input/)
+  const {url:_,...native}=receipt
+  assert.equal(readResolvedSurface({...native,format:'input',inputRequest},source).inputRequest?.question,'Choose')
 })

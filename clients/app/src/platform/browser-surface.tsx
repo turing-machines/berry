@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 
+export const embeddedBrowserSupported = !!window.berry?.browser
+
 export type Frame = Readonly<{ pageId: string; data: string; width: number; height: number }>
 export type BrowserSurfaceProps = {
   frame: Frame | undefined

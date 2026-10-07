@@ -9,6 +9,8 @@ import { UIOutbox, type UIRequest } from '../ui-outbox.ts'
 import { uiStorage } from '../platform/ui-storage'
 import {InputRequestView} from './input-request.tsx'
 import {readResolvedSurface, type ResolvedSurface} from '../../../../server/observations.ts'
+import {publicationUnavailable, siteUnavailable} from '../presentation.ts'
+import {formats} from '../platform/site-support'
 export type {SurfaceView} from '../../../../server/observations.ts'
 export type {InterfaceOffer} from '../../../../server/presentation.ts'
 
@@ -78,16 +80,30 @@ export function Surface({api, source, identity, onInstance, autoOpen, conversati
     const controller = new AbortController()
     let renewal: ReturnType<typeof setTimeout> | undefined
     let inputPoll: ReturnType<typeof setTimeout> | undefined
+    let mounting: Promise<unknown> | undefined
     setValue(previous => {
       if (previous?.surface !== source.surface || previous.revision !== source.revision) return undefined
       const {url: _, ...retained} = previous
       return retained
     }); setError('')
     const release = () => api.resource('ui', new AbortController().signal, {operation: 'unmount', source, mount}).catch(() => {})
-    // Let mount acknowledgement settle before releasing it, even if this view
-    // disappeared meanwhile. Cancelling observation must not orphan its listener.
-    const request = api.resource('ui', opened ? new AbortController().signal : controller.signal,
-      {operation: opened ? 'mount' : 'resolve', source, ...(opened ? {mount} : {})})
+    // Resolve inert metadata before admitting a listener. Unknown or unsupported
+    // profiles keep their fallback and never mount an invisible renderer.
+    const request = (async () => {
+      const resolved = readResolvedSurface(await api.resource('ui', controller.signal, {operation: 'resolve', source}), source)
+      controller.signal.throwIfAborted()
+      if (!opened || resolved.inputRequest || publicationUnavailable(resolved.format, formats, api.sameHost)) return resolved
+      mounting = api.resource('ui', new AbortController().signal, {operation: 'mount', source, mount})
+      try {
+        const mounted = readResolvedSurface(await mounting, source)
+        if (mounted.format !== resolved.format) throw new Error('The interface format changed during opening.')
+        if (mounted.url) {
+          const reason = siteUnavailable(mounted.url, api.sameHost)
+          if (reason) throw new Error(reason)
+        }
+        return mounted
+      } catch (error) {void release(); throw error}
+    })()
     const renew = () => {
       renewal = setTimeout(() => {
         void api.resource('ui', controller.signal, {operation: 'renew', source, mount}).then(() => {
@@ -102,18 +118,21 @@ export function Surface({api, source, identity, onInstance, autoOpen, conversati
     }
     void request.then(result => {
       if (!controller.signal.aborted) {
-        const resolved=readResolvedSurface(result, source)
+        const resolved=result
         setValue(resolved)
         if (resolved.inputRequest) {
           const poll=()=>{inputPoll=setTimeout(()=>{void api.resource('ui',controller.signal,{operation:'resolve',source}).then(next=>{
             if (!controller.signal.aborted) {const resolved=readResolvedSurface(next, source);setValue(resolved);if (!resolved.inputResponse?.outcome) poll()}
           }).catch(error=>{if(!controller.signal.aborted)setError(error instanceof Error ? error.message : 'Input is unavailable')})},1000)}
           if (!resolved.inputResponse?.outcome) poll()
-        } else if (opened) renew()
+        } else if (opened && resolved.url) renew()
       }
     }).catch(error => { if (!controller.signal.aborted) setError(error instanceof Error ? error.message : 'UI is unavailable') })
-    return () => { controller.abort(); clearTimeout(renewal); clearTimeout(inputPoll); if (opened) void request.finally(release).catch(() => {}) }
+    // A late mount receipt must settle before release. Aborting observation
+    // cannot cancel an uncertain admission or leak the acknowledged listener.
+    return () => { controller.abort(); clearTimeout(renewal); clearTimeout(inputPoll); if (mounting) void mounting.finally(release).catch(() => {}) }
   }, [api, source.surface, source.revision, opened, attempt, identity])
+  const unavailable = value ? publicationUnavailable(value.format, formats, api.sameHost) : undefined
   const inline=conversation && (!!value?.inputRequest || value?.format==='json-render' || value?.format==='a2ui')
   // A workspace owns its viewport and close action; documents in history retain
   // intrinsic height and explicit opening. Both use the same mount and outbox.
@@ -131,6 +150,7 @@ export function Surface({api, source, identity, onInstance, autoOpen, conversati
       : value.inputResponse.outcome.status==='completed' ? 'Answer delivered'
       : value.inputResponse.outcome.status==='unknown' ? 'Answer delivery is unconfirmed. See Activity.' : 'Answer delivery failed. See Activity.'}</Text>}
     {!!error && <><Text accessibilityRole="alert" style={{color: color.danger}}>{error}</Text><Button label="Retry interface" onPress={() => setAttempt(value => value + 1)} /></>}
+    {!!unavailable && <Text accessibilityRole="alert" style={{color: color.secondary}}>{unavailable}</Text>}
     {value && !value.current && <Text style={{color: color.muted}}>{value.inputRequest ? 'This question is closed.' : 'This is a saved version. Open the current view in Tools from Home.'}</Text>}
     {pending.map(item => <View key={item.requestId} style={{gap: 4}}>
       <Text selectable style={{color: color.secondary}}>{value?.inputRequest ? 'Answer' : item.action}: {item.receipt ? 'refused' in item.receipt ? item.receipt.refused : 'Accepted; inspect result' : 'Delivery unconfirmed'}{!value?.inputRequest && ` · ${item.requestId}`}</Text>
@@ -140,8 +160,8 @@ export function Surface({api, source, identity, onInstance, autoOpen, conversati
       </View>
     </View>)}
     {!!result && !value?.inputRequest && <Text selectable style={{color: color.ink}}>{result}</Text>}
-    {value?.url && <View style={viewport?{flex:1,minHeight:0}:{height}}><SiteView url={value.url} name={value.title} format={value.format} initial={value.initial} bridge={bridge} onResize={viewport?undefined:setHeight} inline={inline} /></View>}
-    {!viewport && value?.current && !value.inputResponse && !(inline && opened) && <Button label={value.inputRequest ? opened ? 'Hide answer controls' : 'Answer question'
+    {!unavailable && value?.url && <View style={viewport?{flex:1,minHeight:0}:{height}}><SiteView url={value.url} name={value.title} format={value.format} initial={value.initial} bridge={bridge} onResize={viewport?undefined:setHeight} inline={inline} /></View>}
+    {!unavailable && !viewport && value?.current && !value.inputResponse && !(inline && opened) && <Button label={value.inputRequest ? opened ? 'Hide answer controls' : 'Answer question'
       : opened ? 'Close interface' : `Open interface: ${value.title}`} icon={opened ? 'close-outline' : 'open-outline'} onPress={() => setOpened(!opened)} />}
   </View>
 }

@@ -8,7 +8,9 @@ import {diagramScript} from '../generated/diagram-assets.ts'
 function Preview({source, expanded = false, dismiss}: {source: string; expanded?: boolean; dismiss?: () => void}) {
   const {scheme, color} = useTheme(), frame = useRef<HTMLIFrameElement>(null)
   const host = useRef<HTMLDivElement>(null), [visible, setVisible] = useState(expanded)
-  const channel = useMemo(() => crypto.randomUUID(), [source, scheme])
+  const channel = useMemo(() => crypto.randomUUID(), [source])
+  const appearance = useRef({scheme,color});appearance.current={scheme,color}
+  const present = useCallback(() => frame.current?.contentWindow?.postMessage({protocol:'berry.diagram.appearance/1',channel,dark:scheme==='dark',color},'*'),[channel,scheme,color])
   const [document, setDocument] = useState(''), [height, setHeight] = useState(280), [error, setError] = useState('')
   useEffect(() => {
     if (visible) return
@@ -31,15 +33,17 @@ function Preview({source, expanded = false, dismiss}: {source: string; expanded?
     window.addEventListener('message', receive)
     const timeout = setTimeout(() => {if (active) {setDocument(''); setError('The diagram took too long to draw. Its source is available.')}}, 15000)
     try {
+      const {scheme,color}=appearance.current
       setDocument(diagramDocument(source, scheme === 'dark', channel, color, {url: new URL(diagramScript, window.location.origin).href}))
     } catch {
       clearTimeout(timeout)
       if (active) setError('This diagram cannot be previewed. Its complete source is available.')
     }
     return () => {active = false; clearTimeout(timeout); window.removeEventListener('message', receive)}
-  }, [source, scheme, channel, visible, color, dismiss])
+  }, [source, channel, visible, dismiss])
+  useEffect(present,[present])
   if (error) return <p role="status" style={{padding: 16}}>{error}</p>
-  return <div ref={host} style={{minHeight: 160}}>{document ? <iframe ref={frame} title="Mermaid diagram" sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={document}
+  return <div ref={host} style={{minHeight: 160}}>{document ? <iframe ref={frame} title="Mermaid diagram" sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={document} onLoad={present}
     style={{display: 'block', border: 0, width: '100%', height: expanded ? 'min(65dvh, 720px)' : height}} /> : <p role="status" style={{padding: 16}}>Drawing diagram…</p>}</div>
 }
 

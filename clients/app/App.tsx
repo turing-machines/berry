@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Text, TextInput, View } from 'react-native'
+import { Switch, Text, TextInput, View } from 'react-native'
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
 import { Api, type Connection } from '../shared/api.ts'
 import { Client } from './src/client.ts'
@@ -130,9 +130,13 @@ function ClientView() {
       : <View style={{ width: '100%', maxWidth: 420, alignSelf: 'center', padding: 28, gap: 18, marginVertical: 'auto' }}>
         <Text style={{ fontSize: 32, fontWeight: '600', color: color.ink }}>Berry</Text><Text style={{ color: color.secondary, fontSize: 15 }}>{remote ? 'Connect to your language machine.' : 'Start your language machine on this computer.'}</Text>
         {remote ? <><Text style={{ color: color.muted, fontSize: 12 }}>Machine address</Text><TextInput accessibilityLabel="Machine address" autoCapitalize="none" autoCorrect={false} value={connection.url}
-          onChangeText={url => setConnection({ ...connection, url })} style={{ borderWidth: 1, borderColor: color.border, borderRadius: 10, padding: 13, backgroundColor: color.surface, fontSize: 15, color: color.ink }} />
+          onChangeText={url => setConnection({ ...connection, url, sameHost: false })} style={{ borderWidth: 1, borderColor: color.border, borderRadius: 10, padding: 13, backgroundColor: color.surface, fontSize: 15, color: color.ink }} />
         <Text style={{ color: color.muted, fontSize: 12 }}>Access token</Text><TextInput accessibilityLabel="Access token" secureTextEntry autoCapitalize="none" autoCorrect={false} value={connection.token}
-          onChangeText={token => setConnection({ ...connection, token })} style={{ borderWidth: 1, borderColor: color.border, borderRadius: 10, padding: 13, backgroundColor: color.surface, fontSize: 15, color: color.ink }} /></>
+          onChangeText={token => setConnection({ ...connection, token, sameHost: false })} style={{ borderWidth: 1, borderColor: color.border, borderRadius: 10, padding: 13, backgroundColor: color.surface, fontSize: 15, color: color.ink }} />
+        <View style={{flexDirection: 'row', alignItems: 'center', gap: 12}}>
+          <Switch accessibilityLabel="Machine runs on this device" value={connection.sameHost === true} onValueChange={sameHost => setConnection({...connection, sameHost})} />
+          <Text style={{color: color.ink, flex: 1}}>Machine runs on this device</Text>
+        </View><Text style={{color: color.secondary, fontSize: 12}}>Enable only for a machine on this device. A tunnel to another device does not make its local interfaces available here.</Text></>
           : <Text style={{color: color.secondary}}>Start the machine, then configure model providers and other components in Settings.</Text>}
 
         {!!error && <Text accessibilityRole="alert" style={{ color: color.danger }}>{error}</Text>}

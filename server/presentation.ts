@@ -16,6 +16,7 @@ const optional = (value: unknown, check: (value: unknown) => boolean) => value =
 
 export function readInterfaceOffers(value: unknown): readonly InterfaceOffer[] {
   if (!Array.isArray(value) || value.length > 16384) throw new Error('Invalid interface offers')
+  const identities = new Set<string>()
   for (const entry of value) {
     const item = record(entry, 'interface offer')
     if (!text(item.root) || !text(item.name) || !text(item.title) || !text(item.fallback) || !text(item.format)
@@ -27,16 +28,23 @@ export function readInterfaceOffers(value: unknown): readonly InterfaceOffer[] {
       if (!text(selection.id) || !text(selection.root) || !Number.isSafeInteger(selection.version) || Number(selection.version) < 0)
         throw new Error('Invalid interface selection')
     }
+    const identity = JSON.stringify([item.root, item.name, item.instanceId, (item.selection as {id?: string} | undefined)?.id])
+    if (identities.has(identity)) throw new Error('Duplicate interface offer identity')
+    identities.add(identity)
   }
   return immutable(value) as readonly InterfaceOffer[]
 }
 
 export function readComponentViews(value: unknown): readonly InstalledComponentView[] {
   if (!Array.isArray(value) || value.length > 16384) throw new Error('Invalid component views')
+  const identities = new Set<string>()
   for (const entry of value) {
     const item = record(entry, 'component view')
     if (![item.id, item.owner, item.revision, item.title, item.profile, item.resource].every(value => text(value) && !!value)
       || typeof item.available !== 'boolean' || !optional(item.reason, text)) throw new Error('Invalid component view')
+    const identity = JSON.stringify([item.owner, item.id, item.revision])
+    if (identities.has(identity)) throw new Error('Duplicate component view identity')
+    identities.add(identity)
   }
   return immutable(value) as readonly InstalledComponentView[]
 }

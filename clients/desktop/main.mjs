@@ -157,7 +157,11 @@ else {
       } else await writeFile(result.filePath, shortcutContent(process.platform, process.execPath, link), {mode: 0o700})
       return {status: 'presented', placement: 'independent'}
     })
-    ipcMain.handle('browser:present', (event, bounds) => {const view = presentations.trusted(event); browser.present(bounds, view.window)})
+    ipcMain.handle('browser:present', (event, bounds) => {
+      const view = presentations.trusted(event)
+      if (bounds !== null && !machine.owns(view.connection, view.identity?.machineId)) throw new Error('Embedded browser belongs to the local machine, not this connection')
+      browser.present(bounds, view.window)
+    })
     ipcMain.handle('machine:reopen', (event, machineId) => {
       const view = presentations.trusted(event)
       // The host-issued local connection also identifies a signed-out window;

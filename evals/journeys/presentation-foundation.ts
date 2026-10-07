@@ -23,9 +23,22 @@ export default async function run(session: DesktopSession) {
     async *subscribe(signal) {for await (const value of local.observe('account', signal)) yield value as Json}}
   const f = await instanceUIFixture(), token = randomUUID() + randomUUID()
   const home = await f.start('foundation-home')
+  let declaration: 'available' | 'unavailable' | 'removed' | 'future' = 'available'
+  const interfaceRequests: {operation: string; declaration: string}[] = []
+  // A controlled protocol peer changes current owner observations while keeping
+  // the actual publication, instance and full machine History intact.
+  const ui: HostChannel = {...f.ui.resource, send: async (value, signal) => {
+    const operation = (value as {operation?: string})?.operation
+    if (operation === 'launch' || operation === 'mount') interfaceRequests.push({operation, declaration})
+    const result = await f.ui.resource.send!(value, signal)
+    if (operation !== 'offers' || declaration === 'available') return result
+    const items = (result as {items: Record<string, Json>[]}).items
+    return {items: declaration === 'removed' ? [] : items.map(item => declaration === 'unavailable'
+      ? {...item, available:false, reason:'Controlled interface access is unavailable.'} : {...item, format:'future/42'})}
+  }}
   const limits = {calls: 32, steps: 96, concurrency: 2, timeout: 180000}
   const host = new Host(f.machine, {token, clientOrigin: new URL(page.url()).origin, entry: f.entry, executionId: home, limits}, f.clock,
-    [f.ui.resource, f.hosting.resource, account])
+    [ui, f.hosting.resource, account])
   const api = new Api({url: await host.listen(), token}, fetch, 'poll')
   try {
     const graph = await f.machine.prepare(packageBundle(buildComposition([{path: 'board.md', content: `---
@@ -47,7 +60,12 @@ export default (input, tools, context) => {context.emit('Finite output.'); conte
     {name: 'test/finite', version: '1'}, {finite: {title: 'Finite result', description: 'One finite result', entry: 'finite'}}), [])
     await f.machine.selectInstallation('board', 0, graph)
     await f.machine.selectInstallation('finite', 0, finite)
-    await session.connectRemote({url: api.url, token})
+    await session.connectRemote({url: api.url, token, sameHost: true})
+    const foreignBrowser = await page.evaluate<string>(`(async () => {
+      try {await window.berry.browser.present({x:0,y:0,width:400,height:300});return 'unexpected admission'}
+      catch(error){return error instanceof Error?error.message:String(error)}
+    })()`)
+    assert.match(foreignBrowser,/Embedded browser belongs to the local machine/)
     await page.setViewportSize({width: 1280, height: 900})
     const composer = page.getByRole('textbox', {name: 'Message', exact: true})
     await expect(composer).toBeEditable()
@@ -64,6 +82,29 @@ export default (input, tools, context) => {context.emit('Finite output.'); conte
     assert.deepEqual(f.machine.executions.map(item => item.id), executions, 'Switching a renderer does not dispatch another execution')
     await expect(composer).toHaveValue('Main window draft')
     await session.evidence.save('dual.png', await page.screenshot(), 'image/png')
+    const admitted = interfaceRequests.length
+    declaration = 'unavailable'
+    await expect(page.getByText('Controlled interface access is unavailable.', {exact:true})).toBeVisible()
+    await expect(page.locator('iframe[title="Instance notes"]')).toHaveCount(0)
+    await expect(composer).toHaveValue('Main window draft')
+    assert.equal(interfaceRequests.length,admitted,'Changed availability cannot mount or republish a stale offer')
+    declaration = 'removed'
+    await expect(page.getByText('The selected interface is no longer available.', {exact:true})).toBeVisible()
+    declaration = 'future'
+    // The original reference keeps its format; same-name replacement never
+    // silently inherits an already-open selection.
+    await expect.poll(()=>interfaceRequests.length).toBe(admitted)
+    await options(page)
+    await page.getByRole('menuitem',{name:'Choose interface',exact:true}).click()
+    await expect(page.getByText('This client does not support this interface format.',{exact:true})).toBeVisible()
+    await expect(composer).toHaveValue('Main window draft')
+    assert.equal(interfaceRequests.length,admitted)
+    await session.evidence.save('unsupported.png',await page.screenshot(),'image/png')
+    declaration = 'available'
+    await expect(page.getByRole('button',{name:'Instance notes',exact:true})).toBeEnabled()
+    await page.getByRole('button',{name:'Instance notes',exact:true}).click()
+    await expect(page.locator('iframe[title="Instance notes"]')).toBeVisible()
+    assert.deepEqual(f.machine.executions.map(item=>item.id),executions)
     const opening = session.app.waitForEvent('window')
     await options(page)
     await page.getByRole('menuitem', {name: 'Open in new window', exact: true}).click()
@@ -107,7 +148,20 @@ export default (input, tools, context) => {context.emit('Finite output.'); conte
     await session.evidence.save('narrow.png', await page.screenshot(), 'image/png')
     const inputCount = (await f.machine.read(home)).records.filter(record => record.direction === 'input').length
     assert.equal(inputCount, 1)
+    // A connection through loopback may be a tunnel. Removing the explicit
+    // same-host route must refuse local sites even though the API still works.
+    const beforeRemote=f.machine.executions.map(item=>item.id), beforeRemoteRequests=interfaceRequests.length
+    await page.setViewportSize({width:1280,height:900})
+    await session.connectRemote({url:api.url,token,sameHost:false})
+    await expect(composer).toHaveValue('Main window draft')
+    await expect(page.getByText('This interface is hosted on the machine device. Open Berry on that device to use it.',{exact:true})).toBeVisible()
+    await expect(page.locator('iframe[title="Instance notes"]')).toHaveCount(0)
+    assert.deepEqual(f.machine.executions.map(item=>item.id),beforeRemote)
+    assert.equal(interfaceRequests.length,beforeRemoteRequests,'Unsupported routes refuse before publication or mounting')
+    await session.evidence.save('remote.png',await page.screenshot(),'image/png')
+    await session.evidence.json('interface-requests',interfaceRequests)
     await session.evidence.json('result', {sameWork: true, independentDrafts: true, graphicsOnly: true, finiteOutput: true,
+      freshSelection:true, unsupportedRefused:true, remoteRefused:true, foreignBrowser,
       inputCount, narrowDraft: true, home, board, finite: result, controlledRequests: f.requests.length})
   } finally {
     await session.evidence.save('controlled-history.bundle', await f.machine.export(), 'application/json')

@@ -50,6 +50,8 @@ export function readResolvedSurface(value: unknown, source: SurfaceReference): R
   const item = record(value, 'resolved surface')
   readUI({items: [item], pending: []})
   ensure(item.surface === source.surface && item.revision === source.revision && typeof item.current === 'boolean', 'resolved publication identity')
+  ensure(item.format === 'input' ? item.inputRequest !== undefined && item.url === undefined && item.initial === undefined
+    : item.inputRequest === undefined && item.inputResponse === undefined, 'native input presentation')
   if (item.url !== undefined) {
     ensure(text(item.url), 'mount URL')
     const url = new URL(item.url)

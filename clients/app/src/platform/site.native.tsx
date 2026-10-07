@@ -5,6 +5,8 @@ import {randomUUID} from 'expo-crypto'
 import type {Json} from '../../../../machine/memory/value.ts'
 import {uiHeight, useUIAppearance} from '../ui-appearance.ts'
 import {nativeDocument, scriptValue} from './native-document.ts'
+import {formats} from './site-support.native.ts'
+import {formatUnavailable} from '../presentation.ts'
 
 const origin = 'https://berry-native.invalid'
 
@@ -21,7 +23,8 @@ export function SiteView({url, name, format, inline=false, onResize, bridge}: {
   const present = () => dispatch({nonce, type: 'appearance', appearance})
   useEffect(() => {alive.current = nonce; setError(''); return () => {alive.current = undefined}}, [nonce])
   useEffect(present, [appearance, nonce])
-  if (format === 'mcp-app') return <Text accessibilityRole="alert">MCP Apps are not supported by this native renderer.</Text>
+  const unsupported = format === undefined ? undefined : formatUnavailable(format, formats)
+  if (unsupported) return <Text accessibilityRole="alert">{unsupported}</Text>
   return <View style={{flex: 1}}>
     {!!error && <Text accessibilityRole="alert">{error}</Text>}
     <WebView key={nonce} ref={frame} accessibilityLabel={name} source={{html: document, baseUrl: origin + '/'}}

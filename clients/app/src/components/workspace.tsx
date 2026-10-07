@@ -27,7 +27,8 @@ import {Resources, instanceStatus} from './resources.tsx'
 import {Navigation, useTaskbarPosition, type OpenView, type TaskbarPosition} from './navigation.tsx'
 import {Home} from './home.tsx'
 import {Details, displayName} from './collection.tsx'
-import type {InstalledComponentView} from '../../../../machine/ui/components.ts'
+import {componentViewReference, offerReference, offerUnavailable, resolveComponentView, resolveOffer, type ComponentViewReference, type OfferReference} from '../presentation.ts'
+import {formats} from '../platform/site-support'
 import {componentCapabilities} from '../../../../machine/component-capabilities.ts'
 
 export function Workspace({ client, api, environment, disconnect, reopen, presented, account }: { account: AccountController; presented: number; client: Client; api: Api; environment: Environment; disconnect(): void; reopen?(): Promise<void> }) {
@@ -52,7 +53,7 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
     setConfiguredComponent(owners.length === 1 ? owners[0]!.id : undefined)
     setSettingsTab('components'); setPlace('settings')
   }
-  const [componentView, setComponentView] = useState<InstalledComponentView>()
+  const [selectedComponent, setSelectedComponent] = useState<ComponentViewReference>()
   useEffect(() => {
     if (dedicated || place === 'home') return
     const back = BackHandler.addEventListener('hardwareBackPress', () => {showHome(); return true})
@@ -61,19 +62,22 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
   const [settingsTab, setSettingsTab] = useState<'general' | 'components' | 'secrets'>('general')
   const settingsScroll = useRef<ScrollView>(null)
   const components = useResource(api, 'components', state.resources?.includes('components') ?? false, readComponents)
+  const componentView = selectedComponent ? resolveComponentView(components.value?.activation.views ?? [], selectedComponent) : undefined
   const assembly = useResource(api, 'assembly', !dedicated && (state.resources?.includes('assembly') ?? false), readAssembly)
   const pendingAgents: PendingAgent[] = (assembly.value?.pending ?? []).filter(item => !state.agents?.some(agent => agent.selection?.id === item.id))
     .flatMap(item => (item.agents ?? []).map(agent => ({...agent, pending: true as const, available: false as const, installation: item.id, reason: item.reason})))
   const [surface, setSurface] = useState<SurfaceReference>()
-  const [offer, setOffer] = useState<InterfaceOffer>()
+  const [selectedOffer, setSelectedOffer] = useState<OfferReference>()
   const surfaces = useResource(api, 'ui', !dedicated && (state.resources?.includes('ui') ?? false), readUI)
+  const offer = selectedOffer ? resolveOffer(surfaces.value?.offers ?? [], selectedOffer) : undefined
   const openInterface = (offer: InterfaceOffer) => {
-    setSurface(undefined); setOffer(offer); setPlace('surface')
+    setSurface(undefined); setSelectedOffer(offerReference(offer)); setPlace('surface')
   }
   const offerButton = (offer: InterfaceOffer) => offer.scope === 'instance' && !offer.instanceId
     ? <Text key={`${offer.root}/${offer.name}`} style={{color: color.muted}}>Open an agent instance to use {offer.title}.</Text>
-    : <Button key={`${offer.root}/${offer.name}`} label={`Open graphical interface: ${offer.title}`} icon="globe-outline"
-      disabled={!offer.available || state.status !== 'connected' || !!state.resetting} onPress={() => {void openInterface(offer)}} />
+    : <View key={JSON.stringify(offerReference(offer))}><Button label={`Open graphical interface: ${offer.title}`} icon="globe-outline"
+      disabled={!!offerUnavailable(offer,formats,api.sameHost) || !surfaces.connected || state.status !== 'connected' || !!state.resetting} onPress={() => {void openInterface(offer)}} />
+      {!!offerUnavailable(offer,formats,api.sameHost) && <Text style={{color:color.secondary}}>{offerUnavailable(offer,formats,api.sameHost)}</Text>}</View>
   const views = useMemo(() => new Views(environment.storage, `${state.machineId}/${state.generation}/${environment.presentation.viewId}/closed-views`, api.url), [api, environment, state.machineId, state.generation])
   const viewState = useSyncExternalStore(views.subscribe, views.snapshot)
   useEffect(() => { void views.load() }, [views])
@@ -98,7 +102,7 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
   const hasAccount = !dedicated
   const [confirmReset, setConfirmReset] = useState(false)
   useEffect(() => {
-    setConfirmReset(false); setServiceId(undefined); setComponentView(undefined); setSurface(undefined); setOffer(undefined)
+    setConfirmReset(false); setServiceId(undefined); setSelectedComponent(undefined); setSurface(undefined); setSelectedOffer(undefined)
     setPlace(dedicated || environment.presentation.initial ? 'instance' : 'home')
   }, [state.machineId, state.generation])
   useEffect(() => {
@@ -134,12 +138,12 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
   ])
   useEffect(() => {if (!dedicated && viewState.ready) void views.observe(JSON.parse(liveIds))}, [views, viewState.ready, liveIds, dedicated])
   const opened = viewState.ready ? entries.filter(item => viewState.opened.includes(item.id)) : []
-  if (componentView) opened.push({id: `component:${componentView.owner}/${componentView.id}`, title: componentView.title,
-    label: `Switch to ${componentView.title}`, icon: 'cube-outline', status: componentView.available ? 'Open' : 'Unavailable',
-    attention: !componentView.available, selected: place === 'component', disabled: false, open: () => setPlace('component')})
-  if (surface || offer) {
+  if (selectedComponent) opened.push({id: `component:${selectedComponent.owner}/${selectedComponent.id}`, title: componentView?.title ?? 'Component interface',
+    label: `Switch to ${componentView?.title ?? 'component interface'}`, icon: 'cube-outline', status: componentView?.available ? 'Open' : 'Unavailable',
+    attention: !componentView?.available, selected: place === 'component', disabled: false, open: () => setPlace('component')})
+  if (surface || selectedOffer) {
     const title = offer?.title ?? surfaces.value?.items.find(item => item.surface === surface?.surface)?.title ?? 'Interface'
-    opened.push({id: 'surface:' + (surface?.surface ?? `${offer?.root}/${offer?.name}`), title, label: `Switch to ${title}`,
+    opened.push({id: 'surface:' + (surface?.surface ?? JSON.stringify(selectedOffer)), title, label: `Switch to ${title}`,
       icon: 'albums-outline', status: 'Open', attention: false, selected: place === 'surface', disabled: false,
       open: () => setPlace('surface')})
   }
@@ -155,21 +159,23 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
       secrets={() => {setSettingsTab('secrets'); setPlace('settings')}} {...(reopen ? {apply: reopen} : {})} />
       : place === 'home' && !isHome ? <Home state={state} pendingAgents={pendingAgents} agents={showAgents}
       configure={configure} retry={() => {void client.connect()}} />
-      : place === 'component' && componentView ? <ComponentViewPane key={`${componentView.owner}/${componentView.revision}/${componentView.id}`} api={api} view={componentView} close={() => {setComponentView(undefined); showResources('tools')}} />
+      : place === 'component' && selectedComponent ? componentView ? <ComponentViewPane key={JSON.stringify(selectedComponent)} api={api} view={componentView} close={() => {setSelectedComponent(undefined); showResources('tools')}} />
+        : <WorkArea title="Component interface" close={() => {setSelectedComponent(undefined); showResources('tools')}}><Text accessibilityRole="alert" style={{padding:20,color:color.secondary}}>The selected component interface is no longer available.</Text></WorkArea>
       : place === 'resources' ? <Resources state={state} environment={environment} tab={resourceTab} navigate={showResources}
         componentViews={components.value?.activation.views ?? []} surfaces={surfaces.value?.items ?? []} pending={surfaces.value?.pending ?? []}
         services={services.value?.items ?? []} schedules={schedules.value?.items ?? []} schedulesConnected={schedules.connected}
         error={scheduleError || schedules.value?.error || viewState.error || ''}
-        openInstance={id => {void showInstance(client.selectInstance(id))}} openComponent={view => {setComponentView(view); setPlace('component')}}
-        openSurface={view => {setOffer(undefined); setSurface({surface: view.surface, revision: view.revision}); setPlace('surface')}} openService={showService}
+        openInstance={id => {void showInstance(client.selectInstance(id))}} openComponent={view => {setSelectedComponent(componentViewReference(view)); setPlace('component')}}
+        openSurface={view => {setSelectedOffer(undefined); setSurface({surface: view.surface, revision: view.revision}); setPlace('surface')}} openService={showService}
         pauseSchedule={id => {setScheduleError(''); void api.resource('schedules', new AbortController().signal, {id}).catch(error => setScheduleError(error instanceof Error ? error.message : 'Pause failed'))}}
         openAgents={showAgents} />
       : place === 'agents' ? <Agents api={api} environment={environment} state={state} pendingAgents={pendingAgents} initialAgent={managedAgent} offers={surfaces.value?.offers ?? []} renderOffer={offerButton}
         open={id => {void showInstance(client.select(id))}} launch={id => {void showInstance(client.launch(id))}}
         remove={id => client.removeAgent(id)} refresh={() => client.refreshAgents()}
-        configure={configure} /> : place === 'surface' && (surface || offer) ? <WorkArea title={offer?.title ?? surfaces.value?.items.find(item=>item.surface===surface?.surface)?.title ?? 'Interface'}
-      close={()=>{setSurface(undefined); setOffer(undefined); showResources('tools')}}>
-      {offer ? <OfferView api={api} offer={offer} identity={environment.identity} /> : surface && <ScrollView style={{flex: 1}} contentContainerStyle={{padding: 24, gap: 12}}>
+        configure={configure} /> : place === 'surface' && (surface || selectedOffer) ? <WorkArea title={offer?.title ?? surfaces.value?.items.find(item=>item.surface===surface?.surface)?.title ?? 'Interface'}
+      close={()=>{setSurface(undefined); setSelectedOffer(undefined); showResources('tools')}}>
+      {selectedOffer ? surfaces.connected ? <OfferView api={api} offer={offer} identity={environment.identity} />
+        : <Text accessibilityRole="alert" style={{padding:20,color:color.secondary}}>{surfaces.error || 'Reconnecting to the interface owner…'}</Text> : surface && <ScrollView style={{flex: 1}} contentContainerStyle={{padding: 24, gap: 12}}>
         <Surface key={`${surface.surface}/${surface.revision}`} api={api} source={surface} identity={environment.identity}
           {...(attachedInstance ? {onInstance: () => {void showInstance(client.selectInstance(attachedInstance.id))}} : {})} />
       </ScrollView>}

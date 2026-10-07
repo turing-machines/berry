@@ -95,6 +95,16 @@ recovery after restart. Use a completed `--desktop` distribution and
 The fixture never sends email or calls models. PostgreSQL ownership and actual
 delivery are separate acceptance boundaries.
 
+`presentation-foundation` version 3 changes the declared availability and format
+of an already selected interface, then removes its declaration and local route.
+It retains the actual launch/mount observations and full controlled History.
+The same-host checkbox is exercised through ordinary connection entry; it is
+not an evaluator bypass. A separate IPC refusal checks that this declaration
+cannot attach another machine's desktop browser. `client-ux` version 4 also
+requires the same diagram document to survive theme changes and Escape from its
+focused controls. These witnesses do not qualify external harness protocols or
+physical mobile behavior.
+
 One runner evaluates machine contracts and agents running on the machine.
 A scenario defines interactions and criteria. Drivers own temporary resources;
 graders read retained evidence. None of these introduce machine execution types,

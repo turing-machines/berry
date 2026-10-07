@@ -6,6 +6,8 @@ import type {OutputSource} from '../../../../server/protocol.ts'
 import type {Api} from '../../../shared/api.ts'
 import {Preview} from '../platform/preview'
 import {useTheme} from '../theme.tsx'
+import {publicationUnavailable} from '../presentation.ts'
+import {formats} from '../platform/site-support'
 
 type Response={before:string;after:string;complete:boolean;spec?:Json;source?:SurfaceReference;unavailable?:string}
 
@@ -13,7 +15,9 @@ export function InlineUI({api,source,text,provisional,renderSurface,renderText,f
   const [value,setValue]=useState<Response>(),[error,setError]=useState('')
   const latest=useRef(text);latest.current=text
   const {color}=useTheme()
+  const unavailable=publicationUnavailable('json-render',formats,api.sameHost)
   useEffect(()=>{
+    if(unavailable)return
     const controller=new AbortController()
     let timer:ReturnType<typeof setTimeout>|undefined,last:string|undefined
     const read=async()=>{
@@ -30,7 +34,8 @@ export function InlineUI({api,source,text,provisional,renderSurface,renderText,f
     }
     void read()
     return()=>{clearTimeout(timer);controller.abort()}
-  },[api,source.executionId,source.recordId,provisional])
+  },[api,source.executionId,source.recordId,provisional,unavailable])
+  if(unavailable)return <View style={{gap:8}}><Text style={{color:color.secondary}}>{unavailable}</Text>{fallback}</View>
   if(error)return <View style={{gap:8}}><Text style={{color:color.danger}}>{error}</Text>{fallback}</View>
   return <View style={{width:'100%',gap:8}}>
     {!!value?.before && renderText(value.before)}

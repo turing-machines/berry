@@ -5,12 +5,15 @@ import type { Json } from '../../../../machine/memory/value.ts'
 import {uiHeight,useUIAppearance} from '../ui-appearance.ts'
 import {Button} from '../components/button.tsx'
 import {useTheme} from '../theme.tsx'
+import {formats} from './site-support.ts'
+import {formatUnavailable} from '../presentation.ts'
 
 export function SiteView({url, name, bridge, format, initial, onResize, inline=false}: {url: string; name: string; format?: string | undefined; inline?:boolean; initial?: Json | undefined; onResize?: ((height: number) => void) | undefined; bridge?: ((command: unknown) => Promise<Json>) | undefined}) {
   const [error, setError] = useState('')
   const [loadError, setLoadError] = useState('')
   const [attempt, setAttempt] = useState(0)
   const {color} = useTheme()
+  const unsupported = format === undefined ? undefined : formatUnavailable(format, formats)
   const frame = useRef<HTMLIFrameElement>(null)
   const document = useRef({url, loaded: false})
   if (document.current.url !== url) document.current = {url, loaded: false}
@@ -46,7 +49,7 @@ export function SiteView({url, name, bridge, format, initial, onResize, inline=f
   }, [url, onResize, resize])
   useEffect(() => {
     setError('')
-    if (!bridge) return
+    if (!bridge || unsupported) return
     if (format === 'mcp-app') {
       let disposed = false, close: (() => Promise<void>) | undefined
       const target = frame.current?.contentWindow
@@ -67,7 +70,8 @@ export function SiteView({url, name, bridge, format, initial, onResize, inline=f
     }
     window.addEventListener('message', receive)
     return () => window.removeEventListener('message', receive)
-  }, [url, attempt, bridge, format, initial, resize])
+  }, [url, attempt, bridge, format, initial, resize, unsupported])
+  if (unsupported) return <Text accessibilityRole="alert" style={{color: color.secondary}}>{unsupported}</Text>
   // This iframe receives a scoped site URL, never the privileged API token.
   return <>{!!error && <Text accessibilityRole="alert" style={{color: color.danger, padding: 16}}>{error}</Text>}{!!loadError &&
     <View accessibilityRole="alert" style={{padding: 24, gap: 12, maxWidth: 640}}>

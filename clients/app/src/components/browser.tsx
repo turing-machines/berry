@@ -3,7 +3,7 @@ import { AppState, Pressable, ScrollView, Text, TextInput, View } from 'react-na
 import type { Api } from '../../../shared/api.ts'
 import { useTheme } from '../theme.tsx'
 import { Button } from './button.tsx'
-import { BrowserSurface, type Frame } from '../platform/browser-surface'
+import { BrowserSurface, embeddedBrowserSupported, type Frame } from '../platform/browser-surface'
 import {readBrowserEvent, type BrowserState} from '../../../../server/presentation.ts'
 
 export function BrowserPane({ api, close, resizing = false, resource = 'browser' }: { api: Api; close(): void; resizing?: boolean; resource?: string }) {
@@ -17,6 +17,8 @@ export function BrowserPane({ api, close, resizing = false, resource = 'browser'
   const queue = useRef(Promise.resolve()), pending = useRef(0), editing = useRef(false)
   const inputEpoch = useRef(0)
   const active = state.tabs.find(tab => tab.id === state.active)
+  const unavailable = state.embedded && (!api.sameHost || !embeddedBrowserSupported)
+    ? 'This browser view belongs to the machine desktop. Open it in that desktop client.' : undefined
   useEffect(() => {
     const listener = AppState.addEventListener('change', value => setForeground(value === 'active'))
     return () => listener.remove()
@@ -40,7 +42,7 @@ export function BrowserPane({ api, close, resizing = false, resource = 'browser'
   useEffect(() => { if (!editing.current) setAddress(active?.url === 'about:blank' ? '' : active?.url ?? '') }, [active?.url, active?.id])
   const send = (command: Record<string, string | number>) => {
     const controller = lifetime.current
-    if (!controller || controller.signal.aborted || !connected) return
+    if (!controller || controller.signal.aborted || !connected || unavailable) return
     if (pending.current >= 64) { setError('Browser input queue is full. Wait for the current input to finish.'); return }
     pending.current++
     const epoch = inputEpoch.current
@@ -67,7 +69,7 @@ export function BrowserPane({ api, close, resizing = false, resource = 'browser'
     editing.current = false
     send({ action: 'navigate', url: /^[a-z][a-z0-9+.-]*:/i.test(text) ? text : `https://${text}` })
   }
-  const disabled = !connected || state.model
+  const disabled = !connected || state.model || !!unavailable
   return <View style={{ flex: 1, minHeight: 0, backgroundColor: color.surface }}>
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12, paddingVertical: 6 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}><Text style={{ color: color.ink, fontWeight: '600' }}>Browser</Text>
@@ -97,10 +99,10 @@ export function BrowserPane({ api, close, resizing = false, resource = 'browser'
     {!!error && <View style={{ padding: 10, backgroundColor: color.notice, gap: 5 }}><Text accessibilityRole="alert" style={{ color: color.noticeInk, fontSize: 12 }}>{error}</Text>
       {!connected && <Button label="Reconnect browser" onPress={() => setRetry(value => value + 1)} />}</View>}
     <View style={{ flex: 1, minHeight: 0 }}>
-      <BrowserSurface frame={frame?.pageId === state.active ? frame : undefined}
+      {unavailable ? <Text accessibilityRole="alert" style={{padding:20,color:color.secondary}}>{unavailable}</Text> : <BrowserSurface frame={frame?.pageId === state.active ? frame : undefined}
         embedded={!!state.embedded} visible={connected && foreground && !!active && !resizing}
         disabled={disabled || frame?.width !== viewport.width || frame?.height !== viewport.height}
-        send={send} resize={(width, height) => setSize(previous => previous.width === width && previous.height === height ? previous : { width, height })} />
+        send={send} resize={(width, height) => setSize(previous => previous.width === width && previous.height === height ? previous : { width, height })} />}
       {!active && <View pointerEvents="none" style={{ position: 'absolute', inset: 0, alignItems: 'center', justifyContent: 'center', padding: 28, backgroundColor: color.surface }}>
         <Text style={{ color: color.muted, textAlign: 'center', fontSize: 13 }}>Enter an address or ask Berry to open a page.</Text>
       </View>}

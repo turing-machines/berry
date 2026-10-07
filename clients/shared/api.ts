@@ -40,6 +40,7 @@ export class TransportError extends Error {
 
 export class Api {
   readonly url: string
+  readonly sameHost: boolean
   readonly #token: string
   readonly #fetch: typeof fetch
   readonly #poll: boolean
@@ -47,6 +48,7 @@ export class Api {
   constructor(connection: Connection, request: typeof fetch, observation: 'stream' | 'poll' = 'stream') {
     const settings = readConnection(connection)
     this.url = settings.url
+    this.sameHost = settings.sameHost === true
     this.#token = settings.token
     this.#fetch = request
     this.#poll = observation === 'poll'
