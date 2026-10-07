@@ -1,7 +1,7 @@
 import {realpathSync} from 'node:fs'
 import {delimiter, join, resolve} from 'node:path'
 import type {Clock} from '../../machine/control/clock.ts'
-import {address} from '../../machine/memory/value.ts'
+import {address, immutable} from '../../machine/memory/value.ts'
 import {Process} from './process.ts'
 import {ProcessResource, type Launch, type ProcessHandle} from '../../machine/computer.ts'
 import {Pty} from './pty.ts'
@@ -40,6 +40,15 @@ function runtimeName(environment: Readonly<Record<string, string>>): string {
   return process.execPath
 }
 
+function environmentLaunch(launch: Launch): Launch {
+  if (launch.inheritEnvironment === undefined) return launch
+  const held = immutable(launch), names = held.inheritEnvironment!
+  if (names.length > 64 || names.some(name => !/^[a-zA-Z_][a-zA-Z0-9_]{0,127}$/.test(name))
+    || new Set(names.map(name => process.platform === 'win32' ? name.toUpperCase() : name)).size !== names.length)
+    throw new Refusal('Process environment selection requires at most 64 distinct variable names')
+  return held
+}
+
 // One host launch boundary shared by finite commands and owned services.
 // Resource custody is configured by the host, never inferred from a caller ID.
 export class LocalComputerResource extends ProcessResource {
@@ -68,7 +77,7 @@ export class LocalComputerResource extends ProcessResource {
     if (directory) this.#owners = new ProcessOwners(directory, {version: this.version, component, directory: resolve(directory), environment: this.#environment, ...(workspace ? {workspace: workspace.version} : {}),
       ...(secrets ? {secretNamespace: secrets.version} : {}), ...(sandbox ? {sandbox: sandbox.ownerConfiguration} : {})}, clock)
     this.#workspace = workspace
-    this.#interfaces = Object.freeze([...super.interfaces, ...(directory ? [Object.freeze({name: 'berry.durable-local-process', version: 1})] : []),
+    this.#interfaces = Object.freeze([...super.interfaces, Object.freeze({name: 'berry.process.environment', version: 1}), ...(directory ? [Object.freeze({name: 'berry.durable-local-process', version: 1})] : []),
       ...(workspace ? [Object.freeze({name: 'berry.workspace', version: 1})] : [])])
     this.commands = workspace ? new Processes(workspace, clock, this) : undefined
   }
@@ -103,6 +112,7 @@ export class LocalComputerResource extends ProcessResource {
   get description() {return this.#sandbox?.description ?? 'Execution uses the host account and is not an OS sandbox.'}
   async own(id: string, launch: Launch, added: Environment = [], signal?: AbortSignal, cleanup?: string): Promise<ProcessHandle> {
     this.#available()
+    launch = environmentLaunch(launch)
     if (!this.#owners) return this.start(launch, added, undefined, signal)
     return this.#hold(id, async () => {
       const resolved = await resolveEnvironment(this.#secrets, {}, added)
@@ -151,8 +161,14 @@ export class LocalComputerResource extends ProcessResource {
   async start(launch: Launch, added: Environment = [], emit?: ConstructorParameters<typeof Process>[3], signal?: AbortSignal, redactions: readonly string[] = []): Promise<ProcessHandle> {
     this.#available()
     signal?.throwIfAborted()
+    launch = environmentLaunch(launch)
     await this.#capacity()
     let environment = this.#sandbox ? {} : {...this.#environment}
+    if (launch.inheritEnvironment !== undefined) {
+      const key = (name: string) => process.platform === 'win32' ? name.toUpperCase() : name
+      const names = new Set(launch.inheritEnvironment.map(key))
+      environment = Object.fromEntries(Object.entries(environment).filter(([name]) => names.has(key(name))))
+    }
     let filter: (() => {write(text: string): string; end(): string}) | undefined
     try {
       const resolved = await resolveEnvironment(this.#secrets, environment, added)

@@ -1,0 +1,8 @@
+package:
+  name: berry/acp-conversation
+  version: "1"
+agents:
+  conversation:
+    title: Harness conversation
+    description: Talk to your explicitly configured ACP harness. Text only; native permissions require your answer. An interrupted turn is never repeated.
+    entry: conversation

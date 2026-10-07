@@ -12,6 +12,10 @@
   module: ../components/mcp/component.ts#MCPComponent
   profiles:
     - ../components/mcp/profile.ts#MCPProfile
+- package: berry/acp@1
+  module: ../components/acp/component.ts#ACPComponent
+- package: berry/acp-conversation@1
+  manifest: ../bundles/acp/manifest.yaml
 - package: berry/resend@3
   module: ../components/mail/resend-component.ts#ResendComponent
 - package: berry/account-mail@2
