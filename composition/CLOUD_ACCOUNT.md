@@ -428,11 +428,15 @@ The public `@berry/cloud-client/machines` codec bounds pages, checks ordering,
 account/record identity, resource sizes and status fields, and omits any physical
 locator. Desired state and recorded process phase are distinct. The optional
 server profile controls whether new creation is available; its absence leaves
-inspection and lifecycle management available. Hosted workspace opening is not
-yet delivered: the hosted process still needs explicit account affinity and
-Secrets initialization through the published host boundary. It must not use the
-local registration default or infer a key by name. See Cloud's customer hosting
-study and Hosting contract for source evidence and the remaining ordered gates.
+inspection and lifecycle management available. Hosted affinity and ordinary
+sign-in through Secrets now have separate isolated acceptance above. Hosted
+workspace opening is still not delivered. The
+[hosted connection audit](../cloud/docs/research/2026-10-07-hosted-connection-audit.md)
+implements bounded machine transport access in Cloud; it does not transfer a
+human login or initialize the shared client's mounted connection. The next gate
+must preserve independent hosted session custody and qualify client origin
+admission, expiry, logout/reset and retained views. Never copy a full session into
+another machine, use the local registration default or infer a key by name.
 
 The 2026-10-07 customer-control slice passed both TypeScript projects and the
 three new controlled account tests for lost acknowledgement, reconstructed-owner
