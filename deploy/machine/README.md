@@ -32,6 +32,16 @@ only on container loopback port 8080 and retains its Host/authentication checks.
 Publishing a Docker port alone does not establish a hosted client route. Cloud
 must qualify its authenticated transport before exposing tenant access.
 
+Hosted account initialization uses the optional `BERRY_HOSTED_ACCOUNT` file path.
+The file contains exactly the public `berry-hosted-account-v1` projection:
+`contract`, canonical Cloud `origin`, `accountId` and Cloud directory `machineId`.
+The host publishes it outside `/data` and mounts it read-only at
+`/run/berry/cloud-account.json`. It contains no session, key or permission. The
+ordinary account owner retains exact affinity through State and uses Secrets
+after normal human sign-in. A changed or missing projection cannot silently
+adopt retained account state. See [Berry Account](../../composition/CLOUD_ACCOUNT.md#hosted-affinity).
+An older image that ignores the file does not pass projection-aware readiness.
+
 Runtime selection, hard CPU/memory/swap/PID limits, scratch bounds, rotated logs,
 network admission and persistent-volume ownership belong to the host. The image
 declares no anonymous volumes or automatic restarts. SIGTERM invokes the ordinary

@@ -1,4 +1,4 @@
-"""Finite two-tenant witness for the published private host network profile."""
+"""Finite two-tenant witness for private networking and hosted account affinity."""
 import base64
 import hashlib
 import http.client
@@ -68,7 +68,8 @@ def witness(config, program, volume):
     signal.alarm(240)
     try:
         conf = {"nodeId": str(uuid.uuid4()), "incarnation": str(uuid.uuid4()), "storagePoolId": str(uuid.uuid4()),
-                "profile": "berry-machine-runsc-private-v1", "network": {"subnet": config["subnet"]},
+                "profile": "berry-machine-runsc-private-v1", "accountOrigin": "https://account.berry.test",
+                "network": {"subnet": config["subnet"], "gateway": {"hostname": "account.berry.test", "port": 443}},
                 "holdSeconds": 120, "slots": 2, "memoryMiB": 1024, "cpuMillis": 2000, "storageMiB": 512,
                 "artifacts": {config["image"]: config["image"]}, "volumeSha256": report["volumeSha256"]}
         runtime.save(root / "config.json", conf)
@@ -104,7 +105,7 @@ def witness(config, program, volume):
             original = runtime.read(root / "allocations" / (launch["assignment"]["id"] + ".json"))
             inspected = host.checked_container(original)
             address = next(iter(inspected["NetworkSettings"]["Networks"].values()))["IPAddress"]
-            tenant = {"accountId": m["accountId"], "allocation": launch["assignment"]["id"], "runtime": launch["preparation"],
+            tenant = {"accountId": m["accountId"], "directoryId": mid, "allocation": launch["assignment"]["id"], "runtime": launch["preparation"],
                       "address": address, "running": observation["running"], "portBindings": inspected["HostConfig"].get("PortBindings")}
             report["tenants"].append(tenant)
             until = time.monotonic() + 30
@@ -119,6 +120,18 @@ def witness(config, program, volume):
                     raise RuntimeError("Private machine listener was not ready")
                 time.sleep(0.1)
             tenant["machine"] = json.loads(base64.b64decode(ready["body"]))
+            account = request(address, original["token"], "/resources/account")
+            assert account["status"] == 200
+            # Retain the exact HTTP body, as with History below. Its public
+            # "secret" field names a reference; it is not a credential value.
+            tenant["account"] = account["body"]
+            tenant["projection"] = json.loads(run("docker", "exec", tenant["runtime"]["runtimeId"][7:], "node", "--input-type=module", "-e", '''
+import fs from 'node:fs';
+const path=process.env.BERRY_HOSTED_ACCOUNT, original=fs.readFileSync(path,'utf8');
+let refused=false;try{fs.writeFileSync(path,original)}catch(e){refused=e.code==='EROFS'||e.code==='EACCES'}
+console.log(JSON.stringify({path,value:JSON.parse(original),writeRefused:refused}));
+'''))
+            tenant["accountMount"] = next(m for m in inspected["Mounts"] if m["Destination"] == "/run/berry/cloud-account.json")
             tenant["anonymous"] = request(address)["status"]
             tenant["wrongHost"] = request(address, original["token"], hostname="untrusted.example")["status"]
             history = request(address, original["token"], "/bundles")

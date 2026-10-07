@@ -5,7 +5,7 @@ import {randomUUID} from 'node:crypto'
 import {mkdtemp, readFile, rm} from 'node:fs/promises'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
-import {CloudAccount, openCloudAccount} from '../composition/cloud-account.ts'
+import {CloudAccount, openCloudAccount, retainCloudAccount} from '../composition/cloud-account.ts'
 import {ComponentManager} from '../machine/components.ts'
 import {HostComponents} from '../composition/components.ts'
 import {SecretVault} from '../components/secrets/vault.ts'
@@ -95,12 +95,13 @@ type View = {phase: string; message: string; feedback: string; busy: boolean; ac
   models: {available: number; applied: number; reopenRequired: boolean}; mail: Account['mail']; hosting: Account['hosting']}
 type Credential = {id: string; machineId: string; accountId: string; revision: string; expiresAt: string; revokedAt: string | null; sessionBound: boolean}
 
-async function fixture(t: {after(fn: () => Promise<void>): void}) {
+async function fixture(t: {after(fn: () => Promise<void>): void}, hosted = false) {
   const directory = await mkdtemp(join(tmpdir(), 'berry-cloud-component-'))
   const history = new MemoryStore(), machine = await compose(history, [], 1), clock = new SystemClock()
   const store = new SecretVault('vault', join(directory, 'vault')), secrets = new Secrets(machine.state!, store.storeIdentity)
   secrets.admit('vault', 'Fixture Vault', store)
-  const state = {subject: 'fixture-person', accountId: randomUUID(), machineId: '', active: '', expires: false,
+  const state = {subject: 'fixture-person', accountId: randomUUID(), machineId: hosted ? randomUUID() : '', active: '', expires: false,
+    requests: [] as {path: string; method: string}[],
     enrollment: null as Credential | null, machineKey: '', drop: '', grants: 0, failLogout: false, failWrite: false,
     login: null as URL | null, proposals: [] as unknown[], errors: [] as unknown[], logouts: 0, usedCodes: new Set<string>(),
     models: [profile] as ModelProfile[], discoveries: 0, discoveryAccount: '', profileName: 'Fixture person', forms: [] as unknown[], purchases: [] as {id: string; priceId: string}[],
@@ -108,8 +109,13 @@ async function fixture(t: {after(fn: () => Promise<void>): void}) {
     signin: undefined as (() => Promise<void>) | undefined,
     logout: undefined as (() => Promise<void>) | undefined}
   const mail = new MailDirectoryPeer(state.accountId), hosting = new HostingPeer(state.accountId)
+  if (hosted) {
+    hosting.active = true
+    hosting.handle(new URL('https://fixture.invalid/api/hosted-machines'), 'POST', {id: state.machineId, profileRevision: hosting.profile!.revision})
+  }
   const server = createServer((req, res) => {void (async () => {
     const url = new URL(req.url!, 'http://127.0.0.1'), chunks = await Array.fromAsync(req), input = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : null
+    state.requests.push({path: url.pathname, method: req.method!})
     const reply = (value: unknown, status = 200) => {res.writeHead(status, {'content-type': 'application/json'}); res.end(JSON.stringify(value))}
     const auth = req.headers.authorization?.slice(7)
     if (url.pathname === '/api/auth/get-session') state.sessionChecks++
@@ -179,6 +185,9 @@ async function fixture(t: {after(fn: () => Promise<void>): void}) {
       state.machineId = input.id; reply({id: state.machineId, kind: 'local', accountId: state.accountId}); return
     }
     if (url.pathname === '/api/enrollments' && req.method === 'GET') {reply(state.enrollment ? [state.enrollment] : []); return}
+    if (/^\/api\/enrollments\/[^/]+$/.test(url.pathname) && req.method === 'GET') {
+      reply(state.enrollment?.id === url.pathname.split('/').at(-1) ? state.enrollment : {}, state.enrollment?.id === url.pathname.split('/').at(-1) ? 200 : 404); return
+    }
     if (url.pathname === '/api/enrollments' || url.pathname.endsWith('/rotate')) {
       const held = JSON.parse((await store.read('BERRY_CLOUD'))!.value)
       assert.equal(held.pending.secret, input.secret, 'Custody precedes every enrollment mutation')
@@ -200,7 +209,8 @@ async function fixture(t: {after(fn: () => Promise<void>): void}) {
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const listener = server.address(); assert.ok(listener && typeof listener !== 'string')
   const origin = `http://127.0.0.1:${listener.port}`
-  const record = {id: 'cloud', origin, secret: 'BERRY_CLOUD'}
+  const record = {id: 'cloud', origin, secret: 'BERRY_CLOUD', ...(hosted ? {hosted: {
+    contract: 'berry-hosted-account-v1' as const, origin, accountId: state.accountId, machineId: state.machineId}} : {})}
   const custody = secrets.manage('Cloud fixture', [{name: 'BERRY_CLOUD', destination: 'cloud:cloud'}])
   const permissions = new MachinePermissions(machine.state!)
   await permissions.initialize(['existing-local-capability'])
@@ -219,6 +229,100 @@ async function fixture(t: {after(fn: () => Promise<void>): void}) {
   t.after(async () => {await component.close(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); store.close(); await machine.close(); await rm(directory, {recursive: true, force: true})})
   return {read, send, login, reopen, state, mail, hosting, store, secrets, history, host, record, machine, channel: () => component}
 }
+
+test('hosted affinity grants no session and enrolls the original directory machine through ordinary custody', async t => {
+  const f = await fixture(t, true), initial = await f.read()
+  assert.equal(initial.accountId, f.state.accountId); assert.equal(initial.access, null)
+  assert.equal(initial.phase, 'signed-out'); assert.equal(f.state.requests.length, 0)
+  assert.equal(await f.store.read('BERRY_CLOUD'), null)
+  const connected = await f.login()
+  assert.equal(connected.phase, 'connected'); assert.ok(connected.access)
+  assert.equal(f.state.enrollment!.machineId, f.record.hosted!.machineId)
+  assert.equal(f.state.enrollment!.sessionBound, true)
+  assert.ok(f.state.requests.some(r => r.path === `/api/hosted-machines/${f.state.machineId}`))
+  assert.ok(!f.state.requests.some(r => r.path === '/api/local-machines' || r.path === '/api/enrollments' && r.method === 'GET'))
+  const before = await f.store.read('BERRY_CLOUD')
+  assert.equal((await f.reopen()).enrollmentId, initial.enrollmentId)
+  assert.equal((await f.send({action: 'refresh'})).phase, 'connected')
+  assert.deepEqual(await f.store.read('BERRY_CLOUD'), before); assert.equal(f.state.grants, 1)
+  const captured = JSON.stringify(await Array.fromAsync(f.history.read()))
+  assert.ok(!captured.includes(f.state.active) && !captured.includes(f.state.machineKey))
+})
+
+test('a wrong hosted account cannot retain a subject, session or enrollment', async t => {
+  const f = await fixture(t, true), owner = f.state.accountId
+  f.state.unavailable = '/api/account'
+  assert.match((await f.login()).message, /could not verify this hosted account/)
+  assert.equal(await f.store.read('BERRY_CLOUD'), null)
+  f.state.unavailable = ''
+  f.state.accountId = randomUUID()
+  const refused = await f.login()
+  assert.equal(refused.feedback, 'error'); assert.match(refused.message, /account that owns this hosted machine/)
+  assert.equal(refused.access, null); assert.equal(f.state.logouts, 2)
+  assert.equal(await f.store.read('BERRY_CLOUD'), null); assert.equal(f.state.grants, 0)
+  assert.equal(((await f.host.state.get('account', 'identity')).value as {subject: string | null}).subject, null)
+  assert.ok(!f.state.requests.some(r => r.path === '/api/account' && r.method === 'POST'))
+  f.state.accountId = owner
+  assert.equal((await f.login()).phase, 'connected')
+})
+
+test('hosted enrollment recovers its exact pending key after a lost acknowledgement', async t => {
+  const f = await fixture(t, true)
+  f.state.drop = 'enroll'
+  await f.login()
+  const pending = JSON.parse((await f.store.read('BERRY_CLOUD'))!.value).pending
+  assert.ok(pending)
+  await f.reopen()
+  assert.equal((await f.send({action: 'resume'})).phase, 'connected')
+  assert.equal(f.state.grants, 1); assert.equal(f.state.proposals.length, 2)
+  assert.deepEqual(f.state.proposals[0], f.state.proposals[1])
+  assert.equal(f.state.machineKey, pending.secret)
+  assert.equal(f.state.requests.filter(r => r.path === '/api/local-machines').length, 0)
+})
+
+test('the built-in hosted account retains its exact projection and custody across State restoration', async t => {
+  const f = await fixture(t, true)
+  await f.channel().close()
+  const manager = new ComponentManager(f.machine.state!, [])
+  const account = await openCloudAccount(f.machine, f.secrets, manager, f.host.clock, f.host.permissions, f.record.hosted)
+  t.after(() => account.close())
+  const first = await account.read(signal())
+  assert.ok('hosted' in first)
+  assert.deepEqual(first.hosted, f.record.hosted)
+  const selection = await account.send({action: 'select-server', version: first.server!.version, origin: 'https://different.example.test'}, signal()) as View
+  assert.equal(selection.feedback, 'error')
+  const signed = await account.send({action: 'signin', email: 'fixture@example.invalid', password: 'controlled-password'}, signal()) as View
+  assert.equal(signed.phase, 'connected')
+  const credential = await f.store.read('BERRY_CLOUD'), retained = await retainCloudAccount(f.machine.state!)
+  assert.deepEqual(retained.find(v => v.key === 'hosted')!.value, f.record.hosted)
+  const restored = await compose(new MemoryStore(), [], 1)
+  t.after(() => restored.close())
+  await restored.state!.setBatch(retained.map(v => ({...v, version: 0})))
+  const secrets = new Secrets(restored.state!, f.store.storeIdentity)
+  secrets.admit('vault', 'Fixture Vault', f.store)
+  const selections = new ComponentManager(restored.state!, [])
+  const open = (projection = f.record.hosted) => openCloudAccount(restored, secrets, selections, f.host.clock, undefined, projection)
+  for (const change of [{machineId: randomUUID()}, {accountId: randomUUID()}, {origin: 'https://different.example.test'}]) {
+    await assert.rejects(open({...f.record.hosted!, ...change}), /original hosted account projection/)
+  }
+  await assert.rejects(openCloudAccount(restored, secrets, selections, f.host.clock), /original hosted account projection/)
+  const next = await open()
+  t.after(() => next.close())
+  const current = await next.read(signal())
+  assert.ok('hosted' in current)
+  assert.equal(current.enrollmentId, signed.enrollmentId); assert.ok(current.access)
+  assert.notEqual(current.machineId, first.machineId, 'Internal reset identity is independent of the directory machine')
+  assert.deepEqual(current.hosted, first.hosted); assert.deepEqual(await f.store.read('BERRY_CLOUD'), credential)
+  assert.equal(f.state.grants, 1); assert.equal(f.state.logouts, 0)
+})
+
+test('a host projection cannot adopt an existing ordinary account configuration', async t => {
+  const f = await fixture(t, true), manager = new ComponentManager(f.machine.state!, [])
+  const local = await openCloudAccount(f.machine, f.secrets, manager, f.host.clock)
+  t.after(() => local.close())
+  await assert.rejects(openCloudAccount(f.machine, f.secrets, manager, f.host.clock, undefined, f.record.hosted), /cannot adopt/)
+  assert.equal((await f.machine.state!.get('machine.cloud-account', 'hosted')).value, null)
+})
 
 test('mail reads allocate nothing; names, aliases and machine permissions use the account transport', async t => {
   const f = await fixture(t)

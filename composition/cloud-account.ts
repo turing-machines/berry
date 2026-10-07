@@ -1,7 +1,7 @@
 import {randomBytes, randomUUID} from 'node:crypto'
 import {GatewayClient, readModelProfile, type ModelProfile} from '@berry/cloud-client/gateway'
-import {readMachine, readMachinePage, readHosting, readHostedMachine} from '@berry/cloud-client/machines'
-import type {HostedMachine, HostingOffer, Machine as CloudMachine} from '@berry/cloud-client/machines'
+import {readMachine, readMachinePage, readHosting, readHostedMachine, readHostedAccount} from '@berry/cloud-client/machines'
+import type {HostedAccount, HostedMachine, HostingOffer, Machine as CloudMachine} from '@berry/cloud-client/machines'
 import {readMailDirectory, readMailbox, readMailboxAccess, readMailActivity, type MailActivity, type MailDirectory} from '@berry/cloud-client/mailboxes'
 import type {CredentialStoreSelection, ManagedCredential, ManagedCredentials, SecretsSnapshot} from '../machine/secrets.ts'
 import {address, encode, type Json} from '../machine/memory/value.ts'
@@ -68,7 +68,7 @@ export async function retainCloudAccount(state: State): Promise<readonly Omit<St
 export type CloudAccountHost = Readonly<{clock: Clock; machineId: string; state: ComponentState;
   credentials: ManagedCredentials; stores(): Promise<SecretsSnapshot>; permissions?: MachinePermissions; namespace?: string;
   server?: {read(): Promise<{version: number; origin: string}>; select(origin: string, version: number, signal: AbortSignal): Promise<void>}}>
-export type CloudAccountConfiguration = Readonly<{id: string; origin: string; secret: string}>
+export type CloudAccountConfiguration = Readonly<{id: string; origin: string; secret: string; hosted?: HostedAccount}>
 const cloudServers = [{label: 'Berry Cloud', origin: 'https://billing.stage.strawberry.ai'},
   {label: 'Dev Cloud', origin: 'http://127.0.0.1:8788'}] as const
 
@@ -81,9 +81,22 @@ function accountOrigin(value: unknown): string {
 }
 
 export async function openCloudAccount(machine: Machine, secrets: Secrets, manager: ComponentManager, clock: Clock,
-  permissions = new MachinePermissions(machine.state!)): Promise<CloudAccount> {
+  permissions = new MachinePermissions(machine.state!), projection?: HostedAccount): Promise<CloudAccount> {
   const state = machine.state!, namespace = 'machine.cloud-account'
   let selected = await state.get(namespace, 'configuration')
+  const retained = await state.get(namespace, 'hosted')
+  const hosted = projection === undefined ? undefined : readHostedAccount(projection)
+  if (retained.value !== null && (!hosted || encode(retained.value) !== encode(hosted))) throw new Error('Restore the original hosted account projection before opening this machine')
+  if (hosted && retained.value === null) {
+    if (selected.value !== null || state.version(namespace) !== 0
+      || (await manager.list()).some(record => record.selection?.package.id === 'berry-cloud')) throw new Error('Hosted affinity cannot adopt an existing account configuration')
+    await state.setBatch([
+      {namespace, key: 'hosted', version: retained.version, value: hosted},
+      {namespace, key: 'configuration', version: selected.version, value: {id: 'berry-cloud', origin: hosted.origin,
+        secret: 'BERRY_CLOUD', namespace, predecessor: null}},
+    ], undefined, [{namespace, version: 0}])
+    selected = await state.get(namespace, 'configuration')
+  }
   if (selected.value === null) {
     const candidates = (await manager.list()).filter(record => record.selection?.package.id === 'berry-cloud')
     if (candidates.length > 1) throw new Error('Multiple saved Cloud connections need an explicit migration selection; all original credentials and model identities are retained')
@@ -99,6 +112,7 @@ export async function openCloudAccount(machine: Machine, secrets: Secrets, manag
   const config = selected.value
   if (!isObject(config) || !hasKeys(config, ['id', 'origin', 'secret', 'namespace', 'predecessor'])
     || typeof config.id !== 'string' || typeof config.origin !== 'string' || typeof config.secret !== 'string' || typeof config.namespace !== 'string') throw new Error('Invalid retained account configuration')
+  if (hosted && (config.origin !== hosted.origin || config.namespace !== namespace || config.predecessor !== null)) throw new Error('Hosted account configuration differs from its retained projection')
   const scope = config.namespace
   const account = new CloudAccount({clock, machineId: machine.id, permissions, namespace: scope, credentials: secrets.manage('Berry Account', [{name: config.secret, destination: `cloud:${config.id}`}]),
     server: {
@@ -109,6 +123,7 @@ export async function openCloudAccount(machine: Machine, secrets: Secrets, manag
       },
       async select(origin, version, signal) {
         accountOrigin(origin)
+        if (hosted && origin !== hosted.origin) throw new Error('A hosted machine remains with its assigned Cloud account origin')
         const current = await state.get(namespace, 'configuration')
         if (version !== current.version || encode(current.value) !== encode(config)) throw new Error('The Cloud server selection changed. Read it again before selecting a server.')
         if (origin === config.origin) return
@@ -126,7 +141,7 @@ export async function openCloudAccount(machine: Machine, secrets: Secrets, manag
     },
     stores: () => secrets.snapshot(), state: {get: (_collection, key) => state.get(scope, key),
       set: (_collection, key, version, value, signal) => state.set(scope, key, version, value, signal),
-      keys: (_collection, filter, after, limit) => state.keys(scope, filter, after, limit)}}, {id: config.id, origin: config.origin, secret: config.secret})
+      keys: (_collection, filter, after, limit) => state.keys(scope, filter, after, limit)}}, {id: config.id, origin: config.origin, secret: config.secret, ...(hosted ? {hosted} : {})})
   await account.start()
   if (config.predecessor !== null) {
     const prior = config.predecessor
@@ -171,6 +186,7 @@ export class CloudAccount implements HostChannel, ModelProvider {
   readonly #origin: string
   readonly #secret: string
   readonly #destination: string
+  readonly #hosted: HostedAccount | undefined
   readonly #stop = new AbortController()
   #busy = false
   #phase = 'saved'
@@ -199,9 +215,11 @@ export class CloudAccount implements HostChannel, ModelProvider {
   #accessEpoch = 0
   constructor(host: CloudAccountHost, config: CloudAccountConfiguration) {
     this.id = config.id
-    if (!isObject(config) || !hasKeys(config, ['id', 'origin', 'secret']) || typeof config.origin !== 'string' || typeof config.secret !== 'string'
+    if (!isObject(config) || !hasKeys(config, ['id', 'origin', 'secret'], ['hosted']) || typeof config.origin !== 'string' || typeof config.secret !== 'string'
       || !/^[A-Za-z][A-Za-z0-9_.-]{0,127}$/.test(config.secret)) throw new ConnectionRefusal('Configure the account origin and one secret reference')
     accountOrigin(config.origin)
+    this.#hosted = config.hosted === undefined ? undefined : readHostedAccount(config.hosted)
+    if (this.#hosted && this.#hosted.origin !== config.origin) throw new ConnectionRefusal('Hosted account origin differs from this connection')
     this.#host = host; this.#origin = config.origin; this.#secret = config.secret; this.#destination = `cloud:${this.id}`
   }
   get name() {return 'account'}
@@ -320,13 +338,14 @@ export class CloudAccount implements HostChannel, ModelProvider {
     const state = this.#host.state
     let found = await state.get('account', 'identity')
     if (found.value === null) found = await state.set('account', 'identity', found.version, {
-      id: randomUUID(), origin: this.#origin, machineId: randomUUID(), enrollmentId: randomUUID(), subject: null, accountId: null, email: null,
+      id: randomUUID(), origin: this.#origin, machineId: this.#hosted?.machineId ?? randomUUID(), enrollmentId: randomUUID(), subject: null, accountId: this.#hosted?.accountId ?? null, email: null,
     })
     const value = found.value
     if (!isObject(value) || !hasKeys(value, ['id', 'origin', 'machineId', 'enrollmentId', 'subject', 'accountId', 'email'])
       || !uuid(value.id) || !uuid(value.machineId) || !uuid(value.enrollmentId) || value.origin !== this.#origin
       || value.subject !== null && typeof value.subject !== 'string' || value.accountId !== null && !uuid(value.accountId)
       || value.email !== null && typeof value.email !== 'string') throw new ConnectionRefusal('This connection belongs to its original account origin. Restore the original account configuration.')
+    if (this.#hosted && (value.accountId !== this.#hosted.accountId || value.machineId !== this.#hosted.machineId)) throw new ConnectionRefusal('Saved account identity differs from the original hosted machine')
     return {value: value as Identity, version: found.version}
   }
   async #load(): Promise<{observed: ManagedCredential; value: Credentials} | null> {
@@ -648,10 +667,20 @@ export class CloudAccount implements HostChannel, ModelProvider {
   }
   async #accept(session: {token: string; subject: string; email: string}, observed: ManagedCredential | null, selected: CredentialStoreSelection) {
     let saved = false
-    this.#phase = 'pending'; this.#message = 'Saving authorization and connecting the local machine.'
+    this.#phase = 'pending'; this.#message = 'Saving authorization and connecting this machine.'
     try {
       const identity = await this.#identity()
       if (identity.value.subject !== null && identity.value.subject !== session.subject) throw new ConnectionRefusal('Sign in to the account already linked to this connection')
+      if (this.#hosted) {
+        // This freshly issued session has not entered custody. Observe its exact
+        // account before retaining subject affinity; no account is created here.
+        await this.#assertServer()
+        const response = await fetch(this.#origin + '/api/account', {redirect: 'error', headers: {origin: this.#origin, authorization: 'Bearer ' + session.token},
+          signal: AbortSignal.any([this.#stop.signal, AbortSignal.timeout(15000)])})
+        const account = await responseBody(response)
+        if (!response.ok && response.status !== 404) throw new ConnectionRefusal('Cloud could not verify this hosted account. Retry sign-in after account access returns.')
+        if (!response.ok || !isObject(account) || !isObject(account.account) || account.account.id !== this.#hosted.accountId) throw new ConnectionRefusal('Sign in to the account that owns this hosted machine')
+      }
       if (identity.value.subject === null) await this.#host.state.set('account', 'identity', identity.version, {...identity.value, subject: session.subject, email: session.email})
       await this.#save({connection: identity.value.id, session: session.token, credential: null, pending: null, disconnecting: false}, observed, selected)
       saved = true
@@ -679,21 +708,17 @@ export class CloudAccount implements HostChannel, ModelProvider {
       } catch (error) {if (!(error instanceof CloudFailure) || error.status !== 401) throw error}
     }
     if (!held.value.pending) {
-      const machine = await this.#request('/api/local-machines', token, 'POST', {id: identity.value.machineId})
-      if (!isObject(machine) || machine.id !== identity.value.machineId || machine.kind !== 'local' || machine.accountId !== account.id) throw new ConnectionRefusal('Cloud did not confirm the retained local machine identity')
-      let revision: string | null = null, after = ''
-      for (let page = 0; page < 3; page++) {
-        const values = await this.#request('/api/enrollments' + (after ? '?after=' + encodeURIComponent(after) : ''), token)
-        if (!Array.isArray(values)) throw new ConnectionRefusal('Cloud enrollment observation is invalid')
-        const found = values.find(value => isObject(value) && value.id === identity.value.enrollmentId)
-        if (found) {
-          if (found.machineId !== identity.value.machineId || found.accountId !== account.id || found.revokedAt !== null || !/^[1-9][0-9]{0,18}$/.test(found.revision)) throw new ConnectionRefusal('The retained enrollment is revoked or changed. Inspect it in your account.')
-          revision = found.revision; break
-        }
-        if (values.length < 50) break
-        after = values.at(-1)?.id
-        if (!uuid(after) || page === 2) throw new ConnectionRefusal('Enrollment observation is incomplete; no key was issued')
-      }
+      const machine = this.#hosted
+        ? await this.#request(`/api/hosted-machines/${identity.value.machineId}`, token)
+        : await this.#request('/api/local-machines', token, 'POST', {id: identity.value.machineId})
+      if (!isObject(machine) || machine.id !== identity.value.machineId || machine.kind !== (this.#hosted ? 'hosted' : 'local') || machine.accountId !== account.id) throw new ConnectionRefusal('Cloud did not confirm this machine\'s original account and kind')
+      let revision: string | null = null
+      try {
+        const found = await this.#request(`/api/enrollments/${identity.value.enrollmentId}`, token)
+        if (!isObject(found) || found.id !== identity.value.enrollmentId || found.machineId !== identity.value.machineId || found.accountId !== account.id
+          || found.revokedAt !== null || typeof found.revision !== 'string' || !/^[1-9][0-9]{0,18}$/.test(found.revision)) throw new ConnectionRefusal('The retained enrollment is revoked or changed. Inspect it in your account.')
+        revision = found.revision
+      } catch (error) {if (!(error instanceof CloudFailure) || error.status !== 404) throw error}
       await this.#save({...held.value, pending: {secret: randomBytes(32).toString('base64url'), expiresAt: new Date(Date.now() + 7 * 86400000).toISOString(), expectedRevision: revision}}, held.observed)
       held = (await this.#load())!
     }
@@ -718,7 +743,7 @@ export class CloudAccount implements HostChannel, ModelProvider {
     if (!isObject(device) || device.accountId !== identity.accountId || device.id !== identity.enrollmentId || device.machineId !== identity.machineId) throw new ConnectionRefusal('Machine access could not be confirmed')
     this.#quotas = result.quotas.flatMap(item => isObject(item) && ['unit', 'available', 'reserved', 'charged'].every(key => typeof item[key] === 'string')
       ? [{unit: item.unit as string, available: item.available as string, reserved: item.reserved as string, charged: item.charged as string}] : [])
-    this.#phase = 'connected'; this.#message = 'Account and local machine access verified. Allowances are shared across your account.'
+    this.#phase = 'connected'; this.#message = 'Account and machine access verified. Allowances are shared across your account.'
     this.#verifiedAt = new Date().toISOString()
     this.#periods = Array.isArray(result.periods) ? result.periods : []
     await this.#checkSession(held, true)
@@ -770,7 +795,7 @@ export class CloudAccount implements HostChannel, ModelProvider {
       if (!this.#busy && (!held || !held.value.session)) {
         phase = 'signed-out'
         if (!held && identity.subject) message = 'Local credentials are missing. Remote sessions may remain active; restore Secrets or sign in again.'
-        else if (this.#phase === 'saved' && this.#feedback !== 'error') message = 'Sign in to connect this local machine.'
+        else if (this.#phase === 'saved' && this.#feedback !== 'error') message = 'Sign in to connect this machine.'
       }
       if (!this.#busy && held?.value.disconnecting) phase = 'disconnecting'
       if (!this.#busy && held?.value.pending && phase !== 'expired') phase = 'pending'
@@ -781,6 +806,7 @@ export class CloudAccount implements HostChannel, ModelProvider {
     const pendingHosting = (await this.#host.state.get('account', 'hosting-request')).value
     const pendingMail = (await this.#host.state.get('account', 'mail-request')).value
     return {contract: 'berry-cloud-account-v1', origin: this.#origin, secret: this.#secret, machineId: this.#host.machineId,
+      ...(this.#hosted ? {hosted: this.#hosted} : {}),
       ...(server ? {server} : {}),
       phase, message, feedback: this.#feedback, busy: this.#busy, email: identity.email, accountId: identity.accountId, enrollmentId: identity.enrollmentId,
       access: this.#access && this.#access.until > this.#host.clock.now() ? {until: this.#access.until} : null,

@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs'
 import {AssemblyStatus} from './assembly-status.ts'
 import {usageResource} from './usage.ts'
 import {hostConfiguration} from './host-configuration.ts'
+import {readHostedAccount} from '@berry/cloud-client/machines'
 
 const args = process.argv.slice(2)
 const bundleIndex = args.indexOf('--bundle')
@@ -23,9 +24,14 @@ try {
   const port = Number(process.env.BERRY_SERVER_PORT ?? '8080')
   const bind = process.env.BERRY_SERVER_BIND ?? 'loopback'
   if (bind !== 'loopback' && bind !== 'all-ipv4') throw new Error('BERRY_SERVER_BIND must be loopback or all-ipv4')
+  const accountPath = process.env.BERRY_HOSTED_ACCOUNT
+  const accountBytes = accountPath === undefined ? undefined : readFileSync(accountPath)
+  if (accountBytes && accountBytes.length > 4096) throw new Error('Hosted account projection exceeds 4096 bytes')
+  const account = accountBytes ? readHostedAccount(JSON.parse(accountBytes.toString('utf8'))) : undefined
   const bytes = bundlePath ? readFileSync(bundlePath)
     : await buildAssembly(declaration ?? fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url)))
   installed = await new HostComponents({ workspace: workspace ?? process.cwd(), state, ...hostConfiguration(process.env),
+    ...(account ? {hostedAccount: account} : {}),
     credentialEnvironment: credentialEnvironment(process.env),
     environment: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8',
       ...Object.fromEntries(['SystemRoot', 'TEMP', 'TMP', 'PATHEXT'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : [])) } }, undefined, assemblyConfiguration(bytes)).open()

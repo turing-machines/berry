@@ -1,7 +1,7 @@
 import {immutable, record} from './protocol.ts'
 import type {Json} from '../machine/memory/json.ts'
 import {readMailDirectory, readMailActivity, type MailDirectory, type MailActivity} from '@berry/cloud-client/mailboxes'
-import {readMachinePage, readHosting, readHostedMachine, type HostedMachine, type HostingOffer, type Machine} from '@berry/cloud-client/machines'
+import {readMachinePage, readHosting, readHostedMachine, readHostedAccount, type HostedAccount, type HostedMachine, type HostingOffer, type Machine} from '@berry/cloud-client/machines'
 
 export type MailSettings = Readonly<{
   data: {directory: MailDirectory; machines: {id: string; kind: 'local' | 'hosted'}[]; thisMachineId: string; activity?: MailActivity} | null
@@ -18,6 +18,7 @@ export type Purchase = {id: string; product: string; kind: string; offerRevision
 export type Offer = {product: string; revision: string; offer: {kind: string; name: string; price: {amountMinor: string; currency: string; intervalMonths: number} | null;
   grants: {meter: string; amount: string}[]}}
 export type Account = {contract: 'berry-cloud-account-v1'; origin: string; phase: string; message: string; busy: boolean;
+  hosted?: HostedAccount;
   machineId?: string; server?: {version: number; origin: string; reopenRequired: boolean; choices: {label: string; origin: string}[]};
   access: {until: number} | null;
   feedback?: 'info' | 'success' | 'error'; email?: string | null; verifiedAt?: string | null; profile?: {name: string; email: string} | null;
@@ -35,6 +36,10 @@ export function readAccount(value: unknown): Account {
   const item = record(value, 'account observation')
   if (item.contract !== 'berry-cloud-account-v1' || typeof item.origin !== 'string' || typeof item.phase !== 'string'
     || typeof item.message !== 'string' || typeof item.busy !== 'boolean') throw new Error('Unsupported account observation')
+  if (item.hosted !== undefined) {
+    const hosted = readHostedAccount(item.hosted)
+    if (hosted.origin !== item.origin || hosted.accountId !== item.accountId) throw new Error('Account observation differs from its hosted affinity')
+  }
   if (item.access !== null) {
     const access = record(item.access, 'account access')
     if (!Number.isSafeInteger(access.until) || Number(access.until) <= 0 || typeof item.machineId !== 'string' || !item.machineId)

@@ -40,6 +40,7 @@ import type {ComponentProfile} from '../components/profile.ts'
 import type {Services} from '../machine/services.ts'
 import type {ComponentHost, ComponentType} from '../components/host.ts'
 import {openCloudAccount} from './cloud-account.ts'
+import type {HostedAccount} from '@berry/cloud-client/machines'
 import type {InstalledComponentView} from '../machine/ui/components.ts'
 import {readModelInventory, type ModelProvider} from '../machine/models/provider.ts'
 import type {ModelCatalog} from '../machine/models/catalog.ts'
@@ -54,6 +55,7 @@ import {WordCount} from '../bundles/text/word-count.ts'
 import {definition as reportDefinition, report} from '../bundles/text/report.ts'
 
 export type HostOptions = Readonly<{workspace: string; environment: Readonly<Record<string, string>>; state: string;
+  hostedAccount?: HostedAccount;
   keyProtection?: SecretKeyProtection; sandbox?: SandboxConfiguration; dockerEnvironment?: Readonly<Record<string, string>>;
   access?: ConnectionAccess; credentialEnvironment?: Readonly<Record<string, string>>; credentials?: readonly CredentialImport[]; browserEndpoint?: string}>
 export type ComponentRegistration = Readonly<{targets: readonly string[]; component: Component<ComponentContribution>;
@@ -259,7 +261,7 @@ export class HostComponents implements MachineComponents {
     const secrets = new Secrets(machine.state!, await secretNamespace(machine.state!, manager, machine.id, this.#context?.state, previouslyConfigured))
     let account: Awaited<ReturnType<typeof openCloudAccount>> | undefined
     let accountFailure: string | undefined
-    try {account = await openCloudAccount(machine, secrets, manager, this.#clock, authority)}
+    try {account = await openCloudAccount(machine, secrets, manager, this.#clock, authority, this.#options?.hostedAccount)}
     catch (error) {accountFailure = error instanceof Error ? error.message : 'Account access could not be opened'}
     let plan = await manager.plan()
     const observations: ComponentObservation[] = [...plan].map(([id, entry]) => ({id, revision: entry.record.selection?.package.revision ?? null,

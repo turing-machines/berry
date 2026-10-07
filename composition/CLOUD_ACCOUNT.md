@@ -69,6 +69,37 @@ request. See the [account UX research](../docs/ACCOUNT_UX_RESEARCH_2026_10_06.md
 
 ## Custody and recovery
 
+### Hosted affinity
+
+The same account owner accepts the optional public `berry-hosted-account-v1`
+projection from `composition/serve.ts`. The host supplies only origin, account ID
+and Cloud directory machine ID through a read-only file named by
+`BERRY_HOSTED_ACCOUNT`; no credential belongs in that file or environment value.
+The published decoder lives in `@berry/cloud-client/machines`.
+
+Initialization atomically retains the projection and normal account configuration
+in State. It refuses adoption of an already configured account. Reopening with
+a missing or changed projection refuses account access; hosted Developer settings
+cannot select a different Cloud origin. Internal machine/generation identity is
+independent of the retained Cloud directory ID. Reset selects the original account
+records through the existing owner and preserves this distinction.
+
+A projection grants no human session or model access. Hosted sign-in first checks
+the verified session's existing account before retaining its subject or credential.
+It then observes the exact owned hosted directory record and uses ordinary
+Secrets custody and session-bound enrollment. It never registers a local machine.
+Both kinds recover the exact enrollment with `GET /api/enrollments/<id>`;
+inventory size cannot change the identity or select a different key. Failed or
+unknown issuance retains the original proposal for explicit Resume.
+
+The account channel exposes its nonsecret `hosted` projection for initial host
+readiness. That observation is not sign-in and does not authorize a renderer.
+The [Cloud research and acceptance record](../cloud/docs/research/2026-10-07-hosted-account-affinity.md)
+distinguishes this mechanism from authenticated hosted egress, session transfer
+and shared-client hosted opening, which retain their own acceptance gates.
+
+### Reset and custody retention
+
 A machine reset is not account logout, account deletion or device removal. The
 desktop reset retains the selected Cloud origin, saved per-origin connections,
 account/subject affinity, original enrollment and exact credential references.

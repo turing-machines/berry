@@ -86,6 +86,12 @@ Histories. It does not qualify public egress, hostile packet fuzzing, rate-press
 fairness, account edge access, Fleet transport integration or resident density.
 The scenario accepts no live provider credential and performs no inference.
 
+Version 2 additionally projects distinct hosted account/directory identities and
+checks the ordinary account channel, read-only bind and in-container write refusal.
+Both machines must remain signed out with no workspace access receipt. Its
+configured account gateway has no upstream in this scenario; human login,
+enrollment through hosted egress and shared-client opening are not qualified.
+
 `cloud-host-worker` version 4 grades the separately prepared private Cloud host
 fixture. In a frozen Berry Cloud source copy, run `node scripts/test.ts --host`
 with `BERRY_CLOUD_HOST_INPUT` pointing to reviewed SSH identity/known-hosts paths,

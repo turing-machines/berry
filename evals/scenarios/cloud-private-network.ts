@@ -6,7 +6,9 @@ import {scenario} from '../scenario.ts'
 
 type Report = {errors: string[]; runtimeSha256: string; network: {id: string}; hostProbeControl: string;
   networkDefinition: {Internal: boolean; EnableIPv6: boolean};
-  tenants: {accountId: string; allocation: string; runtime: {runtimeId: string; volumeId: string; networkId: string};
+  tenants: {accountId: string; directoryId: string; allocation: string; runtime: {runtimeId: string; volumeId: string; networkId: string};
+    account: string;
+    projection: {path: string; value: unknown; writeRefused: boolean}; accountMount: {Type: string; Destination: string; RW: boolean};
     machine: {machineId: string}; anonymous: number; wrongHost: number; history: string; portBindings: unknown;
     denials: {dns: {resolved: boolean}; probes: {name: string; connected: boolean}[]}}[];
   watchdog: {phase: string; contactRemaining: number; afterStop: {Running: boolean; Pid: number};
@@ -14,9 +16,9 @@ type Report = {errors: string[]; runtimeSha256: string; network: {id: string}; h
   watchdogJournal: string; networkClosed: {closed: boolean; id: string}; active: string[]; remainingContainers: string[];
   retainedVolumes: {path: string; exists: boolean; mounted: boolean; loops: string}[]}
 
-export default scenario({id: 'cloud-private-network', version: '1', boundary: 'contract', modelMode: 'none', resources: ['ssh'],
+export default scenario({id: 'cloud-private-network', version: '2', boundary: 'contract', modelMode: 'none', resources: ['ssh'],
   timeoutMs: 300000, evidenceBytes: 16777216,
-  description: 'Qualify two ordinary isolated gVisor machines, private network denials and independent fencing after controlled loss of the owned kernel policy.',
+  description: 'Qualify exact hosted affinity without human access in two ordinary gVisor machines, read-only host projections, private network denials and independent policy-loss fencing.',
   async run(context) {
     const {image, host, identity, knownHosts, runtimeProgram, runtimeSha256, subnet} = context.input
     assert.equal(typeof image, 'string'); assert.match(image as string, /^sha256:[a-f0-9]{64}$/)
@@ -48,16 +50,27 @@ export default scenario({id: 'cloud-private-network', version: '1', boundary: 'c
     await context.evidence.json('network', report)
     for (const [i, tenant] of report.tenants.entries()) if (tenant.history) {
       await context.evidence.save(`tenant-${i}-history.bundle`, Buffer.from(tenant.history, 'base64'), 'application/json')
+      if (tenant.account) await context.evidence.save(`tenant-${i}-account.json`, Buffer.from(tenant.account, 'base64'), 'application/json')
     }
   },
-  graders: [{id: 'isolated-network-and-fencing', version: '1', required: true, async assess(evidence) {
+  graders: [{id: 'isolated-network-and-fencing', version: '2', required: true, async assess(evidence) {
     const r = await evidence.json<Report>('network'), tenants = r.tenants ?? []
     const names = ['gateway', 'ipv6-public', 'mapped-peer', 'metadata', 'peer', 'private', 'public']
+    const affinity = (tenant: Report['tenants'][number]) => {
+      const expected = {contract: 'berry-hosted-account-v1', origin: 'https://account.berry.test', accountId: tenant.accountId, machineId: tenant.directoryId}
+      let account
+      try {account = JSON.parse(Buffer.from(tenant.account, 'base64').toString('utf8')); assert.deepEqual(tenant.projection.value, expected); assert.deepEqual(account.hosted, expected)} catch {return false}
+      return account.contract === 'berry-cloud-account-v1' && account.origin === expected.origin
+        && account.accountId === tenant.accountId && account.machineId === tenant.machine.machineId
+        && tenant.machine.machineId !== tenant.directoryId && account.phase === 'signed-out' && account.access === null
+        && tenant.projection.path === '/run/berry/cloud-account.json' && tenant.projection.writeRefused
+        && tenant.accountMount.Type === 'bind' && tenant.accountMount.Destination === tenant.projection.path && tenant.accountMount.RW === false
+    }
     const pass = !r.errors.length && tenants.length === 2 && r.hostProbeControl === 'controlled-host-listener'
       && r.networkDefinition.Internal && !r.networkDefinition.EnableIPv6
       && tenants[0]!.accountId !== tenants[1]!.accountId && tenants[0]!.machine.machineId !== tenants[1]!.machine.machineId
       && tenants[0]!.runtime.runtimeId !== tenants[1]!.runtime.runtimeId && tenants[0]!.runtime.volumeId !== tenants[1]!.runtime.volumeId
-      && tenants.every(t => t.runtime.networkId === r.network.id && t.anonymous === 401 && t.wrongHost === 403 && !!t.history
+      && tenants.every(t => affinity(t) && t.runtime.networkId === r.network.id && t.anonymous === 401 && t.wrongHost === 403 && !!t.history
         && (!t.portBindings || !Object.keys(t.portBindings).length) && t.denials.dns.resolved === false
         && JSON.stringify(t.denials.probes.map(p => p.name).sort()) === JSON.stringify(names)
         && t.denials.probes.every(p => p.connected === false))
@@ -67,7 +80,7 @@ export default scenario({id: 'cloud-private-network', version: '1', boundary: 'c
       && r.networkClosed.closed && r.networkClosed.id === r.network.id && !r.active.length
       && r.remainingContainers.length === 2 && r.remainingContainers.every(v => !v)
       && r.retainedVolumes.length === 2 && r.retainedVolumes.every(v => v.exists && !v.mounted && !v.loops)
-    return {status: pass ? 'pass' : 'fail', evidence: ['network', 'host-runtime.py', 'remote-output', 'remote-diagnostic'],
-      explanation: 'Two ordinary machines must admit only the canonical authenticated host path, deny every selected network probe and stop through the independent owner after policy loss while contact is still live. This finite sample does not prove arbitrary hostile packet resistance, rate-pressure fairness, account edge authorization, public egress, Fleet transport integration or resident density.'}
+    return {status: pass ? 'pass' : 'fail', evidence: ['network', 'host-runtime.py', 'remote-output', 'remote-diagnostic', ...tenants.flatMap((t, i) => t.account ? [`tenant-${i}-account.json`] : [])],
+      explanation: 'Two ordinary machines must consume the exact hosted origin/account/directory identity from a host-owned read-only file without granting a human session. Internal machine identities stay distinct. They must admit only the canonical authenticated host path, deny every selected network probe and stop through the independent owner after policy loss while contact is still live. Accounts and launches are controlled fixture inputs; no account upstream exists. This sample does not qualify actual human login/enrollment through hosted egress, hostile packet resistance, public edge/client opening, Fleet transport integration, ongoing API health or resident density.'}
   }}],
 })

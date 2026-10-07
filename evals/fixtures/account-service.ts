@@ -76,6 +76,9 @@ export async function accountService() {
       reply(machine); return
     }
     if (url.pathname === '/api/enrollments' && request.method === 'GET') {reply(state.enrollment ? [state.enrollment] : []); return}
+    if (/^\/api\/enrollments\/[^/]+$/.test(url.pathname) && request.method === 'GET') {
+      reply(state.enrollment?.id === url.pathname.split('/').at(-1) ? state.enrollment : {}, state.enrollment?.id === url.pathname.split('/').at(-1) ? 200 : 404); return
+    }
     if (url.pathname === '/api/enrollments' || url.pathname.endsWith('/rotate')) {
       if (state.enrollment) assert.equal(input.expectedRevision, state.enrollment.revision)
       state.key = input.secret; state.rotations++
