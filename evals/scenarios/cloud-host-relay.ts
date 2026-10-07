@@ -3,21 +3,23 @@ import {setTimeout as delay} from 'node:timers/promises'
 import {scenario} from '../scenario.ts'
 
 type Report = {contract: string; run: string; source: string; runtimeSha256: string; volumeSha256: string; status: string; errors: string[];
+  creations: {request: {id: string; profileRevision: string}; accountId: string; statuses: number[]; firstAcknowledgementRead: boolean;
+    replayed: {id: string; accountId: string; desired: string}; rows: {id: string; creation_profile: string; desired: string; storage_mib: number}[]; freePeriods: number}[];
   publications: {id: string; runtimeId: string; endpoint: string; authenticatedHost: boolean}[];
   files: Record<string, string>; node: {sha256: string; bytes: number; version: string};
   services: {units: {name: string; databaseCredentialPresent: boolean}[]};
   tenants: {accountId: string; machineId: string; assignment: {id: string; endpoint: string}; preparation: {runtimeId: string; volumeId: string; networkId: string};
     original: {machineId: string}; throughRelay: {machineId: string}; throughEdge: {machineId: string}; history: string}[];
   crossAccountStatus: number; edgeCrossAccountStatus: number; edgeRevokedSessionStatus: number; healthyAfterSixSeconds: boolean; revokedAt: number; revokedSessionStatus: number; otherOwnerStillConnected: boolean;
-  coordinatorLostAt: number; coordinatorStopped: {unit: string; pid: number; signal: string};
+  coordinatorLostAt: number; coordinatorStopped: {unit: string; pid: number; signal: string; stopPreventsRestart: boolean; restarts: number};
   controlLostAt: number; streams: {openedAt: number; closedAt: number; messages: number; bytes: number; content: string}[];
   lostReceipt: {root: string; value: string; retainedValue: string; submittedRequests: number; acknowledgementRead: boolean};
   releases: {id: string; phase: string; evidence: {id: string; runtime: {runtimeId: string; volumeId: string; networkId: string}; processStopped: boolean; storageReleased: boolean}; afterStop: {Running: boolean; Pid: number}}[];
   heldUntilReconciliation: string[]; remainingAllocations: string[]; journals: Record<string, string>;
   network: {id: string}; networkClosed: {id: string; closed: boolean}; final: {active: string[]; containers: string[]; volumes: {retained: boolean; mounted: boolean; loops: string[]}[]}}
 
-export default scenario({id: 'cloud-host-relay', version: '2', boundary: 'contract', modelMode: 'none', timeoutMs: 300000, evidenceBytes: 33554432,
-  description: 'Qualify a remote private relay and two ordinary gVisor machines against actual isolated Fleet sessions, retaining SSE revocation, control-loss fencing and exact cleanup evidence.',
+export default scenario({id: 'cloud-host-relay', version: '3', boundary: 'contract', modelMode: 'none', timeoutMs: 300000, evidenceBytes: 33554432,
+  description: 'Qualify customer creation on Free, a remote private relay and two ordinary gVisor machines against actual isolated Fleet sessions, retaining SSE revocation, control-loss fencing and exact cleanup evidence.',
   async run(context) {
     const {endpoint, run, source, runtimeSha256, volumeSha256} = context.input
     assert.equal(typeof endpoint, 'string'); assert.match(endpoint as string, /^http:\/\/127\.0\.0\.1:\d+\/[a-f0-9-]{36}$/)
@@ -25,7 +27,7 @@ export default scenario({id: 'cloud-host-relay', version: '2', boundary: 'contra
       const response = await fetch(endpoint as string, {signal: AbortSignal.timeout(15000), redirect: 'error'})
       assert.equal(response.status, 200)
       const result = await response.json() as Report
-      assert.equal(result.contract, 'berry-host-relay-fixture-v2'); assert.equal(result.run, run); assert.equal(result.source, source)
+      assert.equal(result.contract, 'berry-host-relay-fixture-v3'); assert.equal(result.run, run); assert.equal(result.source, source)
       assert.equal(result.runtimeSha256, runtimeSha256); assert.equal(result.volumeSha256, volumeSha256)
       return result
     }
@@ -47,9 +49,14 @@ export default scenario({id: 'cloud-host-relay', version: '2', boundary: 'contra
       await delay(500, undefined, {signal: context.signal})
     }
   },
-  graders: [{id: 'original-owner-connection', version: '2', required: true, async assess(evidence) {
+  graders: [{id: 'original-owner-connection', version: '3', required: true, async assess(evidence) {
     const r = await evidence.json<Report>('relay'), t = r.tenants ?? [], streams = r.streams ?? []
     const pass = r.status === 'complete' && !r.errors.length && t.length === 2 && streams.length === 2
+      && r.creations?.length === 2 && t.every(v => r.creations.filter(c => c.request.id === v.machineId && c.accountId === v.accountId
+        && c.statuses.length === 2 && c.statuses.every(s => s === 202) && !c.firstAcknowledgementRead && c.freePeriods === 1
+        && c.replayed.id === v.machineId && c.replayed.accountId === v.accountId && c.replayed.desired === 'running'
+        && c.rows.length === 1 && c.rows[0]!.id === v.machineId && c.rows[0]!.creation_profile === c.request.profileRevision
+        && c.rows[0]!.storage_mib === 256 && c.rows[0]!.desired === 'running').length === 1)
       && r.publications?.length === 2 && t.every(v => r.publications.filter(p => p.id === v.assignment.id
         && p.runtimeId === v.preparation.runtimeId && p.authenticatedHost
         && p.endpoint === v.assignment.endpoint && p.endpoint.startsWith('https://')).length === 1)
@@ -61,7 +68,8 @@ export default scenario({id: 'cloud-host-relay', version: '2', boundary: 'contra
       && streams.every(s => s.messages >= 5 && s.bytes > 0 && s.content.includes('data: ') && s.closedAt >= s.openedAt + 6000)
       && streams[0]!.closedAt >= r.revokedAt && streams[0]!.closedAt - r.revokedAt <= 6000
       && r.coordinatorLostAt >= r.revokedAt && r.coordinatorLostAt <= r.controlLostAt
-      && r.coordinatorStopped?.pid === 0 && r.coordinatorStopped.signal === 'SIGKILL'
+      && r.coordinatorStopped?.pid === 0 && r.coordinatorStopped.signal === 'SIGKILL' && r.coordinatorStopped.stopPreventsRestart
+      && Number.isSafeInteger(r.coordinatorStopped.restarts) && r.coordinatorStopped.restarts >= 0
       && r.services.units.some(v => v.name === r.coordinatorStopped.unit)
       && streams[1]!.closedAt >= r.controlLostAt && streams[1]!.closedAt - r.controlLostAt <= 6000
       && r.lostReceipt.submittedRequests === 1 && !r.lostReceipt.acknowledgementRead && r.lostReceipt.value === r.lostReceipt.retainedValue

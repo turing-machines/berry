@@ -1,5 +1,7 @@
 import {randomBytes, randomUUID} from 'node:crypto'
 import {GatewayClient, readModelProfile, type ModelProfile} from '@berry/cloud-client/gateway'
+import {readMachine, readMachinePage, readHosting, readHostedMachine} from '@berry/cloud-client/machines'
+import type {HostedMachine, HostingOffer, Machine as CloudMachine} from '@berry/cloud-client/machines'
 import {readMailDirectory, readMailbox, readMailboxAccess, readMailActivity, type MailActivity, type MailDirectory} from '@berry/cloud-client/mailboxes'
 import type {CredentialStoreSelection, ManagedCredential, ManagedCredentials, SecretsSnapshot} from '../machine/secrets.ts'
 import {address, encode, type Json} from '../machine/memory/value.ts'
@@ -181,6 +183,9 @@ export class CloudAccount implements HostChannel, ModelProvider {
   #billing: Json = null
   #periods: Json = []
   #mail: {directory: MailDirectory; machines: {id: string; kind: 'local' | 'hosted'}[]; thisMachineId: string; activity?: MailActivity} | null = null
+  #hosting: {profile: HostingOffer | null; machines: readonly CloudMachine[]; next: string | null; selected: HostedMachine | null} | null = null
+  #hostingFresh = false
+  #hostingMessage = ''
   #mailFresh = false
   #mailMessage = ''
   #inventory: ModelInventory = readModelInventory({models: [], preference: []})
@@ -358,7 +363,7 @@ export class CloudAccount implements HostChannel, ModelProvider {
     catch {throw new CloudFailure(0)}
     if (!response.ok) {
       let detail: string | undefined
-      if (path.startsWith('/api/mailboxes')) {
+      if (path.startsWith('/api/mailboxes') || path.startsWith('/api/hosted-machines') || path === '/api/hosting') {
         try {
           const value = await responseBody(response, 4096)
           const statuses: Record<string, number> = {invalid: 400, absent: 404, conflict: 409, capacity: 429, state: 409}
@@ -371,6 +376,69 @@ export class CloudAccount implements HostChannel, ModelProvider {
     return responseBody(response, path.startsWith('/api/mailboxes') ? 524288 : 262144)
   }
 
+  async #refreshHosting(after: string | null = null, selected = this.#hosting?.selected?.id): Promise<void> {
+    this.#hostingFresh = false
+    const held = await this.#load(), identity = (await this.#identity()).value
+    if (!held?.value.session || held.value.disconnecting || !identity.accountId) throw new ConnectionRefusal('Sign in before managing machines')
+    const profile = readHosting(await this.#request('/api/hosting', held.value.session, 'GET', undefined, held.observed))
+    const machines = readMachinePage(await this.#request('/api/machines' + (after ? '?after=' + after : ''), held.value.session, 'GET', undefined, held.observed), identity.accountId, after)
+    const detail = selected ? readHostedMachine(await this.#request(`/api/hosted-machines/${selected}`, held.value.session, 'GET', undefined, held.observed), identity.accountId, selected) : null
+    this.#hosting = {profile, machines, next: machines.length === 50 ? machines.at(-1)!.id : null, selected: detail}
+    this.#hostingFresh = true
+  }
+  #hostingRequest(input: Record<string, Json>): void {
+    if (input.action === 'machines-create' && hasKeys(input, ['action', 'id', 'profileRevision']) && uuid(input.id)
+      && typeof input.profileRevision === 'string' && /^sha256:[a-f0-9]{64}$/.test(input.profileRevision)) return
+    if (input.action === 'machines-desire' && hasKeys(input, ['action', 'id', 'expectedRevision', 'desired']) && uuid(input.id)
+      && typeof input.expectedRevision === 'string' && /^[1-9][0-9]{0,18}$/.test(input.expectedRevision)
+      && ['running', 'stopped'].includes(String(input.desired))) return
+    throw new ConnectionRefusal('Select the current hosting profile or the current machine revision')
+  }
+  async #hostingAction(input: Record<string, Json>): Promise<void> {
+    const held = await this.#load(), identity = (await this.#identity()).value
+    if (!held?.value.session || held.value.disconnecting || !identity.accountId) throw new ConnectionRefusal('Sign in before managing machines')
+    if (input.action === 'machines-refresh') {
+      if (!hasKeys(input, ['action'], ['after', 'id']) || input.after !== undefined && !uuid(input.after)
+        || input.id !== undefined && !uuid(input.id)) throw new ConnectionRefusal('Select a valid machine or inventory page')
+      await this.#refreshHosting(input.after as string | undefined ?? null, input.id as string | undefined)
+      this.#hostingMessage = 'Machine inventory refreshed.'; return
+    }
+    let saved = await this.#host.state.get('account', 'hosting-request')
+    if (input.action === 'machines-dismiss') {
+      if (!hasKeys(input, ['action', 'requestId']) || !isObject(saved.value) || saved.value.requestId !== input.requestId
+        || saved.value.accountId !== identity.accountId) throw new ConnectionRefusal('Inspect the original saved machine request first')
+      await this.#host.state.set('account', 'hosting-request', saved.version, null)
+      this.#hostingMessage = 'Saved request forgotten. This did not cancel or stop a machine. Refresh the inventory before creating another.'; return
+    }
+    if (input.action === 'machines-resume') {
+      if (!hasKeys(input, ['action'])) throw new ConnectionRefusal('Resume the original saved machine request')
+    } else {
+      this.#hostingRequest(input)
+      if (saved.value !== null) throw new ConnectionRefusal('Inspect or resume the saved machine request before starting another')
+      saved = await this.#host.state.set('account', 'hosting-request', saved.version, {requestId: randomUUID(), accountId: identity.accountId, input})
+    }
+    const proposal = saved.value
+    if (!isObject(proposal) || proposal.accountId !== identity.accountId || !isObject(proposal.input)) throw new ConnectionRefusal('Saved machine request belongs to a different account or is unavailable')
+    const request = proposal.input as Record<string, Json>
+    this.#hostingRequest(request)
+    const create = request.action === 'machines-create', id = request.id as string
+    this.#hostingFresh = false
+    try {
+      const result = readMachine(await this.#request(create ? '/api/hosted-machines' : `/api/hosted-machines/${id}/desired`, held.value.session,
+        create ? 'POST' : 'PUT', create ? {id, profileRevision: request.profileRevision!}
+          : {expectedRevision: request.expectedRevision!, desired: request.desired!}, held.observed), identity.accountId, id)
+      if (result.kind !== 'hosted' || !create && (result.desired !== request.desired || BigInt(result.revision) !== BigInt(String(request.expectedRevision)) + 1n)) throw new CloudFailure(0)
+    } catch (error) {
+      if (input.action !== 'machines-resume' && error instanceof CloudFailure && error.confirmedRefusal && [400, 404, 409, 429].includes(error.status)) {
+        await this.#host.state.set('account', 'hosting-request', saved.version, null)
+      }
+      throw error
+    }
+    await this.#host.state.set('account', 'hosting-request', saved.version, null)
+    this.#hostingMessage = 'Machine request accepted. Process status is observed separately.'
+    try {await this.#refreshHosting(null, id)}
+    catch {this.#hostingMessage = 'Machine request accepted; current process status could not be read. Refresh machines.'}
+  }
   async #refreshMail(): Promise<void> {
     this.#mailFresh = false
     const held = await this.#load(), identity = (await this.#identity()).value
@@ -667,6 +735,7 @@ export class CloudAccount implements HostChannel, ModelProvider {
     await this.#save({...held.value, session: null, credential: null, pending: null, disconnecting: false}, held.observed)
     this.#phase = 'signed-out'; this.#quotas = []; this.#message = 'You are signed out. Your conversations and local machine are still here.'
     this.#profile = null; this.#catalog = null; this.#billing = null
+    this.#hosting = null; this.#hostingFresh = false; this.#hostingMessage = ''
     this.#mail = null; this.#mailFresh = false; this.#mailMessage = ''
   }
   async read(signal: AbortSignal) {
@@ -681,7 +750,7 @@ export class CloudAccount implements HostChannel, ModelProvider {
       return {contract: 'berry-cloud-account-v1', origin: this.#origin, machineId: this.#host.machineId,
         server, phase: 'server-changed', message: 'Cloud server saved. Reopen this machine to connect to the selected server.',
         feedback: this.#feedback, busy: this.#busy, access: null, email: null, accountId: null, enrollmentId: null,
-        expiresAt: null, revision: null, verifiedAt: null, profile: null, catalog: null, billing: null, mail: null,
+        expiresAt: null, revision: null, verifiedAt: null, profile: null, catalog: null, billing: null, mail: null, hosting: null,
         periods: [], pendingPurchase: null, quotas: [], models}
     }
     const identity = (await this.#identity()).value
@@ -709,6 +778,7 @@ export class CloudAccount implements HostChannel, ModelProvider {
     const models = (await this.#readModels(identity)).value
     const review = await this.#modelReview(identity)
     const pendingPurchase = (await this.#host.state.get('account', 'purchase')).value
+    const pendingHosting = (await this.#host.state.get('account', 'hosting-request')).value
     const pendingMail = (await this.#host.state.get('account', 'mail-request')).value
     return {contract: 'berry-cloud-account-v1', origin: this.#origin, secret: this.#secret, machineId: this.#host.machineId,
       ...(server ? {server} : {}),
@@ -720,6 +790,7 @@ export class CloudAccount implements HostChannel, ModelProvider {
         reopenRequired: review?.required === true || encode(models.active) !== encode(this.#models?.active ?? [])},
       profile: this.#access && this.#access.until > this.#host.clock.now() ? this.#profile : null, catalog: phase === 'connected' ? this.#catalog : null,
       billing: phase === 'connected' ? this.#billing : null,
+      hosting: phase === 'connected' ? {data: this.#hosting, fresh: this.#hostingFresh, message: this.#hostingMessage, pending: pendingHosting} : null,
       mail: phase === 'connected' ? {data: this.#mail, fresh: this.#mailFresh, message: this.#mailMessage, pending: pendingMail} : null,
       periods: phase === 'connected' ? this.#periods : [], pendingPurchase,
       quotas: phase === 'connected' ? this.#quotas : []}
@@ -759,7 +830,7 @@ export class CloudAccount implements HostChannel, ModelProvider {
     if (['signin', 'signup', 'verify', 'reset'].includes(input.action)) {
       const fields = input.action === 'signup' ? ['action', 'email', 'password', 'name'] : input.action === 'signin' ? ['action', 'email', 'password'] : ['action', 'email']
       if (!hasKeys(input, fields)) throw new ConnectionRefusal('Unsupported account form fields')
-    } else if (!['profile', 'checkout', 'cancel-checkout', 'catalog', 'mail-refresh', 'mail-activity', 'mail-default', 'mail-create', 'mail-rename', 'mail-access', 'mail-resume', 'mail-dismiss'].includes(input.action)
+    } else if (!['profile', 'checkout', 'cancel-checkout', 'catalog', 'machines-refresh', 'machines-create', 'machines-desire', 'machines-resume', 'machines-dismiss', 'mail-refresh', 'mail-activity', 'mail-default', 'mail-create', 'mail-rename', 'mail-access', 'mail-resume', 'mail-dismiss'].includes(input.action)
       && (!['session', 'resume', 'refresh', 'models', 'rotate', 'disconnect'].includes(input.action) || !hasKeys(input, ['action']))) throw new ConnectionRefusal('Unsupported Cloud connection action')
     // Retain the observed entry state while a form is in flight. A fresh owner
     // can have no session even though its initial internal phase is "saved".
@@ -769,6 +840,7 @@ export class CloudAccount implements HostChannel, ModelProvider {
     try {
       if (['signin', 'signup', 'verify', 'reset'].includes(input.action)) await this.#authenticate(input)
       else if (['profile', 'checkout', 'cancel-checkout', 'catalog'].includes(input.action)) await this.#accountAction(input)
+      else if (input.action.startsWith('machines-')) {this.#hostingMessage = ''; await this.#hostingAction(input)}
       else if (input.action.startsWith('mail-')) {this.#mailMessage = ''; await this.#mailAction(input)}
       else if (input.action === 'disconnect') await this.#disconnect()
       else if (input.action === 'session') {
@@ -783,10 +855,12 @@ export class CloudAccount implements HostChannel, ModelProvider {
       this.#feedback = 'error'; this.#phase = error instanceof CloudFailure && error.status === 401 ? 'expired'
       : ['signin', 'signup', 'verify', 'reset'].includes(input.action) && ['signed-out', 'expired'].includes(this.#phase) ? this.#phase
       : ['session', 'refresh', 'models'].includes(input.action) ? 'unavailable'
-      : previousPhase === 'connected' && (['profile', 'checkout', 'cancel-checkout', 'catalog'].includes(input.action) || input.action.startsWith('mail-')) ? 'connected' : 'pending'
-      this.#message = error instanceof CloudFailure || error instanceof ConnectionRefusal ? error.message : input.action.startsWith('mail-')
+      : previousPhase === 'connected' && (['profile', 'checkout', 'cancel-checkout', 'catalog'].includes(input.action) || input.action.startsWith('mail-') || input.action.startsWith('machines-')) ? 'connected' : 'pending'
+      this.#message = error instanceof CloudFailure || error instanceof ConnectionRefusal ? error.message : input.action.startsWith('machines-')
+        ? 'Machine request could not be confirmed. Refresh the inventory or resume the exact saved request.' : input.action.startsWith('mail-')
         ? 'Email settings could not be confirmed. Refresh to inspect the current state; any saved request remains available.'
         : 'Connection could not be confirmed. Inspect Secrets and resume the retained operation.'
+      if (input.action.startsWith('machines-')) this.#hostingMessage = this.#message
       if (input.action.startsWith('mail-')) {
         this.#mailMessage = input.action === 'mail-refresh' && error instanceof CloudFailure && error.status === 404
           ? 'Email settings are not available from this account service yet. Your account remains connected.' : this.#message

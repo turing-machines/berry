@@ -71,6 +71,7 @@ test('Cloud model selection requires the reviewed profile and permission version
   await assert.rejects(f.send({action: 'apply-models', review: read.models.review!}), /models or machine permissions changed/)
   assert.equal((await f.host.permissions.read()).permissions.length, 3, 'Removal cannot rewrite earlier grants')
 })
+import {HostingPeer} from './fixtures/hosting.ts'
 import {MailDirectoryPeer} from './fixtures/mail-directory.ts'
 import type {Account} from '../clients/app/src/account.ts'
 
@@ -90,7 +91,7 @@ test('mail delivery observation is read-only, bounded and tied to the selected m
 
 const signal = () => AbortSignal.timeout(10000)
 type View = {phase: string; message: string; feedback: string; busy: boolean; access: {until: number} | null; profile: {name: string; email: string} | null; enrollmentId: string; revision: string | null; accountId: string | null;
-  models: {available: number; applied: number; reopenRequired: boolean}; mail: Account['mail']}
+  models: {available: number; applied: number; reopenRequired: boolean}; mail: Account['mail']; hosting: Account['hosting']}
 type Credential = {id: string; machineId: string; accountId: string; revision: string; expiresAt: string; revokedAt: string | null; sessionBound: boolean}
 
 async function fixture(t: {after(fn: () => Promise<void>): void}) {
@@ -105,7 +106,7 @@ async function fixture(t: {after(fn: () => Promise<void>): void}) {
     sessionExpiresAt: new Date(Date.now() + 86400000).toISOString(), sessionChecks: 0, unavailable: '',
     signin: undefined as (() => Promise<void>) | undefined,
     logout: undefined as (() => Promise<void>) | undefined}
-  const mail = new MailDirectoryPeer(state.accountId)
+  const mail = new MailDirectoryPeer(state.accountId), hosting = new HostingPeer(state.accountId)
   const server = createServer((req, res) => {void (async () => {
     const url = new URL(req.url!, 'http://127.0.0.1'), chunks = await Array.fromAsync(req), input = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : null
     const reply = (value: unknown, status = 200) => {res.writeHead(status, {'content-type': 'application/json'}); res.end(JSON.stringify(value))}
@@ -140,6 +141,15 @@ async function fixture(t: {after(fn: () => Promise<void>): void}) {
     if (url.pathname === '/api/auth/get-session') {reply(auth === state.active && !state.expires
       ? {session: {expiresAt: state.sessionExpiresAt}, user: {id: state.subject, name: state.profileName, emailVerified: true}} : null); return}
     if (auth !== state.active || state.expires) {reply({}, 401); return}
+    if (hosting.active && (['/api/hosting', '/api/machines'].includes(url.pathname) || url.pathname.startsWith('/api/hosted-machines'))) {
+      if (req.method !== 'GET') {
+        const saved = await host.state.get('account', 'hosting-request')
+        assert.ok(saved.value && typeof saved.value === 'object' && 'input' in saved.value, 'Machine intent precedes dispatch')
+      }
+      const result = hosting.handle(url, req.method!, input)
+      if ('drop' in result && result.drop) {res.destroy(); return}
+      reply(result.body, result.status); return
+    }
     if (url.pathname.startsWith('/api/mailboxes') || url.pathname === '/api/machines') {
       if (req.method !== 'GET') {
         const saved = await host.state.get('account', 'mail-request')
@@ -202,7 +212,7 @@ async function fixture(t: {after(fn: () => Promise<void>): void}) {
   const login = () => send({action: 'signin', email: 'fixture@example.invalid', password: 'controlled-password'})
   const reopen = async () => {await component.close(); component = new CloudAccount(host, record); await component.start(); return read()}
   t.after(async () => {await component.close(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); store.close(); await machine.close(); await rm(directory, {recursive: true, force: true})})
-  return {read, send, login, reopen, state, mail, store, secrets, history, host, record, machine, channel: () => component}
+  return {read, send, login, reopen, state, mail, hosting, store, secrets, history, host, record, machine, channel: () => component}
 }
 
 test('mail reads allocate nothing; names, aliases and machine permissions use the account transport', async t => {
@@ -666,4 +676,63 @@ test('changed discovery bytes cannot overwrite a saved profile and pending rotat
   await f.send({action: 'resume'})
   await current.authorize()
   await assert.rejects(resource.authorize(), /abort/i, 'Closed owners cannot retain credential access')
+})
+
+
+test('hosted creation retains its exact State intent across lost acknowledgement, owner restart and changed configuration', async t => {
+  const f = await fixture(t); f.hosting.active = true; await f.login()
+  const first = await f.send({action: 'machines-refresh'})
+  assert.ok(first.hosting!.fresh); assert.equal(f.hosting.machines.length, 0)
+  const request = {action: 'machines-create', id: randomUUID(), profileRevision: first.hosting!.data!.profile!.revision}
+  f.hosting.drop = true
+  const unknown = await f.send(request)
+  assert.equal(unknown.phase, 'connected'); assert.equal(unknown.feedback, 'error')
+  assert.deepEqual(unknown.hosting!.pending!.input, request)
+  assert.equal(f.hosting.machines.length, 1)
+  assert.equal(f.state.grants, 1, 'Creating another machine does not enroll this machine again')
+  await f.reopen(); await f.send({action: 'refresh'})
+  f.hosting.profile = null
+  const replaced = await f.send({...request, id: randomUUID()})
+  assert.equal(replaced.feedback, 'error'); assert.equal(f.hosting.machines.length, 1)
+  const accepted = await f.send({action: 'machines-resume'})
+  assert.equal(accepted.hosting!.pending, null); assert.equal(accepted.hosting!.data!.selected!.id, request.id)
+  const proposals = f.hosting.requests.filter(r => r.method === 'POST')
+  assert.equal(proposals.length, 2); assert.deepEqual(proposals[0]!.input, proposals[1]!.input)
+  assert.equal(f.hosting.machines.length, 1); assert.deepEqual(f.state.errors, [])
+})
+
+test('hosted stop recovery uses the original revision and inventory reads never mutate machines', async t => {
+  const f = await fixture(t); f.hosting.active = true; await f.login()
+  const request = {action: 'machines-create', id: randomUUID(), profileRevision: f.hosting.profile!.revision}
+  await f.send(request)
+  f.hosting.drop = true
+  const stopped = await f.send({action: 'machines-desire', id: request.id, expectedRevision: '1', desired: 'stopped'})
+  assert.equal(stopped.feedback, 'error'); assert.equal(f.hosting.machines[0]!.desired, 'stopped')
+  const before = f.hosting.requests.filter(r => r.method !== 'GET').length
+  const read = await f.send({action: 'machines-refresh', id: request.id})
+  assert.equal(read.hosting!.data!.selected!.revision, '2'); assert.ok(read.hosting!.pending)
+  assert.equal(f.hosting.requests.filter(r => r.method !== 'GET').length, before)
+  await f.reopen(); await f.send({action: 'refresh'})
+  const resumed = await f.send({action: 'machines-resume'})
+  assert.equal(resumed.hosting!.pending, null); assert.equal(f.hosting.machines[0]!.revision, '2')
+  const stale = await f.send({action: 'machines-desire', id: request.id, expectedRevision: '1', desired: 'running'})
+  assert.equal(stale.feedback, 'error'); assert.equal(stale.hosting!.pending, null)
+  assert.equal(f.hosting.machines[0]!.desired, 'stopped')
+  assert.deepEqual(f.state.errors, [])
+})
+
+test('hosted observations refuse wrong ownership, retain uncertain effects and hide on logout', async t => {
+  const f = await fixture(t); f.hosting.active = true; await f.login()
+  f.hosting.wrongOwner = true
+  const unknown = await f.send({action: 'machines-create', id: randomUUID(), profileRevision: f.hosting.profile!.revision})
+  assert.equal(unknown.feedback, 'error'); assert.ok(unknown.hosting!.pending); assert.equal(unknown.hosting!.data, null)
+  const pending = unknown.hosting!.pending!
+  const other = await f.send({action: 'machines-dismiss', requestId: randomUUID()})
+  assert.ok(other.hosting!.pending)
+  const cleared = await f.send({action: 'machines-dismiss', requestId: pending.requestId})
+  assert.equal(cleared.hosting!.pending, null); assert.equal(f.hosting.machines.length, 1, 'Forgetting a local proposal does not stop or delete its remote effect')
+  f.hosting.wrongOwner = false
+  await f.send({action: 'machines-refresh'})
+  assert.equal((await f.send({action: 'disconnect'})).hosting, null)
+  assert.deepEqual(f.state.errors, [])
 })

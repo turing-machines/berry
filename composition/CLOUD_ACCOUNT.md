@@ -371,3 +371,39 @@ Read-only delivery observation changed the existing account projection from
 Home, History revision, generation, selections, permissions and secret metadata.
 The [implementation record](../docs/AGENT_HEADER_RESEARCH_2026_10_07.md#implementation-and-delivery-evidence)
 retains failed predecessors, source/artifact identities and verification limits.
+
+## Account machine management
+
+The built-in account owner projects the optional hosting profile, one keyset
+inventory page and one selected hosted status through the existing `account`
+channel. The shared RN/Expo Machines section can request explicit creation and
+revision-bound start/stop. Plans govern shared tokens; Free supports local and
+hosted machines, with physical capacity admitted by Cloud independently.
+
+`hosting-request` retains the exact account, request ID and original create or
+desired-state proposal in existing State before HTTP. An unknown response or
+invalid returned ownership keeps that proposal. Resume uses the original ID and
+revision after reconstruction. A known first refusal may clear it; an uncertain
+resumed proposal is kept until resolved or explicitly forgotten. Forgetting does
+not cancel remote effects. No credential enters State or the renderer, and this
+management surface does not enroll another local machine, issue model grants,
+change the configured startup agent or move History.
+
+The public `@berry/cloud-client/machines` codec bounds pages, checks ordering,
+account/record identity, resource sizes and status fields, and omits any physical
+locator. Desired state and recorded process phase are distinct. The optional
+server profile controls whether new creation is available; its absence leaves
+inspection and lifecycle management available. Hosted workspace opening is not
+yet delivered: the hosted process still needs explicit account affinity and
+Secrets initialization through the published host boundary. It must not use the
+local registration default or infer a key by name. See Cloud's customer hosting
+study and Hosting contract for source evidence and the remaining ordered gates.
+
+The 2026-10-07 customer-control slice passed both TypeScript projects and the
+three new controlled account tests for lost acknowledgement, reconstructed-owner
+resume, stale revision, foreign response and scoped forgetting. Cloud passed 322
+tests and an isolated two-machine remote lifecycle witness with actual Free
+account creation. The [Cloud execution record](../cloud/docs/research/2026-10-07-customer-hosted-machines.md#executed-acceptance)
+retains the full parent run's qualification failures, successful 104-test affected
+recheck and remaining limits. No packaged Windows UI acceptance or user-machine
+delivery is claimed for these controls.

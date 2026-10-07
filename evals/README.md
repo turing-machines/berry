@@ -44,7 +44,7 @@ both Histories. Initial enrollment, CA trust and supplier output are controlled.
 This is neither public deployment, customer custody/provisioning, live inference,
 general Internet egress nor a packaged client or density acceptance.
 
-`cloud-host-relay` version 2 composes the private Cloud relay, local authenticated
+`cloud-host-relay` version 3 composes the private Cloud relay, local authenticated
 edge, two ordinary gVisor machines and actual isolated Fleet/session rows. In a frozen Cloud copy,
 run `node scripts/test.ts --host-relay` with `BERRY_CLOUD_HOST_INPUT` naming the
 reviewed SSH paths, private machine image, public volume helper and an unused
@@ -55,9 +55,16 @@ The bounded fixture retains its private database and remote roots; the grader
 requires cross-account refusal, continued SSE, actual session revocation,
 control-loss fencing, retained original History and independent physical cleanup.
 Actual Auth signup, controlled in-memory verification delivery and sign-in issue
-the signed test sessions. The actual remote coordinator probes each original API
+the signed test sessions. AccountApi creates each account on Free and accepts
+its original hosted-machine request twice after an unread acknowledgement. The
+grader requires one retained machine definition and one Free period per owner;
+there is no operator creation or initial desired-state write in this path. The actual remote coordinator probes each original API
 and publishes initial readiness through mTLS; the grader requires those exact
-authenticated publications. The transport
+authenticated publications. The finite worker uses supervised restart with at
+most two starts; its independent expiry watcher outlives that allowance. An
+explicit stop configured to use SIGKILL prevents replacement during the loss
+witness and permits no coordinator cleanup. Read-only probes share one private
+SSH command connection; uncertain commands are never replayed. The transport
 uses pinned SSH connections and private TLS; this is not public ingress deployment,
 real email, shared client UX, ongoing API health, provider egress or
 density acceptance. Prepare the fixture after the shared evaluation resource is

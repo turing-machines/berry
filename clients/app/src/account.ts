@@ -2,6 +2,7 @@ import {useCallback, useEffect, useRef, useState} from 'react'
 import type {Api} from '../../shared/api.ts'
 import type {Json} from '../../../machine/memory/value.ts'
 import {useResource} from './resource.ts'
+import type {HostingSettings} from '../../shared/hosting.ts'
 import type {MailSettings} from '../../shared/mail.ts'
 
 export type Purchase = {id: string; product: string; kind: string; offerRevision: string; phase: string; blocking: boolean; cancelRequested: boolean;
@@ -18,7 +19,8 @@ export type Account = {contract: 'berry-cloud-account-v1'; origin: string; phase
   catalog?: {offers: Offer[]; meters: Record<string, {unit: string}>; checkout: {offerRevision: string; priceId: string}[]; next: string | null} | null;
   billing?: {mode: string | null; embedded?: boolean; purchases: Purchase[]} | null;
   pendingPurchase?: {id: string; priceId: string} | null;
-  mail?: MailSettings | null}
+  mail?: MailSettings | null
+  hosting?: HostingSettings | null}
 
 /** One observation for the shell and account screen. Credentials stay on the machine. */
 export function useAccount(api: Api, enabled: boolean) {

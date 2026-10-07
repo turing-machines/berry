@@ -8,6 +8,7 @@ import {Button} from './button.tsx'
 import {Details} from './collection.tsx'
 import {AccountMail} from './account-mail.tsx'
 import {AccountSettings} from './cloud-server.tsx'
+import {AccountMachines} from './account-machines.tsx'
 
 function price(offer: Offer['offer']) {
   if (!offer.price) return 'Free'
@@ -50,6 +51,7 @@ export function CloudAccount({account, environment, apply}: {account: AccountCon
         {field('Profile name', name, setName)}
         <Button label="Save profile" disabled={disabled || name === value.profile?.name} onPress={() => {void act({action: 'profile', name})}} />
         <AccountMail account={account} identity={environment.identity} />
+        <AccountMachines account={account} identity={environment.identity} />
         <Text accessibilityRole="header" style={{color: color.ink, fontSize: 20, fontWeight: '600'}}>Usage</Text>
         {!value.quotas?.length && <Text style={{color: color.secondary}}>No active allowance yet. Refresh or check your plan below.</Text>}
         {value.quotas?.map((item, index) => <Text key={index} style={{color: color.ink}}>{BigInt(item.available).toLocaleString()} {item.unit} available · {BigInt(item.charged).toLocaleString()} used · {BigInt(item.reserved).toLocaleString()} reserved</Text>)}
