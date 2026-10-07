@@ -108,10 +108,20 @@ of an already selected interface, then removes its declaration and local route.
 It retains the actual launch/mount observations and full controlled History.
 The same-host checkbox is exercised through ordinary connection entry; it is
 not an evaluator bypass. A separate IPC refusal checks that this declaration
-cannot attach another machine's desktop browser. `client-ux` version 4 also
-requires the same diagram document to survive theme changes and Escape from its
+cannot attach another machine's desktop browser. `client-ux` version 4 added a
+requirement that the same diagram document survive theme changes and Escape from its
 focused controls. These witnesses do not qualify external harness protocols or
 physical mobile behavior.
+
+`client-ux` version 5 adds reviewed installation of a bundle with an unavailable
+Tool, retained explicit access, visible setup state and refusal under the current
+machine ceiling without executing work. `configured-agents` version 3 reads
+pending declarations from the ordinary machine observation and removes them at
+their actual selection version, checking that restart does not resurrect them.
+`tests/pending-installations.test.ts` separately qualifies later preparation,
+removal races, stale reviews and lost durable acknowledgements. These are generic
+installation prerequisites; they do not qualify ACP discovery/adoption or an
+external runtime session.
 
 One runner evaluates machine contracts and agents running on the machine.
 A scenario defines interactions and criteria. Drivers own temporary resources;

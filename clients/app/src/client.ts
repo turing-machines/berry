@@ -1,4 +1,4 @@
-import {Api, ApiError, TransportError, type Agent, type Instance, type ExecutionStatus, type Home} from '../../shared/api.ts'
+import {Api, ApiError, TransportError, type Agent, type Instance, type ExecutionStatus, type Home, type PendingInstallation} from '../../shared/api.ts'
 import {destination, type Destination} from '../../shared/destination.ts'
 import {openDestination} from '../../shared/opening.ts'
 import {snapshot} from '../../shared/state.ts'
@@ -13,6 +13,7 @@ export type Snapshot = Readonly<{
   resetting?: boolean
   resources?: readonly string[]
   agents?: readonly Agent[]
+  pending?: readonly PendingInstallation[]
   instances?: readonly Instance[]
   instanceId?: string | undefined
   agentId?: string | undefined
@@ -126,7 +127,7 @@ export class Client {
         this.#selected = undefined
         this.#publish({status: 'connected', machineId: info.machineId, generation: info.generation,
           resettable: info.resettable, resources: info.resources ?? [], entry: info.entry, home: info.home,
-          agents: info.agents, instances, instanceId: undefined, agentId: undefined, executionId: undefined,
+          agents: info.agents, pending: info.pending ?? [], instances, instanceId: undefined, agentId: undefined, executionId: undefined,
           execution: undefined, selecting: false})
         void this.#observeAgents(lifetime.signal)
         return
@@ -154,7 +155,7 @@ export class Client {
       if (!reuse) await this.#detach()
       lifetime.signal.throwIfAborted()
       this.#publish({machineId: info.machineId, generation: info.generation, resettable: info.resettable,
-        resources: info.resources ?? [], entry: info.entry, home: info.home, agents: info.agents, instances,
+        resources: info.resources ?? [], entry: info.entry, home: info.home, agents: info.agents, pending: info.pending ?? [], instances,
         instanceId: instance?.id, agentId: agent.id, executionId: id, execution: undefined})
       if (agent.conversation) {
         const conversation: Conversation = this.#conversation ?? new Conversation(this.#api, this.#storage, this.#identity, this.#viewId, async () => {
@@ -250,7 +251,7 @@ export class Client {
       }
       const instances = await this.#api.instances(signal)
       signal.throwIfAborted()
-      this.#publish({agents: info.agents, instances, entry: info.entry, home: info.home, resources: info.resources ?? []})
+      this.#publish({agents: info.agents, pending: info.pending ?? [], instances, entry: info.entry, home: info.home, resources: info.resources ?? []})
       const selected = instances.find(item => item.id === this.#snapshot.instanceId)
       if (selected) {
         if (this.#conversation) await this.#conversation.update(selected)

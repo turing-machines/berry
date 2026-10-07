@@ -88,3 +88,46 @@ test('a lost installation acknowledgement survives form reopening at the same ID
     } finally {second.close()}
   } finally {first.close(); await server.close()}
 })
+
+test('reviewed unavailable access selects pending content and a reopened form observes its later preparation without another write', async t => {
+  const code = new JavaScript(), store = new MemoryStore(), values = new Map<string, string>()
+  let machine = await compose(store, [], 1, {load: compositionLoader(new ModelCatalog([]), ['echo'], code)})
+  let server = new Host(machine, {token, limits: {calls: 4, steps: 8, concurrency: 1, timeout: 30000}}, new SystemClock())
+  t.after(async () => {await server.close(); await code.close()})
+  let base = await server.listen(), writes = 0
+  const connect = () => new Api({url: base, token}, async (url, init) => {
+    const response = await fetch(url, init)
+    if (String(url).includes('/installations/deferred') && init?.body && String(init.body).includes('"review"')) {
+      writes++; assert.equal(response.status, 200)
+      throw new TypeError('Controlled acknowledgement loss')
+    }
+    return response
+  })
+  const environment = {identity: () => 'deferred', pickBundle: async () => ({name: 'pending.bundle', bytes: bundle(true)}),
+    storage: {read: async (key: string) => values.get(key) ?? null, write: async (key: string, value: string) => {values.set(key, value)}}} satisfies Pick<Environment, 'storage' | 'identity' | 'pickBundle'>
+  const first = new BundleInstaller(connect(), environment, machine.id, machine.generation)
+  await first.load(); await first.choose(); await first.permission('echo'); await first.review()
+  assert.deepEqual(first.snapshot().proposal!.review!.selection.permissions, ['echo'])
+  assert.equal(first.snapshot().proposal!.prepared, undefined)
+  assert.deepEqual(machine.installations, [])
+  await first.confirm()
+  assert.equal(first.snapshot().installed, true, 'The original selection is observed after losing its acknowledgement')
+  assert.equal(machine.pendingInstallations.length, 1)
+  assert.equal((await connect().info(new AbortController().signal)).pending![0]!.agents.length, 2)
+  assert.equal(machine.executions.length, 0)
+  first.close(); await server.close()
+  machine = await compose(new MemoryStore(await Array.fromAsync(store.read())), [tool(async () => ({isError: false, content: 'Echo'}))], 1,
+    {load: compositionLoader(new ModelCatalog([]), ['echo'], code)})
+  await machine.prepareRequestedInstallations()
+  server = new Host(machine, {token, limits: {calls: 4, steps: 8, concurrency: 1, timeout: 30000}}, new SystemClock())
+  base = await server.listen()
+  const second = new BundleInstaller(connect(), environment, machine.id, machine.generation)
+  try {
+    await second.load()
+    assert.equal(second.snapshot().error, undefined)
+    assert.equal(second.snapshot().installed, true)
+    assert.equal(second.snapshot().proposal!.prepared, machine.selections[0]!.preparation)
+    assert.equal(writes, 1)
+    assert.equal(machine.executions.length, 0)
+  } finally {second.close()}
+})

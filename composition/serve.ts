@@ -5,7 +5,6 @@ import { Host } from './host.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { fileURLToPath } from 'node:url'
 import { readFileSync } from 'node:fs'
-import {AssemblyStatus} from './assembly-status.ts'
 import {usageResource} from './usage.ts'
 import {hostConfiguration} from './host-configuration.ts'
 
@@ -36,7 +35,7 @@ try {
     host = new Host(machine, { entry: assembly.entry, limits: assembly.limits, token, bind,
       entrySelection: assembly.entrySelection, startup: assembly.startup,
       ...(process.env.BERRY_CLIENT_ORIGIN === undefined ? {} : { clientOrigin: process.env.BERRY_CLIENT_ORIGIN }),
-      ...(executionId === undefined ? {} : { executionId }) }, new SystemClock(), [...installed.channels(machine), new AssemblyStatus(machine, assembly, new SystemClock()), usageResource(assembly.usage)])
+      ...(executionId === undefined ? {} : { executionId }) }, new SystemClock(), [...installed.channels(machine), usageResource(assembly.usage)])
   } catch (error) {
     await machine.close()
     throw error

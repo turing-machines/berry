@@ -64,10 +64,19 @@ export class BundleInstaller {
     if (!proposal) return
     const selected = (await this.#api.installations(signal)).find(item => item.id === proposal.id)
     if (!selected) {this.#publish({installed: false}); return}
-    if (selected.root !== proposal.root || selected.preparation !== proposal.prepared)
+    let prepared = proposal.prepared
+    const requested = proposal.review?.selection.permissions
+    let same = selected.preparation === prepared
+    if (requested !== undefined) {
+      const receipt = selected.preparation && (await this.#api.preparations(signal)).find(item => item.root === selected.preparation)
+      const permissions = receipt ? receipt.installation.permissions : selected.permissions
+      same = permissions !== undefined && JSON.stringify([...permissions].sort()) === JSON.stringify([...requested].sort())
+      if (same) prepared = selected.preparation
+    }
+    if (selected.root !== proposal.root || !same)
       throw new Error('This installation has changed. Review it in your installed agents before proceeding.')
     this.#publish({installed: true})
-    await this.#save({...proposal, uncertain: false})
+    await this.#save({...proposal, prepared, uncertain: false})
   }
   async choose() {
     // No asynchronous read precedes the picker: web requires the button gesture.
@@ -87,7 +96,7 @@ export class BundleInstaller {
   async permission(id: string) {
     const proposal = this.#snapshot.proposal
     if (!proposal || this.#snapshot.busy || proposal.review || this.#snapshot.installed
-      || !this.#snapshot.inspection?.permissions.some(item => item.id === id && item.available)) return
+      || !this.#snapshot.inspection?.permissions.some(item => item.id === id)) return
     await this.#run(async () => {
       const permissions = proposal.permissions.includes(id) ? proposal.permissions.filter(item => item !== id) : [...proposal.permissions, id]
       await this.#save({...proposal, permissions, prepared: undefined, review: undefined})
@@ -107,12 +116,13 @@ export class BundleInstaller {
     await this.#run(async signal => {
       const proposal = this.#snapshot.proposal, inspection = this.#snapshot.inspection
       if (!proposal || !inspection || this.#snapshot.installed) return
-      if (inspection.problems.length || inspection.permissions.some(item => !item.available || !proposal.permissions.includes(item.id)))
-        throw new Error('Review each required permission and finish the missing setup before continuing')
-      const prepared = inspection.package.agents ? await this.#api.prepare(proposal.root, proposal.permissions, signal) : undefined
+      if (inspection.problems.length || inspection.permissions.some(item => !proposal.permissions.includes(item.id)))
+        throw new Error('Review each required permission and resolve the reported bundle problems before continuing')
+      const deferred = !!inspection.package.agents && inspection.permissions.some(item => !item.available)
+      const prepared = inspection.package.agents && !deferred ? await this.#api.prepare(proposal.root, proposal.permissions, signal) : undefined
       const next = {...proposal, prepared: prepared?.root, review: undefined, uncertain: false}
       await this.#save(next)
-      const review = await this.#api.reviewInstallation(proposal.id, 0, prepared?.root ?? proposal.root, signal)
+      const review = await this.#api.reviewInstallation(proposal.id, 0, prepared?.root ?? proposal.root, signal, deferred ? proposal.permissions : undefined)
       await this.#save({...next, review})
     })
   }
@@ -123,7 +133,7 @@ export class BundleInstaller {
       const pending = {...proposal, uncertain: true}
       await this.#save(pending)
       try {
-        await this.#api.applyInstallation(proposal.id, 0, proposal.prepared ?? proposal.root, proposal.review.review, signal)
+        await this.#api.applyInstallation(proposal.id, 0, proposal.prepared ?? proposal.root, proposal.review.review, signal, proposal.review.selection.permissions)
       } catch (error) {
         if (error instanceof ApiError && error.status === 409) await this.#save({...pending, review: undefined, uncertain: false})
         // Reads never retry a write. Retrying the proposal retains the same ID

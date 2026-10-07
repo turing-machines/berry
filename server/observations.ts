@@ -12,8 +12,6 @@ export type ResolvedSurface = SurfaceView & {current: boolean; url?: string; ini
   inputResponse?: {answer: InputAnswer; outcome: null | {status: string; content: Json}}}
 export type ScheduleView = {id: string; configuration: {name: string}; status: string; runs: number; reason?: string}
 export type Notice = {id: string; title: string; text: string; createdAt: number; dismissed: boolean; presentation: 'pending' | 'claimed'}
-export type AssemblyStatus = Readonly<{pending: readonly Readonly<{id: string; reason: string;
-  agents: readonly Readonly<{id: string; name: string; title: string; description: string}>[]}>[]}>
 
 const text = (value: unknown): value is string => typeof value === 'string'
 const integer = (value: unknown) => Number.isSafeInteger(value) && Number(value) >= 0
@@ -24,15 +22,6 @@ function list(value: unknown, label: string): Record<string, unknown>[] {
 }
 function strings(value: unknown): boolean {return Array.isArray(value) && value.every(text)}
 function fields(item: Record<string, unknown>, names: readonly string[]) {return names.every(name => text(item[name]))}
-
-export function readAssembly(value: unknown): AssemblyStatus {
-  const item = record(value, 'assembly')
-  for (const entry of list(item.pending, 'pending installations')) {
-    ensure(fields(entry, ['id', 'reason']), 'pending installation')
-    for (const agent of list(entry.agents, 'pending agents')) ensure(fields(agent, ['id', 'name', 'title', 'description']), 'pending agent')
-  }
-  return immutable(item) as AssemblyStatus
-}
 
 export function readUI(value: unknown): UIObservation {
   const item = record(value, 'UI')

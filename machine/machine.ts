@@ -86,7 +86,9 @@ export class Machine {
   admit(bytes: Uint8Array): Promise<string> { return this.#control.admit(bytes) }
   retain(value: Json): Promise<string> {return this.#control.retain(value)}
   get selections() { return this.#installations?.selections ?? [] }
-  selectInstallation(id: string, version: number, root: string | null) { return this.#installed().select(id, version, root) }
+  get pendingInstallations() { return this.#installations?.pending ?? [] }
+  selectInstallation(id: string, version: number, root: string | null, permissions?: readonly string[]) { return this.#installed().select(id, version, root, [], permissions) }
+  prepareRequestedInstallations(): Promise<void> {return this.#installed().prepareRequested()}
   reviewInstallation(change: InstallationChange) { return this.#installed().reviewUpdate(change) }
   updateInstallation(change: InstallationChange, review: string) { return this.#installed().applyUpdate(change, review) }
   checkInstallation(id: string, version: number, root: string) { return this.#installed().check(id, version, root) }

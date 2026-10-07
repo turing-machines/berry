@@ -177,7 +177,7 @@ export class Server {
         const executionId = this.#agents.entry ? this.#agents.current(this.#agents.entry) : undefined
         json({ machineId: this.#machine.id, generation: this.#machine.generation, resettable: !!this.#reset,
           revision: this.#machine.revision, resources: [...this.#resources.keys()],
-          ...(this.#agents.entry ? {entry: this.#agents.entry} : {}), agents: this.#agents.list(),
+          ...(this.#agents.entry ? {entry: this.#agents.entry} : {}), agents: this.#agents.list(), pending: this.#agents.pending(),
           ...(this.#agents.home ? {home: this.#agents.home} : {}),
           ...(executionId === undefined ? {} : { executionId }) } satisfies MachineInfo)
       } else if (resource === 'targets' && path.length === 1 && request.method === 'GET') {
@@ -216,13 +216,16 @@ export class Server {
       } else if (resource === 'installations' && path.length === 1 && request.method === 'GET') {
         json({selections: this.#machine.selections})
       } else if (resource === 'installations' && id && path.length === 2 && request.method === 'POST') {
-        const data = object(await body(request), ['version', 'root', 'dryRun', 'review'])
+        const data = object(await body(request), ['version', 'root', 'dryRun', 'review', 'permissions'])
         if (!Number.isSafeInteger(data.version) || Number(data.version) < 0 || data.root !== null && typeof data.root !== 'string'
-          || data.dryRun !== undefined && data.dryRun !== true || data.review !== undefined && typeof data.review !== 'string')
+          || data.dryRun !== undefined && data.dryRun !== true || data.review !== undefined && typeof data.review !== 'string'
+          || data.permissions !== undefined && (!Array.isArray(data.permissions) || data.permissions.some(id => typeof id !== 'string')
+            || data.root === null || !data.dryRun && data.review === undefined))
           throw new HTTPError(400, 'Selection requires version and root or null; dryRun reviews without selecting, and review applies the exact reviewed change')
         lifetime.signal.throwIfAborted()
         if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
-        const change = {id, version: data.version as number, root: data.root as string | null}
+        const change = {id, version: data.version as number, root: data.root as string | null,
+          ...(data.permissions === undefined ? {} : {permissions: data.permissions as string[]})}
         json(await this.#operation(async () => data.dryRun ? await this.#machine.reviewInstallation(change)
           : data.review !== undefined ? this.#machine.updateInstallation(change, data.review as string)
           : this.#machine.selectInstallation(id, change.version, change.root)))

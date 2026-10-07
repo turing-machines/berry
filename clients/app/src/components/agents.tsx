@@ -50,7 +50,7 @@ export function Agents({api, environment, state, pendingAgents, offers, renderOf
         <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>{confirmRemove ? <>
           <Button label="Confirm removal" disabled={!connected || removing} onPress={() => {
             setRemoving(true); setError('')
-            void api.selectInstallation(pending.installation, 0, null, new AbortController().signal)
+            void api.selectInstallation(pending.installation, pending.version, null, new AbortController().signal)
               .then(() => {navigate(); return refresh()})
               .catch(error => setError(error instanceof Error ? error.message : 'Could not remove this agent'))
               .finally(() => setRemoving(false))

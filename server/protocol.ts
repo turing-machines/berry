@@ -23,8 +23,11 @@ export type Instance = Readonly<{id: string; target: string; name: string; title
   startedAt: number; updatedAt: number; revision: number; preview: string; acceptsInput: boolean;
   status: 'running' | 'idle' | 'terminated' | 'unknown'; outcome: Outcome | null; waitingInput: boolean}>
 export type Home = Readonly<{agentId?: string; installation?: string; instanceId?: string}>
+export type PendingInstallation = Readonly<{id: string; version: number; reason: string;
+  agents: readonly Readonly<{id: string; name: string; title: string; description: string}>[]}>
+export type PendingAgent = PendingInstallation['agents'][number] & Readonly<{pending: true; available: false; installation: string; version: number; reason: string}>
 export type MachineInfo = Readonly<{machineId: string; generation: number; resettable: boolean;
-  revision?: number; entry?: string; home?: Home; agents: readonly Agent[]; executionId?: string; resources?: readonly string[]}>
+  revision?: number; entry?: string; home?: Home; agents: readonly Agent[]; pending?: readonly PendingInstallation[]; executionId?: string; resources?: readonly string[]}>
 export type MessageRecord = Omit<PortRecord, 'content'> & Readonly<{at: number; content: Json}>
 export type OutputSource = Readonly<{executionId: string; recordId: string}>
 export type Page = Readonly<{records: readonly MessageRecord[]; cursor: number; more: boolean; outcome: Outcome | null}>
@@ -66,6 +69,15 @@ function selection(value: unknown): boolean {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const item = value as Record<string, unknown>
   return id(item.id) && integer(item.version) && (item.root === null || id(item.root)) && optional(item.preparation, id)
+    && !(item.root === null && item.preparation !== undefined)
+    && optional(item.permissions, value => Array.isArray(value) && value.length <= 4096 && value.every(id)
+      && new Set(value).size === value.length && item.preparation === undefined && item.root !== null)
+}
+export function readInstallations(value: unknown): readonly InstallationSelection[] {
+  const item = record(value, 'installation selections')
+  if (!Array.isArray(item.selections) || item.selections.length > 16384 || !item.selections.every(selection)
+    || new Set(item.selections.map(value => value.id)).size !== item.selections.length) throw new Error('Invalid installation selections')
+  return immutable(item.selections) as readonly InstallationSelection[]
 }
 function agent(value: unknown): boolean {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
@@ -82,6 +94,21 @@ export function readMachineInfo(value: unknown): MachineInfo {
     || !optional(item.revision, integer) || !optional(item.entry, id) || !optional(item.executionId, id)) throw new Error('Invalid machine lifecycle')
   if (!Array.isArray(item.agents) || item.agents.length > 16384 || !item.agents.every(agent)
     || new Set(item.agents.map(value => value.id)).size !== item.agents.length) throw new Error('Invalid agent listing')
+  if (item.pending !== undefined) {
+    if (!Array.isArray(item.pending) || item.pending.length > 16384) throw new Error('Invalid pending installations')
+    const identities = new Set<string>(item.agents.map(agent => agent.id)), installations = new Set<string>()
+    for (const value of item.pending) {
+      const pending = record(value, 'pending installation')
+      if (!id(pending.id) || installations.has(pending.id) || !integer(pending.version) || !string(pending.reason) || !Array.isArray(pending.agents)
+        || pending.agents.length > 16384) throw new Error('Invalid pending installation')
+      installations.add(pending.id)
+      for (const value of pending.agents) {
+        const entry = record(value, 'pending agent')
+        if (![entry.id, entry.name, entry.title].every(id) || !string(entry.description) || identities.has(entry.id as string)) throw new Error('Invalid pending agent')
+        identities.add(entry.id as string)
+      }
+    }
+  }
   if (item.resources !== undefined && (!Array.isArray(item.resources) || item.resources.length > 16384
     || !item.resources.every(id) || new Set(item.resources).size !== item.resources.length)) throw new Error('Invalid machine resources')
   if (item.home !== undefined) {

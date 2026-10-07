@@ -1,13 +1,32 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {Api} from '../clients/shared/api.ts'
-import {readMachineInfo, readExecutionStatus, readPage, readObservation} from '../server/protocol.ts'
+import {readMachineInfo, readInstallations, readExecutionStatus, readPage, readObservation} from '../server/protocol.ts'
 import {readAccount} from '../server/account.ts'
 import {readServices, servicePresentation, readInterfaceOffers, readBrowserEvent} from '../server/presentation.ts'
 import {readComponents, readUI, readResolvedSurface} from '../server/observations.ts'
 
 const agent = {id: 'agent', name: 'agent', target: 'routine', description: 'Public finite action', available: true, conversation: false}
 const info = {machineId: 'machine', generation: 0, resettable: true, agents: [agent]}
+
+test('pending installation declarations carry a version without claiming an executable agent', () => {
+  const pending = [{id: 'chosen', version: 7, reason: 'Connection is unavailable', agents: [
+    {id: 'pending-agent', name: 'bridge', title: 'Bridge', description: 'Configured integration'},
+  ]}]
+  const observed = readMachineInfo({...info, pending})
+  pending[0]!.agents[0]!.title = 'Later mutation'
+  assert.equal(observed.pending![0]!.agents[0]!.title, 'Bridge')
+  assert.equal(observed.pending![0]!.version, 7)
+  assert.equal(observed.agents.length, 1)
+  for (const value of [{...pending[0], version: -1}, {...pending[0], agents: [{...pending[0]!.agents[0], id: agent.id}]},
+    {...pending[0], agents: [...pending[0]!.agents, ...pending[0]!.agents]}]) assert.throws(() => readMachineInfo({...info, pending: [value]}))
+  assert.throws(() => readMachineInfo({...info, pending: [pending[0], {...pending[0], agents: []}]}))
+  const selected = {id: 'chosen', version: 7, root: 'retained-package', permissions: ['bridge']}
+  assert.deepEqual(readInstallations({selections: [selected]}), [selected])
+  for (const invalid of [{...selected, preparation: 'accepted'}, {...selected, permissions: ['bridge', 'bridge']},
+    {...selected, root: null}, {...selected, permissions: undefined, root: null, preparation: 'accepted'}])
+    assert.throws(() => readInstallations({selections: [invalid]}))
+})
 
 test('wire readers refuse malformed lifecycle declarations before a client can observe or retry them', async () => {
   const observed = readMachineInfo(info)

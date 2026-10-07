@@ -8,7 +8,6 @@ import { assemblyConfiguration, buildAssembly, openAssembly, startAssembly } fro
 import { Host } from './host.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import {Reset, retainMachineSetup} from './reset.ts'
-import {AssemblyStatus} from './assembly-status.ts'
 import {usageResource} from './usage.ts'
 import {hostConfiguration} from './host-configuration.ts'
 
@@ -55,7 +54,7 @@ try {
       const executionId = await startAssembly(machine, assembly, Date.now(), true)
       host = new Host(machine, { entry: assembly.entry, limits: assembly.limits, token, clientOrigin: origin,
         entrySelection: assembly.entrySelection, startup: assembly.startup,
-        ...(executionId ? { executionId } : {}) }, new SystemClock(), [...installed.channels(machine), new AssemblyStatus(machine, assembly, new SystemClock()), usageResource(assembly.usage)],
+        ...(executionId ? { executionId } : {}) }, new SystemClock(), [...installed.channels(machine), usageResource(assembly.usage)],
       () => reset.request(machine.id, machine.generation))
     } catch (error) { await machine.close(); throw error }
     progress('services')
