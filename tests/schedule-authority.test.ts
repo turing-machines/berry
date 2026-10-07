@@ -12,6 +12,9 @@ import {buildComposition} from '../native/build.ts'
 import type {Binding} from '../machine/control/step.ts'
 import type {Json} from '../machine/memory/value.ts'
 import {TestClock} from './helpers.ts'
+import {RecipientAccess} from '../composition/recipient.ts'
+import {InvocationAccess} from '../machine/invocation-authority.ts'
+import type {Recipient} from '../machine/endpoint.ts'
 
 async function fixture(t: TestContext) {
   const clock = new TestClock(), code = new JavaScript()
@@ -24,7 +27,25 @@ async function fixture(t: TestContext) {
     // The host deliberately has broader grants than a limited caller. They
     // cannot stand in for that caller's authority to schedule another agent.
     hosting = new Hosting(machine, clock, [new HttpServiceDriver(machine, clock)], ['audit_effect', 'create_schedule', 'authorize_schedule'])
-    return [caller, ...hosting.bindings, {id: 'audit_effect', version: '1', tool: {
+    return [caller,
+      {id: 'narrow', version: '1', definition: {name: 'narrow', description: 'Narrow before delegation'},
+        step: ({input}) => ({state: null, consume: [], calls: [], result: {status: 'completed', content: null},
+          next: {target: 'caller', args: input ?? null, permissions: ['create_schedule', 'route', 'host_route']}})},
+      {id: 'advance', version: '1', definition: {name: 'advance', description: 'Delegate before narrowing'},
+        step: ({input, calls, results}) => !calls.length
+          ? {state: null, consume: [], calls: [input as {target: string; args: Json}]}
+          : {state: null, consume: results.map(item => item.id), calls: [], result: results[0]!.outcome,
+            next: {target: 'done', args: null, permissions: []}}},
+      {id: 'done', version: '1', definition: {name: 'done', description: 'Complete without grants'},
+        step: () => ({state: null, consume: [], calls: [], result: {status: 'completed', content: null}})},
+      ...(['route', 'host_route'] as const).map(id => ({id, version: '1', tool: {
+        definition: {name: id, description: 'Check the exact recipient authority'},
+        execute: async (input: Json, context: {id: string}) => {
+          await new RecipientAccess(machine, clock, id === 'host_route' ? ['audit_effect'] : undefined).authorize(input as Recipient, context.id)
+          return {isError: false, content: 'authorized'}
+        },
+      }})),
+      ...hosting.bindings, {id: 'audit_effect', version: '1', tool: {
       definition: {name: 'audit_effect', description: 'Count an observable effect'}, execute: async () => ({isError: false, content: ++effects}),
     }}]
   }, 2, {clock, load: compositionLoader(new ModelCatalog([]), ['audit_effect'], code)})
@@ -34,14 +55,53 @@ async function fixture(t: TestContext) {
   const root = await machine.prepare(buildComposition([{path: 'work.md', content: '---\nname: work\ndescription: Perform an admitted effect\nlanguage: javascript\ntools: [audit_effect]\n---\nexport default (input, tools) => tools.audit_effect(input)'}], 'work', [], ['audit_effect']), ['audit_effect'])
   const configuration = {name: 'Authorized work', root, entry: 'work', start: 1000, interval: 1000, until: 10000, maxRuns: 2, missed: 'latest',
     limits: {calls: 2, steps: 8, concurrency: 1, timeout: 5000}}
-  const call = async (target: string, args: Json, permissions: readonly string[]) => {
-    const id = await machine.start('caller', {target, args}, permissions, {calls: 4, steps: 8, concurrency: 1, deadline: clock.now() + 10000})
+  const call = async (target: string, args: Json, permissions: readonly string[], entry = 'caller') => {
+    const id = await machine.start(entry, {target, args}, permissions, {calls: 4, steps: 8, concurrency: 1, deadline: clock.now() + 10000})
     return {id, outcome: await machine.run(id)}
   }
   return {clock, root, configuration, call, get machine() {return machine}, get hosting() {return hosting}, get effects() {return effects},
     reopen: async () => {await close(); store = new MemoryStore(await Array.fromAsync(store.read())); machine = await open()},
   }
 }
+
+test('transfer removes direct, scheduled and recipient delegation authority at the same admitted position', async t => {
+  const f = await fixture(t)
+  const permissions = ['caller', 'audit_effect', 'create_schedule', 'route', 'host_route']
+  const direct = await f.call('audit_effect', {}, permissions, 'narrow')
+  assert.equal(direct.outcome.status, 'failed')
+  const recipient = {root: f.root, entry: 'work', limits: f.configuration.limits}
+  const scheduled = await f.call('create_schedule', f.configuration, permissions, 'narrow')
+  await t.test('scheduled authority', () => {
+    assert.match(JSON.stringify(scheduled.outcome), /Recipient exceeds caller resource grants: audit_effect/)
+  })
+  await t.test('recipient authority', async () => {
+    const routed = await f.call('route', recipient, permissions, 'narrow')
+    assert.match(JSON.stringify(routed.outcome), /Recipient exceeds caller resource grants: audit_effect/)
+  })
+  const host = await f.call('host_route', recipient, permissions, 'narrow')
+  assert.equal(host.outcome.status, 'completed', 'Explicit host delegation remains a separate policy')
+  await f.reopen()
+  assert.deepEqual(f.machine.inspect(scheduled.id).outcome, scheduled.outcome)
+  await f.hosting.schedules.tick()
+  assert.deepEqual((await f.hosting.schedules.read() as {items: Json[]}).items, [])
+  assert.equal(f.effects, 0)
+})
+
+test('later transfer cannot revoke the frozen authority of an already admitted schedule', async t => {
+  const f = await fixture(t)
+  const accepted = await f.call('create_schedule', f.configuration, ['create_schedule', 'audit_effect', 'done'], 'advance')
+  assert.equal(accepted.outcome.status, 'completed')
+  assert.deepEqual(f.machine.inspect(accepted.id).position?.permissions, [])
+  const call = f.machine.inspect(accepted.id).calls[0]!
+  const authority = await new InvocationAccess(f.machine).authorize(f.root, 'work', {kind: 'call', call: call.id}, false)
+  assert.deepEqual(authority.permissions, ['audit_effect'])
+  await f.reopen()
+  await new InvocationAccess(f.machine).verify(f.root, 'work', authority)
+  await f.hosting.schedules.tick()
+  const work = f.machine.executions.find(item => item.requestId?.startsWith('schedule:'))!
+  assert.equal((await f.machine.run(work.id)).status, 'completed')
+  assert.equal(f.effects, 1)
+})
 
 test('a schedule cannot acquire a recipient grant absent from its caller even when the host permits it', async t => {
   const f = await fixture(t)

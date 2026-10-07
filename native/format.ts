@@ -10,17 +10,18 @@ import {instructionTemplateContract} from './template.ts'
 // Field inventories are the same ones used by admission. The receiving native
 // implementation captures this text in the ordinary preparation environment.
 export function nativeFormat(): string {
-  return format(true, true)
+  return format(true, true, true)
 }
 
-// The session extension leaves the entire finite-language contract supported.
-// Recognize only this complete predecessor text, never arbitrary old guidance.
+// Additive session and code-conversation declarations leave the predecessor
+// contracts supported. Recognize complete predecessor text, never old fragments.
 // Other changes to this generated contract still require explicit validation.
 export function supportsNativeFormat(value: string): boolean {
-  return value === nativeFormat() || value === format(true, false) || value === format(false, false)
+  return value === nativeFormat() || value === format(true, true, false)
+    || value === format(true, false, false) || value === format(false, false, false)
 }
 
-function format(sessions: boolean, live: boolean): string {
+function format(sessions: boolean, live: boolean, codeConversation: boolean): string {
   return `Berry native source contract
 
 Source: Markdown with strict YAML 1.2 between opening and closing --- lines,
@@ -37,7 +38,7 @@ Directories never assign names; moving Markdown files does not rename definition
 Use qualified names across namespaces and short names for siblings in the same namespace.
 References use declared names, not Markdown filenames. No namespace or using field exists.
 Exactly one source kind:
-${Object.entries(sourceFields).map(([kind, fields]) => `- ${kind}: ${fields.join(', ')}`).join('\n')}
+${Object.entries(sourceFields).map(([kind, fields]) => `- ${kind}: ${fields.filter(field => kind !== 'code' || codeConversation || field !== 'conversation').join(', ')}`).join('\n')}
 Instructions have neither model nor language; their nonempty body is reusable text,
 not callable work. Model bodies are nonempty instructions. Code bodies are raw
 ECMAScript 2023 modules with language: javascript and a default function export.
@@ -168,10 +169,16 @@ resources, not code routine imports.
 Ports and lifecycle
 port has exactly ${portFields.join(', ')}. input/output are booleans with at least
 one true. limits has exactly ${portLimitFields.join(', ')}, all positive safe integers.
-conversation:true requires generation and both ports. It enables the shared
+conversation:true requires ${codeConversation ? 'generation or code with both ports' : 'generation and both ports'}. It enables the shared
 conversation interface; a finite callable export is not automatically a chat.
 A code resident uses await context.receive() and context.emit(value); no busy loop.
-Messages carry actual JSON; structured input does not become a JSON string.
+${codeConversation ? `A code conversation can continue after an explicit stop and fresh input. Native
+replays its original accepted calls and outcomes without dispatching them again.
+Catch a cancelled tool outcome when the composition should return to receive().
+Do not retry uncertain external effects merely because new input arrived. A missing
+original outcome refuses continuation. Unconsumed input at stop stays in History;
+it is not delivered again as a fresh message. Prior results confer no new grants.
+` : ''}Messages carry actual JSON; structured input does not become a JSON string.
 Native model media is {parts:[{text:string},{mediaType:MIME,raw:base64}]} or uses
 url:HTTPS instead of raw. The envelope contains only parts; media has exactly one
 of raw/url, optional filename. Do not pass data URLs as raw or embed base64 in prose.

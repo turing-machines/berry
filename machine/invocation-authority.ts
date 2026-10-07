@@ -1,6 +1,7 @@
 import type {Machine} from './machine.ts'
 import {address, immutable} from './memory/value.ts'
 import {hasKeys, isObject} from '../utils/object.ts'
+import {executionPermissions} from './control/execution.ts'
 
 export class InvocationRefusal extends Error {}
 export type InvocationSource = Readonly<{kind: 'call'; call: string}> | Readonly<{kind: 'host'; permissions: readonly string[]}>
@@ -21,7 +22,7 @@ export class InvocationAccess {
       const position = await this.#machine.queries.atCall(source.call), caller = this.#machine.inspect(position.id)
       const call = caller.calls.find(item => item.id === source.call)
       if (!call?.dispatched || active && (call.outcome || caller.outcome)) throw new InvocationRefusal('Invocation authority requires an admitted active call')
-      grants = caller.permissions
+      grants = executionPermissions(position)
     } else grants = source.permissions
     const permissions = entry.permissions.filter(id => installation.installation.permissions.includes(id)).sort()
     const denied = permissions.find(id => !grants.includes(id))

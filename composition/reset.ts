@@ -8,6 +8,7 @@ import {references} from '../machine/memory/memory.ts'
 import {credentialImports} from '../machine/secrets.ts'
 import {isObject} from '../utils/object.ts'
 import {retainCloudAccount} from './cloud-account.ts'
+import {ProcessOwners} from '../components/computer/owner.ts'
 
 export type ResetState = Omit<StateWrite, 'version'>
 type Request = {machineId: string; generation: number; retained?: {generation: number; entries: ResetState[]; values: Json[]}}
@@ -80,7 +81,7 @@ export class Reset {
           writeFileSync(file + '.tmp', JSON.stringify(request), {mode: 0o600, flush: true})
           renameSync(file + '.tmp', file)
         }
-        this.#cleanup(state)
+        await this.#cleanup(state)
         await history.reset(request.generation)
       }
       if (request.retained) {
@@ -103,24 +104,12 @@ export class Reset {
     unlinkSync(file)
   }
 
-  #cleanup(state: string): void {
-    const owners = state + '.processes'
-    if (existsSync(owners)) {
-      if (lstatSync(owners).isSymbolicLink() || !lstatSync(owners).isDirectory()) throw new Error('Reset process journals must be an owned directory')
-      for (const name of readdirSync(owners)) {
-        if (!/^[a-f0-9]{64}$/.test(name)) throw new Error('Reset found an unknown process owner entry')
-        const directory = join(owners, name)
-        if (lstatSync(directory).isSymbolicLink() || !lstatSync(directory).isDirectory()) throw new Error('Reset process owner must be a regular directory')
-        const identity = JSON.parse(readFileSync(join(directory, 'owner.json'), 'utf8'))
-        const journal = JSON.parse(readFileSync(join(directory, 'journal.json'), 'utf8'))
-        if (journal.token !== identity.token || !journal.finished || journal.cleanupFailure || journal.observation?.state !== 'exited')
-          throw new Error('Reset cannot erase an unconfirmed process owner; stop or reconcile its original resource first')
-      }
-      rmSync(owners, {recursive: true, force: true})
-    }
+  async #cleanup(state: string): Promise<void> {
     const workspace = join(this.#directory, 'workspace')
+    if (existsSync(workspace) && (lstatSync(workspace).isSymbolicLink() || !lstatSync(workspace).isDirectory()))
+      throw new Error('Reset workspace must be an owned directory')
+    await ProcessOwners.erase(state + '.processes')
     if (existsSync(workspace)) {
-      if (lstatSync(workspace).isSymbolicLink() || !lstatSync(workspace).isDirectory()) throw new Error('Reset workspace must be an owned directory')
       for (const name of readdirSync(workspace)) rmSync(join(workspace, name), { recursive: true, force: true })
     }
   }

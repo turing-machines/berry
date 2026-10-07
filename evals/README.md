@@ -1,5 +1,13 @@
 # Evaluation harness
 
+`code-conversation` checks an ordinary packaged deterministic agent in the
+Windows Conversation UI. It prepares with no Tool grants, sends two messages
+across an isolated desktop restart, and retains the original instance, transcript
+and draft. Use a freshly built `--desktop` distribution and
+`OPENROUTER_API_KEY=fixture-no-inference` only to prepare the idle default Home.
+The witness performs no inference and qualifies no external harness or native
+permission flow. Run with `--resource eval-laptop`.
+
 `cloud-private-network` grades two separate ordinary machines on the published
 private gVisor host network profile. Its explicit input pins a preloaded machine
 image, reviewed SSH identity/known-hosts paths, a private IPv4 `/24`, and the

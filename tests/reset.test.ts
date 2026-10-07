@@ -201,15 +201,18 @@ test('reset preserves uncertain process journals and erases only confirmed compl
   await history.commit(history.revision, [{type: 'fixture'}], ['keep until ownership settles'])
   await history.close()
   const owners = state + '.processes', owner = join(owners, 'a'.repeat(64))
-  mkdirSync(owner, {recursive: true})
-  writeFileSync(join(owner, 'owner.json'), JSON.stringify({token: 'original'}))
-  writeFileSync(join(owner, 'journal.json'), JSON.stringify({token: 'original', finished: false, observation: {state: 'running'}}))
+  mkdirSync(owner, {recursive: true, mode: 0o700})
+  const identity = {token: 'a'.repeat(64), version: 'original', context: {cwd: directory, deadline: null}}
+  const journal = {...identity, offset: 0, pages: [], finished: false,
+    observation: {stdout: '', stderr: '', cursor: 0, more: false, state: 'running', exitCode: null, signal: null, timedOut: false, truncated: false}}
+  writeFileSync(join(owner, 'owner.json'), JSON.stringify(identity))
+  writeFileSync(join(owner, 'journal.json'), JSON.stringify(journal))
   const reset = new Reset(directory)
   reset.request('owner-reset', 0)
   await assert.rejects(reset.complete(), /unconfirmed process owner/)
   assert.equal(reset.pending, true)
   assert.equal(readdirSync(owners).length, 1)
-  writeFileSync(join(owner, 'journal.json'), JSON.stringify({token: 'original', finished: true, observation: {state: 'exited'}}))
+  writeFileSync(join(owner, 'journal.json'), JSON.stringify({...journal, finished: true, observation: {...journal.observation, state: 'exited'}}))
   await reset.complete()
   assert.equal(readdirSync(directory).includes('machine.sqlite.processes'), false)
 })

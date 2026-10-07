@@ -7,7 +7,7 @@ import {DockerSandboxResource} from '../sandbox/resource.ts'
 import {SandboxUncertain} from '../sandbox/contract.ts'
 import {SystemClock} from '../../adapters/clock/system.ts'
 import {Refusal} from '../../adapters/workspace/workspace.ts'
-import {ownerRead, ownerWrite, type OwnerIdentity, type OwnerJournal, type OwnerStart} from './owner.ts'
+import {ownerIdentity, ownerRead, ownerWrite, type OwnerJournal, type OwnerStart} from './owner.ts'
 import type {ProcessHandle, ProcessObservation} from '../../machine/computer.ts'
 
 // This executable owns one OS resource. Losing the machine backend's IPC does
@@ -16,7 +16,7 @@ const directory = process.argv[2]!
 const timer = setTimeout(() => process.exit(1), 30000)
 process.once('message', async (message: OwnerStart) => {
   clearTimeout(timer)
-  const identity = await ownerRead<OwnerIdentity>(join(directory, 'owner.json'))
+  const identity = ownerIdentity(await ownerRead(join(directory, 'owner.json')))
   let subject: ProcessHandle | undefined, failure: string | undefined, cleanupFailure: string | undefined
   let finished = false, active = 0, recording: Promise<void> = Promise.resolve(), previous = ''
   // A cursor given to a reader stays readable after the process ends: the
