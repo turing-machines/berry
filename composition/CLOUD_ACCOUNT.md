@@ -420,7 +420,7 @@ desired-state proposal in existing State before HTTP. An unknown response or
 invalid returned ownership keeps that proposal. Resume uses the original ID and
 revision after reconstruction. A known first refusal may clear it; an uncertain
 resumed proposal is kept until resolved or explicitly forgotten. Forgetting does
-not cancel remote effects. No credential enters State or the renderer, and this
+not cancel remote effects. No human session or enrollment credential enters State or the renderer, and this
 management surface does not enroll another local machine, issue model grants,
 change the configured startup agent or move History.
 
@@ -429,14 +429,30 @@ account/record identity, resource sizes and status fields, and omits any physica
 locator. Desired state and recorded process phase are distinct. The optional
 server profile controls whether new creation is available; its absence leaves
 inspection and lifecycle management available. Hosted affinity and ordinary
-sign-in through Secrets now have separate isolated acceptance above. Hosted
-workspace opening is still not delivered. The
-[hosted connection audit](../cloud/docs/research/2026-10-07-hosted-connection-audit.md)
-implements bounded machine transport access in Cloud; it does not transfer a
-human login or initialize the shared client's mounted connection. The next gate
-must preserve independent hosted session custody and qualify client origin
-admission, expiry, logout/reset and retained views. Never copy a full session into
-another machine, use the local registration default or infer a key by name.
+sign-in through Secrets now have separate isolated acceptance above. The
+[hosted opening follow-up](../cloud/docs/research/2026-10-07-hosted-client-opening.md)
+connects the shared client's existing Api and Client to the exact mounted
+transport. `machine-access` is a private action response containing only bounded
+transport access. It rechecks the original custody revision before publication;
+a hosted owner can issue access only to its own projected directory ID. It does
+not mutate identity, install capabilities, start compute or grant model access.
+
+The first sign-in on a hosted machine uses the existing built-in form and creates
+its own session in Secrets. Before displaying the workspace, the client replaces
+the source device's opening ticket with one issued from that independent session.
+AuthorizedWorkspace renews it before expiry without replacing Client or its
+conversation, and saves it through the existing platform connection owner. Api
+refuses new IO after the original wall-clock or monotonic deadline; renewal never
+replays a business command. Failure closes the workspace with explicit recovery.
+Expired saved access and a browser suspended beyond its deadline require opening
+again from a live account. Closing a view does not sign out or stop the machine.
+
+There is no automatic session handoff or new refresh-token store. Never copy a
+full session into another machine, use the local registration default or infer
+a key by name. The gateway needs the explicit `session-v2` profile for the exact
+access-issuance POST. Public hosted deployment, the production machine assembly,
+reset qualification in that deployed profile and native mobile acceptance remain
+separate gates; the linked record distinguishes checks and packaged evidence.
 
 The 2026-10-07 customer-control slice passed both TypeScript projects and the
 three new controlled account tests for lost acknowledgement, reconstructed-owner

@@ -107,6 +107,7 @@ async function fixture(t: {after(fn: () => Promise<void>): void}, hosted = false
     models: [profile] as ModelProfile[], discoveries: 0, discoveryAccount: '', profileName: 'Fixture person', forms: [] as unknown[], purchases: [] as {id: string; priceId: string}[],
     sessionExpiresAt: new Date(Date.now() + 86400000).toISOString(), sessionChecks: 0, unavailable: '',
     signin: undefined as (() => Promise<void>) | undefined,
+    request: undefined as ((path: string) => Promise<void>) | undefined,
     logout: undefined as (() => Promise<void>) | undefined}
   const mail = new MailDirectoryPeer(state.accountId), hosting = new HostingPeer(state.accountId)
   if (hosted) {
@@ -114,8 +115,9 @@ async function fixture(t: {after(fn: () => Promise<void>): void}, hosted = false
     hosting.handle(new URL('https://fixture.invalid/api/hosted-machines'), 'POST', {id: state.machineId, profileRevision: hosting.profile!.revision})
   }
   const server = createServer((req, res) => {void (async () => {
-    const url = new URL(req.url!, 'http://127.0.0.1'), chunks = await Array.fromAsync(req), input = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : null
+    const url = new URL(req.url!, 'http://' + req.headers.host), chunks = await Array.fromAsync(req), input = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : null
     state.requests.push({path: url.pathname, method: req.method!})
+    await state.request?.(url.pathname)
     const reply = (value: unknown, status = 200) => {res.writeHead(status, {'content-type': 'application/json'}); res.end(JSON.stringify(value))}
     const auth = req.headers.authorization?.slice(7)
     if (url.pathname === '/api/auth/get-session') state.sessionChecks++
@@ -149,7 +151,7 @@ async function fixture(t: {after(fn: () => Promise<void>): void}, hosted = false
       ? {session: {expiresAt: state.sessionExpiresAt}, user: {id: state.subject, name: state.profileName, emailVerified: true}} : null); return}
     if (auth !== state.active || state.expires) {reply({}, 401); return}
     if (hosting.active && (['/api/hosting', '/api/machines'].includes(url.pathname) || url.pathname.startsWith('/api/hosted-machines'))) {
-      if (req.method !== 'GET') {
+      if (req.method !== 'GET' && !url.pathname.endsWith('/access')) {
         const saved = await host.state.get('account', 'hosting-request')
         assert.ok(saved.value && typeof saved.value === 'object' && 'input' in saved.value, 'Machine intent precedes dispatch')
       }
@@ -247,6 +249,55 @@ test('hosted affinity grants no session and enrolls the original directory machi
   assert.deepEqual(await f.store.read('BERRY_CLOUD'), before); assert.equal(f.state.grants, 1)
   const captured = JSON.stringify(await Array.fromAsync(f.history.read()))
   assert.ok(!captured.includes(f.state.active) && !captured.includes(f.state.machineKey))
+})
+
+test('hosted transport access stays private, preserves custody and is tied to the original hosted machine', async t => {
+  for (const hosted of [false, true]) {
+    const f = await fixture(t, hosted)
+    await assert.rejects(f.channel().send({action: 'machine-access', id: randomUUID()}, signal()), /Sign in/)
+    await f.login()
+    f.hosting.active = true
+    const id = hosted ? f.state.machineId : randomUUID()
+    if (!hosted) await f.send({action: 'machines-create', id, profileRevision: f.hosting.profile!.revision})
+    const before = await f.store.read('BERRY_CLOUD'), identity = await f.host.state.get('account', 'identity')
+    const result = await f.channel().send({action: 'machine-access', id}, signal()) as Record<string, Json>
+    assert.equal(result.contract, 'berry-hosted-connection-v1'); assert.equal(result.machineId, id)
+    assert.equal(result.accountId, f.state.accountId); assert.equal(result.origin, f.record.origin)
+    assert.deepEqual(await f.store.read('BERRY_CLOUD'), before)
+    assert.deepEqual(await f.host.state.get('account', 'identity'), identity)
+    assert.ok(!JSON.stringify(await f.read()).includes('bha1.'))
+    assert.ok(!JSON.stringify(result).includes(f.state.active))
+    if (hosted) {
+      const count = f.state.requests.length
+      await assert.rejects(f.channel().send({action: 'machine-access', id: randomUUID()}, signal()), /only to its own machine/)
+      assert.equal(f.state.requests.length, count)
+    }
+    f.hosting.wrongOwner = true
+    await assert.rejects(f.channel().send({action: 'machine-access', id}, signal()))
+    f.hosting.wrongOwner = false
+    await f.send({action: 'disconnect'})
+    await assert.rejects(f.channel().send({action: 'machine-access', id}, signal()), /Sign in/)
+  }
+})
+
+test('hosted renewal remains available during account observation but cannot survive concurrent logout', async t => {
+  const f = await fixture(t, true); await f.login()
+  let entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+  f.state.request = async path => {if (path === '/api/catalog') {entered.resolve(); await release.promise}}
+  const refresh = f.send({action: 'refresh'})
+  await entered.promise
+  try {
+    const ticket = await f.channel().send({action: 'machine-access', id: f.state.machineId}, signal()) as Record<string, Json>
+    assert.equal(ticket.machineId, f.state.machineId)
+  } finally {release.resolve(); await refresh}
+  entered = Promise.withResolvers<void>(); release = Promise.withResolvers<void>()
+  f.state.request = async path => {if (path.endsWith('/access')) {entered.resolve(); await release.promise}}
+  const pending = f.channel().send({action: 'machine-access', id: f.state.machineId}, signal())
+  const refused = assert.rejects(pending)
+  await entered.promise
+  try {await f.send({action: 'disconnect'})} finally {release.resolve()}
+  await refused
+  assert.equal((await f.read()).access, null)
 })
 
 test('a wrong hosted account cannot retain a subject, session or enrollment', async t => {

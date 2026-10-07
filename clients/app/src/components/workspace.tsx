@@ -31,7 +31,7 @@ import {componentViewReference, offerReference, offerUnavailable, resolveCompone
 import {formats} from '../platform/site-support'
 import {componentCapabilities} from '../../../../machine/component-capabilities.ts'
 
-export function Workspace({ client, api, environment, disconnect, reopen, presented, account }: { account: AccountController; presented: number; client: Client; api: Api; environment: Environment; disconnect(): void; reopen?(): Promise<void> }) {
+export function Workspace({ client, api, environment, disconnect, reopen, presented, account, openHosted }: { account: AccountController; presented: number; client: Client; api: Api; environment: Environment; disconnect(): void; reopen?(): Promise<void>; openHosted?(id: string): Promise<void> }) {
   const state = useSyncExternalStore(client.subscribe, client.snapshot)
   const dedicated = environment.presentation.dedicated
   const { color, mode, setMode, error: themeError } = useTheme()
@@ -156,6 +156,7 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
       flexDirection: dedicated ? 'column' : taskbar.position === 'left' ? 'row-reverse' : taskbar.position === 'right' ? 'row' : taskbar.position === 'top' ? 'column-reverse' : 'column'}}>
     <View testID="workspace-content" style={{flex: 1, minHeight: 0, minWidth: 0}}>
     {place === 'account' && hasAccount ? <CloudAccount account={account} environment={environment}
+      {...(openHosted ? {openHosted} : {})}
       secrets={() => {setSettingsTab('secrets'); setPlace('settings')}} {...(reopen ? {apply: reopen} : {})} />
       : place === 'home' && !isHome ? <Home state={state} pendingAgents={pendingAgents} agents={showAgents}
       configure={configure} retry={() => {void client.connect()}} />

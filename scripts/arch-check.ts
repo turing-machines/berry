@@ -39,6 +39,7 @@ function allowed(from: string, to: string): boolean {
   if (to.startsWith('evals/')) return false
   if (to.startsWith('berry/') || to.startsWith('../')) return false
   if (from.startsWith('clients/shared/')) return to.startsWith('clients/shared/') || ['eventsource-parser', 'server/protocol.ts', 'server/observations.ts', 'machine/memory/value.ts'].includes(to)
+    || from === 'clients/shared/connection.ts' && to === '@berry/cloud-client/machines'
   if (from.startsWith('bench/')) return to.startsWith('node:') || to === 'yaml' || to.startsWith('composition/')
     || to.startsWith('adapters/') || to.startsWith('components/computer/') || to.startsWith('utils/')
     || ['machine/machine.ts', 'machine/control/step.ts', 'components/openrouter/component.ts', 'machine/models/cost.ts'].includes(to)

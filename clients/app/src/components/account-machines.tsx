@@ -4,9 +4,10 @@ import type {AccountController} from '../account.ts'
 import {useTheme} from '../theme.tsx'
 import {Button} from './button.tsx'
 
-export function AccountMachines({account, identity}: {account: AccountController; identity(): string}) {
+export function AccountMachines({account, identity, openHosted}: {account: AccountController; identity(): string; openHosted?(id: string): Promise<void>}) {
   const {color} = useTheme(), {value, act, disabled} = account
   const [open, setOpen] = useState(false), hosting = value?.hosting, data = hosting?.data
+  const [opening, setOpening] = useState(false), [error, setError] = useState('')
   const selected = data?.selected, observed = selected?.hosting.observed
   return <View style={{gap: 12}}>
     <Text accessibilityRole="header" style={{color: color.ink, fontSize: 20, fontWeight: '600'}}>Machines</Text>
@@ -29,12 +30,18 @@ export function AccountMachines({account, identity}: {account: AccountController
       <Text style={{color: color.secondary}}>Requested: {selected.desired}. Last observed process: {observed?.phase ?? 'no active allocation'}.</Text>
       {!!selected.refusal && <Text style={{color: color.secondary}}>Waiting: {selected.refusal.replaceAll('_', ' ')}</Text>}
       <Text style={{color: color.secondary}}>Stopping retains your disk and waits for the process to finish stopping.</Text>
+      {openHosted && <Button label={opening ? 'Opening machine…' : 'Open machine'} primary
+        disabled={disabled || opening || !hosting?.fresh || selected.desired !== 'running' || observed?.phase !== 'running'} onPress={() => {
+          setOpening(true); setError('')
+          void openHosted(selected.id).catch(() => setError('The machine could not be opened. Refresh its status and account access before trying again.')).finally(() => setOpening(false))
+        }} />}
+      {!!error && <Text accessibilityRole="alert" style={{color: color.danger}}>{error}</Text>}
       <Button label={selected.desired === 'running' ? 'Stop machine' : 'Start machine'} disabled={disabled || !hosting?.fresh || !!hosting.pending}
         onPress={() => {void act({action: 'machines-desire', id: selected.id, expectedRevision: selected.revision, desired: selected.desired === 'running' ? 'stopped' : 'running'})}} />
     </View>}
     {data?.profile ? <>
       <Text style={{color: color.secondary}}>New hosted machine: {data.profile.region} · {data.profile.resources.memoryMiB} MiB memory · {data.profile.storageMiB} MiB storage.</Text>
-      <Text style={{color: color.secondary}}>Opening a hosted workspace is not available in this build.</Text>
+      <Text style={{color: color.secondary}}>Open the machine once it is running. Its first account sign-in is separate from this device.</Text>
       <Button label="Create hosted machine" disabled={disabled || !hosting?.fresh || !!hosting.pending}
         onPress={() => {void act({action: 'machines-create', id: identity(), profileRevision: data.profile!.revision})}} />
     </> : data && <Text style={{color: color.secondary}}>New hosted machines are not currently available on this Cloud server.</Text>}

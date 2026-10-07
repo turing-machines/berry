@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict'
+import {randomUUID} from 'node:crypto'
+import {test} from 'node:test'
+import {setTimeout as delay} from 'node:timers/promises'
+import {Api, ApiError} from '../clients/shared/api.ts'
+import {connection, hostedConnection} from '../clients/shared/connection.ts'
+
+const scope = {origin: 'https://cloud.example.test', accountId: randomUUID(), machineId: randomUUID()}
+const access = (expiresAt = Date.now() + 299_000, token = 'bha1.controlled.opening') => ({contract: 'berry-hosted-connection-v1', ...scope, token, expiresAt})
+const signal = () => AbortSignal.timeout(10_000)
+
+test('hosted connections admit only the original mount and bounded credential profile', () => {
+  const original = hostedConnection(access(), scope)
+  assert.deepEqual(connection(original), original)
+  assert.equal(original.sameHost, false)
+  for (const value of [{...original, sameHost: true}, {...original, url: scope.origin}, {...original, url: original.url + '/'},
+    {...original, url: original.url + '?token=leak'}, {...original, url: 'https://user:password@cloud.example.test/api/machines/' + scope.machineId},
+    {...original, url: original.url!.replace(scope.machineId, randomUUID())}, {...original, token: 'human-signed-session'},
+    {...original, hosted: {...original.hosted, extra: true}}]) assert.throws(() => connection(value))
+  assert.throws(() => hostedConnection({...access(), accountId: randomUUID()}, scope))
+  assert.throws(() => connection({url: original.url, token: 'a'.repeat(32)}))
+  assert.deepEqual(connection({url: 'https://machine.example.test', token: 'a'.repeat(32)}), {url: 'https://machine.example.test', token: 'a'.repeat(32)})
+})
+
+test('renewal uses one private account action and replaces only the original mounted transport credential', async () => {
+  const calls: {url: string; authorization: string | null; body: unknown}[] = [], replacement = access(Date.now() + 299_000, 'bha1.controlled.host-session')
+  const api = new Api(hostedConnection(access(), scope), async (url, init) => {
+    assert.equal(init?.credentials, 'omit'); assert.equal(init?.redirect, 'error')
+    calls.push({url: String(url), authorization: new Headers(init?.headers).get('authorization'), body: init?.body ? JSON.parse(String(init.body)) : null})
+    await delay(5)
+    return Response.json(init?.method === 'POST' ? replacement : {ready: true})
+  })
+  const [a, b] = await Promise.all([api.renewHosted(signal()), api.renewHosted(signal())])
+  assert.equal(a, b); assert.equal(calls.length, 1)
+  assert.deepEqual(calls[0], {url: api.url + '/resources/account', authorization: 'Bearer bha1.controlled.opening', body: {action: 'machine-access', id: scope.machineId}})
+  assert.equal(api.connection.token, replacement.token)
+  await api.resource('account', signal())
+  assert.equal(calls[1]!.authorization, 'Bearer ' + replacement.token)
+})
+
+test('expired transport cannot send observations, renewal or a mutation', async () => {
+  let requests = 0
+  const api = new Api(hostedConnection(access(Date.now() + 20), scope), async () => {requests++; return Response.json({})})
+  await delay(30)
+  for (const use of [() => api.resource('account', signal()), () => api.resource('account', signal(), {action: 'signin'}), () => api.renewHosted(signal())]) {
+    await assert.rejects(use, e => e instanceof ApiError && e.status === 401)
+  }
+  assert.equal(requests, 0)
+})
+
+test('foreign or lost renewal never changes the credential or repeats the private POST', async () => {
+  for (const kind of ['foreign', 'lost', 'cancelled']) {
+    const original = hostedConnection(access(), scope), cancel = new AbortController()
+    let requests = 0
+    const api = new Api(original, async () => {
+      requests++
+      if (kind === 'lost') throw new TypeError('Response lost after issuance')
+      if (kind === 'cancelled') cancel.abort(new Error('View closed'))
+      return Response.json({...access(), ...(kind === 'foreign' ? {machineId: randomUUID()} : {})})
+    })
+    await assert.rejects(api.renewHosted(cancel.signal))
+    assert.deepEqual(api.connection, original); assert.equal(requests, 1)
+  }
+})

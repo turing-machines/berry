@@ -1,5 +1,5 @@
 import { createParser } from 'eventsource-parser'
-import {connection as readConnection, type Connection} from './connection.ts'
+import {connection as readConnection, hostedConnection, type Connection} from './connection.ts'
 export type {Connection} from './connection.ts'
 import type { Json } from '../../machine/memory/value.ts'
 import {parse, immutable, readMachineInfo, readInstances, readExecutionStatus, readHistoryPage, readPage, readObservation,
@@ -41,7 +41,9 @@ export class TransportError extends Error {
 export class Api {
   readonly url: string
   readonly sameHost: boolean
-  readonly #token: string
+  #settings: Connection
+  #deadline: number
+  #renewing: Promise<Connection> | undefined
   readonly #fetch: typeof fetch
   readonly #poll: boolean
 
@@ -49,19 +51,45 @@ export class Api {
     const settings = readConnection(connection)
     this.url = settings.url
     this.sameHost = settings.sameHost === true
-    this.#token = settings.token
+    this.#settings = settings
+    this.#deadline = settings.hosted ? performance.now() + settings.hosted.expiresAt - Date.now() : Infinity
     this.#fetch = request
-    this.#poll = observation === 'poll'
+    this.#poll = !!settings.hosted || observation === 'poll'
+  }
+
+  get connection(): Connection {return this.#settings}
+
+  /** The hosted machine issues access from its own saved human session. The
+   * client keeps only this bounded transport credential, never a refresh key. */
+  async renewHosted(signal: AbortSignal): Promise<Connection> {
+    if (!this.#settings.hosted) return this.#settings
+    if (this.#renewing) return this.#renewing
+    const original = this.#settings, scope = original.hosted!
+    const pending = (async () => {
+      const result = await this.#json('/resources/account', signal, {action: 'machine-access', id: scope.machineId})
+      signal.throwIfAborted()
+      const next = hostedConnection(result, {origin: new URL(original.url).origin, accountId: scope.accountId, machineId: scope.machineId})
+      if (next.hosted!.expiresAt <= Date.now() + 60_000 || next.hosted!.expiresAt > Date.now() + 300_000) throw new Error('Hosted sign-in is ending; reopen this machine from your account')
+      this.#settings = next
+      this.#deadline = performance.now() + next.hosted!.expiresAt - Date.now()
+      return next
+    })()
+    this.#renewing = pending
+    try {return await pending} finally {if (this.#renewing === pending) this.#renewing = undefined}
   }
 
   async #request(path: string, signal: AbortSignal, body?: Json, bundle?: Uint8Array): Promise<Response> {
+    signal.throwIfAborted()
+    if (this.#settings.hosted && (performance.now() >= this.#deadline || Date.now() >= this.#settings.hosted.expiresAt)) {
+      throw new ApiError(401, 'Hosted access expired. Reopen this machine from your account; inspect pending work before submitting it again.')
+    }
     const text = bundle === undefined ? body === undefined ? undefined : JSON.stringify(body) : new TextDecoder('utf-8', {fatal: true}).decode(bundle)
     if (bundle === undefined && text && new TextEncoder().encode(text).length > 8_388_608) throw new Error('Message exceeds the machine request limit')
     const method = text === undefined ? 'GET' : 'POST'
     let response: Response
     try { response = await this.#fetch(this.url + path, {
       method: text === undefined ? 'GET' : 'POST', signal, credentials: 'omit', redirect: 'error',
-      headers: { authorization: `Bearer ${this.#token}`, ...(text === undefined ? {} : { 'content-type': 'application/json' }) },
+      headers: { authorization: `Bearer ${this.#settings.token}`, ...(text === undefined ? {} : { 'content-type': 'application/json' }) },
       ...(text === undefined ? {} : { body: text }),
     }) } catch (error) {
       signal.throwIfAborted()

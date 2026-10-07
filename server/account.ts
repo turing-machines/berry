@@ -21,7 +21,7 @@ export type Account = {contract: 'berry-cloud-account-v1'; origin: string; phase
   hosted?: HostedAccount;
   machineId?: string; server?: {version: number; origin: string; reopenRequired: boolean; choices: {label: string; origin: string}[]};
   access: {until: number} | null;
-  feedback?: 'info' | 'success' | 'error'; email?: string | null; verifiedAt?: string | null; profile?: {name: string; email: string} | null;
+  feedback?: 'info' | 'success' | 'error'; accountId?: string | null; email?: string | null; verifiedAt?: string | null; profile?: {name: string; email: string} | null;
   quotas?: {unit: string; available: string; reserved: string; charged: string}[];
   models?: {available: number; applied: number; reopenRequired: boolean};
   periods?: {offerRevision: string; startsAt: string; endsAt: string}[];
@@ -55,7 +55,7 @@ export function readAccount(value: unknown): Account {
     const profile = record(item.profile, 'account profile')
     if (typeof profile.name !== 'string' || typeof profile.email !== 'string') throw new Error('Invalid account profile')
   }
-  for (const key of ['machineId', 'email', 'verifiedAt']) if (item[key] != null && typeof item[key] !== 'string') throw new Error('Invalid account identity')
+  for (const key of ['accountId', 'machineId', 'email', 'verifiedAt']) if (item[key] != null && typeof item[key] !== 'string') throw new Error('Invalid account identity')
   if (item.feedback !== undefined && !['info', 'success', 'error'].includes(String(item.feedback))) throw new Error('Invalid account feedback')
   if (item.models !== undefined) {
     const models = record(item.models, 'account model status')

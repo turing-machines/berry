@@ -12,6 +12,10 @@ export function AccountGate({account, disconnect, apply}: {account: AccountContr
     <ScrollView testID="account-gate" style={{flex: 1}} keyboardShouldPersistTaps="handled"
       contentContainerStyle={{flexGrow: 1, justifyContent: 'center', paddingVertical: 56}}>
       <AccountEntry account={account} />
+      <View style={{alignItems: 'center', gap: 12, padding: 20}}>
+        {!!value.hosted && <Text style={{color: color.secondary}}>Sign in to this hosted machine with its owner's account. Your other machines keep their own sign-in.</Text>}
+        <Button label="Connect to another machine" onPress={disconnect} />
+      </View>
     </ScrollView>
   </AccountSettings>
   const signingOut = account.signingOut || value?.phase === 'disconnecting'

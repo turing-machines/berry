@@ -29,9 +29,11 @@ export class HostingPeer {
       const drop = this.drop; this.drop = false
       return {status: 202, body: this.wrongOwner ? {...machine, accountId: randomUUID()} : machine, drop}
     }
-    const path = /^\/api\/hosted-machines\/([^/]+)(\/desired)?$/.exec(url.pathname)
+    const path = /^\/api\/hosted-machines\/([^/]+)(\/desired|\/access)?$/.exec(url.pathname)
     const machine = this.machines.find(m => m.id === path?.[1])
     if (!machine) return {status: 404, body: {error: {code: 'absent', message: 'Hosted machine is absent'}}}
+    if (method === 'POST' && path?.[2] === '/access') return {status: 200, body: {contract: 'berry-hosted-connection-v1', origin: url.origin,
+      accountId: this.wrongOwner ? randomUUID() : this.accountId, machineId: machine.id, token: 'bha1.controlled.transport', expiresAt: Date.now() + 299_000}}
     if (method === 'PUT' && path?.[2]) {
       if (machine.revision !== input!.expectedRevision && !(machine.revision === String(BigInt(input!.expectedRevision!) + 1n) && machine.desired === input!.desired)) return refuse()
       const updated = {...machine, desired: input!.desired as 'running' | 'stopped', revision: String(BigInt(input!.expectedRevision!) + 1n)}

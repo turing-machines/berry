@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Switch, Text, TextInput, View } from 'react-native'
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
 import { Api, type Connection } from '../shared/api.ts'
+import {hostedConnection} from '../shared/connection.ts'
 import { Client } from './src/client.ts'
 import { environment } from './src/platform/environment'
 import type {Startup as StartupState} from './src/platform/contracts.ts'
@@ -32,11 +33,20 @@ function AuthorizedWorkspace({api, settings, account, target, disconnect, reconn
   useEffect(() => {
     const controller = new AbortController()
     let next: Client | undefined
+    let renewal: ReturnType<typeof setTimeout> | undefined
     setError('')
     void (async () => {
+      if (settings.hosted && (account.value?.hosted?.accountId !== settings.hosted.accountId
+        || account.value.hosted.machineId !== settings.hosted.machineId || account.value.hosted.origin !== new URL(settings.url).origin)) {
+        throw new Error('This connection did not reach its original hosted account and machine')
+      }
+      // Ordinary sign-in creates this machine's independent session. Replace
+      // the opening ticket before displaying its workspace or saving the view.
+      if (settings.hosted) await api.renewHosted(controller.signal)
       const info = await api.info(controller.signal), opening = target.current
       if (opening && (opening.machineId !== info.machineId || opening.generation !== info.generation)) throw new Error('Destination belongs to another machine or generation')
-      await environment.saveConnection(settings, {machineId: info.machineId, generation: info.generation})
+      const remember = () => environment.saveConnection(api.connection, {machineId: info.machineId, generation: info.generation})
+      await remember()
       controller.signal.throwIfAborted()
       next = new Client(api, environment.storage, environment.identity, environment.presentation.viewId, opening)
       current.current = next
@@ -47,8 +57,25 @@ function AuthorizedWorkspace({api, settings, account, target, disconnect, reconn
       if ((opening || target.current) && !next.snapshot().error) setPresented(value => value + 1)
       if (next.snapshot().status === 'connected' && !environment.presentation.dedicated) target.current = undefined
       setClient(next)
+      if (settings.hosted) {
+        const renew = () => {
+          renewal = setTimeout(() => {
+            void api.renewHosted(controller.signal).then(async () => {
+              controller.signal.throwIfAborted()
+              await remember()
+              controller.signal.throwIfAborted()
+              renew()
+            }).catch(error => {
+              if (controller.signal.aborted) return
+              next?.close(); current.current = undefined; setClient(undefined)
+              setError(error instanceof Error ? error.message : 'Hosted access could not be renewed. Reopen this machine from your account.')
+            })
+          }, Math.max(1, api.connection.hosted!.expiresAt - Date.now() - 60_000))
+        }
+        renew()
+      }
     })().catch(error => {if (!controller.signal.aborted) setError(error instanceof Error ? error.message : 'Your machine could not be opened')})
-    return () => {controller.abort(); next?.close(); current.current = undefined}
+    return () => {controller.abort(); clearTimeout(renewal); next?.close(); current.current = undefined}
   }, [api, settings, target, attempt])
   if (!client) return <View style={{flex: 1, justifyContent: 'center', alignItems: 'center', padding: 28, gap: 18}}>
     <Text style={{color: color.ink}}>{error || 'Opening your machine…'}</Text>
@@ -56,7 +83,14 @@ function AuthorizedWorkspace({api, settings, account, target, disconnect, reconn
     {!!error && <Button label="Connect to another machine" onPress={disconnect} />}
   </View>
   return <Workspace client={client} api={api} account={account} environment={environment} presented={presented} disconnect={disconnect}
-    {...(environment.local ? {reopen: async () => {
+    openHosted={async id => {
+      const scope = account.value
+      if (!scope?.accountId) throw new Error('Sign in before opening a hosted machine')
+      const result = await account.act({action: 'machine-access', id})
+      if (current.current !== client) return
+      await reconnect(hostedConnection(result, {origin: scope.origin, accountId: scope.accountId, machineId: id}))
+    }}
+    {...(environment.local && api.sameHost ? {reopen: async () => {
       const id = current.current?.snapshot().machineId
       if (!id) throw new Error('The connected machine identity is unavailable')
       await reconnect(await environment.local!.reopen(id))
@@ -69,7 +103,7 @@ function AccountClient({api, settings, disconnect, reconnect}: {api: Api; settin
   useEffect(() => environment.onResume(() => {void account.act({action: 'session'})}), [account.act])
   useEffect(() => {if (!account.authenticated) environment.presentation.title?.('Sign in to Berry')}, [account.authenticated])
   return account.authenticated ? <AuthorizedWorkspace api={api} settings={settings} account={account} target={target} disconnect={disconnect} reconnect={reconnect} />
-    : <AccountGate account={account} disconnect={disconnect} apply={environment.local ? async () => {
+    : <AccountGate account={account} disconnect={disconnect} apply={environment.local && api.sameHost ? async () => {
       const id = account.value?.machineId
       if (!id) throw new Error('The connected machine identity is unavailable')
       await reconnect(await environment.local!.reopen(id))

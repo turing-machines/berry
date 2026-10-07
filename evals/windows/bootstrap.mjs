@@ -5,7 +5,17 @@ import {createRequire, registerHooks} from 'node:module'
 // Resolve only package imports against the recorded, read-only dependency root.
 const config = JSON.parse(readFileSync(process.argv[2], 'utf8'))
 const dependencies = createRequire(config.dependencies)
+// This workspace package is captured with the subject. Resolve its own exports
+// before installing hooks, instead of following the host's Unix package link or
+// accidentally importing mutable code from outside the sealed snapshot.
+const cloudManifest = new URL('../../cloud/client/package.json', import.meta.url)
+const cloudRequire = createRequire(cloudManifest), cloud = JSON.parse(readFileSync(cloudManifest, 'utf8'))
+const captured = new Map(Object.keys(cloud.exports).map(key => {
+  const specifier = cloud.name + key.slice(1)
+  return [specifier, pathToFileURL(cloudRequire.resolve(specifier)).href]
+}))
 registerHooks({resolve(specifier, context, next) {
+  if (captured.has(specifier)) return next(captured.get(specifier), context)
   try {return next(specifier, context)} catch (error) {
     if (error.code !== 'ERR_MODULE_NOT_FOUND' || specifier.startsWith('.') || specifier.startsWith('/') || specifier.includes(':')) throw error
     return next(pathToFileURL(dependencies.resolve(specifier)).href, context)

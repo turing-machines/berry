@@ -1,6 +1,6 @@
 import {randomBytes, randomUUID} from 'node:crypto'
 import {GatewayClient, readModelProfile, type ModelProfile} from '@berry/cloud-client/gateway'
-import {readMachine, readMachinePage, readHosting, readHostedMachine, readHostedAccount} from '@berry/cloud-client/machines'
+import {readMachine, readMachinePage, readHosting, readHostedMachine, readHostedAccount, readHostedConnection} from '@berry/cloud-client/machines'
 import type {HostedAccount, HostedMachine, HostingOffer, Machine as CloudMachine} from '@berry/cloud-client/machines'
 import {readMailDirectory, readMailbox, readMailboxAccess, readMailActivity, type MailActivity, type MailDirectory} from '@berry/cloud-client/mailboxes'
 import type {CredentialStoreSelection, ManagedCredential, ManagedCredentials, SecretsSnapshot} from '../machine/secrets.ts'
@@ -393,6 +393,20 @@ export class CloudAccount implements HostChannel, ModelProvider {
       throw new CloudFailure(response.status, detail)
     }
     return responseBody(response, path.startsWith('/api/mailboxes') ? 524288 : 262144)
+  }
+
+  async #machineAccess(input: Record<string, Json>, signal: AbortSignal): Promise<Json> {
+    if (!hasKeys(input, ['action', 'id']) || !uuid(input.id)) throw new ConnectionRefusal('Select the original hosted machine')
+    await this.#assertServer()
+    const held = await this.#load(), identity = (await this.#identity()).value
+    if (!held?.value.session || held.value.disconnecting || !identity.accountId) throw new ConnectionRefusal('Sign in before opening a hosted machine')
+    if (this.#hosted && input.id !== this.#hosted.machineId) throw new ConnectionRefusal('This hosted connection can issue access only to its own machine')
+    const result = readHostedConnection(await this.#request(`/api/hosted-machines/${input.id}/access`, held.value.session, 'POST', {}, held.observed),
+      {origin: this.#origin, accountId: identity.accountId, machineId: input.id})
+    signal.throwIfAborted(); this.#stop.signal.throwIfAborted()
+    const current = await this.#load()
+    if (current?.observed.version !== held.observed.version || current?.value.disconnecting) throw new ConnectionRefusal('Account custody changed before opening the machine')
+    return result
   }
 
   async #refreshHosting(after: string | null = null, selected = this.#hosting?.selected?.id): Promise<void> {
@@ -824,6 +838,10 @@ export class CloudAccount implements HostChannel, ModelProvider {
   async send(input: Json, signal: AbortSignal): Promise<Json> {
     signal.throwIfAborted(); this.#stop.signal.throwIfAborted()
     if (!isObject(input) || typeof input.action !== 'string') throw new ConnectionRefusal('Select a Cloud connection action')
+    // Transport renewal changes no machine account state. It must not lose the
+    // workspace merely because an ordinary account action is in flight. Custody
+    // is rechecked before dispatch and publication, including concurrent logout.
+    if (input.action === 'machine-access') return this.#machineAccess(input, signal)
     if (this.#busy) throw new ConnectionRefusal('Wait for the current account action')
     if (input.action === 'select-server') {
       if (!hasKeys(input, ['action', 'origin', 'version']) || typeof input.origin !== 'string' || !Number.isSafeInteger(input.version)

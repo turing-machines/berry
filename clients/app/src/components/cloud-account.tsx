@@ -19,8 +19,8 @@ function price(offer: Offer['offer']) {
 }
 
 /** One account screen for all clients. The authenticated transport owns sessions. */
-export function CloudAccount({account, environment, apply}: {account: AccountController; environment: Pick<Environment, 'identity'>;
-  apply?(): Promise<void>; secrets(): void}) {
+export function CloudAccount({account, environment, apply, openHosted}: {account: AccountController; environment: Pick<Environment, 'identity'>;
+  apply?(): Promise<void>; secrets(): void; openHosted?(id: string): Promise<void>}) {
   const {color} = useTheme(), {value, act, disabled} = account
   const connected = value?.phase === 'connected'
   const [name, setName] = useState(''), [error, setError] = useState(''), [payment, setPayment] = useState<PaymentDetails>()
@@ -51,7 +51,7 @@ export function CloudAccount({account, environment, apply}: {account: AccountCon
         {field('Profile name', name, setName)}
         <Button label="Save profile" disabled={disabled || name === value.profile?.name} onPress={() => {void act({action: 'profile', name})}} />
         <AccountMail account={account} identity={environment.identity} />
-        <AccountMachines account={account} identity={environment.identity} />
+      <AccountMachines account={account} identity={environment.identity} {...(openHosted ? {openHosted} : {})} />
         <Text accessibilityRole="header" style={{color: color.ink, fontSize: 20, fontWeight: '600'}}>Usage</Text>
         {!value.quotas?.length && <Text style={{color: color.secondary}}>No active allowance yet. Refresh or check your plan below.</Text>}
         {value.quotas?.map((item, index) => <Text key={index} style={{color: color.ink}}>{BigInt(item.available).toLocaleString()} {item.unit} available · {BigInt(item.charged).toLocaleString()} used · {BigInt(item.reserved).toLocaleString()} reserved</Text>)}
