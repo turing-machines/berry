@@ -1,14 +1,20 @@
 import {scenario} from '../scenario.ts'
 import {DesktopDriver} from '../drivers/desktop.ts'
 
-export default scenario({id: 'cloud-account', version: '2', boundary: 'desktop', modelMode: 'none', timeoutMs: 240000,
-  description: 'Open the built-in account, validate shared RN forms without external dispatch, and retain account identity across packaged desktop reopening.',
+export default scenario({id: 'cloud-account', version: '8', boundary: 'desktop', modelMode: 'none', timeoutMs: 480000,
+  description: 'Require sign-in before loading the packaged workspace, including independent windows, restart, revocation, uncertain logout and the complete email lifecycle with retained data.',
   evidenceBytes: 33554432,
-  async run(context) {const desktop = await DesktopDriver.open(context, {credentials: []}); await desktop.run('evals/journeys/cloud-account.ts')},
-  graders: [{id: 'native-account-management', version: '2', required: true, async assess(evidence) {
-    const value = await evidence.json<{builtIn: boolean; nativeForms: boolean; noBrowserHandoff: boolean; retained: boolean}>('desktop/result')
-    return {status: Object.values(value).every(item => item === true) ? 'pass' : 'fail',
-      explanation: 'Packaged built-in RN forms and retained identity are checked without opening a browser or creating a live account. Controlled API tests cover sign-in and custody separately; this does not prove live payment or billed inference.',
-      evidence: ['desktop/result', 'desktop/signed-out', 'desktop/reopened', 'desktop/account.png', 'desktop/history.bundle']}
+  async run(context) {const desktop = await DesktopDriver.open(context); await desktop.run('evals/journeys/cloud-account.ts')},
+  graders: [{id: 'native-account-management', version: '8', required: true, async assess(evidence) {
+    const value = await evidence.json<Record<string, boolean | string>>('desktop/result')
+    const checks = ['builtIn', 'nativeForms', 'avatar', 'keyboard', 'signup', 'verification', 'signIn', 'profile', 'uncertainLogout', 'repeatLogin', 'reset', 'retained', 'noHostedAllocation', 'socialUnavailable',
+      'loginRequired', 'noProtectedFetch', 'independentWindow', 'deepLinkLocked', 'logoutHides', 'revokedSession', 'draftRetained',
+      'serverSelection', 'devCloudPreset', 'originIsolation', 'returnToServer', 'developerSettings',
+      'machineResetKeepsAccount', 'machineResetKeepsSession', 'machineResetKeepsEnrollment', 'machineResetKeepsConnections', 'homeReadyWithoutEnvironment', 'temporaryCloudLoss', 'automaticSessionRecovery',
+      'compactHeader', 'contextualMenu', 'menuKeyboard', 'narrowMenu', 'clientTransportLoss']
+    return {status: checks.every(key => value[key] === true) && value.service === 'controlled-http-fixture' ? 'pass' : 'fail',
+      explanation: 'The actual packaged client and machine use a controlled HTTP account peer. Email-link completion is supplied by that fixture; this is not Better Auth, real email delivery, social OAuth, payment or inference acceptance.',
+      evidence: ['desktop/result', 'desktop/reopened', 'desktop/welcome.png', 'desktop/welcome-narrow.png', 'desktop/connected.png', 'desktop/account-menu.png',
+        'desktop/account-interrupted.png', 'desktop/agent-menu.png', 'desktop/agent-menu-narrow.png', 'desktop/history.bundle']}
   }}],
 })

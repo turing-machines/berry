@@ -99,14 +99,17 @@ else {
       try {presentations.trusted(event); event.sender.send('machine:status', machine.startup)}
       catch (error) {console.error('Rejected observation:', error.message)}
     })
-    ipcMain.handle('machine:connect', event => {presentations.trusted(event); return local(() => machine.ensure())})
+    ipcMain.handle('machine:connect', event => {
+      const view = presentations.trusted(event)
+      return local(async () => {const connection = await machine.ensure(); view.connection = connection; return connection})
+    })
     ipcMain.handle('view:connection', async event => {
       const view = presentations.trusted(event)
       if (view.connection || !view.target) return view.connection
       // A cold link starts the local backend only if its retained identity matches.
       try {
         const saved = JSON.parse(await readFile(join(directory, 'machine', 'connection.json'), 'utf8'))
-        if (saved.machineId === view.target.machineId) return machine.ensure()
+        if (saved.machineId === view.target.machineId) {const connection = await machine.ensure(); view.connection = connection; return connection}
       } catch (error) {if (error.code !== 'ENOENT') throw error}
       return null
     })
@@ -157,8 +160,10 @@ else {
     ipcMain.handle('browser:present', (event, bounds) => {const view = presentations.trusted(event); browser.present(bounds, view.window)})
     ipcMain.handle('machine:reopen', (event, machineId) => {
       const view = presentations.trusted(event)
-      if (view.identity?.machineId !== machineId) throw new Error('Reopen belongs to another machine')
-      return local(() => machine.reopen(machineId))
+      // The host-issued local connection also identifies a signed-out window;
+      // account setup must not read the protected workspace to reopen its host.
+      if (!machine.owns(view.connection, machineId)) throw new Error('Reopen belongs to another machine')
+      return local(async () => {const connection = await machine.reopen(machineId); view.connection = connection; return connection})
     })
     resident = new Resident({app, window, Tray, Menu, machine, icon: icon.resize({width: process.platform === 'darwin' ? 18 : 32}),
       present: () => presentations.create(undefined),

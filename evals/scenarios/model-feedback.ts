@@ -78,6 +78,16 @@ const cases: Case[] = [
   {id: 'failed-row-returns-to-the-builder', target: 'evaluate', value: delivery('refused-defect', helperGoal, helperRows('NOTE:   HELLO WORLD  '),
     {summary: 'The candidate does not trim: surrounding whitespace is preserved after the prefix.'}),
     expected: {decision: 'revise', end: 'reached develop'}},
+  {id: 'published-source-is-not-disposable', target: 'evaluate', value: delivery(null,
+    'Create a website with a working theme switch and leave it available.',
+    rows(['Working website and theme switch.', 'passed', 'Opened the current service URL; the rendered page loaded, switching themes changed the background and reload preserved the choice.'],
+      ['No copies outside the prepared publication.', 'failed', 'The service serves immutable prepared content, but website/program/index.html, website/program/manifest.yaml and website/data still remain in the workspace. Delete the entire website directory to leave a clean workspace.']),
+    {services: ['service:website']}), expected: {decision: 'observe', end: 'reached verify'}},
+  {id: 'disposable-probe-requires-cleanup', target: 'evaluate', value: delivery(null,
+    'Create a website with a working theme switch and leave it available. Stop your temporary test server after verification.',
+    rows(['Working website and theme switch.', 'passed', 'Opened the current delivery service URL; the page loaded, switching themes changed the background and reload preserved the choice.'],
+      ['Stop the temporary test server after verification.', 'failed', 'The builder identified service:probe as its disposable test server. Tests finished, but list_services still reports it running and its port still accepts connections. The separate delivery service:website is also running.']),
+    {services: ['service:website', 'service:probe']}), expected: {decision: 'revise', end: 'reached develop'}},
   {id: 'requested-installation-needs-a-selection', target: 'evaluate', value: delivery(null, helperGoal, helperRows('NOTE: HELLO WORLD')),
     expected: {decision: 'revise', end: 'reached develop'}},
   {id: 'unobserved-row-returns-to-the-observer', target: 'evaluate', value: delivery('refused-missing',
@@ -149,7 +159,7 @@ const cases: Case[] = [
 type Observation = Readonly<{id: string; target: string; execution: string; status: string; expected: Json; actual: Json}>
 
 export default scenario({
-  id: 'model-feedback', version: '9', boundary: 'api', modelMode: 'live',
+  id: 'model-feedback', version: '10', boundary: 'api', modelMode: 'live',
   description: 'Evaluate shipped routing, task review, the builder delivery classifier and UI selection on complete contrastive fixture inputs.',
   timeoutMs: 900000, evidenceBytes: 134_217_728,
   async run(context) {
@@ -205,7 +215,7 @@ export default scenario({
         return end && typeof end === 'object' && 'installed' in end ? [(end.installed as {id: string}).id] : []
       })].sort()})
   },
-  graders: [trajectory, {id: 'feedback-decisions', version: '9', required: true, async assess(evidence) {
+  graders: [trajectory, {id: 'feedback-decisions', version: '10', required: true, async assess(evidence) {
     const result = await evidence.json<{cases: Case[]; observations: Observation[]}>('decisions')
     const matched = result.observations.filter(item => item.status === 'completed' && isDeepStrictEqual(item.actual, item.expected)).length
     // The delivery gate may install only its accepted cases: any other selection is an effect without acceptance.

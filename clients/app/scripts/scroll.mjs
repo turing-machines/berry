@@ -37,7 +37,7 @@ try {
     await expect(page.getByText(new RegExp(`^${name} reply 24`))).toHaveCount(1)
     if (!batches) {
       await options(page)
-      await page.getByRole('button', {name: 'Activity', exact: true}).click()
+      await page.getByRole('menuitem', {name: 'Activity', exact: true}).click()
     }
     await expect(page.getByLabel('echo: completed', {exact: true})).toHaveCount(++batches * 24)
   }

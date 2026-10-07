@@ -9,6 +9,7 @@ import type {ComponentProfile} from '../components/profile.ts'
 import type {MachinePermissions, PermissionSelection} from '../machine/permissions.ts'
 import {acquireComponent} from '../components/package.ts'
 import {hasKeys, isObject} from '../utils/object.ts'
+import {developmentNames} from './development.ts'
 
 // The authenticated administration adapter uses the machine's one installation
 // owner. Selecting infrastructure never grants its operations to an agent.
@@ -73,10 +74,12 @@ export class ComponentAdministration implements HostChannel {
       // instead of claiming that a matching family or schema proves compatibility.
       const uncertain = observations.some(item => item.providers?.length)
         || check.affected.some(item => !item.capabilities.length)
-      const preparations = this.#machine.installations.filter(item => uncertain || item.installation.bindings.some(target => capabilities.has(target.id)))
+      const preparations = this.#machine.installations.filter(item => uncertain
+        || item.installation.bindings.some(target => capabilities.has(target.id) || developmentNames.includes(target.id)))
       const applications = this.#machine.selections.flatMap(item => {
         const prepared = preparations.find(prepared => prepared.root === item.preparation)
-        return prepared ? [{id: item.id, preparation: prepared.root, uncertain,
+        return prepared ? [{id: item.id, preparation: prepared.root,
+          uncertain: uncertain || prepared.installation.bindings.some(target => developmentNames.includes(target.id)),
           capabilities: prepared.installation.bindings.filter(target => capabilities.has(target.id)).map(target => target.id)}] : []
       })
       conditions.push(...check.update.conditions)

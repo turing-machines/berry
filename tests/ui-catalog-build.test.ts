@@ -13,7 +13,7 @@ test('UI catalog bytes depend on declared renderer sources rather than unrelated
   for (const variant of ['clean', 'unrelated-source']) {
     const root = join(directory, variant), kit = join(root, 'clients/ui-kit')
     await mkdir(kit, {recursive: true})
-    for (const name of ['build.mjs', 'catalog.mjs', 'client.jsx', 'stream.mjs', 'style.css'])
+    for (const name of ['build.mjs', 'catalog.mjs', 'client.jsx', 'stream.mjs', 'style.css', 'diagram.mjs'])
       await copyFile(resolve('clients/ui-kit', name), join(kit, name))
     await symlink(await realpath('clients/ui-kit/node_modules'), join(kit, 'node_modules'), 'junction')
     if (variant === 'unrelated-source') await writeFile(join(kit, 'unrelated.jsx'),

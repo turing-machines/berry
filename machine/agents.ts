@@ -7,10 +7,12 @@ import { isObject } from '../utils/object.ts'
 import { reference } from './memory/memory.ts'
 import type { AgentDeclaration } from './package.ts'
 import {retainedExports} from './installations.ts'
+import {reviewUpdate, requireUpdateReview} from './updates.ts'
+import {validateInput} from './control/tool-definition.ts'
 
 type PublicEntry = Readonly<{ target: string; permissions: readonly string[]; conversation?: true; origin?: Json }>
 export const agentId = (installation: string, name: string): string => `installation:${address([installation, name]).slice(7)}`
-type ListedEntry = PublicEntry & AgentDeclaration & Readonly<{name: string; origin: Json; available: boolean; reason?: string; selection: Machine['selections'][number]}>
+type ListedEntry = PublicEntry & AgentDeclaration & Readonly<{name: string; origin: Json; available: boolean; acceptsEmptyInput: boolean; reason?: string; selection: Machine['selections'][number]}>
 export type Configuration = Readonly<{
   entry?: PublicEntry | undefined
   entrySelection?: Readonly<{id: string; agent?: string}> | undefined
@@ -79,8 +81,11 @@ export class Agents {
       const {installation, available, reason} = selected
       for (const [name, agent] of Object.entries(selected.agents)) {
         const entry = installation.exports.find(entry => entry.name === agent.entry)!
+        const binding = installation.bindings.find(binding => binding.id === entry.target)!
+        let acceptsEmptyInput = false
+        try {validateInput(binding.definition, undefined); acceptsEmptyInput = true} catch { /* The declared input requires an explicit value. */ }
         entries.set(agentId(selection.id, name), {...entry, ...agent, name, selection,
-          origin: {preparation: reference(selected.root), agent: name, selection: selection.id}, available,
+          origin: {preparation: reference(selected.root), agent: name, selection: selection.id}, available, acceptsEmptyInput,
           ...(reason === undefined ? {} : { reason })})
       }
     }
@@ -102,6 +107,7 @@ export class Agents {
       return { id, target: entry.target, name: entry.name, title: entry.title, description: entry.description,
         ...(entry.selection ? {selection: entry.selection} : {}),
         available: entry.available, ...(entry.reason === undefined ? {} : { reason: entry.reason }),
+        ...(!entry.conversation ? {acceptsEmptyInput: entry.acceptsEmptyInput} : {}),
         conversation: entry.conversation === true, ...(executionId ? { executionId, instanceId: this.#machine.queries.first(executionId) } : {}) }
     })
   }
@@ -117,6 +123,8 @@ export class Agents {
   }
 
   #retained(initial: ExecutionView) {
+    const inherited = this.#machine.executionOrigin(initial.id)
+    if (inherited !== undefined) initial = {...initial, origin: inherited}
     const target = initial.target.id, origin = initial.origin
     const retained = retainedExports(this.#machine.installations, initial)[0]
     if (retained) {
@@ -129,14 +137,14 @@ export class Agents {
     if (origin !== undefined) return
     const configured = this.#configuration.entry?.target === target ? this.#configuration.entry : undefined
     return configured ? {...configured, permissions: initial.permissions, ...initial.target.definition,
-      available: this.#machine.targets.some(item => address(item) === address(initial.target))} : undefined
+      available: this.#machine.hasTarget(initial.target)} : undefined
   }
 
   instance(id: string) {
     const initial = this.#machine.inspect(id)
-    const entry = this.#retained(initial)
     if (!this.#opened(initial)) throw new Error('Unknown public agent instance')
     const execution = this.#machine.inspect(this.#machine.queries.latest(id))
+    const entry = this.#retained(execution)
     const definition = entry ?? initial.target.definition
     const available = entry?.available === true
     const continuable = available && this.#machine.canResume(execution.id)
@@ -190,6 +198,14 @@ export class Agents {
       .map(execution => this.describe(execution.id))) }
   }
 
+  async history(id: string, options: Parameters<Machine['queries']['messages']>[1] = {}, pending?: string) {
+    this.instance(id)
+    const execution = this.#machine.status(this.#machine.queries.latest(id))
+    const page = await this.#machine.queries.messages(id, options)
+    return {...page, execution,
+      ...(pending === undefined ? {} : {receipt: this.#machine.queries.inputReceipt(id, pending)})}
+  }
+
   #accepted(target: string) {
     const entry = this.#public().get(target)
     if (!entry) throw new Error('Unknown public agent')
@@ -225,10 +241,49 @@ export class Agents {
     return this.start(this.entry, input, requestId)
   }
   resume(id: string): Promise<string> {
-    const entry = this.#retained(this.#machine.inspect(this.#machine.queries.first(id)))
+    const entry = this.#retained(this.#machine.inspect(id))
     this.instance(this.#machine.queries.first(id))
     if (!entry || !this.#machine.canResume(id)) throw new Error('Instance does not support continuation')
     if (!entry.available) throw new Error('Agent is unavailable')
     return this.#machine.resume(id, this.#limits(), entry.permissions)
+  }
+
+  // Update connections for unchanged packaged code at a terminal boundary.
+  // The original instance and every accepted execution remain in History.
+  reviewContinuation(instanceId: string, executionId: string, preparation: string) {
+    const machine = this.#machine, state = machine.state
+    this.instance(instanceId)
+    const previous = machine.inspect(executionId), initial = machine.inspect(instanceId)
+    if (!state || machine.queries.first(executionId) !== instanceId || !previous.outcome
+      || previous.parentCallId !== null || !previous.target.port?.input) throw new Error('Stop the current response before updating this conversation')
+    const origin = initial.origin
+    if (!isObject(origin) || typeof origin.selection !== 'string' || typeof origin.agent !== 'string') throw new Error('Conversation has no retained public agent identity')
+    const selected = this.#public().get(agentId(origin.selection, origin.agent))
+    if (!selected?.available || !selected.conversation || selected.selection.preparation !== preparation) throw new Error('Select an available preparation of this same agent before updating the conversation')
+    const inherited = machine.executionOrigin(previous.id)
+    const before = retainedExports(machine.installations, {...previous, ...(inherited === undefined ? {} : {origin: inherited})})[0]
+    const after = machine.installations.find(item => item.root === preparation)!
+    if (!before || address(before.prepared.installation.package ?? null) !== address(after.installation.package ?? null)
+      || address(before.prepared.installation.composition) !== address(after.installation.composition)
+      || address(before.prepared.installation.permissions) !== address(after.installation.permissions)) {
+      throw new Error('This update supports connection changes for the same code and permissions; a code or permission migration requires its own compatibility review')
+    }
+    const target = after.installation.bindings.find(item => item.id === selected.target)!
+    if (!machine.hasTarget(target) || address(target.definition) !== address(previous.target.definition)
+      || address(target.port ?? null) !== address(previous.target.port ?? null)) throw new Error('The selected conversation contract is incompatible')
+    const next = machine.queries.latest(instanceId)
+    if (next !== executionId && machine.inspect(next).previousExecutionId !== executionId) throw new Error('Conversation advanced; review its latest execution')
+    const conditions = ['selected.installations', 'installations', 'machine.components', 'machine.permissions']
+      .map(namespace => ({namespace, version: state.version(namespace)}))
+    const request = {instanceId, executionId, preparation}
+    const evidence = {previous: address(previous), target, permissions: selected.permissions, origin: selected.origin}
+    return immutable({...request, target, permissions: selected.permissions, origin: selected.origin,
+      ...reviewUpdate({owner: 'execution', activation: 'continuation', machineId: machine.id, generation: machine.generation, conditions}, request, evidence)})
+  }
+
+  async updateContinuation(instanceId: string, executionId: string, preparation: string, review: string) {
+    const selected = this.reviewContinuation(instanceId, executionId, preparation)
+    requireUpdateReview(review, selected)
+    return this.#machine.updateContinuation(executionId, selected.target, selected.permissions, selected.origin, this.#limits(), selected.update.conditions)
   }
 }

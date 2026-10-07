@@ -1,5 +1,43 @@
 # Evaluation harness
 
+`cloud-private-network` grades two separate ordinary machines on the published
+private gVisor host network profile. Its explicit input pins a preloaded machine
+image, reviewed SSH identity/known-hosts paths, a private IPv4 `/24`, and the
+published Cloud host program as base64 with `runtimeSha256`. The program is
+retained as evidence, independently of the parent source snapshot; no private
+Cloud source import enters the machine. Run with `--resource eval-laptop`.
+The finite remote root owns its network, nftables tables, bounded disks,
+containers and independent expiry unit. It checks selected TCP/DNS/IPv6 denials,
+canonical authenticated owner reads and policy-loss fencing, retaining both full
+Histories. It does not qualify public egress, hostile packet fuzzing, rate-pressure
+fairness, account edge access, Fleet transport integration or resident density.
+The scenario accepts no live provider credential and performs no inference.
+
+`cloud-host-worker` version 4 grades the separately prepared private Cloud host
+fixture. In a frozen Berry Cloud source copy, run `node scripts/test.ts --host`
+with `BERRY_CLOUD_HOST_INPUT` pointing to reviewed SSH identity/known-hosts paths,
+the preloaded machine image digest and the public volume utility path. Its own
+PostgreSQL database and remote evaluation root are retained independently of the
+parent source snapshot. Pass the emitted `input.json` to `npm run eval -- run
+evals/scenarios/cloud-host-worker.ts --input /path/to/input.json --resource eval-laptop`.
+The finite peer pins source/driver/helper identities and starts no effects until
+the scenario's one request. Original reports and complete machine History are
+graded separately. The fixture independently queries Docker, loop mappings and
+mount state after both releases, including expiry by a separate systemd process.
+The fixture uses a real isolated mTLS control listener, verifies certificate
+admission and revocation, and retains Cloud capacity until trusted reconciliation
+of the original stop receipt. Version 4 copies the exact qualified Linux Node
+binary and six host files into its remote trial root, then supervises the actual
+host coordinator separately from expiry. Its mTLS connection reaches the isolated
+control listener through a pinned SSH reverse connection. The independent grader
+requires no database credential in the remote process environment, two runtimes
+on the retained disk, refused control after revocation and exact physical cleanup.
+This does not certify automated certificate issuance/rotation or general WAN
+deployment topology.
+This qualifies an offline host lifecycle, not a hosted account UI, network
+isolation, off-host recovery, reboot/daemon-hang recovery or profitable density.
+Use persistent private trial storage; regrading performs no external effects.
+
 `cloud-auth-mail` is an explicitly selected live Cloud notification witness.
 Its input specifies the public staging `origin`, an already reserved isolated
 `dev-witness-...` or `dev-berry-...` recipient `address`, its receiving `webhook`,
@@ -41,6 +79,14 @@ replays a webhook or changes provider settings; regrading never contacts Resend.
 Full letter evidence remains in the private trial. Sending, all customer account
 permissions and long-term provider retention are separate acceptance boundaries.
 
+`connection-update` configures a search credential in an isolated Windows profile,
+prepares the same installed code against that connection, and uses Agent options
+to continue the original Home. It checks the draft, original execution, permissions,
+single instance identity and restart, with no inference or search dispatch. Use a
+completed `--desktop` distribution and `--resource eval-laptop`, with
+`OPENROUTER_API_KEY=fixture-no-inference`. Only that fixture variable is imported.
+The native transcript and stale-review witness is `tests/agent-connection-update.test.ts`.
+
 `evals/scenarios/account-mail.ts` verifies Account → Email against a controlled
 HTTP peer in an isolated Windows profile. It checks rename/aliases, clipboard,
 Read/Send permissions, revocation, conflicting edits and exact pending-request
@@ -73,6 +119,154 @@ accounting/cancellation repairs, expanded long-work cases and validation limits.
 
 ## Run
 
+`audio-attachment` uses an isolated ordinary code composition, actual Chromium
+and native WebRTC, and the real Gemini SDK against a controlled WebSocket peer.
+Version 2 grades independent 440/660 Hz decoded waveforms, incremental input,
+playback before provider completion, prior Usage admission, exact child-call
+attachment provenance and joined owners. Input `profile: duplex` selects the
+buffered predecessor as a negative control that must fail streaming criteria.
+It does not use credentials or qualify real Gemini recognition, physical audio,
+automatic VAD, open-ended listening or WAN.
+Pass an input JSON object with `chromium` naming a cached executable visible in
+the evaluation filesystem (for example under repository `node_modules/.cache`).
+Run `npm run eval -- run evals/scenarios/audio-attachment.ts --input /tmp/input.json --resource eval-laptop`.
+
+Version 3 adds input `profile: live` for continuous Native prompt execution and
+interruption. The published call library must borrow its parent's audio, preserve
+input, cancel its own slow Tool and deliver independently decoded 660/880 Hz tones.
+Add `mode: dictation` for non-call prompt reuse without a Tool invocation.
+
+Version 4 adds `relay: true` for a nominated relay-to-relay path and `relay: loss`
+for termination after the evaluator stops its own TURN process. Provision coturn
+at `node_modules/.cache/berry-turn/usr/bin/turnserver` with its dependencies under
+`usr/lib/x86_64-linux-gnu` in that same cache directory. The current Linux witness
+uses Ubuntu coturn 4.5.2-3.1~ubuntu22.04.1, extracted without a system installation.
+Supply `relayAddress`, an IPv4 address actually assigned to this host. The driver
+starts only its own finite process, restricts relay peers to that address and
+records the binary digest, selected candidate types and joined termination.
+Both peers receive explicit evaluation-only TURN credentials. A browser offering
+only mDNS host candidates cannot qualify a relay-only endpoint; the witness never
+disables browser IP privacy or treats SDP acceptance as a connected transport.
+Use a host-interface address: the tested native/browser pair did not connect via
+a loopback-only allocation. Loss may first produce native concealed samples and
+end at the finite allowance; the grader distinguishes this from observed ICE
+failure. This is host-local UDP relay evidence, not WAN/NAT, TCP/TLS or a physical
+audio test. Retain sealed trial evidence and source snapshots outside volatile
+`/tmp`; regrading never starts coturn, audio or model inference.
+
+`gemini-audio` uses the same isolated Chromium/WebRTC driver and one real Gemini
+session, with the published dictation prompt and at most ten seconds of input.
+It imports only the existing Gemini credential. Provision the documented Google
+sample into `node_modules/.cache/berry-live-input/source.pcm` from
+`https://storage.googleapis.com/generativeai-downloads/data/hello_are_you_there.pcm`,
+then resample mono PCM16 from 16 kHz to 48 kHz as `speech.pcm` beside it. The trial
+retains the resampled bytes and hash. The filename is not a reference transcript.
+Run with the same Chromium input and `--resource eval-laptop`. Matching provider
+input/output transcripts qualify the live protocol path, not independent
+recognition accuracy. Original unknown cost remains unknown. Assessing a retained
+trial never replays inference. Physical audio and WAN remain outside this witness.
+
+`gemini-conversation` runs the published `berry/gemini-call@1` manifest with
+Chromium/native WebRTC and the official SDK against a controlled checkpoint peer.
+Input `{ "chromium": "/absolute/cached/chrome", "milliseconds": 1800000 }`
+requests the full 30-minute duration; `5000` supplies a short integration check.
+The controlled peer requests planned transitions at 1.8, 600 and 1,200 seconds
+of received input. The grader requires one original model/audio call, the exact
+input sample allowance, observed continuation, joined cleanup and separate
+unknown/provisional accounting. It uses a USD 5 estimated fixture threshold and
+no provider credential. Run with `--resource eval-laptop` in a persistent private
+trial root, for example `TMPDIR=$PWD/artifacts/e`.
+
+`gemini-conversation-live` version 3 uses that same published composition with
+the real configured Gemini credential and the speech sample described above.
+Its default duration is 15,000 ms; explicit `milliseconds` can request up to
+1,800,000. An observed GoAway requires a checkpoint continuation. Elapsed time
+alone does not prove the provider requested replacement; a trial without GoAway
+qualifies duration only, leaving real-provider transition acceptance unobserved.
+The controlled scenario independently requires actual replacements. Durations
+above 20 minutes use a USD 5 estimated fixture
+threshold; shorter runs use USD 1. Original unknown costs and provisional amounts
+remain separate. Long inputs predeclare independent speech stimuli at 0, 660 and
+1,260 seconds where at least 15 seconds remain; each requires a retained reply
+within its following minute. These stimuli never depend on a preceding model
+result, failure or replacement. Unexpected loss still blocks later budgeted dispatch.
+Neither duration option replays previous inference. Long runs retain hundreds of
+megabytes of original PCM and History, with a 768-MiB evidence allowance. Avoid
+competing timing/heavy workloads during qualification. Synthetic sample playback
+does not qualify physical sound or independent recognition quality; real checkpoint
+continuation does not prove lossless context or complete invoice reconciliation.
+
+`gemini-call-windows` uses the manifest-pinned desktop's actual
+`assemblies/gemini-call.yaml` through the normal machine boot and account boundary.
+Run it with `--desktop <distribution> --resource eval-laptop`. Default input
+`{"speech":"/absolute/retained/mono-48000-speech.pcm"}` substitutes only synthetic
+browser input and mutes the isolated renderer. It starts the public Voice Call
+agent, explicitly connects, waits for a real Gemini reply and presses End audio.
+It requires a configured Gemini credential and a USD 1 estimated fixture budget.
+The desktop bridge verifies that the selected assembly equals the packaged bytes;
+an explicit assembly cannot be combined with a model-evaluation profile.
+
+Input `{"physical":true}` is a participant-assisted alternative. Use it only
+when the participant is ready: the evaluator leaves Connect audio and End audio
+to that person and never automatically acquires a microphone. No synthetic media
+flags apply. The retained labels describe the selected browser track, not
+attested equipment identity. Its automatic grade observes IO, a retained reply
+and release; intelligibility, echo and actual hearing still require a separate
+participant report. This mode does not touch the user's installed profile.
+
+`cloud-account` version 8 checks mandatory client sign-in, the packaged round account control and email
+registration/sign-in/profile/sign-out/reset cycle against a controlled HTTP peer
+inside a separate Windows trial. It retains unknown logout and the original
+account/enrollment identities across restart. A signed-in machine reset must keep
+the same session, account, origin and enrollment without authentication or credential
+mutations, erase the original conversation/draft, and retain another account
+machine's directory entry. The Cloud selector is behind the top-right Developer
+settings gear, including the narrow layout and keyboard focus restoration.
+Controlled Cloud failure and renderer-network loss must retain the original
+verified session, avatar and Home draft; recovery must not sign in or rotate keys.
+The same journey checks the compact agent header, anchored command menu,
+keyboard navigation and narrow-screen containment. Narrow Chromium layout does
+not establish native Android or iOS accessibility.
+Email-link completion is supplied
+by the fixture; Cloud's actual Better Auth tests are separate. This journey sends
+no real email, creates no public account, allocates no hosted machine and performs
+no payment or model inference. Run it with a completed `--desktop` distribution
+and `--resource eval-laptop`, with `OPENROUTER_API_KEY=fixture-no-inference` to
+prepare retained conversations without inference. Signed-out reload and signup
+must make no protected machine reads; logout hides both main and independent
+windows, including after a deep-link window reload. Reauthentication preserves
+the Home identity and draft; resume detects a revoked session.
+It also selects the Dev Cloud preset without sending account requests there,
+reopens the same isolated machine and returns to the original controlled server.
+Cloud origin, custody and enrollment stay separate; Home and drafts stay retained.
+
+`client-ux` version 3 checks draft-only Home suggestions, Markdown/code/table presentation,
+a bounded virtualized 900-answer history with semantic reading restoration, and
+file installation of multi-agent, library and unavailable-capability bundles.
+It also saves an inline form through its admitted action and verifies that replay
+neither opens it automatically nor repeats that action. It uses controlled
+responses and explicit grants, with no paid inference.
+Local button and keyboard submissions leave restored bookmarks and reach the
+measured feed end; incoming output preserves deliberate reading. The latest
+button and asynchronous Mermaid layout also reach the actual bottom. Diagrams
+render offline in a sandbox, retain source/copy, expand and zoom, fit narrow
+windows, and leave malformed or incomplete source readable. The fixture checks
+that diagram links and remote image labels make no outgoing request. This is
+packaged Windows and narrow-web evidence, not physical mobile acceptance.
+File cards also retain original names, display extension-specific icons and size,
+and open the existing text preview with its download action.
+The 100/1,000/10,000 retained-message API measurements live in
+`tests/client-history.test.ts`; they are warmed reads, not cold-start benchmarks.
+
+DesktopSession starts a loopback account peer and selects it through State before
+the trial's first backend starts. Ordinary desktop journeys sign in through the
+real account channel using a verified fixture identity. The account journey uses
+`connectLocal(false)` and exercises the actual signup/verification/sign-in UI.
+The fixture has no runtime bypass flag and stays alive across trial restarts.
+It is closed with the trial and never touches the delivery machine's account.
+DesktopSession retains its allocated renderer port across restarts within one
+trial, preserving the browser storage origin as an installed desktop does.
+
 Use Node 24 and installed repository dependencies. Build the renderer artifacts
 once with `npm run ui:build` if they are absent. Run from this worktree's root.
 
@@ -103,9 +297,78 @@ counts and full machine History. Use the same fixture credential and `--desktop`
 as `preinstalled`. It verifies a claimed OS presentation attempt, not toast
 visibility, and performs no inference or external correspondence.
 
+`evals/scenarios/audio-device.ts` records short fragments from an explicitly
+authorized physical Windows microphone in a separate profile. Supply `--desktop`
+and an input JSON object containing the exact native `endpoint` ID; the scenario
+never selects a default or substitutes another microphone. It checks bounded
+capture, contention, cancellation with the original late stop/drain receipt,
+isolated backend loss without capture replay, retained results, and stale Device
+references after restart. PCM and full History remain private local evidence.
+The grader reads cancellation and dispatch counts from History. It does not
+change OS privacy, disable a device, invoke ASR or certify gap-free acoustic
+coverage. Physical unplug, privacy revocation and Linux hardware are separate
+acceptance gates. `audio-native` remains the software-input/real-Parakeet witness.
+
+`evals/scenarios/realtime-audio.ts` checks the optional WebRTC transport in a
+separate Linux machine with an independent Chromium peer and synthetic duplex
+audio. Its input names `chromium`, an already provisioned executable under the
+read-only dependency mount. It retains both decoded waveforms, exact frame facts,
+bounded queue pressure, generation cut, authenticated signaling refusal, joined
+stop, reopening without replay and actual native-worker loss. Run with
+`--resource eval-laptop`. It uses no microphone, provider credentials or inference.
+The browser process is muted; this does not qualify physical audio, TURN/WAN,
+Windows/macOS, network impairment or agent integration. See
+[`components/webrtc/README.md`](../components/webrtc/README.md) for the owner/API
+and packaging boundary.
+
+`evals/scenarios/gemini-live.ts` opens one isolated machine and the optional Gemini
+Live component using `GEMINI_API_KEY` (or `GOOGLE_API_KEY`). It sends one bounded
+native prompt, executes a declared observation Tool through Control, and retains
+actual 24 kHz PCM, the provider transcript, original SDK events and full History.
+Run with `--resource eval-laptop`. The grader independently checks the Tool path,
+PCM sample counts, joined cleanup and usage evidence. The observed provider
+totals can exceed their modality breakdown: this must remain unpriced and stop
+later dispatch under the threshold. That is not successful price estimation.
+Regrading does not contact the provider. No microphone, speaker, WebRTC bridge,
+physical audio quality, Windows UI or user's existing profile participates.
+See [`components/gemini-live/README.md`](../components/gemini-live/README.md).
+
+`evals/scenarios/audio-recording.ts` uses the same explicit endpoint input and
+isolated Windows setup. It records twenty seconds through one native owner,
+checks intermediate retained segments before completion, sends an explicit stop
+to a second use, and interrupts a third by terminating only its isolated backend.
+The grader compares public output with complete History, native owner identities
+and original outcomes. No inference or audio upload participates. Reported gaps
+remain; this does not certify lossless audio, ASR quality or unattended recording.
+
+`evals/scenarios/binding-upgrade.ts` starts a manifest-pinned predecessor and then
+the candidate in the same isolated Windows profile. Its input names `previous`
+(the completed predecessor distribution) and `previousIdentity` (its manifest
+SHA-256). Both releases must support isolated profiles. It prepares real default
+agents with a controlled non-provider credential while audio is disabled, opens
+their instances without sending a message, adopts the captured bindings in the
+candidate, then enables and disables audio through ordinary reviewed selections.
+The grader compares exact preparations, selections, instances and permissions,
+and requires zero inference/capture calls. This is a named release-pair witness,
+not arbitrary migration or physical microphone acceptance. Cached distributions
+are immutable; DesktopSession uses the existing differential deployment helper
+to update one trial-owned installation while closed. Changing the installation
+path would also change Computer's environment scope and would test relocation.
+
+`evals/scenarios/call-ports.ts` checks `read_call` and `send_call` inside the actual
+packaged Windows machine. A native child publishes before completion, waits for
+one explicit input, and returns its observed value. The original execution and
+Port must remain unchanged after restarting the isolated machine. It needs no
+provider credential, model call or physical device. Linux controlled tests cover
+foreign/sibling refusals and uncertain sends separately; this witness does not
+certify component upgrades against existing agent preparations.
+
 `evals/scenarios/client-navigation.ts` checks Home as the pinned startup conversation:
 no Close or replacement action, no duplicate taskbar entry, retained draft on
-return/reload, and exact initial identity after provider loss. It also checks the taskbar,
+return/reload, and exact initial identity after provider loss. Version 5 checks
+utilities after open views, direct switching with overflow at narrow sizes, and
+the separate notification overlay, retained unread dot and explicit dismissal.
+It also checks the taskbar,
 agent management and update review, History search, retained drafts, both
 themes, narrow layout, keyboard dialog dismissal/focus and native Browser view
 visibility beneath a modal. Taskbar checks cover all four edges, preference
@@ -156,6 +419,16 @@ presentation and retained identity. Separate controlled HTTP tests cover signed
 session custody, profile changes, purchase recovery and model access; it does not
 certify live packaged payment or billed inference. Public Cloud client bytes are
 captured with source snapshots; private server files remain excluded.
+
+`evals/scenarios/account-mail.ts` exercises Account → Email in an isolated packaged
+Windows machine. It checks read-only opening, reserved-address labeling, rename
+and retained aliases, real clipboard copying, drafts after refusal and concurrent
+edits, independent machine Read/Send permissions, revocation, and exact pending
+request recovery after restarting the machine. Its controlled HTTP peer neither
+sends mail nor runs models. Use `OPENROUTER_API_KEY=fixture-no-inference`, a completed
+`--desktop` distribution and `--resource eval-laptop`. Cloud's real PostgreSQL tests
+separately verify tenant ownership, address uniqueness and transactional revisions.
+Neither test boundary establishes live mail delivery or receiving-domain cutover.
 
 `evals/scenarios/mcp-connections.ts` checks dynamic MCP on a packaged Windows
 host with MCP settings selected through component administration: denied authority before process start,
@@ -277,6 +550,18 @@ Object; ordinary detached descendants are included. Generic ProcessDriver alone
 is not Windows crash containment; use DesktopDriver for native product journeys.
 
 ## Native audio and local ASR
+
+The same `audio-native` scenario accepts `"recording": true`. It repeats the
+known excerpt twice in one ALSA file input, configures one segment per excerpt,
+and invokes `berry/audio-recording` with two finite ASR calls. The grader checks
+exact retained bytes and ASR inputs, ordered output text, original outcomes,
+one recording dispatch, model revisions, per-excerpt WER and unchanged observations
+after reopening. The supplied excerpt must contain a whole number of seconds
+from 1 through 14. Its null-backed PCM can produce faster than wall time, so this
+does not prove physical or real-time capture/ASR overlap. Controlled composition
+tests separately hold capture open and reverse ASR completion order. Both modes
+share provisioning, service supervision, evidence collection and the same grader;
+no second local model service or evaluation lifecycle is introduced.
 
 `evals/scenarios/audio-native.ts` is a Linux contract/integration witness. It
 starts the existing local model service with Parakeet, configures one private
@@ -517,6 +802,28 @@ machine. Twelve named, behavioral and comparative requests check selection and
 exact load results. This is selector evidence; it does not evaluate the task
 quality of agents authored from the guides or satisfy a desktop product gate.
 
+`evals/scenarios/prompt-or-chain.ts` compares three compositions of one
+support-ticket task on an isolated machine: one generation routine, a chain of
+generation positions, and the same chain with Jev at its routing and review
+decisions:
+
+```sh
+npm run eval:prompt-or-chain -- --resource eval-laptop
+npm run eval:prompt-or-chain -- --input /tmp/input.json --resource eval-laptop
+```
+
+The optional JSON input selects `generation` (a request generation connection,
+default `openrouter-deepseek-v4.1-flash`), `repeats` (1 to 5) and `limit` (the
+first N of 24 cases, for a smoke run). All three arms are rendered from one
+instruction table in `evals/fixtures/prompt-or-chain.ts`, so they differ in
+structure, not in supplied knowledge. Expected decisions come from the same rule
+table by code and replies are checked by exact text rules; no model grades a
+result. The `paired-comparison` grade reports, for each arm, correct runs by
+stage, model calls, reported tokens, the machine's catalog cost estimate and wall
+time, plus an exact sign test over discordant pairs. A pass means the comparison
+was observed completely; it names no winner. The evidence covers this task and
+the selected connections, not prompts or chains in general.
+
 Export `scenario({...})` from a TypeScript module, with:
 
 - A stable ID/version, description, boundary, model mode and explicit allowances.
@@ -563,6 +870,13 @@ another lifecycle or introducing an evaluation path inside the machine.
 
 
 ## Windows desktop
+
+`evals/scenarios/local-services.ts` uses no provider credentials. It verifies
+external font/CSS/script/API loading and a worker in an ordinary packaged site,
+exact service replacement while an independent copy survives, same-port native
+process replacement, and removal of terminal services from the taskbar across
+reload/restart. Services and History retain the old records. This is a controlled
+mechanism/UI witness, not a claim that arbitrary model-directed cleanup succeeds.
 
 `evals/scenarios/configured-agents.ts` uses an isolated profile with no supplied
 provider credentials. It checks that pending public declarations appear in Home
@@ -685,6 +999,12 @@ send search requests or evaluate model quality. The ordinary controlled tests in
 `tests/component-upgrade.test.ts` additionally execute the retained native agent
 and cover both original search providers and an explicitly incompatible change.
 
+The `cloud-account` version 7 journey requires an editable Home after machine
+reset, compares exact component selections, credential metadata/import receipts
+and permissions, and relaunches without ambient credentials before resetting.
+A visible shell with a setup screen fails this gate. It proves retained setup
+and local preparation, not provider network availability or inference quality.
+
 ## Hosted runtime artifact
 
 `hosted-runtime` version 1 runs the ordinary machine in two successive isolated
@@ -714,3 +1034,63 @@ The evaluator retains full History, source identity and original host readings.
 Regrading does not contact the host. Offline sandbox acceptance does not qualify
 networked tenant execution, Fleet fencing, browser compatibility, pressure/load
 limits, backups, cross-host migration or a commercial hosting service.
+
+### Shared-client audio participation
+
+`evals/scenarios/client-audio.ts` builds the actual shared web client in its isolated
+trial and uses normal account admission against a controlled account service.
+A controlled generation prompt opens a nested task-scoped native WebRTC use.
+Chromium's fake microphone supplies input; the evaluator submits a synthetic tone
+through the same native connection. Recorded output provenance resolves the
+invitation to its original composition Port. The grader checks explicit capture,
+bidirectional RTP, mute/unmute, end, logout, inert restored history and expired
+invitations, including confirmed native release. No paid inference or physical
+microphone is used, and no user machine is opened.
+
+Supply `chromium` in the input JSON, pointing to a provisioned executable inside
+an evaluator-visible dependency directory. Use a persistent temporary root to
+retain source snapshots and original unsuccessful trials:
+
+```sh
+mkdir -p artifacts/e
+TMPDIR="$PWD/artifacts/e" npm run eval -- run evals/scenarios/client-audio.ts \
+  --input /path/to/client-audio.json --resource eval-laptop
+```
+
+The scenario places Playwright's temporary files inside its writable trial; do
+not expose the user's home to fix a read-only temporary-directory failure. Its
+default scope is browser host candidates. Version 2 also accepts `relay: true`
+for local UDP, `relay: "tcp"` for a TCP client-to-TURN listener, or `relay: "loss"`
+to stop the actual local relay during use. These modes require an explicit
+`relayAddress` matching a local IPv4 interface and the isolated coturn provision
+described above. `invalidCredentials: true` with relay enabled supplies a wrong
+client issuer secret as a negative control. Native and client credentials use
+separate custody destinations; client credentials are issued by the actual
+component after its one-time claim. The grader requires a nominated relay pair,
+and the History collector refuses retained issuer values. These local profiles
+do not qualify WAN, TLS, native mobile capture, real model audio quality or a
+packaged Windows product gate. An input option alone is not passing acceptance;
+consult the retained report for the selected profile.
+`turnExecutable` optionally selects a provisioned evaluator-visible coturn
+binary; its digest is retained. The local TCP witness required coturn 4.18.0.
+Ubuntu 4.5.2 accepted TCP sockets but did not finish authentication within the
+original allowance on this host, with either TCP-only or both listeners. Those
+attempts remain failures; no transport timeout or authentication rule was relaxed.
+`tests/browser-audio.test.ts` separately exercises delayed permission, blocked
+playback, observation loss, page exit and refused peer claims; these controlled
+lifecycle tests do not substitute for the browser witness.
+
+`evals/scenarios/client-audio-windows.ts` uses DesktopDriver and a completed,
+manifest-pinned Windows distribution. It launches only its isolated profile with
+Chromium synthetic-media flags and muted physical output, uses ordinary account
+admission, and stages the captured subject against the pinned Windows runtime
+dependencies so native child processes never resolve Linux optional packages.
+It checks the packaged renderer's explicit capture, RTP, mute, end, stale
+invitation and joined native release. Version 2 also requires the original worker
+to reach readiness, the first SDK capability observation to be valid, the native
+binary's qualified digest, and byte equality between captured WebRTC source and
+the pinned distribution. Its credential-free initialization evidence does not
+substitute for the required client result. Optional `nativeNode` is a separately
+identified diagnostic interpreter, not a runtime downgrade. Supply `--desktop` and
+`--resource eval-laptop`. An available scenario is not a passing Windows gate;
+consult its report and the current Capability composition record.

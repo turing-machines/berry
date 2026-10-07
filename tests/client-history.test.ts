@@ -1,0 +1,161 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {setup, TestClock} from './helpers.ts'
+import {hostAgentMachine, hostAgentId} from './fixtures/host-agent.ts'
+import {Agents} from '../machine/agents.ts'
+import {Host} from '../composition/host.ts'
+import {Api} from '../clients/shared/api.ts'
+import {Conversation} from '../clients/app/src/conversation.ts'
+import {MemoryStore} from '../adapters/stores/memory.ts'
+import type {Binding} from '../machine/control/step.ts'
+
+const token = 'history-window-controlled-token-12345'
+const chat: Binding = {id: 'chat', version: '1', definition: {name: 'chat', description: 'Retained history witness'},
+  port: {input: true, output: true, limits: {messages: 20010, bytes: 10_000_000, pending: 20010}},
+  resume: () => null, step: () => ({state: null, consume: [], calls: [], wait: true})}
+const limits = {calls: 2, steps: 8, concurrency: 1, timeout: 60000}
+
+test('100, 1000 and 10000 retained messages open through a bounded tail and restore a reading anchor', async t => {
+  for (const count of [100, 1000, 10000]) {
+    const clock = new TestClock(), f = await setup([chat], new MemoryStore(), clock)
+    const entry = {target: 'chat', permissions: [], conversation: true as const}
+    const machine = await hostAgentMachine(f, entry), agents = new Agents(machine, {entry, limits}, clock)
+    const id = await agents.start(hostAgentId('chat'), undefined, 'history-start')
+    for (let first = 0; first < count; first += 128) await machine.sendBatch(id,
+      Array.from({length: Math.min(128, count - first)}, (_, i) => ({id: `input-${first + i}`, content: `Retained message ${first + i}`})))
+    await machine.cancel(id)
+    const revision = machine.revision, started = performance.now()
+    const page = await agents.history(id)
+    const elapsed = performance.now() - started, bytes = Buffer.byteLength(JSON.stringify(page))
+    assert.equal(page.total, count); assert.equal(page.end, count); assert.equal(page.start, count - 24)
+    assert.equal(page.records.length, 24); assert.equal(page.more, false)
+    assert.ok(bytes < 16000); assert.ok(page.records.every(item => item.at === clock.time))
+    const server = new Host(machine, {token, entry, executionId: id, limits}, clock)
+    const url = await server.listen(), transferred: number[] = []
+    const api = new Api({url, token}, async (url, options) => {
+      const response = await fetch(url, options)
+      if (String(url).includes('/history')) transferred.push((await response.clone().text()).length)
+      assert.ok(!/\/executions\/[^/]+$/.test(String(url)), 'Conversation opening cannot fetch the full execution port')
+      return response
+    })
+    const values = new Map<string, string>(), storage = {read: async (key: string) => values.get(key) ?? null, write: async (key: string, value: string) => {values.set(key, value)}}
+    const client = new Conversation(api, storage, () => 'new-message')
+    try {
+      await client.connect()
+      assert.equal(client.snapshot().messages.length, 24)
+      const at = client.snapshot().messages[3]!
+      const offset = count === 100 ? -12 : 19
+      client.remember({id: at.id, position: at.position, offset})
+      await client.connect()
+      assert.deepEqual(client.snapshot().anchor, {id: at.id, position: at.position, offset})
+      await client.history('older')
+      assert.ok(client.snapshot().history!.end < count)
+      assert.ok(client.snapshot().messages.length < 30)
+      await client.history('latest')
+      assert.equal(client.snapshot().history!.end, count)
+      assert.ok(transferred.every(size => size < 16000))
+      assert.equal(machine.revision, revision, 'Reading, paging and bookmarks cannot mutate History')
+      t.diagnostic(JSON.stringify({messages: count, tailRecords: page.records.length, bytes, readMs: elapsed}))
+    } finally {client.close(); await server.close()}
+  }
+})
+
+test('history positions cross continuations and input receipt reconciliation ignores the visible window', async () => {
+  const clock = new TestClock(), f = await setup([chat], new MemoryStore(), clock)
+  const entry = {target: 'chat', permissions: [], conversation: true as const}
+  const machine = await hostAgentMachine(f, entry), agents = new Agents(machine, {entry, limits}, clock)
+  try {
+    const id = await agents.start(hostAgentId('chat'), undefined, 'history-start')
+    await machine.sendBatch(id, Array.from({length: 40}, (_, i) => ({id: `old-${i}`, content: i})))
+    await machine.cancel(id)
+    clock.time += 1000
+    const next = await machine.resume(id, {...limits, deadline: clock.time + 60000})
+    await machine.sendBatch(next, Array.from({length: 40}, (_, i) => ({id: `new-${i}`, content: i + 40})))
+    const tail = await agents.history(id, {}, 'old-1')
+    assert.equal(tail.total, 80); assert.equal(tail.execution.id, next)
+    assert.equal(tail.receipt?.executionId, id); assert.equal(tail.receipt?.sequence, 2)
+    assert.ok(tail.records.every(item => item.executionId === next && item.at === 2000))
+    const around = await agents.history(id, {around: 40})
+    assert.ok(around.records.some(item => item.executionId === id && item.at === 1000))
+    assert.ok(around.records.some(item => item.executionId === next && item.at === 2000))
+    assert.deepEqual(around.records.map(item => item.position), Array.from({length: around.records.length}, (_, i) => i + around.start))
+    for (const options of [{after: -1}, {before: 81}, {around: 1.5}, {limit: 129}, {after: 2, before: 1}])
+      await assert.rejects(agents.history(id, options), /Invalid/)
+    const exported = await machine.export()
+    const original = await machine.queries.messages(id)
+    const store = new MemoryStore(await Array.fromAsync(f.store.read()))
+    await machine.close()
+    const reopened = await setup([chat], store, clock), restored = await hostAgentMachine(reopened, entry)
+    try {
+      assert.deepEqual(await restored.export(), exported)
+      assert.deepEqual(await restored.queries.messages(id), original)
+    } finally {await restored.close()}
+  } finally {await machine.close()}
+})
+
+test('one unusually long streamed turn cannot make the visible window unbounded', async () => {
+  const streaming: Binding = {...chat, step: () => ({state: null, consume: [], calls: [],
+    updates: Array.from({length: 900}, (_, i) => ({kind: 'message' as const, content: 'fragment ' + i})), result: {status: 'completed', content: null}})}
+  const f = await setup([streaming])
+  try {
+    const id = await f.control.start('chat', undefined, [], {calls: 2, steps: 2, concurrency: 1, deadline: 10000})
+    await f.control.run(id)
+    const tail = await f.control.queries.messages(id)
+    assert.equal(tail.total, 900); assert.equal(tail.end - tail.start, 512); assert.equal(tail.partial, true)
+    assert.equal(tail.records.length, 128); assert.equal(tail.more, true)
+    const older = await f.control.queries.messages(id, {around: tail.start})
+    assert.ok(older.start < tail.start); assert.ok(older.end - older.start <= 512)
+  } finally {await f.control.close()}
+})
+
+test('local sends clear restored reading positions before dispatch, including retries and older windows', async () => {
+  const clock = new TestClock(), f = await setup([chat], new MemoryStore(), clock)
+  const entry = {target: 'chat', permissions: [], conversation: true as const}
+  const machine = await hostAgentMachine(f, entry), agents = new Agents(machine, {entry, limits}, clock)
+  const id = await agents.start(hostAgentId('chat'), undefined, 'scroll-start')
+  await machine.sendBatch(id, Array.from({length: 80}, (_, i) => ({id: `saved-${i}`, content: `Saved ${i}`})))
+  const server = new Host(machine, {token, entry, executionId: id, limits}, clock)
+  const values = new Map<string, string>(), storage = {read: async (key: string) => values.get(key) ?? null,
+    write: async (key: string, value: string) => {values.set(key, value)}}
+  let fail = true, serial = 0, attempts = 0
+  const api = new Api({url: await server.listen(), token}, async (url, options) => {
+    if (options?.method === 'POST' && String(url).endsWith('/messages')) {
+      attempts++
+      assert.equal(client.snapshot().anchor, null)
+      assert.ok([...values.values()].some(value => value.includes('"anchor":null') && value.includes('"pending"')))
+      if (fail) {fail = false; throw new TypeError('Controlled lost connection')}
+    }
+    return fetch(url, options)
+  })
+  const client = new Conversation(api, storage, () => `sent-${++serial}`)
+  try {
+    await client.connect()
+    const bookmark = () => {const message = client.snapshot().messages[2]!; client.remember({id: message.id, position: message.position, offset: 10})}
+    bookmark(); await client.connect()
+    assert.ok(client.snapshot().anchor)
+    await client.edit({text: 'From a restored tail', attachments: []})
+    await client.send()
+    assert.equal(client.snapshot().anchor, null)
+    assert.equal(client.snapshot().followRequest, 1)
+    const pending = client.snapshot().pending?.id
+    assert.ok(pending)
+    bookmark()
+    await client.send()
+    assert.equal(client.snapshot().followRequest, 2)
+    assert.equal(client.snapshot().anchor, null)
+    assert.equal(client.snapshot().pending, undefined)
+    assert.equal(serial, 1, 'Retry retains the original message identity')
+    await client.history('older')
+    assert.equal(client.hasNewer, true)
+    bookmark()
+    await client.edit({text: 'From an earlier page', attachments: []})
+    await client.send()
+    assert.equal(client.snapshot().followRequest, 3)
+    assert.equal(client.snapshot().anchor, null)
+    assert.equal(client.hasNewer, false)
+    await client.connect()
+    assert.equal(client.snapshot().anchor, null)
+    assert.equal(client.snapshot().history!.total, 82)
+    assert.equal(attempts, 3)
+  } finally {client.close(); await server.close()}
+})

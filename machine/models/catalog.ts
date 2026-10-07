@@ -11,8 +11,13 @@ import {supportsToolChoice, type ToolChoiceMode} from './tool-choice.ts'
 import {readRequest, requestSchema} from './request.ts'
 import type {Tool} from '../control/tool.ts'
 import {ModelConstraintError} from './constraints.ts'
-import {type ModelDescriptor, type GenerationDescriptor, type ClassificationDescriptor, type TranscriptionDescriptor, validateToolChoiceModes} from './descriptor.ts'
-import {GenerationResource, ClassificationResource, TranscriptionResource, isModelOperationResource, modelBindingVersion, type ModelOperationResource} from './resource.ts'
+import {type ModelDescriptor, type GenerationDescriptor, type ClassificationDescriptor, type TranscriptionDescriptor, type SessionDescriptor, validateToolChoiceModes} from './descriptor.ts'
+import {GenerationResource, ClassificationResource, TranscriptionResource, SessionResource, isModelOperationResource, modelBindingVersion, type ModelOperationResource} from './resource.ts'
+import type {SessionInput} from './session.ts'
+import {sessionOperation} from './session-operation.ts'
+import type {ModelAccounting} from './accounting.ts'
+import type {AudioAttachments} from '../audio-attachment.ts'
+export type {ModelAccounting} from './accounting.ts'
 
 export type ModelSelection = Readonly<{
   provider?: string
@@ -20,6 +25,7 @@ export type ModelSelection = Readonly<{
   select?: Readonly<{
     operation: ModelDescriptor['operation']
     interaction?: ModelDescriptor['interaction']
+    session?: Readonly<{trigger: SessionDescriptor['session']['trigger']}>
     input_modalities?: readonly string[]
     output_modalities?: readonly string[]
     supported_parameters?: readonly string[]
@@ -34,27 +40,35 @@ export type ModelSelection = Readonly<{
 export type GenerationBinding = Readonly<{resource: GenerationResource; descriptor: GenerationDescriptor; identity: string; generation: Generation}>
 export type ClassificationBinding = Readonly<{resource: ClassificationResource; descriptor: ClassificationDescriptor; identity: string; classification: Classification}>
 export type TranscriptionBinding = Readonly<{resource: TranscriptionResource; descriptor: TranscriptionDescriptor; identity: string; transcription: Transcription}>
+export type SessionBinding = Readonly<{resource: SessionResource; descriptor: SessionDescriptor; identity: string;
+  session: Tool & Readonly<{admission?: Json; prepare(input: SessionInput, settings: Readonly<Record<string, Json>>): Json}>}>
 export type TextModelBinding = GenerationBinding | ClassificationBinding
-export type ModelBinding = TextModelBinding | TranscriptionBinding
+export type ModelBinding = TextModelBinding | TranscriptionBinding | SessionBinding
 
-export interface ModelAccounting {
-  bind(descriptor: ModelDescriptor, operation: Tool): Tool
-}
 type TextNeeds = Readonly<{ operation: 'generation'; tools: boolean; structured_output: boolean; tool_choice?: ToolChoiceMode }> | Readonly<{ operation: 'classification' }>
   | Readonly<{operation?: 'generation' | 'classification'; tools: boolean; structured_output: boolean; tool_choice?: ToolChoiceMode}>
-type Needs = TextNeeds | Readonly<{operation: 'transcription'}>
+type SessionNeeds = Readonly<{operation: 'generation'; interaction: 'session'; tools: boolean; structured_output: boolean; tool_choice?: ToolChoiceMode}>
+type RoutineNeeds = Readonly<{interaction: 'any'; tools: boolean; structured_output: boolean; tool_choice?: ToolChoiceMode}>
+type Needs = TextNeeds | SessionNeeds | RoutineNeeds | Readonly<{operation: 'transcription'}>
 
 export class ModelCatalog {
   readonly #connections: readonly ModelBinding[]
   readonly #preference: readonly string[]
 
-  constructor(resources: readonly ModelOperationResource[], preference: readonly string[] = [], accounting?: ModelAccounting) {
+  constructor(resources: readonly ModelOperationResource[], preference: readonly string[] = [], accounting?: ModelAccounting, attachments?: AudioAttachments) {
     const ids = new Set<string>()
     this.#connections = resources.map(resource => {
       if (!isModelOperationResource(resource)) throw new Error('Catalog requires a model resource implementation')
       const d = resource.descriptor
       if (ids.has(d.connection)) throw new Error('Duplicate model connection')
       ids.add(d.connection)
+      if (resource instanceof SessionResource) {
+        const operation = sessionOperation(resource, accounting, attachments)
+        return Object.freeze({resource, descriptor: resource.descriptor, identity: resource.identity,
+          session: Object.freeze({...operation, prepare: resource.prepare.bind(resource),
+            ...(resource.unavailable === undefined ? {} : {unavailable: resource.unavailable}),
+            ...(resource.admission === undefined ? {} : {admission: immutable(resource.admission)})})})
+      }
       const operation = resource
       const metered = accounting?.bind(d, operation) ?? operation
       const authorize = resource.authorize.bind(resource)
@@ -111,7 +125,7 @@ export class ModelCatalog {
             return operation.recover!(request, call)
           }} : {})}}
       }
-      const operation = 'generation' in connection ? connection.generation : connection.classification
+      const operation = 'generation' in connection ? connection.generation : 'session' in connection ? connection.session : connection.classification
       return { id: connection.descriptor.connection, version: modelBindingVersion(connection),
       ...('port' in connection.descriptor ? { port: connection.descriptor.port } : {}),
       tool: {...operation,
@@ -133,7 +147,7 @@ export class ModelCatalog {
   describe(connections: ReadonlySet<string>): Readonly<{ models: readonly (ModelDescriptor & {admission?: Json; unavailable?: string})[]; preference: readonly string[] }> {
     return immutable({
       models: this.#connections.filter(item => connections.has(item.descriptor.connection)).map(item => {
-        const d = item.descriptor, operation = 'generation' in item ? item.generation : 'classification' in item ? item.classification : item.transcription
+        const d = item.descriptor, operation = 'generation' in item ? item.generation : 'classification' in item ? item.classification : 'session' in item ? item.session : item.transcription
         return {...d, ...(d.operation === 'generation' ? {tool_choice: d.tools ? d.tool_choice ?? ['auto', 'none'] as const : []} : {}),
           ...(operation.unavailable === undefined ? {} : {unavailable: operation.unavailable}),
           ...(operation.admission === undefined ? {} : {admission: operation.admission})}
@@ -143,7 +157,9 @@ export class ModelCatalog {
     })
   }
 
-  resolve(selection: ModelSelection, needs: Extract<Needs, { operation: 'generation' }>, connections?: ReadonlySet<string>): GenerationBinding & { settings: Readonly<Record<string, Json>> }
+  resolve(selection: ModelSelection, needs: SessionNeeds, connections?: ReadonlySet<string>): SessionBinding & {settings: Readonly<Record<string, Json>>}
+  resolve(selection: ModelSelection, needs: RoutineNeeds, connections?: ReadonlySet<string>): (TextModelBinding | SessionBinding) & {settings: Readonly<Record<string, Json>>}
+  resolve(selection: ModelSelection, needs: Extract<TextNeeds, { operation: 'generation' }>, connections?: ReadonlySet<string>): GenerationBinding & { settings: Readonly<Record<string, Json>> }
   resolve(selection: ModelSelection, needs: Extract<Needs, { operation: 'classification' }>, connections?: ReadonlySet<string>): ClassificationBinding & { settings: Readonly<Record<string, Json>> }
   resolve(selection: ModelSelection, needs: Extract<Needs, {operation: 'transcription'}>, connections?: ReadonlySet<string>): TranscriptionBinding & {settings: Readonly<Record<string, Json>>}
   resolve(selection: ModelSelection, needs: TextNeeds, connections?: ReadonlySet<string>): TextModelBinding & {settings: Readonly<Record<string, Json>>}
@@ -156,10 +172,12 @@ export class ModelCatalog {
     const unavailable: Json[] = []
     for (const connection of this.#connections) {
       const d = connection.descriptor
+      if (!('interaction' in needs && needs.interaction === 'any')
+        && (d.interaction === 'session') !== ('interaction' in needs && needs.interaction === 'session')) continue
       if ('tools' in needs && d.operation === 'transcription') continue
-      if (needs.operation !== undefined && d.operation !== needs.operation) continue
+      if ('operation' in needs && needs.operation !== undefined && d.operation !== needs.operation) continue
       const reasons: string[] = []
-      const operation = 'generation' in connection ? connection.generation : 'classification' in connection ? connection.classification : connection.transcription
+      const operation = 'generation' in connection ? connection.generation : 'classification' in connection ? connection.classification : 'session' in connection ? connection.session : connection.transcription
       if (operation.unavailable !== undefined) reasons.push(operation.unavailable)
       if (provider !== undefined && (d.provider !== provider || d.id !== id)) reasons.push('provider/id do not match')
       if ('tools' in needs && d.operation === 'generation') {
@@ -170,6 +188,7 @@ export class ModelCatalog {
       if (select) {
         if (select.operation !== d.operation) reasons.push('operation does not match')
         if (select.interaction !== undefined && select.interaction !== d.interaction) reasons.push('interaction does not match')
+        if (select.session && (d.interaction !== 'session' || !('session' in d) || select.session.trigger !== d.session.trigger)) reasons.push('session trigger does not match')
         if (select.input_modalities?.some(m => !d.input_modalities.includes(m))) reasons.push('input modalities do not match')
         if (select.output_modalities?.some(m => !d.output_modalities.includes(m))) reasons.push('output modalities do not match')
         if (select.supported_parameters?.some(p => p === 'tools' ? d.operation !== 'generation' || !d.tools : !Object.hasOwn(d.settings.properties ?? {}, p))) reasons.push('required parameters are unsupported')
@@ -201,10 +220,10 @@ export class ModelCatalog {
   }
 }
 
-export const modelSelectionFields = Object.freeze(['operation', 'interaction', 'input_modalities', 'output_modalities', 'supported_parameters', 'tool_choice', 'context_length'])
+export const modelSelectionFields = Object.freeze(['operation', 'interaction', 'input_modalities', 'output_modalities', 'supported_parameters', 'tool_choice', 'context_length', 'session'])
 export const textModelOperations = Object.freeze(['generation', 'classification'])
 export const modelOperations = Object.freeze([...textModelOperations, 'transcription'])
-export const modelInteractions = Object.freeze(['request', 'stream'])
+export const modelInteractions = Object.freeze(['request', 'stream', 'session'])
 
 export function validateSelection(value: ModelSelection): void {
   if (!isObject(value)) throw new Error('Invalid model selection')
@@ -220,6 +239,9 @@ export function validateSelection(value: ModelSelection): void {
     const operations = modelOperations
     if (!operations.includes(s.operation)) throw new Error(`model.select.operation: expected one of: ${operations.join(', ')}`)
     if (s.interaction !== undefined && !modelInteractions.includes(s.interaction)) throw new Error('Invalid interaction requirement')
+    if (s.session !== undefined && (s.interaction !== 'session' || s.operation !== 'generation' || !isObject(s.session)
+      || !hasKeys(s.session, ['trigger']) || !['explicit', 'voice_activity'].includes(s.session.trigger)))
+      throw new Error('Session trigger requires generation/session and exactly trigger: explicit or voice_activity')
     if (s.tool_choice !== undefined) {
       validateToolChoiceModes(s.tool_choice)
       if (s.operation !== 'generation') throw new Error('Tool choice requires generation')

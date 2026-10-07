@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
-# Count the new implementation's own source, read through its git boundary, so
-# ignored runtime state, dependencies, build products and local docs/research
+# Count the new implementation and Cloud source through their own git boundaries,
+# so ignored runtime state, dependencies, build products and local docs/research
 # never enter the count. The protected legacy tree under berry/ (with its Cloud
 # submodule) is left out whole. What git tracks but nobody here wrote by hand is
 # left out too: lockfiles, benchmark reports, test fixture data and the pinned
-# A2UI schemas. Counted: TypeScript, JavaScript, Python, shell, C#, HTML, CSS,
+# A2UI schemas. Counted: TypeScript, JavaScript, Python, shell, C#, SQL, HTML, CSS,
 # YAML, JSON configuration and Markdown.
 set -euo pipefail
 
 cd "$(dirname "$0")"
+
+REPOS=(".")
+[[ -e cloud/.git ]] && REPOS+=("cloud")
 
 # Paths that are data or products, never our code: a report is what a bench
 # wrote, a fixture is what a test reads, a pinned schema is its publisher's.
@@ -23,15 +26,20 @@ excluded() {
 }
 
 FILES=()
-while IFS= read -r -d '' path; do
-  [[ -f "$path" ]] || continue
-  excluded "$path" && continue
-  case "$path" in
-    *.ts|*.tsx|*.js|*.jsx|*.mjs|*.cjs|*.py|*.sh|*.cs|*.html|*.css|*.yml|*.yaml|*.json|*.md)
-      FILES+=("$path")
-      ;;
-  esac
-done < <(git ls-files --cached --others --exclude-standard -z -- . ':!berry')
+for repo in "${REPOS[@]}"; do
+  prefix=""
+  [[ "$repo" != "." ]] && prefix="$repo/"
+  while IFS= read -r -d '' file; do
+    path="$prefix$file"
+    [[ -f "$path" ]] || continue
+    excluded "$path" && continue
+    case "$path" in
+      *.ts|*.tsx|*.js|*.jsx|*.mjs|*.cjs|*.py|*.sh|*.cs|*.sql|*.html|*.css|*.yml|*.yaml|*.json|*.md)
+        FILES+=("$path")
+        ;;
+    esac
+  done < <(git -C "$repo" ls-files --cached --others --exclude-standard -z -- . ':!berry')
+done
 
 if (( ${#FILES[@]} == 0 )); then
   echo "No project source files found" >&2

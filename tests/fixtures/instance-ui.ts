@@ -19,7 +19,7 @@ import { JavaScript } from '../../adapters/code/javascript.ts'
 import type { Store } from '../../machine/history/store.ts'
 import { html } from './presentation.ts'
 import { isObject } from '../../utils/object.ts'
-import {developmentTools, developmentAccess} from '../../composition/development.ts'
+import {Development, developmentAccess} from '../../composition/development.ts'
 
 // Actual native conversation + code handlers. Only provider replies are
 // controlled; both interfaces reach the same retained domain state through Tools.
@@ -48,7 +48,7 @@ export async function instanceUIFixture(store: Store = new MemoryStore()) {
     ui = new UIHost(machine, clock)
     hosting = new Hosting(machine, clock, [new HttpServiceDriver(machine, clock)], grants, ui.instanceScope)
     return [...catalog.bindings, ...ui.bindings, ...hosting.bindings, ...instanceTools(machine,ui.instanceScope), ...stateTools(machine.state!, 'user'),
-      ...developmentTools(developmentAccess(machine),grants,{calls:32,steps:96,concurrency:2,timeout:180000},clock)]
+      ...new Development(developmentAccess(machine),grants,{calls:32,steps:96,concurrency:2,timeout:180000},clock).bindings]
   }, 2, {load: compositionLoader(catalog, grants, code)})
   const sources = [{path: 'notebook.md', content: `---
 name: notebook

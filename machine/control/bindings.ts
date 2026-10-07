@@ -17,22 +17,30 @@ export class UnavailableResource extends UnavailableBinding {}
 // identities; recorded calls continue resolving to their accepted target.
 export class Bindings {
   readonly #bindings = new Map<string, Configured>()
+  readonly #selected = new Map<string, string>()
   #targets: readonly Target[] | undefined
   constructor(bindings: readonly Binding[]) { this.prepare(bindings)() }
-  has(id: string): boolean { return this.#bindings.has(id) }
-  get(id: string): Configured | undefined { return this.#bindings.get(id) }
-  get targets(): readonly Target[] { return this.#targets ??= Object.freeze([...this.#bindings.values()].map(binding => binding.target)) }
-  get implementations(): readonly Binding[] { return [...this.#bindings.values()].map(binding => binding.implementation) }
+  has(id: string): boolean { return this.#selected.has(id) }
+  get(target: string | Target): Configured | undefined {
+    const key = typeof target === 'string' ? this.#selected.get(target) : address(target)
+    return key === undefined ? undefined : this.#bindings.get(key)
+  }
+  get targets(): readonly Target[] { return this.#targets ??= Object.freeze([...this.#selected.values()].map(key => this.#bindings.get(key)!.target)) }
+  get implementations(): readonly Binding[] { return [...this.#selected.values()].map(key => this.#bindings.get(key)!.implementation) }
+  get retained(): readonly Binding[] { return [...this.#bindings.values()].map(binding => binding.implementation) }
 
-  prepare(bindings: readonly Binding[]): () => void {
+  prepare(bindings: readonly Binding[], retained = false): () => void {
     const added = new Map<string, Configured>()
+    const names = new Set<string>()
     for (const binding of bindings) {
-      if (!binding.id || !binding.version || added.has(binding.id)) throw new Error('Invalid or duplicate binding')
+      if (!binding.id || !binding.version || !retained && names.has(binding.id)) throw new Error('Invalid or duplicate binding')
+      names.add(binding.id)
       const target = immutable(targetOf(binding))
+      const key = address(target)
       validateDefinition(target.definition)
       if (target.port) validatePort(target.port)
-      const previous = this.#bindings.get(binding.id)
-      if (previous && address(previous.target) !== address(target)) throw new Error('Configured binding identity cannot change')
+      const previous = this.#bindings.get(key)
+      if (!retained && this.#selected.has(binding.id) && this.#selected.get(binding.id) !== key) throw new Error('Configured binding identity cannot change')
       const common = { id: target.id, version: target.version, ...(target.port ? { port: target.port } : {}) }
       // Pin the callable surface without freezing a stateful host adapter.
       const implementation: Binding = 'tool' in binding
@@ -44,16 +52,19 @@ export class Bindings {
         : Object.freeze({ ...common, definition: target.definition, step: binding.step.bind(binding),
           ...(binding.describeState ? { describeState: binding.describeState.bind(binding) } : {}),
           ...(binding.resume ? { resume: binding.resume.bind(binding) } : {}) })
-      added.set(binding.id, previous ?? Object.freeze({ target, implementation }))
+      added.set(key, previous ?? added.get(key) ?? Object.freeze({ target, implementation }))
     }
     return () => {
-      for (const [id, binding] of added) {
-        const current = this.#bindings.get(id)
-        if (current && address(current.target) !== address(binding.target)) throw new Error('Stale binding publication')
+      for (const [key, binding] of added) {
+        const current = this.#selected.get(binding.target.id)
+        if (!retained && current && current !== key) throw new Error('Stale binding publication')
       }
-      for (const [id, binding] of added) if (!this.#bindings.has(id)) {
-        this.#bindings.set(id, binding)
-        this.#targets = undefined
+      for (const [key, binding] of added) {
+        if (!this.#bindings.has(key)) this.#bindings.set(key, binding)
+        if (!this.#selected.has(binding.target.id)) {
+          this.#selected.set(binding.target.id, key)
+          this.#targets = undefined
+        }
       }
     }
   }

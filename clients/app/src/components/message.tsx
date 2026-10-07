@@ -9,6 +9,7 @@ import {isObject} from '../../../../utils/object.ts'
 import type {Api} from '../../../shared/api.ts'
 import type {ResponseSource} from '../conversation.ts'
 import {InlineUI} from './inline-ui.tsx'
+import {Prose} from '../platform/prose'
 
 export function Message({ value, mine, provisional = false, onOpen, renderSurface, api, source }: { value: Json; mine: boolean; provisional?: boolean; api?:Api; source?:ResponseSource|undefined; onOpen(parts: readonly MediaPart[], index: number): void; renderSurface?(source: SurfaceReference, index: number): ReactNode }) {
   const { color } = useTheme()
@@ -27,10 +28,10 @@ export function Message({ value, mine, provisional = false, onOpen, renderSurfac
     ? `${answer.question}\n${answer.status==='declined' ? 'Declined' : [...answer.labels,answer.text].filter(Boolean).join(' · ')}` : undefined
   const text = answerText ?? (parts ? parts.flatMap(part => 'text' in part ? [part.text] : []).join('\n') : typeof value === 'string' ? value : JSON.stringify(value, null, 2))
   const media = (parts ?? []).filter((part): part is MediaPart => !('text' in part))
-  return <View style={{ alignSelf: mine ? 'flex-end' : 'flex-start', maxWidth: '92%', gap: 6, minWidth: media.length ? 230 : undefined, opacity: mine && provisional ? 0.72 : 1 }}>
+  return <View style={{ alignSelf: mine ? 'flex-end' : 'flex-start', maxWidth: mine ? '88%' : '100%', width: mine ? undefined : '100%', gap: 6, minWidth: media.length ? 230 : 0, opacity: mine && provisional ? 0.72 : 1 }}>
     {!!text && <View style={{ borderRadius: 18, ...(mine ? { borderBottomRightRadius: 5 } : { borderBottomLeftRadius: 5 }),
       paddingHorizontal: 14, paddingVertical: 9, backgroundColor: mine ? color.bubbleOut : color.bubbleIn }}>
-      <Text selectable style={{ fontSize: 15, lineHeight: 22, color: mine ? color.bubbleOutInk : color.bubbleInInk }}>{text}</Text>
+      {mine ? <Text selectable style={{ fontSize: 15, lineHeight: 23, color: color.bubbleOutInk }}>{text}</Text> : <Prose text={text} />}
     </View>}
     {!!media.length && <Gallery parts={media} onOpen={index => onOpen(media, index)} />}
   </View>

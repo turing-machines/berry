@@ -19,7 +19,7 @@ import {readPackageArchive} from '../adapters/packages/archive.ts'
 import {decodePackage} from '../composition/package.ts'
 import {buildFile} from '../composition/build.ts'
 import {compose} from '../composition/compose.ts'
-import {developmentAccess, developmentTools} from '../composition/development.ts'
+import {developmentAccess, Development} from '../composition/development.ts'
 import {ModelCatalog} from '../machine/models/catalog.ts'
 import {type GenerationDescriptor} from '../machine/models/descriptor.ts'
 import type {Generation, GenerationInput, GenerationResult} from '../machine/models/generation.ts'
@@ -225,11 +225,11 @@ test('CLI and in-machine authoring produce the same release and execute it on a 
   const host = await machineClient(t, join(directory, 'receiver.sqlite'))
   const admitted = await host.run('admit', bundle)
   assert.equal(admitted.root, built.root)
-  const tools = developmentTools(developmentAccess(host.machine), [], {calls: 16, steps: 50, concurrency: 2, timeout: 20000}, new SystemClock(), [], {
+  const tools = new Development(developmentAccess(host.machine), [], {calls: 16, steps: 50, concurrency: 2, timeout: 20000}, new SystemClock(), [], {
     version: 'witness', maxBytes: bundleLimits.bytes,
     async read(path) {return {content: readFileSync(join(directory, path)), version: 'file-version'}},
     async list() {return [{name: source.path, type: 'file'}]},
-  })
+  }).bindings
   async function execute(name: string, input: Json) {
     const binding = tools.find(tool => tool.id === name)!
     assert.ok('tool' in binding)

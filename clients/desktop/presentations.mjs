@@ -81,7 +81,21 @@ export class Presentations {
         sender.send('view:frame-failure', {url, code, message})
       } catch { /* A closing view has no trusted renderer to notify. */ }
     })
-    sender.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
+    // BrowserAudio requests capture only after an explicit connection and host
+    // claim. No prior permission check grants capture or embedded-frame access.
+    sender.session.setPermissionCheckHandler(() => false)
+    sender.session.setPermissionRequestHandler((contents, permission, callback, details) => {
+      let allowed = false
+      try {
+        if (!this.#closed && permission === 'media' && details.isMainFrame === true
+          && details.mediaTypes?.length === 1 && details.mediaTypes[0] === 'audio'
+          && new URL(details.requestingUrl).origin === this.#options.origin) {
+          this.trusted({sender: contents, senderFrame: contents.mainFrame})
+          allowed = true
+        }
+      } catch { /* Unknown frames and malformed requests retain denial. */ }
+      callback(allowed)
+    })
     window.on('close', event => {clearTimeout(geometry); retain(); if (!event?.defaultPrevented) this.#options.disposed?.(view)})
     window.once('closed', () => {
       clearTimeout(geometry)

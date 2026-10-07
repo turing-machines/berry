@@ -13,6 +13,8 @@ export async function snapshot(root: string, destination: string): Promise<Snaps
   const gitlinks = execFileSync('git', ['ls-files', '--stage', '-z'], {cwd: root, encoding: 'utf8'}).split('\0')
     .filter(record => record.startsWith('160000 ')).map(record => record.slice(record.indexOf('\t') + 1))
   for (const name of ['catalog.json', 'client.js', 'style.css', 'stream.js', 'stream.d.ts']) names.push('adapters/json-render/dist/' + name)
+  names.push('clients/app/src/generated/diagram-runtime.ts')
+  names.push('clients/app/src/generated/diagram-assets.ts')
   const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8').catch(error => {if (error.code === 'ENOENT') return '{}'; throw error}))
   const cloudClient = manifest.dependencies?.['@berry/cloud-client'] === 'file:cloud/client'
   const clientFiles = cloudClient ? ['package.json', 'native-login.js', 'native-login.d.ts',

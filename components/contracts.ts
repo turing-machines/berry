@@ -14,6 +14,7 @@ import type {Resource} from '../machine/resource.ts'
 
 export interface ComponentContent {
   admit(bytes: Uint8Array): Promise<string>
+  retain?(value: Json): Promise<string>
   export(root: string, limits?: BundleLimits): Promise<Uint8Array>
   value(root: string): Promise<Json>
 }

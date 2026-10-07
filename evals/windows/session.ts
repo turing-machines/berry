@@ -1,10 +1,11 @@
 import {createRequire} from 'node:module'
 import {readFile, mkdir, writeFile} from 'node:fs/promises'
-import {join} from 'node:path'
+import {dirname, join} from 'node:path'
 import type {ElectronApplication, Page} from '../../clients/app/node_modules/playwright-core/index.js'
 import {Api, TransportError} from '../../clients/shared/api.ts'
 import {Evidence, Redactor, writeJson} from '../evidence.ts'
 import {closedUsage} from '../accounting.ts'
+import {deployDesktop} from '../../scripts/desktop-deploy.ts'
 import {Observation} from '../observation.ts'
 import {profileAssembly, type EvaluationProfile} from '../profile.ts'
 import {setTimeout as delay} from 'node:timers/promises'
@@ -20,7 +21,8 @@ export type DesktopConfiguration = {
   runtime: DesktopRuntime; directory: string; source: string; dependencies: string; deadline: number;
   environment: Record<string, string>; evidenceBytes: number
   executionProfile?: EvaluationProfile
-  account?: boolean
+  assembly?: {path: string; budgetUSD: string}
+  previous?: DesktopRuntime
 }
 export class DesktopSession {
   readonly evidence: Evidence
@@ -30,6 +32,7 @@ export class DesktopSession {
   readonly deadline: number
   readonly expect: typeof import('../../clients/app/node_modules/@playwright/test/index.js').expect
   readonly #config: DesktopConfiguration
+  #runtime: DesktopRuntime
   readonly #redactor: Redactor
   #application: ElectronApplication | undefined
   #page: Page | undefined
@@ -37,6 +40,7 @@ export class DesktopSession {
   #accountedApi: Api | undefined
   #machineId: string | undefined
   #launches = 0
+  #clientPort = 0
   #diagnostics: unknown[] = []
   #overflow = false
   #captured = false
@@ -63,6 +67,7 @@ export class DesktopSession {
   get api() {if (!this.#api) throw new Error('Desktop machine is not connected'); return this.#api}
   get account() {if (!this.#account) throw new Error('The isolated account peer has not started'); return this.#account}
   constructor(config: DesktopConfiguration) {
+    this.#runtime = config.previous ?? config.runtime
     this.#config = config; this.deadline = config.deadline
     this.signal = AbortSignal.any([this.#cancellation.signal, AbortSignal.timeout(Math.max(1, config.deadline - Date.now()))])
     this.profile = join(config.directory, 'profile'); this.workspace = join(this.profile, 'machine/workspace')
@@ -71,18 +76,32 @@ export class DesktopSession {
     this.expect = createRequire(config.runtime.playwright)(config.runtime.playwright).expect
   }
   cancel() {this.#cancellation.abort(new Error('Desktop evaluation interrupted'))}
+  // Both artifacts were pinned by prepareDesktop. A release-pair trial deploys
+  // them to one isolated installation path; cached artifacts stay immutable.
+  selectCandidate() {
+    if (this.#application) throw new Error('Close the isolated desktop before selecting the candidate')
+    this.#runtime = this.#config.runtime
+  }
   credential(name: string): string {
     const value = this.#config.environment[name]
     if (!value) throw new Error('Missing evaluation credential: ' + name)
     return value
   }
-  async launch(hostConfiguration?: Json) {
+  async launch(hostConfiguration?: Json, options: {credentials?: boolean; audio?: 'synthetic'} = {}) {
     this.signal.throwIfAborted()
     if (this.#application) throw new Error('Desktop is already running')
     if (this.#captured) throw new Error('Final desktop evidence is already captured')
+    let executable = this.#runtime.executable
+    if (this.#config.previous) {
+      const installation = join(this.#config.directory, 'installation')
+      deployDesktop(dirname(executable), installation)
+      executable = join(installation, 'Berry.exe')
+    }
     await mkdir(this.workspace, {recursive: true})
-    if (this.#config.account && !this.#account) {
+    if (!this.#account) {
       this.#account = await accountService()
+      // Configure the trial before its first backend starts, through State's
+      // ordinary owner. Sign-in still traverses the real account channel.
       const history = await History.open(new FileStore(join(this.profile, 'machine/machine.sqlite')), randomUUID)
       try {
         const state = new State(history), saved = await state.get('machine.cloud-account', 'configuration')
@@ -104,14 +123,23 @@ export class DesktopSession {
       const prior = await readFile(join(this.#config.directory, 'usage.json'), 'utf8').then(JSON.parse).catch(error => {if (error.code !== 'ENOENT') throw error})
       if (prior) await writeJson(join(this.#config.directory, 'usage.json'), {...prior, at: new Date().toISOString(), finalized: false})
     }
-    const assembly = evaluation ? await profileAssembly(join(this.#config.source, 'assemblies/assistant.yaml'), this.profile, evaluation) : undefined
+    const explicit = this.#config.assembly
+    if (explicit && (evaluation || !/^assemblies\/[a-z0-9-]+\.yaml$/.test(explicit.path) || !/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(explicit.budgetUSD)))
+      throw new Error('An isolated desktop requires one captured packaged assembly and an explicit estimated budget')
+    let assembly = evaluation ? await profileAssembly(join(this.#config.source, 'assemblies/assistant.yaml'), this.profile, evaluation) : undefined
+    if (explicit) {
+      assembly = join(dirname(executable), 'resources/runtime/host', explicit.path)
+      const captured = await readFile(join(this.#config.source, explicit.path)), packaged = await readFile(assembly)
+      if (!captured.equals(packaged)) throw new Error('Selected evaluation assembly differs from the pinned desktop artifact')
+    }
     if (assembly) await this.evidence.text(`evaluation-assembly/${this.#launches + 1}`, await readFile(assembly, 'utf8'))
-    this.#application = await _electron.launch({executablePath: this.#config.runtime.executable,
+    this.#application = await _electron.launch({executablePath: executable,
       acceptDownloads: true,
-      args: [`--user-data-dir=${this.profile}`, '--client-port=0'],
-      env: {...environment, ...this.#config.environment, USERPROFILE: this.profile, HOME: this.profile, APPDATA: join(this.profile, 'roaming'),
+      args: [`--user-data-dir=${this.profile}`, `--client-port=${this.#clientPort}`,
+        ...(options.audio === 'synthetic' ? ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--mute-audio'] : [])],
+      env: {...environment, ...(options.credentials === false ? {} : this.#config.environment), USERPROFILE: this.profile, HOME: this.profile, APPDATA: join(this.profile, 'roaming'),
         LOCALAPPDATA: join(this.profile, 'local'), BERRY_SERVER_PORT: '0', ...(this.#hostConfiguration ? {BERRY_HOST_CONFIG: this.#hostConfiguration} : {}),
-        ...(assembly ? {BERRY_MACHINE_CONFIG: assembly, BERRY_BUDGET_USD: evaluation!.budgetUSD} : {})}, timeout: Math.min(60000, this.deadline - Date.now())})
+        ...(assembly ? {BERRY_MACHINE_CONFIG: assembly, BERRY_BUDGET_USD: explicit?.budgetUSD ?? evaluation!.budgetUSD} : {})}, timeout: Math.min(60000, this.deadline - Date.now())})
     this.#launches++
     // Guest dialogs belong to Berry's browser owner. An observer must not dismiss them.
     this.app.context().on('dialog', () => {})
@@ -120,8 +148,11 @@ export class DesktopSession {
     for (const page of this.app.context().pages()) this.#observe(page, add)
     this.#page = await this.app.firstWindow()
     await this.page.waitForURL(url => url.protocol === 'http:', {timeout: Math.min(60000, this.deadline - Date.now())})
+    // A trial owns one renderer origin across restarts, just like the installed
+    // desktop. Changing it would select a different browser storage partition.
+    this.#clientPort = Number(new URL(this.page.url()).port)
     await this.evidence.json(`launch/${this.#launches}`, {at: Date.now(), url: this.page.url(), profile: this.profile, pid: this.app.process().pid,
-      artifact: this.#config.runtime.identity})
+      artifact: this.#runtime.identity, ...(options.audio ? {capture: options.audio} : {})})
   }
   #observe(page: Page, add: (value: unknown) => void) {
     page.setDefaultTimeout(30000)
@@ -131,42 +162,46 @@ export class DesktopSession {
     page.on('response', response => {if (response.status() >= 400) add({type: 'http', at: Date.now(), url: response.url(), status: response.status()})})
   }
   async connectRemote(connection: {url: string; token: string}) {
-    // Fresh local machines now open without a model key. Disconnect the trial's
-    // local connection before explicitly selecting the remote destination.
-    await this.page.getByRole('button', {name: 'Home', exact: true}).or(this.page.getByRole('button', {name: 'Connect to a remote machine', exact: true})).first().waitFor()
+    await this.page.getByTestId('account-gate').or(this.page.getByRole('button', {name: 'Home', exact: true})).or(this.page.getByRole('button', {name: 'Connect to a remote machine', exact: true})).first().waitFor()
+    if (await this.page.getByTestId('account-gate').isVisible()) {
+      await this.attachLocal()
+    }
     if (await this.page.getByRole('button', {name: 'Home', exact: true}).isVisible()) {
+      await this.page.getByRole('button', {name: 'Account menu', exact: true}).click()
       await this.page.getByRole('button', {name: 'Settings', exact: true}).click()
       await this.page.getByRole('button', {name: 'General', exact: true}).click()
       await this.page.getByRole('button', {name: 'Advanced settings', exact: true}).click()
       await this.page.getByRole('button', {name: 'Disconnect', exact: true}).click()
     }
     const remote = this.page.getByRole('button', {name: 'Connect to a remote machine', exact: true})
-    await this.expect(remote).toBeVisible()
-    await remote.click()
+    const address = this.page.getByRole('textbox', {name: 'Machine address', exact: true})
+    await this.expect(remote.or(address)).toBeVisible()
+    if (await remote.isVisible()) await remote.click()
     await this.page.getByRole('textbox', {name: 'Machine address', exact: true}).fill(connection.url)
     await this.page.getByRole('textbox', {name: 'Access token', exact: true}).fill(connection.token)
     await this.page.getByRole('button', {name: 'Connect', exact: true}).click()
     this.#api = new Api(connection, this.#request, 'poll')
+    if (!(await this.#api.info(this.signal)).resources?.includes('account')) throw new Error('Remote client journeys require an account channel and a verified fixture session')
     await this.expect(this.page.getByRole('button', {name: 'Home', exact: true})).toBeVisible()
   }
-  async connectLocal() {
-    await this.attachLocal()
+  async connectLocal(signIn = true) {
+    await this.attachLocal(signIn)
   }
-  async attachLocal() {
-    await this.expect(this.page.getByRole('button', {name: 'Home', exact: true}).or(this.page.getByTestId('account-gate'))).toBeVisible({timeout: Math.max(1, this.deadline - Date.now())})
+  async attachLocal(signIn = true) {
+    await this.expect(this.page.getByTestId('account-gate').or(this.page.getByRole('button', {name: 'Home', exact: true}))).toBeVisible({timeout: Math.max(1, this.deadline - Date.now())})
     const connection = JSON.parse(await readFile(join(this.profile, 'machine/connection.json'), 'utf8'))
     const api = new Api(connection, this.#request, 'poll'), info = await api.info(this.signal)
     if (this.#machineId && info.machineId !== this.#machineId) throw new Error('Restart changed the retained machine identity')
     this.#machineId = info.machineId; this.#api = api; this.#accountedApi = api
-    if (this.#account) {
+    if (signIn) {
       const account = await api.resource('account', this.signal) as {phase: string}
       if (account.phase === 'signed-out') {
-        const peer = this.#account
+        const peer = this.account
         peer.state.registered = true; peer.state.verified = true; peer.state.name = 'Evaluation account'; peer.state.password = 'controlled-evaluation-password'
-        const accepted = await api.resource('account', this.signal, {action: 'signin', email: peer.email, password: peer.state.password}) as {phase: string}
-        if (accepted.phase !== 'connected') throw new Error('The controlled evaluation account could not sign in')
+        const accepted = await api.resource('account', this.signal, {action: 'signin', email: peer.email, password: peer.state.password}) as {access: unknown}
+        if (!accepted.access) throw new Error('The controlled evaluation account could not sign in')
       }
-      await this.expect(this.page.getByRole('button', {name: 'Home', exact: true})).toBeVisible()
+      await this.expect(this.page.getByRole('button', {name: 'Home', exact: true})).toBeVisible({timeout: Math.max(1, this.deadline - Date.now())})
     }
     if (this.#config.executionProfile && !this.#usageObservation) {
       this.#usageObservation = new Observation(async () => {

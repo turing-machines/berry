@@ -1,4 +1,5 @@
 import {test} from 'node:test'
+import {randomUUID} from 'node:crypto'
 import assert from 'node:assert/strict'
 import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
@@ -21,6 +22,9 @@ import {MemoryStore} from '../adapters/stores/memory.ts'
 import {JavaScript} from '../adapters/code/javascript.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {FaultStore, TestClock} from './helpers.ts'
+import {Host} from '../composition/host.ts'
+import {Api} from '../clients/shared/api.ts'
+import {Conversation} from '../clients/app/src/conversation.ts'
 
 const limits = {calls: 16, steps: 32, concurrency: 2, timeout: 30000}
 const clock = new TestClock()
@@ -53,6 +57,42 @@ const historicalLoad: CompositionLoader = (...args) => {
     definition: {name: binding.definition.name, title: 'Historical Agent', description: 'Historical agent description'}} : binding)}
 }
 historicalLoad.describe = load.describe!
+
+test('finite public agents start through the shared client only when their accepted input permits an empty invocation', async t => {
+  const explicit: CompositionLoader = (...args) => {
+    const result = load(...args)
+    return {...result, bindings: result.bindings.map(binding => 'step' in binding && binding.definition.name === 'required'
+      ? {...binding, definition: {...binding.definition, input: {type: 'object' as const, properties: {message: {type: 'string' as const}}, required: ['message']}}}
+      : 'step' in binding ? {...binding, port: {input: false, output: true, limits: {messages: 8, bytes: 4096, pending: 2}},
+        step: () => ({state: null, consume: [], calls: [], updates: [{kind: 'message' as const, content: 'Finite output.'}],
+          result: {status: 'completed' as const, content: 'Controlled result'}})} : binding)}
+  }
+  const current = new SystemClock(), machine = await compose(new MemoryStore(), [], 2, {load: explicit, clock: current})
+  const finite = await machine.prepare(bundle({run: {title: 'Finite action', description: 'Return one result.', entry: 'flow'}}), [])
+  const required = await machine.prepare(bundle({required: {title: 'Needs input', description: 'Requires explicit input.', entry: 'required'}}, 'required'), [])
+  await machine.selectInstallation('finite', 0, finite); await machine.selectInstallation('required', 0, required)
+  const token = 'finite-client-controlled-token-32-characters', host = new Host(machine, {token, limits}, current)
+  const values = new Map<string, string>(), client = new Conversation(new Api({url: await host.listen(), token}, fetch, 'poll'), {
+    read: async key => values.get(key) ?? null, write: async (key, value) => {values.set(key, value)}, keys: async () => [...values.keys()],
+  }, randomUUID)
+  t.after(async () => {await client.close(); await host.close(); await machine.close()})
+  await client.connect()
+  const agents = client.snapshot().agents!, action = agents.find(agent => agent.name === 'run')!, needsInput = agents.find(agent => agent.name === 'required')!
+  assert.equal(action.conversation, false); assert.equal(action.acceptsEmptyInput, true)
+  assert.equal(needsInput.acceptsEmptyInput, false)
+  assert.equal(machine.executions.length, 0, 'Listing public actions does not start work')
+  await client.launch(needsInput.id)
+  assert.equal(machine.executions.length, 0, 'The generic empty-input action cannot invent required arguments')
+  await client.launch(action.id)
+  const instance = client.snapshot().instanceId!
+  assert.ok(instance)
+  assert.deepEqual(await machine.run(instance), {status: 'completed', content: 'Controlled result'})
+  assert.equal(new Agents(machine, {limits}, current).instance(instance).conversation, false)
+  await client.selectInstance(instance)
+  assert.equal(client.snapshot().instanceId, instance)
+  assert.ok(client.snapshot().messages.some(message => message.content === 'Finite output.'), 'Finite output is read from its original Port without inventing a chat')
+  assert.equal(machine.executions.length, 1, 'Returning to the retained view does not repeat the finite action')
+})
 
 test('manifest agents sharing a callable retain separate names and exact metadata through updates and reopening', async t => {
   let machine = await compose(new MemoryStore(), [], 2, {load, clock})

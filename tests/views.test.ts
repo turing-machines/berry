@@ -1,6 +1,16 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {Views} from '../clients/app/src/views.ts'
+import {Views, serviceHasView} from '../clients/app/src/views.ts'
+import type {Service} from '../machine/services.ts'
+
+test('service views follow owner observations despite retained open preferences', async () => {
+  const views = new Views({read: async () => JSON.stringify({opened: ['site'], closed: []}), write: async () => {}}, 'views')
+  await views.load()
+  const visible = (status: Service['status']) => views.snapshot().opened.filter(id => serviceHasView({status}) && id === 'site')
+  for (const status of ['starting', 'running', 'unknown'] as const) assert.deepEqual(visible(status), ['site'])
+  for (const status of ['stopped', 'completed', 'failed'] as const) assert.deepEqual(visible(status), [])
+  assert.deepEqual(views.snapshot().opened, ['site'], 'Projection does not invent another service lifecycle or mutate user preferences')
+})
 
 test('view preferences serialize closes/reopens and survive reload independently of machine work', async () => {
   const saved = new Map<string, string>(), pending = Promise.withResolvers<void>()

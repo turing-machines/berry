@@ -8,8 +8,8 @@ OS device. There is no device manager, second inventory or recording journal.
 
 | Package | Implementation and requirements |
 | --- | --- |
-| `berry/windows-audio@2` | WindowsAudioComponent and the package-owned WASAPI helper. A Windows desktop build compiles `wasapi.cs`; runtime never compiles or downloads code. |
-| `berry/alsa-audio@1` | AlsaAudioComponent and `alsa.py`, using `/usr/bin/python3` and `libasound.so.2` on Linux. Capture selects an explicit ALSA PCM endpoint; no default fallback or XRUN reopening. |
+| `berry/windows-audio@3` | WindowsAudioComponent and the package-owned WASAPI helper. A Windows desktop build compiles `wasapi.cs`; runtime never compiles or downloads code. |
+| `berry/alsa-audio@2` | AlsaAudioComponent and `alsa.py`, using `/usr/bin/python3` and `libasound.so.2` on Linux. Capture selects an explicit ALSA PCM endpoint; no default fallback or XRUN reopening. |
 
 Both packages reuse NativeAudioComponent, NativeAudioDevice and AudioHelper for
 the bounded native-helper protocol. That is optional implementation reuse, not
@@ -86,7 +86,9 @@ receipts, including retained samples from a supposedly not-started use or confir
 drain without confirmed stop. Such replies cannot become successful captures.
 
 WASAPI records capture-client positions and QPC observations converted to
-100-nanosecond units. ALSA records delivered-client sample offsets and monotonic
+100-nanosecond units. Raw WASAPI device-position units must not be equated with
+retained 16 kHz sample offsets after OS conversion; no rate mapping is attested.
+ALSA records delivered-client sample offsets and monotonic
 read-completion times, with `timestampValid: false`: these are not hardware sample
 timestamps. Actual ALSA PCM parameters are checked after negotiation. Neither
 backend claims physical-source identity, undocumented routing continuity or a
@@ -116,10 +118,75 @@ transcription operation in ModelCatalog. No special ASR scheduler, media Port,
 grant store or content journal is introduced. Continuous sessions require their
 own contract and are not supplied by this finite operation.
 
+## Task-scoped continuous recording
+
+The separate `berry.audio-recording@1` interface supplies `<id>.record` when
+the installation configures `recording: {maxSeconds, segmentSamples}`. Defaults
+allow 300 seconds of PCM with a segment target of 48000 samples. Configuration
+permits 1–3600 seconds and targets of 16000–224000 samples. `maxSamples` continues
+to limit only finite capture. One device excludes overlapping finite and
+recording uses; independent devices retain their own ownership.
+
+Invoke `record({device, seconds})` with the exact reference. The Tool owns an
+input/output Port under ordinary Control admission. Its output messages contain
+`{sequence, offset, segment}`: zero-based ordered sequence, delivered PCM sample
+offset, and the existing AudioSegment with original bytes, clocks, flags and
+the recording call's `use` ID. A segment finishes its current native packet,
+so its size can exceed the target by up to one native buffer, never exceeding 240000 samples
+in total. The last segment may be shorter. The native device is opened and
+started once for the whole call, not once per segment. Finite and recording
+operations use the same native acquisition implementation on both platforms.
+
+Send `{stop:true}` to that Tool call's input Port for an early stop. Once admitted,
+the control reaches native shutdown independently of output delivery. Recording
+that input still requires working History; a stalled output admission also has
+its own deadline that stops the producer without awaiting storage. Early stop retains a partial requested
+interval; inspect `stop` and `drain` separately. Execution cancellation, component
+closure and native invalidation also terminate the use. `seconds` requests PCM
+duration, not wall-time coverage. Native acquisition has a wall-time allowance
+of that duration plus three seconds, with separate helper/process cleanup bounds.
+
+The final result reports status, reason, stop/drain, discarded native tail,
+admitted segment count and admitted sample count. Earlier segments live in
+History through their Port messages and are not recopied into the final result.
+Native positions are unchanged; offsets only establish adjacency in the delivered
+PCM timeline. No synchronized clock mapping, erased startup flags or synthetic
+gap recovery is implied.
+
+Native output has two queued frames, one writer frame and one acquisition buffer;
+terminal output has one slot. The host allows one in-flight admission and two
+pending frames, each at most 2 MiB, plus one bounded incomplete frame. Each native
+segment has at most 4096 packet observations and at most 480000 PCM bytes. These
+bounds include transient serialization copies, which remain proportional to one
+bounded frame. History admission has a two-second observation deadline: expiration
+stops capture and leaves any unresolved admission uncertain, never repeated.
+Port lifetime quotas bound retained data. Pressure causes stop/refusal of further
+delivery, not silent drop-oldest, unlimited queuing or blocking native acquisition
+on History. Previously admitted segments remain inspectable after an error.
+
+This is a bounded recording tied to its admitting execution. It is not an
+unattended Service, automatic ASR pipeline, arbitrary media transport or durable
+native session. Host loss leaves uncommitted tail uncertain; reopening History
+does not reopen the microphone. Those broader lifecycles need separate evidence.
+
+The recording operation and settings change the package's behavioral descriptor,
+so the packages use new revisions. Reusing the previous revision would violate
+ComponentManager's exact descriptor check. Existing installations update through
+ordinary component review/application, retaining overrides and identity; changed
+defaults do not overwrite accepted selections. There is no legacy implementation
+alias or silent substitution of historical executable bindings.
+
 The reusable [capture/transcription bundle](../../bundles/audio-capture/README.md)
 connects these operations with an explicit conservative policy: completed capture,
 confirmed stop/drain and no reported discontinuity before ASR. That policy belongs
 to the composition; the resource retains partial evidence for other permitted uses.
+
+The [recording/transcription library](../../bundles/audio-recording/README.md)
+instead reads retained segments while one recording remains open and dispatches
+bounded windows of independent finite ASR calls. It selects an explicit gap and
+backlog policy, preserves original outcomes, and publishes results in source
+order. Its generic owned-call IO belongs to Communication; recording resources
+contain no recognizer, transcript accumulator or inference retry policy.
 
 ## Verification scope
 
@@ -138,7 +205,18 @@ refresh without recording. `evals/scenarios/audio-native.ts` checks exact known
 speech through real ALSA and local Parakeet, with independently graded retained
 bytes and text. It uses a private file PCM, not a physical microphone. The Python
 lifecycle witness injects PCM state/return failures into the real helper algorithm.
-Physical capture, unplug, privacy revocation, representative ASR quality, macOS
-and continuous media require separate native witnesses.
+The explicit `audio-device` Windows evaluation exercises a selected physical
+microphone, concurrent-use refusal, cancellation with a late native receipt and
+isolated backend loss. It does not disable the host device or change OS privacy.
+Known native endpoint invalidation withdraws the Device reference; explicit
+rediscovery supplies a new instance. Unknown failures and XRUN do not establish
+physical removal. The WASAPI algorithm also has controlled COM fault witnesses
+for start, release, stop, invalidation, packet limits and tail drain.
+`tests/audio-recording.test.ts` covers task-scoped intermediate retention,
+independent implementation, explicit stop and uncertain interruption. Native
+fixtures check one acquisition across segments and bounded output queues.
+`evals/scenarios/audio-recording.ts` checks the corresponding Windows path.
+Physical unplug, privacy revocation, representative ASR quality, Linux hardware,
+macOS, unattended recording and synchronized media require separate witnesses.
 The dated results and exact artifact identities belong to the
 [execution record](../../docs/CAPABILITY_COMPOSITION.md#21-audio-execution-research-and-finite-asr-acceptance).

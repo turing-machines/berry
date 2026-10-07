@@ -7,7 +7,7 @@ import { HostComponents } from './components.ts'
 import { assemblyConfiguration, buildAssembly, openAssembly, startAssembly } from './assembly.ts'
 import { Host } from './host.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
-import { Reset } from './reset.ts'
+import {Reset, retainMachineSetup} from './reset.ts'
 import {AssemblyStatus} from './assembly-status.ts'
 import {usageResource} from './usage.ts'
 import {hostConfiguration} from './host-configuration.ts'
@@ -38,7 +38,7 @@ try {
   const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP', 'PATHEXT', 'LANG', 'LC_ALL'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : []))
   environment.PATH = dirname(process.execPath) + delimiter + (environment.PATH ?? '')
   const token = randomBytes(32).toString('hex')
-  const reset = new Reset(directory)
+  const reset = new Reset(directory, retainMachineSetup)
   let port = Number(process.env.BERRY_SERVER_PORT ?? '17890')
   do {
     await reset.complete()

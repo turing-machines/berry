@@ -7,7 +7,7 @@ import type { Message, PortDefinition, Update } from '../ports/port.ts'
 import type { ExecutionObservation } from './observation.ts'
 import type {ContentReader, ContentWriter} from '../memory/retained.ts'
 
-export type CallRequest = Readonly<{ target: string; args?: Json; permissions?: readonly string[]; output?: boolean; async?: boolean; limits?: ChildLimits }>
+export type CallRequest = Readonly<{ target: string | Target; args?: Json; permissions?: readonly string[]; output?: boolean; async?: boolean; limits?: ChildLimits }>
 export type StepInput = Readonly<{
   memory?: ContentWriter
   state: Json
@@ -30,7 +30,7 @@ export type Step = Readonly<{
   calls: readonly CallRequest[]
   result?: Outcome
   // Successful local output may transfer to another bound Step in the same invocation.
-  next?: Readonly<{target: string; args?: Json; permissions?: readonly string[]}>
+  next?: Readonly<{target: string | Target; args?: Json; permissions?: readonly string[]}>
   consumeMessages?: readonly string[]
   updates?: readonly Update[]
   wait?: boolean

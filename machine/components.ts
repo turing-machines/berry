@@ -182,11 +182,14 @@ export class ComponentManager implements UpdateOwner<ComponentChange, ComponentU
   async initialize(instances: readonly Readonly<{id: string; selection: ComponentRequest}>[]): Promise<void> {
     let initialization = await this.#state.get('machine.configuration', 'components')
     if (initialization.value === true) return
-    if (!initialization.version) {
+    if (!initialization.version || initialization.value === false) {
       // Existing machines retain their exact installed set. For a new machine,
       // retain an interrupted initialization before selecting any of its parts.
-      const pending = (await this.list()).length ? [] : instances
-      initialization = await this.#state.set('machine.configuration', 'components', 0, pending as Json)
+      // Reset may retain account custody installations while explicitly asking
+      // to initialize fresh distribution defaults. Existing selections, including
+      // tombstones, still win over every proposed default.
+      const pending = initialization.value !== false && (await this.list()).length ? [] : instances
+      initialization = await this.#state.set('machine.configuration', 'components', initialization.version, pending as Json)
     }
     if (!Array.isArray(initialization.value)) throw new Error('Invalid component initialization record')
     for (const instance of initialization.value as unknown as typeof instances) {

@@ -95,7 +95,8 @@ tar xzf /tmp/berry-node.tar.gz -C "$HOME/.berry-bench/node" --strip-components=1
         config = {"workspace": workspace, "logs": logs, "instruction": instruction,
                   "model": self.model_name,
                   "connection": self._get_env("BERRY_BENCH_CONNECTION") or "openrouter-deepseek-flash",
-                  "deadline": math.floor((started + seconds - 10) * 1000), "calls": calls, "steps": steps}
+                  "deadline": math.floor((started + seconds - 10) * 1000), "calls": calls, "steps": steps,
+                  "assembly": self._get_env("BERRY_BENCH_ASSEMBLY") or "workspace"}
         await self._upload_config_text(environment, content=json.dumps(config),
                                        remote_path=f"{logs}/task.json", filename="task.json")
         command = run_script(logs)

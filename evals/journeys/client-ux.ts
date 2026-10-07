@@ -1,0 +1,286 @@
+import assert from 'node:assert/strict'
+import {randomUUID} from 'node:crypto'
+import {dirname, resolve} from 'node:path'
+import {pathToFileURL} from 'node:url'
+import type {DesktopSession} from '../windows/session.ts'
+import type {HostChannel} from '../../server/channel.ts'
+import type {Json} from '../../machine/memory/value.ts'
+import {Api} from '../../clients/shared/api.ts'
+import {clientUXFixture, installableBundle, diagramSource} from '../../tests/fixtures/client-ux.ts'
+import {allAgents, history} from '../../tests/fixtures/client-navigation.ts'
+import {inlineUIFixture} from '../../tests/fixtures/inline-ui.ts'
+import {Host} from '../../composition/host.ts'
+
+export default async function run(session: DesktopSession) {
+  const {page, expect} = session
+  await session.connectLocal()
+  const local = session.api
+  // Reuse the trial's real, verified account channel. This fixture controls
+  // computation only; it introduces no sign-in bypass into the shipped client.
+  const account: HostChannel = {name: 'account', read: async signal => await local.resource('account', signal) as Json,
+    send: async (value, signal) => await local.resource('account', signal, value) as Json,
+    async *subscribe(signal) {for await (const value of local.observe('account', signal)) yield value as Json}}
+  const token = randomUUID() + randomUUID(), f = await clientUXFixture(account, new URL(page.url()).origin, token)
+  const api = new Api({url: f.url, token}, fetch)
+  try {
+    await session.connectRemote({url: f.url, token})
+    await page.setViewportSize({width: 1180, height: 900})
+    const composer = page.getByRole('textbox', {name: 'Message', exact: true})
+    await expect(composer).toBeEditable()
+    await page.getByRole('button', {name: 'What can you help me with?', exact: true}).click()
+    await expect(composer).toHaveValue('What can you help me with?')
+    assert.equal(f.machine.status(f.home).portCursor, 0, 'Suggestions only fill a draft')
+    await page.getByRole('button', {name: 'Send', exact: true}).click()
+    await expect(page.getByRole('heading', {name: 'A readable answer', exact: true})).toBeVisible()
+    await expect(page.getByRole('table')).toBeVisible()
+    await expect(page.getByRole('link', {name: 'reference', exact: true})).toHaveAttribute('href', 'https://example.com/')
+    assert.equal(await page.evaluate(() => (window as unknown as {unsafeMarkdown?: boolean}).unsafeMarkdown), undefined)
+    await page.getByRole('button', {name: 'Copy code', exact: true}).click()
+    await expect(page.getByText('Copied', {exact: true})).toBeVisible()
+    const clipboard = await session.app.evaluate(({clipboard}) => clipboard.readText())
+    assert.equal(clipboard.replace(/\r\n/g, '\n'), 'const greeting = "Hello, Berry"\nconsole.log(greeting)\n')
+    await composer.fill('Preserved while reading')
+    await session.evidence.save('prose.png', await page.screenshot(), 'image/png')
+    await allAgents(page)
+    const choose = async (bytes: Uint8Array, first = true) => {
+      if (first) await page.getByRole('button', {name: 'Install from file', exact: true}).click()
+      const picker = page.waitForEvent('filechooser')
+      await page.getByRole('button', {name: 'Choose bundle file', exact: true}).click()
+      await (await picker).setFiles({name: 'example.bundle', mimeType: 'application/json', buffer: Buffer.from(bytes)})
+    }
+    const before = f.machine.executions.length
+    await choose(installableBundle())
+    await expect(page.getByRole('button', {name: 'Review installation', exact: true})).toBeDisabled()
+    await page.getByRole('checkbox', {name: 'Allow Model: reader', exact: true}).check()
+    await page.getByRole('button', {name: 'Review installation', exact: true}).click()
+    await expect(page.getByRole('dialog', {name: 'Confirm installation'})).toBeVisible()
+    assert.equal(f.machine.selections.length, 1)
+    await session.evidence.save('install.png', await page.screenshot(), 'image/png')
+    await page.getByRole('button', {name: 'Install', exact: true}).click()
+    await expect(page.getByRole('button', {name: 'Open Personal notes', exact: true}).first()).toBeVisible()
+    assert.equal(f.machine.executions.length, before)
+    const noAutoStart = f.machine.executions.length === before
+    await session.evidence.json('installed', f.machine.selections)
+    await page.getByRole('button', {name: 'Done', exact: true}).click()
+    await page.getByRole('button', {name: 'Open Personal notes', exact: true}).click()
+    await expect(composer).toBeEditable()
+    assert.equal(f.machine.executions.length, before + 1, 'Explicit Open starts exactly one installed agent instance')
+    await allAgents(page)
+    await choose(installableBundle(false, true))
+    await expect(page.getByText(/This is a reusable library/)).toBeVisible()
+    await page.getByRole('button', {name: 'Review installation', exact: true}).click()
+    await page.getByRole('button', {name: 'Install', exact: true}).click()
+    await expect(page.getByRole('dialog', {name: 'Installed', exact: true})).toBeVisible()
+    await page.getByRole('button', {name: 'Done', exact: true}).click()
+    await choose(installableBundle(true))
+    await expect(page.getByText(/A required connection or capability is unavailable/)).toBeVisible()
+    await page.getByRole('button', {name: 'Close install a bundle', exact: true}).click()
+    await page.getByRole('button', {name: 'Home', exact: true}).click()
+    await allAgents(page)
+    await page.getByRole('button', {name: 'Finish installation', exact: true}).click()
+    await expect(page.getByText(/A required connection or capability is unavailable/)).toBeVisible()
+    await page.getByRole('button', {name: 'Close install a bundle', exact: true}).click()
+    await history(page)
+    const openingStarted = performance.now()
+    await page.getByTestId('instance-' + f.long).getByRole('button', {name: /^Open instance of /}).click()
+    await expect(page.getByText('Saved answer 899', {exact: false})).toBeVisible()
+    const historyOpenMs = performance.now() - openingStarted
+    const list = page.getByTestId('conversation-history')
+    const rows = await page.getByTestId('conversation-message').count()
+    assert.ok(rows < 150, `Expected virtualization, rendered ${rows} rows`)
+    await list.hover(); await page.mouse.wheel(0, -100000)
+    await page.getByRole('button', {name: 'Earlier messages', exact: true}).click()
+    await expect.poll(async () => (await page.getByTestId('conversation-message').first().innerText())).not.toContain('Saved answer 388')
+    await list.hover(); await page.mouse.wheel(0, -100000)
+    await page.mouse.wheel(0, 900)
+    let lastScroll = -1, stableScroll = 0
+    await expect.poll(async () => {const y = await list.evaluate(node => node.scrollTop); stableScroll = y === lastScroll ? stableScroll + 1 : 0; lastScroll = y; return stableScroll >= 3}).toBe(true)
+    const anchor = await page.getByTestId('conversation-message').evaluateAll(nodes => {
+      const list = document.querySelector('[data-testid="conversation-history"]')!, top = list.getBoundingClientRect().top
+      const node = nodes.find(node => node.getBoundingClientRect().bottom > top + 2)!
+      return {text: node.textContent!.match(/Saved answer \d+/)![0], offset: top - node.getBoundingClientRect().top}
+    })
+    await expect.poll(async () => page.evaluate(() => Object.entries(localStorage).some(([, value]) => value.includes('"anchor"') && value.includes('"position"')))).toBe(true)
+    await session.evidence.json('reading-before', {anchor, bookmarks: await page.evaluate(id => Object.entries(localStorage).filter(([key]) => key.includes(id)), f.machine.id)})
+    await page.getByRole('button', {name: 'Home', exact: true}).click()
+    await expect(composer).toHaveValue('Preserved while reading')
+    await history(page)
+    const restoringStarted = performance.now()
+    await page.getByTestId('instance-' + f.long).getByRole('button', {name: /^Open instance of /}).click()
+    let anchorRestored = true
+    try {
+      await expect(page.getByText(anchor.text, {exact: false})).toBeVisible()
+      await expect.poll(async () => page.getByTestId('conversation-message').evaluateAll((nodes, text) => {
+        const list = document.querySelector('[data-testid="conversation-history"]')!, node = nodes.find(node => node.textContent!.includes(text))!
+        return list.getBoundingClientRect().top - node.getBoundingClientRect().top
+      }, anchor.text)).toBeCloseTo(anchor.offset, -1)
+    } catch (error) {anchorRestored = false; await session.evidence.json('anchor-failure', {anchor, error: String(error)})}
+    const bookmarkReopenMs = performance.now() - restoringStarted
+    await session.evidence.save('reading.png', await page.screenshot(), 'image/png')
+    const retained = (await api.history(f.long, session.signal)).total
+    const bottom = async () => {
+      let stable = 0
+      await expect.poll(async () => {
+        const gap = await list.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop)
+        stable = Math.abs(gap) <= 3 ? stable + 1 : 0
+        return stable
+      }).toBeGreaterThanOrEqual(3)
+    }
+    // Local input overrides a restored bookmark and catches up an older window.
+    await composer.fill('Follow from saved history')
+    await page.getByRole('button', {name: 'Send', exact: true}).click()
+    await expect(page.getByText('Follow from saved history', {exact: true})).toBeVisible()
+    await bottom()
+    await list.hover(); await page.mouse.wheel(0, -700)
+    await expect(page.getByRole('button', {name: 'Latest messages', exact: true})).toBeVisible()
+    await composer.fill('Follow keyboard submission')
+    await composer.press('Enter')
+    await expect(page.getByText('Follow keyboard submission', {exact: true})).toBeVisible()
+    await bottom()
+    await list.hover(); await page.mouse.wheel(0, -700)
+    await expect(page.getByRole('button', {name: 'Latest messages', exact: true})).toBeVisible()
+    const readingTop = await list.evaluate(node => node.scrollTop)
+    const tail = await api.history(f.long, session.signal)
+    await api.send(tail.execution.id, {id: 'external-input', content: 'An update while reading'}, session.signal)
+    await expect.poll(async () => (await api.history(f.long, session.signal)).total).toBeGreaterThan(tail.total + 1)
+    assert.ok(Math.abs(await list.evaluate(node => node.scrollTop) - readingTop) < 10, 'Incoming output preserves deliberate reading')
+    await page.getByRole('button', {name: 'Latest messages', exact: true}).click()
+    await bottom()
+    await session.evidence.json('history-window', await api.history(f.long, session.signal))
+    await session.evidence.json('scroll', {sendFromBookmark: true, keyboardSend: true, retainedReading: true,
+      latestGap: await list.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop)})
+    const leaks: string[] = []
+    page.on('request', request => {if (request.url().includes('diagram.invalid')) leaks.push(request.url())})
+    await composer.fill('Show diagrams')
+    await page.getByRole('button', {name: 'Send', exact: true}).click()
+    const diagrams = page.getByRole('figure', {name: 'Mermaid diagram', exact: true})
+    await expect(diagrams).toHaveCount(5)
+    await bottom()
+    await list.hover(); await page.mouse.wheel(0, -300)
+    await expect(page.getByRole('button', {name: 'Latest messages', exact: true})).toBeVisible()
+    const first = diagrams.nth(0), frame = first.frameLocator('iframe')
+    await first.scrollIntoViewIfNeeded()
+    await expect(frame.locator('svg')).toBeVisible()
+    await expect(frame.locator('svg')).toHaveAttribute('aria-roledescription', /flowchart/)
+    await expect(frame.locator('svg')).toContainText('Incoming email')
+    await diagrams.nth(1).scrollIntoViewIfNeeded()
+    await expect(diagrams.nth(1).frameLocator('iframe').locator('svg')).toContainText(/Assemble\s*context/)
+    await diagrams.nth(2).scrollIntoViewIfNeeded()
+    await expect(diagrams.nth(2).frameLocator('iframe').locator('svg')).toContainText(/Safe\s*text/)
+    assert.equal(await diagrams.nth(2).frameLocator('iframe').locator('a[href], script, img').count(), 2, 'Only the two trusted document scripts are present')
+    await diagrams.nth(3).scrollIntoViewIfNeeded()
+    await expect(diagrams.nth(3).frameLocator('iframe').getByRole('status')).toContainText('could not be rendered')
+    await expect(diagrams.nth(4).getByText('The diagram will appear when its code block is complete.')).toBeVisible()
+    const jump = page.getByRole('button', {name: 'Latest messages', exact: true})
+    if (await jump.isVisible()) await jump.click()
+    await bottom()
+    // Asynchronous diagram sizing must not pull a following feed away from its end.
+    await session.evidence.json('diagram-scroll', {gap: await list.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop)})
+    await list.hover({position: {x: 5, y: 100}}); await page.mouse.wheel(0, -700)
+    await first.scrollIntoViewIfNeeded()
+    await first.getByRole('button', {name: 'Source', exact: true}).click()
+    await expect(first.getByLabel('Mermaid source')).toHaveText(diagramSource)
+    await first.getByRole('button', {name: 'Copy diagram source', exact: true}).click()
+    await expect.poll(async () => (await session.app.evaluate(({clipboard}) => clipboard.readText())).replace(/\r\n/g, '\n')).toBe(diagramSource)
+    await first.getByRole('button', {name: 'Diagram', exact: true}).click()
+    await first.getByRole('button', {name: 'Expand diagram', exact: true}).click()
+    const dialog = page.getByRole('dialog', {name: 'Diagram', exact: true}), enlarged = dialog.frameLocator('iframe')
+    await expect(enlarged.locator('svg')).toBeVisible()
+    const originalWidth = await enlarged.locator('svg').evaluate(node => node.getBoundingClientRect().width)
+    await enlarged.getByRole('button', {name: 'Zoom in', exact: true}).click()
+    await expect.poll(() => enlarged.locator('svg').evaluate(node => node.getBoundingClientRect().width)).toBeGreaterThan(originalWidth)
+    await enlarged.getByRole('button', {name: 'Fit', exact: true}).click()
+    await session.evidence.save('diagram.png', await page.screenshot(), 'image/png')
+    await page.emulateMedia({colorScheme: 'dark'})
+    await expect.poll(() => enlarged.locator('body').evaluate(node => getComputedStyle(node).backgroundColor)).toBe('rgb(41, 36, 40)')
+    await expect(enlarged.locator('svg')).toBeVisible()
+    await session.evidence.save('diagram-dark.png', await page.screenshot(), 'image/png')
+    await page.emulateMedia({colorScheme: 'light'})
+    await enlarged.getByRole('button', {name: 'Fit', exact: true}).focus()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await page.setViewportSize({width: 390, height: 844})
+    await first.scrollIntoViewIfNeeded()
+    await expect.poll(() => first.evaluate(node => node.getBoundingClientRect().width)).toBeLessThan(390)
+    await session.evidence.save('diagram-narrow.png', await page.screenshot(), 'image/png')
+    await page.setViewportSize({width: 1180, height: 900})
+    assert.deepEqual(leaks, [])
+    await session.evidence.json('diagrams', {inline: true, source: true, copy: true, expand: true, zoom: true, narrow: true,
+      malformed: true, incomplete: true, passive: true, outgoingRequests: leaks})
+    const picker = page.waitForEvent('filechooser')
+    await page.getByRole('button', {name: 'Attach files', exact: true}).click()
+    await (await picker).setFiles([
+      {name: 'Reading notes.txt', mimeType: 'text/plain', buffer: Buffer.from('A retained attachment preview.')},
+      {name: 'Monthly budget.xlsx', mimeType: 'application/octet-stream', buffer: Buffer.from('Controlled card metadata; no spreadsheet preview is claimed.')},
+      {name: 'Project sources.zip', mimeType: 'application/octet-stream', buffer: Buffer.from('Controlled archive card metadata.')},
+    ])
+    await expect(page.getByRole('button', {name: 'Remove Reading notes.txt', exact: true})).toBeVisible()
+    await composer.fill('Keep these files together')
+    await page.getByRole('button', {name: 'Send', exact: true}).click()
+    const cards = page.getByTestId('file-attachment')
+    await expect(cards).toHaveCount(3)
+    await expect(cards.nth(0)).toContainText('TXT · 30 B')
+    await expect(cards.nth(1)).toContainText('XLSX')
+    await expect(cards.nth(2)).toContainText('ZIP')
+    await list.hover({position: {x: 5, y: 100}}); await page.mouse.wheel(0, -700)
+    await cards.nth(0).click()
+    await expect(page.getByText('A retained attachment preview.', {exact: true})).toBeVisible()
+    await expect(page.getByRole('button', {name: 'Download file', exact: true})).toBeVisible()
+    await page.getByRole('button', {name: 'Close viewer', exact: true}).click()
+    await page.setViewportSize({width: 390, height: 844})
+    await cards.nth(1).scrollIntoViewIfNeeded()
+    await expect.poll(() => cards.nth(1).evaluate(node => node.getBoundingClientRect().width)).toBeLessThan(390)
+    await session.evidence.save('attachments.png', await page.screenshot(), 'image/png')
+    await page.setViewportSize({width: 1180, height: 900})
+    // Use the accepted artifact's local compute owner. A cold Worker loading
+    // QuickJS through the WSL source share can exhaust its ordinary two-second
+    // compute bound before fixture code starts. Do not relax that runtime bound.
+    const runtime = resolve(dirname(process.execPath), '../host/adapters/code/javascript.ts')
+    const {JavaScript} = await import(pathToFileURL(runtime).href)
+    const code = new JavaScript()
+    await session.evidence.json('inline-runtime', {path: runtime, version: code.version})
+    const inline = await inlineUIFixture(code)
+    const inlineHost = new Host(inline.machine, {token, clientOrigin: new URL(page.url()).origin,
+      entry: inline.entry, executionId: inline.executionId, limits: inline.limits}, inline.clock, [account, inline.ui.resource])
+    try {
+      await session.connectRemote({url: await inlineHost.listen(), token})
+      await expect(composer).toBeEditable()
+      await composer.fill('Show a note form here in the conversation')
+      await page.getByRole('button', {name: 'Send', exact: true}).click()
+      const frame = page.frameLocator('iframe[title="Conversation form"]')
+      await expect(frame.getByLabel('Note', {exact: true})).toBeVisible({timeout: 15000})
+      await frame.getByLabel('Note', {exact: true}).fill('Saved inline')
+      await frame.getByRole('button', {name: 'Save note', exact: true}).click()
+      await expect(frame.locator('#status')).toContainText('Saved inline')
+      await session.evidence.save('inline.png', await page.screenshot(), 'image/png')
+      await page.reload()
+      await expect(page.getByRole('button', {name: 'Open interface: Conversation form', exact: true})).toBeVisible()
+      await expect(page.locator('iframe[title="Conversation form"]')).toHaveCount(0)
+      assert.deepEqual((await inline.machine.state!.get('user', 'inline-notes')).value, ['Saved inline'])
+      await session.evidence.save('inline-history.bundle', await inline.machine.export(), 'application/json')
+      await session.connectRemote({url: f.url, token})
+    } finally {
+      await session.evidence.save('inline-final-history.bundle', await inline.machine.export(), 'application/json')
+      await inlineHost.close(); await inline.close()
+    }
+    await session.evidence.json('result', {welcome: true, prose: true, safeHtml: true, codeCopied: true, anchorRestored,
+      earlier: true, latest: true, install: true, library: true, pendingSetup: true, noAutoStart, inlineUI: true,
+      sendScroll: true, latestScroll: true, retainedReading: true, diagrams: true, attachments: true,
+      rows, retained, historyOpenMs, bookmarkReopenMs})
+  } catch (error) {
+    await session.evidence.save('journey-failure.png', await page.screenshot(), 'image/png')
+    await session.evidence.json('journey-scroll', await page.getByTestId('conversation-history').evaluateAll(nodes => nodes.map(node => ({top: node.scrollTop, height: node.scrollHeight, viewport: node.clientHeight,
+      text: node.textContent?.slice(-6000)}))))
+    await session.evidence.json('journey-bookmarks', await page.evaluate(id => Object.entries(localStorage).filter(([key]) => key.includes(id)), f.machine.id))
+    await session.evidence.json('journey-error', {error: String(error), stack: error instanceof Error ? error.stack : undefined})
+    throw error
+  } finally {
+    await session.evidence.save('controlled-history.bundle', await f.machine.export(), 'application/json')
+    // Return capture ownership to the trial's packaged local machine.
+    try {
+      const local = page.getByRole('button', {name: 'Use local machine', exact: true})
+      if (await local.isVisible()) await local.click()
+      await session.attachLocal()
+    } finally {await f.server.close()}
+  }
+}

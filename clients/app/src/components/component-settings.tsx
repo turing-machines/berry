@@ -15,9 +15,9 @@ import {credentialName} from '../../../../machine/secret-names.ts'
 import type {SecretsSnapshot} from '../../../../machine/secrets.ts'
 import {ConfigurationForm} from './configuration-form.tsx'
 
-export function ComponentSettings({api, apply, onNavigate}: {api: Api; apply?(): Promise<void>; onNavigate(): void}) {
+export function ComponentSettings({api, apply, onNavigate, initialComponent}: {api: Api; apply?(): Promise<void>; onNavigate(): void; initialComponent?: string | undefined}) {
   const {color} = useTheme(), snapshot = useResource<ComponentSnapshot>(api, 'components', true)
-  const [page, setPage] = useState<'installed' | 'add' | 'access'>('installed'), [selected, setSelected] = useState<string>()
+  const [page, setPage] = useState<'installed' | 'add' | 'access'>('installed'), [selected, setSelected] = useState<string | undefined>(initialComponent)
   const [search, setSearch] = useState(''), [filter, setFilter] = useState<'All' | 'Needs attention' | 'Disabled'>('All')
   const [error, setError] = useState(''), [busy, setBusy] = useState(false)
   // Keep acknowledged selections across navigation until subscription versions

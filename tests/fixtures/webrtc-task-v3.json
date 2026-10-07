@@ -1,0 +1,32 @@
+{
+  "definition": {
+    "description": "Open one task-scoped WebRTC audio use for a bounded wall-time. The returned call ID is usable only by this invocation. A machine-authorized client negotiates SDP through the audio channel; SDP is never Port content. Send {type: close} to join cleanup. Cancellation or expiry closes the original use without reconnecting.",
+    "input": {
+      "additionalProperties": false,
+      "properties": {
+        "seconds": {
+          "maximum": 300,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "seconds"
+      ],
+      "type": "object"
+    },
+    "name": "rtc.open_audio"
+  },
+  "id": "rtc.open_audio",
+  "kind": "tool",
+  "port": {
+    "input": true,
+    "limits": {
+      "bytes": 16384,
+      "messages": 8,
+      "pending": 2
+    },
+    "output": true
+  },
+  "version": "sha256:25d3981babed94c49e8a7acd190300ea0dbfb58031754848a90ad811aff62c19"
+}

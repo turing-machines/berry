@@ -1,9 +1,8 @@
 import {useEffect, useRef, useState} from 'react'
-import {Pressable, Text, View, useWindowDimensions} from 'react-native'
+import {Pressable, ScrollView, Text, View, useWindowDimensions} from 'react-native'
 import {Ionicons} from '@expo/vector-icons'
-import {Button, type IconName} from './button.tsx'
-import {AgentIcon, CollectionEmpty, StatusLabel} from './collection.tsx'
-import {Dialog} from '../platform/dialog'
+import type {IconName} from './button.tsx'
+import {AgentIcon} from './collection.tsx'
 import {useTheme} from '../theme.tsx'
 import type {Storage} from '../conversation.ts'
 
@@ -30,71 +29,62 @@ export function useTaskbarPosition(storage: Storage) {
 }
 
 export type OpenView = Readonly<{id: string; title: string; label: string; icon?: IconName; iconLabel?: string; status: string;
-  attention: boolean; active: boolean; selected: boolean; disabled: boolean; open(): void; close(): void}>
+  attention: boolean; selected: boolean; disabled: boolean; open(): void}>
 
-export function Navigation({position, place, items, background, notifications, navigate}: {
+export function Navigation({position, place, items, navigate, settingsInAccount = false}: {
   position: TaskbarPosition
-  place: string; items: readonly OpenView[]; background: readonly OpenView[]; notifications: number | undefined
-  navigate(place: 'home' | 'agents' | 'resources' | 'settings' | 'notifications'): void
+  place: string; items: readonly OpenView[]
+  settingsInAccount?: boolean
+  navigate(place: 'home' | 'agents' | 'resources' | 'settings'): void
 }) {
-  const {color} = useTheme(), {width} = useWindowDimensions(), compact = width < 600
-  const [chooser, setChooser] = useState(false)
-  const [size, setSize] = useState({width: 0, height: 0})
-  const vertical = position === 'left' || position === 'right'
-  const short = vertical && size.height > 0 && size.height < 480
-  const capacity = Math.max(0, Math.floor(vertical ? (size.height - 16 - (notifications === undefined ? 5 : 6) * (short ? 42 : 62)) / 62 : (size.width - 504) / 176))
-  const visible = items.slice(0, capacity), selected = items.find(item => item.selected)
-  if (selected && visible.length && !visible.includes(selected)) visible[visible.length - 1] = selected
-  const utility = (label: string, icon: IconName, selected: boolean, press: () => void, badge?: number) =>
+  const {color} = useTheme(), {height} = useWindowDimensions()
+  const vertical = position === 'left' || position === 'right', short = vertical && height < 480
+  const scroll = useRef<ScrollView>(null), viewport = useRef(0), offset = useRef(0)
+  const selected = items.findIndex(item => item.selected)
+  const stride = 62
+  const revealSelected = () => {
+    if (selected < 0 || !viewport.current) return
+    const start = selected * stride, end = start + stride - 6
+    const next = start < offset.current ? start : end > offset.current + viewport.current ? end - viewport.current : offset.current
+    scroll.current?.scrollTo({x: vertical ? 0 : next, y: vertical ? next : 0, animated: false})
+  }
+  useEffect(revealSelected, [selected, vertical])
+  const utility = (label: string, icon: IconName, selected: boolean, press: () => void) =>
     <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{selected}}
-      accessibilityHint={badge ? `${badge} ${label === 'Notifications' ? 'unread notifications' : 'closed views with activity or a status to review'}` : undefined}
       aria-current={selected ? 'page' : undefined} onPress={press}
-      style={({pressed}) => ({flex: compact && !vertical ? 1 : undefined, flexShrink: 0, minWidth: 56, minHeight: short ? 36 : 56, paddingHorizontal: compact ? 4 : 12, paddingVertical: short ? 4 : 6,
-        flexDirection: vertical && (!compact || short) ? 'row' : 'column', alignItems: 'center', justifyContent: vertical && !compact ? 'flex-start' : 'center', gap: vertical && !compact ? 10 : 4, borderRadius: 14,
+      style={({pressed}) => ({flexShrink: 0, width: 56, minHeight: short ? 44 : 56,
+        paddingHorizontal: 4, paddingVertical: short ? 2 : 6,
+        flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 3, borderRadius: 14,
         backgroundColor: selected ? color.accentSoft : pressed ? color.fill : 'transparent'})}>
-      <View style={{flexDirection: 'row', gap: 3, alignItems: 'center'}}><Ionicons name={icon} size={21} color={selected ? color.accent : color.secondary} />
-        {!!badge && <Text style={{color: color.accent, fontSize: 12, fontWeight: '600'}}>{badge > 99 ? '99+' : badge}</Text>}</View>
+      <Ionicons name={icon} size={21} color={selected ? color.accent : color.secondary} />
       <Text numberOfLines={1} style={{fontSize: 12, color: selected ? color.accent : color.secondary, fontWeight: '500'}}>{label}</Text>
     </Pressable>
-  return <>
-    <View testID="taskbar" onLayout={({nativeEvent: {layout}}) => setSize({width: layout.width, height: layout.height})}
-      style={{flexDirection: vertical ? 'column' : 'row', alignItems: vertical ? 'stretch' : 'center', flexShrink: 0,
-        width: vertical ? compact ? 104 : 216 : undefined, gap: compact && !vertical ? 0 : 6, padding: 8,
-        backgroundColor: color.panel, borderColor: color.border, borderTopWidth: position === 'bottom' ? 1 : 0,
-        borderBottomWidth: position === 'top' ? 1 : 0, borderRightWidth: position === 'left' ? 1 : 0, borderLeftWidth: position === 'right' ? 1 : 0}}>
-      {utility('Home', 'home-outline', place === 'home', () => navigate('home'))}
+  return <View testID="taskbar" style={{flex: 1, minWidth: 0, minHeight: 0, flexDirection: vertical ? 'column' : 'row',
+    alignItems: 'center', width: vertical ? 76 : undefined, gap: short ? 4 : 6, padding: short ? 4 : 8}}>
+    {utility('Home', 'home-outline', place === 'home', () => navigate('home'))}
+    <ScrollView ref={scroll} testID="taskbar-open-views" horizontal={!vertical}
+      style={{flex: 1, minWidth: 0, minHeight: 0, width: vertical ? '100%' : undefined}} contentContainerStyle={{gap: 6}}
+      onLayout={({nativeEvent: {layout}}) => {viewport.current = vertical ? layout.height : layout.width; revealSelected()}}
+      onContentSizeChange={revealSelected}
+      onScroll={({nativeEvent: {contentOffset}}) => {offset.current = vertical ? contentOffset.y : contentOffset.x}}
+      scrollEventThrottle={16}>
+      {items.map(item => <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={item.label}
+        aria-current={item.selected ? 'page' : undefined}
+        accessibilityHint={item.status} accessibilityState={{selected: item.selected, disabled: item.disabled}} disabled={item.disabled} onPress={item.open}
+        style={({pressed}) => ({flexShrink: 0, width: vertical ? '100%' : 56, height: 56, padding: 4, borderRadius: 14,
+          borderWidth: 1, borderColor: item.selected ? color.accent : 'transparent', backgroundColor: item.selected ? color.accentSoft : pressed ? color.fill : 'transparent',
+          flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 3, opacity: item.disabled ? 0.4 : 1})}>
+        <View>{item.icon ? <Ionicons name={item.icon} size={24} color={color.accent} /> : <AgentIcon name={item.iconLabel ?? item.title} small />}
+          {item.attention && <View style={{position: 'absolute', top: 0, right: -2, width: 7, height: 7, borderRadius: 4, backgroundColor: color.danger}} />}</View>
+        <Text numberOfLines={1} style={{maxWidth: '100%', color: color.ink, fontSize: 11, fontWeight: '500'}}>{item.title}</Text>
+      </Pressable>)}
+    </ScrollView>
+    <View testID="taskbar-utilities" style={{flexDirection: vertical ? 'column' : 'row', flexShrink: 0, gap: short ? 4 : 6,
+      borderColor: color.border, borderTopWidth: vertical ? 1 : 0, borderLeftWidth: vertical ? 0 : 1,
+      paddingTop: vertical ? short ? 2 : 6 : 0, paddingLeft: vertical ? 0 : 6}}>
       {utility('Agents', 'grid-outline', place === 'agents', () => navigate('agents'))}
       {utility('History', 'time-outline', place === 'resources', () => navigate('resources'))}
-      {(!compact || vertical) && <View style={{flex: 1, flexDirection: vertical ? 'column' : 'row', minWidth: 0, minHeight: 0, gap: 6}}>
-        {!compact && visible.map(item => <Pressable key={item.id} accessibilityRole="button" accessibilityLabel={item.label}
-          aria-current={item.selected ? 'page' : undefined}
-          accessibilityHint={item.status} accessibilityState={{selected: item.selected, disabled: item.disabled}} disabled={item.disabled} onPress={item.open}
-          style={({pressed}) => ({flexShrink: vertical ? 0 : 1, width: vertical ? '100%' : 170, minWidth: 0, height: 56, padding: 6, borderRadius: 14,
-            borderWidth: 1, borderColor: item.selected ? color.accent : 'transparent', backgroundColor: item.selected ? color.accentSoft : pressed ? color.fill : 'transparent',
-            flexDirection: 'row', alignItems: 'center', gap: 8, opacity: item.disabled ? 0.4 : 1})}>
-          {item.icon ? <Ionicons name={item.icon} size={24} color={color.accent} /> : <AgentIcon name={item.iconLabel ?? item.title} />}
-          <View style={{flex: 1, minWidth: 0, gap: 3}}><Text numberOfLines={1} style={{color: color.ink, fontSize: 13, fontWeight: '500'}}>{item.title}</Text>
-            <Text numberOfLines={1} style={{color: item.attention ? color.danger : color.secondary, fontSize: 12}}>{item.status}</Text></View>
-        </Pressable>)}
-      </View>}
-      {utility(compact ? 'Open' : 'All open', 'albums-outline', chooser, () => setChooser(true), background.length || undefined)}
-      {notifications !== undefined && utility('Notifications', 'notifications-outline', place === 'notifications', () => navigate('notifications'), notifications)}
-      {utility('Settings', 'settings-outline', place === 'settings', () => navigate('settings'))}
+      {!settingsInAccount && utility('Settings', 'settings-outline', place === 'settings', () => navigate('settings'))}
     </View>
-    {chooser && <Dialog title="Open agents & tools" close={() => setChooser(false)}>
-      <Text style={{color: color.secondary, fontSize: 14, lineHeight: 21}}>Switch between open views. Closing a view keeps its history and does not stop an active response or service.</Text>
-      {items.map(item => <View key={item.id} style={{padding: 10, borderRadius: 12, backgroundColor: item.selected ? color.accentSoft : color.panel, gap: 4}}>
-        <View style={{flexDirection: 'row', alignItems: 'center'}}><View style={{flex: 1, minWidth: 0}}>
-          <Button label={item.title} accessibilityLabel={item.label} selected={item.selected} disabled={item.disabled} onPress={() => {setChooser(false); item.open()}} />
-        </View><Button label={`Close ${item.title} view`} icon="close-outline" compact disabled={item.disabled} onPress={item.close} /></View>
-        <StatusLabel label={item.status} attention={item.attention} />
-      </View>)}
-      {!items.length && <CollectionEmpty icon="albums-outline" title="No other views open" description="Your Home conversation is always available. Choose another agent in Agents, or return to an earlier conversation in History." />}
-      {!!background.length && <Text accessibilityRole="header" style={{color: color.ink, fontSize: 16, fontWeight: '600', marginTop: 12}}>In the background</Text>}
-      {background.map(item => <View key={item.id} style={{gap: 4}}>
-        <Button label={item.title} accessibilityLabel={item.label} icon={item.icon ?? 'chatbubble-ellipses-outline'} disabled={item.disabled} onPress={() => {setChooser(false); item.open()}} />
-        <StatusLabel label={item.status} attention={item.attention} />
-      </View>)}
-    </Dialog>}
-  </>
+  </View>
 }

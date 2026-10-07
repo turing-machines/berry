@@ -1,4 +1,5 @@
 node_modules/
+__pycache__/
 .berry/
 workspace/
 !/adapters/workspace/
@@ -6,6 +7,8 @@ workspace/
 .env
 .expo/
 clients/app/dist/
+clients/app/src/generated/
+clients/app/public/diagram-runtime-*.js
 adapters/json-render/dist/
 clients/app/dist-android/
 clients/app/android/

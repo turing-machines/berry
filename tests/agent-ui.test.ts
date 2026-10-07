@@ -33,7 +33,7 @@ test('startup metadata updates launch new work while retaining original work and
     `startup:${fixture.machine.revision}`, origin)
   let server = new Host(fixture.machine, {entry, executionId: startup, token, limits}, new SystemClock())
   const url = await server.listen(), api = new Api({url, token}, fetch), saved = new Map<string, string>()
-  const signal = AbortSignal.timeout(15000), scope = `${url}/${fixture.machine.id}`, key = `${scope}/instances/${startup}`
+  const signal = AbortSignal.timeout(15000), scope = fixture.machine.id, key = `${scope}/instances/${startup}`
   const create = () => new Conversation(api, {read: async key => saved.get(key) ?? null,
     write: async (key, value) => {saved.set(key, value)}}, () => 'unused')
   let client = create()
@@ -191,7 +191,7 @@ test('a legacy startup draft follows its exact continuation chain without leakin
   const latest = await api.resume(middle, signal)
   const other = await api.startAgent(fixture.assistant.id, 'independent-draft', signal)
   await until(() => [latest, other].every(id => fixture.machine.inspect(id).status === 'idle'))
-  const scope = `${url}/${fixture.machine.id}`, canonical = `${scope}/instances/${startup}`
+  const scope = fixture.machine.id, canonical = `${scope}/instances/${startup}`
   const legacy = JSON.stringify({executionId: middle, draft: {text: 'Legacy continuation draft', attachments: []}})
   const saved = new Map([[scope, legacy], [`${scope}/selected-agent`, other]])
   const create = () => new Conversation(api, {read: async key => saved.get(key) ?? null,
@@ -227,7 +227,7 @@ test('startup-agent instances own separate drafts and exact uncertain inputs fro
   const dir = mkdtempSync(join(tmpdir(), 'berry-startup-drafts-'))
   const fixture = await agentFixture(join(dir, 'machine.sqlite'))
   const server = new Host(fixture.machine, {entry: fixture.entry, token, limits}, new SystemClock())
-  const url = await server.listen(), scope = `${url}/${fixture.machine.id}`, saved = new Map<string, string>()
+  const url = await server.listen(), scope = fixture.machine.id, saved = new Map<string, string>()
   let attempts = 0, blocked = true, sequence = 0
   const api = new Api({url, token}, async (input, init) => {
     if (String(input).endsWith('/messages')) {
@@ -294,7 +294,7 @@ test('legacy startup drafts transfer only to their retained instance through con
   await api.cancel(first, signal)
   const continued = await api.resume(first, signal)
   const second = await api.startAgent(fixture.assistant.id, 'other-startup-instance', signal)
-  const scope = `${url}/${fixture.machine.id}`, draft = {text: 'Original legacy draft', attachments: [{mediaType: 'image/png', raw: 'YWJj'}]},
+  const scope = fixture.machine.id, draft = {text: 'Original legacy draft', attachments: [{mediaType: 'image/png', raw: 'YWJj'}]},
     pending = {id: 'original-uncertain-input', content: {parts: [{text: 'Original pending input'}]}}
   const original = JSON.stringify({executionId: first, draft, pending})
   const saved = new Map([[scope, original], [`${scope}/selected-agent`, second]])
@@ -324,7 +324,7 @@ test('a failed instance draft migration preserves its original source and pendin
   const server = new Host(fixture.machine, {entry: fixture.entry, token, limits}, new SystemClock())
   const url = await server.listen(), api = new Api({url, token}, fetch)
   const instance = await api.openAgent(fixture.assistant.id, AbortSignal.timeout(5000))
-  const scope = `${url}/${fixture.machine.id}`, key = `${scope}/instances/${instance}`
+  const scope = fixture.machine.id, key = `${scope}/instances/${instance}`
   const original = JSON.stringify({executionId: instance, draft: {text: 'Retained original draft', attachments: []},
     pending: {id: 'original-pending', content: 'Original pending input'}})
   const saved = new Map([[scope, original]])
@@ -363,7 +363,7 @@ test('reconnecting the same instance retains an in-memory draft after its storag
   }}, () => 'unused')
   t.after(async () => { client.close(); await server.close(); rmSync(dir, {recursive: true, force: true}) })
   await client.connect(); await client.select(fixture.assistant.id)
-  const key = `${url}/${fixture.machine.id}/instances/${client.snapshot().instanceId}`
+  const key = `${fixture.machine.id}/instances/${client.snapshot().instanceId}`
   await client.edit({text: 'Older durable draft', attachments: []})
   fail = true
   const newer = {text: 'Newer unsaved draft', attachments: [{mediaType: 'image/png', raw: 'YWJj'}]}
@@ -381,7 +381,7 @@ test('an unopened legacy startup draft transfers to its launcher without startin
   const directory = mkdtempSync(join(tmpdir(), 'berry-unopened-legacy-draft-'))
   const fixture = await agentFixture(join(directory, 'machine.sqlite'))
   const server = new Host(fixture.machine, {entry: fixture.entry, token, limits}, new SystemClock())
-  const url = await server.listen(), api = new Api({url, token}, fetch), scope = `${url}/${fixture.machine.id}`
+  const url = await server.listen(), api = new Api({url, token}, fetch), scope = fixture.machine.id
   const draft = {text: 'Unsent legacy input', attachments: [{mediaType: 'image/png', raw: 'YWJj'}]}
   const saved = new Map([[scope, JSON.stringify({draft})]])
   const client = new Conversation(api, {read: async key => saved.get(key) ?? null,
@@ -435,7 +435,7 @@ test('unavailable installed agent remains discoverable without preventing health
   assert.equal(fixture.requests.length, 0)
   const id = await api.openAgent(fixture.tutor.id, signal)
   assert.equal(fixture.machine.inspect(id).target.id, fixture.tutor.target)
-  const scope = `${url}/${fixture.machine.id}`
+  const scope = fixture.machine.id
   const saved = new Map([[`${scope}/selected-agent`, unavailable.id],
     [`${scope}/agents/${unavailable.id}`, JSON.stringify({ draft: { text: 'Preserve unavailable draft', attachments: [] } })]])
   const client = new Conversation(api, { read: async key => saved.get(key) ?? null, write: async (key, value) => { saved.set(key, value) } }, () => 'unused')
@@ -547,7 +547,7 @@ test('a delayed selection write cannot replace a newer agent selection after rel
   await delay(0)
   pending.resolve()
   await Promise.all([earlier, later])
-  assert.equal(values.get(`${url}/${fixture.machine.id}/selected-agent`), assistant)
+  assert.equal(values.get(`${fixture.machine.id}/selected-agent`), assistant)
   assert.equal(client.snapshot().agentId, fixture.assistant.id)
   assert.equal(client.snapshot().draft.text, 'Original draft')
   assert.equal(fixture.requests.length, 0)

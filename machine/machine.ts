@@ -1,11 +1,12 @@
 import { Control } from './control/control.ts'
 import type { Json } from './memory/value.ts'
 import type { Limits } from './control/limits.ts'
+import type {Target} from './control/call.ts'
 import type { Message } from './ports/port.ts'
 import type { Installations, InstallationChange } from './installations.ts'
 import type { BundleLimits } from './memory/bundle.ts'
 import { executionStatus, type ExecutionView } from './control/execution.ts'
-import type { State } from './history/state.ts'
+import type { State, StateCondition } from './history/state.ts'
 import { tokenUsage } from './models/usage.ts'
 import { isObject } from '../utils/object.ts'
 
@@ -35,15 +36,27 @@ export class Machine {
   }
   watch(notify: (error?: Error) => void): () => void { return this.#control.watch(notify) }
   get targets() { return this.#control.targets }
+  hasTarget(target: Target): boolean { return this.#control.hasTarget(target) }
   get unresolvedCalls() { return this.#control.unresolvedCalls }
   start(target: string, input: Json | undefined, permissions: readonly string[], limits: Limits, requestId?: string, origin?: Json): Promise<string> {
     return this.#control.start(target, input, permissions, limits, requestId, origin)
   }
   run(id: string, signal?: AbortSignal) { return this.#control.run(id, signal) }
   cancel(id: string): Promise<void> { return this.#control.cancel(id) }
+  cancelCall(id: string): Promise<void> { return this.#control.cancelCall(id) }
   canResume(id: string): boolean { return this.#control.canResume(id) }
   reconcile(callId: string, reason: string): Promise<void> { return this.#control.reconcile(callId, reason) }
   resume(id: string, limits: Limits, permissions?: readonly string[]): Promise<string> { return this.#control.resume(id, limits, permissions) }
+  updateContinuation(id: string, target: Target, permissions: readonly string[], origin: Json, limits: Limits, conditions: readonly StateCondition[]) {
+    if (!this.state) throw new Error('Conversation updates require persistent State')
+    return this.#control.resume(id, limits, permissions, {target, origin,
+      check: transaction => this.state!.assertConditions(transaction, conditions)})
+  }
+  executionOrigin(id: string): Json | undefined {
+    let current = this.inspect(id)
+    while (current.origin === undefined && current.previousExecutionId !== undefined) current = this.inspect(current.previousExecutionId)
+    return current.origin
+  }
   send(id: string, message: Message): Promise<number> { return this.#control.send(id, message) }
   sendInstance(id: string, message: Message, limits: Limits, signal?: AbortSignal) { return this.#control.sendInstance(id, message, limits, signal) }
   sendBatch(id: string, messages: readonly Message[]): Promise<readonly number[]> { return this.#control.sendBatch(id, messages) }
@@ -57,18 +70,27 @@ export class Machine {
     const observe = (view: ExecutionView) => Object.freeze({...view, status: executionStatus(view)})
     return revision === undefined ? observe(this.#control.view(id)) : this.#control.view(id, revision).then(observe)
   }
+  status(id: string) {
+    const view = this.inspect(id)
+    return {id: view.id, instanceId: this.queries.first(id), status: view.status,
+      outcome: view.outcome, waitingInput: view.waitingInput, portCursor: view.ports[id]?.records.length ?? 0,
+      calls: view.calls.slice(-16).map(call => ({id: call.id, target: call.target})),
+      ...(view.previousExecutionId ? {previousExecutionId: view.previousExecutionId} : {})}
+  }
   value(ref: string): Promise<Json> { return this.#control.value(ref) }
   describeState(view: ExecutionView): Promise<Json> { return this.#control.describeState(view) }
   export(root?: string, allowance?: BundleLimits): Promise<Uint8Array> { return this.#control.export(root, allowance) }
   exportStream(root?: string, allowance?: BundleLimits): AsyncIterableIterator<Uint8Array> { return this.#control.exportStream(root, allowance) }
   get installations() { return this.#installations?.entries ?? noInstallations }
   admit(bytes: Uint8Array): Promise<string> { return this.#control.admit(bytes) }
+  retain(value: Json): Promise<string> {return this.#control.retain(value)}
   get selections() { return this.#installations?.selections ?? [] }
   selectInstallation(id: string, version: number, root: string | null) { return this.#installed().select(id, version, root) }
   reviewInstallation(change: InstallationChange) { return this.#installed().reviewUpdate(change) }
   updateInstallation(change: InstallationChange, review: string) { return this.#installed().applyUpdate(change, review) }
   checkInstallation(id: string, version: number, root: string) { return this.#installed().check(id, version, root) }
   prepare(bytes: Uint8Array, permissions: readonly string[]): Promise<string> { return this.#installed().prepare(bytes, permissions) }
+  inspectBundle(root: string) { return this.#installed().inspect(root) }
   invoke(root: string, entry: string, input: Json | undefined, limits: Limits, requestId?: string, origin?: Json): Promise<string> {
     const accepted = this.#installed().entry(root, entry)
     return this.start(accepted.target, input, accepted.permissions, limits, requestId, origin)

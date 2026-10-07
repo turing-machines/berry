@@ -40,6 +40,7 @@ tools:
   - write_service
   - inspect_services
   - stop_service
+  - replace_service
   - create_schedule
   - schedule_reminder
   - mail

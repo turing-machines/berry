@@ -10,7 +10,7 @@ import {ModelConstraintError} from '../machine/models/constraints.ts'
 import type {Generation, GenerationInput, GenerationResult} from '../machine/models/generation.ts'
 import type {Json} from '../machine/memory/value.ts'
 import {compose} from '../composition/compose.ts'
-import {developmentAccess, developmentTools} from '../composition/development.ts'
+import {developmentAccess, Development} from '../composition/development.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {buildComposition} from '../native/build.ts'
 import {compositionLoader} from '../composition/native.ts'
@@ -61,7 +61,7 @@ test('general task performs real tool work, retains exact goals and observations
     tool(async () => ({isError: false, content: stored}), 'read')]
   const grants = ['model', 'task_classifier', 'save', 'read', 'inspect_agent']
   const machine = await compose(new MemoryStore(), machine => [...catalog.bindings, ...effects,
-    ...developmentTools(developmentAccess(machine), grants, {calls: 100, steps: 200, concurrency: 2, timeout: 30000}, new SystemClock())], 2,
+    ...new Development(developmentAccess(machine), grants, {calls: 100, steps: 200, concurrency: 2, timeout: 30000}, new SystemClock()).bindings], 2,
     {load: compositionLoader(catalog, grants, code)})
   t.after(() => machine.close())
   const work = parseSource(readFileSync('bundles/task/work.md', 'utf8'))

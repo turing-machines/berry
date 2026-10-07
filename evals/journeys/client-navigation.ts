@@ -1,13 +1,14 @@
-import {allAgents, history, switchTo, options} from '../../tests/fixtures/client-navigation.ts'
+import {allAgents, history, switchTo, options, settings} from '../../tests/fixtures/client-navigation.ts'
 import assert from 'node:assert/strict'
 import type {DesktopSession} from '../windows/session.ts'
 import type {ComponentSnapshot} from '../../machine/components.ts'
+import {buildComposition} from '../../native/build.ts'
 
 export default async function run(session: DesktopSession) {
   const {page, expect} = session
   await session.connectLocal()
   await page.setViewportSize({width: 1280, height: 900})
-  await page.getByRole('button', {name: 'Settings', exact: true}).click()
+  await settings(page)
   await page.getByRole('button', {name: 'General', exact: true}).click()
   await page.getByRole('button', {name: 'Light', exact: true}).click()
   const initial = await session.api.info(session.signal)
@@ -19,7 +20,7 @@ export default async function run(session: DesktopSession) {
   await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable()
   await expect(page.getByRole('button', {name: 'Close view', exact: true})).toHaveCount(0)
   await options(page)
-  await expect(page.getByRole('button', {name: 'New conversation', exact: true})).toHaveCount(0)
+  await expect(page.getByRole('menuitem', {name: 'New conversation', exact: true})).toHaveCount(0)
   await page.keyboard.press('Escape')
   await page.getByRole('textbox', {name: 'Message', exact: true}).fill('Retained Home draft')
   await expect(page.getByText('My work', {exact: true})).toHaveCount(0)
@@ -60,7 +61,7 @@ export default async function run(session: DesktopSession) {
   const positions = ['left', 'top', 'right', 'bottom'] as const
   const checkPosition = async (position: typeof positions[number]) => {
     await expect.poll(async () => {
-      const bar = await page.getByTestId('taskbar').boundingBox(), content = await page.getByTestId('workspace-content').boundingBox()
+      const bar = await page.getByTestId('shell-rail').boundingBox(), content = await page.getByTestId('workspace-content').boundingBox()
       if (!bar || !content || content.width <= 0 || content.height <= 0) return false
       const near = (a: number, b: number) => Math.abs(a - b) < 2
       const joined = position === 'left' ? near(bar.x + bar.width, content.x) && near(bar.height, content.height)
@@ -68,16 +69,21 @@ export default async function run(session: DesktopSession) {
         : position === 'top' ? near(bar.y + bar.height, content.y) && near(bar.width, content.width)
         : near(content.y + content.height, bar.y) && near(bar.width, content.width)
       if (!joined) return false
-      for (const button of await page.getByTestId('taskbar').getByRole('button').all()) {
+      for (const button of await page.getByTestId('taskbar-utilities').getByRole('button').all()) {
         const bounds = await button.boundingBox()
         if (!bounds || bounds.x < bar.x || bounds.y < bar.y || bounds.x + bounds.width > bar.x + bar.width + 1 || bounds.y + bounds.height > bar.y + bar.height + 1) return false
       }
+      const views = await page.getByTestId('taskbar-open-views').boundingBox(), utilities = await page.getByTestId('taskbar-utilities').boundingBox()
+      if (!views || !utilities || views.width < 44 || views.height < 44) return false
+      if (position === 'left' || position === 'right') {
+        if (views.y + views.height > utilities.y + 1) return false
+      } else if (views.x + views.width > utilities.x + 1) return false
       return true
     }).toBe(true)
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false)
   }
   const moveTaskbar = async (position: typeof positions[number]) => {
-    await page.getByRole('button', {name: 'Settings', exact: true}).click()
+    await settings(page)
     await page.getByRole('button', {name: 'General', exact: true}).click()
     await page.getByRole('button', {name: `Taskbar on the ${position}`, exact: true}).click()
     await checkPosition(position)
@@ -91,16 +97,42 @@ export default async function run(session: DesktopSession) {
     await session.evidence.save(`taskbar-${position}.png`, await page.screenshot(), 'image/png')
   }
   await options(page)
-  await expect(page.getByRole('dialog', {name: 'Agent options', exact: true})).toBeVisible()
+  await expect(page.getByRole('menu', {name: 'Agent options', exact: true})).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(page.getByRole('button', {name: 'More options', exact: true})).toBeFocused()
-  await page.getByRole('button', {name: 'All open', exact: true}).click()
-  await expect(page.getByRole('dialog', {name: 'Open agents & tools', exact: true})).toBeVisible()
-  await expect(page.getByRole('dialog').getByRole('button', {name: 'Switch to Assistant', exact: true})).toHaveCount(0)
-  await expect(page.getByRole('dialog').getByRole('button', {name: 'Close Assistant view', exact: true})).toHaveCount(0)
+  await expect(page.getByRole('button', {name: /^(All open|Open)$/})).toHaveCount(0)
+  await expect(page.getByTestId('taskbar').getByRole('button', {name: 'Switch to Assistant', exact: true})).toHaveCount(0)
+  await expect(page.getByTestId('taskbar').getByRole('button', {name: 'Notifications', exact: true})).toHaveCount(0)
+  const bell = page.getByRole('button', {name: 'Notifications', exact: true})
+  await bell.click()
+  await expect(page.getByRole('dialog', {name: 'Notifications', exact: true})).toBeVisible()
+  await expect(page.getByText('No unread notifications.', {exact: true})).toBeVisible()
   await page.keyboard.press('Escape')
-  await expect(page.getByRole('button', {name: 'All open', exact: true})).toBeFocused()
-  assert.deepEqual((await session.api.instances(session.signal)).map(item => item.id), opened.map(item => item.id), 'Opening saved work cannot create a replacement instance')
+  await expect(bell).toBeFocused()
+  await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('Retained navigation draft')
+  const source = '---\nname: reminder\ndescription: Publish one literal reminder for the notification UI witness.\nlanguage: javascript\ntools: [notify]\n---\nexport default (_, tools) => tools.notify({title: "Navigation reminder", text: "A retained notification."})'
+  const preparation = await session.api.prepare(await session.api.admit(buildComposition([{path: 'reminder.md', content: source}], 'reminder', [], ['notify']), session.signal), ['notify'], session.signal)
+  const noticeExecution = await session.api.invoke(preparation.root, 'reminder', 'navigation-reminder', session.signal)
+  const noticeResult = await session.wait(() => session.api.inspect(noticeExecution, session.signal), item => !!item.outcome)
+  assert.equal(noticeResult.outcome!.status, 'completed')
+  const retained = [...opened.map(item => item.id), noticeExecution]
+  await expect(page.getByTestId('notification-unread')).toBeVisible()
+  await session.evidence.save('notification-unread.png', await page.screenshot(), 'image/png')
+  await bell.click()
+  await expect(page.getByText('A retained notification.', {exact: true})).toBeVisible()
+  await session.evidence.save('notifications.png', await page.screenshot(), 'image/png')
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('notification-unread')).toBeVisible()
+  await page.reload()
+  await expect(page.getByTestId('notification-unread')).toBeVisible()
+  await bell.click()
+  await page.getByRole('button', {name: 'Dismiss Navigation reminder', exact: true}).click()
+  await expect(page.getByText('No unread notifications.', {exact: true})).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('notification-unread')).toHaveCount(0)
+  await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('Retained Home draft')
+  await session.evidence.json('notifications', await session.api.resource('notifications', session.signal))
+  assert.deepEqual((await session.api.instances(session.signal)).map(item => item.id), retained, 'Navigation adds no instance beyond the explicit notification witness')
   await history(page)
   await page.getByRole('textbox', {name: 'Search history', exact: true}).fill('not a saved conversation')
   await expect(page.getByText('No matching history', {exact: true})).toBeVisible()
@@ -117,32 +149,40 @@ export default async function run(session: DesktopSession) {
   }) =>
     window.isVisible() && window.contentView.children.some(view => 'webContents' in view && view.webContents !== window.webContents && view.getVisible())))
   await expect.poll(browserVisible).toBe(true)
-  await page.getByRole('button', {name: 'All open', exact: true}).click()
+  await bell.click()
   await expect.poll(browserVisible).toBe(false)
   await page.keyboard.press('Escape')
   await expect.poll(browserVisible).toBe(true)
   await page.getByRole('button', {name: 'Close browser dock', exact: true}).click()
   await page.getByRole('button', {name: 'Scheduled', exact: true}).click()
   await expect(page.getByText('Nothing scheduled', {exact: true})).toBeVisible()
-  await page.getByRole('button', {name: 'Settings', exact: true}).click()
+  await settings(page)
   await page.getByRole('button', {name: 'Dark', exact: true}).click()
   await page.getByRole('button', {name: 'Home', exact: true}).click()
   await session.evidence.save('home-dark.png', await page.screenshot(), 'image/png')
   await allAgents(page)
   await session.evidence.save('agents-dark.png', await page.screenshot(), 'image/png')
+  const second = opened.find(item => item.id !== home && item.id !== existing.id)!
+  await history(page)
+  await page.getByTestId('instance-' + second.id).getByRole('button', {name: 'Open instance of Agent Builder', exact: true}).click()
   await page.setViewportSize({width: 390, height: 844})
   for (const position of positions) {
     await moveTaskbar(position)
     await page.getByRole('button', {name: 'Home', exact: true}).click()
     await checkPosition(position)
+    await switchTo(page, 'Agent Builder 2')
+    await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('')
+    await switchTo(page, 'Agent Builder 1')
+    await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('Retained navigation draft')
+    if (position === 'top' || position === 'bottom') {
+      assert.ok(await page.getByTestId('taskbar-open-views').evaluate(node => node.scrollWidth > node.clientWidth), 'Open views scroll inside the bar when space is limited')
+    }
     await session.evidence.save(`taskbar-narrow-${position}.png`, await page.screenshot(), 'image/png')
   }
   await page.getByRole('button', {name: 'Home', exact: true}).click()
-  await expect(page.getByRole('button', {name: 'Open', exact: true})).toBeVisible()
-  await expect(page.getByRole('button', {name: /^Switch to /})).toHaveCount(0)
-  await page.getByRole('button', {name: 'Open', exact: true}).click()
-  await expect(page.getByRole('dialog').getByRole('button', {name: 'Switch to Agent Builder 1', exact: true})).toBeVisible()
-  await page.keyboard.press('Escape')
+  await expect(page.getByRole('button', {name: /^(All open|Open)$/})).toHaveCount(0)
+  await switchTo(page, 'Agent Builder 1')
+  await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('Retained navigation draft')
   await allAgents(page)
   await expect(page.getByRole('button', {name: 'Manage Agent Builder', exact: true})).toBeVisible()
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false)
@@ -171,7 +211,7 @@ export default async function run(session: DesktopSession) {
   assert.equal((await session.api.info(session.signal)).home!.instanceId, home, 'An unavailable provider does not replace Home')
   await expect(session.page.getByRole('textbox', {name: 'Message', exact: true})).toBeVisible()
   await expect(session.page.getByRole('button', {name: 'Close view', exact: true})).toHaveCount(0)
-  assert.deepEqual(reopened.map(item => item.id), opened.map(item => item.id))
+  assert.deepEqual(reopened.map(item => item.id), retained)
   const unavailable = reopened.find(item => item.id === existing.id)!
   assert.equal(unavailable.available, false)
   assert.ok(unavailable.reason)
@@ -201,9 +241,9 @@ export default async function run(session: DesktopSession) {
   await session.page.getByRole('button', {name: 'Remove Agent Builder', exact: true}).click()
   await session.page.getByRole('button', {name: 'Confirm removal', exact: true}).click()
   await session.wait(() => session.api.info(session.signal), info => info.agents.length === 1)
-  assert.deepEqual((await session.api.instances(session.signal)).map(item => item.id), opened.map(item => item.id))
+  assert.deepEqual((await session.api.instances(session.signal)).map(item => item.id), retained)
   assert.equal((await session.api.info(session.signal)).machineId, initial.machineId)
   let inferenceCalls = 0
   for (const instance of opened) inferenceCalls += (await session.api.inspect(instance.executionId, session.signal)).calls.length
-  await session.evidence.json('result', {home: true, homeInstance: home, taskbar: true, taskbarPositions: positions, taskbarPreferenceRetained: true, keyboardDialogs: true, nativeBrowserModal: true, disclosure: true, exactInstances: true, removalConfirmed: true, historyRetained: true, narrowLayout: true, inferenceCalls})
+  await session.evidence.json('result', {home: true, homeInstance: home, taskbar: true, utilitiesAfterViews: true, directSwitching: true, overflow: true, notificationOverlay: true, taskbarPositions: positions, taskbarPreferenceRetained: true, keyboardDialogs: true, nativeBrowserModal: true, disclosure: true, exactInstances: true, removalConfirmed: true, historyRetained: true, narrowLayout: true, inferenceCalls})
 }

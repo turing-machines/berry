@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, sy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { Reset } from '../composition/reset.ts'
+import {Reset, retainMachineSetup} from '../composition/reset.ts'
 import { History } from '../machine/history/history.ts'
 import { FileStore } from '../adapters/stores/file.ts'
 import { Machine } from '../machine/machine.ts'
@@ -18,6 +18,160 @@ import { Api } from '../clients/shared/api.ts'
 import { Conversation } from '../clients/app/src/conversation.ts'
 import { address } from '../machine/memory/value.ts'
 import {hostAgentId, hostAgentMachine} from './fixtures/host-agent.ts'
+import {State} from '../machine/history/state.ts'
+import {retainCloudAccount} from '../composition/cloud-account.ts'
+import {BerryVaultComponent} from '../components/secrets/component.ts'
+import {ComponentManager} from '../machine/components.ts'
+import {Secrets} from '../machine/secrets.ts'
+import {SecretVault} from '../components/secrets/vault.ts'
+import {OpenRouterComponent} from '../components/openrouter/component.ts'
+import {SerperComponent} from '../components/web/search-component.ts'
+import {credentialCandidates, importCredentials} from '../composition/credential-import.ts'
+import {secretNamespace, migrateSecretReferences, migrateSecretNames} from '../composition/secret-migrations.ts'
+import {MachinePermissions} from '../machine/permissions.ts'
+
+test('reset keeps configured connections, exact custody, import receipts and narrowed permissions without ambient keys', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'berry-reset-setup-')), file = join(directory, 'machine.sqlite')
+  t.after(() => rmSync(directory, {recursive: true, force: true}))
+  const history = await History.open(new FileStore(file), () => 'setup-reset'), state = new State(history)
+  t.after(() => history.close())
+  const packages = [BerryVaultComponent.package, OpenRouterComponent.package, SerperComponent.package]
+  const defaults = packages.map(pkg => ({id: pkg.id, selection: {package: pkg.id, revision: pkg.revision, enabled: true}}))
+  const manager = new ComponentManager(state, packages)
+  await manager.initialize(defaults)
+  const namespace = await secretNamespace(state, manager, history.machineId, file)
+  const store = new SecretVault('vault', file + '.secrets'), secrets = new Secrets(state, namespace)
+  secrets.admit('vault', 'Fixture Vault', store)
+  await migrateSecretReferences(state, secrets)
+  await migrateSecretNames(state, manager, secrets)
+  await importCredentials(state, manager, secrets, await credentialCandidates(manager,
+    {OPENROUTER_API_KEY: 'controlled-router', SERPER_API_KEY: 'controlled-search'}))
+  await secrets.rename('OPENROUTER_API_KEY', 'My_model_connection')
+  await manager.select('removed-provider', 0, null)
+  await new MachinePermissions(state).initialize(['model:openrouter', 'web_search'])
+  const selected = await manager.list(), original = await secrets.consumer(await manager.read('openrouter')).use('OPENROUTER_API_KEY', 'model:openrouter')
+  const references = (await secrets.snapshot()).entries
+  await state.set('user-private', 'erase', 0, 'discarded-conversation')
+  mkdirSync(join(directory, 'workspace')); writeFileSync(join(directory, 'workspace', 'erase'), 'discarded-workspace')
+  const ciphertext = readFileSync(join(store.directory, 'vault'))
+  await history.close(); store.close()
+  const reset = new Reset(directory, retainMachineSetup); reset.request('setup-reset', 0); await reset.complete()
+  const reopened = await History.open(new FileStore(file), () => {throw new Error('Must retain identity')})
+  t.after(() => reopened.close())
+  const restored = new State(reopened), next = new ComponentManager(restored, packages)
+  await next.initialize([...defaults, {id: 'removed-provider', selection: {package: 'openrouter', revision: '2', enabled: true}}])
+  assert.deepEqual((await next.list()).map(({id, selection}) => ({id, selection})), selected.map(({id, selection}) => ({id, selection})))
+  assert.equal(await secretNamespace(restored, next, reopened.machineId, file), namespace)
+  const reopenedStore = new SecretVault('vault', file + '.secrets'), custody = new Secrets(restored, namespace)
+  custody.admit('vault', 'Fixture Vault', reopenedStore)
+  await migrateSecretReferences(restored, custody); await migrateSecretNames(restored, next, custody)
+  await importCredentials(restored, next, custody, await credentialCandidates(next, {}))
+  assert.deepEqual(await custody.consumer(await next.read('openrouter')).use('OPENROUTER_API_KEY', 'model:openrouter'), original)
+  assert.equal((await custody.consumer(await next.read('serper')).use('SERPER_API_KEY', 'search:serper')).value, 'controlled-search')
+  assert.deepEqual((await custody.snapshot()).entries, references)
+  assert.deepEqual(readFileSync(join(reopenedStore.directory, 'vault')), ciphertext)
+  assert.deepEqual((await new MachinePermissions(restored).initialize(['broader-default'])).permissions, ['model:openrouter', 'web_search'])
+  assert.equal((await restored.get('user-private', 'erase')).value, null)
+  assert.deepEqual(readdirSync(join(directory, 'workspace')), [])
+  // A consumed import stays consumed even after a reset and a subsequent delete.
+  await custody.change('OPENROUTER_API_KEY', (await reopenedStore.inspect()).revision, null)
+  await importCredentials(restored, next, custody, await credentialCandidates(next, {OPENROUTER_API_KEY: 'do-not-resurrect'}))
+  assert.equal(await reopenedStore.read('OPENROUTER_API_KEY'), null)
+  await reopened.close(); reopenedStore.close()
+})
+
+test('reset refuses an unsettled credential import before erasing history or workspace', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'berry-reset-pending-import-')), file = join(directory, 'machine.sqlite')
+  t.after(() => rmSync(directory, {recursive: true, force: true}))
+  const history = await History.open(new FileStore(file), () => 'pending-import'), state = new State(history)
+  await state.set('machine.component-credential-imports', 'KEY', 0, {status: 'pending', selectedVersion: 1})
+  await history.close()
+  mkdirSync(join(directory, 'workspace')); writeFileSync(join(directory, 'workspace', 'keep'), 'retained')
+  const reset = new Reset(directory, retainMachineSetup); reset.request('pending-import', 0)
+  await assert.rejects(reset.complete(), /interrupted credential import/)
+  assert.equal(readFileSync(join(directory, 'workspace', 'keep'), 'utf8'), 'retained')
+  const reopened = await History.open(new FileStore(file), () => '')
+  assert.equal(reopened.generation, 0)
+  await reopened.close()
+})
+
+test('reset resumes interrupted account retention without signing out, redirecting custody or keeping machine data', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'berry-reset-account-')), file = join(directory, 'machine.sqlite')
+  t.after(() => rmSync(directory, {recursive: true, force: true}))
+  const history = await History.open(new FileStore(file), () => 'account-reset'), state = new State(history)
+  const config = {id: 'dev-cloud', origin: 'http://127.0.0.1:8788', secret: 'ACCOUNT', namespace: 'machine.cloud-account:dev', predecessor: null}
+  const previous = {...config, id: 'saved-cloud', origin: 'https://example.test', secret: 'SAVED_ACCOUNT', namespace: 'machine.cloud-account:saved'}
+  await state.set('machine.cloud-account', 'configuration', 0, config)
+  await state.set('machine.cloud-account', 'server:' + address(previous.origin).slice(7), 0, previous)
+  const identity = {id: 'same-connection', accountId: 'same-account', machineId: 'same-cloud-machine', enrollmentId: 'same-enrollment'}
+  await state.set(config.namespace, 'identity', 0, identity)
+  await state.set(previous.namespace, 'identity', 0, {...identity, id: 'other-server-connection'})
+  await state.set('machine.secret-references', config.secret, 0, {store: 'personal-vault', identity: 'original-store', item: 'original-item', name: 'Account'})
+  const vault = {package: BerryVaultComponent.package, enabled: true, dependencies: {}, configuration: {}}
+  await state.set('machine.components', 'personal-vault', 0, vault)
+  for (let i = 0; i < 35; i++) await state.set(config.namespace, 'record-' + i, 0, {value: i})
+  await state.set('user-private', 'erase', 0, 'discard-this-machine-data')
+  // Credential bytes remain in their original custody; the intent contains only State.
+  writeFileSync(join(directory, 'custody'), 'private-session-and-key')
+  await history.close()
+  const reset = new Reset(directory, retainCloudAccount)
+  reset.request('account-reset', 0)
+  const commit = State.prototype.commitBatch
+  const fault = t.mock.method(State.prototype, 'commitBatch', async function (this: State, ...args: Parameters<State['commitBatch']>) {
+    const result = await commit.apply(this, args)
+    throw new Error('Interrupted after the first restoration commit: ' + result.length)
+  })
+  await assert.rejects(reset.complete(), /Interrupted after/)
+  fault.mock.restore()
+  assert.equal(reset.pending, true)
+  assert.ok(!readFileSync(join(directory, 'reset-pending.json'), 'utf8').includes('private-session-and-key'))
+  await new Reset(directory, async () => {throw new Error('Do not recapture from an erased generation')}).complete()
+  const reopened = await History.open(new FileStore(file), () => {throw new Error('Must retain machine identity')})
+  t.after(() => reopened.close())
+  const restored = new State(reopened)
+  assert.deepEqual((await restored.get('machine.cloud-account', 'configuration')).value, config)
+  assert.deepEqual((await restored.get(config.namespace, 'identity')).value, identity)
+  assert.deepEqual((await restored.get(previous.namespace, 'identity')).value, {...identity, id: 'other-server-connection'})
+  assert.deepEqual((await new Secrets(restored, 'fixture').snapshot()).entries.map(entry => entry.id), ['ACCOUNT'],
+    'A saved server without a credential must not create a null secret-reference record')
+  assert.deepEqual((await restored.get('machine.components', 'personal-vault')).value, vault)
+  const defaultPackage = {id: 'default-component', revision: '1', dependencies: [], capabilities: []}
+  const manager = new ComponentManager(restored, [BerryVaultComponent.package, defaultPackage])
+  await manager.initialize([{id: 'default-component', selection: {package: 'default-component', revision: '1', enabled: true}},
+    {id: 'personal-vault', selection: {package: 'vault', revision: '1', enabled: false}}])
+  assert.equal((await manager.read('default-component')).selection?.enabled, true, 'Retained custody must not suppress fresh default components')
+  assert.deepEqual((await manager.read('personal-vault')).selection, vault, 'Default initialization cannot replace retained custody')
+  assert.deepEqual((await restored.get(config.namespace, 'record-34')).value, {value: 34})
+  assert.equal((await restored.get('user-private', 'erase')).value, null)
+  await assert.rejects(reopened.value(address('discard-this-machine-data')), /Unknown value/)
+  assert.equal(readFileSync(join(directory, 'custody'), 'utf8'), 'private-session-and-key')
+  assert.equal(reset.pending, false)
+  await reopened.close()
+})
+
+test('reset refuses unsupported account custody before erasure and preserves a completed migration', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'berry-reset-custody-')), file = join(directory, 'machine.sqlite')
+  t.after(() => rmSync(directory, {recursive: true, force: true}))
+  const history = await History.open(new FileStore(file), () => 'custody-reset'), state = new State(history)
+  const config = {id: 'cloud', origin: 'https://example.test', secret: 'ACCOUNT', namespace: 'component:account', predecessor: {id: 'old-cloud', version: 1}}
+  await state.set('machine.cloud-account', 'configuration', 0, config)
+  await state.set('machine.secret-references', 'ACCOUNT', 0, {store: 'remote', identity: 'retained-identity', item: 'account'})
+  const selection = await state.set('machine.components', 'remote', 0, {package: {id: 'custom-store'}})
+  await state.set('component:account', 'identity', 0, {id: 'retained-connection'})
+  await history.close()
+  const reset = new Reset(directory, retainCloudAccount); reset.request('custody-reset', 0)
+  await assert.rejects(reset.complete(), /reset retention is not supported/)
+  const original = await History.open(new FileStore(file), () => '')
+  assert.equal(original.generation, 0)
+  await new State(original).set('machine.components', 'remote', selection.version, null)
+  await original.close()
+  await reset.complete()
+  const reopened = await History.open(new FileStore(file), () => '')
+  assert.deepEqual((await new State(reopened).get('machine.cloud-account', 'configuration')).value, {...config, predecessor: null})
+  assert.deepEqual((await new State(reopened).get('component:account', 'identity')).value, {id: 'retained-connection'})
+  assert.equal((await new State(reopened).get('machine.components', 'remote')).value, null, 'Unavailable original custody cannot become a default')
+  await reopened.close()
+})
 
 test('reset validates its machine before cleanup and releases the discarded database pages', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'berry-reset-pages-')), path = join(directory, 'machine.sqlite')

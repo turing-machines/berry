@@ -50,7 +50,7 @@ try {
   await page.getByRole('button', { name: 'Start machine', exact: true }).click()
   const composer = page.getByRole('textbox', { name: 'Message', exact: true })
   await expect(composer).toBeEditable()
-  await expect(page.getByRole('button', { name: 'New conversation', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('menuitem', { name: 'New conversation', exact: true })).toHaveCount(0)
   assert.ok(existsSync(join(profile, 'credentials.bin')))
   assert.ok(!readFileSync(join(profile, 'credentials.bin')).includes(Buffer.from(key)))
   const info = await request('/machine'), pid = endpoint().pid

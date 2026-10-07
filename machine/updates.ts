@@ -4,10 +4,10 @@ import type {StateCondition} from './history/state.ts'
 // Reviews are disposable evidence over existing owners, never an update store
 // or an authorization token. Each owner supplies its own compatibility evidence.
 export type UpdateReview = Readonly<{review: string; update: Readonly<{
-  owner: 'bundle' | 'component' | 'runtime'
+  owner: 'bundle' | 'component' | 'runtime' | 'execution'
   machineId: string
   generation: number
-  activation: 'new-instances' | 'next-host-open' | 'restart'
+  activation: 'new-instances' | 'next-host-open' | 'restart' | 'continuation'
   conditions: readonly StateCondition[]
 }>}>
 

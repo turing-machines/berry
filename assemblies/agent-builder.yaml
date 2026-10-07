@@ -37,6 +37,7 @@ permissions:
   - write_stdin
   - inspect_services
   - stop_service
+  - replace_service
   - browser_navigate
   - browser_snapshot
   - browser_click
@@ -64,6 +65,8 @@ permissions:
   - start_agent
   - inspect_agent
   - list_executions
+  - read_call
+  - send_call
   - create_schedule
   - inspect_schedules
   - pause_schedule
@@ -107,6 +110,7 @@ capabilities:
   - write_stdin
   - inspect_services
   - stop_service
+  - replace_service
   - browser_navigate
   - browser_snapshot
   - browser_click
@@ -131,6 +135,8 @@ capabilities:
   - start_agent
   - inspect_agent
   - list_executions
+  - read_call
+  - send_call
   - create_schedule
   - inspect_schedules
   - pause_schedule

@@ -15,7 +15,7 @@ import { reference } from '../machine/memory/memory.ts'
 import { exportBundle, importBundle } from '../machine/memory/bundle.ts'
 import { buildComposition } from '../native/build.ts'
 import { compositionLoader } from '../composition/native.ts'
-import { developmentTools } from '../composition/development.ts'
+import { Development } from '../composition/development.ts'
 import type { Source } from '../native/compile.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { tool } from './helpers.ts'
@@ -145,7 +145,7 @@ test('development build imports an accepted installation without copying its gra
   const machine = await compose(join(directory(t), 'state.sqlite'), [], 2, { load: compositionLoader(catalog, [], javascript) })
   try {
     const root = await machine.prepare(library(' installed'), [])
-    const tools = developmentTools(developmentAccess(machine), [], { calls: 12, steps: 20, concurrency: 2, timeout: 20000 }, new SystemClock(), undefined, builds.files)
+    const tools = new Development(developmentAccess(machine), [], { calls: 12, steps: 20, concurrency: 2, timeout: 20000 }, new SystemClock(), undefined, builds.files).bindings
     async function execute(name: string, args: Json) {
       const binding = tools.find(binding => binding.id === name)!
       assert.ok('tool' in binding)

@@ -31,11 +31,11 @@ export function WorkArea({title, status, problem = false, actions, close, auxili
     return () => clearTimeout(timer)
   }, [dockWidth, resizing, storage])
   return <View style={{flex: 1, minWidth: 0, minHeight: 0, backgroundColor: color.ground}}>
-    <View nativeID="workspace-header" style={{minHeight: 64, paddingHorizontal: 18, paddingVertical: 10,
-      flexDirection: 'row', alignItems: 'center', gap: 8, borderBottomWidth: 1, borderColor: color.border}}>
-      <View style={{flex: 1, minWidth: 0}}>
-        <Text numberOfLines={1} style={{fontSize: 17, fontWeight: '600', color: color.ink}}>{title}</Text>
-        {!!status && <Text numberOfLines={1} style={{fontSize: 13, color: problem ? color.danger : color.secondary}}>{status}</Text>}
+    <View nativeID="workspace-header" style={{minHeight: 52, paddingHorizontal: 12, paddingVertical: 2,
+      flexDirection: 'row', alignItems: 'center', gap: 8, borderBottomWidth: 1, borderColor: color.border, backgroundColor: color.panel}}>
+      <View style={{flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 10}}>
+        <Text accessibilityRole="header" numberOfLines={1} style={{flexShrink: 1, fontSize: 15, fontWeight: '600', color: color.ink}}>{title}</Text>
+        {!!status && <Text accessibilityLiveRegion="polite" numberOfLines={1} style={{flexShrink: 1, fontSize: 12, color: problem ? color.danger : color.secondary}}>{status}</Text>}
       </View>
       <View style={{flexDirection: 'row', gap: 4, alignItems: 'center'}}>
         {actions}

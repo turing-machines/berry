@@ -14,7 +14,8 @@ export class ComponentAccess implements BindingContext {
   readonly inputs: ComponentInputs
   constructor(machine: Machine, clock: Clock, id: string, grants?: readonly string[]) {
     this.machineId = machine.id
-    this.content = Object.freeze({admit: machine.admit.bind(machine), export: machine.export.bind(machine), value: machine.value.bind(machine)})
+    this.content = Object.freeze({admit: machine.admit.bind(machine), retain: machine.retain.bind(machine),
+      export: machine.export.bind(machine), value: machine.value.bind(machine)})
     const namespace = (collection: string) => {
       if (!/^[a-zA-Z0-9_-]{1,48}$/.test(collection)) throw new Error('Invalid component state collection')
       // Mail's original cursor namespaces are already accepted History. Other

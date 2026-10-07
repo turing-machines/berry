@@ -20,6 +20,36 @@ export function atLeastUSD(left: string, right: string): boolean {
   const a = decimal(left), b = decimal(right), scale = Math.max(a.scale, b.scale)
   return a.units * 10n ** BigInt(scale - a.scale) >= b.units * 10n ** BigInt(scale - b.scale)
 }
+export function subtractUSD(left: string, right: string): string {
+  const a = decimal(left), b = decimal(right), scale = Math.max(a.scale, b.scale)
+  const units = a.units * 10n ** BigInt(scale - a.scale) - b.units * 10n ** BigInt(scale - b.scale)
+  if (units < 0n) throw new Error('A monetary reservation cannot become negative')
+  return format(units, scale)
+}
+
+// Admission estimate only: this is never substituted for reported quantities
+// or an invoice. The original descriptor supplies both capacity and tariffs.
+export function sessionReserve(descriptor: ModelDescriptor, usage?: unknown): string | undefined {
+  if (descriptor.operation !== 'generation' || descriptor.interaction !== 'session' || descriptor.session.budget !== 'conservative') return undefined
+  const rates = descriptor.pricing
+  if (!rates?.length || rates.some(rate => rate.currency !== 'USD' || rate.unit !== 'million_tokens'
+    || !['input_tokens', 'input_audio_tokens', 'output_tokens', 'output_audio_tokens'].includes(rate.quantity))) return undefined
+  if (!['input_tokens', 'input_audio_tokens', 'output_tokens', 'output_audio_tokens'].every(quantity =>
+    rates.some(rate => rate.quantity === quantity && (rate.min_prompt_tokens ?? 0) === 0))) return undefined
+  const maximum = (prefix: string) => rates.filter(rate => rate.quantity.startsWith(prefix)).reduce<string | undefined>((value, rate) =>
+    value === undefined || atLeastUSD(rate.amount, value) ? rate.amount : value, undefined)
+  const inputRate = maximum('input_'), outputRate = maximum('output_')
+  if (inputRate === undefined || outputRate === undefined) return undefined
+  let input = descriptor.context_length, output = descriptor.max_output_tokens
+  if (usage !== undefined && usage !== null) {
+    if (!isObject(usage) || !Number.isSafeInteger(usage.prompt_tokens) || !Number.isSafeInteger(usage.completion_tokens)
+      || Number(usage.prompt_tokens) < 0 || Number(usage.prompt_tokens) > input
+      || Number(usage.completion_tokens) < 0 || Number(usage.completion_tokens) > output) return undefined
+    input = Number(usage.prompt_tokens); output = Number(usage.completion_tokens)
+  }
+  const price = (rate: string, tokens: number) => {const value = decimal(rate); return format(value.units * BigInt(tokens), value.scale + 6)}
+  return addUSD(price(inputRate, input), price(outputRate, output))
+}
 
 export type Cost = Readonly<{usd: string; basis: 'catalog_estimate'; quantities: Readonly<Record<string, number>>}> | Readonly<{usd: null; reason: string}>
 
@@ -46,6 +76,9 @@ export function modelCost(descriptor: ModelDescriptor, usage: unknown): Cost {
   }
   const count = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
   const details = isObject(usage.prompt_tokens_details) ? usage.prompt_tokens_details : {}
+  const completed = isObject(usage.completion_tokens_details) ? usage.completion_tokens_details : {}
+  if ((details.unclassified_tokens ?? 0) !== 0 || (completed.unclassified_tokens ?? 0) !== 0)
+    return unknown('Reported totals include tokens without a confirmed modality; their actual tariff is unknown')
   const chat = 'prompt_tokens' in usage
   const input = chat ? usage.prompt_tokens : usage.input_tokens
   const output = chat ? usage.completion_tokens : usage.output_tokens
@@ -62,6 +95,11 @@ export function modelCost(descriptor: ModelDescriptor, usage: unknown): Cost {
     if (!count(details.audio_tokens) || details.audio_tokens > uncached) return unknown('Audio pricing requires a separate reported input counter')
     quantities.input_audio_tokens = details.audio_tokens
     quantities.input_tokens = uncached - details.audio_tokens
+  }
+  if (descriptor.pricing?.some(rate => rate.quantity === 'output_audio_tokens')) {
+    if (!count(completed.audio_tokens) || completed.audio_tokens > Number(output)) return unknown('Audio pricing requires a separate reported output counter')
+    quantities.output_audio_tokens = completed.audio_tokens
+    quantities.output_tokens = Number(output) - completed.audio_tokens
   }
   if (!descriptor.pricing?.length) return unknown('No catalog pricing is declared')
   if (descriptor.pricing.some(rate => !(rate.quantity in quantities) || rate.unit !== 'million_tokens' || rate.currency !== 'USD'))

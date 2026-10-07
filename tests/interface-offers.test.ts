@@ -7,7 +7,7 @@ import {importBundle, exportBundle} from '../machine/memory/bundle.ts'
 import {Memory} from '../machine/memory/memory.ts'
 import {presentationFixture, html} from './fixtures/presentation.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
-import {developmentTools} from '../composition/development.ts'
+import {Development} from '../composition/development.ts'
 import {developmentAccess} from '../composition/development.ts'
 
 const resources = [{uri: 'file:///index.html', mimeType: 'text/html', blob: Buffer.from(html).toString('base64')}]
@@ -100,7 +100,7 @@ test('receiving a forged interface declaration revalidates it independently of t
 
 test('the development build and prepare tools preserve declared interfaces without starting work', async t => {
   const f = await presentationFixture(); t.after(f.close)
-  const tools = developmentTools(developmentAccess(f.machine), [], {calls: 8, steps: 24, concurrency: 1, timeout: 30000}, f.clock, undefined, builds.files)
+  const tools = new Development(developmentAccess(f.machine), [], {calls: 8, steps: 24, concurrency: 1, timeout: 30000}, f.clock, undefined, builds.files).bindings
   const call = async (name: string, input: unknown) => {
     const binding = tools.find(binding => binding.id === name)!
     assert.ok('tool' in binding)

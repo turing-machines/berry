@@ -15,6 +15,7 @@ export type Configuration = Readonly<{
   token: string
   limits: Omit<Limits, 'deadline'> & Readonly<{timeout: number}>
   clientOrigin?: string
+  bind?: 'loopback' | 'all-ipv4'
 }>
 
 function integer(value: string | null, fallback: number): number {
@@ -45,6 +46,9 @@ export class Server {
       || new Set(resources.map(resource => resource.name)).size !== resources.length) throw new Error('Invalid host resources')
     this.#resources = new Map(resources.map(resource => [resource.name, resource]))
     if (!/^[\x21-\x7e]{32,256}$/.test(configuration.token)) throw new Error('Server requires a 32–256 character bearer token')
+    if (configuration.bind !== undefined && !['loopback', 'all-ipv4'].includes(configuration.bind)) {
+      throw new Error('Server bind must be loopback or all-ipv4')
+    }
     if (configuration.clientOrigin !== undefined) {
       const origin = new URL(configuration.clientOrigin)
       if (origin.origin !== configuration.clientOrigin || !['http:', 'https:'].includes(origin.protocol)
@@ -76,7 +80,7 @@ export class Server {
     await new Promise<void>((resolve, reject) => {
       const failed = (error: Error) => reject(error)
       this.#http.once('error', failed)
-      this.#http.listen(port, '127.0.0.1', () => {
+      this.#http.listen(port, this.#configuration.bind === 'all-ipv4' ? '0.0.0.0' : '127.0.0.1', () => {
         this.#http.removeListener('error', failed)
         resolve()
       })
@@ -161,10 +165,11 @@ export class Server {
       if (path.length > 3) throw new HTTPError(404, 'Unknown endpoint')
       const isPortRead = resource === 'ports' && id && request.method === 'GET' && (action === undefined || action === 'events')
       const isInstanceRead = resource === 'instances' && path.length === 1 && request.method === 'GET'
+      const isHistoryRead = resource === 'instances' && id && action === 'history' && request.method === 'GET'
       const isCallRead = resource === 'executions' && id && action === 'calls' && request.method === 'GET'
       const isExport = resource === 'bundles' && path.length <= 2 && request.method === 'GET'
-      if ([...url.searchParams.keys()].some(key => !(isPortRead || isInstanceRead || isCallRead || isExport)
-        || !(isExport ? ['bytes', 'values'] : ['after', 'limit']).includes(key) || url.searchParams.getAll(key).length !== 1)) {
+      if ([...url.searchParams.keys()].some(key => !(isPortRead || isInstanceRead || isHistoryRead || isCallRead || isExport)
+        || !(isExport ? ['bytes', 'values'] : isHistoryRead ? ['before', 'after', 'around', 'limit', 'pending'] : ['after', 'limit']).includes(key) || url.searchParams.getAll(key).length !== 1)) {
         throw new HTTPError(400, 'Unexpected query parameters')
       }
       if (resource === 'machine' && path.length === 1 && request.method === 'GET') {
@@ -179,6 +184,8 @@ export class Server {
         lifetime.signal.throwIfAborted()
         if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
         json({root: await this.#operation(() => this.#machine.admit(bytes))})
+      } else if (resource === 'bundles' && id && action === 'inspection' && path.length === 3 && request.method === 'GET') {
+        json(await this.#operation(() => this.#machine.inspectBundle(id)))
       } else if (isExport) {
         const allowance = {bytes: integer(url.searchParams.get('bytes'), bundleLimits.bytes), values: integer(url.searchParams.get('values'), bundleLimits.values)}
         const stream = await this.#operation(async () => { validateBundleLimits(allowance); return this.#machine.exportStream(id, allowance) })
@@ -236,8 +243,22 @@ export class Server {
         json({ machineId: this.#machine.id, executionId }, 202)
       } else if (resource === 'instances' && path.length === 1 && request.method === 'GET') {
         json(await this.#agents.instances(integer(url.searchParams.get('after'), 0), integer(url.searchParams.get('limit'), 64)))
+      } else if (resource === 'instances' && id && action === 'update' && request.method === 'POST') {
+        const data = object(await body(request), ['executionId', 'preparation', 'dryRun', 'review'])
+        if (typeof data.executionId !== 'string' || typeof data.preparation !== 'string'
+          || data.dryRun !== undefined && data.dryRun !== true || data.review !== undefined && typeof data.review !== 'string'
+          || (data.dryRun === true) === (typeof data.review === 'string')) throw new HTTPError(400, 'Review the exact execution and selected preparation before updating the conversation')
+        json(await this.#operation(async () => data.dryRun
+          ? this.#agents.reviewContinuation(id, data.executionId as string, data.preparation as string)
+          : {executionId: await this.#agents.updateContinuation(id, data.executionId as string, data.preparation as string, data.review as string)}))
       } else if (resource === 'instances' && id && path.length === 2 && request.method === 'GET') {
         json(await this.#agents.describe(id))
+      } else if (isHistoryRead && id) {
+        const options = Object.fromEntries(['before', 'after', 'around', 'limit'].filter(key => url.searchParams.has(key))
+          .map(key => [key, integer(url.searchParams.get(key), 0)]))
+        const pending = url.searchParams.get('pending') ?? undefined
+        if (pending !== undefined && (!pending || pending.length > 256)) throw new HTTPError(400, 'Invalid pending input identity')
+        json(await this.#agents.history(id, options, pending))
       } else if (resource === 'agents' && id && action === 'start' && request.method === 'POST') {
         const data = object(await body(request), ['requestId', 'input'])
         if (typeof data.requestId !== 'string') throw new HTTPError(400, 'Instance creation requires requestId')
@@ -307,6 +328,8 @@ export class Server {
         try { this.#machine.inspect(id) } catch { throw new HTTPError(404, 'Execution not found') }
         json(await this.#machine.observe(id, {signal: lifetime.signal,
           after: integer(url.searchParams.get('after'), 0), limit: integer(url.searchParams.get('limit'), 128)}))
+      } else if (resource === 'executions' && id && action === 'status' && request.method === 'GET') {
+        try { json(this.#machine.status(id)) } catch { throw new HTTPError(404, 'Execution not found') }
       } else if (resource === 'executions' && id && (request.method === 'GET' && action === undefined || request.method === 'POST' && action === 'cancel')) {
         try { this.#machine.inspect(id) } catch { throw new HTTPError(404, 'Execution not found') }
         if (action === 'cancel') {

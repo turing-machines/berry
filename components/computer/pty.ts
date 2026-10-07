@@ -1,9 +1,14 @@
-import {spawn, type IPty} from 'node-pty'
+import {createRequire} from 'node:module'
+import type {IPty} from 'node-pty'
 import headless from '@xterm/headless'
 import serialization from '@xterm/addon-serialize'
 import type {Clock} from '../../machine/control/clock.ts'
 import {Refusal} from '../../adapters/workspace/workspace.ts'
 import type {Launch, ProcessHandle, ProcessObservation} from '../../machine/computer.ts'
+
+// The native addon loads when a terminal is first launched: a host that runs
+// only pipe sessions needs no built addon, and a missing one refuses that launch.
+const native = () => createRequire(import.meta.url)('node-pty') as typeof import('node-pty')
 
 // The host VT is authoritative. Every reader receives a projection of that
 // same screen; reconnecting a view never launches or replays a command.
@@ -40,7 +45,7 @@ export class Pty implements ProcessHandle {
     this.#clock = clock; this.#cleanup = cleanup; this.#inputBytes = launch.inputBytes ?? 65536
     this.#screen = new headless.Terminal({cols, rows, scrollback: 256, allowProposedApi: true, logLevel: 'off'})
     this.#screen.loadAddon(this.#serialize)
-    try {this.#pty = spawn(launch.command, [...launch.args ?? []], {cwd: launch.cwd, env: {...environment, TERM: 'xterm-256color'}, cols, rows, name: 'xterm-256color'})}
+    try {this.#pty = native().spawn(launch.command, [...launch.args ?? []], {cwd: launch.cwd, env: {...environment, TERM: 'xterm-256color'}, cols, rows, name: 'xterm-256color'})}
     catch (error) {this.#screen.dispose(); throw new Refusal(error instanceof Error ? error.message : 'PTY creation failed')}
     const guard = filter?.()
     const accept = (text: string) => {

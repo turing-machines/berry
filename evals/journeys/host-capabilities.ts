@@ -39,6 +39,7 @@ export default async function(input, tools) {
   await session.expect(session.page.getByText('Review the retained report.', {exact: true})).toBeVisible()
   const notice = await session.wait(() => session.api.resource('notifications', session.signal) as Promise<any>, feed => feed.items[0]?.presentation === 'claimed')
   await session.evidence.json('notice', notice)
+  await session.page.getByRole('button', {name: 'Close notifications', exact: true}).click()
   const script = `require('fs').appendFileSync('launches.txt','once\\n'); if(!process.stdin.isTTY) throw Error('ConPTY required'); process.stdin.setRawMode(true); process.stdout.write('\\x1b[2J\\x1b[3;5HREADY '); process.stdin.on('data',bytes=>process.stdout.write(bytes)); setInterval(()=>{},1000)`
   const service = await invoke({action: 'start', configuration: {name: 'Witness terminal', command: process.execPath, args: ['-e', script], terminal: {cols: 100, rows: 30}}})
   const services = () => session.api.resource('services', session.signal) as Promise<any>

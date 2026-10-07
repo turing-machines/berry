@@ -1,3 +1,4 @@
+import {settings} from '../../tests/fixtures/client-navigation.ts'
 import {access, readFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import assert from 'node:assert/strict'
@@ -19,7 +20,7 @@ export default async function run(session: DesktopSession) {
   assert.equal(audio.status, 'ready')
   assert.ok(Array.isArray(audio.resources))
   assert.equal(audio.refreshableResources, true)
-  await session.page.getByRole('button', {name: 'Settings', exact: true}).click()
+  await settings(session.page)
   assert.deepEqual(await session.page.getByTestId('settings-tabs').getByRole('button').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))), ['General', 'Components', 'Secrets', 'Account'])
   await session.page.getByRole('button', {name: 'Secrets', exact: true}).click()
   await session.page.getByRole('button', {name: 'Add credential', exact: true}).click()
@@ -89,7 +90,7 @@ export default async function run(session: DesktopSession) {
   assert.equal(audioValue.complete, true)
   assert.equal(audioValue.component, 'windows-audio')
   await session.evidence.json('audio-sources', {binding: audio, outcome: audioObserved.outcome})
-  await session.page.getByRole('button', {name: 'Settings', exact: true}).click()
+  await settings(session.page)
   await session.page.getByRole('button', {name: 'Components', exact: true}).click()
   await session.page.getByRole('button', {name: 'Agent access', exact: true}).click()
   await session.page.getByRole('button', {name: 'Allowed: mail', exact: true}).click()
@@ -131,7 +132,7 @@ export default async function run(session: DesktopSession) {
     sending: {maximumRecipients: 20, maximumRecipientsPerField: 10, maximumSubjectCharacters: 500, maximumTextBytes: 262144,
       attachments: {maximumCount: 10, maximumBytes: 4194304}}, receiving: null}]}})
   assert.deepEqual(observed.calls.map(call => call.target?.definition.name), ['mail'], 'The controlled probe performs exactly its one mailbox observation')
-  await session.page.getByRole('button', {name: 'Settings', exact: true}).click()
+  await settings(session.page)
   await session.page.getByRole('button', {name: 'Components', exact: true}).click()
   await session.page.getByRole('button', {name: 'Configure mail', exact: true}).click()
   await session.page.getByRole('button', {name: 'Remove component mail', exact: true}).click()

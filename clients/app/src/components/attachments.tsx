@@ -6,15 +6,23 @@ import type { Part } from '../../../../machine/ports/content.ts'
 import type { Environment } from '../platform/contracts.ts'
 import { Media } from '../platform/media'
 import { useTheme } from '../theme.tsx'
-import { Button, type IconName } from './button.tsx'
+import { Button } from './button.tsx'
+import {attachmentInfo} from '../attachment.ts'
 
 export type MediaPart = Exclude<Part, { text: string }>
 export const mediaUri = (part: MediaPart): string => 'raw' in part ? new MediaType(part.mediaType).dataURL(part.raw) : part.url
-const name = (part: MediaPart) => part.filename ?? part.mediaType
-const glyph = (part: MediaPart): IconName => new MediaType(part.mediaType).type === 'audio' ? 'musical-note-outline'
-  : new MediaType(part.mediaType).type === 'video' ? 'videocam-outline' : new MediaType(part.mediaType).essence === 'application/pdf' ? 'document-text-outline' : 'document-outline'
+const name = (part: MediaPart) => attachmentInfo(part).name
 const visual = (part: MediaPart) => ['image', 'video'].includes(new MediaType(part.mediaType).type)
-const bytes = (part: MediaPart) => 'raw' in part ? `${Math.ceil(part.raw.length * 0.75 / 1024)} KB · ${part.mediaType}` : part.mediaType
+const bytes = (part: MediaPart) => attachmentInfo(part).details
+
+function FileIcon({part, compact = false}: {part: MediaPart; compact?: boolean}) {
+  const {color} = useTheme(), info = attachmentInfo(part)
+  return <View style={{width: compact ? 34 : 44, height: compact ? 38 : 50, borderRadius: 9,
+    backgroundColor: color.accentSoft, alignItems: 'center', justifyContent: 'center', gap: 2}}>
+    <Ionicons name={info.icon} size={compact ? 19 : 24} color={color.accent} />
+    {!compact && <Text numberOfLines={1} style={{fontSize: 8, fontWeight: '700', color: color.accent, maxWidth: 40}}>{info.type}</Text>}
+  </View>
+}
 
 function Thumbnail({ part, onAspect }: { part: MediaPart; onAspect?: (aspect: number) => void }) {
   const uri = mediaUri(part)
@@ -35,11 +43,11 @@ export const ComposerStrip = memo(function ComposerStrip({ parts, onRemove }: { 
   return <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, padding: 2 }}>
     {parts.map((part, index) => 'text' in part ? null : <View key={index} style={visual(part)
       ? { width: 54, height: 54, borderRadius: 11, overflow: 'hidden', backgroundColor: color.fill }
-      : { width: 210, height: 54, flexDirection: 'row', alignItems: 'center', gap: 9, borderRadius: 11, borderWidth: 1, borderColor: color.border, backgroundColor: color.fill, paddingHorizontal: 10 }}>
-      {visual(part) ? <Thumbnail part={part} /> : <><Ionicons name={glyph(part)} size={16} color={color.muted} /><View style={{ flex: 1, minWidth: 0 }}>
-        <Text numberOfLines={1} style={{ color: color.ink, fontSize: 11, fontWeight: '600' }}>{name(part)}</Text><Text numberOfLines={1} style={{ color: color.muted, fontSize: 9 }}>{part.mediaType}</Text></View></>}
+      : { width: 260, height: 60, flexDirection: 'row', alignItems: 'center', gap: 9, borderRadius: 11, borderWidth: 1, borderColor: color.border, backgroundColor: color.fill, paddingLeft: 10 }}>
+      {visual(part) ? <Thumbnail part={part} /> : <><FileIcon part={part} compact /><View style={{ flex: 1, minWidth: 0 }}>
+        <Text numberOfLines={1} ellipsizeMode="middle" style={{ color: color.ink, fontSize: 12, fontWeight: '600' }}>{name(part)}</Text><Text numberOfLines={1} style={{ color: color.secondary, fontSize: 11, marginTop: 3 }}>{bytes(part)}</Text></View></>}
       <Pressable accessibilityRole="button" accessibilityLabel={`Remove ${name(part)}`} onPress={() => onRemove(index)} hitSlop={7}
-        style={visual(part) ? { position: 'absolute', top: 3, right: 3, width: 22, height: 22, borderRadius: 11, backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', justifyContent: 'center' } : { padding: 4 }}>
+        style={visual(part) ? { position: 'absolute', top: 3, right: 3, width: 22, height: 22, borderRadius: 11, backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', justifyContent: 'center' } : { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
         <Ionicons name="close" size={14} color={visual(part) ? '#fff' : color.muted} />
       </Pressable>
     </View>)}
@@ -68,9 +76,12 @@ export function Gallery({ parts, onOpen }: { parts: readonly MediaPart[]; onOpen
     {parts.map((part, index) => visual(part) ? null : new MediaType(part.mediaType).type === 'audio'
       ? <View key={index} style={{ padding: 8, backgroundColor: color.fill, borderRadius: 14 }}><Media part={part} /><Text numberOfLines={1} style={{ fontSize: 11, color: color.muted }}>{name(part)}</Text></View>
       : <Pressable key={index} accessibilityRole="button" accessibilityLabel={`Open ${name(part)}`} onPress={() => onOpen(index)}
-        style={{ flexDirection: 'row', gap: 10, alignItems: 'center', borderRadius: 14, backgroundColor: color.fill, padding: 10 }}>
-        <View style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: color.surface, alignItems: 'center', justifyContent: 'center' }}><Ionicons name={glyph(part)} size={20} color={color.accent} /></View>
-        <View style={{ flex: 1, minWidth: 0 }}><Text numberOfLines={1} style={{ color: color.ink, fontSize: 13, fontWeight: '600' }}>{name(part)}</Text><Text numberOfLines={1} style={{ color: color.muted, fontSize: 11 }}>{bytes(part)}</Text></View>
+        accessibilityHint="Open file preview" testID="file-attachment"
+        style={({pressed}) => ({ flexDirection: 'row', gap: 12, alignItems: 'center', minHeight: 78, borderRadius: 14,
+          borderWidth: 1, borderColor: color.border, backgroundColor: pressed ? color.fill : color.panel, padding: 12 })}>
+        <FileIcon part={part} />
+        <View style={{ flex: 1, minWidth: 0, gap: 4 }}><Text numberOfLines={1} ellipsizeMode="middle" style={{ color: color.ink, fontSize: 14, fontWeight: '600' }}>{name(part)}</Text><Text numberOfLines={1} style={{ color: color.secondary, fontSize: 12 }}>{bytes(part)}</Text></View>
+        <Ionicons name="chevron-forward" size={16} color={color.muted} />
       </Pressable>)}
   </View>
 }
@@ -83,7 +94,8 @@ export function AttachmentViewer({ parts, index, onIndex, close, dock, onDock, e
   const part = parts[index]!
   const content = <View style={{ flex: 1, backgroundColor: color.surface }} accessibilityViewIsModal={!dock}>
     <View style={{ minHeight: 60, padding: 10, gap: 8, flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderColor: color.border }}>
-      <View style={{ flex: 1, minWidth: 0 }}><Text numberOfLines={1} style={{ color: color.ink, fontSize: 13, fontWeight: '600' }}>{name(part)}</Text><Text style={{ color: color.muted, fontSize: 10 }}>{bytes(part)}</Text></View>
+      <FileIcon part={part} compact />
+      <View style={{ flex: 1, minWidth: 0 }}><Text numberOfLines={1} ellipsizeMode="middle" style={{ color: color.ink, fontSize: 14, fontWeight: '600' }}>{name(part)}</Text><Text style={{ color: color.secondary, fontSize: 12 }}>{bytes(part)}</Text></View>
       <Button label="Download file" icon="download-outline" compact onPress={() => { setError(''); void environment.download(part).catch(() => setError('The file could not be downloaded')) }} />
       <Button label={dock ? 'Expand viewer' : 'Open in side dock'} icon={dock ? 'expand-outline' : 'albums-outline'} compact onPress={onDock} />
       <Button label="Close viewer" icon="close" compact onPress={close} />

@@ -28,6 +28,7 @@ export interface Environment {
   saveConnection(connection: Connection | null, identity?: {machineId: string; generation: number}): Promise<void>
   onResume(listener: () => void): () => void
   pick(): Promise<readonly Part[]>
+  pickBundle?(maximum: number): Promise<{name: string; bytes: Uint8Array} | null>
   download(part: Exclude<Part, {text: string}>): Promise<void>
   notify?(notice: {title: string; text: string}): Promise<boolean>
   local?: Readonly<{connection(): Promise<Connection | null>; reopen(machineId: string): Promise<Connection>

@@ -1,9 +1,10 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {fileURLToPath} from 'node:url'
-import {mkdtemp, writeFile, copyFile, rm} from 'node:fs/promises'
+import {mkdtemp, writeFile, copyFile, rm, chmod} from 'node:fs/promises'
+import {existsSync} from 'node:fs'
 import {tmpdir} from 'node:os'
-import {join} from 'node:path'
+import {join, win32} from 'node:path'
 import {execFileSync} from 'node:child_process'
 import {AudioCaptureTool, captureFormat, audioCaptureInterface, type AudioCapture, type AudioCaptureResult} from '../machine/audio.ts'
 import {Device, DeviceDiscoveryTool, type DeviceInventory, type DeviceDiscovery} from '../machine/device.ts'
@@ -125,6 +126,28 @@ test('disconnect retains original partial bytes and clocks; later work never rew
   assert.notEqual(first.segment!.use, second.segment!.use); assert.equal(address(first), retained)
 })
 
+test('native invalidation fences the exact reference until discovery supplies a new instance', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-device-invalidation-')), state = join(directory, 'state.json')
+  t.after(() => rm(directory, {recursive: true, force: true})); await writeFile(state, '{}')
+  const owner = await native('invalidated', 'controlled-host', configuration, {state}); t.after(() => owner.close())
+  const original = owner.devices[0]!, result = await original.capture(320, call('lost-access'))
+  assert.equal(result.status, 'partial'); assert.equal(result.segment!.samples, 2)
+  assert.deepEqual(result.segment!.device, original.reference)
+  assert.equal(original.withdrawn, true); assert.equal(original.observation.presence, 'unknown')
+  assert.equal((await original.capture(320, call())).stop, 'not-started')
+  await writeFile(state, JSON.stringify({sources: [{endpoint: 'same', name: 'One'}, {endpoint: 'same', name: 'Duplicate'}]}))
+  await assert.rejects(owner.discover(call().signal), /duplicate/, 'Failed discovery preserves its original failure, not a revival error')
+  await writeFile(state, JSON.stringify({sources: [], complete: false}))
+  await owner.discover(call().signal)
+  assert.equal(original.withdrawn, true)
+  await writeFile(state, '{}'); await owner.discover(call().signal)
+  const replacement = owner.devices[0]!
+  assert.notEqual(replacement.reference.instance, original.reference.instance)
+  assert.equal(replacement.identity, original.identity)
+  assert.equal((await new AudioCaptureTool(owner).execute({device: original.reference, samples: 320}, call())).isError, true)
+  assert.equal(result.segment!.samples, 2, 'Rediscovery preserves the original retained prefix')
+})
+
 test('per-device ownership permits independent captures; supplier shutdown joins both', async () => {
   const owner = await native('wait'), [first, second] = owner.devices
   const pending = first!.capture(320, call('first')), parallel = second!.capture(320, call('parallel'))
@@ -220,6 +243,21 @@ test('one Control composition retains capture before separately granted catalog 
 test('ALSA stop and drain follow observed native state, including incomplete native requests', {skip: process.platform !== 'linux'}, () => {
   execFileSync('/usr/bin/python3', [fileURLToPath(new URL('./fixtures/alsa-lifecycle.py', import.meta.url))],
     {env: {...environment, PYTHONDONTWRITEBYTECODE: '1'}, timeout: 10000, stdio: 'pipe'})
+})
+
+const windowsCompiler = process.platform === 'win32'
+  ? win32.join(process.env.SystemRoot ?? 'C:\\Windows', 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe')
+  : '/mnt/c/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+test('WASAPI native algorithm retains failed uses and releases bounded packet leases', {skip: !existsSync(windowsCompiler)}, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-wasapi-lifecycle-')), executable = join(directory, 'lifecycle.exe')
+  t.after(() => rm(directory, {recursive: true, force: true}))
+  const windows = (path: string) => process.platform === 'win32' ? path : execFileSync('wslpath', ['-w', path], {encoding: 'utf8'}).trim()
+  execFileSync(windowsCompiler, ['/nologo', '/optimize+', '/target:exe', '/main:AudioLifecycleTest', '/reference:System.Web.Extensions.dll',
+    '/out:' + windows(executable), windows(fileURLToPath(new URL('../components/audio/wasapi.cs', import.meta.url))),
+    windows(fileURLToPath(new URL('./fixtures/wasapi-lifecycle.cs', import.meta.url)))], {timeout: 30000})
+  if (process.platform !== 'win32') await chmod(executable, 0o700)
+  const results = JSON.parse(execFileSync(executable, [], {encoding: 'utf8', timeout: 10000})) as {mode: string}[]
+  assert.deepEqual(results.map(item => item.mode), ['complete', 'denied', 'inactive', 'start', 'invalidated', 'release', 'stop', 'oversized', 'tail-size', 'tail-bound', 'flags', 'record', 'record-overflow', 'record-output-bound'])
 })
 
 test('native ALSA captures only a private synthetic endpoint through the same Device contract', {skip: process.platform !== 'linux'}, async t => {

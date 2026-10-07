@@ -25,7 +25,7 @@ import { MemoryStore } from '../adapters/stores/memory.ts'
 import { compose } from '../composition/compose.ts'
 import { buildComposition, readComposition } from '../native/build.ts'
 import { compositionLoader } from '../composition/native.ts'
-import { developmentTools, developmentNames } from '../composition/development.ts'
+import { Development, developmentNames } from '../composition/development.ts'
 import { FaultStore, TestClock, limits } from './helpers.ts'
 import { JavaScript } from '../adapters/code/javascript.ts'
 import { checkAssembly, buildAssembly, openAssembly } from '../composition/assembly.ts'
@@ -108,8 +108,8 @@ const liveLimits = () => ({ ...limits, deadline: Date.now() + 10000 })
 test('unprepared agent packages expose complete source and resource evidence without binding or grants', async t => {
   const fixture = await setup([]), machine = new Machine(fixture.control), files = buildFixture()
   t.after(() => machine.close())
-  const tools = developmentTools(developmentAccess(machine), ['missing_tool'],
-    {calls: 4, steps: 8, concurrency: 1, timeout: 1000}, fixture.clock, undefined, files.files)
+  const tools = new Development(developmentAccess(machine), ['missing_tool'],
+    {calls: 4, steps: 8, concurrency: 1, timeout: 1000}, fixture.clock, undefined, files.files).bindings
   const execute = async (name: string, args: Json) => {
     const binding = tools.find(item => item.id === name)!
     assert.ok('tool' in binding)
@@ -160,7 +160,7 @@ tools: [private_child]
 ---
 export default async function(input, tools) { return tools['private_child'](input) }`}], 'agent'))
   const allowance = {calls: 4, steps: 8, concurrency: 1, timeout: 10000}
-  const tools = developmentTools(developmentAccess(machine), ['model'], allowance, clock, undefined, builds.files)
+  const tools = new Development(developmentAccess(machine), ['model'], allowance, clock, undefined, builds.files).bindings
   const execute = (name: string, args: Json) => {
     const binding = tools.find(item => item.id === name)!
     assert.ok('tool' in binding)
@@ -211,7 +211,7 @@ export default async function(input, tools) { return tools['private_child'](inpu
   assert.equal(guessed.isError, true)
   assert.match(JSON.stringify(guessed.content), /Unknown execution.*calls\[\]\.childId.*opaque/)
   assert.equal(machine.revision, beforeGuess)
-  const denied = developmentTools(developmentAccess(machine), [], allowance, clock, undefined, builds.files).find(item => item.id === 'inspect_agent')!
+  const denied = new Development(developmentAccess(machine), [], allowance, clock, undefined, builds.files).bindings.find(item => item.id === 'inspect_agent')!
   assert.ok('tool' in denied)
   // Retained sources are readable content; the preparations outside the grant stay undisclosed.
   const deniedLookup = await denied.tool.execute({target: composition}, {id: 'denied', signal: new AbortController().signal})
@@ -258,7 +258,7 @@ tools: [echo]
 export default async function(input, tools) { return tools['echo'](input) }`}
   const root = await machine.prepare(buildComposition([source, wrapper], 'entry'), [])
   const allowance = {calls: 8, steps: 16, concurrency: 1, timeout: 10000}
-  const tools = developmentTools(developmentAccess(machine), [], allowance, clock, undefined, builds.files)
+  const tools = new Development(developmentAccess(machine), [], allowance, clock, undefined, builds.files).bindings
   const inspect = tools.find(binding => binding.id === 'inspect_agent')!
   assert.ok('tool' in inspect)
   const read = (target: string, evidence = false) => inspect.tool.execute({target, evidence}, {id:'read', signal:new AbortController().signal})
@@ -309,8 +309,8 @@ export default function(input) { return 'Healthy' }
     assert.deepEqual(reopened.inspect(unfinished), accepted)
     assert.equal(reopened.installations.find(item => item.root === old)!.available, false)
     assert.equal(reopened.installations.find(item => item.root === healthy)!.available, true)
-    const prepare = developmentTools(developmentAccess(reopened), ['model'],
-      {calls: 4, steps: 6, concurrency: 1, timeout: 60000}, new TestClock(), undefined, builds.files).find(binding => binding.id === 'prepare_agent')!
+    const prepare = new Development(developmentAccess(reopened), ['model'],
+      {calls: 4, steps: 6, concurrency: 1, timeout: 60000}, new TestClock(), undefined, builds.files).bindings.find(binding => binding.id === 'prepare_agent')!
     assert.ok('tool' in prepare)
     const refused = await prepare.tool.execute({root: old}, {id: 'unavailable-prepare', signal: new AbortController().signal})
     assert.equal(refused.isError, true, 'preparation cannot present an unavailable retained binding as ready')
@@ -583,7 +583,7 @@ test('an agent builds, starts and opens uninstalled work through ordinary calls,
   const path = join(directory(), 'state.sqlite'), clock = new TestClock()
   clock.wait = async () => { assert.fail('Inspection must release the sole scheduler slot for queued work') }
   const options = { load: compositionLoader(m.catalog, ['model', ...developmentNames]) }
-  const tools = (machine: Machine) => developmentTools(developmentAccess(machine), ['model'], { calls: 4, steps: 6, concurrency: 1, timeout: 60000 }, clock, undefined, builds.files)
+  const tools = (machine: Machine) => new Development(developmentAccess(machine), ['model'], { calls: 4, steps: 6, concurrency: 1, timeout: 60000 }, clock, undefined, builds.files).bindings
   const bindings = (machine: Machine) => [...m.catalog.bindings, ...tools(machine)]
   const machine = await compose(path, bindings, 1, options)
   t.after(() => machine.close())
@@ -733,7 +733,7 @@ test('inspection waits for dispatched IO, returns its trace, and aborts without 
     { load: compositionLoader(m.catalog, ['model']), clock })
   t.after(() => machine.close())
   const root = await machine.prepare(buildComposition([source()], 'agent'), ['model'])
-  const tools = developmentTools(developmentAccess(machine), ['model'], { calls: 4, steps: 6, concurrency: 1, timeout: 60000 }, clock, undefined, builds.files)
+  const tools = new Development(developmentAccess(machine), ['model'], { calls: 4, steps: 6, concurrency: 1, timeout: 60000 }, clock, undefined, builds.files).bindings
   const execute = (name: string, args: Json, signal = new AbortController().signal) => {
     const binding = tools.find(binding => binding.id === name)!
     assert.ok('tool' in binding)
@@ -788,7 +788,7 @@ output: {type: integer}
 export default function(input) { return input*2 }
 `},
   ]
-  const tools = developmentTools(developmentAccess(machine), [], {calls:8,steps:16,concurrency:2,timeout:60000}, clock, undefined, builds.files)
+  const tools = new Development(developmentAccess(machine), [], {calls:8,steps:16,concurrency:2,timeout:60000}, clock, undefined, builds.files).bindings
   let sequence = 0
   const execute = (name: string, args: Json) => {
     const binding = tools.find(binding => binding.id === name)!
@@ -835,7 +835,7 @@ export default async function(input, tools) { await Promise.all([tools.first(),t
   const clock = new TestClock()
   clock.time = Date.now()
   clock.wait = async () => { assert.fail('Queued sibling needs the observation slot') }
-  const tools = developmentTools(developmentAccess(machine), ['model'], { calls: 8, steps: 16, concurrency: 2, timeout: 60000 }, clock, undefined, builds.files)
+  const tools = new Development(developmentAccess(machine), ['model'], { calls: 8, steps: 16, concurrency: 2, timeout: 60000 }, clock, undefined, builds.files).bindings
   const execute = async (name: string, args: Json) => {
     const binding = tools.find(binding => binding.id === name)!
     assert.ok('tool' in binding)

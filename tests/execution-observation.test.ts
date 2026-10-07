@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {compose} from '../composition/compose.ts'
 import {developmentAccess} from '../composition/development.ts'
-import {developmentTools} from '../composition/development.ts'
+import {Development} from '../composition/development.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import type {Binding} from '../machine/control/step.ts'
 import type {Json} from '../machine/memory/value.ts'
@@ -39,7 +39,7 @@ test('an owner observes only its own child subtree, with paginated actual Tool e
       : {state, consume: results.map(result => result.id), calls: [], result: results[0]!.outcome}},
   ]
   const machine = await compose(join(directory, 'machine.sqlite'), machine => [...bindings,
-    ...developmentTools(developmentAccess(machine), [], {calls: 32, steps: 64, concurrency: 4, timeout: 30000}, new SystemClock())], 4)
+    ...new Development(developmentAccess(machine), [], {calls: 32, steps: 64, concurrency: 4, timeout: 30000}, new SystemClock()).bindings], 4)
   t.after(async () => {await machine.close(); rmSync(directory, {recursive: true, force: true})})
   const permissions = ['worker', 'leaf', 'echo', 'generate', 'inspect_agent'], budget = {calls: 32, steps: 64, concurrency: 4, deadline: Date.now() + 30000}
   const id = await machine.start('owner', null, permissions, budget)
@@ -94,7 +94,7 @@ test('child inspection preserves full authoring evidence and shares the invocati
       export default async function(input, tools, context) { const call = tools.builder(null); await call; return tools.inspect_agent({target: (await context.receipt(call)).executionId, evidence: input}) }`, {tools:['builder','inspect_agent']})},
   ]
   const machine = await compose(join(directory, 'machine.sqlite'), machine => [...bindings,
-    ...developmentTools(developmentAccess(machine), [], {calls: 32, steps: 64, concurrency: 4, timeout: 30000}, new SystemClock())], 4)
+    ...new Development(developmentAccess(machine), [], {calls: 32, steps: 64, concurrency: 4, timeout: 30000}, new SystemClock()).bindings], 4)
   t.after(async () => {await machine.close(); await runtime.close(); rmSync(directory, {recursive: true, force: true})})
   const grants = ['builder', 'read_media_file', 'read_text_file', 'write_file', 'browser_snapshot', 'inspect_agent']
   const id = await machine.start('coordinator', true, grants,

@@ -106,7 +106,7 @@ try {
   await switchTo(page, 'tutor 2')
   await expect(composer).toHaveValue('Independent draft')
   await expect(page.getByRole('button', {name: 'Switch to tutor 2', exact: true})).toHaveAttribute('aria-current', 'page')
-  await expect(page.getByRole('button', { name: 'New conversation', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('menuitem', { name: 'New conversation', exact: true })).toHaveCount(0)
   await allAgents(page)
   await page.getByRole('button', {name: 'Manage tutor', exact: true}).click()
   await page.getByRole('button', {name: 'Remove tutor', exact: true}).click()

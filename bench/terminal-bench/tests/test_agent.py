@@ -151,6 +151,11 @@ class AgentTests(unittest.TestCase):
         self.assertIn("machine/machine.ts", files)
         self.assertIn("bench/terminal-bench/src/task.ts", files)
         self.assertIn("bundles/workspace/main.md", files)
+        # The host imports installed components and the terminal page they serve.
+        self.assertIn("components/openrouter/component.ts", files)
+        self.assertIn("components/computer/terminal.html", files)
+        # Code routines import packaged modules beside their sources.
+        self.assertIn("bundles/agent-builder/continuation.mjs", files)
         self.assertFalse(any(name.startswith(("berry/", ".berry/", "workspace/", "node_modules/")) for name in files))
         self.assertFalse(any(".env" in name or "datasets/" in name for name in files))
         with tempfile.TemporaryDirectory() as temporary:

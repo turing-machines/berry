@@ -4,7 +4,7 @@ import {DesktopDriver} from '../drivers/desktop.ts'
 export default scenario({id: 'account-mail', version: '1', boundary: 'desktop', modelMode: 'none', timeoutMs: 300000,
   description: 'Manage account-owned address names and machine access in the packaged shared client, preserving drafts, conflicts and uncertain requests.',
   evidenceBytes: 33554432,
-  async run(context) {const desktop = await DesktopDriver.open(context, {account: true}); await desktop.run('evals/journeys/account-mail.ts')},
+  async run(context) {const desktop = await DesktopDriver.open(context); await desktop.run('evals/journeys/account-mail.ts')},
   graders: [{id: 'mail-management', version: '1', required: true, async assess(evidence) {
     const value = await evidence.json<Record<string, boolean | string>>('desktop/result')
     const checks = ['readOnlyOpening', 'rename', 'aliases', 'copy', 'draftRetained', 'staleEdit', 'machineAccess', 'revocation',

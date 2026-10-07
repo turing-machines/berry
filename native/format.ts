@@ -10,6 +10,17 @@ import {instructionTemplateContract} from './template.ts'
 // Field inventories are the same ones used by admission. The receiving native
 // implementation captures this text in the ordinary preparation environment.
 export function nativeFormat(): string {
+  return format(true, true)
+}
+
+// The session extension leaves the entire finite-language contract supported.
+// Recognize only this complete predecessor text, never arbitrary old guidance.
+// Other changes to this generated contract still require explicit validation.
+export function supportsNativeFormat(value: string): boolean {
+  return value === nativeFormat() || value === format(true, false) || value === format(false, false)
+}
+
+function format(sessions: boolean, live: boolean): string {
   return `Berry native source contract
 
 Source: Markdown with strict YAML 1.2 between opening and closing --- lines,
@@ -59,10 +70,22 @@ correction before publishing effects; a downstream throw alone provides no repai
 
 Models
 Use either model.select or model.provider plus model.id, never both.
-select accepts only: ${modelSelectionFields.join(', ')}.
+select accepts only: ${modelSelectionFields.filter(value => live || value !== 'session').join(', ')}.
 select.operation is required: ${textModelOperations.join(', ')}.
-select.interaction is optional: ${modelInteractions.join(', ')}.
-input_modalities/output_modalities/supported_parameters are arrays of catalog
+select.interaction is optional: ${modelInteractions.filter(value => sessions || value !== 'session').join(', ')}.
+${live ? `For continuous audio, use select: {operation: generation, interaction: session,
+session: {trigger: voice_activity}, input_modalities: [audio], output_modalities: [audio]}.
+This profile requires both routine ports. Its original input is exactly
+{audio:{call:callId,milliseconds:duration}}. The call must be the immediate
+parent's own admitted audio use; a shared root or a service ID is insufficient.
+The duration is positive, in 10 ms increments, at most the catalog input limit.
+Instructions and tools still belong to this prompt. Tools may run concurrently
+with audio but remain ordinary bounded child calls. Provider cancellation signals
+only those exact calls, without rollback. The compiler requires granted read_call,
+send_call and cancel_call. The routine emits original session events and accepts
+{type:close}. It does not restore provider context after loss or spend without a
+bounded input allowance. A session's end may retain unknown unreported input cost.
+` : ''}input_modalities/output_modalities/supported_parameters are arrays of catalog
 strings. tool_choice is an array of supported modes. context_length has exactly
 minimum: a positive safe integer (not a scalar). Generation tools and output
 already infer tool support and structured-output capability during binding.
@@ -191,5 +214,19 @@ Read/inspect never starts work; invocation receipt never proves application succ
 A running process uses start_service, not start_agent. A service recipient uses an
 exact prepared finite export. A conversational or graphical application can compose
 both mechanisms; neither implies that a server or interface has started.
-`
+` + (sessions ? `
+Bounded model sessions
+An explicit provider/id can resolve to a session model, or use
+select: {operation: generation, interaction: session}. Instructions stay in the
+body and model settings/tools in frontmatter. Each prompt opens its own bounded
+provider context. Tools and delegated prompts run through ordinary Control calls.
+The read_call and send_call connections are captured execution dependencies and
+must fit the saved ceiling; they are not implicitly offered to the model.
+${live ? 'The explicit-trigger profile supports finite input, text responses and synchronous tools. It' : 'This profile supports finite input, text responses and synchronous tools. It'}
+rejects conversation resume, routine ports, structured output, runtime instruction
+templates, compaction, configure, next and async/output tool connections before
+opening. One live use occupies an ordinary Tool slot; commands and nested uses
+require additional capacity. No autonomous inference, audio attachment or replay
+of a lost session is implied. Inspect the selected descriptor's session limits.
+` : '')
 }

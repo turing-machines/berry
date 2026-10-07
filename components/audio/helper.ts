@@ -42,14 +42,22 @@ export class AudioHelper {
   #digests(): readonly string[] {return this.#program.files.map(path => createHash('sha256').update(readFileSync(path)).digest('hex'))}
   async close(): Promise<void> {this.#lifetime.abort(); await Promise.allSettled(this.#active)}
   invoke(request: Json, signal: AbortSignal, timeout: number): Promise<unknown> {
+    return this.#run(request, signal, timeout)
+  }
+  async stream(request: Json, signal: AbortSignal, timeout: number, accept: (message: unknown) => Promise<void>): Promise<void> {
+    await this.#run(request, signal, timeout, accept)
+  }
+  #run(request: Json, signal: AbortSignal, timeout: number, accept?: (message: unknown) => Promise<void>): Promise<unknown> {
     signal.throwIfAborted(); this.verify()
     const lifetime = AbortSignal.any([signal, this.#lifetime.signal, AbortSignal.timeout(timeout)])
     const pending = new Promise<unknown>((resolve, reject) => {
       const child = spawn(this.#program.command, [...this.#program.args], {windowsHide: true, env: this.#environment, stdio: ['pipe', 'pipe', 'pipe']})
       const chunks: Buffer[] = []
+      let text = '', queued = 0, closed = false, messages: Promise<void> = Promise.resolve()
+      const decoder = new TextDecoder('utf-8', {fatal: true})
       let bytes = 0, diagnosticBytes = 0, fault: Error | undefined, forced = false, kill: ReturnType<typeof setTimeout> | undefined
       const stop = () => {
-        if (kill) return
+        if (kill || closed) return
         child.stdin.end('stop\n')
         kill = setTimeout(() => {forced = true; child.kill('SIGKILL')}, 1500)
       }
@@ -58,6 +66,29 @@ export class AudioHelper {
       child.on('error', () => {fault ??= new Error('Audio helper could not be observed; capture outcome is uncertain')})
       child.stdin.on('error', () => { /* Exit and the final reply determine the observed outcome. */ })
       child.stdout.on('data', (chunk: Buffer) => {
+        if (accept) {
+          if (fault) return
+          // Native output is UTF-8 JSONL. One admission plus two pending messages
+          // is a hard bound, independent of the pipe's high-water mark.
+          try {text += decoder.decode(chunk, {stream: true})} catch {fail('Recording frame is not valid UTF-8'); return}
+          if (Buffer.byteLength(text) > 2 * 1024 * 1024) {fail('Recording frame exceeds its byte bound; unadmitted tail is uncertain'); return}
+          let end: number
+          while ((end = text.indexOf('\n')) >= 0) {
+            const line = text.slice(0, end); text = text.slice(end + 1)
+            if (++queued > 3) {fail('Recording admission queue is full; original use is stopping'); return}
+            messages = messages.then(async () => {
+              if (fault) return
+              let timer: ReturnType<typeof setTimeout> | undefined
+              try {
+                await Promise.race([accept(JSON.parse(line)), new Promise<never>((_, reject) => {
+                  timer = setTimeout(() => reject(new Error('Recording admission deadline exceeded; an in-flight admission may still be retained')), 2000)
+                })])
+              } catch (error) {fail(error instanceof Error ? error.message : 'Recording admission failed')}
+              finally {if (timer) clearTimeout(timer); queued--}
+            })
+          }
+          return
+        }
         bytes += chunk.length
         if (bytes > 2 * 1024 * 1024) fail('Audio helper exceeded its bounded output allowance; capture outcome is uncertain')
         else chunks.push(chunk)
@@ -66,10 +97,15 @@ export class AudioHelper {
         diagnosticBytes += chunk.length
         if (diagnosticBytes > 8192) fail('Audio helper exceeded its diagnostic allowance; capture outcome is uncertain')
       })
-      child.on('close', code => {
+      child.on('close', async code => {
+        closed = true
         if (kill) clearTimeout(kill)
         lifetime.removeEventListener('abort', stop)
+        await messages
+        if (accept) {try {text += decoder.decode()} catch {fault ??= new Error('Recording ended with incomplete UTF-8') }}
+        if (accept && text.length) fault ??= new Error('Recording ended with an incomplete frame; tail is uncertain')
         if (fault || forced || code !== 0) {reject(fault ?? new Error('Audio helper ended without a confirmed result; capture outcome is uncertain')); return}
+        if (accept) {resolve(undefined); return}
         try {resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')))} catch {reject(new Error('Audio helper result was not retained completely; capture outcome is uncertain'))}
       })
       child.stdin.write(JSON.stringify(request) + '\n')

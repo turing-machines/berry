@@ -11,7 +11,7 @@ import { Host } from '../composition/host.ts'
 import { Hosting } from '../composition/hosting.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { buildComposition } from '../native/build.ts'
-import { developmentTools } from '../composition/development.ts'
+import { Development } from '../composition/development.ts'
 import { developmentAccess } from '../composition/development.ts'
 import { Agents } from '../machine/agents.ts'
 
@@ -19,8 +19,8 @@ const directory = mkdtempSync(join(tmpdir(), 'berry-web-ui-'))
 console.log(`Web UI acceptance: ${directory}`)
 const fixture = await agentFixture(join(directory, 'machine.sqlite'))
 const hosting = new Hosting(fixture.machine, new SystemClock(), [new HttpServiceDriver(fixture.machine, new SystemClock())])
-const tools = developmentTools(developmentAccess(fixture.machine), ['openrouter-haiku'],
-  {calls: 8, steps: 32, concurrency: 1, timeout: 180000}, new SystemClock())
+const tools = new Development(developmentAccess(fixture.machine), ['openrouter-haiku'],
+  {calls: 8, steps: 32, concurrency: 1, timeout: 180000}, new SystemClock()).bindings
 const created = await fixture.machine.admit(buildComposition([{path: 'preview.md', content: `---
 name: preview
 title: Uninstalled preview

@@ -18,10 +18,12 @@
   module: ../components/mail/cloud-component.ts#CloudMailComponent
 - package: berry/playwright-browser@1
   module: ../components/browser/component.ts#PlaywrightBrowserComponent
-- package: berry/windows-audio@2
+- package: berry/windows-audio@3
   module: ../components/audio/component.ts#WindowsAudioComponent
-- package: berry/alsa-audio@1
+- package: berry/alsa-audio@2
   module: ../components/audio/alsa-component.ts#AlsaAudioComponent
+- package: berry/webrtc-audio@1
+  module: ../components/webrtc/component.ts#WebRTCAudioComponent
 - package: berry/web@2
   module: ../components/web/component.ts#WebComponent
 - package: berry/serper@1
@@ -32,6 +34,12 @@
   module: ../components/anthropic/component.ts#AnthropicComponent
 - package: berry/openrouter@2
   module: ../components/openrouter/component.ts#OpenRouterComponent
+- package: berry/openai-realtime@1
+  module: ../components/openai-realtime/component.ts#OpenAIRealtimeComponent
+- package: berry/gemini-live@1
+  module: ../components/gemini-live/component.ts#GeminiLiveComponent
+- package: berry/gemini-call@1
+  manifest: ../bundles/gemini-call/manifest.yaml
 - package: berry/assistant@1
   manifest: ../bundles/assistant/manifest.yaml
 - package: berry/agent-builder@1

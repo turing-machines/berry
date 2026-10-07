@@ -63,7 +63,7 @@ output:
         candidate.selection is null. Choose accepted instead when the goal asks for installation.
     - const: revise
       description: |
-        Revise: the builder must change the candidate. At least one row is failed, or an actual
+        Revise: the builder must change the candidate. At least one valid requirement row is failed, or an actual
         observed output or route contradicts the required behavior, regardless of its row label, or the plan has
         an open item that the goal requires, or the goal asks for installation and
         candidate.selection is null. The candidate returns to the builder with this observation
@@ -75,7 +75,9 @@ output:
         pre-delivery behavioral requirement of the goal has no coverage row, or a row is not_observed although an offered
         Tool could observe it, or a row is marked passed without an actual observed result, or
         the evidence belongs to a different candidate than the reported roots and services. The
-        observer continues on the same candidate. Do not choose this because the candidate is not
+        observer continues on the same candidate. Also choose this to correct an invented housekeeping
+        requirement demanding deletion of the deliverable's editable source, manifest or data;
+        its failed label does not establish a candidate defect. Do not choose this because the candidate is not
         installed yet or because a caller-owned check after delivery was not performed.
     - const: blocked
       description: |
@@ -124,6 +126,11 @@ The builder's report is a claim. Only the observer's rows establish behavior,
 and only when a row states what was done and what actually happened. A row that
 merely repeats the requirement, or a summary that says everything passed, is not
 an observation.
+Do not turn an observer's invented housekeeping requirement into destructive
+work. The deliverable's editable source, manifest and data directory are not
+disposable copies merely because the publication also retains their bytes.
+A row demanding their deletion is invalid observation, not a candidate defect;
+choose observe so the observer corrects its report against the actual goal.
 
 Check coverage of the goal's pre-delivery behavior yourself. A row may establish
 several requirements when its observed values demonstrate each of them. A complete

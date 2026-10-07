@@ -2,15 +2,21 @@
   "name": "berry-ui-kit",
   "private": true,
   "type": "module",
-  "scripts": {"build": "node build.mjs"},
+  "scripts": {
+    "build": "node build.mjs"
+  },
   "dependencies": {
     "@json-render/core": "0.21.0",
     "@json-render/react": "0.21.0",
     "@json-render/shadcn": "0.21.0",
+    "mermaid": "12.1.0",
     "react": "19.2.3",
     "react-dom": "19.2.3",
-    "zod": "4.3.6",
-    "tailwindcss": "4.2.1"
+    "tailwindcss": "4.2.1",
+    "zod": "4.3.6"
   },
-  "devDependencies": {"esbuild": "0.27.3", "@tailwindcss/cli": "4.2.1"}
+  "devDependencies": {
+    "@tailwindcss/cli": "4.2.1",
+    "esbuild": "0.27.3"
+  }
 }

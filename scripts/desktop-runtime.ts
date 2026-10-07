@@ -3,6 +3,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFi
 import { spawnSync } from 'node:child_process'
 import { join, resolve } from 'node:path'
 import {buildWindowsAudio} from '../components/audio/build.ts'
+import {buildWindowsWebRTC} from '../components/webrtc/build.ts'
 
 const [platform = process.platform, arch = process.arch] = process.argv.slice(2)
 if (!['win32', 'darwin', 'linux'].includes(platform) || !['x64', 'arm64'].includes(arch)) throw new Error('Unsupported desktop target')
@@ -45,7 +46,10 @@ const npm = process.env.npm_execpath
 // Only the public, selected Cloud client package enters the machine distribution.
 cpSync(resolve('cloud/client'), join(host, 'cloud/client'), {recursive: true})
 if (!npm) throw new Error('Build the runtime through npm run desktop:runtime')
-run(process.execPath, [npm, 'ci', '--omit=dev', '--ignore-scripts', '--no-bin-links', '--no-audit', '--no-fund'], host)
+run(process.execPath, [npm, 'ci', '--omit=dev', '--ignore-scripts', '--no-bin-links', '--no-audit', '--no-fund', `--os=${platform}`, `--cpu=${arch}`], host)
+if (['linux-x64', 'linux-arm64', 'win32-x64', 'darwin-x64', 'darwin-arm64'].includes(`${platform}-${arch}`)
+  && !existsSync(join(host, `node_modules/@roamhq/wrtc-${platform}-${arch}`))) throw new Error('The target WebRTC prebuild is missing')
+if (platform === 'win32' && arch === 'x64') buildWindowsWebRTC(join(host, 'node_modules/@roamhq/wrtc-win32-x64/wrtc.node'))
 // npm's local-package symlink is not portable to a Windows distribution.
 const cloudClient = join(host, 'node_modules/@berry/cloud-client')
 rmSync(cloudClient, {force: true})

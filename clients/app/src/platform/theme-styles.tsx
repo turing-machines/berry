@@ -5,6 +5,20 @@ export function ThemeStyles({ dark, thumb, hover, track, focus }: ThemeStylesPro
     :root { color-scheme: ${dark ? 'dark' : 'light'}; }
     :focus-visible { outline: 2px solid ${focus} !important; outline-offset: 3px; }
     dialog::backdrop { background: rgb(0 0 0 / 35%); }
+    .berry-action-menu::backdrop { background: transparent; }
+    .berry-menu-trigger:hover, .berry-menu-item:hover, .berry-menu-item:focus { background: ${track} !important; }
+    .berry-menu-item:focus-visible { outline-offset: -2px; }
+    [data-testid="conversation-history"] { overflow-anchor: none; }
+    .berry-prose p { margin: 8px 0; }
+    .berry-prose ul, .berry-prose ol { margin: 8px 0; padding-left: 24px; }
+    .berry-prose li { margin: 4px 0; }
+    .berry-prose > :first-child { margin-top: 0 !important; }
+    .berry-prose > :last-child { margin-bottom: 0 !important; }
+    .berry-prose code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+    [data-code-theme] .hljs-comment, [data-code-theme] .hljs-quote { color: ${dark ? '#a4aab6' : '#606975'}; }
+    [data-code-theme] .hljs-keyword, [data-code-theme] .hljs-literal { color: ${dark ? '#e8a5de' : '#8b246f'}; }
+    [data-code-theme] .hljs-string, [data-code-theme] .hljs-attr { color: ${dark ? '#a9dbaa' : '#22622c'}; }
+    [data-code-theme] .hljs-number, [data-code-theme] .hljs-title { color: ${dark ? '#aac9f6' : '#215ea2'}; }
     * { scrollbar-width: thin; scrollbar-color: ${thumb} ${track}; }
     ::-webkit-scrollbar { width: 8px; height: 8px; }
     ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: ${track}; }

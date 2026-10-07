@@ -29,6 +29,7 @@ export class Host {
       ...(configuration.executionId ? { executionId: configuration.executionId } : {}) }, clock)
     this.#resources = [...resources, agUI(machine, agents)]
     this.server = new Server(machine, agents, { token: configuration.token, limits: configuration.limits,
+      ...(configuration.bind === undefined ? {} : {bind: configuration.bind}),
       ...(configuration.clientOrigin ? { clientOrigin: configuration.clientOrigin } : {}) }, clock, this.#resources,
       reset ? () => { reset(); setImmediate(() => { void this.close() }) } : undefined)
     let settle!: (error?: unknown) => void

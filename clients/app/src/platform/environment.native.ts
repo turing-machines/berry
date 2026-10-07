@@ -40,7 +40,8 @@ export const environment: Environment = {
     const subscription = AppState.addEventListener('change', state => { if (state === 'active') listener() })
     return () => subscription.remove()
   },
-  storage: { read: key => AsyncStorage.getItem(`berry:${key}`), write: (key, value) => AsyncStorage.setItem(`berry:${key}`, value) },
+  storage: { read: key => AsyncStorage.getItem(`berry:${key}`), write: (key, value) => AsyncStorage.setItem(`berry:${key}`, value),
+    keys: async () => (await AsyncStorage.getAllKeys()).filter(key => key.startsWith('berry:')).map(key => key.slice(6)) },
   connection: async () => {
     const value = await SecureStore.getItemAsync('berry.connection')
     return value === null ? null : JSON.parse(value) as Connection
@@ -62,6 +63,15 @@ export const environment: Environment = {
       }
       await shareAsync(file.uri, { mimeType: part.mediaType })
     } finally { if (file.exists) file.delete() }
+  },
+  pickBundle: async maximum => {
+    const result = await getDocumentAsync({multiple: false, copyToCacheDirectory: true})
+    if (result.canceled) return null
+    const asset = result.assets[0]!, file = new File(asset.uri)
+    try {
+      if (file.size > maximum) throw new Error(`Choose a bundle smaller than ${maximum / 1024 / 1024} MiB`)
+      return {name: asset.name, bytes: await file.bytes()}
+    } finally {if (file.exists) file.delete()}
   },
   pick: async () => {
     const result = await getDocumentAsync({ multiple: true, copyToCacheDirectory: true })

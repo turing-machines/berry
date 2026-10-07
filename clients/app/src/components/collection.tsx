@@ -68,11 +68,11 @@ export function displayName({title, name}: {title?: string; name: string}) {
   return title ?? name.replace(/_/g, ' ').replace(/^./, letter => letter.toUpperCase())
 }
 
-export function AgentIcon({name, large = false}: {name: string; large?: boolean}) {
+export function AgentIcon({name, large = false, small = false}: {name: string; large?: boolean; small?: boolean}) {
   const {color} = useTheme()
   const initials = name.trim().split(/\s+/).slice(0, 2).map(word => [...word][0]).join('').toLocaleUpperCase()
-  return <View accessible={false} style={{width: large ? 64 : 42, height: large ? 64 : 42, borderRadius: large ? 20 : 13,
+  return <View accessible={false} style={{width: large ? 64 : small ? 28 : 42, height: large ? 64 : small ? 28 : 42, borderRadius: large ? 20 : small ? 9 : 13,
     backgroundColor: color.accentSoft, alignItems: 'center', justifyContent: 'center', flexShrink: 0}}>
-    <Text style={{color: color.accent, fontSize: large ? 23 : 16, fontWeight: '600'}}>{initials || 'A'}</Text>
+    <Text style={{color: color.accent, fontSize: large ? 23 : small ? 12 : 16, fontWeight: '600'}}>{initials || 'A'}</Text>
   </View>
 }

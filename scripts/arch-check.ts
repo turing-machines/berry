@@ -20,11 +20,11 @@ function files(directory: string): string[] {
 function allowed(from: string, to: string): boolean {
   if (from.startsWith('clients/app/') && to === 'machine/secret-names.ts') return true
   if (['composition/cloud-account.ts', 'adapters/models/cloud.ts', 'adapters/models/cloud-classification.ts', 'adapters/models/cloud-operation.ts', 'components/mail/cloud.ts', 'components/mail/cloud-component.ts'].includes(from) && to === '@berry/cloud-client/gateway') return true
-  if (['composition/cloud-account.ts', 'clients/shared/mail.ts', 'clients/app/src/components/account-mail.tsx', 'components/mail/cloud.ts'].includes(from)
-    && to === '@berry/cloud-client/mailboxes') return true
   if (from === 'adapters/models/cloud.ts' && to === '@berry/cloud-client/chat') return true
   if (from === 'adapters/models/cloud.ts' && to === '@berry/cloud-client/responses') return true
   if (from === 'adapters/models/cloud-classification.ts' && to === '@berry/cloud-client/classification') return true
+  if (['composition/cloud-account.ts', 'clients/app/src/account.ts', 'clients/shared/mail.ts', 'clients/app/src/components/account-mail.tsx', 'components/mail/cloud.ts'].includes(from)
+    && to === '@berry/cloud-client/mailboxes') return true
   if (from === 'machine/resource.ts') return false
   if (from === 'machine/browser.ts') return ['machine/resource.ts', 'machine/control/tool.ts', 'machine/control/step.ts'].includes(to)
   if (to === 'components/secrets/vault.ts') return from === 'components/secrets/component.ts'
@@ -36,7 +36,7 @@ function allowed(from: string, to: string): boolean {
   if (from.startsWith('clients/shared/')) return to.startsWith('clients/shared/') || ['eventsource-parser', 'machine/machine.ts', 'machine/agents.ts', 'machine/memory/value.ts'].includes(to)
   if (from.startsWith('bench/')) return to.startsWith('node:') || to === 'yaml' || to.startsWith('composition/')
     || to.startsWith('adapters/') || to.startsWith('components/computer/') || to.startsWith('utils/')
-    || ['machine/machine.ts', 'machine/control/step.ts'].includes(to)
+    || ['machine/machine.ts', 'machine/control/step.ts', 'components/openrouter/component.ts', 'machine/models/cost.ts'].includes(to)
   if (from.startsWith('utils/')) return from === 'utils/yaml.ts' && to === 'yaml'
     || from === 'utils/json-path.ts' && to === 'jsonpath-rfc9535/parser'
   if (to.startsWith('utils/')) return ['utils/object.ts', 'utils/string.ts', 'utils/template.ts', 'utils/media-type.ts', 'utils/base64.ts', 'utils/error.ts'].includes(to)
@@ -46,6 +46,8 @@ function allowed(from: string, to: string): boolean {
     if (to.startsWith('clients/app/') || to.startsWith('clients/shared/')) return true
     if (['machine/machine.ts', 'machine/agents.ts', 'machine/services.ts', 'machine/components.ts', 'machine/component-capabilities.ts', 'machine/secrets.ts', 'machine/control/tool-definition.ts', 'machine/memory/value.ts', 'machine/ports/content.ts', 'machine/ui/content.ts', 'machine/ui/input.ts', 'machine/ui/components.ts'].includes(to)) return true
     if (from === 'clients/app/src/platform/mcp-app.ts') return ['@modelcontextprotocol/ext-apps/app-bridge', '@modelcontextprotocol/client'].includes(to)
+    if (from === 'clients/app/src/markdown.ts') return to === 'markdown-it' || to.startsWith('markdown-it/')
+    if (from === 'clients/app/src/platform/prose.tsx' && to === 'highlight.js/lib/common') return true
     if (from.startsWith('clients/app/src/platform/') && (to.startsWith('expo/') || to.startsWith('expo-') || to === '@react-native-async-storage/async-storage' || to === 'react-native-webview')) return true
     return ['react', 'react-native', 'react-native-safe-area-context', '@expo/vector-icons'].includes(to) || from === 'clients/app/index.ts' && to === 'expo'
   }
@@ -59,7 +61,7 @@ function allowed(from: string, to: string): boolean {
     || to.startsWith('machine/memory/')
     || ['machine/models/generation.ts', 'machine/models/constraints.ts', 'machine/models/usage.ts', 'machine/memory/value.ts', 'machine/memory/memory.ts', 'machine/ports/port.ts', 'machine/ports/content.ts'].includes(to)
   if (from.startsWith('machine/models/')) return to.startsWith('machine/models/') || to.startsWith('machine/memory/') || [
-    'machine/resource.ts',
+    'machine/resource.ts', 'machine/audio-attachment.ts',
     'machine/control/tool.ts', 'machine/control/tool-definition.ts', 'machine/control/step.ts', 'machine/control/bindings.ts',
     'machine/control/call.ts', 'machine/control/limits.ts', 'machine/control/clock.ts', 'machine/memory/value.ts', 'machine/ports/port.ts',
   ].includes(to)
@@ -79,6 +81,8 @@ function allowed(from: string, to: string): boolean {
     || from === 'components/host.ts' && to === 'components/sandbox/contract.ts'
     || from.startsWith('components/openrouter/') && ['components/anthropic/dialect.ts', 'components/anthropic/output.ts'].includes(to)
     || from.startsWith('components/openrouter/') && ['openai', '@typesafe-ai/sdk'].includes(to)
+    || from.startsWith('components/openai-realtime/') && ['openai/realtime/ws', 'openai/resources/realtime/realtime'].includes(to)
+    || from.startsWith('components/gemini-live/') && to === '@google/genai'
     || from.startsWith('components/anthropic/') && to === '@anthropic-ai/sdk'
     || from.startsWith('components/web/') && ['htmlparser2', 'html-to-text'].includes(to)
     || from.startsWith('components/mcp/') && ['components/computer/contract.ts'].includes(to)
@@ -114,6 +118,13 @@ try {
     const source = (file.startsWith('clients/app/') ? client : project).program.getSourceFile(resolve(file))
     if (!source) throw new Error(`Source is outside the checked project: ${file}`)
     function visit(node: ts.Node): void {
+      // Metro requires literal asset references. This exception admits image
+      // bytes under the client asset directory, never computed code loading.
+      if (file.startsWith('clients/app/') && ts.isCallExpression(node) && ts.isIdentifier(node.expression)
+        && node.expression.text === 'require' && node.arguments.length === 1 && ts.isStringLiteral(node.arguments[0]!)) {
+        const asset = relative(root, resolve(dirname(file), node.arguments[0]!.text))
+        if (asset.startsWith('clients/app/assets/') && /\.(png|jpe?g|webp)$/.test(asset) && existsSync(asset)) {dependencies.push(asset); return}
+      }
       let specifier: ts.Expression | undefined
       if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) specifier = node.moduleSpecifier
       else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {

@@ -1,3 +1,4 @@
+import {settings} from '../../tests/fixtures/client-navigation.ts'
 import assert from 'node:assert/strict'
 import {readFile, stat, writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
@@ -28,7 +29,7 @@ export default async function run(session: DesktopSession, input: {fixture: stri
   assert.equal(view.outcome?.status, 'completed')
   await session.evidence.save('before-reset.bundle', session.api.export(undefined, session.signal,
     {bytes: 1000000000, values: 2000000}), 'application/vnd.berry.bundle')
-  await session.page.getByRole('button', {name: 'Settings', exact: true}).click()
+  await settings(session.page)
   await session.page.getByRole('button', {name: 'General', exact: true}).click()
   await session.page.getByRole('button', {name: 'Advanced settings', exact: true}).click()
   await session.page.getByRole('button', {name: 'Reset machine', exact: true}).click()

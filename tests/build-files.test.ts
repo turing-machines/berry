@@ -7,7 +7,7 @@ import {stringify} from 'yaml'
 import {Workspace} from '../adapters/workspace/workspace.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {compose} from '../composition/compose.ts'
-import {developmentAccess, developmentTools, type BuildFiles} from '../composition/development.ts'
+import {developmentAccess, Development, type BuildFiles} from '../composition/development.ts'
 import {buildFile} from '../composition/build.ts'
 import {importBundle} from '../machine/memory/bundle.ts'
 import {readComposition} from '../native/build.ts'
@@ -41,8 +41,8 @@ test('CLI and workspace manifests capture identical closures without copying, fi
     {uri: 'file:///data.bin', mimeType: 'application/octet-stream', path: 'data.bin'},
   ]}
   const saved = await workspace.write('project/manifest.yaml', stringify(manifest), undefined, signal)
-  const build = developmentTools(developmentAccess(machine), [], {calls: 4, steps: 8, concurrency: 1, timeout: 10000},
-    new TestClock(), [], capture(workspace))[0]!
+  const build = new Development(developmentAccess(machine), [], {calls: 4, steps: 8, concurrency: 1, timeout: 10000},
+    new TestClock(), [], capture(workspace)).bindings[0]!
   assert.ok('tool' in build)
   const execute = (args: Json) => build.tool.execute(args, {id: 'build', signal})
   const built = await execute({manifest: 'project/manifest.yaml'})
@@ -65,7 +65,7 @@ test('CLI and workspace manifests capture identical closures without copying, fi
   await workspace.write('project/manifest.yaml', stringify({...manifest, routines: ['unusual-name.md']}), saved.version, signal)
   assert.equal((await execute({manifest: 'project/manifest.yaml'})).isError, true)
   assert.equal(machine.revision, before, 'Capture and declaration failures cannot publish partial content')
-  const unavailable = developmentTools(developmentAccess(machine), [], {calls: 4, steps: 8, concurrency: 1, timeout: 10000}, new TestClock())[0]!
+  const unavailable = new Development(developmentAccess(machine), [], {calls: 4, steps: 8, concurrency: 1, timeout: 10000}, new TestClock()).bindings[0]!
   assert.ok('tool' in unavailable)
   assert.equal((await unavailable.tool.execute({manifest: 'project/manifest.yaml'}, {id: 'missing-files', signal})).isError, true)
   assert.notEqual(unavailable.version, build.version)

@@ -17,7 +17,7 @@ import {compose} from '../composition/compose.ts'
 import {Hosting} from '../composition/hosting.ts'
 import {Host} from '../composition/host.ts'
 import {developmentAccess} from '../composition/development.ts'
-import {developmentTools} from '../composition/development.ts'
+import {Development} from '../composition/development.ts'
 import {buildComposition} from '../native/build.ts'
 import {compositionLoader} from '../composition/native.ts'
 import {parseSource} from '../native/parse.ts'
@@ -73,7 +73,7 @@ try {
       const open = () => compose(`${path}.sqlite`, machine => {
         hosting = new Hosting(machine, clock, [new HttpServiceDriver(machine, clock), new ProcessServiceDriver(machine, clock, workspace, new LocalComputerResource('computer', {PATH: process.env.PATH ?? ''}, clock))])
         return [...catalog.bindings, ...stateTools(machine.state!, 'user'), ...hosting.bindings,
-          ...developmentTools(developmentAccess(machine), grants, allowance, clock, undefined, workspaceBuildInput(workspace))]
+          ...new Development(developmentAccess(machine), grants, allowance, clock, undefined, workspaceBuildInput(workspace)).bindings]
       }, 4, {load: compositionLoader(catalog, grants, code)})
       let machine = await open(), host: Host | undefined, produced = false
       const errors: string[] = [], firstBatch = new Map<string, number>()

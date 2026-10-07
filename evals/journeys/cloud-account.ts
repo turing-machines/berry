@@ -1,43 +1,298 @@
 import assert from 'node:assert/strict'
+import {randomUUID} from 'node:crypto'
 import type {DesktopSession} from '../windows/session.ts'
+import {settings, options} from '../../tests/fixtures/client-navigation.ts'
 import type {ComponentSnapshot} from '../../machine/components.ts'
 import type {SecretsSnapshot} from '../../machine/secrets.ts'
 
-type Observation = {phase: string; busy: boolean; machineId: string; enrollmentId: string; message: string}
+type Observation = {phase: string; busy: boolean; machineId: string; enrollmentId: string; message: string; accountId: string | null}
 
 export default async function run(session: DesktopSession) {
-  await session.connectLocal()
-  const initial = await session.api.resource('components', session.signal) as ComponentSnapshot
-  assert.ok(!initial.packages.some(item => item.id === 'berry-cloud'), 'The account is not a removable package')
-  const open = async () => {
-    await session.page.getByRole('button', {name: 'Settings', exact: true}).click()
-    await session.page.getByRole('button', {name: 'Account', exact: true}).click()
-  }
-  await open()
-  await session.expect(session.page.getByRole('button', {name: 'Sign in to Berry', exact: true})).toBeEnabled()
+  const service = session.account, {expect} = session
+  await session.connectLocal(false)
+  const components = await session.api.resource('components', session.signal) as ComponentSnapshot
+  assert.ok(!components.packages.some(item => item.id === 'berry-cloud'), 'Account is built in')
   const read = () => session.api.resource('account', session.signal) as Promise<Observation>
-  const before = await read()
+  const waitForServer = async (origin: string) => {
+    await expect.poll(async () => {
+      try {await session.attachLocal(false); return (await session.api.resource('account', session.signal) as {origin: string}).origin}
+      catch {return null} // Reopen briefly removes the host's connection receipt.
+    }, {timeout: 30000}).toBe(origin)
+  }
+  const before = await read(), info = await session.api.info(session.signal)
   assert.equal(before.phase, 'signed-out')
-  await session.evidence.save('signed-out', Buffer.from(JSON.stringify(before)), 'application/json')
-  let browserOpened = false
-  await session.app.evaluate(electron => {electron.shell.openExternal = async () => {Object.assign(globalThis, {berryAccountBrowserOpened: true})}})
-  await session.page.getByRole('button', {name: 'Create account', exact: true}).click()
-  await session.expect(session.page.getByRole('textbox', {name: 'Name', exact: true})).toBeVisible()
-  // Local validation, with no account creation, email or provider request.
-  await session.page.getByRole('textbox', {name: 'Email', exact: true}).fill('invalid-address')
-  await session.page.getByLabel('Password', {exact: true}).fill('controlled-fixture-password')
-  await session.page.getByRole('button', {name: 'Create Berry account', exact: true}).click()
-  await session.expect(session.page.getByText('Enter a valid email address', {exact: true})).toBeVisible()
-  await session.expect(session.page.getByLabel('Password', {exact: true})).toHaveValue('')
-  browserOpened = await session.app.evaluate(() => Boolean((globalThis as unknown as {berryAccountBrowserOpened?: boolean}).berryAccountBrowserOpened))
-  assert.equal(browserOpened, false)
-  assert.equal((await session.api.resource('secrets', session.signal) as SecretsSnapshot).entries.length, 0)
-  await session.evidence.save('account.png', await session.page.screenshot({fullPage: true}), 'image/png')
-  await session.close(); await session.launch(); await session.attachLocal(); await open()
+  let page = session.page
+  const clientOrigin = new URL(page.url()).origin
+  const hidden = async (target = page) => {
+    await expect(target.getByTestId('account-gate')).toBeVisible()
+    for (const id of ['workspace-content', 'shell-rail']) await expect(target.getByTestId(id)).toHaveCount(0)
+    await expect(target.getByRole('textbox', {name: 'Message', exact: true})).toHaveCount(0)
+    await expect(target.getByRole('button', {name: 'Continue to Home', exact: true})).toHaveCount(0)
+  }
+  const protectedRequests: string[] = []
+  const observe = (request: {url(): string}) => {
+    if (request.url().startsWith(session.api.url + '/') && new URL(request.url()).pathname !== '/resources/account') protectedRequests.push(new URL(request.url()).pathname)
+  }
+  page.on('request', observe)
+  await page.reload(); await expect(page.getByTestId('account-entry')).toBeVisible(); await hidden()
+  assert.deepEqual(protectedRequests, [], 'Signed-out boot must not fetch machine contents')
+  await page.setViewportSize({width: 1280, height: 900})
+  const checkAvatar = async () => {
+    await settings(page); await page.getByRole('button', {name: 'Light', exact: true}).click()
+    for (const position of ['left', 'top', 'right', 'bottom'] as const) {
+      await page.getByRole('button', {name: `Taskbar on the ${position}`, exact: true}).click()
+      await expect.poll(async () => {
+        const avatar = await page.getByTestId('account-control').boundingBox(), notices = await page.getByTestId('notification-center').boundingBox()
+        const rail = await page.getByTestId('shell-rail').boundingBox()
+        if (!avatar || !notices || !rail) return false
+        return position === 'left' || position === 'right'
+          ? avatar.y >= notices.y + notices.height && avatar.y + avatar.height <= rail.y + rail.height + 1
+          : avatar.x >= notices.x + notices.width && avatar.x + avatar.width <= rail.x + rail.width + 1
+      }).toBe(true)
+    }
+    const avatar = page.getByRole('button', {name: 'Account menu', exact: true})
+    await avatar.focus(); await page.keyboard.press('Enter')
+    await expect(page.getByRole('dialog', {name: 'Your account', exact: true})).toBeVisible()
+    await page.keyboard.press('Escape'); await expect(avatar).toBeFocused()
+  }
+  await expect(page.getByTestId('account-entry')).toBeVisible()
+  await expect(page.getByRole('button', {name: 'Continue with Apple', exact: true})).toBeDisabled()
+  await expect(page.getByRole('button', {name: 'Continue with Google', exact: true})).toBeDisabled()
+  await session.evidence.save('welcome.png', await page.screenshot(), 'image/png')
+  await page.setViewportSize({width: 390, height: 760})
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
+  await expect(page.getByTestId('cloud-server')).toHaveCount(0)
+  const developmentSettings = page.getByRole('button', {name: 'Developer settings', exact: true})
+  await developmentSettings.click()
+  await expect(page.getByRole('dialog', {name: 'Developer settings', exact: true})).toBeVisible()
+  await expect(page.getByRole('textbox', {name: 'Cloud server address', exact: true})).toBeVisible()
+  await page.keyboard.press('Escape'); await expect(developmentSettings).toBeFocused()
+  await session.evidence.save('welcome-narrow.png', await page.screenshot(), 'image/png')
+  await page.getByRole('button', {name: 'Continue with Email', exact: true}).click()
+  await page.getByRole('button', {name: 'Create an account', exact: true}).click()
+  await page.getByRole('textbox', {name: 'Name', exact: true}).fill('Fixture person')
+  await page.getByRole('textbox', {name: 'Email', exact: true}).fill('invalid-address')
+  const password = 'controlled-fixture-password'
+  await page.getByLabel('Password', {exact: true}).fill(password)
+  await page.getByRole('button', {name: 'Show password', exact: true}).click()
+  await expect(page.getByLabel('Password', {exact: true})).toHaveAttribute('type', 'text')
+  await page.getByRole('button', {name: 'Hide password', exact: true}).click()
+  await expect(page.getByLabel('Password', {exact: true})).toHaveAttribute('type', 'password')
+  await expect(page.getByLabel('Password', {exact: true})).toHaveAttribute('autocomplete', 'new-password')
+  await page.getByRole('button', {name: 'Create account', exact: true}).click()
+  await expect(page.getByText('Enter a valid email address.', {exact: true})).toBeVisible()
+  assert.equal(service.state.signups, 0)
+  await expect(page.getByLabel('Password', {exact: true})).toHaveValue(password)
+  await page.getByRole('textbox', {name: 'Email', exact: true}).fill(' ' + service.email + ' ')
+  await page.getByRole('button', {name: 'Create account', exact: true}).click()
+  await expect(page.getByRole('button', {name: 'I have verified my email', exact: true})).toBeVisible()
+  assert.equal(service.state.signups, 1); assert.equal(service.state.enrollment, null)
+  await page.getByRole('button', {name: 'I have verified my email', exact: true}).click()
+  const signIn = async (secret = password) => {
+    await page.getByRole('textbox', {name: 'Email', exact: true}).fill(service.email)
+    await page.getByLabel('Password', {exact: true}).fill(secret)
+    await page.getByRole('button', {name: 'Sign in', exact: true}).click()
+  }
+  await signIn()
+  await expect(page.getByText('Verify your email before signing in. You can resend the verification email.', {exact: true})).toBeVisible()
+  await page.getByRole('button', {name: 'Resend verification email', exact: true}).click()
+  await expect(page.getByRole('button', {name: 'I have verified my email', exact: true})).toBeVisible()
+  assert.equal((await fetch(service.origin + '/verify?token=' + service.state.verification)).status, 200)
+  await page.getByRole('button', {name: 'I have verified my email', exact: true}).click()
+  assert.deepEqual(protectedRequests, [], 'Signup and verification cannot load the workspace')
+  page.off('request', observe)
+  await signIn()
+  await expect(page.getByRole('button', {name: 'Home', exact: true})).toBeVisible()
+  await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable()
+  await page.getByRole('textbox', {name: 'Message', exact: true}).fill('Retained account gate draft')
+  const authCounts = {signins: service.state.signins, rotations: service.state.rotations, logouts: service.state.logouts}
+  service.state.unavailable = '/api/auth/get-session'
+  await session.api.resource('account', session.signal, {action: 'session'})
+  await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('Retained account gate draft')
+  await page.getByRole('button', {name: 'Account menu', exact: true}).click()
+  const accountMenu = page.getByRole('dialog', {name: 'Your account', exact: true})
+  await expect(accountMenu.getByText('Fixture person', {exact: true})).toBeVisible()
+  await expect(accountMenu.getByText('Cloud is temporarily unavailable. Reconnecting automatically.', {exact: true})).toBeVisible()
+  await expect(accountMenu.getByRole('button', {name: 'Sign out', exact: true})).toBeVisible()
+  await session.evidence.save('account-interrupted.png', await page.screenshot(), 'image/png')
+  await page.keyboard.press('Escape')
+  service.state.unavailable = ''
+  await expect.poll(async () => (await read()).phase, {timeout: 20000}).toBe('connected')
+  assert.deepEqual({signins: service.state.signins, rotations: service.state.rotations, logouts: service.state.logouts}, authCounts)
+  await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('Retained account gate draft')
+  await page.context().setOffline(true)
+  try {
+    await page.getByRole('button', {name: 'Account menu', exact: true}).click()
+    await expect(accountMenu.getByText('Waiting for your machine. Account details may be out of date.', {exact: true})).toBeVisible()
+    await expect(accountMenu.getByText('Fixture person', {exact: true})).toBeVisible()
+    await expect(page.getByTestId('account-gate')).toHaveCount(0)
+    await page.keyboard.press('Escape')
+  } finally {await page.context().setOffline(false)}
+  await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('Retained account gate draft')
+  await page.setViewportSize({width: 1280, height: 900})
+  const header = await page.locator('#workspace-header').boundingBox()
+  assert.ok(header && header.height <= 56, 'The agent header stays compact without shrinking touch targets')
+  const more = page.getByRole('button', {name: 'More options', exact: true})
+  await more.focus(); await page.keyboard.press('ArrowDown')
+  const menu = page.getByRole('menu', {name: 'Agent options', exact: true})
+  await expect(menu.getByRole('menuitem').first()).toBeFocused()
+  const anchor = await more.boundingBox(), bounds = await menu.boundingBox()
+  assert.ok(anchor && bounds && bounds.y >= anchor.y + anchor.height && Math.abs(bounds.x + bounds.width - anchor.x - anchor.width) < 2)
+  await expect(menu.getByRole('menuitem', {name: 'New conversation', exact: true})).toHaveCount(0)
+  await page.keyboard.press('End'); await expect(menu.getByRole('menuitem').last()).toBeFocused()
+  await page.keyboard.press('Home'); await expect(menu.getByRole('menuitem').first()).toBeFocused()
+  await page.keyboard.press('s'); await expect(menu.getByRole('menuitem', {name: 'Share agent link', exact: true})).toBeFocused()
+  await session.evidence.save('agent-menu.png', await page.screenshot(), 'image/png')
+  await page.keyboard.press('Escape'); await expect(more).toBeFocused()
+  await page.setViewportSize({width: 390, height: 760}); await options(page)
+  const narrowMenu = await menu.boundingBox()
+  assert.ok(narrowMenu && narrowMenu.x >= 0 && narrowMenu.x + narrowMenu.width <= 390 && narrowMenu.y + narrowMenu.height <= 760)
+  await session.evidence.save('agent-menu-narrow.png', await page.screenshot(), 'image/png')
+  await page.keyboard.press('Escape'); await page.setViewportSize({width: 1280, height: 900})
+  await options(page)
+  const opened = session.app.waitForEvent('window')
+  await page.getByRole('menuitem', {name: 'Open in new window', exact: true}).click()
+  const child = await opened
+  await expect(child.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable()
+  await checkAvatar()
+  const manage = async () => {
+    await expect(page.getByRole('button', {name: 'Home', exact: true})).toBeVisible()
+    await page.getByRole('button', {name: 'Account menu', exact: true}).click()
+    await page.getByRole('button', {name: 'Manage account', exact: true}).click()
+  }
+  await manage()
+  await expect(page.getByRole('textbox', {name: 'Profile name', exact: true})).toHaveValue('Fixture person')
+  const connected = await read()
+  assert.equal(connected.enrollmentId, before.enrollmentId)
+  assert.equal(connected.machineId, before.machineId)
+  await page.getByRole('textbox', {name: 'Profile name', exact: true}).fill('Updated person')
+  await page.getByRole('button', {name: 'Save profile', exact: true}).click()
+  await expect(page.getByRole('button', {name: 'Save profile', exact: true})).toBeDisabled()
+  await session.wait(async () => service.state.name, value => value === 'Updated person')
+  await page.setViewportSize({width: 1280, height: 900})
+  await session.evidence.save('connected.png', await page.screenshot(), 'image/png')
+  await page.getByRole('button', {name: 'Account menu', exact: true}).click()
+  await expect(page.getByRole('dialog', {name: 'Your account'}).getByText('Updated person', {exact: true})).toBeVisible()
+  await session.evidence.save('account-menu.png', await page.screenshot(), 'image/png')
+  service.state.dropLogout = true
+  await page.getByRole('dialog', {name: 'Your account'}).getByRole('button', {name: 'Sign out', exact: true}).click()
+  await hidden(); await hidden(child)
+  await expect(page.getByRole('button', {name: 'Finish signing out', exact: true})).toBeVisible()
+  assert.equal((await read()).phase, 'disconnecting'); assert.equal(service.state.session, '')
+  await page.getByRole('button', {name: 'Finish signing out', exact: true}).click()
+  await expect(page.getByRole('button', {name: 'Continue with Email', exact: true})).toBeVisible()
+  await child.reload(); await hidden(child)
+  await expect(child.getByTestId('account-entry')).toBeVisible()
+  await page.reload(); await hidden()
+  await page.getByRole('button', {name: 'Continue with Email', exact: true}).click(); await signIn()
+  await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('Retained account gate draft')
+  await expect(child.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable()
+  await child.close(); await manage()
+  await expect(page.getByRole('textbox', {name: 'Profile name', exact: true})).toHaveValue('Updated person')
+  assert.equal((await read()).enrollmentId, before.enrollmentId)
+  service.state.session = ''
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(page.getByRole('button', {name: 'Sign in', exact: true})).toBeVisible()
+  await hidden()
+  await page.getByRole('button', {name: 'Forgot password?', exact: true}).click()
+  await page.getByRole('button', {name: 'Send reset link', exact: true}).click()
+  await expect(page.getByText(/a reset link will arrive by email/)).toBeVisible()
+  const newPassword = 'replacement-fixture-password'
+  assert.equal((await fetch(service.origin + '/reset-password', {method: 'POST', headers: {'content-type': 'application/json'},
+    body: JSON.stringify({token: service.state.reset, newPassword})})).status, 200)
+  await page.getByRole('button', {name: 'Back to sign in', exact: true}).click()
+  await signIn()
+  await expect(page.getByText('The email or password is incorrect. Try again or reset your password.', {exact: true})).toBeVisible()
+  await signIn(newPassword)
+  await manage()
+  await expect(page.getByRole('textbox', {name: 'Profile name', exact: true})).toHaveValue('Updated person')
+  await session.close(); await session.launch(undefined, {credentials: false}); await session.attachLocal(); page = session.page
+  assert.equal(new URL(page.url()).origin, clientOrigin, 'A retained profile reopens the same renderer storage partition')
+  await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('Retained account gate draft')
+  await page.getByRole('button', {name: 'Account menu', exact: true}).click()
+  await page.getByRole('button', {name: 'Manage account', exact: true}).click()
+  await expect(page.getByRole('textbox', {name: 'Profile name', exact: true})).toHaveValue('Updated person')
   const reopened = await read()
-  await session.expect(session.page.getByRole('button', {name: 'Sign in to Berry', exact: true})).toBeEnabled()
-  assert.equal(reopened.enrollmentId, before.enrollmentId); assert.equal(reopened.machineId, before.machineId)
-  assert.equal(reopened.phase, 'signed-out')
-  await session.evidence.save('reopened', Buffer.from(JSON.stringify(reopened)), 'application/json')
-  await session.evidence.json('result', {builtIn: true, nativeForms: true, noBrowserHandoff: !browserOpened, retained: true})
+  assert.equal(reopened.accountId, connected.accountId); assert.equal(reopened.enrollmentId, before.enrollmentId)
+  assert.equal((await session.api.info(session.signal)).machineId, info.machineId)
+  assert.equal((await session.api.info(session.signal)).home?.instanceId, info.home?.instanceId)
+  assert.deepEqual(service.state.errors, []); assert.equal(service.state.hosted, 0)
+  const observed = JSON.stringify([reopened, await session.api.resource('secrets', session.signal)])
+  for (const secret of [service.state.session, service.state.key, password, newPassword]) assert.ok(!observed.includes(secret))
+  await page.getByRole('button', {name: 'Developer settings', exact: true}).click()
+  await expect(page.getByRole('button', {name: 'Dev Cloud', exact: true})).toBeDisabled()
+  await page.getByRole('button', {name: 'Close developer settings', exact: true}).click()
+  await page.getByRole('button', {name: 'Sign out', exact: true}).click()
+  await hidden(); await expect(page.getByTestId('account-entry')).toBeVisible()
+  await page.getByRole('button', {name: 'Developer settings', exact: true}).click()
+  await page.getByRole('button', {name: 'Dev Cloud', exact: true}).click()
+  await expect(page.getByRole('textbox', {name: 'Cloud server address', exact: true})).toHaveValue('http://127.0.0.1:8788')
+  await page.getByRole('button', {name: 'Save and reconnect', exact: true}).click()
+  await waitForServer('http://127.0.0.1:8788')
+  await session.attachLocal(false)
+  await expect(page.getByTestId('account-entry')).toBeVisible()
+  const development = await session.api.resource('account', session.signal) as {origin: string; enrollmentId: string; access: unknown}
+  assert.equal(development.origin, 'http://127.0.0.1:8788'); assert.equal(development.access, null)
+  assert.notEqual(development.enrollmentId, before.enrollmentId)
+  await hidden()
+  await session.evidence.save('dev-cloud.png', await page.screenshot(), 'image/png')
+  await page.getByRole('button', {name: 'Developer settings', exact: true}).click()
+  await page.getByRole('textbox', {name: 'Cloud server address', exact: true}).fill(service.origin)
+  await page.getByRole('button', {name: 'Save and reconnect', exact: true}).click()
+  await waitForServer(service.origin)
+  await session.attachLocal(false)
+  await expect(page.getByTestId('account-entry')).toBeVisible()
+  await page.getByRole('button', {name: 'Continue with Email', exact: true}).click(); await signIn(newPassword)
+  await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('Retained account gate draft')
+  assert.equal((await read()).enrollmentId, before.enrollmentId)
+  assert.equal((await session.api.info(session.signal)).home?.instanceId, info.home?.instanceId)
+  const beforeReset = await session.api.info(session.signal), accountBeforeReset = await read()
+  const setupBeforeReset = await session.api.resource('components', session.signal) as ComponentSnapshot
+  const secretsBeforeReset = await session.api.resource('secrets', session.signal) as SecretsSnapshot
+  await session.evidence.save('before-reset-history.bundle', Buffer.concat(await Array.fromAsync(session.api.export(undefined, session.signal))), 'application/octet-stream')
+  const otherMachine = randomUUID()
+  assert.equal((await fetch(service.origin + '/api/local-machines', {method: 'POST', headers: {
+    authorization: 'Bearer ' + service.state.session, 'content-type': 'application/json'}, body: JSON.stringify({id: otherMachine})})).status, 200)
+  const mutations = {signups: service.state.signups, signins: service.state.signins, logouts: service.state.logouts, rotations: service.state.rotations}
+  const machines = structuredClone(service.mail.machines)
+  await settings(page)
+  await page.getByRole('button', {name: 'Advanced settings', exact: true}).click()
+  await page.getByRole('button', {name: 'Reset machine', exact: true}).click()
+  await page.getByRole('button', {name: 'Erase and restart', exact: true}).click()
+  await expect.poll(async () => {
+    try {return (await session.api.info(session.signal)).generation}
+    catch {return beforeReset.generation}
+  }, {timeout: 30000}).toBeGreaterThan(beforeReset.generation)
+  await expect(page.getByTestId('shell-rail')).toBeVisible({timeout: 30000})
+  await expect(page.getByRole('button', {name: 'Home', exact: true})).toBeVisible()
+  await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable()
+  await expect(page.getByRole('button', {name: 'Finish setup', exact: true})).toHaveCount(0)
+  const setupAfterReset = await session.api.resource('components', session.signal) as ComponentSnapshot
+  assert.deepEqual(setupAfterReset.selections.map(({id, selection}) => ({id, selection})),
+    setupBeforeReset.selections.map(({id, selection}) => ({id, selection})))
+  assert.deepEqual(setupAfterReset.permissions.selected.permissions, setupBeforeReset.permissions.selected.permissions)
+  const secretsAfterReset = await session.api.resource('secrets', session.signal) as SecretsSnapshot
+  assert.deepEqual(secretsAfterReset.entries, secretsBeforeReset.entries)
+  assert.deepEqual(secretsAfterReset.imports, secretsBeforeReset.imports)
+  await expect.poll(() => page.evaluate(() => Object.values(localStorage).some(value => value.includes('Retained account gate draft')))).toBe(false)
+  await expect(page.getByTestId('account-entry')).toHaveCount(0)
+  const afterReset = await read()
+  assert.equal(afterReset.accountId, accountBeforeReset.accountId)
+  assert.equal(afterReset.machineId, accountBeforeReset.machineId)
+  assert.equal(afterReset.enrollmentId, accountBeforeReset.enrollmentId)
+  assert.deepEqual({signups: service.state.signups, signins: service.state.signins, logouts: service.state.logouts, rotations: service.state.rotations}, mutations)
+  assert.deepEqual(service.mail.machines, machines)
+  assert.equal((await session.api.info(session.signal)).machineId, beforeReset.machineId)
+  assert.notEqual((await session.api.info(session.signal)).home?.instanceId, beforeReset.home?.instanceId)
+  await session.evidence.save('after-machine-reset.png', await page.screenshot(), 'image/png')
+  await session.evidence.json('reopened', {phase: reopened.phase, machineId: reopened.machineId,
+    enrollmentId: reopened.enrollmentId, accountId: reopened.accountId, busy: reopened.busy})
+  await session.evidence.json('result', {builtIn: true, nativeForms: true, avatar: true, keyboard: true, signup: true,
+    verification: true, signIn: true, profile: true, uncertainLogout: true, repeatLogin: true, reset: true,
+    retained: true, noHostedAllocation: true, socialUnavailable: true, loginRequired: true, noProtectedFetch: true,
+    independentWindow: true, deepLinkLocked: true, logoutHides: true, revokedSession: true, draftRetained: true,
+    serverSelection: true, devCloudPreset: true, originIsolation: true, returnToServer: true, developerSettings: true,
+    machineResetKeepsAccount: true, machineResetKeepsSession: true, machineResetKeepsEnrollment: true,
+    machineResetKeepsConnections: true, homeReadyWithoutEnvironment: true, temporaryCloudLoss: true, automaticSessionRecovery: true,
+    compactHeader: true, contextualMenu: true, menuKeyboard: true, narrowMenu: true, clientTransportLoss: true, service: 'controlled-http-fixture'})
 }

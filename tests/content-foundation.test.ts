@@ -18,7 +18,7 @@ import {buildDirectory} from '../adapters/workspace/directory.ts'
 import {programEntry, materializeProgram} from '../adapters/workspace/program.ts'
 import {JavaScript} from '../adapters/code/javascript.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
-import {Memory} from '../machine/memory/memory.ts'
+import {Memory, reference} from '../machine/memory/memory.ts'
 import {exportBundle, importBundle} from '../machine/memory/bundle.ts'
 import {buildContentResources} from '../machine/content-resources.ts'
 import {ModelCatalog} from '../machine/models/catalog.ts'
@@ -26,6 +26,25 @@ import type {CompositionLoader} from '../machine/installations.ts'
 import {buildComposition, readComposition} from '../native/build.ts'
 import {Compiler} from '../native/compile.ts'
 import type {Service} from '../machine/services.ts'
+
+test('incremental content linking validates retained edges and survives export and reopening', async t => {
+  const store = new MemoryStore(), machine = await compose(store, [], 1)
+  t.after(() => machine.close())
+  const first = await machine.retain({samples: 'original packet'})
+  const root = await machine.retain({segments: [reference(first)], complete: false})
+  const before = machine.revision
+  await assert.rejects(machine.retain({segments: [reference('sha256:' + 'a'.repeat(64))]}), /Unresolved content reference/)
+  assert.equal(machine.revision, before)
+  assert.equal(await machine.retain({segments: [reference(first)], complete: false}), root)
+  assert.equal(machine.revision, before)
+  const exported = importBundle(await machine.export(root))
+  assert.deepEqual(exported.memory.get(first), {samples: 'original packet'})
+  await machine.close()
+  const restored = await compose(new MemoryStore(await Array.fromAsync(store.read())), [], 1)
+  t.after(() => restored.close())
+  assert.deepEqual(await restored.value(root), {segments: [reference(first)], complete: false})
+  assert.deepEqual(await restored.value(first), {samples: 'original packet'})
+})
 
 test('captured program entries are portable files, clean up privately and cannot escape their directory', async () => {
   const bytes = buildDirectory({type: 'directory', children: [{name:'entry.js', value:{type:'file', executable:false, blob:Buffer.from('export default 1').toString('base64')}}]})

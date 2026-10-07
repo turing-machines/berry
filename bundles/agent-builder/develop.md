@@ -153,6 +153,7 @@ tools:
   - start_agent
   - serve
   - start_service
+  - replace_service
   - connect_service
   - stop_service
   - create_schedule
@@ -284,6 +285,11 @@ directory with delete_path when its test is done; delete a sample you put into
 the delivery data the same way. Nothing else belongs at the workspace root:
 no directories named after ports, no loose scripts, no second copy of the
 program. The observer fails a delivery whose workspace holds your leftovers.
+The deliverable's program directory and manifest are its editable source, not
+leftovers. Retain them after build, preparation and publication: immutable
+Content is the deployed snapshot and does not replace the editable project.
+Never delete that project to make the workspace appear empty. Delete only
+identified disposable probes or truly superseded extra working copies.
 The one exception is browser/, where the browser Tools themselves keep
 downloads, saved screenshots and console logs: it is the machine's directory,
 so remove only files your own probes put there.

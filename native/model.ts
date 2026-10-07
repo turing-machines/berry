@@ -78,7 +78,7 @@ export class ModelRoutine {
     id = source.definition.name, content?: ContentBindings, transfer?: (input: Json | undefined, output: Json) => Step['next'],
     configuration?: Readonly<{policy: GenerationConfiguration; dependency: Dependency}>,
     template?: Readonly<{definition: InstructionTemplate; parts: readonly TemplatePart[]; readers: readonly Dependency[]}>,
-    reserve = 0) {
+    reserve = 0, modelTargets: ReadonlyMap<string, Target> = new Map()) {
     this.#management = immutable(management)
     this.#template = template
     if (!Number.isSafeInteger(reserve) || reserve < 0) throw new Error('Invalid transfer call reserve')
@@ -116,8 +116,12 @@ export class ModelRoutine {
             const step = this.#step({...input, state: saved.state})
             const models = new Set([this.#model.descriptor.connection, ...(this.#configuration?.policy.connections ?? [])])
             return {...step, state: this.#write(step.state, saved.trajectory, memory),
-              calls: step.calls.map(call => models.has(call.target) && call.args !== undefined
-                ? {...call, args: retainRequest(call.args, memory)} : call)}
+              calls: step.calls.map(call => {
+                if (!models.has(typeof call.target === 'string' ? call.target : call.target.id)) return call
+                const target = typeof call.target === 'string' ? modelTargets.get(call.target) : call.target
+                if (!target) throw new Error('Model call requires its prepared Target')
+                return {...call, target, ...(call.args === undefined ? {} : {args: retainRequest(call.args, memory)})}
+              })}
           } catch (error) {
             if (!(error instanceof ModelConstraintError)) throw error
             return {state: input.state, consume: input.results.map(result => result.id), calls: [],
@@ -262,7 +266,7 @@ export class ModelRoutine {
     const template = this.#template!
     return {state: {...state, phase: 'template', messages: [...state.messages, ...messages]}, consume,
       ...(messages.length ? {consumeMessages: messages.map(message => message.id)} : {}),
-      calls: template.definition.reads.map((read, index) => ({...read, target: template.readers[index]!.target.id, permissions: []}))}
+      calls: template.definition.reads.map((read, index) => ({...read, target: template.readers[index]!.target, permissions: []}))}
   }
 
   #renderTemplate(state: State, input: Json | undefined, values: readonly Json[]): State {
@@ -280,7 +284,7 @@ export class ModelRoutine {
         message: 'Context repair made no admissible request within its allowance. Original input and completed work remain retained; no smaller admissible continuation was established. Preserve the candidate and call receipts. A caller must resolve the capacity limitation before further dependent work; do not repeat effects or silently replace the original input with a shorter goal.'}})
     const evidence = summaryInput(context, end, state.instructions ?? this.#source.instructions, input)
     if (this.#summary) return {state: {...state, phase: 'summary', summaryUntil: end, repairs}, consume,
-      calls: [{target: this.#summary.target.id, permissions: this.#summary.permissions, args: evidence}]}
+      calls: [{target: this.#summary.target, permissions: this.#summary.permissions, args: evidence}]}
     if (!('generation' in model)) throw new Error('Compaction requires generation')
     const fragments = this.#capacity(state).fragments(evidence)
     const cursor = state.compaction ?? {part: 0, offset: 0, summary: ''}
@@ -371,7 +375,7 @@ export class ModelRoutine {
         ...(changed ? {contextChanged: true} : {}),
         configurationTools: [...offered.keys()]}, consume,
         ...(messages.length ? {consumeMessages: messages.map(message => message.id)} : {}),
-        calls: [{target: dependency.target.id, permissions: dependency.permissions,
+        calls: [{target: dependency.target, permissions: dependency.permissions,
           args: configurationInput(prepared, this.#configuration.policy.view, this.#management.configuration.max_bytes)}]}
     }
     // Choose configuration before planning capacity. A smaller declared default
@@ -708,7 +712,7 @@ export class ModelRoutine {
       }
       return { state: next, consume, again: true, calls: executable.map(call => {
         const binding = offered.get(call.name)!
-        return { target: binding.target.id, permissions: binding.permissions,
+        return { target: binding.target, permissions: binding.permissions,
           ...(binding.async ? {async: true} : {}),
           ...(binding.output ? {output: true} : {}),
           ...(binding.limits ? {limits: binding.limits} : {}),

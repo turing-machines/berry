@@ -5,7 +5,7 @@ import type {TrialContext} from '../scenario.ts'
 import {writeJson, EvidenceReader} from '../evidence.ts'
 import {sourcePath} from '../snapshot.ts'
 import {ProcessDriver} from './process.ts'
-import {windowsPath, hostPath, windowsArgument} from '../windows/platform.ts'
+import {windowsPath, hostPath, windowsArgument, type DesktopRuntime} from '../windows/platform.ts'
 
 // A session that ends without sealing, after an interruption or a crash, exported
 // no History. Retain the isolated owner's durable files themselves so that the
@@ -30,7 +30,7 @@ export class DesktopDriver {
   private constructor(context: TrialContext, directory: string, process: ProcessDriver, origin: string) {
     this.#context = context; this.#directory = directory; this.#process = process; this.origin = origin
   }
-  static async open(context: TrialContext, options: {credentials?: readonly string[]; account?: boolean} = {}) {
+  static async open(context: TrialContext, options: {credentials?: readonly string[]; previous?: DesktopRuntime; assembly?: {path: string; budgetUSD: string}} = {}) {
     if (!context.desktop) throw new Error('Desktop scenario requires --desktop and a completed Windows distribution')
     const {desktop} = context
     const manifest = JSON.parse(await readFile(join(context.directory, 'manifest.json'), 'utf8'))
@@ -38,11 +38,13 @@ export class DesktopDriver {
     await mkdir(directory, {recursive: true})
     await context.evidence.json('desktop/location', {directory, profile: join(directory, 'profile')})
     await writeJson(configuration, {runtime: desktop, dependencies: desktop.dependencies, directory: windowsPath(directory),
-      ...(options.account ? {account: true} : {}),
+      ...(options.assembly ? {assembly: options.assembly} : {}),
+      ...(options.previous ? {previous: options.previous} : {}),
       source: windowsPath(process.cwd()), deadline: context.deadline, evidenceBytes: context.evidence.remainingBytes,
       ...(context.executionProfile ? {executionProfile: context.executionProfile} : {}),
       environment: Object.fromEntries((options.credentials ?? ['OPENROUTER_API_KEY', 'ANTHROPIC_API_KEY', 'SERPER_API_KEY']).flatMap(key => process.env[key] ? [[key, process.env[key]!]] : []))})
     context.defer('desktop-credentials', () => rm(configuration, {force: true}))
+    if (options.previous) context.defer('desktop-installation', () => rm(join(directory, 'installation'), {recursive: true, force: true, maxRetries: 3, retryDelay: 200}))
     const command = [desktop.node, windowsPath(resolve('evals/windows/bootstrap.mjs')), windowsPath(configuration)].map(windowsArgument).join(' ')
     let child: ProcessDriver | undefined
     // Runs before the process collector closes the Job Object lifetime pipe.

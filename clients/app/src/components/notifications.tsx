@@ -1,10 +1,12 @@
 import {useEffect, useRef, useState} from 'react'
-import {ScrollView, Text, View} from 'react-native'
+import {Pressable, Text, View} from 'react-native'
+import {Ionicons} from '@expo/vector-icons'
 import type {Api} from '../../../shared/api.ts'
 import type {Environment} from '../platform/contracts.ts'
 import {useResource} from '../resource.ts'
 import {useTheme} from '../theme.tsx'
 import {Button} from './button.tsx'
+import {Dialog} from '../platform/dialog'
 
 type Notice = {id: string; title: string; text: string; createdAt: number; dismissed: boolean; presentation: 'pending' | 'claimed'}
 
@@ -30,10 +32,20 @@ export function useNotifications(api: Api, environment: Environment, enabled: bo
 }
 
 export function Notifications({api, feed}: {api: Api; feed: ReturnType<typeof useNotifications>}) {
-  const {color} = useTheme(), [error, setError] = useState('')
-  return <ScrollView style={{flex: 1}} contentContainerStyle={{width: '100%', maxWidth: 760, alignSelf: 'center', padding: 28, gap: 18}}>
-    <Text style={{color: color.ink, fontSize: 24, fontWeight: '600'}}>Notifications</Text>
-    {!feed.unread && <Text style={{color: color.secondary}}>No unread notifications.</Text>}
+  const {color} = useTheme(), [error, setError] = useState(''), [open, setOpen] = useState(false)
+  return <View testID="notification-center" style={{padding: 4, alignSelf: 'center', flexShrink: 0}}>
+    <Pressable accessibilityRole="button" accessibilityLabel="Notifications" accessibilityState={{expanded: open}}
+      accessibilityHint={feed.unread ? `${feed.unread} unread notifications` : feed.connected ? 'No unread notifications' : 'Notifications may be out of date'}
+      onPress={() => setOpen(true)} style={({pressed}) => ({width: 44, height: 44, borderRadius: 22,
+        alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: color.border,
+        backgroundColor: pressed ? color.fill : color.surface, boxShadow: '0 2px 8px rgba(0, 0, 0, 0.10)'})}>
+      <Ionicons name="notifications-outline" size={22} color={feed.unread ? color.accent : color.secondary} />
+      {!!feed.unread && <View testID="notification-unread" style={{position: 'absolute', top: 9, right: 9,
+        width: 9, height: 9, borderRadius: 5, backgroundColor: color.accent, borderWidth: 2, borderColor: color.surface}} />}
+    </Pressable>
+    {open && <Dialog title="Notifications" close={() => setOpen(false)}>
+    {!feed.connected && <Text accessibilityRole="alert" style={{color: color.secondary}}>Notifications may be out of date. Waiting for your machine.</Text>}
+    {feed.connected && !feed.unread && <Text style={{color: color.secondary}}>No unread notifications.</Text>}
     {(feed.value?.items ?? []).filter(item => !item.dismissed).reverse().map(item => <View key={item.id} style={{padding: 20, gap: 10, borderRadius: 16, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface}}>
       <Text selectable style={{color: color.ink, fontWeight: '600'}}>{item.title}</Text>
       <Text selectable style={{color: color.ink}}>{item.text}</Text>
@@ -45,5 +57,6 @@ export function Notifications({api, feed}: {api: Api; feed: ReturnType<typeof us
       }} />
     </View>)}
     {!!(error || feed.error) && <Text style={{color: color.danger}}>{error || feed.error}</Text>}
-  </ScrollView>
+    </Dialog>}
+  </View>
 }

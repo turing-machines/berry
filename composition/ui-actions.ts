@@ -23,12 +23,12 @@ export class UIActions {
       step:input=>{
         const {target,value}=input.input as {target: Target; value: Json}
         if (input.state === null) {
-          const current=machine.targets.find(item=>item.id===target.id)
-          if (!current || address(current)!==address(target) || target.kind!=='tool') {
+          const available=machine.hasTarget(target)
+          if (!available || target.kind!=='tool') {
             return {state:null,consume:[],calls:[],result:{status:'failed',content:'UI action capability is unavailable or changed'}}
           }
         }
-        return invoke(input,{target:target.id,args:value})
+        return invoke(input,{target,args:value})
       }}
   }
 
@@ -52,8 +52,8 @@ export class UIActions {
       return this.#machine.start(interaction.target,interaction.input,interaction.permissions,interaction.limits,interaction.id)
     }
     const target=await this.#machine.value(action.root.$ref) as Target
-    const current=this.#machine.targets.find(item=>item.id===target.id)
-    if (!current || address(current)!==address(target) || target.kind!=='tool'
+    const available=this.#machine.hasTarget(target)
+    if (!available || target.kind!=='tool'
       || address(action.permissions)!==address([target.id]) || address(action.definition)!==address(target.definition)) {
       throw new UIRefusal('UI action capability is unavailable or changed')
     }

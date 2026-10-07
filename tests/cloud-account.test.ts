@@ -25,13 +25,58 @@ import {CloudClassification} from '../adapters/models/cloud-classification.ts'
 import {CloudGeneration} from '../adapters/models/cloud.ts'
 import {classificationProfile, classificationInput} from './fixtures/cloud-classification.ts'
 
+test('Cloud discovery admits classification through the existing model provider and preserves it for recovery', async t => {
+  const f = await fixture(t)
+  f.state.models = [profile, classificationProfile]
+  await f.login(); await f.send({action: 'models'}); await f.reopen()
+  const descriptor = f.channel().describe().models.find(model => model.operation === 'classification')!
+  assert.equal(descriptor.interaction, 'request'); assert.deepEqual(descriptor.output_modalities, ['decisions'])
+  const model = f.channel().connect(descriptor, undefined, fetch, f.host.clock)
+  assert.ok(model instanceof CloudClassification)
+  const prepared = model.prepare(classificationInput, {})
+  await model.authorize()
+  f.state.models = [profile]; await f.send({action: 'models'}); await f.reopen()
+  const archivedDescriptor = f.channel().describe().models.find(model => model.operation === 'classification')!
+  const archived = f.channel().connect(archivedDescriptor, undefined, fetch, f.host.clock)
+  assert.ok(archived instanceof CloudClassification)
+  assert.equal(archived.identity, model.identity)
+  assert.ok(prepared); assert.match(archived.unavailable!, /retained for recovery/)
+})
 
+test('Cloud model selection requires the reviewed profile and permission versions and preserves existing authority', async t => {
+  const f = await fixture(t)
+  f.state.models = [{...profile, profile: 'berry-cloud-responses-stream-v1'}]
+  await f.login()
+  const observe = () => f.channel().read(signal()) as Promise<{models: {review: string; selectionRequired: boolean; reopenRequired: boolean}}>
+  const view = await observe(), before = await f.host.permissions.read()
+  assert.ok('review' in view.models && 'selectionRequired' in view.models)
+  assert.deepEqual(before.permissions, ['existing-local-capability'], 'Discovery grants nothing')
+  assert.equal(view.models.selectionRequired, true)
+  await f.host.permissions.select(before.version, [...before.permissions, 'independent-capability'])
+  await assert.rejects(f.send({action: 'apply-models', review: view.models.review!}), /models or machine permissions changed/)
+  assert.equal((await f.host.permissions.read()).permissions.length, 2)
+  const reviewed = await observe()
+  assert.ok('review' in reviewed.models)
+  const applied = await f.channel().send({action: 'apply-models', review: reviewed.models.review!}, signal())
+  assert.deepEqual(applied, {applied: reviewed.models.review})
+  assert.deepEqual((await f.host.permissions.read()).permissions, ['existing-local-capability', 'independent-capability', `cloud-${profile.revision.slice(7)}`])
+  await f.reopen()
+  const descriptor = f.channel().describe().models[0]!
+  assert.equal(descriptor.interaction, 'stream'); assert.deepEqual(descriptor.input_modalities, ['text', 'image'])
+  const read = await observe()
+  assert.ok('review' in read.models)
+  assert.equal(read.models.reopenRequired, false)
+  f.state.models = []
+  await f.send({action: 'models'})
+  await assert.rejects(f.send({action: 'apply-models', review: read.models.review!}), /models or machine permissions changed/)
+  assert.equal((await f.host.permissions.read()).permissions.length, 3, 'Removal cannot rewrite earlier grants')
+})
 import {MailDirectoryPeer} from './fixtures/mail-directory.ts'
-import type {MailSettings} from '../clients/shared/mail.ts'
+import type {Account} from '../clients/app/src/account.ts'
 
 const signal = () => AbortSignal.timeout(10000)
-type View = {phase: string; message: string; busy: boolean; browserURL: string | null; enrollmentId: string; revision: string | null; accountId: string | null;
-  models: {available: number; applied: number; reopenRequired: boolean}; mail: MailSettings | null}
+type View = {phase: string; message: string; feedback: string; busy: boolean; access: {until: number} | null; profile: {name: string; email: string} | null; enrollmentId: string; revision: string | null; accountId: string | null;
+  models: {available: number; applied: number; reopenRequired: boolean}; mail: Account['mail']}
 type Credential = {id: string; machineId: string; accountId: string; revision: string; expiresAt: string; revokedAt: string | null; sessionBound: boolean}
 
 async function fixture(t: {after(fn: () => Promise<void>): void}) {
@@ -42,22 +87,30 @@ async function fixture(t: {after(fn: () => Promise<void>): void}) {
   const state = {subject: 'fixture-person', accountId: randomUUID(), machineId: '', active: '', expires: false,
     enrollment: null as Credential | null, machineKey: '', drop: '', grants: 0, failLogout: false, failWrite: false,
     login: null as URL | null, proposals: [] as unknown[], errors: [] as unknown[], logouts: 0, usedCodes: new Set<string>(),
-    models: [profile] as ModelProfile[], discoveries: 0, discoveryAccount: '', profileName: 'Fixture person', forms: [] as unknown[], purchases: [] as {id: string; priceId: string}[]}
+    models: [profile] as ModelProfile[], discoveries: 0, discoveryAccount: '', profileName: 'Fixture person', forms: [] as unknown[], purchases: [] as {id: string; priceId: string}[],
+    sessionExpiresAt: new Date(Date.now() + 86400000).toISOString(), sessionChecks: 0, unavailable: '',
+    signin: undefined as (() => Promise<void>) | undefined,
+    logout: undefined as (() => Promise<void>) | undefined}
   const mail = new MailDirectoryPeer(state.accountId)
   const server = createServer((req, res) => {void (async () => {
     const url = new URL(req.url!, 'http://127.0.0.1'), chunks = await Array.fromAsync(req), input = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : null
     const reply = (value: unknown, status = 200) => {res.writeHead(status, {'content-type': 'application/json'}); res.end(JSON.stringify(value))}
     const auth = req.headers.authorization?.slice(7)
+    if (url.pathname === '/api/auth/get-session') state.sessionChecks++
+    if (url.pathname === state.unavailable) {reply({}, 503); return}
     if (['/api/auth/sign-up/email', '/api/auth/send-verification-email', '/api/auth/request-password-reset'].includes(url.pathname)) {
       state.forms.push(input); reply({success: true}); return
     }
     if (url.pathname === '/api/auth/sign-in/email') {
-      assert.equal(input.email, 'fixture@example.invalid'); assert.equal(input.password, 'controlled-password')
+      await state.signin?.()
+      assert.equal(input.email, 'fixture@example.invalid')
+      if (input.password !== 'controlled-password') {reply({code: 'INVALID_EMAIL_OR_PASSWORD'}, 401); return}
       state.active = 'fixture-session-' + randomUUID(); state.expires = false
       res.setHeader('set-auth-token', state.active)
       reply({token: 'unsigned-body-token', user: {id: state.subject, email: 'fixture@example.invalid', emailVerified: true}}); return
     }
     if (url.pathname === '/api/auth/sign-out') {
+      await state.logout?.()
       if (state.failLogout) {res.destroy(); return}
       if (auth === state.active) {state.active = ''; state.logouts++}
       reply({success: true}); return
@@ -70,7 +123,8 @@ async function fixture(t: {after(fn: () => Promise<void>): void}) {
       reply({contract: 'berry-cloud-models-v1', enrollmentId: state.enrollment!.id, accountId: state.discoveryAccount || state.accountId,
         observedAt: new Date().toISOString(), models: state.models}); return
     }
-    if (url.pathname === '/api/auth/get-session') {reply(auth === state.active && !state.expires ? {user: {id: state.subject, name: state.profileName, emailVerified: true}} : null); return}
+    if (url.pathname === '/api/auth/get-session') {reply(auth === state.active && !state.expires
+      ? {session: {expiresAt: state.sessionExpiresAt}, user: {id: state.subject, name: state.profileName, emailVerified: true}} : null); return}
     if (auth !== state.active || state.expires) {reply({}, 401); return}
     if (url.pathname.startsWith('/api/mailboxes') || url.pathname === '/api/machines') {
       if (req.method !== 'GET') {
@@ -207,6 +261,7 @@ test('unavailable and foreign mail observations do not replace retained data or 
   f.state.expires = true
   const expired = await f.send({action: 'mail-refresh'})
   assert.equal(expired.mail, null)
+  assert.equal(expired.access, null)
 })
 
 test('malformed success retains mail intent and invalid retained proposals cannot dispatch', async t => {
@@ -283,6 +338,51 @@ test('migration preserves original State, custody, enrollment and accepted model
   assert.equal((await reopened.read(signal()) as View).enrollmentId, before.enrollmentId)
 })
 
+test('server selection fences old access, isolates origin custody and restores original connection evidence', async t => {
+  const f = await fixture(t); await f.login(); await f.reopen()
+  const pkg = {id: 'berry-cloud', revision: '1', dependencies: [], capabilities: [], configuration: {type: 'object' as const, additionalProperties: true}}
+  const manager = new ComponentManager(f.machine.state!, [pkg])
+  await manager.select('cloud', 0, {package: pkg.id, revision: pkg.revision, enabled: true, configuration: {origin: f.record.origin, secret: f.record.secret}})
+  await f.channel().close()
+  const account = await openCloudAccount(f.machine, f.secrets, manager, f.host.clock)
+  t.after(() => account.close())
+  const before = await account.read(signal()), initial = await f.machine.state!.get('machine.cloud-account', 'configuration')
+  const originalModel = account.describe().models[0]!, binding = modelBindingVersion(account.connect(originalModel, undefined, fetch, f.host.clock))
+  assert.ok(before.server?.choices.some(choice => choice.origin === 'http://127.0.0.1:8788'))
+  const change = {action: 'select-server', origin: 'http://127.0.0.1:8788', version: before.server!.version}
+  assert.equal((await account.send(change, signal()) as Account).feedback, 'error', 'A signed-in connection cannot be redirected')
+  assert.deepEqual(await f.machine.state!.get('machine.cloud-account', 'configuration'), initial)
+  await account.send({action: 'disconnect'}, signal())
+  const custody = await f.store.read('BERRY_CLOUD')
+  const purchase = {id: randomUUID(), priceId: 'price_original'}
+  await f.host.state.set('account', 'purchase', 0, purchase)
+  for (const origin of ['http://example.com', 'https://user:secret@example.com', 'https://example.com/path', 'https://example.com?query=1']) {
+    assert.equal((await account.send({...change, origin}, signal()) as Account).feedback, 'error')
+    assert.deepEqual(await f.machine.state!.get('machine.cloud-account', 'configuration'), initial)
+  }
+  assert.equal((await account.send({...change, version: 0}, signal()) as Account).feedback, 'error', 'Stale selection cannot overwrite a newer choice')
+  const selected = await account.send(change, signal()) as Account
+  assert.equal(selected.phase, 'server-changed'); assert.equal(selected.access, null)
+  await assert.rejects(account.send({action: 'refresh'}, signal()), /Reopen the machine/)
+  await account.close()
+  const dev = await openCloudAccount(f.machine, f.secrets, manager, f.host.clock)
+  t.after(() => dev.close())
+  const development = await dev.read(signal())
+  assert.equal(development.origin, change.origin); assert.equal(development.phase, 'signed-out')
+  assert.notEqual(development.enrollmentId, before.enrollmentId)
+  assert.equal(development.pendingPurchase, null); assert.deepEqual(dev.describe().models, [])
+  assert.deepEqual(await f.store.read('BERRY_CLOUD'), custody, 'No original credential is copied or erased')
+  await dev.send({action: 'select-server', origin: f.record.origin, version: development.server!.version}, signal())
+  await dev.close()
+  const restored = await openCloudAccount(f.machine, f.secrets, manager, f.host.clock)
+  t.after(() => restored.close())
+  const returned = await restored.read(signal())
+  assert.equal(returned.enrollmentId, before.enrollmentId); assert.equal(returned.accountId, before.accountId)
+  assert.deepEqual(returned.pendingPurchase, purchase)
+  assert.equal(modelBindingVersion(restored.connect(originalModel, undefined, fetch, f.host.clock)), binding)
+  assert.deepEqual(await f.store.read('BERRY_CLOUD'), custody)
+})
+
 test('native forms retain no password and signup allocates no machine; profile and purchase recovery share the account', async t => {
   const f = await fixture(t)
   const signup = await f.send({action: 'signup', email: 'fixture@example.invalid', password: 'controlled-password', name: 'Fixture'})
@@ -299,6 +399,129 @@ test('native forms retain no password and signup allocates no machine; profile a
   await f.send(purchase)
   assert.equal(f.state.purchases.length, 1)
   assert.ok(!JSON.stringify(await Array.fromAsync(f.history.read())).includes('controlled-password'))
+})
+
+test('account forms validate before dispatch, trim email and retain their observed phase while signing in', async t => {
+  const f = await fixture(t)
+  const refused = await f.send({action: 'signup', email: 'invalid@', name: 'Person', password: 'controlled-password'})
+  assert.equal(refused.phase, 'signed-out'); assert.equal(refused.feedback, 'error'); assert.equal(f.state.forms.length, 0)
+  let entered!: () => void, release!: () => void
+  const started = new Promise<void>(resolve => {entered = resolve}), held = new Promise<void>(resolve => {release = resolve})
+  f.state.signin = async () => {entered(); await held}
+  const pending = f.send({action: 'signin', email: '  fixture@example.invalid  ', password: 'controlled-password'})
+  try {
+    await started
+    const observed = await f.read()
+    assert.equal(observed.phase, 'signed-out'); assert.equal(observed.busy, true)
+    await assert.rejects(f.login(), /Wait for the current account action/)
+  } finally {release()}
+  const signedIn = await pending
+  assert.equal(signedIn.phase, 'connected'); assert.equal(signedIn.feedback, 'success')
+  assert.equal((await f.send({action: 'disconnect'})).feedback, 'success')
+  assert.ok(!JSON.stringify(await Array.fromAsync(f.history.read())).includes('controlled-password'))
+})
+
+test('a declined password after session expiry keeps the sign-in form available', async t => {
+  const f = await fixture(t)
+  await f.login(); f.state.expires = true
+  assert.equal((await f.send({action: 'refresh'})).phase, 'expired')
+  const refused = await f.send({action: 'signin', email: 'fixture@example.invalid', password: 'wrong-fixture-password'})
+  assert.equal(refused.phase, 'expired'); assert.equal(refused.feedback, 'error')
+  assert.match(refused.message, /email or password is incorrect/)
+  await f.send({action: 'reset', email: 'fixture@example.invalid'})
+  const afterReset = await f.send({action: 'signin', email: 'fixture@example.invalid', password: 'wrong-fixture-password'})
+  assert.equal(afterReset.phase, 'signed-out'); assert.equal(afterReset.feedback, 'error')
+  assert.equal((await f.login()).phase, 'connected')
+})
+
+test('client access requires a current verified human session after every restart and never exposes its credential', async t => {
+  const f = await fixture(t)
+  assert.equal((await f.read()).access, null)
+  const signedIn = await f.login()
+  assert.ok(signedIn.access && signedIn.access.until <= Date.now() + 60000)
+  const checks = f.state.sessionChecks
+  assert.ok((await f.reopen()).access)
+  assert.ok(f.state.sessionChecks > checks, 'Restart must verify the saved session')
+  f.state.expires = true
+  const revoked = await f.reopen()
+  assert.equal(revoked.access, null); assert.equal(revoked.phase, 'expired')
+  assert.equal(revoked.enrollmentId, signedIn.enrollmentId)
+  assert.ok(JSON.parse((await f.store.read('BERRY_CLOUD'))!.value).session, 'Lost access retains original custody for explicit recovery')
+  assert.ok(!JSON.stringify(revoked).includes(f.state.active))
+})
+
+test('session revalidation observes revocation and the actual expiration bounds client access', async t => {
+  const f = await fixture(t)
+  await f.login()
+  f.state.sessionExpiresAt = new Date(Date.now() + 5000).toISOString()
+  assert.equal((await f.send({action: 'session'})).access?.until, Date.parse(f.state.sessionExpiresAt))
+  f.state.sessionExpiresAt = new Date(Date.now() - 1).toISOString()
+  const expired = await f.send({action: 'session'})
+  assert.equal(expired.access, null); assert.equal(expired.phase, 'expired')
+})
+
+test('temporary Cloud loss preserves only the original verified lease and recovers without signing in', async t => {
+  const f = await fixture(t), original = await f.login()
+  let now = Date.now()
+  t.mock.method(f.host.clock, 'now', () => now)
+  const secret = await f.store.read('BERRY_CLOUD'), grants = f.state.grants
+  f.state.unavailable = '/api/auth/get-session'
+  now += 46000
+  const interrupted = await f.read()
+  assert.equal(interrupted.phase, 'unavailable')
+  assert.deepEqual(interrupted.access, original.access, 'Failed early renewal cannot shorten or extend the verified lease')
+  assert.deepEqual(interrupted.profile, original.profile)
+  const checks = f.state.sessionChecks
+  await f.read(); assert.equal(f.state.sessionChecks, checks, 'Recovery is rate limited')
+  now = original.access!.until + 1
+  assert.equal((await f.read()).access, null, 'An outage cannot extend access beyond its original deadline')
+  f.state.unavailable = ''; now += 10001
+  const recovered = await f.read()
+  assert.equal(recovered.phase, 'saved'); assert.ok(recovered.access)
+  assert.equal((await f.send({action: 'refresh'})).phase, 'connected')
+  assert.deepEqual(await f.store.read('BERRY_CLOUD'), secret)
+  assert.equal(f.state.grants, grants, 'Read recovery must not reenroll or rotate credentials')
+  f.state.expires = true
+  assert.equal((await f.send({action: 'session'})).access, null, 'Confirmed revocation still takes effect immediately')
+})
+
+test('account details and resume checks cannot turn temporary transport loss into logout', async t => {
+  const f = await fixture(t), original = await f.login()
+  let now = Date.now()
+  t.mock.method(f.host.clock, 'now', () => now)
+  f.state.unavailable = '/api/billing'
+  const incomplete = await f.send({action: 'refresh'})
+  assert.equal(incomplete.phase, 'unavailable'); assert.ok(incomplete.access)
+  assert.deepEqual(incomplete.profile, original.profile)
+  f.state.unavailable = '/api/auth/get-session'
+  const resumed = await f.send({action: 'session'})
+  assert.deepEqual(resumed.access, incomplete.access)
+  assert.equal(resumed.phase, 'unavailable')
+  f.state.unavailable = ''; now += 10001
+  assert.equal((await f.read()).phase, 'saved', 'A valid lease must not suppress automatic recovery after a short outage')
+  assert.equal((await f.send({action: 'refresh'})).phase, 'connected')
+  f.state.unavailable = '/api/auth/get-session'
+  assert.equal((await f.reopen()).access, null, 'A new owner cannot trust the previous owner\'s lease during an outage')
+  f.state.unavailable = ''
+  assert.ok((await f.send({action: 'session'})).access)
+  assert.equal((await f.send({action: 'refresh'})).phase, 'connected')
+})
+
+test('all observers lose access before remote logout completes, including uncertain logout', async t => {
+  const f = await fixture(t), original = await f.login()
+  let release!: () => void, entered!: () => void
+  const pending = new Promise<void>(resolve => {release = resolve}), started = new Promise<void>(resolve => {entered = resolve})
+  f.state.logout = async () => {entered(); await pending}
+  const signingOut = f.send({action: 'disconnect'})
+  try {
+    await started
+    const during = await f.read()
+    assert.equal(during.access, null); assert.equal(during.busy, true); assert.equal(during.phase, 'disconnecting')
+    assert.equal(during.enrollmentId, original.enrollmentId)
+    f.state.failLogout = true
+  } finally {release()}
+  assert.equal((await signingOut).access, null)
+  assert.equal((await f.reopen()).access, null)
 })
 
 test('lost issue and rotation acknowledgements replay exact retained proposals after reopening without duplicate grants', async t => {
@@ -429,51 +652,4 @@ test('changed discovery bytes cannot overwrite a saved profile and pending rotat
   await f.send({action: 'resume'})
   await current.authorize()
   await assert.rejects(resource.authorize(), /abort/i, 'Closed owners cannot retain credential access')
-})
-
-test('Cloud model selection requires the reviewed profile and permission versions and preserves existing authority', async t => {
-  const f = await fixture(t)
-  f.state.models = [{...profile, profile: 'berry-cloud-responses-stream-v1'}]
-  await f.login()
-  const observe = () => f.channel().read(signal()) as Promise<{models: {review: string; selectionRequired: boolean; reopenRequired: boolean}}>
-  const view = await observe(), before = await f.host.permissions.read()
-  assert.ok('review' in view.models && 'selectionRequired' in view.models)
-  assert.deepEqual(before.permissions, ['existing-local-capability'], 'Discovery grants nothing')
-  assert.equal(view.models.selectionRequired, true)
-  await f.host.permissions.select(before.version, [...before.permissions, 'independent-capability'])
-  await assert.rejects(f.send({action: 'apply-models', review: view.models.review!}), /models or machine permissions changed/)
-  assert.equal((await f.host.permissions.read()).permissions.length, 2)
-  const reviewed = await observe()
-  assert.ok('review' in reviewed.models)
-  const applied = await f.channel().send({action: 'apply-models', review: reviewed.models.review!}, signal())
-  assert.deepEqual(applied, {applied: reviewed.models.review})
-  assert.deepEqual((await f.host.permissions.read()).permissions, ['existing-local-capability', 'independent-capability', `cloud-${profile.revision.slice(7)}`])
-  await f.reopen()
-  const descriptor = f.channel().describe().models[0]!
-  assert.equal(descriptor.interaction, 'stream'); assert.deepEqual(descriptor.input_modalities, ['text', 'image'])
-  const read = await observe()
-  assert.ok('review' in read.models)
-  assert.equal(read.models.reopenRequired, false)
-  f.state.models = []
-  await f.send({action: 'models'})
-  await assert.rejects(f.send({action: 'apply-models', review: read.models.review!}), /models or machine permissions changed/)
-  assert.equal((await f.host.permissions.read()).permissions.length, 3, 'Removal cannot rewrite earlier grants')
-})
-
-test('Cloud discovery admits classification through the existing model provider and preserves it for recovery', async t => {
-  const f = await fixture(t)
-  f.state.models = [profile, classificationProfile]
-  await f.login(); await f.send({action: 'models'}); await f.reopen()
-  const descriptor = f.channel().describe().models.find(model => model.operation === 'classification')!
-  assert.equal(descriptor.interaction, 'request'); assert.deepEqual(descriptor.output_modalities, ['decisions'])
-  const model = f.channel().connect(descriptor, undefined, fetch, f.host.clock)
-  assert.ok(model instanceof CloudClassification)
-  const prepared = model.prepare(classificationInput, {})
-  await model.authorize()
-  f.state.models = [profile]; await f.send({action: 'models'}); await f.reopen()
-  const archivedDescriptor = f.channel().describe().models.find(model => model.operation === 'classification')!
-  const archived = f.channel().connect(archivedDescriptor, undefined, fetch, f.host.clock)
-  assert.ok(archived instanceof CloudClassification)
-  assert.equal(archived.identity, model.identity)
-  assert.ok(prepared); assert.match(archived.unavailable!, /retained for recovery/)
 })

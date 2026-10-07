@@ -5,6 +5,7 @@ import type {ModelOperationResource} from '../machine/models/resource.ts'
 import type {ModelCatalog} from '../machine/models/catalog.ts'
 import type {ConfiguredExecutions} from './communication.ts'
 import type {HostConfiguration} from './distribution.ts'
+import type {AudioAttachments} from '../machine/audio-attachment.ts'
 
 // A preflight and the real machine have different owners. Releasing one must
 // never close the shared host components or another machine's bound resources.
@@ -16,6 +17,7 @@ export interface MachineComponents {
   validate?(capabilities: readonly string[], entry: string | undefined): void
   activeProviders?(machine: Machine): readonly ModelProvider[]
   admittedModels?(machine: Machine): readonly ModelOperationResource[]
+  audioAttachments?(machine: Machine): AudioAttachments | undefined
   observeModels?(machine: Machine, catalog: ModelCatalog): void
   unavailable?(machine: Machine): readonly string[]
   environment?(machine: Machine): ReadonlyMap<string, string>

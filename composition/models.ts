@@ -3,6 +3,7 @@ import {ModelCatalog, type ModelAccounting} from '../machine/models/catalog.ts'
 import {readModelInventory, type ModelProvider, type ModelInventory} from '../machine/models/provider.ts'
 import {address, immutable} from '../machine/memory/value.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
+import type {AudioAttachments} from '../machine/audio-attachment.ts'
 
 export type ModelKeys = Readonly<Record<string, string | undefined>>
 
@@ -23,7 +24,7 @@ export function describeModels(providers: readonly ModelProvider[], selected?: r
 }
 
 export function models(providers: readonly ModelProvider[], keys: ModelKeys, send: typeof fetch, selected?: readonly string[],
-  accounting?: ModelAccounting, preference: readonly string[] = [], resources: readonly ModelOperationResource[] = []): ModelCatalog {
+  accounting?: ModelAccounting, preference: readonly string[] = [], resources: readonly ModelOperationResource[] = [], attachments?: AudioAttachments): ModelCatalog {
   const data = describeModels(providers), supplied = new Map(providers.map(provider => [provider.id, provider]))
   if (selected) {
     const ids = new Set([...data.models.map(model => model.connection), ...resources.map(resource => resource.id)])
@@ -41,5 +42,5 @@ export function models(providers: readonly ModelProvider[], keys: ModelKeys, sen
     } else if (selected) throw new Error('Selected model connection is unavailable: ' + descriptor.connection)
   }
   const available = new Set(connections.map(connection => connection.descriptor.connection))
-  return new ModelCatalog(connections, [...new Set([...preference, ...data.preference])].filter(id => available.has(id)), accounting)
+  return new ModelCatalog(connections, [...new Set([...preference, ...data.preference])].filter(id => available.has(id)), accounting, attachments)
 }

@@ -94,7 +94,7 @@ try {
   await expect(splitter).toHaveAttribute('aria-valuenow','304')
   await composer.fill('Unsent draft')
   await activity.click()
-  await page.getByRole('button', {name:'Activity',exact:true}).click()
+  await page.getByRole('menuitem', {name:'Activity',exact:true}).click()
   await expect(dock.getByLabel('Activity history',{exact:true})).toBeVisible()
   await expect(composer).toHaveValue('Unsent draft')
   assert.deepEqual(await close.boundingBox(),closeBounds,'Auxiliary content must not move the common Close control')
@@ -113,7 +113,7 @@ try {
   if (config.presentations) {
     const opening = application.waitForEvent('window')
     await options(page)
-    await page.getByRole('button', {name: 'Open in new window', exact: true}).click()
+    await page.getByRole('menuitem', {name: 'Open in new window', exact: true}).click()
     const independent = await opening
     independent.on('pageerror', error => errors.push(error.message))
     await expect(independent.getByRole('button', {name: 'Home', exact: true})).toHaveCount(0)
@@ -209,7 +209,7 @@ try {
   assert.equal(frameBounds.height,mainBounds.height,'Application viewport fills available height')
   assert.deepEqual(await close.boundingBox(),closeBounds,'UI-only instances retain the same Close control position')
   await activity.click()
-  await page.getByRole('button', {name:'Activity',exact:true}).click()
+  await page.getByRole('menuitem', {name:'Activity',exact:true}).click()
   await expect(dock.getByLabel('Activity history',{exact:true})).toBeVisible()
   await expect(main.locator('iframe[title="Board"]')).toBeVisible()
   await page.getByRole('button',{name:'Close activity',exact:true}).click()
@@ -218,7 +218,7 @@ try {
   if (config.presentations) {
     const opening = application.waitForEvent('window')
     await options(page)
-    await page.getByRole('button', {name: 'Open in new window', exact: true}).click()
+    await page.getByRole('menuitem', {name: 'Open in new window', exact: true}).click()
     const independent = await opening
     independent.on('pageerror', error => errors.push(error.message))
     await expect(independent.frameLocator('iframe[title="Board"]').getByRole('heading', {name:'Graphical workspace'})).toBeVisible()

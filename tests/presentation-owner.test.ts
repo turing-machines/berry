@@ -13,9 +13,12 @@ test('closing during native load cannot read destroyed handles or resurrect a vi
   let sequence = 0
   class Window extends EventEmitter {
     destroyed = false
+    permission: any
+    check: any
     loaded = Promise.withResolvers<void>()
     sender = Object.assign(new EventEmitter(), {id: ++sequence, isDestroyed: () => this.destroyed,
-      mainFrame: {url: 'http://127.0.0.1:19999/'}, setWindowOpenHandler() {}, session: {setPermissionRequestHandler() {}}, send() {}})
+      mainFrame: {url: 'http://127.0.0.1:19999/'}, setWindowOpenHandler() {}, session: {
+        setPermissionRequestHandler: (handler: any) => {this.permission = handler}, setPermissionCheckHandler: (handler: any) => {this.check = handler}}, send() {}})
     get webContents() {if (this.destroyed) throw new Error('Object has been destroyed'); return this.sender}
     setMenu() {}
     getNormalBounds() {return {x: 0, y: 0, width: 1140, height: 860}}
@@ -46,12 +49,26 @@ test('closing during native load cannot read destroyed handles or resurrect a vi
   const frame = window.sender.mainFrame
   assert.equal(owner.trusted({sender: window.sender, senderFrame: frame}).window, window)
   assert.throws(() => owner.trusted({sender: window.sender, senderFrame: {...frame}}), /Untrusted/)
+  const media = {isMainFrame: true, requestingUrl: frame.url, mediaTypes: ['audio']}
+  const permission = (details: unknown, kind = 'media', sender: any = window.sender) => {
+    let result: boolean | undefined
+    window.permission(sender, kind, (allowed: boolean) => {result = allowed}, details)
+    return result
+  }
+  assert.equal(window.check(window.sender, 'media', 'http://127.0.0.1:19999', {isMainFrame: true, mediaType: 'audio'}), false,
+    'No permission query grants ambient microphone access before its explicit request')
+  assert.equal(permission(media), true)
+  for (const details of [undefined, {...media, isMainFrame: false}, {...media, requestingUrl: 'https://external.invalid/'},
+    {...media, mediaTypes: ['video']}, {...media, mediaTypes: ['audio', 'video']}, {...media, mediaTypes: []}]) assert.equal(permission(details), false)
+  for (const kind of ['display-capture', 'speaker-selection', 'geolocation']) assert.equal(permission(media, kind), false)
+  assert.equal(permission(media, 'media', {...window.sender, id: -1}), false, 'A matching URL does not make an unowned window trusted')
   assert.equal((await owner.create(target)).status, 'reused')
   assert.equal(windows.length, 2)
   const before = disposed.length
   window.emit('close', {defaultPrevented: true})
   assert.equal(disposed.length, before, 'Hiding a resident window cannot detach its retained browser placement')
   window.destroy()
+  assert.equal(permission(media), false)
   assert.throws(() => owner.trusted({sender: window.sender, senderFrame: frame}), /Untrusted/)
   await owner.close()
   assert.deepEqual(failures, [])

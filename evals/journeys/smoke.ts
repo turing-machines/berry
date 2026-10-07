@@ -60,7 +60,7 @@ export default async function run(session: DesktopSession, input: {holdMs?: numb
   await composer.fill('Retained draft')
   const opened = session.app.waitForEvent('window')
   await options(page)
-  await page.getByRole('button', {name: 'Open in new window', exact: true}).click()
+  await page.getByRole('menuitem', {name: 'Open in new window', exact: true}).click()
   const child = await opened
   await expect(child.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable()
   await expect(child.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('')

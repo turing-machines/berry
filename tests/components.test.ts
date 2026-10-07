@@ -102,13 +102,13 @@ test('component admission pins callable contributions and provider facts while r
   t.after(() => rm(directory, {recursive: true, force: true}))
   const declaration = join(directory, 'assembly.yaml'), reads = new Map<string, number>()
   const once = (name: string) => {const count = (reads.get(name) ?? 0) + 1; reads.set(name, count); return count === 1}
-  const original = describeModels([new OpenRouterComponent()]).models.find(model => model.operation === 'generation')!
+  const original = describeModels([new OpenRouterComponent()]).models.find(model => model.operation === 'generation' && model.interaction !== 'session')!
   const descriptor = {...original, connection: 'snapshot-model', provider: 'snapshot'}
   const provider = {id: 'snapshot', describe() {
     if (!once('inventory')) throw new Error('Provider inventory was observed after admission')
     return {models: [descriptor], preference: ['snapshot-model']}
   }, connect(descriptor) {
-    if (descriptor.operation !== 'generation') throw new Error('Unsupported operation')
+    if (descriptor.operation !== 'generation' || descriptor.interaction === 'session') throw new Error('Unsupported operation')
     return new ControlledGeneration(descriptor, {definition: {name: 'generate', description: 'Original model operation'}, prepare: () => null,
       execute: async () => ({isError: false, content: 'Original model'})})
   }} satisfies ModelProvider
@@ -200,7 +200,7 @@ test('a directly supplied model is observed once through its catalog and keeps i
   const directory = await mkdtemp(join(tmpdir(), 'berry-model-observation-'))
   t.after(() => rm(directory, {recursive: true, force: true}))
   const declaration = join(directory, 'assembly.yaml')
-  const original = describeModels([new OpenRouterComponent()]).models.find(model => model.operation === 'generation')!
+  const original = describeModels([new OpenRouterComponent()]).models.find(model => model.operation === 'generation' && model.interaction !== 'session')!
   const descriptor = {...original, connection: 'direct-model', provider: 'direct'}
   const model = new ControlledGeneration(descriptor, {definition: {name: 'generate', description: 'Direct model'}, prepare: () => null,
     execute: async () => ({isError: false, content: 'Direct reply'})})
@@ -496,11 +496,11 @@ test('two accepted agents reuse a scoped mailbox across reopening and refuse rep
 test('a contributed model provider builds and binds without adding a branch to the assembly or catalog', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-model-provider-'))
   t.after(() => rm(directory, {recursive: true, force: true}))
-  const original = describeModels([new OpenRouterComponent(), new AnthropicComponent()]).models.find(model => model.operation === 'generation')!
+  const original = describeModels([new OpenRouterComponent(), new AnthropicComponent()]).models.find(model => model.operation === 'generation' && model.interaction !== 'session')!
   const descriptor = {...original, connection: 'local-model', provider: 'local-fixture'}
   const provider: ModelProvider = {id: 'local-fixture', describe: () => ({models: [descriptor], preference: ['local-model']}), connect(descriptor, credential) {
     assert.equal(credential, undefined, 'Local providers need no artificial credential')
-    if (descriptor.operation !== 'generation') throw new Error('Unsupported operation')
+    if (descriptor.operation !== 'generation' || descriptor.interaction === 'session') throw new Error('Unsupported operation')
     return new ControlledGeneration(descriptor, {definition: {name: 'generate', description: 'Controlled local generation'}, prepare: () => null,
       execute: async () => ({isError: false, content: 'Local reply'})}, {identity: 'controlled-model'})
   }}

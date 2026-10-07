@@ -21,7 +21,7 @@ const observe = page => {page.on('pageerror', error => errors.push(error.message
 const open = async () => {
   const pending = config.executable ? app.waitForEvent('window') : main.waitForEvent('popup')
   await options(main)
-  await main.getByRole('button', {name: 'Open in new window', exact: true}).click()
+  await main.getByRole('menuitem', {name: 'Open in new window', exact: true}).click()
   const page = await pending
   observe(page)
   if (!config.executable) await connection(page)
@@ -51,7 +51,7 @@ try {
     await expect(page.getByText(`tutor: View message ${index}`, {exact: true})).toBeVisible()
     await expect(composer).toHaveValue(`Main draft ${index}`)
     await options(page)
-    await page.getByRole('button', {name: 'Activity', exact: true}).click()
+    await page.getByRole('menuitem', {name: 'Activity', exact: true}).click()
     if ([2, 5, 10].includes(windows.length)) samples.push({views: windows.length, status: 'passed'})
   }
   const page = windows[0], composer = page.getByRole('textbox', {name: 'Message', exact: true})
@@ -82,7 +82,7 @@ try {
     const shortcut = join(config.artifacts, 'agent.lnk')
     await app.evaluate(({dialog}, filePath) => {dialog.showSaveDialog = async () => ({canceled: false, filePath})}, shortcut)
     await options(reopened)
-    await reopened.getByRole('button', {name: 'Save agent shortcut', exact: true}).click()
+    await reopened.getByRole('menuitem', {name: 'Save agent shortcut', exact: true}).click()
     await expect.poll(async () => app.evaluate(({shell}, filePath) => {
       try {return shell.readShortcutLink(filePath).args} catch {return ''}
     }, shortcut)).toContain('berry://open/instance')

@@ -1,4 +1,12 @@
 import type { Storage } from './conversation.ts'
+import {readClientState} from './client-storage.ts'
+import type {Service} from '../../../machine/services.ts'
+
+// Services owns liveness; saved open preferences cannot revive a terminated
+// service. An unconfirmed termination still needs a visible observation.
+export function serviceHasView(service: Pick<Service, 'status'>): boolean {
+  return ['starting', 'running', 'unknown'].includes(service.status)
+}
 
 type Snapshot = Readonly<{ ready: boolean; closed: readonly string[]; opened: readonly string[]; error?: string }>
 
@@ -12,7 +20,8 @@ export class Views {
   #loading: Promise<void> | undefined
   #writes: Promise<unknown> = Promise.resolve()
 
-  constructor(storage: Storage, key: string) { this.#storage = storage; this.#key = key }
+  readonly #origin: string | undefined
+  constructor(storage: Storage, key: string, origin?: string) { this.#storage = storage; this.#key = key; this.#origin = origin }
   snapshot = (): Snapshot => this.#snapshot
   subscribe = (listener: () => void) => { this.#listeners.add(listener); return () => { this.#listeners.delete(listener) } }
   #publish(snapshot: Snapshot) {
@@ -22,7 +31,8 @@ export class Views {
   load(): Promise<void> {
     return this.#loading ??= (async () => {
       try {
-        const text = await this.#storage.read(this.#key), saved: unknown = text === null ? [] : JSON.parse(text)
+        const text = this.#origin ? await readClientState(this.#storage, this.#key, this.#origin) : await this.#storage.read(this.#key)
+        const saved: unknown = text === null ? [] : JSON.parse(text)
         // Older clients retained only closed views. Adopt that preference without
         // treating every finished historical instance as an open application.
         const value = Array.isArray(saved) ? {closed: saved, opened: []} : saved

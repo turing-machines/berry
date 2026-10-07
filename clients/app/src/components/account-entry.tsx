@@ -1,0 +1,119 @@
+import {useEffect, useRef, useState} from 'react'
+import {ActivityIndicator, Image, Pressable, Text, TextInput, View, useWindowDimensions} from 'react-native'
+import {Ionicons} from '@expo/vector-icons'
+import type {Account, AccountController} from '../account.ts'
+import {useTheme} from '../theme.tsx'
+import {Button} from './button.tsx'
+
+type Mode = 'choose' | 'signin' | 'signup' | 'reset' | 'verify' | 'reset-sent'
+const berries = [
+  {top: '8%', right: '16%', size: 80, rotate: '12deg'},
+  {top: '15%', left: '8%', size: 54, rotate: '-15deg'},
+  {top: '35%', right: '6%', size: 44, rotate: '-20deg'},
+  {top: '70%', left: '6%', size: 76, rotate: '10deg'},
+  {top: '82%', right: '14%', size: 50, rotate: '-12deg'},
+] as const
+
+export function AccountEntry({account}: {account: AccountController}) {
+  const {color} = useTheme(), {width, height} = useWindowDimensions(), compact = width < 600
+  const [mode, setMode] = useState<Mode>(account.value?.phase === 'expired' ? 'signin' : 'choose')
+  const [email, setEmail] = useState(account.value?.email ?? ''), [password, setPassword] = useState(''), [name, setName] = useState('')
+  const [visible, setVisible] = useState(false), [error, setError] = useState('')
+  const emailField = useRef<TextInput>(null), passwordField = useRef<TextInput>(null), nameField = useRef<TextInput>(null)
+  const alive = useRef(true)
+  useEffect(() => {alive.current = true; return () => {alive.current = false}}, [])
+  const change = (next: Mode) => {setPassword(''); setVisible(false); setError(''); setMode(next)}
+  const submit = async (action: 'signin' | 'signup' | 'verify' | 'reset') => {
+    if (account.disabled) return
+    setError('')
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {setError('Enter a valid email address.'); emailField.current?.focus(); return}
+    if (action === 'signup' && !name.trim()) {setError('Enter your name.'); nameField.current?.focus(); return}
+    if (['signin', 'signup'].includes(action) && (password.length < 12 || password.length > 128)) {
+      setError('Use a password with 12–128 characters.'); passwordField.current?.focus(); return
+    }
+    const input = {action, email: email.trim(), ...(['signin', 'signup'].includes(action) ? {password} : {}), ...(action === 'signup' ? {name: name.trim()} : {})}
+    setPassword(''); setVisible(false)
+    const result = await account.act(input) as Account | undefined
+    if (!alive.current || !result || result.feedback !== 'success') return
+    if (action === 'signup' || action === 'verify') change('verify')
+    if (action === 'reset') change('reset-sent')
+  }
+  const expanded = mode !== 'choose', form = mode === 'signin' || mode === 'signup' || mode === 'reset'
+  const title = {choose: '', signin: 'Welcome back', signup: 'Create your account', reset: 'Reset your password', verify: 'Check your email', 'reset-sent': 'Check your email'}[mode]
+  const message = error || account.error || (account.value?.feedback === 'error' ? account.value.message : '')
+  const field = (label: 'Name' | 'Email' | 'Password') => {
+    const secret = label === 'Password', current = secret ? password : label === 'Email' ? email : name
+    return <View style={{gap: 6}}>
+      <Text style={{fontSize: 13, fontWeight: '500', color: color.secondary}}>{label}</Text>
+      <View style={{flexDirection: 'row', alignItems: 'center', backgroundColor: color.surface, borderColor: color.border, borderWidth: 1, borderRadius: 12}}>
+        <TextInput ref={secret ? passwordField : label === 'Email' ? emailField : nameField} accessibilityLabel={label} value={current}
+          onChangeText={secret ? setPassword : label === 'Email' ? setEmail : setName} editable={!account.disabled}
+          secureTextEntry={secret && !visible} autoCapitalize={label === 'Name' ? 'words' : 'none'} autoCorrect={false}
+          keyboardType={label === 'Email' ? 'email-address' : 'default'} maxLength={label === 'Email' ? 254 : 128}
+          autoComplete={secret ? mode === 'signup' ? 'new-password' : 'current-password' : label === 'Email' ? 'email' : 'name'}
+          returnKeyType={label === 'Name' || label === 'Email' && mode !== 'reset' ? 'next' : 'go'}
+          onSubmitEditing={() => {if (label === 'Name') emailField.current?.focus(); else if (label === 'Email' && mode !== 'reset') passwordField.current?.focus(); else if (form) void submit(mode)}}
+          style={{flex: 1, minWidth: 0, minHeight: 48, padding: 12, fontSize: 16, color: color.ink}} />
+        {secret && <Button label={visible ? 'Hide password' : 'Show password'} icon={visible ? 'eye-off-outline' : 'eye-outline'} compact
+          disabled={account.disabled} onPress={() => setVisible(!visible)} />}
+      </View>
+    </View>
+  }
+  return <View testID="account-entry" style={{width: '100%', maxWidth: 880, alignSelf: 'center', paddingHorizontal: compact ? 16 : 24, paddingBottom: 24}}>
+    <View pointerEvents="none" aria-hidden importantForAccessibility="no-hide-descendants" style={{position: 'absolute', top: 0, left: 0, right: 0, height: expanded ? 200 : Math.min(height * .7, 520)}}>
+      {berries.filter((_, index) => !expanded && !compact || index < 2).map(({size, rotate, ...position}, index) => <Image key={index}
+        source={require('../../assets/strawberry.png')} accessible={false} resizeMode="contain"
+        style={{position: 'absolute', ...position, width: compact ? size * .65 : size, height: compact ? size * .65 : size, transform: [{rotate}]}} />)}
+    </View>
+    <View style={{alignItems: 'center', justifyContent: 'center', paddingVertical: 30}}>
+      <Text accessibilityRole="header" style={{color: color.ink, fontWeight: '800', letterSpacing: -2, textAlign: 'center',
+        fontSize: expanded ? 40 : compact ? 44 : 68, lineHeight: expanded ? 44 : compact ? 49 : 74}}>finally,{'\n'}someone{'\n'}who listens.</Text>
+    </View>
+    <View style={{width: '100%', maxWidth: 380, alignSelf: 'center', gap: 14}}>
+      {!expanded && <>
+        <Pressable accessibilityRole="button" accessibilityLabel="Continue with Apple" accessibilityState={{disabled: true}} disabled
+          accessibilityHint="Apple sign-in is not available yet. Use email." style={{minHeight: 48, borderRadius: 24, backgroundColor: '#000', alignItems: 'center', opacity: .55}}>
+          <Image source={require('../../assets/apple-continue.png')} accessible={false} resizeMode="contain" style={{width: '100%', height: 48}} />
+        </Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel="Continue with Google" accessibilityState={{disabled: true}} disabled
+          accessibilityHint="Google sign-in is not available yet. Use email." style={{minHeight: 48, borderRadius: 24, borderWidth: 1, borderColor: '#747775', backgroundColor: '#fff',
+            flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, opacity: .55}}>
+          <Image source={require('../../assets/google.png')} accessible={false} style={{width: 20, height: 20}} />
+          <Text style={{fontSize: 14, fontWeight: '500', color: '#1f1f1f'}}>Continue with Google</Text>
+        </Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel="Continue with Email" onPress={() => change('signin')}
+          style={({pressed}) => ({minHeight: 48, borderRadius: 24, backgroundColor: pressed ? color.border : color.fill, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10})}>
+          <Ionicons name="mail-outline" size={20} color={color.ink} /><Text style={{color: color.ink, fontSize: 14, fontWeight: '600'}}>Continue with Email</Text>
+        </Pressable>
+        <Text style={{color: color.secondary, fontSize: 12, lineHeight: 18, textAlign: 'center'}}>Google and Apple sign-in are not available yet. You can use email today.</Text>
+      </>}
+      {expanded && <Text accessibilityRole="header" style={{color: color.ink, fontSize: 22, fontWeight: '600'}}>{title}</Text>}
+      {account.value?.phase === 'expired' && <Text style={{color: color.secondary}}>Your session has ended. Sign in again to reconnect this machine.</Text>}
+      {!account.connected && <Text accessibilityRole="alert" style={{color: color.secondary}}>Waiting for your machine. Sign-in will be available when it reconnects.</Text>}
+      {mode === 'choose' && account.value?.feedback === 'success' && <Text accessibilityLiveRegion="polite" style={{color: color.secondary}}>{account.value.message}</Text>}
+      {form && <>
+        {mode === 'signup' && field('Name')}
+        {field('Email')}
+        {mode !== 'reset' && field('Password')}
+        {mode === 'signup' && <Text style={{color: color.secondary, fontSize: 12}}>Use 12–128 characters for your password.</Text>}
+        <Button label={account.working ? 'Please wait…' : mode === 'signup' ? 'Create account' : mode === 'reset' ? 'Send reset link' : 'Sign in'} primary
+          disabled={account.disabled} onPress={() => {void submit(mode)}} />
+        {mode === 'signin' && <View style={{flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap'}}>
+          <Button label="Create an account" disabled={account.disabled} onPress={() => change('signup')} />
+          <Button label="Forgot password?" disabled={account.disabled} onPress={() => change('reset')} />
+        </View>}
+        {mode === 'signin' && <Button label="Resend verification email" disabled={account.disabled} onPress={() => {void submit('verify')}} />}
+      </>}
+      {mode === 'verify' && <>
+        <Text style={{color: color.secondary, lineHeight: 22}}>Open the verification link sent to {email.trim()}, then come back to sign in.</Text>
+        <Button label="I have verified my email" primary disabled={account.disabled} onPress={() => change('signin')} />
+        <Button label="Resend verification email" disabled={account.disabled} onPress={() => {void submit('verify')}} />
+      </>}
+      {mode === 'reset-sent' && <Text style={{color: color.secondary, lineHeight: 22}}>If an account exists for {email.trim()}, a reset link will arrive by email. Choose a new password using that link, then return here to sign in.</Text>}
+      {!!message && <Text accessibilityRole="alert" style={{color: color.danger, lineHeight: 21}}>{message}</Text>}
+      {account.working && <ActivityIndicator accessibilityLabel="Updating account" color={color.accent} />}
+      {expanded && <Button label={mode === 'signin' ? 'Other sign-in options' : 'Back to sign in'} disabled={account.disabled}
+        onPress={() => change(mode === 'signin' ? 'choose' : 'signin')} />}
+    </View>
+  </View>
+}

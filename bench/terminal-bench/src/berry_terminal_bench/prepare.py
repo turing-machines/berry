@@ -12,7 +12,12 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[4]
 NODE_VERSION = "24.20.0"
 DATASET_COMMIT = "7131e4375048a0e408a8fb404b5f499d726b695b"
-SOURCE_DIRS = ("machine", "server", "adapters", "native", "utils", "composition", "assemblies", "bundles")
+SOURCE_DIRS = ("machine", "server", "adapters", "native", "utils", "composition", "components", "assemblies", "bundles")
+# `npm run ui:build` writes these into an ignored directory and the renderer
+# adapter reads them at import. They are the working tree's built bytes, not the
+# selected commit's: the manifest records their hashes, and the adapter refuses a
+# set that does not match the version recorded in its own catalog.
+GENERATED = tuple(f"adapters/json-render/dist/{name}" for name in ("catalog.json", "client.js", "style.css", "stream.js", "stream.d.ts"))
 
 
 def sha256(data: bytes) -> str:
@@ -27,7 +32,7 @@ def source_files(root: Path, commit: str = "HEAD") -> dict[str, bytes]:
     with tarfile.open(fileobj=io.BytesIO(data)) as archive:
         for entry in archive:
             path = Path(entry.name)
-            if entry.isdir() or entry.name not in required and (path.suffix not in {".ts", ".md", ".yaml", ".json", ".py"}
+            if entry.isdir() or entry.name not in required and (path.suffix not in {".ts", ".mjs", ".md", ".yaml", ".json", ".py", ".html"}
                                                                or path.name.endswith('.test.ts')):
                 continue
             if not entry.isfile() or path.is_absolute() or '..' in path.parts:
@@ -36,6 +41,14 @@ def source_files(root: Path, commit: str = "HEAD") -> dict[str, bytes]:
     if not required <= result.keys():
         raise ValueError("Selected commit lacks required runtime manifests")
     return result
+
+
+def generated_files(root: Path, files: dict[str, bytes]) -> dict[str, bytes]:
+    if "adapters/json-render/catalog.ts" not in files:
+        return {}
+    if missing := [name for name in GENERATED if not (root / name).is_file()]:
+        raise RuntimeError(f"Renderer artifacts are not built ({', '.join(missing)}); run npm run ui:build")
+    return {name: (root / name).read_bytes() for name in GENERATED}
 
 
 def write_source(path: Path, files: dict[str, bytes]) -> str:
@@ -78,6 +91,7 @@ def prepare(root: Path, cache: Path, revision: str = "HEAD") -> Path:
     cache.mkdir(parents=True, exist_ok=True)
     node, node_hash = node_runtime(cache)
     files = source_files(root, commit)
+    files.update(generated_files(root, files))
     with tempfile.TemporaryDirectory(dir=cache, prefix="prepare-") as temporary:
         stage = Path(temporary)
         source = stage / "source.tar"

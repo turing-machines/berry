@@ -1,28 +1,125 @@
 # Berry Account
 
-Open **Settings → Account** in the shared RN/Expo application. Sign-in,
+The shared RN/Expo client requires a verified Berry Account session before it
+loads the machine workspace. Signed-out clients show only the strawberry sign-in
+screen. Once signed in, open the round **Account menu** at the end of the taskbar,
+then **Manage account**. **Settings → Account** opens that same destination. Sign-in,
 registration, verification resend, profile editing, allowances, plans and add-ons
 are built-in screens. No Cloud component installation or browser sign-in handoff
 is required. The default account service is the isolated staging origin,
 `https://billing.stage.strawberry.ai`.
+
+The top-right gear opens **Developer settings** on the sign-in screen and account
+page, including web and mobile. **Cloud server** lives inside that secondary
+screen; no server label or selector appears in the ordinary sign-in form. The machine
+offers Berry Cloud, Dev Cloud (`http://127.0.0.1:8788`) and a custom HTTPS origin.
+HTTP is accepted only on IPv4 loopback; that address denotes the machine host.
+The local development service is documented in `cloud/docs/DEVELOPMENT.md`.
+Choosing a preset does not start a server or create an account there.
+
+Sign out before changing servers. A confirmed selection atomically retains the
+previous connection configuration and selects the next one in existing State.
+The previous account then denies access and outbound requests until the ordinary
+machine reopen applies the selection. Desktop provides **Save and reconnect**;
+clients without local host control report the saved choice and require reopening
+the connected machine on its host. A lost reopen response leaves an explicit retry.
+The desktop host validates its issued local connection even before sign-in; it
+does not require the client to read protected machine contents to reopen.
+
+Each origin has its own State namespace and Secrets reference. Returning to a
+server restores its exact enrollment, subject, model catalog and pending purchase
+or mailbox evidence, with a fresh verified sign-in. The original migrated/default
+connection keeps its namespace, secret name and model identities. State CAS
+refuses a stale choice. No credentials are forwarded to a new server, no model
+binding is rebound, and machine History, Home, installations and drafts remain.
+The selection itself sends no request to the target service. An unavailable
+server is reported by ordinary sign-in/recovery; it is not an automatic fallback.
+See the [selection research](../docs/CLIENT_UX_ARCHITECTURE.md#cloud-server-selection-research-and-design-before-implementation).
 
 `composition/cloud-account.ts` owns the machine's account connection and its
 `account` HTTP channel. `clients/app/src/components/cloud-account.tsx` is the
 shared screen; platform payment modules contain only payment presentation.
 Desktop runs the local machine; web and mobile builds use the same account
 screen on their connected machine. Independent web/mobile login before connecting
-to a machine is not delivered by this transport. Local operation with other
-providers remains available without a Berry account.
+to a machine is not delivered by this transport. The machine runtime and already
+admitted background operations remain independent of client login; signing out
+does not erase or stop them. The client entry requirement supersedes the earlier
+optional-account UI policy.
+
+The entry screen reuses the legacy strawberry artwork and headline. Email expands
+to sign-in, registration, verification resend and reset-request steps. The existing
+service routes complete email verification and password reset; the user returns
+to the shared screen to sign in. Google and Apple controls are visibly unavailable
+until provider configuration and the corresponding platform return transport are
+implemented and verified. They do not start a placeholder authorization flow.
+
+The application root observes the account channel once for the entry gate, avatar
+and account page. Conversation is constructed only after authorization; signed-out
+boot does not request machine contents. Main and independent windows share this
+rule. Explicit destinations remain pending behind it. Normal sign-in opens Home;
+logout unmounts the workspace and its observations, including embedded views.
+History, saved drafts, installations and presentation preferences remain intact.
+Presentation state holds form input only; no renderer session store is introduced.
+The channel reports transient `feedback` separately from its connection `phase`,
+so an accepted signup can advance to email instructions and a refused request
+remains actionable. A fresh account retains its observed signed-out phase while
+authentication is pending. Profile details and commercial observations remain
+authoritative server projections; technical connection controls are disclosed on
+request. See the [account UX research](../docs/ACCOUNT_UX_RESEARCH_2026_10_06.md).
 
 ## Custody and recovery
 
-Account → Email observes reserved mailbox names and independent machine Read/Send
-permissions through the public Cloud codec. Existing State retains one exact
-pending mutation before dispatch; Secrets retains session custody. Refresh reads
-only, Resume repeats the original identity and revision, and Dismiss cannot undo
-a remote effect. Conflicting server observations preserve local edits for review.
-Reserved addresses explicitly report that delivery is not connected. See
-[Mail](../docs/MAIL.md) and [the acceptance record](../docs/MAIL_UI_RESEARCH_2026_10_06.md).
+A machine reset is not account logout, account deletion or device removal. The
+desktop reset retains the selected Cloud origin, saved per-origin connections,
+account/subject affinity, original enrollment and exact credential references.
+Other machines and account-owned data are unaffected. Fresh session validation
+still applies after reopening; reset does not extend or revive an expired session.
+
+`retainCloudAccount` selects the account owner's existing State records;
+`retainMachineSetup` adds configured components, permissions and Secrets metadata. After
+the desktop has closed its owners, Reset holds History's exclusive lock, writes
+that finite selection and its content closure into the existing durable reset
+intent, erases machine execution/workspace data, and restores it through ordinary
+State commits before boot. The intent is removed only after restoration. Recovery
+after erasure or a partially acknowledged restoration uses the same selection;
+it never recaptures empty defaults or overwrites a changed record. Initial History
+anchors remain empty and machine/generation identities retain their existing rules.
+No token or password enters the intent, State or History. Original encrypted
+custody remains outside the erased workspace. Berry Vault selections, including
+non-default installation IDs and aliases, are retained with their references.
+A different store implementation needs an explicit retention contract; reset
+refuses before erasure rather than substituting custody or losing its access.
+Confirmed account migration markers are retired during retention; unfinished
+migration refuses reset. Logout and choosing another Cloud remain explicit actions.
+
+Controlled reset tests cover interrupted restoration, affinity, unavailable custody
+and erasure of unrelated data. The `cloud-account` Windows journey additionally
+checks that a signed-in reset keeps Home ready and connections available without
+ambient credentials, and preserves the session, account and enrollment without
+signup, login, logout or key rotation, and leaves another machine's record intact.
+These checks do not certify arbitrary third-party secret stores or native mobile
+runtime behavior.
+
+Account → Email observes reserved mailbox names and explicit Read/Send access for
+each account machine. This is separate from the sign-in contact. Primary-address
+changes retain aliases; permission changes do not grant agents machine Tools.
+The channel uses the published Cloud metadata codec and existing State for one
+pending mail proposal. Refresh reads; Resume repeats the exact saved identity and
+revision; Dismiss clears only that local proposal. The shared screen preserves
+drafts after errors and refuses to overwrite changes observed from another machine.
+Transport availability comes from the selected Cloud service's observation. The
+public staging service and designated local dev service now have real account
+mail transport; local dev authentication notifications still use their separate
+test sink. [Mail](../docs/MAIL.md) owns this boundary
+and [UI research](../docs/MAIL_UI_RESEARCH_2026_10_06.md) records the design evidence.
+
+Mail UI acceptance (2026-10-06): the isolated packaged Account → Email and
+client-navigation journeys passed on artifact
+`87dac86f1eb88bd275ebd8989acd6c99cc843e016684030cf6c909b8b81eac74`, then that exact
+artifact was delivered differentially to `C:\Berry`. The UI research retains
+failed attempts, draft/accessibility corrections, check limitations and delivery
+evidence. This client delivery does not deploy the Cloud mailbox API, migrate a
+legacy receiving namespace or enable message transport.
 
 Machine State retains connection affinity, directory/enrollment IDs, the subject,
 exact model profiles and pending purchase intent. The existing Secrets owner
@@ -35,8 +132,33 @@ the host consumes its signed `set-auth-token` header, never the unsigned body to
 Sign-in retains session custody before account/local enrollment. It does not
 allocate hosted compute or storage. Key rotation retains its exact proposal before
 dispatch. **Resume account connection** recovers that proposal. **Sign out**
-retains its intent and clears access only after remote revocation is confirmed.
+retains its intent and immediately withdraws client access, before remote logout.
+Credential clearing waits until remote revocation is confirmed.
 Removing local custody alone cannot establish remote logout.
+
+The account owner projects `access.until` from the original verified human
+session, its current custody revision and the actual Better Auth expiration.
+This in-memory observation lasts at most sixty seconds and refreshes fifteen
+seconds before its deadline while observed. Concurrent readers share the same
+check; failed observations retry no more frequently than ten seconds. Restart
+never trusts an old observation. The `session` action revalidates on client resume.
+A client also enforces the deadline locally if transport stops delivering updates.
+Known expiration, revoked custody, missing credentials and disconnect intent deny
+access. A transport failure during early renewal retains only the remaining
+original lease; it cannot extend that deadline. An interrupted client observation
+uses the same bounded lease only for its original API owner. Account details and
+avatar identity do not equate connection phase with authentication. Read-only
+session recovery retries automatically and then reloads account details; it never
+replays enrollment, rotation, purchases or other uncertain mutations. Without a
+current verified lease the workspace stays hidden with retry, including after
+restart. Settings is never a sign-in bypass. No second session store is introduced.
+
+This is the shared product client's entry contract. The existing machine HTTP
+bearer remains a separate administrative capability used by CLI and host
+integrations; an account projection is not a replacement API credential. The
+machine API still validates that bearer for every request. Possession of it, or
+local OS access to the profile, is not restricted by hiding a renderer. A future
+per-person remote machine service needs its own transport admission contract.
 
 One previously selected account installation migrates through ComponentManager
 without copying credentials or changing its State namespace, origin, connection,
@@ -104,6 +226,25 @@ accepted bundle's original dependency. The process-loss witness below uses a
 host Step and the real model binding, not a packaged assistant journey.
 
 ## Evidence
+
+Account UX verification, 2026-10-06: both TypeScript projects, 69 affected parent
+tests and Cloud's 174-test check passed. Packaged Windows account version 3 passed
+its complete email UI sequence against a controlled HTTP peer, including
+uncertain logout, reset/old-password refusal and account/enrollment continuity
+across reopening. The independent navigation scenario passed retained Home,
+drafts, notifications and all four taskbar positions. Android/iOS exports passed;
+physical mobile authentication and provider OAuth remain unverified.
+
+The full Windows artifact
+`1c17690ea0ae6da2e2c6d70edf033f390be651b9a766b6bf543817e0c89e964c`
+was delivered to `C:\Berry` with five changed files and unchanged machine,
+generation, Home, installation selections and original instance outcomes.
+The root common check remains blocked by the unrelated Terminal Bench dependency
+violation. Exact evidence, failed attempts and delivery receipts are recorded in
+[Client UX architecture](../docs/CLIENT_UX_ARCHITECTURE.md#22-account-identity-and-email-entry-2026-10-06).
+Controlled email-link completion is not delivery to a person's inbox.
+
+### Earlier universal-account implementation evidence
 
 The [universal account research](../cloud/docs/research/2026-10-06-universal-account.md)
 owns the current platform decision and primary-source review. Controlled tests
@@ -218,3 +359,15 @@ commit snapshot passes both TypeScript projects and the 357-file architecture
 check. The working checkout's architecture check separately reports an existing
 Terminal Bench boundary violation; that unrelated change was retained. No new
 Windows artifact was built or delivered during this integration.
+
+Transport continuity verification, 2026-10-07: the isolated Windows
+`cloud-account` version 8 journey passed all 38 checks on artifact
+`945687086a2db3ba617b197ca0aea86b13060102d1076f1a7dfb4bb77bfb4498`.
+Trial `ba531534-33db-4832-b03a-87e436b813bb` includes short Cloud loss,
+automatic session recovery, renderer-network loss and unchanged authentication
+mutation counters, alongside logout, revocation, restart and reset retention.
+Read-only delivery observation changed the existing account projection from
+`unavailable` with valid access to `connected`, preserving both conversations,
+Home, History revision, generation, selections, permissions and secret metadata.
+The [implementation record](../docs/AGENT_HEADER_RESEARCH_2026_10_07.md#implementation-and-delivery-evidence)
+retains failed predecessors, source/artifact identities and verification limits.

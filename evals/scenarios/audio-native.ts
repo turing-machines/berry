@@ -24,7 +24,8 @@ import {ModelServerClient} from '../../components/model-server/client.ts'
 import {ModelServerTranscription} from '../../components/model-server/transcription.ts'
 import {compositionLoader} from '../../composition/native.ts'
 import {buildFile} from '../../composition/build.ts'
-import type {AudioCaptureResult} from '../../machine/audio.ts'
+import {Communication} from '../../composition/communication.ts'
+import type {AudioCaptureResult, AudioRecordingSegment} from '../../machine/audio.ts'
 import type {Call} from '../../machine/control/call.ts'
 import type {Json} from '../../machine/memory/value.ts'
 import {isObject} from '../../utils/object.ts'
@@ -32,12 +33,15 @@ import {isObject} from '../../utils/object.ts'
 type Speech = {source: string; source_sha256: string; pcm_sha256: string; samples: number; reference: string; scope: string}
 type Result = {execution: string; revision: string; source: Speech; exactCapture: boolean; samples: number;
   text: string; captureCalls: number; transcriptionCalls: number; elapsedMs: number; restored: boolean}
+type RecordingResult = {recording: true; execution: string; revision: string; elapsedMs: number}
+type RecordingOutput = {source: {sequence: number; offset: number; samples: number}; gaps: number;
+  transcription: {status: string; content: {complete: boolean; text: string}}}
 const hash = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 
 // Contract/integration acceptance on an explicit synthetic device input. This
 // never opens a microphone, downloads a model or connects to an existing server.
 export default scenario({
-  id: 'audio-native', version: '1', description: 'Real ALSA software capture and local Parakeet through an ordinary retained composition.',
+  id: 'audio-native', version: '2', description: 'Real ALSA software capture or recording and local Parakeet through ordinary retained compositions.',
   boundary: 'contract', modelMode: 'live', timeoutMs: 300000, evidenceBytes: 67108864,
   async run(context) {
     assert.equal(process.platform, 'linux', 'This native witness requires Linux ALSA')
@@ -49,14 +53,17 @@ export default scenario({
     const artifacts = JSON.parse(await readFile(join(provision, 'artifacts.json'), 'utf8'))
     const speech = JSON.parse(await readFile(join(provision, 'speech.json'), 'utf8')) as Speech
     const pcm = await readFile(join(provision, 'speech.pcm'))
+    const recording = context.input.recording === true
     assert.equal(hash(pcm), speech.pcm_sha256)
     assert.equal(pcm.length, speech.samples * 2)
     assert.ok(speech.samples > 0 && speech.samples <= 240000 && speech.reference.trim())
+    if (recording) assert.ok(speech.samples >= 16000 && speech.samples <= 224000 && speech.samples % 16000 === 0,
+      'Recording input requires an exact whole-second segment within the supplier target bound')
     await context.evidence.json('source', speech)
     await context.evidence.json('artifacts', artifacts)
     await context.evidence.save('original.pcm', pcm, 'application/octet-stream')
     const fixture = join(context.workspace, 'speech.pcm'), alsa = join(context.workspace, 'alsa.conf')
-    await writeFile(fixture, pcm)
+    await writeFile(fixture, recording ? Buffer.concat([pcm, pcm]) : pcm)
     await writeFile(alsa, 'pcm.berry_speech { type file slave.pcm { type null } file "/dev/null" infile '
       + JSON.stringify(fixture) + ' format "raw" hint { show on description "Isolated known speech input" } }\n')
     const socket = createServer()
@@ -91,7 +98,8 @@ export default scenario({
     const clock = new SystemClock(), supplier = new AlsaAudioComponent({clock,
       environment: {PATH: '/usr/bin:/bin', HOME: context.profile, ALSA_CONFIG_PATH: alsa}},
     {id: 'microphone', version: 1, selection: {package: AlsaAudioComponent.package, enabled: true, dependencies: {},
-      configuration: {endpoints: ['berry_speech'], maxSamples: 240000}}})
+      configuration: {endpoints: ['berry_speech'], maxSamples: 240000,
+        ...(recording ? {recording: {maxSeconds: 30, segmentSamples: speech.samples}} : {})}}})
     context.defer('capture supplier', () => supplier.close())
     await supplier.start()
     const inventory = await supplier.discover(context.signal)
@@ -101,12 +109,13 @@ export default scenario({
     const model = new ModelServerTranscription('audio', 'transcribe', client, 'speech', revision)
     const runtime = new JavaScript(), path = join(context.directory, 'machine.sqlite')
     context.defer('code runtime', () => runtime.close())
-    const permissions = ['microphone.capture', 'audio.transcribe']
+    const permissions = recording ? ['microphone.record', 'audio.transcribe', 'read_call', 'send_call'] : ['microphone.capture', 'audio.transcribe']
     const open = async () => {
       const history = await History.open(new FileStore(path), randomUUID), state = new State(history), usage = new Usage(state, history.revision)
       const catalog = new ModelCatalog([model], [], usage), bindings = new Bindings([...supplier.bindings, ...catalog.bindings])
       const installations = await Installations.open(history, bindings, state)
-      const machine = new Machine(await Control.open(history, bindings, clock, 2), installations, state)
+      const machine = new Machine(await Control.open(history, bindings, clock, recording ? 4 : 2), installations, state)
+      if (recording) bindings.prepare(new Communication(machine, clock, permissions).bindings)()
       await installations.bind(compositionLoader(catalog, permissions, runtime))
       return {machine, history, usage}
     }
@@ -117,9 +126,36 @@ export default scenario({
         {bytes: context.evidence.remainingBytes, values: 100000}), 'application/json')
       await context.evidence.json('usage', await owner.usage.read())
     })
-    const bundle = await buildFile(fileURLToPath(new URL('../../bundles/audio-capture/manifest.yaml', import.meta.url)), permissions)
+    const bundle = await buildFile(fileURLToPath(new URL(recording ? '../../bundles/audio-recording/manifest.yaml' : '../../bundles/audio-capture/manifest.yaml', import.meta.url)), permissions)
     await context.evidence.save('composition.bundle', bundle, 'application/json')
     const root = await owner.machine.prepare(bundle, permissions)
+    if (recording) {
+      const execution = await owner.machine.invoke(root, 'record_transcribe', {device: inventory.devices[0]!.device.reference,
+        seconds: speech.samples * 2 / 16000, parallelism: 2, maxPending: 4, gapPolicy: 'stop'},
+      {calls: 48, steps: 160, concurrency: 4, deadline: Math.min(context.deadline, Date.now() + 120000)})
+      const started = performance.now(), outcome = await owner.machine.run(execution), elapsedMs = performance.now() - started
+      await context.evidence.json('outcome', outcome)
+      assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
+      assert.equal((outcome.content as {complete: boolean}).complete, true, JSON.stringify(outcome))
+      const calls = owner.machine.executions.filter(item => item.rootId === execution).flatMap(item => owner.machine.inspect(item.id).calls)
+      const captures = calls.filter(call => call.target?.id === 'microphone.record'), transcripts = calls.filter(call => call.target?.id === 'audio.transcribe')
+      assert.equal(captures.length, 1); assert.equal(transcripts.length, 2)
+      const source = await owner.machine.read(captures[0]!.id, 0, 8), output = await owner.machine.read(execution, 0, 8)
+      await context.evidence.json('calls', calls as unknown as Json)
+      await context.evidence.json('source-port', source as unknown as Json)
+      await context.evidence.json('output-port', output as unknown as Json)
+      await context.evidence.json('asr-inputs', await Promise.all(transcripts.map(call => owner.machine.value(call.args!))))
+      const recorded = source.records.filter(record => record.direction === 'output').map(record => record.content as AudioRecordingSegment)
+      await context.evidence.save('captured.pcm', Buffer.concat(recorded.map(record => Buffer.from(record.segment.pcm16, 'base64'))), 'application/octet-stream')
+      await owner.machine.close(); owner = await open()
+      assert.deepEqual(await owner.machine.run(execution), outcome)
+      await context.evidence.json('restored-outcome', owner.machine.inspect(execution).outcome)
+      await context.evidence.json('restored-calls', owner.machine.executions.filter(item => item.rootId === execution).flatMap(item => owner.machine.inspect(item.id).calls) as unknown as Json)
+      await context.evidence.json('restored-source-port', await owner.machine.read(captures[0]!.id, 0, 8) as unknown as Json)
+      await context.evidence.json('restored-output-port', await owner.machine.read(execution, 0, 8) as unknown as Json)
+      await context.evidence.json('result', {recording: true, execution, revision, elapsedMs} satisfies RecordingResult)
+      return
+    }
     const execution = await owner.machine.invoke(root, 'capture_transcribe', {device: inventory.devices[0]!.device.reference, samples: speech.samples},
       {calls: 8, steps: 24, concurrency: 2, deadline: Math.min(context.deadline, Date.now() + 120000)})
     const started = performance.now(), outcome = await owner.machine.run(execution), elapsedMs = performance.now() - started
@@ -151,27 +187,53 @@ export default scenario({
       elapsedMs, restored: true}
     await context.evidence.json('result', result)
   },
-  graders: [{id: 'native-audio-asr', version: '1', required: true, async assess(evidence) {
-    const result = await evidence.json<Result>('result')
+  graders: [{id: 'native-audio-asr', version: '2', required: true, async assess(evidence) {
+    const result = await evidence.json<Result | RecordingResult>('result')
     const source = await evidence.json<Speech>('source')
     const original = await evidence.bytes('original.pcm'), captured = await evidence.bytes('captured.pcm')
     const calls = await evidence.json<Call[]>('calls')
     const restored = isDeepStrictEqual(await evidence.json('restored-outcome'), await evidence.json('outcome'))
       && isDeepStrictEqual(await evidence.json('restored-calls'), calls)
+    if ('recording' in result) {
+      const sourcePort = await evidence.json<{records: {direction: string; content: AudioRecordingSegment}[]}>('source-port')
+      const outputPort = await evidence.json<{records: {content: RecordingOutput & {type: string}}[]}>('output-port')
+      const audio = sourcePort.records.filter(record => record.direction === 'output').map(record => record.content)
+      const output = outputPort.records.filter(record => record.content.type === 'recording.transcription').map(record => record.content)
+      const captures = calls.filter(call => call.target?.id === 'microphone.record'), transcripts = calls.filter(call => call.target?.id === 'audio.transcribe')
+      const recognition = transcripts.map(call => call.outcome?.content as {text: string; samples: number; revision: string})
+      const inputs = await evidence.json<{pcm16: string}[]>('asr-inputs')
+      const outcome = await evidence.json<{status: string; content: {complete: boolean; sourceOutcome: unknown}}>('outcome')
+      const receipt = captures[0]?.outcome?.content as {status: string; samples: number; segments: number; stop: string; drain: string} | undefined
+      const wers = recognition.map(value => wordErrorRate(source.reference, value.text))
+      const exact = hash(original) === source.pcm_sha256 && Buffer.concat([original, original]).equals(captured)
+        && audio.length === 2 && audio.every((value, index) => value.sequence === index && value.offset === index * source.samples
+          && value.segment.samples === source.samples && value.segment.pcm16 === Buffer.from(original).toString('base64')
+          && value.segment.packets.length > 0 && value.segment.packets.every(packet => packet.discontinuity === false)
+          && inputs[index]?.pcm16 === value.segment.pcm16)
+      const portsRestored = isDeepStrictEqual(await evidence.json('restored-source-port'), sourcePort)
+        && isDeepStrictEqual(await evidence.json('restored-output-port'), outputPort)
+      const ok = exact && restored && portsRestored && captures.length === 1 && transcripts.length === 2
+        && outcome.status === 'completed' && outcome.content.complete === true
+        && isDeepStrictEqual(outcome.content.sourceOutcome, captures[0]!.outcome)
+        && captures[0]!.outcome?.status === 'completed' && receipt?.status === 'complete'
+        && receipt.stop === 'confirmed' && receipt.drain === 'confirmed' && receipt.samples === source.samples * 2 && receipt.segments === 2
+        && transcripts.every(call => call.outcome?.status === 'completed')
+        && recognition.every(value => value.samples === source.samples && value.revision === result.revision)
+        && wers.length === 2 && wers.every(value => value <= 0.15)
+        && output.length === 2 && output.every((value, index) => value.source.sequence === index && value.source.offset === index * source.samples
+          && value.source.samples === source.samples && value.gaps === 0 && value.transcription.status === 'completed'
+          && value.transcription.content.complete && value.transcription.content.text === recognition[index]?.text)
+      return {status: ok ? 'pass' : 'fail', explanation: 'One real ALSA software-input recording must retain two exact copies of the known excerpt, feed two finite local Parakeet calls and publish their original text in source order. All observations survive reopening. WER <= 0.15 is per supplied excerpt; the null-backed input does not prove real-time capture, physical microphones, cut-boundary recognition quality or stateful streaming ASR.',
+        evidence: ['result', 'source', 'original.pcm', 'captured.pcm', 'calls', 'asr-inputs', 'source-port', 'output-port', 'restored-calls', 'restored-source-port', 'restored-output-port', 'outcome', 'restored-outcome', 'history.bundle', 'artifacts', 'runtime'],
+        metrics: {maxWer: Math.max(...wers), segments: audio.length, exactCapture: Number(exact), elapsedMs: result.elapsedMs}}
+    }
     const captures = calls.filter(call => call.target?.id === 'microphone.capture')
     const transcripts = calls.filter(call => call.target?.id === 'audio.transcribe')
     const capture = captures[0]?.outcome, transcript = transcripts[0]?.outcome
     const audio = capture?.content as AudioCaptureResult | undefined
     const recognition = transcript?.content as {text?: string; samples?: number; revision?: string} | undefined
-    const words = (text: string) => text.toLowerCase().match(/[a-z0-9]+/g) ?? []
-    const reference = words(source.reference), actual = words(recognition?.text ?? '')
-    let row = actual.map((_, index) => index + 1); row.unshift(0)
-    for (let i = 0; i < reference.length; i++) {
-      const next = [i + 1]
-      for (let j = 0; j < actual.length; j++) next.push(Math.min(next[j]! + 1, row[j + 1]! + 1, row[j]! + Number(reference[i] !== actual[j])))
-      row = next
-    }
-    const edits = row[actual.length]!, wer = edits / reference.length
+    const referenceWords = (source.reference.toLowerCase().match(/[a-z0-9]+/g) ?? []).length
+    const wer = wordErrorRate(source.reference, recognition?.text ?? ''), edits = Math.round(wer * referenceWords)
     const exactCapture = hash(original) === source.pcm_sha256 && Buffer.from(original).equals(captured)
       && captured.length === source.samples * 2 && audio?.segment?.pcm16 === Buffer.from(captured).toString('base64')
     const ok = exactCapture && restored && captures.length === 1 && transcripts.length === 1
@@ -179,9 +241,21 @@ export default scenario({
       && audio.segment?.samples === source.samples && audio.segment.packets.length > 0
       && audio.segment.packets.every(packet => packet.discontinuity === false)
       && transcript?.status === 'completed' && recognition?.samples === source.samples && recognition.revision === result.revision
-      && reference.length > 0 && wer <= 0.15
+      && referenceWords > 0 && wer <= 0.15
     return {status: ok ? 'pass' : 'fail', explanation: 'Requires exact retained source/capture bytes, one completed capture with observed stop/drain and no reported gap, and one completed local Parakeet call. WER <= 0.15 applies only to this supplied English excerpt; no microphone, hardware fault, streaming or cross-platform quality is certified.',
       evidence: ['result', 'source', 'original.pcm', 'captured.pcm', 'calls', 'restored-calls', 'outcome', 'restored-outcome', 'history.bundle', 'artifacts', 'runtime'],
-      metrics: {wer, edits, referenceWords: reference.length, samples: captured.length / 2, exactCapture: Number(exactCapture), elapsedMs: result.elapsedMs}}
+      metrics: {wer, edits, referenceWords, samples: captured.length / 2, exactCapture: Number(exactCapture), elapsedMs: result.elapsedMs}}
   }}],
 })
+
+function wordErrorRate(reference: string, actual: string): number {
+  const words = (text: string) => text.toLowerCase().match(/[a-z0-9]+/g) ?? []
+  const expected = words(reference), observed = words(actual)
+  let row = [0, ...observed.map((_, index) => index + 1)]
+  for (let i = 0; i < expected.length; i++) {
+    const next = [i + 1]
+    for (let j = 0; j < observed.length; j++) next.push(Math.min(next[j]! + 1, row[j + 1]! + 1, row[j]! + Number(expected[i] !== observed[j])))
+    row = next
+  }
+  return expected.length ? row[observed.length]! / expected.length : Infinity
+}

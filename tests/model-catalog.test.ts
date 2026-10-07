@@ -43,7 +43,7 @@ test('Luna exposes dated prices with prompt-length tiers and rejects ambiguous o
 test('catalog selections pin preparation and execution methods without freezing adapter state', async () => {
   const descriptor = describeModels(source).models.find(d => d.operation === 'generation')!
   assert.equal(descriptor.operation, 'generation')
-  if (descriptor.operation !== 'generation') throw new Error('Generation fixture missing')
+  if (descriptor.operation !== 'generation' || descriptor.interaction === 'session') throw new Error('Finite generation fixture missing')
   const generation = {
     definition: { name: 'generate', description: 'Original definition' },
     prepared: 0,

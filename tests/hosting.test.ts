@@ -21,7 +21,7 @@ import type { Json } from '../machine/memory/value.ts'
 import { address } from '../machine/memory/value.ts'
 import { importBundle } from '../machine/memory/bundle.ts'
 import { program } from './helpers.ts'
-import { developmentTools } from '../composition/development.ts'
+import { Development } from '../composition/development.ts'
 import { developmentAccess } from '../composition/development.ts'
 import { buildFixture } from './fixtures/build.ts'
 
@@ -98,7 +98,7 @@ test('static resource-only installations serve normal HTTP with isolated origins
   assert.notEqual(new URL(first.url).origin, new URL(second.url).origin)
   const html = await fetch(first.url)
   assert.equal(html.status, 200); assert.match(await html.text(), /Tracker/)
-  assert.match(html.headers.get('content-security-policy')!, /worker-src 'none'/)
+  assert.equal(html.headers.get('content-security-policy'), 'frame-ancestors http://127.0.0.1:* http://localhost:*')
   assert.equal((await fetch(first.url + 'style.css')).headers.get('content-type'), 'text/css')
   assert.equal(await (await fetch(first.url + 'app.js')).text(), 'document.title = "Ready"')
   assert.equal(await (await fetch(first.url, {method: 'HEAD'})).text(), '')
@@ -120,7 +120,7 @@ test('static resource-only installations serve normal HTTP with isolated origins
 test('development packages parameterized MIME resources and serves exact types and bytes over HTTP', async t => {
   const f = await fixture(t)
   const author = buildFixture()
-  const tools = developmentTools(developmentAccess(f.machine), [], {calls: 10, steps: 20, concurrency: 2, timeout: 20000}, new SystemClock(), [], author.files)
+  const tools = new Development(developmentAccess(f.machine), [], {calls: 10, steps: 20, concurrency: 2, timeout: 20000}, new SystemClock(), [], author.files).bindings
   const build = tools.find(binding => binding.id === 'build_agent')!
   assert.ok('tool' in build)
   const resources = files.map((file, index) => ({uri: file.uri, text: Buffer.from(file.blob, 'base64').toString('utf8'),
@@ -174,7 +174,7 @@ export default async function(input, tools) { return tools['set_state']({key:'tr
   assert.equal((await f.machine.state!.get('user', 'tracker')).value, 'READY')
   assert.equal(f.machine.executions.length, 1)
   const inspect = (grants: string[]) => {
-    const binding = developmentTools(developmentAccess(f.machine), grants, {calls: 10, steps: 20, concurrency: 2, timeout: 20000}, clock)
+    const binding = new Development(developmentAccess(f.machine), grants, {calls: 10, steps: 20, concurrency: 2, timeout: 20000}, clock).bindings
       .find(binding => binding.id === 'inspect_agent')!
     assert.ok('tool' in binding)
     return binding.tool.execute({target: receipt.executionId}, {id: 'review-site', signal: new AbortController().signal})

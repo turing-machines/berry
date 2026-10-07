@@ -1,11 +1,11 @@
-import { hasKeys } from '../../utils/object.ts'
+import { hasKeys, isObject } from '../../utils/object.ts'
 import { errorDiagnostic } from '../../utils/error.ts'
 import { History, contentRoot, type Transaction } from '../history/history.ts'
 import { stateChange } from '../history/state.ts'
 import { address, immutable, type Json } from '../memory/value.ts'
 import { Retained } from '../memory/retained.ts'
 import { prepareValues } from '../memory/memory.ts'
-import type { Call, Outcome } from './call.ts'
+import type { Call, Outcome, Target } from './call.ts'
 import type { Clock } from './clock.ts'
 import { eventJson, readEvent, validateReconciliation, type Event } from './events.ts'
 import { Execution, type ExecutionView } from './execution.ts'
@@ -24,7 +24,7 @@ import type { BundleLimits } from '../memory/bundle.ts'
 const failure = (content: string): Outcome => ({ status: 'failed', content })
 
 export class Control {
-  readonly queries: Readonly<Pick<Executions, 'list' | 'request' | 'first' | 'latest' | 'observe' | 'atCall' | 'activity' | 'events'>>
+  readonly queries: Readonly<Pick<Executions, 'list' | 'request' | 'first' | 'latest' | 'observe' | 'atCall' | 'activity' | 'events' | 'messages' | 'inputReceipt'>>
   readonly #history: History
   readonly #clock: Clock
   readonly #bindings: Bindings
@@ -49,7 +49,8 @@ export class Control {
     const queries = this.#executions = new Executions(history, clock)
     this.queries = Object.freeze({ list: queries.list.bind(queries), request: queries.request.bind(queries),
       first: queries.first.bind(queries), latest: queries.latest.bind(queries), observe: queries.observe.bind(queries),
-      atCall: queries.atCall.bind(queries), activity: queries.activity.bind(queries), events: queries.events.bind(queries) })
+      atCall: queries.atCall.bind(queries), activity: queries.activity.bind(queries), events: queries.events.bind(queries),
+      messages: queries.messages.bind(queries), inputReceipt: queries.inputReceipt.bind(queries) })
     this.#capacity = capacity
     this.#bindings = bindings
   }
@@ -96,6 +97,7 @@ export class Control {
   get generation(): number { return this.#history.generation }
   get executions(): readonly ExecutionView[] { return this.#executions.all() }
   get targets() { return this.#bindings.targets }
+  hasTarget(target: Target): boolean { return this.#bindings.get(target) !== undefined }
   canResume(id: string): boolean { return this.#continuation(this.view(id)) !== undefined }
   watch(notify: (error?: Error) => void): () => void {
     this.#available()
@@ -118,7 +120,7 @@ export class Control {
   // Interpret state only through that accepted implementation, never a newer one.
   async describeState(view: ExecutionView): Promise<Json> {
     const target = view.position?.target ?? view.target
-    const binding = this.#bindings.get(target.id)
+    const binding = this.#bindings.get(target)
     if (!binding || address(binding.target) !== address(target)) throw new Error('Recorded state implementation is unavailable or changed')
     if ('tool' in binding.implementation || !binding.implementation.describeState) throw new Error('This implementation has no public state description')
     const retained = this.#retained(view.state === null ? [] : [view.state])
@@ -133,6 +135,7 @@ export class Control {
     }, ref => this.#history.has(ref, revision), roots)
   }
   admit(bytes: Uint8Array): Promise<string> { this.#available(); return this.#history.admit(bytes) }
+  retain(value: Json): Promise<string> {this.#available(); return this.#history.retain(value)}
   export(root?: string, allowance?: BundleLimits): Promise<Uint8Array> { return this.#history.export(root, allowance) }
   exportStream(root?: string, allowance?: BundleLimits): AsyncIterableIterator<Uint8Array> { return this.#history.exportStream(root, allowance) }
 
@@ -194,7 +197,7 @@ export class Control {
   async read(id: string, after = 0, limit = 64) {
     const page = this.#page(id, after, limit)
     const records = []
-    for (const record of page.records) records.push({ ...record, content: await this.value(record.content) })
+    for (const record of page.records) records.push({ ...record, at: this.#executions.portTime(id, record.sequence), content: await this.value(record.content) })
     return immutable({ ...page, records })
   }
 
@@ -226,9 +229,15 @@ export class Control {
     return this.#history.transaction(transaction => this.#start(transaction, targetId, value, held.permissions, held.limits, requestId, held.origin))
   }
 
-  async resume(id: string, limits: Limits, permissions?: readonly string[]): Promise<string> {
+  async resume(id: string, limits: Limits, permissions?: readonly string[], replacement?: Readonly<{
+    target: Target; origin: Json; check(transaction: Transaction): void
+  }>): Promise<string> {
     const held = immutable(limits), grants = permissions === undefined ? undefined : immutable(permissions)
-    return this.#history.transaction(transaction => this.#resume(transaction, id, held, grants))
+    const selected = replacement && immutable({target: replacement.target, origin: replacement.origin})
+    return this.#history.transaction(transaction => {
+      replacement?.check(transaction)
+      return this.#resume(transaction, id, held, grants, selected)
+    })
   }
 
   async #start(transaction: Transaction, targetId: string, input: Json | undefined, permissions: readonly string[], limits: Limits, requestId?: string, origin?: Json): Promise<string> {
@@ -264,12 +273,19 @@ export class Control {
 
   // The binding selects retained state. A terminal execution is never reopened,
   // and its effects are never dispatched again. One predecessor has one successor.
-  async #resume(transaction: Transaction, id: string, limits: Limits, permissions?: readonly string[]): Promise<string> {
+  async #resume(transaction: Transaction, id: string, limits: Limits, permissions?: readonly string[], replacement?: Readonly<{target: Target; origin: Json}>): Promise<string> {
     this.#available()
     const previous = this.view(id)
     const existing = this.#executions.next(id)
-    if (existing) return existing
-    const binding = this.#continuation(previous)
+    if (existing) {
+      const successor = this.view(existing)
+      if (replacement && (address(successor.target) !== address(replacement.target)
+        || address(successor.origin ?? null) !== address(replacement.origin) || address(successor.permissions) !== address(permissions ?? null))) {
+        throw new Error('Execution already has a different continuation')
+      }
+      return existing
+    }
+    const binding = this.#continuation(previous, permissions !== undefined, replacement?.target)
     if (!previous.outcome || !binding
       || permissions === undefined && address(binding.target) !== address(previous.position?.target ?? previous.target)) throw new Error('Execution does not support continuation')
     const granted = permissions ?? previous.position?.permissions ?? previous.permissions
@@ -296,15 +312,18 @@ export class Control {
     const next = `${this.machineId}/execution/${this.revision}`
     await this.#commit(transaction, [
       { type: 'execution.started', executionId: next, at, target: binding.target, input: inputRef,
-        rootId: next, parentCallId: null, previousExecutionId: id, permissions: granted, limits },
+        rootId: next, parentCallId: null, previousExecutionId: id, permissions: granted, limits,
+        ...(replacement ? {origin: replacement.origin} : {}) },
       { type: 'execution.stepped', executionId: next, at, state: address(state), consume: [], calls: [], wait: true },
     ], [...content.values, state])
     return next
   }
 
-  #continuation(previous: ExecutionView) {
+  #continuation(previous: ExecutionView, replacement = false, selected?: Target) {
     const target = previous.position?.target ?? previous.target
-    const binding = this.#bindings.get(target.id)
+    if (selected && (address(selected.definition) !== address(target.definition) || address(selected.port ?? null) !== address(target.port ?? null)))
+      throw new Error('Updated continuation requires the same public call and port contract')
+    const binding = selected ? this.#bindings.get(selected) : this.#bindings.get(target) ?? (replacement ? this.#bindings.get(target.id) : undefined)
     if (previous.parentCallId !== null || !previous.target.port?.input || !binding?.target.port?.input
       || 'tool' in binding.implementation || !binding.implementation.resume) return undefined
     return {target: binding.target, resume: binding.implementation.resume}
@@ -327,14 +346,14 @@ export class Control {
           await this.#finishTree(transaction, id, { status: 'deadline', content: 'Execution deadline reached' })
           return
         }
-        const configured = this.#bindings.get((execution.view.position?.target ?? execution.view.target).id)
+        const configured = this.#bindings.get(execution.view.position?.target ?? execution.view.target)
         if (!configured || address(configured.target) !== address(execution.view.position?.target ?? execution.view.target)) {
           await this.#finishTree(transaction, id, failure('Recorded program binding is unavailable or changed'))
           return
         }
         for (const call of execution.view.calls) {
           if (call.dispatched && !call.outcome && !this.#inFlight.has(call.id)) {
-            const binding = call.target && this.#bindings.get(call.target.id)
+            const binding = call.target && this.#bindings.get(call.target)
             if (binding && address(binding.target) === address(call.target) && 'tool' in binding.implementation && binding.implementation.tool.recover) {
               // Recovery reuses the old reservation but must respect the current
               // host's IO capacity, even when it is smaller after a restart.
@@ -397,6 +416,22 @@ export class Control {
     })
   }
 
+  cancelCall(id: string): Promise<void> {
+    return this.#history.transaction(async transaction => {
+      this.#available()
+      const owner = this.#executions.owner(id)
+      if (!owner) throw new Error('Unknown call')
+      const call = this.view(owner).calls.find(call => call.id === id)!
+      if (call.outcome) return
+      const outcome: Outcome = {status: 'cancelled', content: 'Call cancelled; external effects may remain unresolved'}
+      if (call.childId) await this.#finishTree(transaction, call.childId, outcome)
+      else {
+        await this.#settle(transaction, id, outcome, false)
+        this.#inFlight.get(id)?.abort()
+      }
+    })
+  }
+
   // The owner accepts releasing accounting after checking the external system.
   // This is not evidence of a Tool result and must never replay its effect.
   reconcile(callId: string, reason: string): Promise<void> {
@@ -444,7 +479,7 @@ export class Control {
     const target = execution.position?.target ?? execution.target
     const permissions = execution.position?.permissions ?? execution.permissions
     const offset = execution.position?.offset ?? 0
-    const configured = this.#bindings.get(target.id)
+    const configured = this.#bindings.get(target)
     if (!configured || address(configured.target) !== address(target) || !('step' in configured.implementation)) {
       await this.#finishTree(transaction, execution.id, failure('Recorded program binding is unavailable or changed'))
       return
@@ -473,7 +508,7 @@ export class Control {
         background: execution.calls.slice(0, offset),
         notifications: execution.inbox.filter(id => execution.calls.slice(0, offset).some(call => call.id === id)).map(id => ({id, outcome: execution.calls.find(call => call.id === id)!.outcome!})),
         observation: executionObservation(execution, target => {
-          const bound = this.#bindings.get(target.id)
+          const bound = this.#bindings.get(target)
           return bound && 'tool' in bound.implementation && bound.implementation.tool.observe
             && address(bound.target) === address(target) ? bound.implementation.tool : undefined
         }, at, this.#observationCalls(execution)),
@@ -521,7 +556,7 @@ export class Control {
         }
       }
       for (const request of step.calls) {
-        if (!request || typeof request.target !== 'string'
+        if (!request || !(typeof request.target === 'string' || isObject(request.target))
           || Object.keys(request).some(key => !['target', 'args', 'permissions', 'output', 'async', 'limits'].includes(key))
           || request.output !== undefined && typeof request.output !== 'boolean'
           || request.async !== undefined && typeof request.async !== 'boolean'
@@ -571,7 +606,7 @@ export class Control {
       let rejection: string | null = null
       const grants: readonly string[] = request.permissions ?? permissions
       try {
-        if (!target || !permissions.includes(request.target)) throw new Error('Target is unavailable or not granted')
+        if (!target || !permissions.includes(target.id)) throw new Error('Target is unavailable or not granted')
         if (new Set(grants).size !== grants.length || grants.some(id => !permissions.includes(id))) {
           throw new Error('Child permissions exceed the caller')
         }
@@ -614,7 +649,7 @@ export class Control {
   }
 
   async #dispatch(transaction: Transaction, execution: ExecutionView, call: Call, args: Json | undefined, recovering = false): Promise<void> {
-    const binding = call.target ? this.#bindings.get(call.target.id) : undefined
+    const binding = call.target ? this.#bindings.get(call.target) : undefined
     if (!binding || !call.target || address(binding.target) !== address(call.target)
       || !('tool' in binding.implementation) || !execution.permissions.includes(binding.target.id)) {
       await this.#settle(transaction, call.id, failure('Recorded tool binding is unavailable or changed'), false)
@@ -892,12 +927,15 @@ export class Control {
       if ('outcome' in event) this.#validateOutcome(event.outcome)
       if (event.type === 'execution.started') {
         if (this.#executions.has(event.executionId) || changed.has(event.executionId)) throw new Error('Duplicate execution')
-        if (event.origin !== undefined && (event.parentCallId !== null || event.previousExecutionId !== undefined)) throw new Error('Only a root opening may declare origin')
+        if (event.origin !== undefined && event.parentCallId !== null) throw new Error('Only a root execution may declare origin')
         if (event.previousExecutionId !== undefined) {
           const previous = this.#executions.get(event.previousExecutionId)?.view
           if (!previous?.outcome || previous.parentCallId !== null || event.parentCallId !== null
             || event.rootId !== event.executionId || event.requestId !== undefined
-            || (previous.position?.target ?? previous.target).id !== event.target.id || previous.target.kind !== 'step' || event.target.kind !== 'step'
+            || (previous.position?.target ?? previous.target).id !== event.target.id && (event.origin === undefined
+              || address((previous.position?.target ?? previous.target).definition) !== address(event.target.definition)
+              || address(previous.target.port ?? null) !== address(event.target.port ?? null))
+            || previous.target.kind !== 'step' || event.target.kind !== 'step'
             || !previous.target.port?.input || !event.target.port?.input || (previous.position ? previous.position.input : previous.input) !== event.input
             || this.#executions.next(event.previousExecutionId) !== undefined
             || [...changed.values()].some(execution => execution.view.previousExecutionId === event.previousExecutionId)) {

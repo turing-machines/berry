@@ -20,7 +20,7 @@ import type { CodeRuntime } from '../machine/code.ts'
 import { buildFile } from './build.ts'
 import { models, type ModelKeys } from './models.ts'
 import { compose } from './compose.ts'
-import { developmentTools, developmentNames, type BuildFiles } from './development.ts'
+import { Development, developmentNames, type BuildFiles } from './development.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import type { Store } from '../machine/history/store.ts'
@@ -266,13 +266,20 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
     const currentEnvironment = new Map([...snapshot, ...('bind' in installed ? installed.environment?.(machine) ?? [] : [])])
     const usage = new Usage(machine.state!, machine.revision, budgetUSD)
     const suppliedModels = 'bind' in installed ? installed.admittedModels?.(machine) ?? [] : []
-    const catalog = models(activeProviders, keys, send, undefined, usage, content.modelPolicy.preference, suppliedModels)
+    const catalog = models(activeProviders, keys, send, undefined, usage, content.modelPolicy.preference, suppliedModels,
+      'bind' in installed ? installed.audioAttachments?.(machine) : undefined)
     if ('bind' in installed) installed.observeModels?.(machine, catalog)
-    const external = new Set([...supplied.filter(binding => 'tool' in binding).map(binding => binding.id), ...catalog.bindings.map(binding => binding.id)])
-    const permissions = ceiling.filter(id => external.has(id) && !developmentNames.includes(id))
-    const tools = data.capabilities.some(id => developmentNames.includes(id))
-      ? developmentTools(developmentAccess(machine), permissions, data.limits, new SystemClock(), permissions, files) : []
-    assembly = bindAssembly(bytes, content, [...supplied, ...tools], usage, catalog, runtime, currentEnvironment, unavailable, managed, ceiling)
+    const permissions = ceiling.filter(id => !developmentNames.includes(id))
+    const development = data.capabilities.some(id => developmentNames.includes(id))
+      ? new Development(developmentAccess(machine), permissions, data.limits, new SystemClock(), permissions, files) : undefined
+    if (development) {
+      // A bounded migration witness for pre-capture preparations. This candidate
+      // is never selected for new work; retain() requires exact accepted Targets.
+      const external = new Set([...supplied.filter(binding => 'tool' in binding).map(binding => binding.id), ...catalog.bindings.map(binding => binding.id)])
+      const former = permissions.filter(id => external.has(id))
+      await development.retain(machine, new Development(developmentAccess(machine), former, data.limits, new SystemClock(), former, files))
+    }
+    assembly = bindAssembly(bytes, content, [...supplied, ...development?.bindings ?? []], usage, catalog, runtime, currentEnvironment, unavailable, managed, ceiling, development)
     return assembly.bindings
   }
   const load: CompositionLoader = (...args) => assembly.load(...args)
@@ -306,7 +313,7 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
 function bindAssembly(bytes: Uint8Array, { memory, data }: ReturnType<typeof readAssembly>, installed: readonly Binding[],
   usage: Usage,
   catalog: ModelCatalog, runtime?: CodeRuntime,
-  environment: ReadonlyMap<string, string> = new Map(), unavailable: readonly string[] = [], managed = false, ceiling: readonly string[] = data.permissions): Assembly {
+  environment: ReadonlyMap<string, string> = new Map(), unavailable: readonly string[] = [], managed = false, ceiling: readonly string[] = data.permissions, development?: Development): Assembly {
 
   const supplied = new Map(installed.map(binding => [binding.id, binding]))
   if (supplied.size !== installed.length) throw new Error('Duplicate installed component ID')
@@ -323,7 +330,10 @@ function bindAssembly(bytes: Uint8Array, { memory, data }: ReturnType<typeof rea
   // Host entry selection does not change a bundle's declared launcher or flow.
   const steps = new Set(code.filter(binding => !('tool' in binding)).map(binding => binding.id))
   const grants = ceiling.filter(id => !steps.has(id))
-  const load = compositionLoader(catalog, ceiling, runtime, environment)
+  const native = compositionLoader(catalog, ceiling, runtime, environment)
+  const load: CompositionLoader = (read, root, permissions, resources, expected, captures) => native(read, root, permissions,
+    development ? development.resources(resources, expected) : resources, expected, captures)
+  if (native.describe) load.describe = native.describe
   const configured = new Bindings([...code, ...catalog.bindings])
   if (!managed && ceiling.some(id => !configured.has(id) && !unavailable.includes(id))) throw new Error('Assembly permission names an unavailable binding')
   const selected = applicationEntry(data)
@@ -414,9 +424,10 @@ export async function startAssembly(machine: Machine, assembly: Assembly, now: n
   if (existing && selection) return existing.id
   if (!assembly.entry) return undefined
   const resumable = existing && machine.canResume(existing.id)
+  const configuredEntry = assembly.bindings.find(binding => binding.id === assembly.entry!.target)
   // Continuing conversations retain their terminal tip until the next user
   // message requests fresh work. Opening an app never renews a work budget.
-  if (existing && resumable) return existing.id
+  if (existing && (resumable || existing.target.port?.input && configuredEntry && 'step' in configuredEntry && configuredEntry.resume)) return existing.id
   if (existing && !existing.outcome && existing.limits.deadline > now) return existing.id
   const { timeout, ...limits } = assembly.limits
   return await machine.start(assembly.entry.target, undefined, assembly.entry.permissions,
@@ -427,11 +438,11 @@ export async function startAssembly(machine: Machine, assembly: Assembly, now: n
 export function checkAssembly(machine: Machine, assembly: Assembly): void {
   const targets = new Map(machine.targets.map(target => [target.id, address(target)]))
   for (const binding of assembly.bindings) {
-    if (targets.get(binding.id) !== address(targetOf(binding))) throw new Error(`Assembly binding is unavailable or changed: ${binding.id}`)
+    if (!machine.hasTarget(targetOf(binding))) throw new Error(`Assembly binding is unavailable or changed: ${binding.id}`)
   }
   const granted = new Set(assembly.permissions)
   const check = (target: Target) => {
-    if (targets.get(target.id) !== address(target)) throw new Error(`Active binding is unavailable or changed: ${target.id}`)
+    if (!machine.hasTarget(target)) throw new Error(`Active binding is unavailable or changed: ${target.id}`)
   }
   for (const execution of activeExecutions(machine)) {
     const root = machine.inspect(execution.rootId)

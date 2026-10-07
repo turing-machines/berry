@@ -1,7 +1,26 @@
 # AGENTS.md
 
+Reset setup correction (2026-10-06): reset must retain configured component
+selections, package content, exact secret references, custody namespace, consumed
+import receipts and the host permission ceiling, in addition to account affinity.
+The user's saved keys survived the earlier reset but their configured consumers
+did not; a visible shell with Home setup required is not passing acceptance.
+Use `retainMachineSetup` and existing State/History restoration; never guess a key
+by its name or destination, repeat an uncertain import, resurrect a removed
+selection or broaden permissions. The Windows account journey requires editable
+Home after reset with environment credentials omitted. See docs/RESET.md.
+
 Persistent project instructions for coding agents working in
 `/home/costa-al/berry`, the Berry language machine.
+
+Account reset boundary (2026-10-06): resetting one machine must not sign out,
+delete the Cloud account or remove its other machines. Preserve the selected
+Cloud origin, exact account/enrollment affinity and credential references through
+the existing Reset intent and State owners; Secrets retains credential values.
+Fresh session validation still applies. Read `docs/RESET.md` and
+`composition/CLOUD_ACCOUNT.md` before extending this path. Cloud server selection
+belongs behind the top-right Developer settings gear on the shared sign-in and
+account screens, including web and mobile, not in the ordinary sign-in form.
 
 Integration direction (2026-10-05): the user requested merging the complete
 capability/resource/device refactor into `main` and continuing in this checkout.
@@ -83,7 +102,287 @@ Parakeet with retained bytes, exact model revision and independent text grading;
 it proves neither physical microphone behavior nor continuous recording. See
 [the execution record](docs/CAPABILITY_COMPOSITION.md#21-audio-execution-research-and-finite-asr-acceptance).
 
+Native audio acceptance (2026-10-05): known native endpoint invalidation withdraws
+the supplied Device; explicit rediscovery creates a new instance. Generic IO,
+XRUN and suspension do not prove device loss. WASAPI packet leases and discarded
+tails are bounded by the actual native buffer; copied samples survive subsequent
+release/stop failure. Native position units remain separate from retained PCM
+offsets after OS conversion. Never erase original discontinuity flags to pass ASR.
+`evals/scenarios/audio-device.ts` uses an explicitly authorized Windows microphone
+in an isolated profile, retaining finite capture, cancellation, contention and
+backend-loss evidence without inference. Controlled native faults, physical
+unplug/privacy revocation and continuous capture remain distinct acceptance
+boundaries. See [the native acceptance record](docs/CAPABILITY_COMPOSITION.md#23-native-fault-and-physical-microphone-acceptance).
+
+Task-scoped recording (2026-10-05): AudioRecording is an independent capability
+beside AudioCapture, implemented by the same Device owner. One admitted call opens
+the native input once and retains ordered PCM segments through its existing Port.
+Native output and host admission have bounded queues; pressure or a two-second
+admission timeout stops the original use without waiting for storage. Input-Port
+stop still requires ordinary admission. PCM duration, raw source clocks, gaps,
+stop, drain and retention remain separate observations. Host loss never reopens
+the microphone. Windows Audio revision 3 and ALSA Audio revision 2 require ordinary
+component update; do not alias old descriptors or broaden accepted grants.
+`evals/scenarios/audio-recording.ts` proves the narrow Windows lifecycle using
+explicitly authorized local Realtek input, not gap-free sound, unattended Services,
+streaming ASR or macOS. Read the [recording implementation record](docs/CAPABILITY_COMPOSITION.md#24-task-scoped-continuous-recording)
+before extending it; reuse the current owners rather than adding a stream manager.
+
+Recording-to-ASR composition (2026-10-06): `bundles/audio-recording` connects one
+task-scoped recording to bounded asynchronous windows of existing finite ASR.
+Communication's `read_call` and `send_call` resolve only the caller's own admitted
+child Ports from frozen call provenance. They reuse Control read/subscription and
+stable input admission; no stream manager, journal or grant store is added.
+Waiting reads occupy ordinary Tool slots. Async native connections obtain admission
+through `context.receipt`, not by awaiting the final result. `next` carries bounded
+counters/cursors, never earlier PCM or cumulative transcripts. Source-ordered
+outputs preserve original ASR outcomes and gaps; backlog/failure requests one stop,
+and recovery never reopens capture or repeats uncertain inference. Finite segment
+recognition is not a stateful streaming recognizer or proof of cut-boundary quality.
+See [the composition record](docs/CAPABILITY_COMPOSITION.md#25-recording-to-finite-asr-composition)
+and the bundle README for current verification and limits.
+
+Audio activation compatibility blocker (2026-10-06): production delivery exposed
+that `openAssembly` intersects the development grant with currently supplied
+bindings before hashing Development's identity. Making already-authorized
+`windows-audio.devices` and `windows-audio.capture` available therefore changed
+`inspect_agent`/`build_agent` and invalidated two accepted agents. This is a
+generic authority/availability coupling, not an ASR failure. Do not fix it with
+binding aliases, historical rewrites or a profile reset. The user's Windows Audio
+selection is revision 3, temporarily disabled; settings, host permissions and the
+two original instances are retained, and both agents are available again. Enabling
+it again is blocked on the compatibility repair in Capability composition section
+25. Fresh-profile Windows IO and local ASR witnesses passed, but do not certify
+existing-agent upgrade compatibility. No uncertain inference was replayed.
+
+Binding compatibility follow-up (2026-10-06): Development delegation derives
+from the explicit saved ceiling, independently of transient supplier availability.
+Development retains immutable constructor inputs in existing Content/History;
+Installations verifies complete historical preparations before publishing exact
+implementations. Bindings owns current-name selection and full Target resolution;
+native calls, transfers and model requests retain their accepted Targets. Never
+fall back from an exact Target to a newer same-name implementation. Captured native
+Tool/model catalog observations preserve original instructions; host environment
+and native-format compatibility still require validation. Pre-capture adoption
+requires a bounded candidate reproducing the entire accepted Target, under the
+current ceiling. Component review includes indirect Development consumers.
+Read [the research and acceptance record](docs/BINDING_COMPATIBILITY_RESEARCH_2026_10_06.md)
+and Capability composition section 26. The controlled snapshot check passed 1,334
+tests with five skips; the isolated Windows predecessor/candidate witness passed
+activation and loss with exact retained preparations, conversations and grants.
+The compatible artifact was delivered to `C:\Berry`; Windows Audio revision 3
+is enabled and ready, and both original agents/instances remain available.
+No History rewrite, grant widening, real model call or microphone test occurred
+on the user's machine. Arbitrary code/resource migrations remain separate gates.
+
+Bounded model sessions (2026-10-06): SessionResource opens one provider-owned use;
+ModelResource still imposes no finite Tool or audio methods. The catalog projects
+a task-scoped duplex semantic Port, with explicit response commands from admitted
+sender calls. Existing Usage retains original session/message/source correlation,
+tariffs and complete response evidence; loss stays unknown and never reopens the
+provider. Native prompts retain their own frontmatter model/settings/tools and
+body instructions; the bounded SessionRoutine captures read_call/send_call as
+granted execution dependencies and delegates tools through Control. The optional
+OpenAI Realtime component uses its official SDK, text-only manual responses and
+bounded lifetime/queues. It occupies an ordinary Tool slot; commands and nested
+sessions need additional capacity. Read `components/openai-realtime/README.md`
+and Capability composition section 28 before extending it. Controlled local TLS
+evidence is not real-provider quality, audio attachment, autonomous inference or
+call UX acceptance. Default installations and the user's machine remain unchanged.
+The additive session format extension recognizes only the exact complete
+predecessor finite-language reference as supported captured guidance; restoring
+it must still reproduce the full accepted Target. Other format changes remain
+subject to explicit compatibility validation, never permissive text restoration.
+
+Gemini Live follow-up (2026-10-06): the optional `berry/gemini-live@1` component
+supplies `gemini-3.8-live` through the official Google SDK. Its bounded profile
+accepts explicit text and retains mono 24 kHz PCM with provider transcription in
+existing Content; it grants no microphone, playout or WebRTC attachment. Blocking
+function batches yield through the same Native/Control path. `metering: turn`
+keeps one Usage dispatch pending across admitted tool-result continuations;
+an abandoned turn remains unknown. The SDK worker owns setup/socket lifetime and
+close joins termination. Unsolicited resumption handles are not retained or used.
+The isolated live witness executed one declared tool and retained real speech,
+but Google's total counters exceeded their modality breakdown. Keep that original
+evidence unpriced and stop later dispatch under a configured threshold; do not
+guess missing modality prices. Read `components/gemini-live/README.md` and the
+follow-up in Capability composition section 28 for bounds, research, exact trial
+evidence and remaining media/call gates. Legacy recovery policy is not a machine law.
+
+Audio attachment follow-up (2026-10-06): WebRTC revision 2 adds the separately
+granted task-scoped `<installation>.open_audio` Tool. The resource's existing live
+map owns that connection; no Services record duplicates task lifetime. A model
+attachment resolves original source/model child calls from the sender's exact
+frozen invocation and checks the complete source Target. The connection owns
+one exclusive IO lease. Gemini revision 2 adds a separate YAML-declared `duplex`
+profile; original Gemini/OpenAI descriptors retain their identities. Explicit
+10–5,000 ms windows precede manual activity boundaries, with reauthorization
+after capture. Gaps retain partial packets and refuse before model dispatch or
+Usage. Final accounting precedes paced buffered playback; output loss never
+replays inference. Local lease release, native generation cut and transport
+termination remain separate facts. Read Streams and Capability composition
+section 28 plus both component READMEs before extending this profile. Controlled
+Chromium/native/SDK evidence does not qualify real audio-input model quality,
+physical IO, continuous low-latency audio, VAD, interruption or a call UI.
+
+Incremental audio follow-up (2026-10-06): Gemini revision 3 adds the separate YAML
+`stream` profile while preserving both earlier descriptors and their preference.
+The same explicit 10–5,000 ms activity now submits frames incrementally, with
+Usage admission before acquisition and the first SDK input. Interrupted input
+can already have effects: retain original partial/offending packets and unknown
+unfinished charges, never reuse the buffered profile's zero-dispatch claim.
+AudioAttachment owns the bounded output ring and conversion across chunk
+boundaries; provider event processing does not await playback. A same-event final
+completion survives output overflow and settles through existing Usage. SDK
+submission acknowledgments do not prove network drain or provider consumption.
+Read Streams, Model Catalog and the streaming record in Capability composition
+section 28. The version 2 isolated Chromium/native/SDK witness checks timing and
+waveforms; its buffered predecessor is a negative control. This does not qualify
+automatic VAD, open-ended listening, interruption/context repair, real model
+audio-input quality, physical devices, WAN/TURN or a shipped call composition.
+
+Continuous audio and Native composition (2026-10-06): Gemini revision 4 adds a
+separate YAML `live` profile. The three prior descriptors and preference remain
+exact. One finite listen command admits Usage before input; individually identified
+turn reports use its original receipt and tariff. Missing counters and the final
+unreported input tail remain unknown. Provider VAD owns interruption; AudioAttachment
+cuts/fences queued output while keeping input open. A cut is not remote hearing.
+Native SessionRoutine accepts an explicitly lent immediate-parent audio source
+from original invocation input, requires both Ports and read/send/cancel_call,
+and maps provider function cancellation only to its own actual children through
+Control. No cancellation rolls back effects; late observations remain in History.
+`bundles/audio-session` keeps prompts/tools in frontmatter and composes call and
+dictation uses without a new agent or call manager. Controlled Chromium/SDK
+interruption and non-call reuse passed. One real Gemini/WebRTC trial retained
+matching provider input/output transcripts and 37,441 output samples; regrading
+corrected a filename-based expected-phrase error without replaying inference.
+This proves the protocol path, not independent recognition quality, physical
+sound, WAN/TURN or OpenAI audio context repair. Read Capability composition's
+continuous-session record and the normative Model Catalog, Streams and Compositions.
+
+Relay qualification (2026-10-06): the isolated audio-attachment witness now
+requires a nominated relay-to-relay pair through its own local coturn process.
+Both peers need explicit ICE access; relay candidates cannot pair with remote
+mDNS host candidates. Never expose custody credentials or disable browser privacy
+to work around that boundary. WebRTC revision 3 retains failed task-use terminal
+observations and cleanup separately, with a new task binding identity and no
+old-Target alias. The call bundle preserves its primary error during cleanup.
+After relay loss, native concealment can continue until ICE failure or the finite
+input allowance ends; neither is immediate detection or proof of remote hearing.
+The grader preserves both outcomes and original unknown charges. Call interruption
+and dictation passed with independent decoded tones; loss ended the original use
+without replay. See Streams, the component README and Capability composition's
+relay qualification record. These are host-local UDP witnesses, not WAN/NAT,
+TCP/TLS, physical audio or packaged Windows acceptance. Earlier temporary live
+artifacts were lost on host restart; that real-provider result is historical,
+and paid inference was not repeated. New sealed evidence and source copies live
+under `node_modules/.cache/berry-audio-acceptance`.
+
+Browser audio participation (2026-10-06): the shared web client recognizes inert
+recorded audio invitations. RealtimeAudioChannel follows original Control output
+connections, verifies exact source Target/readiness and projects the owning
+composition Port. UI responses share the same bounded recorded-output resolver.
+The resource's existing connection owns one peer claim; claim precedes microphone
+permission, and another window cannot renegotiate the first participant. The
+conversation view owns BrowserAudio outside virtualized rows. Explicit activation,
+mute, end, view exit, logout and late permission cleanup retain local release,
+command admission and observed remote completion as distinct facts. No automatic
+reacquisition, signaling replay, provider selection or TURN credential exposure
+is introduced. Read Streams and Capability composition section 28 before extending
+this profile. The isolated actual-web-client witness passed two fake-device
+native WebRTC connections through ordinary account admission, mute/end/logout
+and inert restoration. Physical sound, client TURN provisioning, WAN, native
+mobile, real model recognition and Windows distribution remain separate gates.
+
+Client TURN follow-up (2026-10-07): WebRTC revision 4 adds an optional client ICE
+profile with a separate `webrtc-client:<installation>` Secrets destination. The
+existing connection reserves its original one-time peer claim before deriving
+coturn TURN REST credentials. Cancellation/closure fence publication; failed
+issuance closes that use. Issuer values and derived credentials stay outside
+History, observation and saved client preferences. Short relay credentials are
+bearer authority, not cryptographic call/IP binding or immediate allocation
+revocation. No automatic renewal, claim takeover or new manager is admitted.
+Absent client settings reproduce the exact captured revision-3 Tool Target.
+The user selected isolated local TURN only. UDP, wrong-key and relay-loss trials
+passed; TCP passed with coturn 4.18.0 while the old 4.5.2 attempts remain failures.
+Read Streams, the WebRTC README and Capability composition section 28 for original
+evidence and current host qualification; local relay success does not establish
+WAN/TLS, physical sound or native mobile acceptance.
+
+Windows WebRTC original qualification blocker (2026-10-07): the isolated packaged-client
+journey reaches normal account admission, but the published
+`@roamhq/wrtc-win32-x64@0.10.0` worker fails before media readiness. Independent
+diagnostics retained a fractional subnormal first Opus `clockRate` under Node
+24.21.0 and Node 22.23.3. A subsequent receiver query was valid, but querying the
+receiver first did not repair the worker. Do not guess 48,000, warm up by querying
+until a value looks valid, downgrade the user's runtime or claim the distribution
+build as media acceptance. The attempted receiver/profile adjustment was removed;
+Linux behavior and exact Targets remain unchanged. The scenario and original
+failed trials remain available. A qualified native build or separately accepted
+backend must precede Windows delivery; see Capability composition section 28.
+
+Windows WebRTC correction (2026-10-07): revision 5 backports LLVM #149521's
+complete x64 delay-load thunk and unwind record to the exact published native
+binary at distribution build time. Its first floating-point argument was saved
+inside the callee's shadow space; do not mask that ABI fault with codec defaults
+or warmup queries. Input/output SHA-256 pins and runtime verification refuse
+unqualified bytes. The corrected Windows digest changes implementation identity;
+non-Windows Targets remain exact, without old-Target aliases. Read
+`components/webrtc/native-windows.md` before changing this build path. The isolated
+manifest-pinned Windows journey passed first-call capabilities, native readiness,
+synthetic duplex RTP, mute/end and confirmed release. Original failures remain
+retained. Physical acoustics, WAN, macOS and native mobile are separate gates;
+the user's machine and default installations were not changed.
+
+Gemini-first long calls (2026-10-07): the user selected Gemini, calls up to 30
+minutes and isolated local TURN; OpenAI audio is outside this release. Gemini
+revision 5 adds the separate `conversation` descriptor, preserving its four
+predecessors and preference. The model use owns at most four planned GoAway
+checkpoint continuations with fresh exact-model authorization. Handles remain
+ephemeral; late old-generation proposals cannot execute. The Developer API has
+no supported consumed-input cursor: transition frames remain retained but omitted,
+and checkpoint context coverage stays unconfirmed. Unexpected loss never reopens
+or replays the use. Existing Usage separates reported costs, provisional amounts
+and reservations; an orderly covered tail permits later budgeted calls while
+actual cost remains unknown. Loss, malformed counters and pending receipts after
+restart remain uncovered. No invoice or hard spending cap is claimed.
+WebRTC revision 6 adds explicit `taskMaxSeconds`; omission keeps the predecessor
+Target. Content links already admitted audio segments through existing History.
+The same Gemini use owns at most eight asynchronous retention segments plus its
+current chunk, with a ten-second admission deadline including queue wait;
+capture never awaits storage. The first long controlled trial
+failed on an original source gap and remains retained. Short real-provider and
+controlled continuation witnesses passed; full-duration and physical acceptance
+are separate gates recorded in Capability composition section 28. The optional
+`bundles/gemini-call` keeps prompt/settings/tools in frontmatter and changes no
+default installation or saved permission ceiling. Read its README, Model Catalog
+and Streams before extending this profile.
+
+Finite agent launch (2026-10-07): a public finite agent whose exact prepared
+input contract accepts an empty invocation exposes Start through the existing
+Agents projection and idempotent startAgent request. It is not relabeled as a
+conversation; listing and returning to its retained view do not start work.
+Required-input agents retain their declared interfaces or explicit invocation.
+The Voice Call composition uses this path before the separate Connect audio
+action. Normal credential intake now includes the component-declared Gemini
+environment names; this does not bypass custody, repeat imports or alter reset's
+omission of environment credentials. Read Clients and the Gemini call README.
+
 ## Persistent language rule
+
+Mandatory client sign-in (2026-10-06): the user explicitly superseded optional
+account navigation. Before a verified human session, the shared client shows only
+account entry/recovery; it does not construct Conversation or observe machine
+contents. Main windows, independent windows and explicit destinations all follow
+this boundary. Logout immediately hides the workspace while preserving History,
+drafts, installed selections and ongoing machine work. The existing account owner
+projects bounded session verification; Secrets remains the sole credential owner.
+Read `composition/CLOUD_ACCOUNT.md` for expiration, resume and transport boundaries.
+The machine bearer is still a separate administrative capability; this client
+gate does not claim to replace server admission or local OS profile protection.
+Desktop evaluation profiles use a controlled account peer through normal account
+admission, never a shipped bypass. See `evals/README.md` for the mandatory-entry
+journey and its evidence limits.
 
 User reaffirmed on 2026-09-30: **all authored project content must be in English**,
 including application UI, agent prompts, metadata, errors, comments, examples,
@@ -277,6 +576,39 @@ gates. Detailed layouts and library choices are proposals, not delivered behavio
 or verified dependency compatibility. This direction supersedes the work-oriented
 navigation framing below without changing its retained-state guarantees.
 
+Client reading, installation and Cloud selection (2026-10-06): the first three
+UX stages use existing Conversation, Executions, Installations and State owners.
+See the [implementation and acceptance record](docs/CLIENT_UX_ARCHITECTURE.md#25-home-history-and-installation-research-before-implementation-2026-10-06),
+[History](docs/HISTORY.md#conversation-reading-windows-2026-10-06),
+[Bundles](docs/BUNDLES.md#client-inspection-and-reviewed-file-installation-2026-10-06)
+and [Account](composition/CLOUD_ACCOUNT.md). Client drafts/bookmarks follow machine
+identity across endpoint changes. Cloud selection retains origin-specific custody
+and requires sign-out/reopen; Dev Cloud is host loopback port 8788. Retained UI
+references stay inert on replay, including forwarded child publications. Frozen
+desktop sources must include the accepted native-format compatibility repair;
+current-checkout tests alone cannot establish compatibility of an older artifact.
+
+Local service follow-up (2026-10-05): ordinary local sites use normal browser
+loading for external fonts, CSS, scripts, media, APIs and workers; do not impose
+the generated-UI publication profiles on serve. Separate origins, scoped API
+admission and retained content remain authoritative. Services owns exact
+replace_service transitions: validate the complete new configuration, confirm
+the named predecessor's stop, then admit its successor with replaces provenance.
+Names and program bytes never identify a singleton. Separate copies keep their
+own port/data and lifetime. Builder cleanup follows each resource's purpose;
+temporary probes use restore:false and explicit confirmed cleanup, while delivery
+and unrelated user services remain. Terminal service observations remove their
+taskbar/dock views without deleting History or inventing another lifecycle store.
+Unknown termination stays visible. See docs/WEB_RUNTIME.md and the isolated
+evals/scenarios/local-services.ts witness; model cleanup quality is distinct from
+the controlled mechanism/UI checks. Preserve editable project sources and data
+after publication; immutable Content is not a reason to delete the project.
+The delivery classifier sends invented source-deletion requirements back to the
+observer; model-feedback version 10 contrasts that case with a real leftover
+temporary service. An available hosting owner publishes its current Tool catalog
+independently of the initial capability list; saved permissions and accepted
+preparations remain the authority for use.
+
 Client shell implementation (2026-10-05): Home now launches installed agents and
 shows recent retained instances; History, Tools and Scheduled are separate user
 destinations. The bottom taskbar presents exact open instances and standalone
@@ -309,12 +641,27 @@ The isolated configured-agents Windows witness uses no provider credentials and
 verifies Home, All agents, original setup details and removal across restart
 without creating an instance. This is distinct from the prepared-agent journey.
 
+Taskbar hierarchy (2026-10-06): Home is followed immediately by open views; Agents,
+History and Settings are anchored at the bottom of side rails or the trailing end
+of horizontal rails. Open views scroll inside the bar on all window sizes; there
+is no All open/Open chooser. Notifications use a separate circular button beside
+the navigation and an overlay that preserves the selected view and draft. Its
+unread dot projects undismissed entries from the existing notification feed;
+opening the panel does not dismiss them. Closing a view remains distinct from
+stopping activity; History and Tools retain closed activity. This supersedes
+the earlier chooser layout without adding a store or execution owner.
+The version 5 isolated Windows navigation witness passed on the complete build,
+then differential delivery to `C:\Berry` retained both current conversation
+identities and installation selections. The UX execution record includes exact
+artifacts, the unrelated Terminal Bench architecture-check failure, and the
+delivery shutdown correction; do not claim a completely green common check.
+
 Taskbar placement (2026-10-05): Settings → General → Taskbar position offers
 Left, Bottom, Top and Right, with Bottom as the initial preference. The choice
 uses existing client storage and does not change machine configuration, open
 instances or drafts. Side placements are vertical; top/bottom are horizontal.
 Keep the same content subtree while changing layout. Available taskbar space
-limits visible entries; the existing chooser retains access to every open view.
+constrains the scrollable view region; every open view remains directly reachable.
 Narrow layouts retain all four placement choices.
 
 Public agent manifests (2026-10-04): `manifest.yaml` owns a bundle's optional
@@ -407,6 +754,21 @@ own only genuinely different payment/custody/transport primitives. Read
 `composition/CLOUD_ACCOUNT.md` and the private universal-account research for
 implemented scope and acceptance limits. A shared mobile build is not proof of
 independent mobile authentication or storefront payment acceptance.
+
+Account UX follow-up (2026-10-06): the final taskbar control is a round account
+avatar, with Settings and explicit account/sign-out actions in its quick dialog.
+Account is a shared destination; Workspace owns one observation for the avatar
+and page. Keep the legacy strawberry asset and welcome headline while retaining
+the current machine State/Secrets and Cloud session owners. Email signup,
+verification instructions, reset requests and login have separate presentation
+steps. Google/Apple controls remain explicitly unavailable until server provider
+configuration and the platform return transport are implemented and verified.
+The account channel's transient feedback is separate from its connection phase;
+an in-flight fresh login must not replace the form with saved-connection recovery.
+Logout uncertainty stays recoverable and cannot delete local history or drafts.
+Read docs/ACCOUNT_UX_RESEARCH_2026_10_06.md and the UX architecture follow-up before
+extending these paths. A controlled HTTP peer is not real-provider authentication
+or proof of inbox delivery.
 
 Account mail settings (2026-10-06): an issued mailbox belongs to the account;
 machines receive explicit Read/Send access and agents retain ordinary machine
@@ -2451,6 +2813,8 @@ Changes to their allowed dependencies belong in `scripts/arch-check.ts`.
 | `bundles/decisions/` | Code compositions for classifier-led routing, bounded verification, and dynamic evidence selection. |
 | `bundles/revision/` | Portable body-code example: generation, classification, a reusable structured-input JS routine, and final generation. |
 | `bundles/workspace/` | Native project inspection, editing and verification routine. |
+| `bundles/workspace-verify/` | Multi-routine evaluation agents around the unchanged workspace routine: a chain with an observer in a separate context and one repair (`workspace-verify`, `-jev`); a checklist of the task's requirements observed item by item with up to two repairs (`workspace-checklist`); and the routed agent (`workspace-routed`), whose repair policy three Jev classifications of the task select and whose arbiter confirms a defect only where the task's words fix the point, judging the observer's finding against the readings the work recorded (`list_decisions`, `arbitrate_reading`). Selected by `assemblies/workspace-*.yaml` for benchmark comparison; no product assembly uses them. |
+| `evals/scenarios/task-labels.ts`, `evals/scenarios/arbiter-readings.ts` | Live checks of the routed agent's routines against fixtures in `evals/fixtures/`: the three task classifications against one reader's hand labels, and the decisions-and-arbiter repair gate against recorded observer findings; task and trial texts stay untracked and arrive as `--input`. |
 | `bundles/compaction/` | A plain text summary routine used by declared compaction policies. |
 | `bundles/loading/` | A model routine read by address and reused through its permitted code interface. |
 | `bundles/agent-builder/` | Development conversation, a native develop -> verify -> evaluate loop whose accepted decision installs the candidate, and the deterministic continuation code (`resume`, `handoff`, `continue_development`) that carries checkpoints to the position they name. |
@@ -2467,7 +2831,7 @@ Changes to their allowed dependencies belong in `scripts/arch-check.ts`.
 | `clients/app/src/views.ts` | Client-local closed-view preferences; opening and closing presentation never owns execution, service intent or installed membership. |
 | `clients/desktop/` | Electron window, tray, credential custody, native backend lifecycle and desktop packaging. |
 | `tests/`, `scripts/` | Failure witnesses, cross-component tests, bounded test runner, and dependency checks. |
-| `bench/terminal-bench/` | Harbor installed-agent adapter, frozen source/runtime preparation and Terminal-Bench 2.1 runs over the ordinary workspace composition. Dataset, cache and results stay untracked; legacy is not a dependency. |
+| `bench/terminal-bench/` | Harbor installed-agent adapter, frozen source/runtime preparation and Terminal-Bench 2.1 runs over a selected workspace assembly; `compare.sh` interleaves assemblies and `compare.py` reports rewards, time, cost and reference access. Dataset, cache and results stay untracked; legacy is not a dependency. |
 | `utils/` | Object shape checks, deterministic string ordering, strict YAML parsing and bounded text substitution; no machine state or domain policy. |
 | `berry/` | Protected legacy reference, including its existing clients and cloud submodule. |
 | `README.md`, root toolchain | Working commands and strict Node/TypeScript checks. |

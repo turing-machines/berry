@@ -1,27 +1,13 @@
 import {useEffect, useRef, useState} from 'react'
-import {Text, TextInput, View} from 'react-native'
-import type {Api} from '../../../shared/api.ts'
-import type {MailSettings} from '../../../shared/mail.ts'
-import type {Json} from '../../../../machine/memory/value.ts'
+import {ScrollView, Text, TextInput, View} from 'react-native'
 import type {Environment} from '../platform/contracts.ts'
-import {useResource} from '../resource.ts'
+import type {AccountController, Offer} from '../account.ts'
 import {useTheme} from '../theme.tsx'
 import {Payment, supportsPayment, type PaymentDetails} from '../platform/payment'
 import {Button} from './button.tsx'
+import {Details} from './collection.tsx'
 import {AccountMail} from './account-mail.tsx'
-
-type Purchase = {id: string; product: string; kind: string; offerRevision: string; phase: string; blocking: boolean; cancelRequested: boolean;
-  fulfillment: {state: string} | null}
-type Offer = {product: string; revision: string; offer: {kind: string; name: string; price: {amountMinor: string; currency: string; intervalMonths: number} | null;
-  grants: {meter: string; amount: string}[]}}
-type Account = {contract: 'berry-cloud-account-v1'; origin: string; phase: string; message: string; busy: boolean; email?: string | null;
-  verifiedAt?: string | null; profile?: {name: string; email: string} | null;
-  quotas?: {unit: string; available: string; reserved: string; charged: string}[];
-  models?: {available: number; applied: number; reopenRequired: boolean};
-  periods?: {offerRevision: string; startsAt: string; endsAt: string}[];
-  catalog?: {offers: Offer[]; meters: Record<string, {unit: string}>; checkout: {offerRevision: string; priceId: string}[]; next: string | null} | null;
-  billing?: {mode: string | null; embedded?: boolean; purchases: Purchase[]} | null;
-  pendingPurchase?: {id: string; priceId: string} | null; mail?: MailSettings | null}
+import {AccountSettings} from './cloud-server.tsx'
 
 function price(offer: Offer['offer']) {
   if (!offer.price) return 'Free'
@@ -32,72 +18,41 @@ function price(offer: Offer['offer']) {
 }
 
 /** One account screen for all clients. The authenticated transport owns sessions. */
-export function CloudAccount({api, environment, apply}: {api: Api; environment: Pick<Environment, 'identity'>; apply?(): Promise<void>}) {
-  const {color} = useTheme(), observation = useResource<Account>(api, 'account', true)
-  const [mode, setMode] = useState<'signin' | 'signup' | 'reset'>('signin')
-  const [email, setEmail] = useState(''), [password, setPassword] = useState(''), [name, setName] = useState('')
-  const [working, setWorking] = useState(false), [error, setError] = useState(''), [payment, setPayment] = useState<PaymentDetails>()
-  const value = observation.value, connected = value?.phase === 'connected', disabled = working || !observation.connected || !!value?.busy
+export function CloudAccount({account, environment, apply}: {account: AccountController; environment: Pick<Environment, 'identity'>;
+  apply?(): Promise<void>; secrets(): void}) {
+  const {color} = useTheme(), {value, act, disabled} = account
+  const connected = value?.phase === 'connected'
+  const [name, setName] = useState(''), [error, setError] = useState(''), [payment, setPayment] = useState<PaymentDetails>()
   const alive = useRef(true)
-  const polling = useRef({scope: '', attempts: 0})
   useEffect(() => {alive.current = true; return () => {alive.current = false}}, [])
-  const act = async (input: Json) => {
-    setWorking(true); setError('')
-    try {return await api.resource('account', AbortSignal.timeout(60000), input)}
-    catch {if (alive.current) setError('The action was not confirmed. Refresh to inspect the saved account before trying again.')}
-    finally {if (alive.current) setWorking(false)}
-  }
   useEffect(() => {if (value?.profile) setName(value.profile.name)}, [value?.profile?.name])
-  useEffect(() => {if (value?.email) setEmail(value.email)}, [value?.email])
-  useEffect(() => {
-    if (!value || !['saved', 'connected'].includes(value.phase)) return
-    if (value.phase === 'saved') {void act({action: 'refresh'}); return}
-    const pending = value.billing?.purchases.some(item => ['prepared', 'uncertain'].includes(item.phase) || item.phase === 'complete' && item.fulfillment?.state === 'pending')
-    if (!pending) return
-    const scope = value.billing!.purchases.map(item => `${item.id}/${item.phase}/${item.fulfillment?.state ?? ''}`).join(',')
-    if (polling.current.scope !== scope) polling.current = {scope, attempts: 0}
-    if (polling.current.attempts >= 12) return
-    const timer = setTimeout(() => {polling.current.attempts++; void act({action: 'refresh'})}, 5000)
-    return () => clearTimeout(timer)
-  }, [value?.phase, value?.verifiedAt])
-  useEffect(() => {if (!connected || !observation.connected) setPayment(undefined)}, [connected, observation.connected])
+  useEffect(() => {if (!connected || !account.connected) setPayment(undefined)}, [connected, account.connected])
   const field = (label: string, current: string, change: (value: string) => void, secret = false) => <View style={{gap: 6}}>
     <Text style={{color: color.secondary}}>{label}</Text>
     <TextInput accessibilityLabel={label} value={current} onChangeText={change} secureTextEntry={secret} autoCapitalize="none" autoCorrect={false}
-      autoComplete={secret ? mode === 'signup' ? 'new-password' : 'current-password' : label === 'Email' ? 'email' : 'name'}
+      autoComplete="name" editable={!disabled} maxLength={128}
       style={{padding: 12, borderWidth: 1, borderColor: color.border, borderRadius: 10, color: color.ink, backgroundColor: color.surface}} />
   </View>
-  return <View style={{gap: 16, maxWidth: 760, width: '100%'}}>
+  return <AccountSettings account={account} apply={apply}><ScrollView style={{flex: 1}} keyboardShouldPersistTaps="handled" contentContainerStyle={{padding: 24, paddingTop: 56, alignItems: 'center'}}>
+    <View style={{gap: 20, maxWidth: 680, width: '100%'}}>
     <Text accessibilityRole="header" style={{color: color.ink, fontSize: 24, fontWeight: '600'}}>Berry Account</Text>
-    <Text style={{color: color.secondary}}>Your account, plans and allowances for local and hosted machines.</Text>
+    <Text style={{color: color.secondary}}>Your profile, plan and usage, in one place.</Text>
     {!value ? <Text style={{color: color.secondary}}>Loading account…</Text> : <>
-      <Text accessibilityLiveRegion="polite" style={{color: color.ink}}>{value.message}</Text>
-      {!observation.connected && <Text style={{color: color.danger}}>Connection lost. These are the last received account details.</Text>}
-      {!!value.verifiedAt && <Text style={{color: color.secondary}}>Last verified: {new Date(value.verifiedAt).toLocaleString()}</Text>}
-      {['signed-out', 'expired'].includes(value.phase) && <>
-        <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>
-          <Button label="Sign in" selected={mode === 'signin'} onPress={() => setMode('signin')} />
-          <Button label="Create account" selected={mode === 'signup'} onPress={() => setMode('signup')} />
-        </View>
-        {mode === 'signup' && field('Name', name, setName)}
-        {field('Email', email, setEmail)}
-        {mode !== 'reset' && field('Password', password, setPassword, true)}
-        <Button label={mode === 'signup' ? 'Create Berry account' : mode === 'reset' ? 'Send reset email' : 'Sign in to Berry'} primary disabled={disabled}
-          onPress={() => {const input = {action: mode, email, ...(mode !== 'reset' ? {password} : {}), ...(mode === 'signup' ? {name} : {})}; setPassword(''); void act(input)}} />
-        <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>
-          <Button label="Forgot password" disabled={disabled} onPress={() => setMode('reset')} />
-          <Button label="Resend verification email" disabled={disabled || !email} onPress={() => {void act({action: 'verify', email})}} />
-        </View>
-        <Text style={{color: color.secondary}}>Signing in connects this local machine. It does not create a hosted machine.</Text>
-      </>}
-      {['saved', 'pending', 'disconnecting'].includes(value.phase) && <Button label={value.phase === 'disconnecting' ? 'Finish signing out' : 'Resume account connection'} disabled={disabled} onPress={() => {void act({action: 'resume'})}} />}
+      {(!connected || value.feedback === 'error') && <View style={{padding: 16, borderRadius: 14, gap: 12, backgroundColor: color.fill}}>
+        <Text accessibilityLiveRegion="polite" style={{color: value.feedback === 'error' ? color.danger : color.ink}}>{value.message}</Text>
+        {['saved', 'pending', 'disconnecting'].includes(value.phase) && <Button label={value.phase === 'disconnecting' ? 'Finish signing out' : 'Resume account connection'}
+          primary disabled={disabled} onPress={() => {void act({action: 'resume'})}} />}
+        {value.phase === 'unavailable' && <Button label="Retry connection" disabled={disabled} onPress={() => {void act({action: 'session'})}} />}
+      </View>}
+      {!account.connected && <Text accessibilityRole="alert" style={{color: color.danger}}>Connection lost. These are the last received account details.</Text>}
       {connected && <>
-        <Text selectable style={{color: color.ink}}>{value.profile?.email ?? value.email}</Text>
+        <Text selectable style={{color: color.secondary}}>{value.profile?.email ?? value.email}</Text>
         {field('Profile name', name, setName)}
         <Button label="Save profile" disabled={disabled || name === value.profile?.name} onPress={() => {void act({action: 'profile', name})}} />
-        <AccountMail account={{value, act, disabled}} identity={environment.identity} />
-        <Text accessibilityRole="header" style={{color: color.ink, fontSize: 20}}>Usage and allowances</Text>
-        {value.quotas?.map((item, index) => <Text key={index} style={{color: color.ink}}>{item.available} {item.unit} available · {item.charged} used · {item.reserved} reserved</Text>)}
+        <AccountMail account={account} identity={environment.identity} />
+        <Text accessibilityRole="header" style={{color: color.ink, fontSize: 20, fontWeight: '600'}}>Usage</Text>
+        {!value.quotas?.length && <Text style={{color: color.secondary}}>No active allowance yet. Refresh or check your plan below.</Text>}
+        {value.quotas?.map((item, index) => <Text key={index} style={{color: color.ink}}>{BigInt(item.available).toLocaleString()} {item.unit} available · {BigInt(item.charged).toLocaleString()} used · {BigInt(item.reserved).toLocaleString()} reserved</Text>)}
         <Button label="Refresh account" disabled={disabled} onPress={() => {void act({action: 'refresh'})}} />
         <Text accessibilityRole="header" style={{color: color.ink, fontSize: 20}}>Plans and add-ons</Text>
         {value.billing?.mode === 'test' && <Text style={{color: color.secondary}}>Test payments. No real payment is collected.</Text>}
@@ -127,6 +82,8 @@ export function CloudAccount({api, environment, apply}: {api: Api; environment: 
           {purchase.blocking && !['complete', 'manual'].includes(purchase.phase) && !purchase.cancelRequested && <Button label="Cancel purchase" disabled={disabled} onPress={() => {setPayment(undefined); void act({action: 'cancel-checkout', id: purchase.id})}} />}
         </View>)}
         {!!payment && <><Payment details={payment} complete={() => {setPayment(undefined); void act({action: 'refresh'})}} /><Button label="Close payment" onPress={() => setPayment(undefined)} /></>}
+        <Details label="Connection details">
+        {!!value.verifiedAt && <Text style={{color: color.secondary}}>Last verified: {new Date(value.verifiedAt).toLocaleString()}</Text>}
         {!!value.models?.reopenRequired && !!apply && <>
           <Text style={{color: color.secondary}}>Allow this machine to use the {value.models.available} available Berry Cloud models for new work using your account allowance. Existing conversations keep their original connections.</Text>
           <Button label="Apply Cloud models" disabled={disabled} onPress={() => {void (async () => {
@@ -139,9 +96,11 @@ export function CloudAccount({api, environment, apply}: {api: Api; environment: 
         </>}
         <Button label="Refresh available models" disabled={disabled} onPress={() => {void act({action: 'models'})}} />
         <Button label="Renew machine access" disabled={disabled} onPress={() => {void act({action: 'rotate'})}} />
+        </Details>
       </>}
-      {!['signed-out', 'unavailable'].includes(value.phase) && <Button label="Sign out" disabled={disabled} onPress={() => {setPayment(undefined); void act({action: 'disconnect'})}} />}
+      {value.phase !== 'signed-out' && <Button label="Sign out" disabled={disabled} onPress={() => {setPayment(undefined); void act({action: 'disconnect'})}} />}
     </>}
-    {!!error && <Text accessibilityRole="alert" style={{color: color.danger}}>{error}</Text>}
-  </View>
+    {!!(error || account.error) && <Text accessibilityRole="alert" style={{color: color.danger}}>{error || account.error}</Text>}
+    </View>
+  </ScrollView></AccountSettings>
 }

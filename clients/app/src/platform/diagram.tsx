@@ -1,0 +1,61 @@
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react'
+import {diagramDocument} from '../diagram.ts'
+import {useTheme} from '../theme.tsx'
+import {setStringAsync} from './clipboard.ts'
+import {Dialog} from './dialog'
+import {diagramScript} from '../generated/diagram-assets.ts'
+
+function Preview({source, expanded = false, dismiss}: {source: string; expanded?: boolean; dismiss?: () => void}) {
+  const {scheme, color} = useTheme(), frame = useRef<HTMLIFrameElement>(null)
+  const host = useRef<HTMLDivElement>(null), [visible, setVisible] = useState(expanded)
+  const channel = useMemo(() => crypto.randomUUID(), [source, scheme])
+  const [document, setDocument] = useState(''), [height, setHeight] = useState(280), [error, setError] = useState('')
+  useEffect(() => {
+    if (visible) return
+    const observer = new IntersectionObserver(entries => {if (entries.some(entry => entry.isIntersecting)) setVisible(true)}, {rootMargin: '200px'})
+    if (host.current) observer.observe(host.current)
+    return () => observer.disconnect()
+  }, [visible])
+  useEffect(() => {
+    if (!visible) return
+    let active = true
+    setDocument(''); setError('')
+    const receive = (event: MessageEvent) => {
+      if (event.source !== frame.current?.contentWindow || event.data?.channel !== channel) return
+      if (event.data.status === 'dismiss') {dismiss?.(); return}
+      if (event.data.status === 'reading') {frame.current?.dispatchEvent(new Event('berry:reading', {bubbles: true})); return}
+      if (event.data.status !== 'ready' && event.data.status !== 'error') return
+      clearTimeout(timeout)
+      if (typeof event.data.height === 'number' && Number.isFinite(event.data.height)) setHeight(Math.max(160, Math.min(560, event.data.height)))
+    }
+    window.addEventListener('message', receive)
+    const timeout = setTimeout(() => {if (active) {setDocument(''); setError('The diagram took too long to draw. Its source is available.')}}, 15000)
+    try {
+      setDocument(diagramDocument(source, scheme === 'dark', channel, color, {url: new URL(diagramScript, window.location.origin).href}))
+    } catch {
+      clearTimeout(timeout)
+      if (active) setError('This diagram cannot be previewed. Its complete source is available.')
+    }
+    return () => {active = false; clearTimeout(timeout); window.removeEventListener('message', receive)}
+  }, [source, scheme, channel, visible, color, dismiss])
+  if (error) return <p role="status" style={{padding: 16}}>{error}</p>
+  return <div ref={host} style={{minHeight: 160}}>{document ? <iframe ref={frame} title="Mermaid diagram" sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={document}
+    style={{display: 'block', border: 0, width: '100%', height: expanded ? 'min(65dvh, 720px)' : height}} /> : <p role="status" style={{padding: 16}}>Drawing diagram…</p>}</div>
+}
+
+export function Diagram({source, complete}: {source: string; complete: boolean}) {
+  const {color} = useTheme(), [showSource, setShowSource] = useState(false), [expanded, setExpanded] = useState(false), [message, setMessage] = useState('')
+  const dismiss = useCallback(() => setExpanded(false), [])
+  const button = {minHeight: 44, padding: '0 12px', font: 'inherit', fontSize: 12, background: 'none', border: 0, cursor: 'pointer', color: color.secondary}
+  return <figure aria-label="Mermaid diagram" style={{margin: '12px 0', border: `1px solid ${color.border}`, borderRadius: 12, overflow: 'hidden', background: color.fill}}>
+    <figcaption style={{display: 'flex', flexWrap: 'wrap', alignItems: 'center', padding: '0 6px 0 14px', gap: 4, color: color.secondary, fontSize: 12}}>
+      <span style={{flex: 1}}>Diagram</span><span role="status">{message}</span>
+      <button type="button" style={button} aria-pressed={showSource} onClick={() => setShowSource(!showSource)}>{showSource ? 'Diagram' : 'Source'}</button>
+      <button type="button" style={button} aria-label="Copy diagram source" onClick={() => {void setStringAsync(source).then(ok => setMessage(ok ? 'Copied' : 'Select the source to copy it.')).catch(() => setMessage('Select the source to copy it.'))}}>Copy</button>
+      {complete && <button type="button" style={button} aria-label="Expand diagram" onClick={() => setExpanded(true)}>Expand</button>}
+    </figcaption>
+    {showSource || !complete ? <><pre tabIndex={0} aria-label="Mermaid source" style={{padding: 14, margin: 0, overflowX: 'auto', fontSize: 13, lineHeight: 1.6}}><code>{source}</code></pre>
+      {!complete && <p role="status" style={{padding: '0 14px', fontSize: 12}}>The diagram will appear when its code block is complete.</p>}</> : <Preview source={source} />}
+    {expanded && <Dialog title="Diagram" wide close={dismiss}><Preview source={source} expanded dismiss={dismiss} /></Dialog>}
+  </figure>
+}

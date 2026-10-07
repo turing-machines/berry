@@ -32,7 +32,7 @@ await new Promise<void>(resolve => reservation.close(() => resolve()))
 const cancellation = new AbortController()
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => cancellation.abort())
 const launch = () => spawn(process.execPath, ['scripts/dev.ts', instance], {cwd: source, stdio: ['ignore', 'pipe', 'pipe'],
-  env: {...process.env, BERRY_CLOUD_DEV_STRIPE: '', BERRY_CLOUD_DEV_PORT: String(address.port)}})
+  env: {...process.env, BERRY_CLOUD_DEV_STRIPE: '', BERRY_CLOUD_DEV_PORT: String(address.port), BERRY_CLOUD_DEV_EMAIL_VERIFICATION: 'manual'}})
 let child = launch()
 let diagnostics = '', overflow = false
 const retain = (bytes: Buffer) => {

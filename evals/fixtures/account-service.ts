@@ -8,13 +8,14 @@ export async function accountService() {
   const accountId = randomUUID(), subject = randomUUID(), email = 'person@example.invalid'
   const mail = new MailDirectoryPeer(accountId)
   const state = {name: '', password: '', registered: false, verified: false, session: '', key: '', enrollment: null as Record<string, unknown> | null,
-    verification: '', reset: '', dropLogout: false, sessionExpiresAt: new Date(Date.now() + 86400000).toISOString(),
+    verification: '', reset: '', dropLogout: false, unavailable: '', sessionExpiresAt: new Date(Date.now() + 86400000).toISOString(),
     signups: 0, signins: 0, logouts: 0, rotations: 0, hosted: 0, errors: [] as string[]}
   const server = createServer((request, response) => {void (async () => {
     const url = new URL(request.url!, 'http://127.0.0.1'), chunks = await Array.fromAsync(request)
     const input = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {}
     const bearer = request.headers.authorization?.slice(7)
     const reply = (body: unknown, status = 200) => {response.writeHead(status, {'content-type': 'application/json'}); response.end(JSON.stringify(body))}
+    if (url.pathname === state.unavailable) {reply({}, 503); return}
     const user = () => ({id: subject, email, name: state.name, emailVerified: state.verified})
     const session = () => !!state.session && bearer === state.session
     const device = () => !!state.session && bearer === state.key
@@ -50,6 +51,13 @@ export async function accountService() {
     if (url.pathname === '/api/device/models') {
       if (!device()) {reply({}, 401); return}
       reply({contract: 'berry-cloud-models-v1', enrollmentId: state.enrollment!.id, accountId, observedAt: new Date().toISOString(), models: []}); return
+    }
+    if (url.pathname === '/api/device/mailboxes') {
+      if (!device()) {reply({}, 401); return}
+      // Desktop account journeys do not dispatch mail. Keep discovery explicit
+      // across restart instead of failing this optional component with a 401.
+      reply({contract: 'berry-cloud-mail-v1', enrollmentId: state.enrollment!.id, accountId,
+        delivery: 'not-connected', mailboxes: [], profiles: []}); return
     }
     if (!session()) {reply({}, 401); return}
     if (url.pathname.startsWith('/api/mailboxes') || url.pathname === '/api/machines') {

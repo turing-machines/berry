@@ -7,12 +7,13 @@ import {History} from '../machine/history/history.ts'
 import {State} from '../machine/history/state.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {Usage} from '../machine/usage.ts'
-import {modelCost, addUSD, atLeastUSD} from '../machine/models/cost.ts'
+import {modelCost, addUSD, atLeastUSD, sessionReserve} from '../machine/models/cost.ts'
 import {ModelCatalog} from '../machine/models/catalog.ts'
 import {describeModels} from '../composition/models.ts'
 import type {Tool} from '../machine/control/tool.ts'
 import type {TranscriptionDescriptor} from '../machine/models/descriptor.ts'
 import {address} from '../machine/memory/value.ts'
+import {geminiLiveDescriptor} from '../components/gemini-live/component.ts'
 
 const catalog = describeModels([new OpenRouterComponent(), new AnthropicComponent()])
 const descriptor = catalog.models.find(d => d.connection === 'openrouter-gpt-6-luna')!
@@ -25,6 +26,158 @@ const audio: TranscriptionDescriptor = {connection: 'controlled.audio', provider
   settings: {type: 'object', properties: {}, additionalProperties: false}, defaults: {},
   pricing: [{quantity: 'audio_seconds', unit: 'second', currency: 'USD', amount: '0.006'}],
   source: 'Controlled audio tariff, not a provider offer', observed_at: '2026-10-05'}
+
+test('conservative sessions retain unknown costs while reservations bound subsequent admission across restart', async t => {
+  const store = new MemoryStore(), history = await History.open(store, () => 'reserved-usage'), state = new State(history)
+  t.after(() => history.close())
+  const usage = new Usage(state, 0, '1'), profile = geminiLiveDescriptor('gemini-live', 'conversation')
+  assert.equal(sessionReserve(profile), '0.417792')
+  const evidence = {usage: {prompt_tokens: 1275, completion_tokens: 142,
+    prompt_tokens_details: {audio_tokens: 388, unclassified_tokens: 102},
+    completion_tokens_details: {audio_tokens: 51, unclassified_tokens: 4}}, metadata: {original: 'unchanged'}}
+  const run = (id: string, owner = usage) => owner.bind(profile, {definition: operation.definition, execute: async () => {
+    assert.equal((await owner.read() as any).pending, 1)
+    assert.equal(await owner.observe(profile, id, 'turn:1', {isError: false, content: evidence}), true)
+    await owner.observe(profile, id, 'turn:1', {isError: false, content: evidence})
+    return {isError: false, content: {status: 'closed', usage: null}}
+  }}).execute({}, call(id))
+  assert.equal((await run('first')).isError, false)
+  const first = await usage.read() as any
+  assert.equal(first.usd, '0'); assert.equal(first.provisional_usd, '0.423321')
+  assert.equal(first.reserved_usd, '0'); assert.equal(first.unknown, 1); assert.equal(first.uncovered, 0); assert.equal(first.stopped, false)
+  const held = (await state.get('model-usage', address('first'))).value as any
+  assert.deepEqual(held.observations[0].evidence, evidence); assert.equal(held.observations.length, 1)
+  assert.equal(held.observations[0].cost.usd, null); assert.equal(held.cost.usd, null)
+  const restored = await History.open(new MemoryStore(await Array.fromAsync(store.read())), () => 'unused')
+  t.after(() => restored.close())
+  const reopened = new Usage(new State(restored), 0, '1')
+  assert.deepEqual(await reopened.read(), first)
+  assert.equal((await run('second', reopened)).isError, false)
+  const refused = await run('third', reopened)
+  assert.equal(refused.isError, true)
+  assert.match(JSON.stringify(refused), /reservation/)
+  const final = await reopened.read() as any
+  assert.equal(final.completed, 2); assert.equal(final.unknown, 2); assert.equal(final.uncovered, 0)
+  assert.equal(final.provisional_usd, '0.846642')
+})
+
+test('a conservative reservation never covers lost work or an exceeded catalog capacity', async t => {
+  for (const loss of [true, false]) await t.test(loss ? 'loss' : 'violated capacity', async t => {
+    const history = await History.open(new MemoryStore(), () => 'uncertain'), state = new State(history)
+    t.after(() => history.close())
+    const usage = new Usage(state, 0, '10'), profile = geminiLiveDescriptor('gemini-live', 'conversation')
+    const running = usage.bind(profile, {definition: operation.definition, execute: async () => {
+      if (loss) throw new Error('Lost after input')
+      assert.equal(await usage.observe(profile, 'original', 'turn:1', {isError: false,
+        content: {usage: {prompt_tokens: 999999, completion_tokens: 10, prompt_tokens_details: {unclassified_tokens: 1}}}}), false)
+      return {isError: false, content: {status: 'closed', usage: null}}
+    }}).execute({}, call('original'))
+    if (loss) await assert.rejects(running, /Lost/)
+    else await running
+    const observed = await usage.read() as any
+    assert.equal(observed.unknown, 1); assert.equal(observed.uncovered, 1); assert.equal(observed.stopped, true)
+    let replayed = false
+    const denied = await usage.bind(profile, {definition: operation.definition, execute: async () => {replayed = true; return response}}).execute({}, call('next'))
+    assert.equal(denied.isError, true); assert.equal(replayed, false)
+  })
+})
+
+test('parallel sessions reserve capacity before dispatch and a restart leaves pending reserves uncovered', async t => {
+  const store = new MemoryStore(), history = await History.open(store, () => 'parallel-reservations'), state = new State(history)
+  t.after(() => history.close())
+  const usage = new Usage(state, 0, '0.7'), profile = geminiLiveDescriptor('gemini-live', 'conversation')
+  const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>()
+  let dispatched = 0
+  const bound = usage.bind(profile, {definition: operation.definition, execute: async () => {
+    dispatched++; entered.resolve(); await finish.promise
+    return {isError: false, content: {status: 'closed', usage: null}}
+  }})
+  const first = bound.execute({}, call('first'))
+  await entered.promise
+  const rest = await Promise.all(['second', 'third'].map(id => bound.execute({}, call(id))))
+  assert.ok(rest.every(result => result.isError)); assert.equal(dispatched, 1)
+  const active = await usage.read() as any
+  assert.equal(active.reserved_usd, '0.417792'); assert.equal(active.unknown, 0); assert.equal(active.pending, 1)
+  const restored = await History.open(new MemoryStore(await Array.fromAsync(store.read())), () => 'unused')
+  t.after(() => restored.close())
+  const lost = await new Usage(new State(restored), 0, '0.7').read() as any
+  assert.equal(lost.reserved_usd, active.reserved_usd); assert.equal(lost.uncovered, 1); assert.equal(lost.stopped, true)
+  finish.resolve(); await first
+  const ended = await usage.read() as any
+  assert.equal(ended.reserved_usd, '0'); assert.equal(ended.provisional_usd, active.reserved_usd)
+  assert.equal(ended.unknown, 1); assert.equal(ended.uncovered, 0)
+})
+
+test('priced counters exceeding a session capacity remain uncovered even below its monetary reserve', async t => {
+  const history = await History.open(new MemoryStore(), () => 'capacity'), state = new State(history)
+  t.after(() => history.close())
+  const usage = new Usage(state, 0, '10'), profile = geminiLiveDescriptor('gemini-live', 'conversation')
+  await usage.bind(profile, {definition: operation.definition, execute: async () => {
+    const result = {isError: false, content: {usage: {prompt_tokens: 200000, completion_tokens: 0,
+      prompt_tokens_details: {audio_tokens: 0}, completion_tokens_details: {audio_tokens: 0}}}}
+    assert.equal(modelCost(profile, result.content.usage).usd, '0.15')
+    assert.equal(await usage.observe(profile, 'exceeded', 'turn:1', result), false)
+    assert.equal(await usage.observe(profile, 'exceeded', 'turn:1', result), false)
+    return {isError: false, content: {status: 'closed', usage: null}}
+  }}).execute({}, call('exceeded'))
+  const totals = await usage.read() as any
+  assert.equal(totals.usd, '0.15'); assert.equal(totals.unknown, 1); assert.equal(totals.uncovered, 1); assert.equal(totals.stopped, true)
+})
+
+test('conservative admission refuses incomplete modality tariffs before any provider effects', async t => {
+  const history = await History.open(new MemoryStore(), () => 'missing-tariff')
+  t.after(() => history.close())
+  const profile = geminiLiveDescriptor('gemini-live', 'conversation'), usage = new Usage(new State(history), 0, '1')
+  let dispatched = 0
+  for (const pricing of [null, profile.pricing!.filter(rate => rate.quantity !== 'input_audio_tokens'),
+    profile.pricing!.map(rate => ({...rate, min_prompt_tokens: 1000}))]) {
+    const selected = {...profile, pricing}
+    assert.equal(sessionReserve(selected), undefined)
+    const result = await usage.bind(selected, {definition: operation.definition, execute: async () => {dispatched++; return response}})
+      .execute({}, call('missing-' + JSON.stringify(pricing)))
+    assert.equal(result.isError, true)
+  }
+  assert.equal(dispatched, 0); assert.equal((await usage.read() as any).outstanding, 0)
+})
+
+test('continuous observations use one original receipt, settle once and retain unknown input coverage on close', async t => {
+  const store = new MemoryStore(), history = await History.open(store, () => 'continuous-usage')
+  t.after(() => history.close())
+  const state = new State(history), usage = new Usage(state, 0, '1'), profile = geminiLiveDescriptor('gemini-live', 'live')
+  const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>()
+  const running = usage.bind(profile, {definition: operation.definition, execute: async () => {
+    entered.resolve(); await finish.promise; return {isError: false, content: {usage: null, status: 'closed'}}
+  }}, {session: 'session', message: 'listen', source: {execution: 'caller', instance: 'root', call: 'listen-call'}}).execute({}, call('listen-call'))
+  await entered.promise
+  const result = {isError: false, content: {usage: {prompt_tokens: 100, completion_tokens: 20,
+    prompt_tokens_details: {audio_tokens: 100}, completion_tokens_details: {audio_tokens: 20}}, metadata: {original: 'retained'}}}
+  assert.equal(await usage.observe(profile, 'listen-call', 'turn:1', result), true)
+  const priced = await usage.read() as any
+  assert.equal(priced.usd, '0.00054'); assert.equal(priced.pending, 1); assert.equal(priced.completed, 0)
+  await usage.observe(profile, 'listen-call', 'turn:1', result)
+  assert.equal((await usage.read() as any).usd, priced.usd)
+  const restored = await History.open(new MemoryStore(await Array.fromAsync(store.read())), () => 'unused')
+  t.after(() => restored.close())
+  const restarted = new Usage(new State(restored), 0, '1')
+  const interrupted = await restarted.read() as any
+  assert.equal(interrupted.usd, priced.usd); assert.equal(interrupted.unknown, 1); assert.equal(interrupted.pending, 0)
+  let replayed = false
+  const refused = await restarted.bind(profile, {definition: operation.definition, execute: async () => {
+    replayed = true; return result
+  }}).execute({}, call('listen-call'))
+  assert.equal(refused.isError, true); assert.equal(replayed, false)
+  await assert.rejects(restarted.observe(profile, 'listen-call', 'turn:1', result), /original active/)
+  await assert.rejects(usage.observe(profile, 'listen-call', 'turn:1', {isError: false, content: {usage: null}}), /Conflicting/)
+  await assert.rejects(usage.observe({...profile, connection: 'replacement'}, 'listen-call', 'turn:2', result), /original active/)
+  assert.equal(await usage.observe(profile, 'listen-call', 'turn:2', {isError: false, content: {usage: null, metadata: {original: 'incomplete'}}}), false)
+  assert.equal((await usage.read() as any).unknown, 1)
+  finish.resolve(); await running
+  const final = await usage.read() as any
+  assert.equal(final.usd, priced.usd); assert.equal(final.completed, 1); assert.equal(final.unknown, 1); assert.equal(final.pending, 0)
+  const receipt = (await state.get('model-usage', address('listen-call'))).value as any
+  assert.equal(receipt.observations.length, 2); assert.deepEqual(receipt.observations[0].evidence, result.content)
+  await assert.rejects(usage.observe(profile, 'listen-call', 'turn:3', result), /original active/)
+})
 
 test('catalog costs preserve decimal precision, cache buckets, prompt tiers and unknown evidence', () => {
   assert.equal(addUSD('0.00000000000001', '100.20'), '100.20000000000001')
@@ -79,7 +232,7 @@ test('one catalog boundary meters generation and classification and retains tota
   t.after(() => history.close())
   const usage = new Usage(state, history.revision, '0.2')
   assert.equal(descriptor.operation, 'generation')
-  if (descriptor.operation !== 'generation') throw new Error('Fixture requires generation')
+  if (descriptor.operation !== 'generation' || descriptor.interaction === 'session') throw new Error('Fixture requires finite generation')
   const classification = catalog.models.find(d => d.operation === 'classification')!
   if (classification.operation !== 'classification') throw new Error('Fixture requires classification')
   let dispatches = 0
@@ -101,7 +254,7 @@ test('one catalog boundary meters generation and classification and retains tota
 })
 
 test('a second catalog binds the resource owner without inheriting the first catalog accounting', async t => {
-  if (descriptor.operation !== 'generation') throw new Error('Fixture requires generation')
+  if (descriptor.operation !== 'generation' || descriptor.interaction === 'session') throw new Error('Fixture requires finite generation')
   const firstHistory = await History.open(new MemoryStore(), () => 'first'), secondHistory = await History.open(new MemoryStore(), () => 'second')
   t.after(async () => {await firstHistory.close(); await secondHistory.close()})
   const firstUsage = new Usage(new State(firstHistory), firstHistory.revision), secondUsage = new Usage(new State(secondHistory), secondHistory.revision)

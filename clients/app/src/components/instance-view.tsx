@@ -1,6 +1,6 @@
 import {useCallback, useEffect, useRef, useState, type ReactNode} from 'react'
 import {ActivityIndicator, ScrollView, Text, View} from 'react-native'
-import type {Api} from '../../../shared/api.ts'
+import type {Api, ConversationUpdate} from '../../../shared/api.ts'
 import type {Destination} from '../../../shared/destination.ts'
 import type {SurfaceReference} from '../../../../machine/ui/content.ts'
 import {Surface, type InterfaceOffer} from './surface.tsx'
@@ -15,6 +15,8 @@ import {AttachmentViewer, type MediaPart} from './attachments.tsx'
 import {ServiceContent, type ServiceView} from './service.tsx'
 import {displayName} from './collection.tsx'
 import {Dialog} from '../platform/dialog'
+import {ActionMenu, type MenuAction} from '../platform/action-menu'
+import {serviceHasView} from '../views.ts'
 
 // An explicit offer opening publishes and mounts through the existing owner UI
 // resource. Launcher and instance presentation use exactly this operation.
@@ -46,6 +48,15 @@ export function OfferView({api, offer, identity}: {api:Api; offer:InterfaceOffer
 type Panel = {type: 'activity' | 'browser' | 'interface'}
   | {type: 'attachment'; parts: readonly MediaPart[]; index: number; dock: boolean}
 
+async function openInstanceWindow(environment: Environment, target: Destination): Promise<string | undefined> {
+  try {
+    const result = await environment.presentation.open(target, 'independent')
+    if (result.status === 'failed') return result.message
+    if (result.status === 'interaction-required') return 'Allow this browser to open a new window, then try again.'
+    if (result.status === 'unsupported') return 'Independent windows are unavailable in this client.'
+  } catch (error) {return error instanceof Error ? error.message : 'Could not open the agent window'}
+}
+
 export function OpenInstanceWindow({environment, target, label = 'Open in new window', compact = false, onPresented}: {
   environment: Environment; target: Destination; label?: string; compact?: boolean; onPresented?(): void
 }) {
@@ -54,12 +65,7 @@ export function OpenInstanceWindow({environment, target, label = 'Open in new wi
   if (!environment.presentation.placements.includes('independent')) return null
   return <View><Button label={label} icon="open-outline" compact={compact} onPress={() => {
     setError('')
-    void environment.presentation.open(target, 'independent').then(result => {
-      if (result.status === 'failed') setError(result.message)
-      else if (result.status === 'interaction-required') setError('Allow this browser to open a new window, then try again.')
-      else if (result.status === 'unsupported') setError('Independent windows are unavailable in this client.')
-      else if (result.status === 'presented') onPresented?.()
-    }).catch(error => setError(error instanceof Error ? error.message : 'Could not open the agent window'))
+    void openInstanceWindow(environment, target).then(error => {if (error) setError(error); else onPresented?.()})
   }} />{error && <Text accessibilityRole="alert" style={{color: color.danger, maxWidth: 320}}>{error}</Text>}</View>
 }
 
@@ -77,14 +83,26 @@ export function InstanceView({api, state, environment, services, close, newConve
   const [offers,setOffers]=useState<InterfaceOffer[]>()
   const [selected,setSelected]=useState<InterfaceOffer>()
   const [selectedService,setSelectedService]=useState<string>()
-  const attached = services.filter(service => service.instanceId === instanceId)
+  const attached = services.filter(service => service.instanceId === instanceId && serviceHasView(service))
   const service = attached.find(service => service.id === selectedService)
   const seenServices = useRef(new Set<string>())
   const [error,setError]=useState('')
   const [attempt,setAttempt]=useState(0)
   const [panel,setPanel]=useState<Panel>()
   const [presentationError,setPresentationError]=useState('')
-  const [more, setMore] = useState(false)
+  const [update, setUpdate] = useState<ConversationUpdate>()
+  const [updating, setUpdating] = useState(false)
+  const installed = state.agents?.find(item => item.id === state.instances?.find(item => item.id === instanceId)?.agentId)
+  const updateConnections = async (proposal?: ConversationUpdate) => {
+    if (!instanceId || !state.executionId || !installed?.selection?.preparation || updating) return
+    setUpdating(true); setPresentationError('')
+    try {
+      const signal = AbortSignal.timeout(30000)
+      if (proposal) {await api.applyConversationUpdate(proposal, signal); setUpdate(undefined)}
+      else {setUpdate(await api.reviewConversationUpdate(instanceId, state.executionId, installed.selection.preparation, signal))}
+    } catch (error) {setUpdate(undefined); setPresentationError(error instanceof Error ? error.message : 'Conversation update failed')}
+    finally {setUpdating(false)}
+  }
   const target: Destination | undefined = instanceId && state.machineId && state.generation !== undefined
     ? {kind: 'instance', id: instanceId, machineId: state.machineId, generation: state.generation} : undefined
   const share = () => {
@@ -122,8 +140,9 @@ export function InstanceView({api, state, environment, services, close, newConve
       }
     })
     return()=>controller.abort()
-  },[api,instanceId,ui,attempt,conversation])
+  },[api,instanceId,state.executionId,ui,attempt,conversation])
   useEffect(() => {
+    if (selectedService && !attached.some(service => service.id === selectedService)) setSelectedService(undefined)
     const fresh = attached.filter(service => !seenServices.current.has(service.id))
     attached.forEach(service => seenServices.current.add(service.id))
     if (!fresh.length) return
@@ -138,6 +157,7 @@ export function InstanceView({api, state, environment, services, close, newConve
     ? state.execution?.status === 'running' ? 'Running' : failure ? responseStatus
       : agent && !agent.available ? 'History' : conversation ? 'Conversation' : 'Ready'
     : state.status === 'offline' && !state.error ? 'Reconnecting…' : state.status
+  const headerStatus = status === 'Conversation' || status === 'Ready' ? undefined : status
   const closePanel = () => setPanel(undefined)
   const interfaceContent = service ? <ServiceContent service={service} /> : error ? <View style={{padding:24,gap:12}}>
     <Text accessibilityRole="alert" style={{color:color.danger}}>{error}</Text>
@@ -154,20 +174,35 @@ export function InstanceView({api, state, environment, services, close, newConve
     panel.type === 'browser' ? <BrowserPane api={api} resizing={resizing} close={closePanel} />
       : panel.type === 'activity' ? <Activity key={state.executionId} api={api} executionId={state.executionId} close={closePanel} />
         : panel.type === 'interface' ? interfaceContent : viewer : undefined
-  return <WorkArea title={agent ? displayName(agent) : 'Berry'} status={status} problem={failure} close={close}
+  const menu: MenuAction[][] = [
+    [
+      ...(newConversation ? [{label: 'New conversation', icon: 'add-outline' as const,
+        disabled: !!state.selecting || !!state.launching || state.status !== 'connected', onPress: newConversation}] : []),
+      {label: 'Activity', icon: 'pulse-outline', selected: panel?.type === 'activity', onPress: () => setPanel(panel?.type === 'activity' ? undefined : {type: 'activity'})},
+      ...(interfaceCount > 1 && (selected || service) ? [{label: 'Choose interface', icon: 'list-outline' as const,
+        onPress: () => {setSelected(undefined); setSelectedService(undefined); if (conversation) setPanel({type: 'interface'})}}] : []),
+    ],
+    target ? [
+      ...(!environment.presentation.dedicated && environment.presentation.placements.includes('independent') ? [{label: 'Open in new window', icon: 'open-outline' as const,
+        onPress: () => {void openInstanceWindow(environment, target).then(error => {if (error) setPresentationError(error)})}}] : []),
+      {label: 'Share agent link', icon: 'share-outline', onPress: share},
+      ...(environment.presentation.shortcut ? [{label: 'Save agent shortcut', icon: 'download-outline' as const, onPress: shortcut}] : []),
+    ] : [],
+    [
+      ...(manage ? [{label: 'Agent settings', icon: 'options-outline' as const, onPress: manage}] : []),
+      ...(installed?.available && state.execution?.outcome ? [{label: updating ? 'Checking connections…' : 'Update conversation connections', icon: 'refresh-outline' as const,
+        disabled: updating || state.status !== 'connected', onPress: () => {void updateConnections()}}] : []),
+    ],
+  ]
+  return <WorkArea title={agent ? displayName(agent) : 'Berry'} status={headerStatus} problem={failure} close={close}
     storage={environment.storage} wide={panel?.type==='interface'||panel?.type==='browser'} auxiliary={auxiliary} actions={<>
       {browserAvailable && <Button label="Browser" icon="globe-outline" compact selected={panel?.type==='browser'} onPress={()=>setPanel(panel?.type==='browser'?undefined:{type:'browser'})} />}
       {conversation && (!!interfaceCount || !!error) && <Button label="Interface" icon="albums-outline" compact selected={panel?.type==='interface'} onPress={()=>setPanel(panel?.type==='interface'?undefined:{type:'interface'})} />}
-      <Button label="More options" icon="ellipsis-horizontal" compact onPress={() => setMore(true)} />
+      <ActionMenu label="More options" title="Agent options" groups={menu} />
     </>}>
-    {more && <Dialog title="Agent options" close={() => setMore(false)}>
-      {newConversation && <Button label="New conversation" icon="add-outline" disabled={!!state.selecting || !!state.launching || state.status !== 'connected'} onPress={() => {setMore(false); newConversation()}} />}
-      {interfaceCount>1 && (selected || service) && <Button label="Choose interface" icon="list-outline" onPress={()=>{setMore(false);setSelected(undefined);setSelectedService(undefined);if(conversation)setPanel({type:'interface'})}} />}
-      <Button label="Activity" icon="pulse-outline" selected={panel?.type==='activity'} onPress={()=>{setMore(false);setPanel(panel?.type==='activity'?undefined:{type:'activity'})}} />
-      {target && !environment.presentation.dedicated && <OpenInstanceWindow environment={environment} target={target} onPresented={() => setMore(false)} />}
-      {manage && <Button label="Agent settings" icon="options-outline" onPress={() => {setMore(false); manage()}} />}
-      {target && <Button label="Share agent link" icon="share-outline" onPress={() => {setMore(false); share()}} />}
-      {target && environment.presentation.shortcut && <Button label="Save agent shortcut" icon="download-outline" onPress={() => {setMore(false); shortcut()}} />}
+    {update && <Dialog title="Update conversation connections" close={() => {if (!updating) setUpdate(undefined)}}>
+      <Text style={{color: color.ink, lineHeight: 22}}>Use this agent's selected connections in the same conversation. Your messages and saved data stay. Instructions and permissions must match. Nothing runs until you send a message.</Text>
+      <Button label={updating ? 'Updating…' : 'Use selected connections'} primary disabled={updating} onPress={() => {void updateConnections(update)}} />
     </Dialog>}
     {!!presentationError && <Text accessibilityRole="alert" style={{color:color.danger,padding:12}}>{presentationError}</Text>}
     {!conversation && (offers === undefined || !!interfaceCount || !!error) ? interfaceContent

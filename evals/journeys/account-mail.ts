@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import type {DesktopSession} from '../windows/session.ts'
-import type {MailSettings} from '../../clients/shared/mail.ts'
-
-type Account = {phase: string; busy: boolean; mail: MailSettings | null}
+import type {Account} from '../../clients/app/src/account.ts'
 
 export default async function run(session: DesktopSession) {
   await session.connectLocal()

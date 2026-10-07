@@ -1,6 +1,9 @@
 import type {Binding} from '../machine/control/step.ts'
 import {Bindings} from '../machine/control/bindings.ts'
 import {Resource, type ResourceDescription} from '../machine/resource.ts'
+import {RealtimeAudioResource} from '../machine/realtime-audio.ts'
+import {RealtimeAudioChannel, audioAttachments} from './realtime-audio.ts'
+import type {AudioAttachments} from '../machine/audio-attachment.ts'
 import {Device, type DeviceDescription} from '../machine/device.ts'
 import {immutable} from '../machine/memory/value.ts'
 import type {Machine} from '../machine/machine.ts'
@@ -21,7 +24,7 @@ import {HttpServiceDriver} from './http-service.ts'
 import {htmlRenderer, a2uiRenderer, mcpAppRenderer, jsonRenderer, type UIRenderer} from './ui-renderers.ts'
 import {UIHost} from './ui-host.ts'
 import {Hosting} from './hosting.ts'
-import {Communication, type ConfiguredExecutions} from './communication.ts'
+import {Communication, communicationNames, type ConfiguredExecutions} from './communication.ts'
 import {Notifications} from './notifications.ts'
 import {instanceTools} from './instance.ts'
 import {stateTools} from '../machine/state.ts'
@@ -58,8 +61,7 @@ export type ComponentRegistration = Readonly<{targets: readonly string[]; compon
 
 const uiNames = ['show_ui', 'unpublish_ui', 'update_ui', 'send_instance_input', 'ui_action', 'request_user_input', 'submit_user_input']
 const instanceNames = ['get_instance_context', 'get_instance_state', 'set_instance_state']
-const hostingNames = ['serve', 'start_service', 'connect_service', 'write_service', 'inspect_services', 'stop_service', 'create_schedule', 'inspect_schedules', 'pause_schedule', 'authorize_schedule']
-const communicationNames = ['list_executions', 'inspect_execution', 'start_execution', 'send_message', 'subscribe_execution', 'unsubscribe_execution']
+const hostingNames = ['serve', 'start_service', 'replace_service', 'connect_service', 'write_service', 'inspect_services', 'stop_service', 'create_schedule', 'inspect_schedules', 'pause_schedule', 'authorize_schedule']
 const internalNames = [...uiNames, ...instanceNames, ...hostingNames, ...communicationNames, 'notify', 'get_state', 'set_state', 'get_context', 'list_secrets', 'word-count', 'text-report']
 
 function physicalPath(path: string): string {
@@ -101,6 +103,7 @@ class BorrowedChannel implements HostChannel {
 }
 
 type Attachment = {
+  audio?: AudioAttachments
   secrets: Secrets; manager: ComponentManager; channels: HostChannel[]; owners: {close(): Promise<void>}[];
   authority: MachinePermissions; permissions: PermissionSelection;
   providers: readonly ModelProvider[]; unavailable: string[];
@@ -237,7 +240,7 @@ export class HostComponents implements MachineComponents {
     // Existing selections (including removals) do not require the original
     // distribution to keep advertising every initially available release.
     // Interrupted initialization is resumed from the manager's retained list.
-    const previouslyConfigured = !!initialization.version || (await manager.list()).length > 0
+    const previouslyConfigured = initialization.value !== false && (!!initialization.version || (await manager.list()).length > 0)
     const initial = previouslyConfigured ? [] : configuration.packages
     await manager.initialize(initial.flatMap(request => {
       if (request.content) return []
@@ -454,13 +457,19 @@ export class HostComponents implements MachineComponents {
           owner => available(owner.id) && plan.get(owner.id)?.record.version === owner.version)
         held.owners.push(hosting)
         held.services = hosting.services
-        add(hosting.bindings)
+        // The installed owner publishes its current catalog. A retained initial
+        // capability list must not hide new operations from explicit permission
+        // selection; the saved permission ceiling still controls their use.
+        bindings.push(...hosting.bindings)
         held.channels.push(hosting.resource, hosting.scheduleResource)
+        const audio = contributions.flatMap(({value}) => value.resources ?? []).filter((resource): resource is RealtimeAudioResource => resource instanceof RealtimeAudioResource)
+        held.audio = audioAttachments(machine, audio)
+        if (audio.length) held.channels.push(new RealtimeAudioChannel(hosting.services, audio, this.#clock, machine))
       }
       if (wants(communicationNames)) {
         const communication = new Communication(machine, this.#clock, grants, configured)
         held.owners.push(communication.observations)
-        add(communication.bindings); held.channels.push(communication.resource)
+        bindings.push(...communication.bindings); held.channels.push(communication.resource)
       }
       if (wants(['notify'])) {
         const notifications = new Notifications(machine, this.#clock)
@@ -549,6 +558,7 @@ export class HostComponents implements MachineComponents {
   }
   activeProviders(machine: Machine) {return this.#attachments.get(machine)!.providers}
   admittedModels(machine: Machine) {return this.#attachments.get(machine)!.models()}
+  audioAttachments(machine: Machine) {return this.#attachments.get(machine)!.audio}
   observeModels(machine: Machine, catalog: ModelCatalog): void {
     const held = this.#attachments.get(machine)
     if (!held || this.#closing) throw new Error('Machine components are unavailable')

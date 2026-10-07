@@ -182,7 +182,7 @@ export class UIHost {
           if(!response.complete)return {...prose,complete:false,...(parsed.preview?{spec:parsed.preview}:{})}
           const actions=(parsed.actions??[]).map(name=>{
             const target=response.targets.find(item=>item.kind==='tool' && (item.id===name || item.definition.name===name))
-            if(!target || !machine.targets.some(item=>address(item)===address(target)))throw new UIRefusal('Inline UI action capability is unavailable or changed: '+name)
+            if(!target || !machine.hasTarget(target))throw new UIRefusal('Inline UI action capability is unavailable or changed: '+name)
             return {name,tool:target.id,uses:1,limits:{calls:1,steps:2,concurrency:1,timeout:30000},
               ...(['get_instance_state','set_instance_state'].includes(name)?{access:{state:'instance' as const}}:name==='send_instance_input'?{access:{input:'instance' as const}}:{})}
           })
@@ -285,8 +285,9 @@ export class UIHost {
   }
 
   async instanceOffers(instanceId: string) {
-    const initial = this.#instance(instanceId)
-    const groups = await Promise.all(retainedExports(this.#machine.installations, initial).map(async ({prepared: found, entry}) => {
+    this.#instance(instanceId)
+    const current = this.#machine.inspect(this.#machine.queries.latest(instanceId)), origin = this.#machine.executionOrigin(current.id)
+    const groups = await Promise.all(retainedExports(this.#machine.installations, {...current, ...(origin === undefined ? {} : {origin})}).map(async ({prepared: found, entry}) => {
       const {interfaces} = await this.#declared(found.root)
       return interfaces.filter(offer => offer.entry === entry.name)
         .map(offer=>({...this.#offer(found,offer),...(offer.scope==='instance'?{instanceId}:{})}))
@@ -306,8 +307,9 @@ export class UIHost {
     if (!offer) throw new UIRefusal('Unknown declared interface')
     if ((offer.scope === 'instance') !== (instanceId !== undefined)) throw new UIRefusal('This interface requires its declared instance scope')
     if (instanceId !== undefined) {
-      const initial = this.#instance(instanceId)
-      if (!retainedExports(this.#machine.installations, initial).some(item => item.prepared.root === root && item.entry.name === offer.entry))
+      this.#instance(instanceId)
+      const current = this.#machine.inspect(this.#machine.queries.latest(instanceId)), origin = this.#machine.executionOrigin(current.id)
+      if (!retainedExports(this.#machine.installations, {...current, ...(origin === undefined ? {} : {origin})}).some(item => item.prepared.root === root && item.entry.name === offer.entry))
         throw new UIRefusal('Interface does not belong to this exact instance binding and preparation')
     }
     const document = this.#document(root, offer.index, offer.format)

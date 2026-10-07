@@ -14,12 +14,13 @@ import {stateTools} from '../../machine/state.ts'
 import {packageBundle} from '../../machine/package.ts'
 import {Agents} from '../../machine/agents.ts'
 import {modelCalls} from './model-calls.ts'
+import type {CodeRuntime} from '../../machine/code.ts'
 
 // Real native model routine -> code child -> publication/presentation Tools.
 // Only the provider is controlled. The already built conversation publishes UI
 // data directly; actions call existing machine Tools without compiling handlers.
-export async function inlineUIFixture() {
-  const clock=new SystemClock(),code=new JavaScript()
+export async function inlineUIFixture(code: CodeRuntime & {close(): Promise<void>} = new JavaScript()) {
+  const clock=new SystemClock()
   let requests=0
   const catalog=models([new OpenRouterComponent(), new AnthropicComponent()],{openrouter:'controlled'},async(_url,init)=>{
     requests++

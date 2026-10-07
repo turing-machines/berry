@@ -1,0 +1,410 @@
+preference:
+  - audio
+models:
+  - connection: audio
+    context_length: 131072
+    defaults:
+      max_output_tokens: 1024
+      voice: Aoede
+    id: gemini-3.8-live
+    input_modalities:
+      - text
+    interaction: session
+    max_output_tokens: 2048
+    observed_at: 2026-10-06
+    operation: generation
+    output_audio:
+      channels: 1
+      delivery: retained
+      encoding: pcm_s16le
+      max_samples: 1048576
+      sample_rate: 24000
+    output_modalities:
+      - audio
+    port:
+      input: true
+      limits:
+        bytes: 4194304
+        messages: 128
+        pending: 4
+      output: true
+    pricing:
+      - amount: "0.75"
+        currency: USD
+        quantity: input_tokens
+        unit: million_tokens
+      - amount: "3"
+        currency: USD
+        quantity: input_audio_tokens
+        unit: million_tokens
+      - amount: "4.50"
+        currency: USD
+        quantity: output_tokens
+        unit: million_tokens
+      - amount: "12"
+        currency: USD
+        quantity: output_audio_tokens
+        unit: million_tokens
+    session:
+      max_duration_ms: 120000
+      max_responses: 16
+      metering: turn
+      trigger: explicit
+    settings:
+      additionalProperties: false
+      properties:
+        max_output_tokens:
+          maximum: 2048
+          minimum: 1
+          type: integer
+        voice:
+          enum:
+            - Aoede
+            - Kore
+            - Puck
+            - Charon
+            - Fenrir
+          type: string
+      required:
+        - max_output_tokens
+        - voice
+      type: object
+    source: https://ai.google.dev/gemini-api/docs/pricing
+    structured_output: false
+    tool_choice:
+      - auto
+      - none
+    tools: true
+    version: "1"
+  - connection: duplex
+    context_length: 131072
+    defaults:
+      max_output_tokens: 1024
+      voice: Aoede
+    id: gemini-3.8-live
+    input_modalities:
+      - text
+      - audio
+    interaction: session
+    max_output_tokens: 2048
+    observed_at: 2026-10-06
+    operation: generation
+    output_audio:
+      channels: 1
+      delivery: retained
+      encoding: pcm_s16le
+      max_samples: 1048576
+      sample_rate: 24000
+    output_modalities:
+      - audio
+    port:
+      input: true
+      limits:
+        bytes: 4194304
+        messages: 128
+        pending: 4
+      output: true
+    pricing:
+      - amount: "0.75"
+        currency: USD
+        quantity: input_tokens
+        unit: million_tokens
+      - amount: "3"
+        currency: USD
+        quantity: input_audio_tokens
+        unit: million_tokens
+      - amount: "4.50"
+        currency: USD
+        quantity: output_tokens
+        unit: million_tokens
+      - amount: "12"
+        currency: USD
+        quantity: output_audio_tokens
+        unit: million_tokens
+    session:
+      max_duration_ms: 120000
+      max_responses: 16
+      metering: turn
+      trigger: explicit
+    settings:
+      additionalProperties: false
+      properties:
+        max_output_tokens:
+          maximum: 2048
+          minimum: 1
+          type: integer
+        voice:
+          enum:
+            - Aoede
+            - Kore
+            - Puck
+            - Charon
+            - Fenrir
+          type: string
+      required:
+        - max_output_tokens
+        - voice
+      type: object
+    source: https://ai.google.dev/gemini-api/docs/pricing
+    structured_output: false
+    tool_choice:
+      - auto
+      - none
+    tools: true
+    version: "2"
+    input_audio:
+      encoding: pcm_s16le
+      sample_rate: 48000
+      channels: 1
+      max_samples: 240000
+  - connection: stream
+    context_length: 131072
+    defaults:
+      max_output_tokens: 1024
+      voice: Aoede
+    id: gemini-3.8-live
+    input_modalities:
+      - text
+      - audio
+    interaction: session
+    max_output_tokens: 2048
+    observed_at: 2026-10-06
+    operation: generation
+    output_audio:
+      channels: 1
+      delivery: stream
+      encoding: pcm_s16le
+      max_samples: 1048576
+      sample_rate: 24000
+      max_buffer_samples: 120000
+    output_modalities:
+      - audio
+    port:
+      input: true
+      limits:
+        bytes: 4194304
+        messages: 128
+        pending: 4
+      output: true
+    pricing:
+      - amount: "0.75"
+        currency: USD
+        quantity: input_tokens
+        unit: million_tokens
+      - amount: "3"
+        currency: USD
+        quantity: input_audio_tokens
+        unit: million_tokens
+      - amount: "4.50"
+        currency: USD
+        quantity: output_tokens
+        unit: million_tokens
+      - amount: "12"
+        currency: USD
+        quantity: output_audio_tokens
+        unit: million_tokens
+    session:
+      max_duration_ms: 120000
+      max_responses: 16
+      metering: turn
+      trigger: explicit
+    settings:
+      additionalProperties: false
+      properties:
+        max_output_tokens:
+          maximum: 2048
+          minimum: 1
+          type: integer
+        voice:
+          enum:
+            - Aoede
+            - Kore
+            - Puck
+            - Charon
+            - Fenrir
+          type: string
+      required:
+        - max_output_tokens
+        - voice
+      type: object
+    source: https://ai.google.dev/gemini-api/docs/pricing
+    structured_output: false
+    tool_choice:
+      - auto
+      - none
+    tools: true
+    version: "3"
+    input_audio:
+      encoding: pcm_s16le
+      sample_rate: 48000
+      channels: 1
+      max_samples: 240000
+      delivery: stream
+  - connection: live
+    context_length: 131072
+    defaults:
+      max_output_tokens: 1024
+      voice: Aoede
+    id: gemini-3.8-live
+    input_modalities:
+      - text
+      - audio
+    interaction: session
+    max_output_tokens: 2048
+    observed_at: 2026-10-06
+    operation: generation
+    output_audio:
+      channels: 1
+      delivery: stream
+      encoding: pcm_s16le
+      max_samples: 1048576
+      sample_rate: 24000
+      max_buffer_samples: 120000
+    output_modalities:
+      - audio
+    port:
+      input: true
+      limits:
+        bytes: 4194304
+        messages: 128
+        pending: 4
+      output: true
+    pricing:
+      - amount: "0.75"
+        currency: USD
+        quantity: input_tokens
+        unit: million_tokens
+      - amount: "3"
+        currency: USD
+        quantity: input_audio_tokens
+        unit: million_tokens
+      - amount: "4.50"
+        currency: USD
+        quantity: output_tokens
+        unit: million_tokens
+      - amount: "12"
+        currency: USD
+        quantity: output_audio_tokens
+        unit: million_tokens
+    session:
+      trigger: voice_activity
+      metering: session
+      max_duration_ms: 180000
+      max_responses: 16
+    settings:
+      additionalProperties: false
+      properties:
+        max_output_tokens:
+          maximum: 2048
+          minimum: 1
+          type: integer
+        voice:
+          enum:
+            - Aoede
+            - Kore
+            - Puck
+            - Charon
+            - Fenrir
+          type: string
+      required:
+        - max_output_tokens
+        - voice
+      type: object
+    source: https://ai.google.dev/gemini-api/docs/pricing
+    structured_output: false
+    tool_choice:
+      - auto
+      - none
+    tools: true
+    version: "4"
+    input_audio:
+      encoding: pcm_s16le
+      sample_rate: 48000
+      channels: 1
+      max_samples: 5760000
+      delivery: stream
+  - connection: conversation
+    context_length: 131072
+    defaults:
+      max_output_tokens: 1024
+      voice: Aoede
+    id: gemini-3.8-live
+    input_modalities:
+      - text
+      - audio
+    interaction: session
+    max_output_tokens: 2048
+    observed_at: 2026-10-06
+    operation: generation
+    output_audio:
+      channels: 1
+      delivery: stream
+      encoding: pcm_s16le
+      max_samples: 1048576
+      sample_rate: 24000
+      max_buffer_samples: 120000
+    output_modalities:
+      - audio
+    port:
+      input: true
+      limits:
+        bytes: 8388608
+        messages: 2048
+        pending: 4
+      output: true
+    pricing:
+      - amount: "0.75"
+        currency: USD
+        quantity: input_tokens
+        unit: million_tokens
+      - amount: "3"
+        currency: USD
+        quantity: input_audio_tokens
+        unit: million_tokens
+      - amount: "4.50"
+        currency: USD
+        quantity: output_tokens
+        unit: million_tokens
+      - amount: "12"
+        currency: USD
+        quantity: output_audio_tokens
+        unit: million_tokens
+    session:
+      trigger: voice_activity
+      metering: session
+      max_duration_ms: 1860000
+      max_responses: 256
+      budget: conservative
+      continuation: provider_checkpoint
+    settings:
+      additionalProperties: false
+      properties:
+        max_output_tokens:
+          maximum: 2048
+          minimum: 1
+          type: integer
+        voice:
+          enum:
+            - Aoede
+            - Kore
+            - Puck
+            - Charon
+            - Fenrir
+          type: string
+      required:
+        - max_output_tokens
+        - voice
+      type: object
+    source: https://ai.google.dev/gemini-api/docs/pricing
+    structured_output: false
+    tool_choice:
+      - auto
+      - none
+    tools: true
+    version: "5"
+    input_audio:
+      encoding: pcm_s16le
+      sample_rate: 48000
+      channels: 1
+      max_samples: 86400000
+      delivery: stream

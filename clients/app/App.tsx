@@ -9,11 +9,76 @@ import { ThemeProvider, useTheme } from './src/theme.tsx'
 import { Workspace } from './src/components/workspace.tsx'
 import { Button } from './src/components/button.tsx'
 import { Startup } from './src/components/startup.tsx'
+import {AccountGate} from './src/components/account-gate.tsx'
+import {useAccount, type AccountController} from './src/account.ts'
+import type {Destination} from '../shared/destination.ts'
+
+function AuthorizedWorkspace({api, settings, account, target, disconnect, reconnect}: {api: Api; settings: Connection;
+  account: AccountController; target: {current: Destination | undefined}; disconnect(): void; reconnect(settings: Connection): Promise<void>}) {
+  const {color} = useTheme()
+  const [conversation, setConversation] = useState<Conversation>()
+  const [error, setError] = useState(''), [attempt, setAttempt] = useState(0), [presented, setPresented] = useState(0)
+  const current = useRef<Conversation | undefined>(undefined)
+  useEffect(() => environment.onResume(() => current.current?.refresh()), [])
+  useEffect(() => environment.presentation.onDestination(value => {
+    const next = current.current
+    if (next?.snapshot().status === 'connected') void next.present(value).then(() => {
+      if (current.current === next && !next.snapshot().error) {
+        setPresented(value => value + 1)
+        if (!environment.presentation.dedicated) target.current = undefined
+      }
+    })
+  }), [target])
+  useEffect(() => {
+    const controller = new AbortController()
+    let next: Conversation | undefined
+    setError('')
+    void (async () => {
+      const info = await api.info(controller.signal), opening = target.current
+      if (opening && (opening.machineId !== info.machineId || opening.generation !== info.generation)) throw new Error('Destination belongs to another machine or generation')
+      await environment.saveConnection(settings, {machineId: info.machineId, generation: info.generation})
+      controller.signal.throwIfAborted()
+      next = new Conversation(api, environment.storage, environment.identity, environment.presentation.viewId, opening)
+      current.current = next
+      await next.connect()
+      controller.signal.throwIfAborted()
+      if (target.current && target.current !== opening) await next.present(target.current)
+      controller.signal.throwIfAborted()
+      if ((opening || target.current) && !next.snapshot().error) setPresented(value => value + 1)
+      if (next.snapshot().status === 'connected' && !environment.presentation.dedicated) target.current = undefined
+      setConversation(next)
+    })().catch(error => {if (!controller.signal.aborted) setError(error instanceof Error ? error.message : 'Your machine could not be opened')})
+    return () => {controller.abort(); next?.close(); current.current = undefined}
+  }, [api, settings, target, attempt])
+  if (!conversation) return <View style={{flex: 1, justifyContent: 'center', alignItems: 'center', padding: 28, gap: 18}}>
+    <Text style={{color: color.ink}}>{error || 'Opening your machine…'}</Text>
+    {!!error && <Button label="Try again" onPress={() => setAttempt(value => value + 1)} />}
+    {!!error && <Button label="Connect to another machine" onPress={disconnect} />}
+  </View>
+  return <Workspace conversation={conversation} api={api} account={account} environment={environment} presented={presented} disconnect={disconnect}
+    {...(environment.local ? {reopen: async () => {
+      const id = current.current?.snapshot().machineId
+      if (!id) throw new Error('The connected machine identity is unavailable')
+      await reconnect(await environment.local!.reopen(id))
+    }} : {})} />
+}
+
+function AccountClient({api, settings, disconnect, reconnect}: {api: Api; settings: Connection; disconnect(): void; reconnect(settings: Connection): Promise<void>}) {
+  const account = useAccount(api, true), target = useRef(environment.presentation.initial)
+  useEffect(() => environment.presentation.onDestination(value => {target.current = value}), [])
+  useEffect(() => environment.onResume(() => {void account.act({action: 'session'})}), [account.act])
+  useEffect(() => {if (!account.authenticated) environment.presentation.title?.('Sign in to Berry')}, [account.authenticated])
+  return account.authenticated ? <AuthorizedWorkspace api={api} settings={settings} account={account} target={target} disconnect={disconnect} reconnect={reconnect} />
+    : <AccountGate account={account} disconnect={disconnect} apply={environment.local ? async () => {
+      const id = account.value?.machineId
+      if (!id) throw new Error('The connected machine identity is unavailable')
+      await reconnect(await environment.local!.reopen(id))
+    } : undefined} />
+}
 
 function Client() {
   const { color } = useTheme()
-  const [conversation, setConversation] = useState<Conversation>()
-  const [api, setApi] = useState<Api>()
+  const [endpoint, setEndpoint] = useState<{api: Api; settings: Connection; id: number}>()
   const [connection, setConnection] = useState<Connection>({ url: 'http://127.0.0.1:8080', token: '' })
   const [ready, setReady] = useState(false)
   const [error, setError] = useState(environment.presentation.error ?? '')
@@ -21,57 +86,29 @@ function Client() {
   const [starting, setStarting] = useState(false)
   const [startup, setStartup] = useState<StartupState>()
   const [localFailure, setLocalFailure] = useState(false)
-  const [presented, setPresented] = useState(0)
-  const current = useRef<Conversation | undefined>(undefined)
-  const connecting = useRef<AbortController | undefined>(undefined)
-  const target = useRef(environment.presentation.initial)
-  useEffect(() => environment.onResume(() => current.current?.refresh()), [])
-  useEffect(() => environment.presentation.onDestination(value => {
-    target.current = value
-    const next = current.current
-    if (next?.snapshot().status === 'connected') void next.present(value).then(() => {
-      if (current.current === next && !next.snapshot().error) setPresented(value => value + 1)
-    })
-  }), [])
+  const target = environment.presentation.initial
   useEffect(() => environment.local?.onStartup(setStartup), [])
   const connect = async (settings: Connection) => {
-    connecting.current?.abort()
-    const controller = new AbortController()
-    connecting.current = controller
     try {
       if (environment.presentation.error) throw new Error(environment.presentation.error)
       setError('')
       const api = new Api(settings, environment.request, 'poll')
-      const opening = target.current
-      const info = await api.info(controller.signal)
-      if (opening && (opening.machineId !== info.machineId || opening.generation !== info.generation)) throw new Error('Destination belongs to another machine or generation')
-      controller.signal.throwIfAborted()
-      await environment.saveConnection(settings, {machineId: info.machineId, generation: info.generation})
-      controller.signal.throwIfAborted()
-      const next = new Conversation(api, environment.storage, environment.identity, environment.presentation.viewId, opening)
-      setApi(api)
-      current.current?.close(); current.current = next; setConversation(next)
-      await next.connect()
-      if (current.current !== next) return
-      if (target.current && target.current !== opening) await next.present(target.current)
-      if ((opening || target.current) && !next.snapshot().error) setPresented(value => value + 1)
-      if (next.snapshot().status === 'connected') target.current = undefined
-    } catch (error) {if (!controller.signal.aborted) setError(error instanceof Error ? error.message : 'Connection failed')}
+      setEndpoint(previous => ({api, settings, id: (previous?.id ?? 0) + 1}))
+    } catch (error) {setError(error instanceof Error ? error.message : 'Connection failed')}
   }
   useEffect(() => {
     let live = true
     void Promise.resolve(environment.ready?.()).then(() => environment.connection()).then(async settings => {
       if (environment.presentation.error) return
-      const selected = settings ?? (target.current ? null : await environment.local?.connection())
+      const selected = settings ?? (target ? null : await environment.local?.connection())
       if (live && selected) { setRemote(settings !== null); setConnection(selected); await connect(selected) }
-      else if (target.current) setRemote(true)
+      else if (target) setRemote(true)
     })
       .catch(error => { if (live) { setLocalFailure(!!environment.local); setError(error instanceof Error ? error.message : 'Saved connection could not be opened') } }).finally(() => { if (live) setReady(true) })
-    return () => { live = false; connecting.current?.abort(); current.current?.close() }
+    return () => { live = false }
   }, [])
   const disconnect = () => {
-    connecting.current?.abort()
-    current.current?.close(); current.current = undefined; setConversation(undefined)
+    setEndpoint(undefined)
     void environment.saveConnection(null).catch(() => setError('Saved connection could not be removed'))
   }
   const startLocal = async () => {
@@ -88,11 +125,8 @@ function Client() {
   }
   return <SafeAreaView style={{ flex: 1, backgroundColor: color.ground }}>
     {!ready || starting || localFailure && !remote ? <Startup state={startup} error={localFailure ? error : undefined}
-      retry={() => { void startLocal() }} remote={() => { setRemote(true); setLocalFailure(false); setError('') }} /> : conversation ? <Workspace conversation={conversation} api={api!} environment={environment} presented={presented} disconnect={disconnect} {...(environment.local ? {reopen: async () => {
-        const id = current.current?.snapshot().machineId
-        if (!id) throw new Error('The connected machine identity is unavailable')
-        await connect(await environment.local!.reopen(id))
-      }} : {})} />
+      retry={() => { void startLocal() }} remote={() => { setRemote(true); setLocalFailure(false); setError('') }} /> : endpoint
+      ? <AccountClient key={endpoint.id} api={endpoint.api} settings={endpoint.settings} disconnect={disconnect} reconnect={connect} />
       : <View style={{ width: '100%', maxWidth: 420, alignSelf: 'center', padding: 28, gap: 18, marginVertical: 'auto' }}>
         <Text style={{ fontSize: 32, fontWeight: '600', color: color.ink }}>Berry</Text><Text style={{ color: color.secondary, fontSize: 15 }}>{remote ? 'Connect to your language machine.' : 'Start your language machine on this computer.'}</Text>
         {remote ? <><Text style={{ color: color.muted, fontSize: 12 }}>Machine address</Text><TextInput accessibilityLabel="Machine address" autoCapitalize="none" autoCorrect={false} value={connection.url}

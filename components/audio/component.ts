@@ -6,9 +6,9 @@ import {NativeAudioComponent, audioConfigurationSchema, type AudioConfiguration}
 import {AudioHelper} from './helper.ts'
 
 export class WindowsAudioComponent extends NativeAudioComponent {
-  static readonly package = {id: 'windows-audio', revision: '2', dependencies: [], capabilities: ['{id}.devices', '{id}.capture'],
-    presentation: {name: 'Berry Windows Audio', description: 'Discover and use Windows WASAPI input devices. Each selected device owns its finite capture; discovery never records.', publisher: 'Berry', version: '2', family: 'audio'},
-    defaults: {endpoints: [], maxSamples: 240000}, configuration: audioConfigurationSchema}
+  static readonly package = {id: 'windows-audio', revision: '3', dependencies: [], capabilities: ['{id}.devices', '{id}.capture', '{id}.record'],
+    presentation: {name: 'Berry Windows Audio', description: 'Discover Windows WASAPI inputs, capture finite audio or record segmented audio in one admitted use. Discovery never records.', publisher: 'Berry', version: '3', family: 'audio'},
+    defaults: {endpoints: [], maxSamples: 240000, recording: {maxSeconds: 300, segmentSamples: 48000}}, configuration: audioConfigurationSchema}
   constructor(host: ComponentHost, installation: ComponentRecord) {
     const configuration = installation.selection?.configuration ?? WindowsAudioComponent.package.defaults
     validateValue(configuration, WindowsAudioComponent.package.configuration)

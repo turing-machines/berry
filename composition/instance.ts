@@ -28,8 +28,9 @@ export async function resolveInstance(machine: Machine, callId: string, target: 
   // Provenance includes the prepared root whose export this instance runs, so a
   // routine can name its own composition to a schedule or another start; naming
   // a root grants nothing.
-  const initial = resolved.instanceId === root.id ? root : machine.inspect(machine.queries.first(resolved.instanceId))
-  const preparations = new Set(retainedExports(machine.installations, initial).map(item => item.prepared.root))
+  const execution = resolved.instanceId === root.id ? machine.inspect(caller.rootId) : machine.inspect(machine.queries.latest(resolved.instanceId))
+  const origin = machine.executionOrigin(execution.id)
+  const preparations = new Set(retainedExports(machine.installations, {...execution, ...(origin === undefined ? {} : {origin})}).map(item => item.prepared.root))
   const preparation = preparations.size === 1 ? [...preparations][0] : undefined
   return preparation === undefined ? resolved : {...resolved, preparation}
 }

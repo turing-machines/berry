@@ -1,5 +1,6 @@
 import { History } from '../history/history.ts'
-import { immutable, type Json } from '../memory/value.ts'
+import { encode, immutable, type Json } from '../memory/value.ts'
+import type {PortRecord} from '../ports/port.ts'
 import { Execution, executionStatus, type ExecutionView } from './execution.ts'
 import { readEvent, type Event } from './events.ts'
 import type { Clock } from './clock.ts'
@@ -26,6 +27,9 @@ export class Executions {
   readonly #calls = new Map<string, string[]>()
   readonly #sequences = new Map<string, number[]>()
   readonly #activity = new Map<string, Activity>()
+  readonly #portTimes = new Map<string, number[]>()
+  readonly #messages = new Map<string, {executionId: string; at: number; record: PortRecord}[]>()
+  readonly #messageStarts = new Map<string, number[]>()
 
   constructor(history: History, clock: Clock) { this.#history = history; this.#clock = clock }
   get(id: string): Execution | undefined { return this.#executions.get(id) }
@@ -41,6 +45,71 @@ export class Executions {
   first(id: string): string { this.view(id); return this.#first.get(id)! }
   latest(id: string): string { return this.#latest.get(this.first(id))! }
   activity(id: string): Activity { return this.#activity.get(this.first(this.view(id).rootId))! }
+  portTime(id: string, sequence: number): number {
+    const at = this.#portTimes.get(id)?.[sequence - 1]
+    if (at === undefined) throw new Error('Port observation is unavailable')
+    return at
+  }
+
+  inputReceipt(id: string, messageId: string) {
+    const item = this.#messages.get(this.first(id))?.find(item => item.record.direction === 'input' && item.record.id === messageId)
+    return item ? {executionId: item.executionId, sequence: item.record.sequence, content: item.record.content} : null
+  }
+
+  // Append-stable positions in the initial root's own port, across explicit
+  // continuations. Input boundaries keep a streamed reply with its beginning;
+  // they do not interpret response envelopes or decide model context.
+  async messages(id: string, options: Readonly<{before?: number; after?: number; around?: number; limit?: number}> = {}) {
+    if (this.first(id) !== id || this.view(id).parentCallId !== null) throw new Error('History requires an initial root')
+    const items = this.#messages.get(id) ?? [], starts = this.#messageStarts.get(id) ?? [], total = items.length
+    const {after, around} = options, before = options.before ?? total, limit = options.limit ?? 128
+    if (![before, ...(after === undefined ? [] : [after]), ...(around === undefined ? [] : [around])]
+      .every(value => Number.isSafeInteger(value) && value >= 0 && value <= total)
+      || !Number.isSafeInteger(limit) || limit < 1 || limit > 128
+      || after !== undefined && (after > before || around !== undefined) || around !== undefined && options.before !== undefined)
+      throw new Error('Invalid conversation history window')
+    let start: number, end: number
+    if (after !== undefined) {start = after; end = before}
+    else {
+      // Find the first boundary after the anchor/end without walking old turns.
+      let low = 0, high = starts.length
+      const position = around ?? Math.max(0, before - 1)
+      while (low < high) {const middle = (low + high) >>> 1; if (starts[middle]! <= position) low = middle + 1; else high = middle}
+      const index = Math.max(0, low - 1)
+      start = starts[Math.max(0, index - (around === undefined ? 23 : 12))] ?? 0
+      end = around === undefined ? before : starts[Math.min(starts.length, index + 13)] ?? total
+    }
+    const loaded = new Map<number, Json>()
+    if (after === undefined && end > start) {
+      // A single turn may stream many records. Bound the whole visible window,
+      // not just each HTTP page; an indivisible original record stays intact.
+      const minimum = start, maximum = end, anchor = Math.min(end - 1, around ?? end - 1)
+      let left = anchor, right = anchor + 1, budget = 0
+      const take = async (position: number, maximumBytes: number) => {
+        const content = await this.#history.value(items[position]!.record.content)
+        const size = new TextEncoder().encode(encode(content)).length
+        if (loaded.size && budget + size > maximumBytes) return false
+        loaded.set(position, content); budget += size; return true
+      }
+      await take(anchor, 4_194_304)
+      while (left > minimum && loaded.size < (around === undefined ? 512 : 256)
+        && await take(left - 1, around === undefined ? 4_194_304 : 2_097_152)) left--
+      while (right < maximum && loaded.size < 512 && await take(right, 4_194_304)) right++
+      start = left; end = right
+    }
+    const partial = start > 0 && items[start]?.record.direction !== 'input' && items[start]?.executionId === items[start - 1]?.executionId
+    const records = []
+    let cursor = start, bytes = 0
+    while (cursor < end && records.length < limit) {
+      const item = items[cursor]!, content = loaded.get(cursor) ?? await this.#history.value(item.record.content)
+      const size = new TextEncoder().encode(encode(content)).length
+      // One original record is indivisible and retains its admitted allowance.
+      if (records.length && bytes + size > 1_048_576) break
+      records.push({...item.record, content, at: item.at, executionId: item.executionId, position: cursor})
+      bytes += size; cursor++
+    }
+    return immutable({start, end, total, partial, records, cursor, more: cursor < end})
+  }
   all(): readonly ExecutionView[] { return this.#ids.map(id => this.view(id)) }
   view(id: string): ExecutionView {
     const execution = this.#executions.get(id)
@@ -100,6 +169,18 @@ export class Executions {
       else if (event.type === 'execution.stepped') for (const call of event.calls) {
         this.#owners.set(call.id, { id, revision: sequence + 1 })
         this.#calls.get(this.view(id).rootId)!.push(call.id)
+      }
+      if (event.type === 'port.message') {
+        let times = this.#portTimes.get(event.portId)
+        if (!times) {times = []; this.#portTimes.set(event.portId, times)}
+        times.push(event.at)
+        if (event.portId === id && this.view(id).parentCallId === null) {
+          const first = this.first(id)
+          let items = this.#messages.get(first), starts = this.#messageStarts.get(first)
+          if (!items) {items = []; starts = []; this.#messages.set(first, items); this.#messageStarts.set(first, starts)}
+          if (!items.length || event.message.direction === 'input' || event.message.sequence === 1) starts!.push(items.length)
+          items.push({executionId: id, at: event.at, record: event.message})
+        }
       }
       // Root input identifies retained work; descendant activity updates the
       // same chain. Rebuilt on replay, never a second persisted lifecycle.

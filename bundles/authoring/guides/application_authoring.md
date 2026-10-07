@@ -22,6 +22,10 @@ Program-content retention is not source-review evidence by itself. Include every
 program file in the independent verification obligation, with exact snapshot
 identity and recorded observations; block if the offered readers cannot inspect it.
 For static HTML, package resources and use serve or an interface offer.
+Ordinary local sites served with serve can load external fonts, styles, scripts,
+images and APIs under normal browser rules. Do not remove a chosen dependency
+merely because it is external. Restricted generated-UI publication profiles have
+their own contracts. Diagnose the actual failing request and current page.
 Mutable workspace commands remain useful for experiments but do not freeze code.
 
 JSONL stdout frames contain exactly id and content. id is a nonempty string;
@@ -134,6 +138,34 @@ Service desired state controls recovery: stop_service records desired: stopped,
 so restore:true does not restart that stopped service. Retained stopped records
 are history, not competing running applications. Do not recreate or revoke an
 old record solely because its historical restoration policy remains visible.
+
+Before starting a continuing resource, decide its purpose and end condition:
+delivery, temporary verification, a separate user-requested copy, or replacement
+of an exact earlier service. Keep service IDs and finite exec session IDs with
+their purpose in your work notes and checkpoint report. A name, port, executable
+or program root alone never proves that two runs have the same purpose or data.
+
+Use replace_service with the exact old id and complete new start configuration
+when revising that same application and a brief interruption is acceptable.
+The owner validates, stops and joins the old resource, then starts the new one;
+the receipt identifies the successor. Invalid configuration leaves the old run
+alone. Failed startup after a confirmed stop does not roll back automatically.
+Inspect the recorded result. For uninterrupted comparison, start a separate copy
+with its own port and data, verify it, then stop the exact superseded service.
+Use ordinary serve/start_service for an independent copy; never replace another
+task's service because it runs the same code. If replace_service is unavailable,
+perform that explicit stop/start sequence with the available Tools.
+
+Temporary verification services use restore:false and are stopped with
+stop_service as soon as that check finishes, including failed checks. Confirm
+status:stopped before deleting their disposable data. A finite exec session is
+continued through write_stdin; terminate:true stops it when no further step needs
+it. A yielded Tool call, closed view, or completed builder round does not stop
+an independent resource. At every report/checkpoint inspect your own receipts:
+stop probes that have served their purpose, retain the candidate and requested
+background work, and record why any still-running temporary resource is needed.
+Unconfirmed termination remains a limitation to resolve, never a successful
+cleanup. Preserve original History evidence and unrelated resources.
 
 ## Complete process bridge example
 

@@ -1,0 +1,58 @@
+preference:
+  - text
+models:
+  - connection: text
+    context_length: 128000
+    defaults:
+      max_output_tokens: 1024
+    id: gpt-realtime-2.1
+    input_modalities:
+      - text
+    interaction: session
+    max_output_tokens: 4096
+    observed_at: 2026-10-06
+    operation: generation
+    output_modalities:
+      - text
+    port:
+      input: true
+      limits:
+        bytes: 4194304
+        messages: 128
+        pending: 4
+      output: true
+    pricing:
+      - amount: "4"
+        currency: USD
+        quantity: input_tokens
+        unit: million_tokens
+      - amount: "0.40"
+        currency: USD
+        quantity: input_cache_read
+        unit: million_tokens
+      - amount: "24"
+        currency: USD
+        quantity: output_tokens
+        unit: million_tokens
+    session:
+      max_duration_ms: 120000
+      max_responses: 16
+      metering: response
+      trigger: explicit
+    settings:
+      additionalProperties: false
+      properties:
+        max_output_tokens:
+          maximum: 4096
+          minimum: 1
+          type: integer
+      required:
+        - max_output_tokens
+      type: object
+    source: https://developers.openai.com/api/docs/models/gpt-realtime-2.1
+    structured_output: false
+    tool_choice:
+      - auto
+      - none
+    tools: true
+    version: "1"

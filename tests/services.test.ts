@@ -6,6 +6,60 @@ import { History } from '../machine/history/history.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import { FaultStore, flush } from './helpers.ts'
 
+test('exact replacement joins the old owner, leaves copies alone and refuses competing replacements', async () => {
+  const history = await History.open(new MemoryStore(), () => 'replacement'), events: string[] = []
+  const driver: ServiceDriver = {name: 'http', version: '1', recoverable: true, validate: async configuration => {
+    if (configuration === 'invalid') throw new Error('Invalid configuration')
+  }, start: async id => {events.push('start:' + id); return {read: () => null, close: async () => {events.push('stop:' + id)}}}}
+  const services = new Services(new State(history), [driver])
+  try {
+    const old = await services.start('Same program', 'http', {}, true, 'old')
+    const copy = await services.start('Same program', 'http', {}, true, 'copy')
+    await assert.rejects(services.start('New', 'http', 'invalid', true, 'bad', undefined, undefined, undefined, old.id), /Invalid configuration/)
+    assert.equal((services.observe('old') as any).status, 'running')
+    const results = await Promise.allSettled(['next', 'competing'].map(id => services.start('New', 'http', {}, true, id, undefined, undefined, undefined, old.id)))
+    assert.equal(results[0]!.status, 'fulfilled'); assert.equal(results[1]!.status, 'rejected')
+    const next = (results[0] as PromiseFulfilledResult<Awaited<ReturnType<Services['start']>>>).value
+    assert.equal(next.replaces, old.id)
+    assert.deepEqual(events, ['start:' + old.id, 'start:' + copy.id, 'stop:' + old.id, 'start:' + next.id])
+    assert.equal((services.observe('copy') as any).status, 'running')
+    assert.deepEqual(await services.start('New', 'http', {}, true, 'next', undefined, undefined, undefined, old.id), next)
+    await assert.rejects(services.start('New', 'http', {}, true, 'next', undefined, undefined, undefined, copy.id), /another definition/)
+    assert.equal(events.length, 4, 'Lost-acknowledgement retries never restart or stop another copy')
+  } finally {await services.close(); await history.close()}
+})
+
+test('unconfirmed replacement cleanup blocks launch and a failed successor never revives the old run', async () => {
+  for (const stopFails of [true, false]) {
+    const store = new MemoryStore(), history = await History.open(store, () => 'failure'), starts: string[] = []
+    let refuseStop = stopFails
+    const driver: ServiceDriver = {name: 'process', version: '1', recoverable: false, validate: async () => {},
+      start: async id => {starts.push(id); if (starts.length > 1) throw new Error('New program failed'); return {read: () => null,
+        close: async () => {if (refuseStop) throw new Error('Stop acknowledgement lost')}}}}
+    const services = new Services(new State(history), [driver])
+    try {
+      const old = await services.start('Old', 'process', {}, true, 'old')
+      const replace = () => services.start('Next', 'process', {}, true, 'next', undefined, undefined, undefined, old.id)
+      if (stopFails) {
+        await assert.rejects(replace(), /Stop acknowledgement lost/)
+        assert.equal(starts.length, 1)
+        assert.equal((services.observe('old') as any).status, 'unknown')
+        await assert.rejects(replace(), /not confirmed/)
+      } else {
+        assert.equal((await replace()).status, 'failed')
+        assert.equal((services.observe('old') as any).status, 'stopped')
+        assert.equal(starts.length, 2)
+      }
+      const retained = await Array.fromAsync(store.read())
+      const reopened = await History.open(new MemoryStore(retained), () => 'unused')
+      const recovered = new Services(new State(reopened), [driver])
+      await recovered.open()
+      assert.equal(starts.length, stopFails ? 1 : 2, 'Recovery never restarts the stopped predecessor or a failed replacement')
+      await recovered.close(); await reopened.close()
+    } finally {refuseStop = false; await services.close(); await history.close()}
+  }
+})
+
 test('component removal with a missing driver revokes intent without claiming the original process stopped', async () => {
   const store = new MemoryStore(), history = await History.open(store, () => 'component-removal')
   let starts = 0

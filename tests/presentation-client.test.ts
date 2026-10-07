@@ -60,14 +60,17 @@ test('ten independent views share work, keep separate drafts and navigate during
   assert.equal(first.snapshot().pending?.content, 'Pending at original target')
   await first.send()
   assert.equal(first.snapshot().pending, undefined)
-  // The delivered input is still being answered; the machine commits that work
-  // on its own clock. Opening with another machine ID must add nothing, so the
-  // revision is compared once the instance waits for input again.
+  // Other views may still acknowledge inputs. Observe this opening's requests
+  // directly; a global History revision can advance independently of it.
   for (let attempt = 0; attempt < 200 && !fixture.machine.inspect(execution).waitingInput; attempt++) await delay(50)
   assert.ok(fixture.machine.inspect(execution).waitingInput, 'The instance answered and waits for input')
-  const revision = fixture.machine.revision
-  await assert.rejects(openDestination(api, {...target, machineId: 'different'}, signal), /another machine/)
-  assert.equal(fixture.machine.revision, revision)
+  const openingRequests: string[] = []
+  const openingApi = new Api({url, token}, async (input, init) => {
+    openingRequests.push(`${init?.method ?? 'GET'} ${new URL(String(input)).pathname}`)
+    return fetch(input, init)
+  }, 'poll')
+  await assert.rejects(openDestination(openingApi, {...target, machineId: 'different'}, signal), /another machine/)
+  assert.deepEqual(openingRequests, ['GET /machine'], 'A different machine destination cannot submit work')
   replaced = true
   await first.connect()
   assert.equal(first.snapshot().status, 'offline')

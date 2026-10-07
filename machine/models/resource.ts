@@ -2,7 +2,9 @@ import {Resource, type ResourceInterface} from '../resource.ts'
 import type {Tool, ToolResult} from '../control/tool.ts'
 import type {ToolDefinition} from '../control/tool-definition.ts'
 import {address, type Json} from '../memory/value.ts'
-import {readModelDescriptor, type ModelDescriptor, type GenerationDescriptor, type ClassificationDescriptor, type TranscriptionDescriptor} from './descriptor.ts'
+import {readModelDescriptor, type ModelDescriptor, type GenerationDescriptor, type ClassificationDescriptor, type TranscriptionDescriptor, type SessionDescriptor} from './descriptor.ts'
+import type {SessionInput, ModelSession} from './session.ts'
+import type {Clock} from '../control/clock.ts'
 import type {Generation, GenerationInput} from './generation.ts'
 import type {Classification, ClassificationInput} from './classification.ts'
 import type {Transcription, TranscriptionInput} from './transcription.ts'
@@ -37,7 +39,7 @@ const transcriptionInterfaces = Object.freeze([Object.freeze({name: 'berry.trans
 export abstract class GenerationResource extends ModelResource<GenerationDescriptor> implements Generation {
   protected constructor(descriptor: GenerationDescriptor, access: ModelAccess) {
     super(descriptor, access)
-    if (descriptor.operation !== 'generation') throw new Error('Generation resource requires a generation descriptor')
+    if (descriptor.operation !== 'generation' || !['request', 'stream'].includes(descriptor.interaction)) throw new Error('Generation resource requires a finite generation descriptor')
   }
   get interfaces(): readonly ResourceInterface[] {return generationInterfaces}
   abstract readonly definition: ToolDefinition
@@ -73,10 +75,27 @@ export abstract class TranscriptionResource extends ModelResource<TranscriptionD
   recover?(args: unknown, call: Parameters<NonNullable<Tool['recover']>>[1]): Promise<ToolResult | undefined>
 }
 
-export type ModelOperationResource = GenerationResource | ClassificationResource | TranscriptionResource
+export abstract class SessionResource extends ModelResource<SessionDescriptor> {
+  readonly clock: Clock
+  protected constructor(descriptor: SessionDescriptor, access: ModelAccess, clock: Clock) {
+    super(descriptor, access)
+    if (descriptor.interaction !== 'session') throw new Error('Session resource requires a session descriptor')
+    this.clock = clock
+  }
+  get interfaces(): readonly ResourceInterface[] {return sessionInterfaces}
+  abstract readonly definition: ToolDefinition
+  get admission(): Json | undefined {return undefined}
+  abstract prepare(input: SessionInput, settings: Readonly<Record<string, Json>>): Json
+  // Open establishes context, with no billable input processing or inference.
+  // The returned use owns the connection and joined cleanup, not another registry.
+  abstract open(args: unknown, signal: AbortSignal): Promise<ModelSession>
+}
+const sessionInterfaces = Object.freeze([Object.freeze({name: 'berry.model-session', version: 1})])
+
+export type ModelOperationResource = GenerationResource | ClassificationResource | TranscriptionResource | SessionResource
 
 export function isModelOperationResource(resource: unknown): resource is ModelOperationResource {
-  return resource instanceof GenerationResource || resource instanceof ClassificationResource || resource instanceof TranscriptionResource
+  return resource instanceof GenerationResource || resource instanceof ClassificationResource || resource instanceof TranscriptionResource || resource instanceof SessionResource
 }
 
 export function modelExecution<T extends ModelDescriptor>(descriptor: T): Omit<T, 'pricing' | 'source' | 'observed_at'> {

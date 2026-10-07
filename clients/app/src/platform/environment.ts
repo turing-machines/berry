@@ -84,6 +84,7 @@ export const environment: Environment = {
     }
   },
   storage: {
+    keys: async () => Object.keys(localStorage).filter(key => key.startsWith('berry:')).map(key => key.slice(6)),
     read: async key => {
       const name = `berry:${key}`, current = localStorage.getItem(name)
       const marker = `/views/${viewId}`
@@ -121,6 +122,20 @@ export const environment: Environment = {
     link.rel = 'noreferrer'
     document.body.appendChild(link); link.click(); link.remove()
   },
+  pickBundle: maximum => new Promise((resolve, reject) => {
+    const input = document.createElement('input')
+    input.type = 'file'; input.accept = '.bundle,.json,application/json'
+    input.oncancel = () => resolve(null)
+    input.onchange = () => {
+      void (async () => {
+        const file = input.files?.[0]
+        if (!file) return resolve(null)
+        if (file.size > maximum) throw new Error(`Choose a bundle smaller than ${maximum / 1024 / 1024} MiB`)
+        resolve({name: file.name, bytes: new Uint8Array(await file.arrayBuffer())})
+      })().catch(reject)
+    }
+    input.click()
+  }),
   pick: () => new Promise((resolve, reject) => {
     const input = document.createElement('input')
     input.type = 'file'; input.multiple = true

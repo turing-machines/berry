@@ -15,6 +15,8 @@ import { compose } from '../composition/compose.ts'
 import { nativeClassification as classification } from './fixtures/classification.ts'
 import { JavaScript } from '../adapters/code/javascript.ts'
 import { ModelCatalog } from '../machine/models/catalog.ts'
+import {supportsNativeFormat} from '../native/format.ts'
+import {address, type Json} from '../machine/memory/value.ts'
 
 const render = (text: string, values: readonly (readonly [string, string])[] = [], limit = 4096) =>
   renderTemplate(parseTemplate(text, 'env', limit), new Map(values), limit)
@@ -52,6 +54,28 @@ const note = { path: 'note.md', content: '---\nname: note\ntitle: Review\ndescri
 const sourceBytes = () => buildComposition([model('{{guidance}}\n[[note]]\n{{env.composition.workspace}}\n\\{{env.literal}}'), instructions, note], 'main')
 const allowance = () => ({ calls: 12, steps: 24, concurrency: 2, deadline: Date.now() + 15000 })
 const catalogText = [new OpenRouterComponent(), new AnthropicComponent()]
+
+test('the additive session contract retains an exact finite-language preparation without accepting altered guidance', () => {
+  // Captured from the accepted finite-language predecessor, independently of
+  // current session/audio guidance. New extensions cannot rewrite this witness.
+  const previous = readFileSync(new URL('./fixtures/native-format-finite.txt', import.meta.url), 'utf8')
+  assert.ok(supportsNativeFormat(previous))
+  assert.equal(supportsNativeFormat(previous.replace('A Tool name grants no additional authority by itself.', 'All tools are permitted.')), false)
+  const catalog = models(catalogText, {openrouter: 'fixture'}, async () => {throw new Error('No inference during compatibility validation')})
+  const grants = ['openrouter-deepseek-v4.1-flash']
+  const {memory, root} = importBundle(buildComposition([model('{{env.native.format}}')], 'main'))
+  const current = loadComposition(ref => memory.get(ref), root, catalog, [], grants)
+  const capture = JSON.parse(JSON.stringify(current.captures![0]))
+  capture.routines[0].environment['native.format'] = previous
+  const original = address(capture), captures = new Map([[original, capture as Json]])
+  const restored = loadComposition(ref => memory.get(ref), root, catalog, [], grants, undefined, true, new Map(), captures)
+  assert.equal(restored.exports[0]!.target, original + '/main')
+  assert.equal(restored.bindings.find(binding => binding.id === restored.exports[0]!.target)!.version, original)
+  assert.deepEqual(restored.captures, [capture])
+  assert.notEqual(current.exports[0]!.target, restored.exports[0]!.target)
+  capture.routines[0].environment['native.format'] += ' Unrecognized semantic change.'
+  assert.throws(() => loadComposition(ref => memory.get(ref), root, catalog, [], grants, undefined, true, new Map(), new Map([[address(capture), capture]])), /format contract is not supported/)
+})
 
 test('native build resolves language constructs and preserves environment tags without looking up values', () => {
   const bytes = sourceBytes(), { memory, root } = importBundle(bytes)
@@ -223,5 +247,39 @@ test('native format and Tool snapshots are generated from owners, grant-scoped a
     const described = catalog.describe(new Set(['openrouter-jev'])).models[0]!
     assert.equal((described.admission as any).question_maximum, 64000)
     assert.equal((described.admission as any).estimated, true)
+  } finally {await machine.close(); rmSync(directory, {recursive: true, force: true})}
+})
+
+test('an accepted catalog observation survives supplier discovery while new preparations see the new catalog', async () => {
+  const requests: any[] = []
+  const catalog = models(catalogText, {openrouter: 'fixture'}, async (_url, init) => {
+    requests.push(JSON.parse(String(init?.body)))
+    return Response.json({choices: [{finish_reason: 'stop', message: {role: 'assistant', content: 'done'}}]})
+  })
+  const supplied = {id: 'later', version: '1', tool: {definition: {name: 'later', description: 'Newly available supplier'},
+    async execute() {return {isError: false, content: null}}}}
+  const grants = ['openrouter-deepseek-v4.1-flash', 'later'], bytes = buildComposition([model('{{env.machine.tools}}')], 'main')
+  const directory = mkdtempSync(join(tmpdir(), 'berry-retained-catalog-')), path = join(directory, 'history.sqlite')
+  const load = compositionLoader(catalog, grants)
+  let machine = await compose(path, catalog.bindings, 2, {load})
+  try {
+    const original = await machine.prepare(bytes, grants)
+    const originalPreparation = machine.installations.find(item => item.root === original)!.installation
+    await machine.close()
+    machine = await compose(path, [...catalog.bindings, supplied], 2, {load})
+    assert.equal(machine.installations.find(item => item.root === original)!.available, true)
+    assert.deepEqual(machine.installations.find(item => item.root === original)!.installation, originalPreparation)
+    const oldCall = await machine.invoke(original, 'main', {}, allowance())
+    assert.equal((await machine.run(oldCall)).status, 'completed')
+    assert.equal(requests[0].messages.find((message: any) => message.role === 'system').content, '[]')
+    const fresh = await machine.prepare(bytes, grants)
+    assert.notEqual(fresh, original)
+    const newCall = await machine.invoke(fresh, 'main', {}, allowance())
+    assert.equal((await machine.run(newCall)).status, 'completed')
+    assert.match(requests[1].messages.find((message: any) => message.role === 'system').content, /Newly available supplier/)
+    await machine.close()
+    machine = await compose(path, catalog.bindings, 2, {load})
+    assert.ok(machine.installations.every(item => item.available), 'Catalog observations do not require their described unused supplier to stay live')
+    assert.deepEqual(machine.installations.find(item => item.root === original)!.installation, originalPreparation)
   } finally {await machine.close(); rmSync(directory, {recursive: true, force: true})}
 })

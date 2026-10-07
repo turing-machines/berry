@@ -1,22 +1,22 @@
-import { Api, ApiError, TransportError, type Agent, type Instance, type Execution, type Page, type Home } from '../../shared/api.ts'
+import { Api, ApiError, TransportError, type Agent, type Instance, type ExecutionStatus, type HistoryPage, type Page, type Home } from '../../shared/api.ts'
 import type { Json } from '../../../machine/memory/value.ts'
 import {readPresentation} from '../../../machine/ui/content.ts'
 import { readContent, type Part } from '../../../machine/ports/content.ts'
 import {destination, type Destination} from '../../shared/destination.ts'
 import {openDestination} from '../../shared/opening.ts'
+import {readClientState, type Storage} from './client-storage.ts'
+import {audioInvitation} from '../../shared/audio.ts'
 
-export interface Storage {
-  read(key: string): Promise<string | null>
-  write(key: string, value: string): Promise<void>
-}
+export type {Storage} from './client-storage.ts'
 export type Draft = Readonly<{ text: string; attachments: readonly Part[] }>
 type Pending = Readonly<{ id: string; content: Json }>
-type Saved = Readonly<{ generation?: number; executionId?: string | undefined; draft: Draft; pending?: Pending | undefined }>
+export type ReadingAnchor = Readonly<{id: string; position: number; offset: number}>
+type Saved = Readonly<{ generation?: number; executionId?: string | undefined; draft: Draft; pending?: Pending | undefined; anchor?: ReadingAnchor | null }>
 export type ResponseSource=Readonly<{executionId:string;recordId:string}>
 // A progress message groups the lines that connected work reported through the
 // conversation's port: the builder's commentary, not the assistant's answer.
-export type MessageView = Readonly<{ id: string; role: 'user' | 'assistant'; content: Json; source?:ResponseSource }>
-  | Readonly<{ id: string; role: 'progress'; content: readonly string[] }>
+export type MessageView = Readonly<{id: string; at: number; position: number}> & (Readonly<{role: 'user' | 'assistant'; content: Json; source?: ResponseSource}>
+  | Readonly<{role: 'progress'; content: readonly string[]}>)
 export type Snapshot = Readonly<{
   status: 'connecting' | 'connected' | 'offline' | 'closed'
   machineId?: string | undefined
@@ -33,13 +33,18 @@ export type Snapshot = Readonly<{
   home?: Home | undefined
   agentId?: string | undefined
   executionId?: string | undefined
-  execution?: Execution | undefined
+  execution?: ExecutionStatus | undefined
+  history?: Readonly<{start: number; end: number; total: number; partial?: boolean; frozen?: boolean}> | undefined
+  loadingHistory?: boolean
+  anchor?: ReadingAnchor | null | undefined
   messages: readonly MessageView[]
   preview: string
   previewSource?:ResponseSource | undefined
   draft: Draft
   pending?: Pending | undefined
   sending: boolean
+  // A local submission asks the feed to follow, even when React batches its acknowledgement.
+  followRequest?: number
   error?: string | undefined
 }>
 
@@ -85,6 +90,10 @@ export class Conversation {
   readonly #openedPresentations = new Set<string>()
   #previewId: string | undefined
   #previewSource:ResponseSource | undefined
+  #previewPosition = 0
+  #previewAt = 0
+  #position = 0
+  #bookmarkTimer: ReturnType<typeof setTimeout> | undefined
   #writes: Promise<void> = Promise.resolve()
 
   constructor(api: Api, storage: Storage, identity: () => string, viewId = 'main', initial?: Destination) {
@@ -94,7 +103,7 @@ export class Conversation {
     this.#expected = this.#destination
   }
   #scope(machineId: string): string {
-    const scope = `${this.#api.url}/${machineId}`
+    const scope = machineId
     return this.#viewId === 'main' ? scope : `${scope}/views/${this.#viewId}`
   }
   // Presentation freshness is a disposable client fact, never an authored flag.
@@ -128,6 +137,8 @@ export class Conversation {
       || saved.generation !== undefined && (!Number.isSafeInteger(saved.generation) || saved.generation < 0)
       || saved.pending !== undefined && (typeof saved.pending.id !== 'string' || !Object.hasOwn(saved.pending, 'content')))
       throw new Error('Saved conversation could not be read')
+    if (saved.anchor != null && (typeof saved.anchor.id !== 'string' || !Number.isSafeInteger(saved.anchor.position)
+      || saved.anchor.position < 0 || !Number.isFinite(saved.anchor.offset))) throw new Error('Saved reading position could not be read')
     return saved
   }
 
@@ -138,20 +149,15 @@ export class Conversation {
   }
 
   async #belongs(executionId: string, instanceId: string, signal: AbortSignal): Promise<boolean> {
-    try {
-      const chain = await this.#chain(await this.#api.inspect(executionId, signal), signal)
-      return chain[0]!.id === instanceId
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 404) return false
-      throw error
-    }
+    try { return (await this.#api.status(executionId, signal)).instanceId === instanceId }
+    catch (error) { if (error instanceof ApiError && error.status === 404) return false; throw error }
   }
 
   async #draft(scope: string, agent: Agent, instance: Instance | undefined, generation: number, signal: AbortSignal,
     opened: boolean, startup: boolean): Promise<{key: string; saved: Saved; transferred?: string}> {
     const launcher = `${scope}/agents/${agent.id}`, key = instance ? `${scope}/instances/${instance.id}` : launcher
     if (key === this.#key) return {key, saved: this.#current(this.#saved, generation) ? this.#saved : {draft: empty}}
-    const text = await this.#storage.read(key)
+    const text = await readClientState(this.#storage, key, this.#api.url)
     signal.throwIfAborted()
     if (text !== null) {
       const saved = this.#decode(text)
@@ -161,7 +167,7 @@ export class Conversation {
       return {key, saved}
     }
     for (const source of instance ? [launcher, scope] : startup ? [scope] : []) {
-      const original = source === this.#key ? JSON.stringify(this.#saved) : await this.#storage.read(source)
+      const original = source === this.#key ? JSON.stringify(this.#saved) : await readClientState(this.#storage, source, this.#api.url)
       signal.throwIfAborted()
       if (original === null) continue
       let saved = this.#decode(original)
@@ -179,7 +185,11 @@ export class Conversation {
   }
 
   async connect(open = false): Promise<void> {
+    clearTimeout(this.#bookmarkTimer)
+    if (this.#bookmarkTimer !== undefined) void this.#save().catch(error => this.#publish({error: errorText(error)}))
+    this.#bookmarkTimer = undefined
     this.#livePresentations.clear()
+    this.#openedPresentations.clear()
     this.#lifetime.abort()
     this.#stream?.abort()
     this.#stream = undefined
@@ -201,7 +211,7 @@ export class Conversation {
       lifetime.signal.throwIfAborted()
       const scope = this.#scope(info.machineId)
       const selected = this.#selected ?? (this.#viewId === 'main' ? info.home?.instanceId : undefined)
-        ?? await this.#storage.read(`${scope}/selected-agent`) ?? info.entry
+        ?? await readClientState(this.#storage, `${scope}/selected-agent`, this.#api.url) ?? info.entry
       lifetime.signal.throwIfAborted()
       let instance = instances.find(item => item.id === selected)
       const listed = info.agents.find(agent => instance ? agent.instanceId === instance.id || agent.id === instance.agentId : agent.id === selected)
@@ -225,8 +235,8 @@ export class Conversation {
         instances = await this.#api.instances(lifetime.signal)
         instance = instances.find(item => item.executionId === id || item.id === id)
         if (!instance) {
-          const chain = await this.#chain(await this.#api.inspect(id, lifetime.signal), lifetime.signal)
-          instance = instances.find(item => item.id === chain[0]!.id)
+          const observed = await this.#api.status(id, lifetime.signal)
+          instance = instances.find(item => item.id === observed.instanceId)
         }
         if (!instance) throw new Error('Opened agent instance was not found; no draft or pending input was moved')
         id = instance.executionId
@@ -244,7 +254,7 @@ export class Conversation {
       this.#previewId = undefined
       this.#previewSource=undefined
       this.#publish({ machineId: info.machineId, generation: info.generation, resettable: info.resettable,
-        resources: info.resources ?? [], entry: info.entry, home: info.home, agents: info.agents, instances, instanceId: instance?.id, agentId: agent.id, executionId: id, execution: undefined, messages: [], preview: '', selecting: false,
+        resources: info.resources ?? [], entry: info.entry, home: info.home, agents: info.agents, instances, instanceId: instance?.id, agentId: agent.id, executionId: id, execution: undefined, messages: [], preview: '', history: undefined, anchor: this.#saved.anchor, selecting: false,
         draft: this.#saved.draft, pending: this.#saved.pending, sending: false })
       await this.#save()
       lifetime.signal.throwIfAborted()
@@ -253,22 +263,12 @@ export class Conversation {
       if (held.transferred) await this.#write(held.transferred, JSON.stringify({draft: empty, generation: info.generation}))
       lifetime.signal.throwIfAborted()
       if (id) {
-        const execution = await this.#api.inspect(id, lifetime.signal)
-        if (agent.conversation) {
-          await this.#history(execution, lifetime.signal)
-          for (;;) {
-            const page = await this.#api.read(id, this.#cursor, lifetime.signal)
-            lifetime.signal.throwIfAborted()
-            if (page.more && page.cursor <= this.#cursor) throw new Error('Conversation history did not advance')
-            this.#apply(page,execution.id)
-            if (!page.more) break
-          }
-        }
+        if (instance) await this.#history(lifetime.signal, this.#saved.anchor ? {around: this.#saved.anchor.position} : {})
+        else this.#publish({execution: await this.#api.status(id, lifetime.signal)})
         lifetime.signal.throwIfAborted()
-        this.#publish({ execution })
       }
       this.#publish({ status: 'connected' })
-      if (id && agent.conversation) this.#observe(id, lifetime.signal)
+      if (id && !this.hasNewer) this.#observe(this.#snapshot.executionId!, lifetime.signal)
       void this.#observeAgents(lifetime.signal)
       return
     } catch (error) {
@@ -297,12 +297,12 @@ export class Conversation {
 
   async launch(id: string): Promise<void> {
     if (this.#snapshot.status !== 'connected' || this.#snapshot.resetting || this.#snapshot.launching
-      || !this.#snapshot.agents?.some(agent => agent.id === id && agent.available && agent.conversation)) return
+      || !this.#snapshot.agents?.some(agent => agent.id === id && agent.available && (agent.conversation || agent.acceptsEmptyInput))) return
     const signal = this.#lifetime.signal
     this.#publish({ launching: true, error: undefined })
     try {
       const key = `${this.#scope(this.#snapshot.machineId!)}/${this.#snapshot.generation}/launch/${id}`
-      const requestId = await this.#storage.read(key) || this.#identity()
+      const requestId = await readClientState(this.#storage, key, this.#api.url) || this.#identity()
       await this.#write(key, requestId)
       signal.throwIfAborted()
       const instance = await this.#api.startAgent(id, requestId, signal)
@@ -338,7 +338,12 @@ export class Conversation {
         // Reopen its retained chain through the same read-only history path;
         // never resume work, change selection or manufacture a user message.
         if (selected?.conversation && selected.executionId!==this.#snapshot.executionId
-          && !this.#snapshot.sending && !this.#snapshot.selecting) await this.connect()
+          && !this.#snapshot.sending && !this.#snapshot.selecting && !this.#snapshot.loadingHistory && !this.hasNewer) await this.connect()
+        else if (selected && this.hasNewer && !this.#snapshot.loadingHistory) {
+          const execution = await this.#api.status(selected.executionId, signal)
+          signal.throwIfAborted()
+          this.#publish({execution, executionId: execution.id})
+        }
       }
     } catch (error) {
       if (!signal.aborted && (reportError || !retryable(error))) this.#publish({ error: errorText(error) })
@@ -374,7 +379,7 @@ export class Conversation {
     if (this.#snapshot.status === 'closed' || this.#snapshot.resetting
       || this.#snapshot.status === 'offline' && this.#snapshot.error) return
     const id = this.#snapshot.executionId
-    if (id && this.#stream) this.#observe(id, this.#lifetime.signal)
+    if (id && this.#stream && !this.hasNewer) this.#observe(id, this.#lifetime.signal)
   }
 
   async #retry(error: unknown, failures: number, signal: AbortSignal): Promise<boolean> {
@@ -388,6 +393,35 @@ export class Conversation {
     return !signal.aborted
   }
 
+  get hasNewer(): boolean {const history = this.#snapshot.history; return !!history && (history.end < history.total || history.frozen === true)}
+
+  remember(anchor: ReadingAnchor | null): void {
+    if (!this.#key || this.#snapshot.selecting || this.#snapshot.loadingHistory) return
+    const previous = this.#saved.anchor
+    if (previous === anchor || previous && anchor && previous.id === anchor.id && previous.position === anchor.position && previous.offset === anchor.offset) return
+    this.#saved = {...this.#saved, anchor}
+    this.#publish({anchor})
+    clearTimeout(this.#bookmarkTimer)
+    this.#bookmarkTimer = setTimeout(() => {this.#bookmarkTimer = undefined; void this.#save().catch(error => this.#publish({error: `Reading position not saved: ${errorText(error)}`}))}, 250)
+  }
+
+  async history(direction: 'older' | 'newer' | 'latest'): Promise<void> {
+    const history = this.#snapshot.history
+    if (!history || this.#snapshot.loadingHistory || this.#snapshot.selecting) return
+    if (direction === 'older' && history.start === 0 || direction === 'newer' && !this.hasNewer) return
+    const signal = this.#lifetime.signal
+    this.#stream?.abort(); this.#stream = undefined
+    if (direction === 'latest') this.#saved = {...this.#saved, anchor: null}
+    this.#publish({loadingHistory: true, error: undefined})
+    try {
+      await this.#save()
+      await this.#history(signal, direction === 'latest' ? {} : {around: direction === 'older' ? history.start : history.end})
+      signal.throwIfAborted()
+      if (!this.hasNewer) this.#observe(this.#snapshot.executionId!, signal)
+    } catch (error) {if (!signal.aborted) this.#publish({error: errorText(error)})}
+    finally {if (!signal.aborted) this.#publish({loadingHistory: false})}
+  }
+
   async edit(draft: Draft): Promise<void> {
     if (this.#snapshot.resetting || this.#snapshot.selecting) return
     this.#saved = { ...this.#saved, draft }
@@ -396,6 +430,7 @@ export class Conversation {
   }
 
   async send(): Promise<void> {
+    if (this.hasNewer) await this.history('latest')
     let id = this.#snapshot.executionId
     const agent = selectedAgent(this.#snapshot)
     if (!agent?.conversation || !agent.available || this.#snapshot.status !== 'connected' || this.#snapshot.sending || this.#snapshot.selecting) return
@@ -423,20 +458,21 @@ export class Conversation {
         this.#saved = { ...this.#saved, pending, draft: empty }
         this.#publish({ pending, draft: empty })
       }
-      this.#publish({ sending: true, error: undefined })
+      this.#saved = {...this.#saved, anchor: null}
+      this.#publish({sending: true, error: undefined, anchor: null, followRequest: (this.#snapshot.followRequest ?? 0) + 1})
       // Persist the original identity before sending; an acknowledgement may be lost.
       await this.#save()
       signal.throwIfAborted()
       if (!id) throw new Error('Opened conversation has no execution identity')
       signal.throwIfAborted()
-      let execution = await this.#api.inspect(id, signal)
+      let execution = await this.#api.status(id, signal)
       const seen = new Set<string>()
       while (execution.outcome) {
         if (seen.has(id)) throw new Error('Conversation continuation did not advance')
         seen.add(id)
         id = await this.#api.resume(id, signal)
         signal.throwIfAborted()
-        execution = await this.#api.inspect(id, signal)
+        execution = await this.#api.status(id, signal)
       }
       if (id !== this.#snapshot.executionId) {
         this.#stream?.abort()
@@ -506,43 +542,67 @@ export class Conversation {
     try {
       const execution = await this.#api.cancel(id, signal)
       signal.throwIfAborted()
-      this.#publish({ execution })
+      this.#publish({ execution: await this.#api.status(execution.id, signal) })
     } catch (error) { if (!signal.aborted) this.#publish({ error: errorText(error) }) }
   }
 
-  async #chain(execution: Execution, signal: AbortSignal): Promise<readonly Execution[]> {
-    const chain = [execution], seen = new Set([execution.id])
-    while (execution.previousExecutionId) {
-      const id = execution.previousExecutionId
-      if (seen.has(id)) throw new Error('Conversation history contains a cycle')
-      seen.add(id)
-      execution = await this.#api.inspect(id, signal)
-      signal.throwIfAborted()
-      chain.push(execution)
+  async #history(signal: AbortSignal, options: {around?: number}): Promise<void> {
+    const id = this.#snapshot.instanceId
+    if (!id) return
+    const pending = this.#saved.pending
+    const first = await this.#api.history(id, signal, {...options, ...(pending ? {pending: pending.id} : {})})
+    const records = [...first.records]
+    let page = first
+    while (page.more) {
+      page = await this.#api.history(id, signal, {after: page.cursor, before: first.end})
+      records.push(...page.records)
     }
-    return chain.reverse()
+    signal.throwIfAborted()
+    // Loading is read-only. Publish the replacement in one synchronous turn,
+    // after all transport pages exist, so typing and the old viewport stay usable.
+    this.#cursor = 0; this.#position = first.start
+    this.#livePresentations.clear(); this.#openedPresentations.clear()
+    this.#previewId = undefined; this.#previewSource = undefined
+    this.#publish({messages: [], preview: '', previewSource: undefined})
+    let at = 0
+    while (at < records.length) {
+      const executionId = records[at]!.executionId, group: HistoryPage['records'][number][] = []
+      while (at < records.length && records[at]!.executionId === executionId) group.push(records[at++]!)
+      this.#cursor = group[0]!.sequence - 1
+      const current = executionId === first.execution.id
+      this.#apply({records: group, cursor: group.at(-1)!.sequence, more: false,
+        outcome: current ? first.execution.outcome : null}, executionId, true)
+      if (!current) this.#retainPreview()
+    }
+    this.#cursor = first.execution.portCursor
+    this.#position = first.end
+    // A receipt lookup spans the retained chain, independently of this window.
+    if (pending && this.#saved.pending?.id === pending.id) {
+      if (first.receipt) this.#saved = {...this.#saved, pending: undefined}
+      else if (first.execution.outcome) this.#restorePending()
+      await this.#save()
+      signal.throwIfAborted()
+    }
+    this.#publish({history: {start: first.start, end: first.end, total: first.total, partial: first.partial}, execution: first.execution,
+      executionId: first.execution.id, anchor: this.#saved.anchor, pending: this.#saved.pending, draft: this.#saved.draft})
   }
 
-  async #history(execution: Execution, signal: AbortSignal): Promise<void> {
-    for (const {id} of (await this.#chain(execution, signal)).slice(0, -1)) {
-      this.#cursor = 0
-      for (;;) {
-        const page = await this.#api.read(id, this.#cursor, signal)
-        signal.throwIfAborted()
-        if (page.more && page.cursor <= this.#cursor) throw new Error('Conversation history did not advance')
-        this.#apply(page,id,true)
-        if (!page.more) break
-      }
-    }
-    this.#cursor = 0
-    this.#retainPreview()
+  #restorePending(): void {
+    if (!this.#saved.pending) return
+    const content = this.#saved.pending.content
+    const parts = readContent(content)?.parts ?? [{text: typeof content === 'string' ? content : JSON.stringify(content)}]
+    const draft = this.#saved.draft
+    this.#saved = {...this.#saved, pending: undefined, draft: {
+      text: [...parts.filter(part => 'text' in part).map(part => part.text), draft.text].filter(Boolean).join('\n'),
+      attachments: [...parts.filter(part => !('text' in part)), ...draft.attachments],
+    }}
   }
 
   #retainPreview(live=false): void {
     if (!this.#snapshot.preview || !this.#previewId) return
     if(live && this.#snapshot.previewSource)this.#livePresentations.add(this.#previewId)
     this.#publish({ messages: [...this.#snapshot.messages,
-      { id: this.#previewId, role: 'assistant', content: this.#snapshot.preview,
+      { id: this.#previewId, at: this.#previewAt, position: this.#previewPosition, role: 'assistant', content: this.#snapshot.preview,
         ...(this.#snapshot.previewSource?{source:this.#snapshot.previewSource}:{}) }], preview: '',previewSource:undefined })
     this.#previewId = undefined
     this.#previewSource=undefined
@@ -553,17 +613,24 @@ export class Conversation {
     for (const record of page.records) {
       if (record.sequence <= this.#cursor) continue
       if (record.sequence !== this.#cursor + 1) throw new Error('Conversation output has a gap')
+      const position = this.#position++
+      const response = record.kind === 'message' ? completed(record.content) : undefined
+      let presentation = false
+      try { presentation = record.kind === 'message' && Boolean(readPresentation(response ? response.content : record.content)) } catch { /* Invalid completed output remains visible data. */ }
+      const inline = typeof response?.content === 'string' && /(^|\n)```spec\r?\n/.test(response.content)
+      const audio = record.kind === 'message' && audioInvitation(record.content)
       if (record.direction === 'input') {
-        messages.push({ id: record.id, role: 'user', content: record.content })
+        messages.push({ id: record.id, at: record.at, position, role: 'user', content: record.content })
         if (this.#saved.pending?.id === record.id) {
           this.#saved = { ...this.#saved, pending: undefined }
           void this.#save().catch(error => this.#publish({ error: errorText(error) }))
         }
-      } else if (record.kind === 'message' && record.source !== undefined && record.source.execution !== executionId) {
+      } else if (audio) {
+        messages.push({id: record.id, at: record.at, position, role: 'assistant', content: record.content, source: {executionId, recordId: record.id}})
+      } else if (record.kind === 'message' && record.source !== undefined && record.source.execution !== executionId && !presentation && !inline) {
         // Words of a connected child, forwarded through this conversation's port.
         // Its completed lines join one running progress group; its streamed
         // fragments wait for their completion rather than typing as the assistant.
-        const response = completed(record.content)
         if (response) {
           // A progress line is one line of an account: surrounding whitespace is not part of it.
           const line = typeof response.content === 'string' ? response.content.trim() : JSON.stringify(response.content)
@@ -571,22 +638,19 @@ export class Conversation {
           // A line repeated verbatim, as a retried response restates its opening, is shown once.
           if (!line) { /* nothing to show */ }
           else if (last?.role === 'progress') { if (last.content.at(-1) !== line) messages[messages.length - 1] = { ...last, content: [...last.content, line] } }
-          else messages.push({ id: record.id, role: 'progress', content: [line] })
+          else messages.push({ id: record.id, at: record.at, position, role: 'progress', content: [line] })
         }
       } else if (record.kind === 'message') {
-        const response = completed(record.content)
-        let presentation = false
-        try { presentation = Boolean(readPresentation(response ? response.content : record.content)) } catch { /* Invalid completed output remains visible data. */ }
         if (response || presentation) {
           const message = response ?? {id: record.id, content: record.content}
-          const inline=typeof message.content==='string' && /(^|\n)```spec\r?\n/.test(message.content)
-          messages.push({ id: message.id, role: 'assistant', content: message.content,...(inline?{source:{executionId,recordId:record.id}}:{}) })
+          messages.push({ id: message.id, at: record.at, position, role: 'assistant', content: message.content,...(inline?{source:{executionId,recordId:record.id}}:{}) })
           if (live && (presentation || inline)) this.#livePresentations.add(message.id)
           // A standalone presentation does not complete the in-flight text.
           // A completed model response still consolidates its own fragments,
           // including when that final response is a structured presentation.
           if (response) { preview = ''; this.#previewId = undefined;this.#previewSource=undefined }
         } else if (typeof record.content === 'string') {
+          if (!this.#previewId) {this.#previewPosition = position; this.#previewAt = record.at}
           this.#previewId ??= record.id
           this.#previewSource ??= {executionId,recordId:record.id}
           preview += record.content
@@ -597,17 +661,34 @@ export class Conversation {
     // Once the terminal history is complete, absence proves this message was
     // never accepted. Preserve it for the next send instead of trapping it.
     if (!previous && page.outcome && !page.more && this.#saved.pending && !this.#snapshot.sending) {
-      const content = this.#saved.pending.content
-      const parts = readContent(content)?.parts ?? [{ text: typeof content === 'string' ? content : JSON.stringify(content) }]
-      const draft = this.#saved.draft
-      this.#saved = { ...this.#saved, pending: undefined, draft: {
-        text: [...parts.filter(part => 'text' in part).map(part => part.text), draft.text].filter(Boolean).join('\n'),
-        attachments: [...parts.filter(part => !('text' in part)), ...draft.attachments],
-      } }
+      this.#restorePending()
       void this.#save().catch(error => this.#publish({ error: errorText(error) }))
     }
     this.#publish({ messages, preview, previewSource:/(^|\n)```spec\r?\n/.test(preview)?this.#previewSource:undefined, pending: this.#saved.pending, draft: this.#saved.draft })
     if (page.outcome && !page.more) this.#retainPreview(live)
+    if (!previous && this.#snapshot.history) {
+      let start = this.#snapshot.history.start
+      let partial = this.#snapshot.history.partial
+      const held = this.#snapshot.messages
+      if (held.length > 240 && !this.#saved.anchor) {
+        const boundary = held.findIndex((message, index) => index >= held.length - 180 && message.role === 'user')
+        const first = boundary > 0 ? boundary : held.length - 180
+        start = held[first]!.position; partial = held[first]!.role !== 'user'
+        const messages = held.slice(first), ids = new Set(messages.map(message => message.id))
+        for (const id of this.#livePresentations) if (!ids.has(id)) {
+          this.#livePresentations.delete(id)
+          for (const key of this.#openedPresentations) if (key.startsWith(id + '/')) this.#openedPresentations.delete(key)
+        }
+        this.#publish({messages})
+      }
+      this.#publish({history: {start, end: this.#position, total: this.#position, ...(partial ? {partial} : {})}})
+      if (held.length > 240 && this.#saved.anchor) {
+        this.#stream?.abort(); this.#stream = undefined
+        // Stop observing into a reading window; the latest destination catches
+        // up from History instead of allowing an unbounded background array.
+        this.#publish({history: {start, end: this.#position, total: this.#position, frozen: true}})
+      }
+    }
   }
 
   #observe(id: string, lifetime: AbortSignal): void {
@@ -626,7 +707,7 @@ export class Conversation {
             failures = 0
             this.#publish({ status: 'connected', ...(this.#snapshot.status !== 'connected' ? { error: undefined } : {}) })
             if (page.outcome || Date.now() - inspected > 1000 || page.records.some(r => r.direction === 'output' && completed(r.content))) {
-              const execution = await this.#api.inspect(id, signal)
+              const execution = await this.#api.status(id, signal)
               signal.throwIfAborted()
               this.#publish({ execution })
               inspected = Date.now()
@@ -643,6 +724,9 @@ export class Conversation {
   }
 
   close(): void {
+    clearTimeout(this.#bookmarkTimer)
+    if (this.#bookmarkTimer !== undefined) void this.#save().catch(() => {})
+    this.#bookmarkTimer = undefined
     this.#lifetime.abort(); this.#stream?.abort()
     this.#publish({ status: 'closed' })
   }

@@ -22,7 +22,7 @@ export class GenerationConfiguration {
     this.#model = model
     this.#fields = new Set(fields)
     const models = catalog.describe(fields.includes('model') ? grants : new Set([model.descriptor.connection]))
-    const descriptors = models.models.filter(item => item.operation === 'generation')
+    const descriptors = models.models.filter(item => item.operation === 'generation' && item.interaction !== 'session')
     if (fields.some(field => !['model', 'tools'].includes(field)
       && !descriptors.some(model => Object.hasOwn(model.settings.properties ?? {}, field)))) {
       throw new Error('Configuration field is not a supported generation parameter')

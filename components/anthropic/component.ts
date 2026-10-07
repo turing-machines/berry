@@ -27,7 +27,7 @@ export class AnthropicComponent extends ModelProviderComponent {
   connect(descriptor: ModelDescriptor, credential: string | undefined, send: typeof fetch, clock: Clock): ModelOperationResource | undefined {
     if (descriptor.provider !== this.id) throw new Error('Model connection belongs to another provider')
     const selected = this.#credential.resolve(credential)
-    if (descriptor.operation !== 'generation') throw new Error(`Unsupported provider operation: ${descriptor.provider}/${descriptor.operation}`)
+    if (descriptor.operation !== 'generation' || descriptor.interaction === 'session') throw new Error(`Unsupported provider operation: ${descriptor.provider}/${descriptor.operation}/${descriptor.interaction}`)
     return selected ? new AnthropicGeneration(descriptor, selected.value, send, clock, {identity: address({endpoint: AnthropicGeneration.endpoint, credential: selected.version}), authorize: () => this.#credential.authorize(selected)}) : undefined
   }
   override async close() {this.#credential.close()}

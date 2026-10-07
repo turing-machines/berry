@@ -9,6 +9,12 @@ resource URI. Use relative URLs for assets.
 inspect_services returns its URL; verify the page in the browser. Opening it
 requires no model. The service appears in the launcher and sidebar independently
 of this conversation. Closing a view keeps serving; stop_service stops it.
+When intentionally revising one running application, replace_service takes its
+exact old ID and complete new start configuration, confirms the old stop, then
+starts its successor. Separate copies use serve/start_service with independent
+data and ports. A matching name or executable is not ownership. Temporary probes
+use restore:false and are explicitly stopped after checking; retain delivered
+applications and unrelated user work. Confirm cleanup through inspect_services.
 For native exports packaged alongside the site, use relative HTTP requests:
 POST api/calls/<export> with JSON {requestId,input}, then GET
 api/executions/<encoded executionId> until outcome is present. Reuse requestId

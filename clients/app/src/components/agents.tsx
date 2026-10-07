@@ -4,14 +4,16 @@ import type {Agent, Api, PendingAgent} from '../../../shared/api.ts'
 import type {Snapshot} from '../conversation.ts'
 import {useTheme} from '../theme.tsx'
 import {Button} from './button.tsx'
+import {BundleInstall} from './bundle-install.tsx'
+import type {Environment} from '../platform/contracts.ts'
 import {AgentUpdate} from './agent-update.tsx'
 import {AgentIcon, CollectionPage, CollectionSearch, CollectionEmpty, Details, StatusLabel, displayName} from './collection.tsx'
 import type {InterfaceOffer} from './surface.tsx'
 
-export function Agents({api, state, pendingAgents, offers, renderOffer, open, launch, remove, refresh, configure, initialAgent}: {
-  api: Api; state: Snapshot; offers: readonly InterfaceOffer[]; renderOffer(offer: InterfaceOffer): ReactNode
+export function Agents({api, environment, state, pendingAgents, offers, renderOffer, open, launch, remove, refresh, configure, initialAgent}: {
+  api: Api; environment: Environment; state: Snapshot; offers: readonly InterfaceOffer[]; renderOffer(offer: InterfaceOffer): ReactNode
   pendingAgents: readonly PendingAgent[]
-  open(id: string): void; launch(id: string): void; remove(id: string): Promise<void>; refresh(): Promise<void>; configure(): void; initialAgent?: string | undefined
+  open(id: string): void; launch(id: string): void; remove(id: string): Promise<void>; refresh(): Promise<void>; configure(required?: readonly string[]): void; initialAgent?: string | undefined
 }) {
   const {color} = useTheme(), {width} = useWindowDimensions()
   const [search, setSearch] = useState(''), [selected, setSelected] = useState<string | undefined>(initialAgent)
@@ -25,7 +27,11 @@ export function Agents({api, state, pendingAgents, offers, renderOffer, open, la
     if ('pending' in item) return null
     const label = item.title ?? item.name
     return item.conversation ? <Button label="Open" accessibilityLabel={`Open ${label}`} primary icon="arrow-forward" disabled={!item.available || !connected}
-      onPress={() => open(item.id)} /> : offers.filter(offer => offer.target === item.target && (!item.selection || offer.selection?.id === item.selection.id)).map(renderOffer)
+      onPress={() => open(item.id)} /> : <>
+        {item.acceptsEmptyInput && <Button label="Start" accessibilityLabel={`Start ${label}`} primary icon="play-outline" disabled={!item.available || !connected}
+          onPress={() => launch(item.id)} />}
+        {offers.filter(offer => offer.target === item.target && (!item.selection || offer.selection?.id === item.selection.id)).map(renderOffer)}
+      </>
   }
   if (pending) {
     const siblings = pendingAgents.filter(item => item.installation === pending.installation), bundled = siblings.length > 1
@@ -90,7 +96,7 @@ export function Agents({api, state, pendingAgents, offers, renderOffer, open, la
       </Details>
       {agent.selection && <View style={{gap: 12, paddingTop: 20, borderTopWidth: 1, borderColor: color.border}}>
         <Text style={{color: color.ink, fontWeight: '600'}}>{removeLabel}</Text>
-        <Text style={{color: color.secondary, lineHeight: 22}}>{bundled ? 'Remove all agents installed in this bundle.' : 'Remove it from Home and All agents.'} Conversations and results stay in History. Open views are kept.</Text>
+        <Text style={{color: color.secondary, lineHeight: 22}}>{bundled ? 'Remove all agents installed in this bundle.' : 'Remove it from your installed agents.'} Conversations and results stay in History. Open views are kept.</Text>
         {confirmRemove && <Text style={{color: color.ink}}>{bundled
           ? `Remove ${[agent, ...siblings].map(displayName).join(', ')} from your agents?`
           : `Remove ${displayName(agent)} from your agents?`}</Text>}
@@ -107,7 +113,7 @@ export function Agents({api, state, pendingAgents, offers, renderOffer, open, la
   const matching = listed.filter(item => [item.title, item.name, item.description].some(value => value?.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())))
   const standalone = offers.filter(offer => !agents.some(agent => agent.target === offer.target && (!agent.selection || agent.selection.id === offer.selection?.id)))
     .filter(offer => (offer.title + ' ' + offer.fallback).toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))
-  return <CollectionPage title="All agents" description="Your agents and their setup.">
+  return <CollectionPage title="All agents" description="Your agents and their setup." actions={<BundleInstall api={api} state={state} environment={environment} refresh={refresh} open={open} configure={configure} />}>
     {listed.length > 4 && <CollectionSearch label="Search agents" value={search} onChange={setSearch} />}
     <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 16}}>
       {matching.map(item => <View key={item.id} testID={`agent-${item.id}`} style={{width: width >= 1000 ? '48%' : '100%', flexGrow: 1, padding: 24, gap: 16, borderRadius: 20, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface}}>

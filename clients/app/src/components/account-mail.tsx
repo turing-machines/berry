@@ -2,17 +2,13 @@ import {useEffect, useState} from 'react'
 import {Text, TextInput, View} from 'react-native'
 import {setStringAsync} from '../platform/clipboard.ts'
 import type {Mailbox, MailboxAccess} from '@berry/cloud-client/mailboxes'
-import type {MailSettings} from '../../../shared/mail.ts'
-import type {Json} from '../../../../machine/memory/value.ts'
+import type {AccountController} from '../account.ts'
 import {useTheme} from '../theme.tsx'
 import {Button} from './button.tsx'
 import {Checkbox} from '../platform/checkbox'
 
-type MailController = Readonly<{value: {mail?: MailSettings | null; feedback?: string} | undefined;
-  disabled: boolean; act(input: Json): Promise<unknown>}>
-
 function Permission({mailbox, machine, permission, label, account, disabled}: {mailbox: string; machine: string;
-  permission: MailboxAccess | undefined; label: string; account: MailController; disabled: boolean}) {
+  permission: MailboxAccess | undefined; label: string; account: AccountController; disabled: boolean}) {
   const {color} = useTheme(), current = permission?.mode ?? 'none', revision = permission?.revision ?? '0'
   const [draft, setDraft] = useState<{mode: MailboxAccess['mode']; revision: string} | null>(null)
   const mode = draft?.mode ?? current
@@ -38,7 +34,7 @@ function Permission({mailbox, machine, permission, label, account, disabled}: {m
   </View>
 }
 
-function MailboxCard({box, account}: {box: Mailbox; account: MailController}) {
+function MailboxCard({box, account}: {box: Mailbox; account: AccountController}) {
   const {color} = useTheme(), mail = account.value!.mail!, data = mail.data!
   const [draft, setDraft] = useState<{name: string; revision: string} | null>(null)
   const name = draft?.name ?? box.handle
@@ -80,7 +76,7 @@ function MailboxCard({box, account}: {box: Mailbox; account: MailController}) {
 }
 
 /** Account observations and local drafts; the machine owns admission and retained requests. */
-export function AccountMail({account, identity}: {account: MailController; identity(): string}) {
+export function AccountMail({account, identity}: {account: AccountController; identity(): string}) {
   const {color} = useTheme(), [open, setOpen] = useState(false), mail = account.value?.mail
   const pending = mail?.pending, data = mail?.data
   const disabled = account.disabled || !mail?.fresh || !!pending

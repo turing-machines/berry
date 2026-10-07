@@ -3,6 +3,14 @@ import type {Page as HarnessPage} from 'playwright-core'
 
 type Page = ClientPage | HarnessPage
 
+export async function settings(page: Page) {
+  await page.getByTestId('taskbar').waitFor()
+  if (await page.getByRole('button', {name: 'Account menu', exact: true}).count()) {
+    await page.getByRole('button', {name: 'Account menu', exact: true}).click()
+  }
+  await page.getByRole('button', {name: 'Settings', exact: true}).click()
+}
+
 export async function allAgents(page: Page) {
   await page.getByTestId('taskbar').getByRole('button', {name: 'Agents', exact: true}).click()
 }
@@ -19,11 +27,8 @@ export async function options(page: Page) {
 export async function switchTo(page: Page, title: string) {
   await page.getByTestId('taskbar').waitFor()
   const entry = page.getByTestId('taskbar').getByRole('button', {name: `Switch to ${title}`, exact: true})
-  if (await entry.isVisible()) await entry.click()
-  else {
-    await page.getByRole('button', {name: /^(All open|Open)$/}).click()
-    await page.getByRole('dialog', {name: 'Open agents & tools', exact: true}).getByRole('button', {name: `Switch to ${title}`, exact: true}).click()
-  }
+  await entry.scrollIntoViewIfNeeded()
+  await entry.click()
 }
 
 export async function startupView(page: Page) {

@@ -37,6 +37,8 @@ permissions:
   - send_message
   - subscribe_execution
   - unsubscribe_execution
+  - read_call
+  - send_call
   - serve
   - request_user_input
   - show_ui
@@ -51,6 +53,7 @@ permissions:
   - write_service
   - inspect_services
   - stop_service
+  - replace_service
   - create_schedule
   - inspect_schedules
   - pause_schedule
@@ -127,6 +130,8 @@ capabilities:
   - send_message
   - subscribe_execution
   - unsubscribe_execution
+  - read_call
+  - send_call
   - serve
   - ui_action
   - submit_user_input
@@ -143,6 +148,7 @@ capabilities:
   - write_service
   - inspect_services
   - stop_service
+  - replace_service
   - create_schedule
   - inspect_schedules
   - pause_schedule
@@ -197,9 +203,9 @@ packages:
   - package: berry/resend@3
   - package: berry/account-mail@2
   - package: berry/playwright-browser@1
-  - package: berry/windows-audio@2
+  - package: berry/windows-audio@3
     platforms: [win32]
-  - package: berry/alsa-audio@1
+  - package: berry/alsa-audio@2
     platforms: [linux]
   - package: berry/web@2
   - package: berry/serper@1

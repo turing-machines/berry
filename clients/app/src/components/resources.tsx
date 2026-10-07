@@ -10,6 +10,7 @@ import {CollectionPage, CollectionSearch, CollectionEmpty, CollectionIcon, Detai
 import {OpenInstanceWindow} from './instance-view.tsx'
 import type {ServiceView} from './service.tsx'
 import type {SurfaceView} from './surface.tsx'
+import {serviceHasView} from '../views.ts'
 
 export type ScheduleView = {id: string; configuration: {name: string}; status: string; runs: number; reason?: string}
 
@@ -121,8 +122,11 @@ export function Resources({tab, navigate, state, environment, componentViews, su
             <StatusLabel label={{starting: 'Starting', running: 'Running', stopped: 'Stopped', completed: 'Finished', failed: 'Failed', unknown: 'Status unavailable'}[item.status]}
               attention={item.status === 'failed' || item.status === 'unknown'} />
           </View>
-          <Button label="Open" accessibilityLabel={`Open ${item.name}`} icon="arrow-forward" onPress={() => openService(item.id)} />
+          {serviceHasView(item) && <Button label="Open" accessibilityLabel={`Open ${item.name}`} icon="arrow-forward" onPress={() => openService(item.id)} />}
         </View>
+        {!serviceHasView(item) && <Details label={`Details for ${item.name}`}>
+          <Text selectable style={{color: color.secondary}}>{[item.reason, item.observation?.reason, item.observation?.stdout, item.observation?.stderr].filter(Boolean).join('\n') || 'This service has ended. Its data and history are retained.'}</Text>
+        </Details>}
       </View>)}
       {!componentViews.length && !surfaces.length && !pending.length && !services.length && <CollectionEmpty icon="grid-outline" title="No tools to open yet" description="Views from your components and agents will appear here when available." />}
     </> : <>

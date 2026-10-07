@@ -15,12 +15,12 @@ import {hostAgentMachine} from './fixtures/host-agent.ts'
 import type { Json } from '../machine/memory/value.ts'
 import type { HostChannel } from '../server/channel.ts'
 
-async function fixture(t: TestContext, store?: FaultStore, clientOrigin?: string, resources: readonly HostChannel[] = []) {
+async function fixture(t: TestContext, store?: FaultStore, clientOrigin?: string, resources: readonly HostChannel[] = [], bind?: 'all-ipv4') {
   const history = await History.open(store ?? new MemoryStore(), () => 'server-test')
   const bindings = new Bindings([ask])
   const control = await Control.open(history, bindings, new SystemClock(), 2)
   const machine = await hostAgentMachine({history, control, bindings}, configuration.entry)
-  const server = new Host(machine, { ...configuration, ...(clientOrigin ? { clientOrigin } : {}) }, new SystemClock(), resources)
+  const server = new Host(machine, { ...configuration, ...(clientOrigin ? { clientOrigin } : {}), ...(bind ? {bind} : {}) }, new SystemClock(), resources)
   const url = await server.listen()
   t.after(async () => await server.close())
   const request = (path: string, body?: Json, headers: Record<string, string> = {}) => fetch(url + path, {
@@ -36,6 +36,25 @@ async function fixture(t: TestContext, store?: FaultStore, clientOrigin?: string
   }
   return { machine, server, history, url, request, start }
 }
+
+test('explicit private-host IPv4 binding preserves the canonical Host, Origin and bearer boundary', async t => {
+  const w = await fixture(t, undefined, undefined, [], 'all-ipv4')
+  assert.equal((await w.request('/machine')).status, 200)
+  assert.equal((await w.request('/machine', undefined, {authorization: ''})).status, 401)
+  const hostStatus = await new Promise<number>((resolve, reject) => {
+    httpRequest(w.url + '/machine', {headers: {host: 'tenant.example', authorization: `Bearer ${token}`},
+      signal: AbortSignal.timeout(5000)}, response => {response.resume(); resolve(response.statusCode!)}).on('error', reject).end()
+  })
+  assert.equal(hostStatus, 403)
+  const external = new URL(w.url)
+  external.hostname = '127.0.0.2'
+  const connected = await new Promise<number>((resolve, reject) => {
+    httpRequest(new URL('/machine', external), {headers: {host: new URL(w.url).host, authorization: `Bearer ${token}`},
+      signal: AbortSignal.timeout(5000)}, response => {response.resume(); resolve(response.statusCode!)}).on('error', reject).end()
+  })
+  assert.equal(connected, 200, 'The explicitly selected listener must actually bind outside 127.0.0.1')
+  assert.equal((await w.request('/machine', undefined, {origin: 'https://tenant.example'})).status, 403)
+})
 
 test('unresolved nested input references refuse admission without closing the host or consuming the request identity', async t => {
   const w = await fixture(t)

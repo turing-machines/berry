@@ -13,17 +13,46 @@ import {mergeConfiguration} from '../utils/object.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {compose} from '../composition/compose.ts'
 import type {Machine} from '../machine/machine.ts'
+import {credentialEnvironment} from '../composition/credential-environment.ts'
 
 const limits = {calls: 4, steps: 12, concurrency: 1, timeout: 10000}
 const noNetwork: typeof fetch = async () => {throw new Error('Configuration tests never dispatch external requests')}
 const signal = () => AbortSignal.timeout(10000)
 
+test('the optional Gemini call assembly prepares its published agent through ordinary custody without opening media or inference', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-gemini-assembly-')), workspace = join(directory, 'workspace')
+  await mkdir(workspace)
+  const bytes = await buildAssembly(resolve('assemblies/gemini-call.yaml'))
+  const host = await new HostComponents({workspace, state: join(directory, 'machine.sqlite'), environment: {},
+    credentialEnvironment: credentialEnvironment({GEMINI_API_KEY: 'controlled-fixture-no-provider-dispatch',
+      UNSELECTED_SERVICE_KEY: 'must-not-reach-custody'})}, undefined, assemblyConfiguration(bytes)).open()
+  let machine: Machine | undefined
+  t.after(async () => {await host.close(); await machine?.close(); await rm(directory, {recursive: true, force: true})})
+  const opened = await openAssembly(new MemoryStore(), bytes, host, {}, noNetwork, host.code, undefined, host.files, '5')
+  machine = opened.machine
+  assert.equal(opened.assembly.entry, undefined)
+  assert.equal(opened.assembly.pending?.length ?? 0, 0)
+  assert.equal(machine.executions.length, 0)
+  const installed = machine.installations.find(item => item.package?.name === 'berry/gemini-call')!
+  assert.ok(installed)
+  assert.equal(installed.agents!.call!.title, 'Voice Call')
+  assert.ok(machine.targets.some(target => target.id === 'gemini-live-conversation'))
+  assert.ok(!machine.targets.some(target => target.id.startsWith('openai-realtime')))
+  const id = await machine.invoke(installed.root, 'call', {milliseconds: 1800010},
+    {calls: 10, steps: 20, concurrency: 2, deadline: Date.now() + 5000})
+  const outcome = await machine.run(id)
+  assert.equal(outcome.status, 'failed')
+  assert.match(JSON.stringify(outcome), /No audio was opened/)
+  assert.equal(machine.inspect(id).calls.length, 0)
+  assert.equal((await opened.assembly.usage.read() as any).outstanding, 0)
+})
+
 test('host platform conditions resolve to concrete packages without a runtime vendor dispatcher', async t => {
-  const packages = [{package: 'berry/web@2'}, {package: 'berry/windows-audio@2', id: 'microphone', platforms: ['win32']},
-    {package: 'berry/alsa-audio@1', id: 'microphone', platforms: ['linux']}]
+  const packages = [{package: 'berry/web@2'}, {package: 'berry/windows-audio@3', id: 'microphone', platforms: ['win32']},
+    {package: 'berry/alsa-audio@2', id: 'microphone', platforms: ['linux']}]
   assert.deepEqual(readPackageRequests(packages, 'darwin'), [{package: 'berry/web@2'}])
-  assert.deepEqual(readPackageRequests(packages, 'win32'), [{package: 'berry/web@2'}, {package: 'berry/windows-audio@2', id: 'microphone'}])
-  assert.deepEqual(readPackageRequests(packages, 'linux'), [{package: 'berry/web@2'}, {package: 'berry/alsa-audio@1', id: 'microphone'}])
+  assert.deepEqual(readPackageRequests(packages, 'win32'), [{package: 'berry/web@2'}, {package: 'berry/windows-audio@3', id: 'microphone'}])
+  assert.deepEqual(readPackageRequests(packages, 'linux'), [{package: 'berry/web@2'}, {package: 'berry/alsa-audio@2', id: 'microphone'}])
   assert.throws(() => readPackageRequests([{package: 'vendor/device@1', platforms: []}]), /platforms/)
   assert.throws(() => readPackageRequests([{package: 'vendor/device@1', platforms: ['linux', 'linux']}]), /platforms/)
   assert.throws(() => readPackageRequests(packages), /assembly construction/, 'Editing a running machine requires a concrete selection')
@@ -32,7 +61,7 @@ test('host platform conditions resolve to concrete packages without a runtime ve
   const file = join(directory, 'assembly.yaml')
   await writeFile(file, stringify({packages, capabilities: [], entry: null, permissions: [], limits}))
   const compiled = assemblyConfiguration(await buildAssembly(file, 'win32'))
-  assert.deepEqual(compiled.packages.map(({package: selected}) => selected), ['berry/web@2', 'berry/windows-audio@2'])
+  assert.deepEqual(compiled.packages.map(({package: selected}) => selected), ['berry/web@2', 'berry/windows-audio@3'])
   assert.ok(compiled.packages.every(request => !('platforms' in request)), 'The retained assembly records an exact platform selection')
   assert.equal(compiled.packages[1]!.id, 'microphone', 'A portable consumer can keep one configured supplier name across host distributions')
 })
@@ -143,6 +172,45 @@ test('one package configuration survives edits, removal, changed defaults and re
   snapshot = await resource().read(signal()) as any
   assert.deepEqual(snapshot.configuration.packages, [{package: 'berry/resend@3'}])
   assert.equal(machine!.selections[0]!.root, null)
+})
+
+test('retained hosting capabilities allow explicit adoption of a new operation without granting it implicitly', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-hosting-catalog-'))
+  const declaration = join(directory, 'machine.yaml')
+  await writeFile(declaration, stringify({packages: [], capabilities: ['serve', 'stop_service'], entry: null, permissions: ['serve', 'stop_service'], limits}))
+  const bytes = await buildAssembly(declaration)
+  const host = await new HostComponents(undefined, undefined, assemblyConfiguration(bytes)).open()
+  const {machine, assembly} = await openAssembly(new MemoryStore(), bytes, host, {}, noNetwork, host.code)
+  t.after(async () => {await host.close(); await machine.close(); await rm(directory, {recursive: true, force: true})})
+  assert.ok(machine.targets.some(target => target.id === 'replace_service'))
+  assert.ok(!assembly.permissions.includes('replace_service'))
+  const admin = host.channels(machine).find(item => item.name === 'components')!
+  const before = await admin.read(signal()) as any
+  const receipt = await admin.send({action: 'permissions', version: before.permissions.selected.version,
+    permissions: [...before.permissions.selected.permissions, 'replace_service']}, signal()) as any
+  assert.ok(receipt.selected.permissions.includes('replace_service'))
+  assert.ok(!receipt.applied.permissions.includes('replace_service'), 'Accepted work keeps its original grants until a new opening/preparation')
+})
+
+test('retained communication selection exposes new call IO for explicit grants only', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-call-io-catalog-'))
+  t.after(() => rm(directory, {recursive: true, force: true}))
+  const declaration = join(directory, 'machine.yaml')
+  await writeFile(declaration, stringify({packages: [], capabilities: ['list_executions'], entry: null, permissions: ['list_executions'], limits}))
+  const bytes = await buildAssembly(declaration)
+  const host = await new HostComponents(undefined, undefined, assemblyConfiguration(bytes)).open()
+  const {machine, assembly} = await openAssembly(new MemoryStore(), bytes, host, {}, noNetwork, host.code)
+  t.after(async () => {await host.close(); await machine.close()})
+  for (const name of ['read_call', 'send_call']) {
+    assert.ok(machine.targets.some(target => target.id === name))
+    assert.ok(!assembly.permissions.includes(name))
+  }
+  const admin = host.channels(machine).find(item => item.name === 'components')!
+  const before = await admin.read(signal()) as any
+  const receipt = await admin.send({action: 'permissions', version: before.permissions.selected.version,
+    permissions: [...before.permissions.selected.permissions, 'read_call', 'send_call']}, signal()) as any
+  assert.ok(receipt.selected.permissions.includes('read_call'))
+  assert.ok(!receipt.applied.permissions.includes('read_call'))
 })
 
 test('a distribution loads an independent component through its declaration without editing host construction', async t => {

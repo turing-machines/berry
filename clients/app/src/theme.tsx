@@ -19,6 +19,8 @@ const dark: Colors = {
   bubbleIn: '#2b272c', bubbleInInk: '#eee8ec', bubbleOut: '#2b5278', bubbleOutInk: '#ffffff',
 }
 export type ThemeMode = 'system' | 'light' | 'dark'
+export const metrics = Object.freeze({contentWidth: 760, textSize: 15, textLine: 23,
+  space: {small: 6, regular: 12, section: 20}, radius: {control: 12, card: 18}, codeSize: 13})
 type Theme = Readonly<{ color: Colors; scheme: 'light' | 'dark'; mode: ThemeMode; setMode(mode: ThemeMode): void; error: string }>
 const Context = createContext<Theme | undefined>(undefined)
 

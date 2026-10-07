@@ -1,0 +1,436 @@
+{
+  "models": [
+    {
+      "connection": "gemini-live-audio",
+      "context_length": 131072,
+      "defaults": {
+        "max_output_tokens": 1024,
+        "voice": "Aoede"
+      },
+      "id": "gemini-3.8-live",
+      "input_modalities": [
+        "text"
+      ],
+      "interaction": "session",
+      "max_output_tokens": 2048,
+      "observed_at": "2026-10-06",
+      "operation": "generation",
+      "output_audio": {
+        "channels": 1,
+        "delivery": "retained",
+        "encoding": "pcm_s16le",
+        "max_samples": 1048576,
+        "sample_rate": 24000
+      },
+      "output_modalities": [
+        "audio"
+      ],
+      "port": {
+        "input": true,
+        "limits": {
+          "bytes": 4194304,
+          "messages": 128,
+          "pending": 4
+        },
+        "output": true
+      },
+      "pricing": [
+        {
+          "amount": "0.75",
+          "currency": "USD",
+          "quantity": "input_tokens",
+          "unit": "million_tokens"
+        },
+        {
+          "amount": "3",
+          "currency": "USD",
+          "quantity": "input_audio_tokens",
+          "unit": "million_tokens"
+        },
+        {
+          "amount": "4.50",
+          "currency": "USD",
+          "quantity": "output_tokens",
+          "unit": "million_tokens"
+        },
+        {
+          "amount": "12",
+          "currency": "USD",
+          "quantity": "output_audio_tokens",
+          "unit": "million_tokens"
+        }
+      ],
+      "provider": "gemini-live",
+      "session": {
+        "max_duration_ms": 120000,
+        "max_responses": 16,
+        "metering": "turn",
+        "trigger": "explicit"
+      },
+      "settings": {
+        "additionalProperties": false,
+        "properties": {
+          "max_output_tokens": {
+            "maximum": 2048,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "voice": {
+            "enum": [
+              "Aoede",
+              "Kore",
+              "Puck",
+              "Charon",
+              "Fenrir"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "max_output_tokens",
+          "voice"
+        ],
+        "type": "object"
+      },
+      "source": "https://ai.google.dev/gemini-api/docs/pricing",
+      "structured_output": false,
+      "tool_choice": [
+        "auto",
+        "none"
+      ],
+      "tools": true,
+      "version": "1"
+    },
+    {
+      "connection": "gemini-live-duplex",
+      "context_length": 131072,
+      "defaults": {
+        "max_output_tokens": 1024,
+        "voice": "Aoede"
+      },
+      "id": "gemini-3.8-live",
+      "input_audio": {
+        "channels": 1,
+        "encoding": "pcm_s16le",
+        "max_samples": 240000,
+        "sample_rate": 48000
+      },
+      "input_modalities": [
+        "text",
+        "audio"
+      ],
+      "interaction": "session",
+      "max_output_tokens": 2048,
+      "observed_at": "2026-10-06",
+      "operation": "generation",
+      "output_audio": {
+        "channels": 1,
+        "delivery": "retained",
+        "encoding": "pcm_s16le",
+        "max_samples": 1048576,
+        "sample_rate": 24000
+      },
+      "output_modalities": [
+        "audio"
+      ],
+      "port": {
+        "input": true,
+        "limits": {
+          "bytes": 4194304,
+          "messages": 128,
+          "pending": 4
+        },
+        "output": true
+      },
+      "pricing": [
+        {
+          "amount": "0.75",
+          "currency": "USD",
+          "quantity": "input_tokens",
+          "unit": "million_tokens"
+        },
+        {
+          "amount": "3",
+          "currency": "USD",
+          "quantity": "input_audio_tokens",
+          "unit": "million_tokens"
+        },
+        {
+          "amount": "4.50",
+          "currency": "USD",
+          "quantity": "output_tokens",
+          "unit": "million_tokens"
+        },
+        {
+          "amount": "12",
+          "currency": "USD",
+          "quantity": "output_audio_tokens",
+          "unit": "million_tokens"
+        }
+      ],
+      "provider": "gemini-live",
+      "session": {
+        "max_duration_ms": 120000,
+        "max_responses": 16,
+        "metering": "turn",
+        "trigger": "explicit"
+      },
+      "settings": {
+        "additionalProperties": false,
+        "properties": {
+          "max_output_tokens": {
+            "maximum": 2048,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "voice": {
+            "enum": [
+              "Aoede",
+              "Kore",
+              "Puck",
+              "Charon",
+              "Fenrir"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "max_output_tokens",
+          "voice"
+        ],
+        "type": "object"
+      },
+      "source": "https://ai.google.dev/gemini-api/docs/pricing",
+      "structured_output": false,
+      "tool_choice": [
+        "auto",
+        "none"
+      ],
+      "tools": true,
+      "version": "2"
+    },
+    {
+      "connection": "gemini-live-stream",
+      "context_length": 131072,
+      "defaults": {
+        "max_output_tokens": 1024,
+        "voice": "Aoede"
+      },
+      "id": "gemini-3.8-live",
+      "input_audio": {
+        "channels": 1,
+        "delivery": "stream",
+        "encoding": "pcm_s16le",
+        "max_samples": 240000,
+        "sample_rate": 48000
+      },
+      "input_modalities": [
+        "text",
+        "audio"
+      ],
+      "interaction": "session",
+      "max_output_tokens": 2048,
+      "observed_at": "2026-10-06",
+      "operation": "generation",
+      "output_audio": {
+        "channels": 1,
+        "delivery": "stream",
+        "encoding": "pcm_s16le",
+        "max_buffer_samples": 120000,
+        "max_samples": 1048576,
+        "sample_rate": 24000
+      },
+      "output_modalities": [
+        "audio"
+      ],
+      "port": {
+        "input": true,
+        "limits": {
+          "bytes": 4194304,
+          "messages": 128,
+          "pending": 4
+        },
+        "output": true
+      },
+      "pricing": [
+        {
+          "amount": "0.75",
+          "currency": "USD",
+          "quantity": "input_tokens",
+          "unit": "million_tokens"
+        },
+        {
+          "amount": "3",
+          "currency": "USD",
+          "quantity": "input_audio_tokens",
+          "unit": "million_tokens"
+        },
+        {
+          "amount": "4.50",
+          "currency": "USD",
+          "quantity": "output_tokens",
+          "unit": "million_tokens"
+        },
+        {
+          "amount": "12",
+          "currency": "USD",
+          "quantity": "output_audio_tokens",
+          "unit": "million_tokens"
+        }
+      ],
+      "provider": "gemini-live",
+      "session": {
+        "max_duration_ms": 120000,
+        "max_responses": 16,
+        "metering": "turn",
+        "trigger": "explicit"
+      },
+      "settings": {
+        "additionalProperties": false,
+        "properties": {
+          "max_output_tokens": {
+            "maximum": 2048,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "voice": {
+            "enum": [
+              "Aoede",
+              "Kore",
+              "Puck",
+              "Charon",
+              "Fenrir"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "max_output_tokens",
+          "voice"
+        ],
+        "type": "object"
+      },
+      "source": "https://ai.google.dev/gemini-api/docs/pricing",
+      "structured_output": false,
+      "tool_choice": [
+        "auto",
+        "none"
+      ],
+      "tools": true,
+      "version": "3"
+    },
+    {
+      "connection": "gemini-live-live",
+      "context_length": 131072,
+      "defaults": {
+        "max_output_tokens": 1024,
+        "voice": "Aoede"
+      },
+      "id": "gemini-3.8-live",
+      "input_audio": {
+        "channels": 1,
+        "delivery": "stream",
+        "encoding": "pcm_s16le",
+        "max_samples": 5760000,
+        "sample_rate": 48000
+      },
+      "input_modalities": [
+        "text",
+        "audio"
+      ],
+      "interaction": "session",
+      "max_output_tokens": 2048,
+      "observed_at": "2026-10-06",
+      "operation": "generation",
+      "output_audio": {
+        "channels": 1,
+        "delivery": "stream",
+        "encoding": "pcm_s16le",
+        "max_buffer_samples": 120000,
+        "max_samples": 1048576,
+        "sample_rate": 24000
+      },
+      "output_modalities": [
+        "audio"
+      ],
+      "port": {
+        "input": true,
+        "limits": {
+          "bytes": 4194304,
+          "messages": 128,
+          "pending": 4
+        },
+        "output": true
+      },
+      "pricing": [
+        {
+          "amount": "0.75",
+          "currency": "USD",
+          "quantity": "input_tokens",
+          "unit": "million_tokens"
+        },
+        {
+          "amount": "3",
+          "currency": "USD",
+          "quantity": "input_audio_tokens",
+          "unit": "million_tokens"
+        },
+        {
+          "amount": "4.50",
+          "currency": "USD",
+          "quantity": "output_tokens",
+          "unit": "million_tokens"
+        },
+        {
+          "amount": "12",
+          "currency": "USD",
+          "quantity": "output_audio_tokens",
+          "unit": "million_tokens"
+        }
+      ],
+      "provider": "gemini-live",
+      "session": {
+        "max_duration_ms": 180000,
+        "max_responses": 16,
+        "metering": "session",
+        "trigger": "voice_activity"
+      },
+      "settings": {
+        "additionalProperties": false,
+        "properties": {
+          "max_output_tokens": {
+            "maximum": 2048,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "voice": {
+            "enum": [
+              "Aoede",
+              "Kore",
+              "Puck",
+              "Charon",
+              "Fenrir"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "max_output_tokens",
+          "voice"
+        ],
+        "type": "object"
+      },
+      "source": "https://ai.google.dev/gemini-api/docs/pricing",
+      "structured_output": false,
+      "tool_choice": [
+        "auto",
+        "none"
+      ],
+      "tools": true,
+      "version": "4"
+    }
+  ],
+  "preference": [
+    "gemini-live-audio"
+  ]
+}

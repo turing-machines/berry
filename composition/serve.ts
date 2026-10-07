@@ -21,6 +21,8 @@ try {
   const token = process.env.BERRY_SERVER_TOKEN
   if (!token) throw new Error('BERRY_SERVER_TOKEN is required')
   const port = Number(process.env.BERRY_SERVER_PORT ?? '8080')
+  const bind = process.env.BERRY_SERVER_BIND ?? 'loopback'
+  if (bind !== 'loopback' && bind !== 'all-ipv4') throw new Error('BERRY_SERVER_BIND must be loopback or all-ipv4')
   const bytes = bundlePath ? readFileSync(bundlePath)
     : await buildAssembly(declaration ?? fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url)))
   installed = await new HostComponents({ workspace: workspace ?? process.cwd(), state, ...hostConfiguration(process.env),
@@ -31,7 +33,7 @@ try {
   let executionId: string | undefined
   try {
     executionId = (await startAssembly(machine, assembly, Date.now()))
-    host = new Host(machine, { entry: assembly.entry, limits: assembly.limits, token,
+    host = new Host(machine, { entry: assembly.entry, limits: assembly.limits, token, bind,
       entrySelection: assembly.entrySelection, startup: assembly.startup,
       ...(process.env.BERRY_CLIENT_ORIGIN === undefined ? {} : { clientOrigin: process.env.BERRY_CLIENT_ORIGIN }),
       ...(executionId === undefined ? {} : { executionId }) }, new SystemClock(), [...installed.channels(machine), new AssemblyStatus(machine, assembly, new SystemClock()), usageResource(assembly.usage)])

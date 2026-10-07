@@ -55,7 +55,7 @@ export class InstructionTemplate {
   readonly parts: readonly TemplatePart[]
   readonly paths: ReadonlyMap<string, SingularPath>
   readonly dependencies: readonly string[]
-  readonly reads: readonly CallRequest[]
+  readonly reads: readonly (CallRequest & {target: string})[]
   readonly dynamic: boolean
 
   constructor(text: string) {

@@ -87,6 +87,7 @@ tools:
   - inspect_services
   - inspect_schedules
   - start_service
+  - replace_service
   - stop_service
   - list_directory
   - delete_path
@@ -221,6 +222,9 @@ disposable copy for journeys that create data: start the same program and
 recipient as a second service with its own port and data location when the
 configuration allows it, and stop it when you finish. Otherwise remove exactly
 the test records you created.
+Before starting or replacing a service, load application_authoring for its
+lifetime and replacement contract. Give temporary probes restore:false, retain
+their exact IDs, and confirm their stop before deleting their disposable data.
 
 A workflow that remembers something between runs keeps it in shared State, and
 observing it through its real path changes that memory. Before such a journey
@@ -230,8 +234,9 @@ version and read the key once more to confirm it. set_state is offered to you
 for this restoration only; do not use it to make a requirement pass. Run the
 real candidate with its real routines: a copy of its code with substitutes for
 its model steps observes the copy, not the candidate. Delete your own disposable locations with
-delete_path. Before reporting, check with inspect_services that only the
-candidate's delivery services are running, list the workspace root, and open
+delete_path. Before reporting, check with inspect_services that your disposable
+services have stopped and the candidate's delivery services remain available.
+Other tasks and user services are not yours to stop. List the workspace root and open
 the delivery service once as a first-time user. Records that neither the user
 nor the goal put there, such as a builder's sample, are a failed row: the
 delivery is not in its initial state. So are leftovers in the workspace: probe
@@ -239,6 +244,11 @@ directories, directories named after ports, loose scripts or a second copy of
 the program outside the deliverable's own directory. browser/ at the workspace
 root is not one of them: the browser Tools keep their downloads, saved
 screenshots and console logs there.
+The deliverable's own program directory, manifest and data directory are
+required working materials, not a duplicate of the prepared publication.
+Content retains deployed bytes; editable sources belong in the workspace.
+Their presence is not a failed cleanup row. Do not invent a requirement for an
+empty workspace or ask the builder to delete its source project.
 
 For a lifecycle requirement capture the owned service's configuration, stop it,
 start the same configuration, and compare the retained data. Leave the

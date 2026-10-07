@@ -164,6 +164,9 @@ export class PlaywrightBrowserResource extends BrowserResource {
       // MCP disposes its tracking; the resource releases its own context/use.
       if (definition.name === 'browser_close' && response.isError !== true) await this.#stop()
       const content = [...response.content as { type: string; text?: string; data?: string; mimeType?: string }[]]
+      if (definition.name === 'browser_console_messages' && (args as {all?: boolean}).all === true) {
+        content.push({type: 'text', text: 'Historical console diagnostics were requested with all:true. Entries can belong to earlier navigations and earlier site revisions; compare each entry URL with the page under inspection. Use all:false or omit all for current-navigation diagnostics. Retained earlier errors are evidence of that earlier page, not proof that the current revision still fails.'})
+      }
       if (definition.name === 'browser_close' && response.isError !== true && this.#configuration.cdpEndpoint) {
         content.push({type: 'text', text: 'Connection owner observation: released the borrowed CDP connection without requesting closure of external pages or the browser service. The SDK close result does not confirm closure of an external page. Reconnect and use browser_tabs with action close and the current tab index to close a particular page.'})
       }

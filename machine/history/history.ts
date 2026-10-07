@@ -178,6 +178,17 @@ export class History {
     return this.transaction(transaction => transaction.admit(snapshot))
   }
 
+  // Link already retained content without materializing its transitive bytes.
+  // Ordinary commit validation rejects every missing reference atomically.
+  retain(value: Json): Promise<string> {
+    const snapshot = immutable(value), root = address(snapshot)
+    return this.transaction(async transaction => {
+      if (!this.#roots.has(root)) await transaction.commit(this.revision,
+        [{type: 'content.added', root: reference(root)}], [snapshot])
+      return root
+    })
+  }
+
   async #admit(bytes: Uint8Array): Promise<string> {
     this.#available()
     const { memory, root } = importBundle(bytes)
