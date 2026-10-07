@@ -1,6 +1,6 @@
 import {randomBytes, randomUUID} from 'node:crypto'
 import {GatewayClient, readModelProfile, type ModelProfile} from '@berry/cloud-client/gateway'
-import {readMailDirectory, readMailbox, readMailboxAccess, type MailDirectory} from '@berry/cloud-client/mailboxes'
+import {readMailDirectory, readMailbox, readMailboxAccess, readMailActivity, type MailActivity, type MailDirectory} from '@berry/cloud-client/mailboxes'
 import type {CredentialStoreSelection, ManagedCredential, ManagedCredentials, SecretsSnapshot} from '../machine/secrets.ts'
 import {address, encode, type Json} from '../machine/memory/value.ts'
 import {readModelInventory, type ModelInventory, type ModelProvider} from '../machine/models/provider.ts'
@@ -180,7 +180,7 @@ export class CloudAccount implements HostChannel, ModelProvider {
   #catalog: Json = null
   #billing: Json = null
   #periods: Json = []
-  #mail: {directory: MailDirectory; machines: {id: string; kind: 'local' | 'hosted'}[]; thisMachineId: string} | null = null
+  #mail: {directory: MailDirectory; machines: {id: string; kind: 'local' | 'hosted'}[]; thisMachineId: string; activity?: MailActivity} | null = null
   #mailFresh = false
   #mailMessage = ''
   #inventory: ModelInventory = readModelInventory({models: [], preference: []})
@@ -405,6 +405,11 @@ export class CloudAccount implements HostChannel, ModelProvider {
     const held = await this.#load(), identity = (await this.#identity()).value
     if (!held?.value.session || held.value.disconnecting || !identity.accountId) throw new ConnectionRefusal('Sign in before managing email')
     await this.#checkSession(held, true)
+    if (input.action === 'mail-activity') {
+      if (!hasKeys(input, ['action', 'id']) || !uuid(input.id) || !this.#mail?.directory.mailboxes.some(box => box.id === input.id)) throw new ConnectionRefusal('Select an observed mailbox before inspecting delivery')
+      const activity = readMailActivity(await this.#request(`/api/mailboxes/${input.id}/activity`, held.value.session), input.id)
+      this.#mail = {...this.#mail, activity}; return
+    }
     let saved = await this.#host.state.get('account', 'mail-request')
     if (input.action === 'mail-resume' || input.action === 'mail-dismiss') {
       if (!hasKeys(input, ['action', 'requestId']) || !isObject(saved.value) || saved.value.requestId !== input.requestId) {
@@ -754,7 +759,7 @@ export class CloudAccount implements HostChannel, ModelProvider {
     if (['signin', 'signup', 'verify', 'reset'].includes(input.action)) {
       const fields = input.action === 'signup' ? ['action', 'email', 'password', 'name'] : input.action === 'signin' ? ['action', 'email', 'password'] : ['action', 'email']
       if (!hasKeys(input, fields)) throw new ConnectionRefusal('Unsupported account form fields')
-    } else if (!['profile', 'checkout', 'cancel-checkout', 'catalog', 'mail-refresh', 'mail-default', 'mail-create', 'mail-rename', 'mail-access', 'mail-resume', 'mail-dismiss'].includes(input.action)
+    } else if (!['profile', 'checkout', 'cancel-checkout', 'catalog', 'mail-refresh', 'mail-activity', 'mail-default', 'mail-create', 'mail-rename', 'mail-access', 'mail-resume', 'mail-dismiss'].includes(input.action)
       && (!['session', 'resume', 'refresh', 'models', 'rotate', 'disconnect'].includes(input.action) || !hasKeys(input, ['action']))) throw new ConnectionRefusal('Unsupported Cloud connection action')
     // Retain the observed entry state while a form is in flight. A fresh owner
     // can have no session even though its initial internal phase is "saved".

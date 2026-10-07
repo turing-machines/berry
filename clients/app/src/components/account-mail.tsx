@@ -72,6 +72,24 @@ function MailboxCard({box, account}: {box: Mailbox; account: AccountController})
     {data.machines.map(machine => <Permission key={machine.id} mailbox={box.id} machine={machine.id} account={account} disabled={disabled}
       permission={data.directory.access.find(item => item.mailboxId === box.id && item.machineId === machine.id)}
       label={machine.id === data.thisMachineId ? 'This machine' : `${machine.kind === 'hosted' ? 'Cloud' : 'Local'} machine · ${machine.id.slice(-8)}`} />)}
+    <Button label="Check delivery activity" disabled={account.disabled || !mail.fresh}
+      onPress={() => {void account.act({action: 'mail-activity', id: box.id})}} />
+    {data.activity?.mailboxId === box.id && <View style={{gap: 8}}>
+      <Text style={{color: color.secondary}}>Recent received letters and outgoing submissions. Provider acceptance is not delivery. Feedback does not prove that a person read a letter.</Text>
+      {!data.activity.incoming.length && !data.activity.outgoing.length && <Text style={{color: color.secondary}}>No recent activity observed.</Text>}
+      {data.activity.incoming.map(item => <Text key={item.eventId} style={{color: item.phase === 'refused' ? color.danger : color.ink}}>
+        Incoming · {item.phase === 'ready' ? 'Available to authorized machines' : item.phase === 'refused' ? 'Content retrieval failed' : 'Waiting for content'} · {item.receivedAt}
+        {item.failure ? ` · ${item.failure}` : ''}
+      </Text>)}
+      {data.activity.outgoing.map(item => <View key={item.operationId} style={{gap: 4}}>
+        <Text style={{color: color.ink}}>Outgoing · {item.submission === 'accepted' ? 'Accepted by provider' : item.submission === 'unknown' ? 'Submission outcome unknown' : 'Not dispatched'} · {item.createdAt}</Text>
+        {!item.feedback.length && <Text style={{color: color.secondary}}>Delivery unconfirmed. Do not resend to resolve an unknown outcome.</Text>}
+        {item.feedback.map(event => <Text key={event.eventId} style={{color: ['email.bounced','email.failed','email.complained','email.suppressed'].includes(event.eventType) ? color.danger : color.secondary}}>
+          {event.eventType.replace('email.', '').replaceAll('_', ' ')} · {event.recipients.join(', ')} · observed {event.observedAt}
+        </Text>)}
+      </View>)}
+      <Text style={{color: color.secondary}}>Up to 50 incoming letters, 10 outgoing submissions and 8 recent feedback events per submission.</Text>
+    </View>}
   </View>
 }
 

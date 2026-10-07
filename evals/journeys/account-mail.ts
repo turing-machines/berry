@@ -85,6 +85,16 @@ export default async function run(session: DesktopSession) {
   await session.wait(read, value => !value.busy && value.mail?.pending === null)
   assert.equal(peer.boxes.length, 2)
   await expect(page.getByRole('textbox', {name: /^Address name:/})).toHaveCount(2)
+  await page.getByRole('button', {name: 'Check delivery activity', exact: true}).first().click()
+  await expect(page.getByText('No recent activity observed.', {exact: true})).toBeVisible()
+  peer.activity = {mailboxId: original.id, incoming: [], outgoing: [{operationId: randomUUID(), providerId: randomUUID(),
+    submission: 'accepted', createdAt: new Date().toISOString(), feedback: [{eventId: 'controlled-complaint',
+      eventType: 'email.complained', recipients: ['recipient@example.test'], observedAt: new Date().toISOString()}]}],
+    limit: 50, meaning: 'Controlled retained delivery observations'}
+  await page.getByRole('button', {name: 'Check delivery activity', exact: true}).first().click()
+  await expect(page.getByText(/^Outgoing · Accepted by provider/)).toBeVisible()
+  await expect(page.getByText(/^complained · recipient@example\.test/)).toBeVisible()
+  assert.equal((await read()).mail!.pending, null)
   await page.setViewportSize({width: 1280, height: 900})
   await page.getByRole('button', {name: 'Hide email settings', exact: true}).scrollIntoViewIfNeeded()
   await session.evidence.save('mail.png', await page.screenshot(), 'image/png')
@@ -105,5 +115,5 @@ export default async function run(session: DesktopSession) {
   assert.deepEqual(session.account.state.errors, [])
   await session.evidence.json('result', {readOnlyOpening: true, rename: true, aliases: true, copy: true, draftRetained: true,
     staleEdit: true, machineAccess: true, revocation: true, lostResponse: true, restartRecovery: true, noDuplicate: true,
-    narrowLayout: true, unavailable: true, deliveryHonesty: true, service: 'controlled-http-fixture'})
+    narrowLayout: true, unavailable: true, deliveryHonesty: true, deliveryActivity: true, service: 'controlled-http-fixture'})
 }

@@ -1,5 +1,35 @@
 # Evaluation harness
 
+## Account mail reliability
+
+`evals/scenarios/cloud-mail-agent.ts` uses the private Cloud repository's
+`node scripts/test.ts --mail-agent` peer. That runner creates an isolated
+PostgreSQL database and prints the `mailInput` path. Pass it to the ordinary
+`npm run eval -- run evals/scenarios/cloud-mail-agent.ts --input PATH` command.
+Acquire the shared `eval-laptop` lease before starting the peer and hold it through
+the trial and peer shutdown; starting a five-minute peer before waiting for the
+lease can exhaust its lifetime. Do not acquire the same lease again in the nested
+trial. The peer exposes only an ephemeral loopback credential handshake, exercises
+real account/enrollment/mail/Ledger owners, and controls only the upstream mail
+transport. No real messages or inference are sent.
+
+The ordinary native responder admits one received message, replies once, and
+retains the same invocation through reconstruction. A second enrolled machine
+reads independently and is denied sending by the actual Cloud route. Full machine
+History and original peer evidence are retained; success is neither real-provider
+delivery nor model quality. The peer retains a private SQL dump at shutdown.
+`node scripts/mail-restore-check.ts RECORD_DIRECTORY` in Cloud restores that dump
+into an isolated PostgreSQL container without networking or Cloud workers and
+checks original dispatch claims, message ordinals and encrypted content. This
+local witness does not qualify off-host backup or disaster recovery.
+
+The packaged `account-mail` journey also exercises the explicit delivery-activity
+view, including an accepted submission followed by a complaint. This shared UI
+uses a controlled account peer; the SQL and native-agent paths have separate
+acceptance records.
+
+## Other platform witnesses
+
 `cloud-private-network` grades two separate ordinary machines on the published
 private gVisor host network profile. Its explicit input pins a preloaded machine
 image, reviewed SSH identity/known-hosts paths, a private IPv4 `/24`, and the

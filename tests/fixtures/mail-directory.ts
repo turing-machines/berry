@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto'
-import type {Mailbox, MailboxAccess} from '@berry/cloud-client/mailboxes'
+import type {Mailbox, MailboxAccess, MailActivity} from '@berry/cloud-client/mailboxes'
 
 /** Controlled HTTP peer. SQL ownership, concurrency and authorization have separate Cloud tests. */
 export class MailDirectoryPeer {
@@ -12,6 +12,7 @@ export class MailDirectoryPeer {
   unavailable = false
   foreign = false
   malformed = false
+  activity: MailActivity | null = null
   delivery: 'not-connected' | 'connected' = 'not-connected'
   constructor(accountId: string) {this.accountId = accountId}
   handle(path: string, method: string, input: any) {
@@ -24,6 +25,9 @@ export class MailDirectoryPeer {
     const fail = (status: number, code: string, message: string) => ({status, body: {error: {code, message}}, drop: false})
     if (this.unavailable) return {status: 404, body: {}, drop: false}
     if (path === '/api/machines') return ok(this.machines)
+    const activity = /^\/api\/mailboxes\/([^/]+)\/activity$/.exec(path)
+    if (activity && method === 'GET' && this.boxes.some(box => box.id === activity[1])) return ok(this.activity ?? {
+      mailboxId: activity[1], incoming: [], outgoing: [], limit: 50, meaning: 'Controlled recent delivery observations'})
     if (path === '/api/mailboxes' && method === 'GET') return ok({domain: 'mail.example.test', delivery: this.delivery,
       mailboxes: this.boxes.map(box => this.foreign ? {...box, accountId: randomUUID()} : box), access: this.access})
     if (path === '/api/mailboxes/default' || path === '/api/mailboxes' && method === 'POST') {

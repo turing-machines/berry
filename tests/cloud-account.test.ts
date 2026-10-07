@@ -74,6 +74,20 @@ test('Cloud model selection requires the reviewed profile and permission version
 import {MailDirectoryPeer} from './fixtures/mail-directory.ts'
 import type {Account} from '../clients/app/src/account.ts'
 
+test('mail delivery observation is read-only, bounded and tied to the selected mailbox', async t => {
+  const f = await fixture(t); await f.login(); await f.send({action: 'mail-default'})
+  const box = f.mail.boxes[0]!
+  const result = await f.send({action: 'mail-activity', id: box.id})
+  assert.equal(result.mail!.data!.activity!.mailboxId, box.id)
+  assert.deepEqual(result.mail!.data!.activity!.outgoing, [])
+  assert.equal(result.mail!.pending, null)
+  assert.equal(f.mail.requests.at(-1)!.method, 'GET')
+  f.mail.activity = {mailboxId: randomUUID(), incoming: [], outgoing: [], limit: 50, meaning: 'Wrong scope'}
+  const wrong = await f.send({action: 'mail-activity', id: box.id})
+  assert.equal(wrong.feedback, 'error'); assert.equal(wrong.mail!.data!.activity!.mailboxId, box.id)
+  assert.equal(wrong.mail!.pending, null)
+})
+
 const signal = () => AbortSignal.timeout(10000)
 type View = {phase: string; message: string; feedback: string; busy: boolean; access: {until: number} | null; profile: {name: string; email: string} | null; enrollmentId: string; revision: string | null; accountId: string | null;
   models: {available: number; applied: number; reopenRequired: boolean}; mail: Account['mail']}
