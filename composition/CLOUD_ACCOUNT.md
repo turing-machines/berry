@@ -97,6 +97,10 @@ readiness. That observation is not sign-in and does not authorize a renderer.
 The [Cloud research and acceptance record](../cloud/docs/research/2026-10-07-hosted-account-affinity.md)
 distinguishes this mechanism from authenticated hosted egress, session transfer
 and shared-client hosted opening, which retain their own acceptance gates.
+The subsequent [account egress witness](../cloud/docs/research/2026-10-07-hosted-account-egress.md)
+passed ordinary sign-in and Vault custody in two real gVisor machines, exact
+enrollment recovery and logout revocation. Its CA, Vault-only assembly, initial
+placement and supplier are controlled; shared-client opening is still separate.
 
 ### Reset and custody retention
 

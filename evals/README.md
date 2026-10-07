@@ -30,19 +30,30 @@ acceptance records.
 
 ## Other platform witnesses
 
-`cloud-gateway-egress` version 1 qualifies one explicit HTTPS device endpoint
+`cloud-gateway-egress` version 2 qualifies one explicit HTTPS account/device endpoint
 from two ordinary isolated gVisor machines. Run the private Cloud's
 `node scripts/test.ts --host-egress` with `BERRY_CLOUD_HOST_INPUT` containing the
 reviewed SSH paths, preloaded `image` and `caddyImage` SHA-256 identities, public
-`volumeProgram` and unused private `subnet`. Acquire `eval-laptop` before starting
+`volumeProgram` and unused private `subnet`. The isolated image must install the
+ordinary Vault package and trust the fixture's public certificate through normal
+Node TLS configuration. Input `certificate` and `certificateKey` are private
+operator file paths; only the public certificate belongs in the image. The fixture
+passes the key over its pinned SSH stdin and never records it as public evidence.
+Acquire `eval-laptop` before starting
 the finite peer and hold it through grading and shutdown; do not acquire it again
 in the nested scenario. Pass the emitted `input.json` to this scenario's `--input`.
 The grader requires actual scoped Gateway/Ledger outcomes, shared local/hosted
 quota, GET-only recovery after lost acknowledgement, selected network denials,
 TLS identity refusal and independent policy-loss fencing with retained disks and
-both Histories. Initial enrollment, CA trust and supplier output are controlled.
-This is neither public deployment, customer custody/provisioning, live inference,
-general Internet egress nor a packaged client or density acceptance.
+both Histories. Actual Auth verifies fixture accounts through an in-memory email
+sink. Each ordinary machine then signs in through its own account channel and
+stores its own session-bound enrollment in Vault. A lost enrollment acknowledgement
+must resume the exact proposal; wrong-owner login, mixed human/device authority
+and logout revocation have independent observations. Default and unknown gateway
+profiles must refuse account routes. CA trust, initial placement, the Vault-only
+assembly, local enrollment and supplier output remain controlled. This is neither
+public deployment, signup/recovery UX, a production Assistant profile, live
+inference, general Internet egress nor packaged client or density acceptance.
 
 `cloud-host-relay` version 3 composes the private Cloud relay, local authenticated
 edge, two ordinary gVisor machines and actual isolated Fleet/session rows. In a frozen Cloud copy,
