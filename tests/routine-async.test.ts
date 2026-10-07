@@ -15,7 +15,7 @@ import {Context} from '../machine/context/context.ts'
 import {contextPolicy} from '../composition/context-policy.ts'
 import {Host} from '../composition/host.ts'
 import {Api} from '../clients/shared/api.ts'
-import {Conversation} from '../clients/app/src/conversation.ts'
+import {Client} from '../clients/app/src/client.ts'
 import {TestClock} from './helpers.ts'
 import {hostAgentMachine} from './fixtures/host-agent.ts'
 
@@ -183,7 +183,7 @@ test('reactive context repair preserves the undelivered child outcome and never 
   }finally{await f.close()}
 })
 
-test('the shared Conversation client sends and displays another answer while an attached child remains running',async()=>{
+test('the shared Client client sends and displays another answer while an attached child remains running',async()=>{
   const f=await fixture(3,true)
   const token='async-conversation-token-at-least-32-characters'
   const entry={target:'main',permissions:f.control.view(f.root).permissions,conversation:true as const}
@@ -192,23 +192,23 @@ test('the shared Conversation client sends and displays another answer while an 
     limits:{calls:100,steps:200,concurrency:4,timeout:9000}},new TestClock())
   const storage=new Map<string,string>()
   let sequence=0
-  const client=new Conversation(new Api({url:await host.listen(),token},fetch),{
+  const client=new Client(new Api({url:await host.listen(),token},fetch),{
     read:async key=>storage.get(key)??null,write:async(key,value)=>{storage.set(key,value)}},()=> 'client-'+(++sequence))
   const until=async(condition:()=>boolean)=>{
     const deadline=Date.now()+5000
-    while(!condition()){assert.ok(Date.now()<deadline,'Conversation did not reach the boundary');await new Promise(resolve=>setTimeout(resolve,10))}
+    while(!condition()){assert.ok(Date.now()<deadline,'Client did not reach the boundary');await new Promise(resolve=>setTimeout(resolve,10))}
   }
-  const visible=(text:string)=>client.snapshot().messages.some(m=>m.role==='assistant'&&m.content===text)
+  const visible=(text:string)=>client.conversation!.snapshot().messages.some(m=>m.role==='assistant'&&m.content===text)
   try {
     await client.connect()
     await until(()=>visible('work started')&&f.control.executions.some(e=>e.target.id==='child2'&&e.waitingInput))
     assert.equal(client.snapshot().execution?.status,'running')
-    await client.edit({text:'Are you there?',attachments:[]})
-    await client.send()
+    await client.conversation!.edit({text:'Are you there?',attachments:[]})
+    await client.conversation!.send()
     await until(()=>visible('reply:Are you there?'))
     const child=f.control.executions.find(e=>e.target.id==='child2')!
     assert.equal(child.outcome,null)
-    assert.equal(client.snapshot().sending,false)
+    assert.equal(client.conversation!.snapshot().sending,false)
     assert.equal(f.control.executions.length,4)
     await f.control.send(child.id,{id:'done',content:'completed work'})
     await until(()=>visible('finished:completed'))

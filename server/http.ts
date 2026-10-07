@@ -10,6 +10,7 @@ import { HTTPError, object, body, bodyBytes } from './request.ts'
 import { bundleLimits, validateBundleLimits } from '../machine/memory/bundle.ts'
 import { validateLimits, type Limits } from '../machine/control/limits.ts'
 import type { Clock } from '../machine/control/clock.ts'
+import type {MachineInfo, ExecutionStatus, Instance, HistoryPage, Observation} from './protocol.ts'
 
 export type Configuration = Readonly<{
   token: string
@@ -175,8 +176,10 @@ export class Server {
       if (resource === 'machine' && path.length === 1 && request.method === 'GET') {
         const executionId = this.#agents.entry ? this.#agents.current(this.#agents.entry) : undefined
         json({ machineId: this.#machine.id, generation: this.#machine.generation, resettable: !!this.#reset,
-          revision: this.#machine.revision, resources: [...this.#resources.keys()], entry: this.#agents.entry, agents: this.#agents.list(), home: this.#agents.home,
-          ...(executionId === undefined ? {} : { executionId }) })
+          revision: this.#machine.revision, resources: [...this.#resources.keys()],
+          ...(this.#agents.entry ? {entry: this.#agents.entry} : {}), agents: this.#agents.list(),
+          ...(this.#agents.home ? {home: this.#agents.home} : {}),
+          ...(executionId === undefined ? {} : { executionId }) } satisfies MachineInfo)
       } else if (resource === 'targets' && path.length === 1 && request.method === 'GET') {
         json({items: this.#machine.targets})
       } else if (resource === 'bundles' && path.length === 1 && request.method === 'POST') {
@@ -242,7 +245,7 @@ export class Server {
         const executionId = await this.#agents.open(id)
         json({ machineId: this.#machine.id, executionId }, 202)
       } else if (resource === 'instances' && path.length === 1 && request.method === 'GET') {
-        json(await this.#agents.instances(integer(url.searchParams.get('after'), 0), integer(url.searchParams.get('limit'), 64)))
+        json(await this.#agents.instances(integer(url.searchParams.get('after'), 0), integer(url.searchParams.get('limit'), 64)) satisfies {items: readonly Instance[]; cursor: number; more: boolean})
       } else if (resource === 'instances' && id && action === 'update' && request.method === 'POST') {
         const data = object(await body(request), ['executionId', 'preparation', 'dryRun', 'review'])
         if (typeof data.executionId !== 'string' || typeof data.preparation !== 'string'
@@ -258,7 +261,7 @@ export class Server {
           .map(key => [key, integer(url.searchParams.get(key), 0)]))
         const pending = url.searchParams.get('pending') ?? undefined
         if (pending !== undefined && (!pending || pending.length > 256)) throw new HTTPError(400, 'Invalid pending input identity')
-        json(await this.#agents.history(id, options, pending))
+        json(await this.#agents.history(id, options, pending) satisfies HistoryPage)
       } else if (resource === 'agents' && id && action === 'start' && request.method === 'POST') {
         const data = object(await body(request), ['requestId', 'input'])
         if (typeof data.requestId !== 'string') throw new HTTPError(400, 'Instance creation requires requestId')
@@ -327,9 +330,9 @@ export class Server {
       } else if (isCallRead && id) {
         try { this.#machine.inspect(id) } catch { throw new HTTPError(404, 'Execution not found') }
         json(await this.#machine.observe(id, {signal: lifetime.signal,
-          after: integer(url.searchParams.get('after'), 0), limit: integer(url.searchParams.get('limit'), 128)}))
+          after: integer(url.searchParams.get('after'), 0), limit: integer(url.searchParams.get('limit'), 128)}) satisfies Observation)
       } else if (resource === 'executions' && id && action === 'status' && request.method === 'GET') {
-        try { json(this.#machine.status(id)) } catch { throw new HTTPError(404, 'Execution not found') }
+        try { json(this.#machine.status(id) satisfies ExecutionStatus) } catch { throw new HTTPError(404, 'Execution not found') }
       } else if (resource === 'executions' && id && (request.method === 'GET' && action === undefined || request.method === 'POST' && action === 'cancel')) {
         try { this.#machine.inspect(id) } catch { throw new HTTPError(404, 'Execution not found') }
         if (action === 'cancel') {

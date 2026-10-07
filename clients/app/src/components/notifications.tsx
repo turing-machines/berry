@@ -4,14 +4,14 @@ import {Ionicons} from '@expo/vector-icons'
 import type {Api} from '../../../shared/api.ts'
 import type {Environment} from '../platform/contracts.ts'
 import {useResource} from '../resource.ts'
+import {readNotifications} from '../../../../server/observations.ts'
+
 import {useTheme} from '../theme.tsx'
 import {Button} from './button.tsx'
 import {Dialog} from '../platform/dialog'
 
-type Notice = {id: string; title: string; text: string; createdAt: number; dismissed: boolean; presentation: 'pending' | 'claimed'}
-
 export function useNotifications(api: Api, environment: Environment, enabled: boolean) {
-  const feed = useResource<{items: Notice[]}>(api, 'notifications', enabled)
+  const feed = useResource(api, 'notifications', enabled, readNotifications)
   const attempting = useRef(new Set<string>())
   const [error, setError] = useState('')
   useEffect(() => {attempting.current.clear(); setError('')}, [api, enabled])

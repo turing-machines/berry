@@ -74,6 +74,7 @@ export class Machine {
     const view = this.inspect(id)
     return {id: view.id, instanceId: this.queries.first(id), status: view.status,
       outcome: view.outcome, waitingInput: view.waitingInput, portCursor: view.ports[id]?.records.length ?? 0,
+      ...(view.target.port ? {port: {input: view.target.port.input, output: view.target.port.output}} : {}),
       calls: view.calls.slice(-16).map(call => ({id: call.id, target: call.target})),
       ...(view.previousExecutionId ? {previousExecutionId: view.previousExecutionId} : {})}
   }

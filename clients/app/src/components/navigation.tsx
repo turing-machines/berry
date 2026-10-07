@@ -4,7 +4,7 @@ import {Ionicons} from '@expo/vector-icons'
 import type {IconName} from './button.tsx'
 import {AgentIcon} from './collection.tsx'
 import {useTheme} from '../theme.tsx'
-import type {Storage} from '../conversation.ts'
+import type {Storage} from '../client-storage.ts'
 
 export type TaskbarPosition = 'left' | 'bottom' | 'top' | 'right'
 

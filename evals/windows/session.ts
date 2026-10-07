@@ -161,7 +161,7 @@ export class DesktopSession {
     page.on('requestfailed', request => add({type: 'requestfailed', at: Date.now(), url: request.url(), method: request.method(), error: request.failure()?.errorText}))
     page.on('response', response => {if (response.status() >= 400) add({type: 'http', at: Date.now(), url: response.url(), status: response.status()})})
   }
-  async connectRemote(connection: {url: string; token: string}) {
+  async connectRemote(connection: {url: string; token: string; sameHost?: boolean}) {
     await this.page.getByTestId('account-gate').or(this.page.getByRole('button', {name: 'Home', exact: true})).or(this.page.getByRole('button', {name: 'Connect to a remote machine', exact: true})).first().waitFor()
     if (await this.page.getByTestId('account-gate').isVisible()) {
       await this.attachLocal()
@@ -179,6 +179,7 @@ export class DesktopSession {
     if (await remote.isVisible()) await remote.click()
     await this.page.getByRole('textbox', {name: 'Machine address', exact: true}).fill(connection.url)
     await this.page.getByRole('textbox', {name: 'Access token', exact: true}).fill(connection.token)
+    await this.page.getByRole('switch', {name: 'Machine runs on this device', exact: true}).setChecked(connection.sameHost === true)
     await this.page.getByRole('button', {name: 'Connect', exact: true}).click()
     this.#api = new Api(connection, this.#request, 'poll')
     if (!(await this.#api.info(this.signal)).resources?.includes('account')) throw new Error('Remote client journeys require an account channel and a verified fixture session')

@@ -18,13 +18,17 @@ function files(directory: string): string[] {
 }
 
 function allowed(from: string, to: string): boolean {
+  if (['server/protocol.ts', 'server/presentation.ts', 'server/observations.ts', 'server/account.ts'].includes(from)) return to.startsWith('server/')
+    || ['machine/memory/json.ts', 'machine/control/call.ts', 'machine/control/execution.ts', 'machine/installations.ts', 'machine/package.ts',
+      'machine/ports/port.ts', 'machine/updates.ts', 'machine/ui/components.ts', 'machine/ui/content.ts', 'machine/services.ts',
+      'machine/components.ts', 'machine/secrets.ts', 'machine/ui/input.ts'].includes(to) || from === 'server/account.ts' && ['@berry/cloud-client/mailboxes', '@berry/cloud-client/machines'].includes(to)
   if (from.startsWith('clients/app/') && to === 'machine/secret-names.ts') return true
   if (['composition/cloud-account.ts', 'adapters/models/cloud.ts', 'adapters/models/cloud-classification.ts', 'adapters/models/cloud-operation.ts', 'components/mail/cloud.ts', 'components/mail/cloud-component.ts'].includes(from) && to === '@berry/cloud-client/gateway') return true
-  if (['composition/cloud-account.ts', 'clients/shared/hosting.ts'].includes(from) && to === '@berry/cloud-client/machines') return true
+  if (from === 'composition/cloud-account.ts' && to === '@berry/cloud-client/machines') return true
   if (from === 'adapters/models/cloud.ts' && to === '@berry/cloud-client/chat') return true
   if (from === 'adapters/models/cloud.ts' && to === '@berry/cloud-client/responses') return true
   if (from === 'adapters/models/cloud-classification.ts' && to === '@berry/cloud-client/classification') return true
-  if (['composition/cloud-account.ts', 'clients/app/src/account.ts', 'clients/shared/mail.ts', 'clients/app/src/components/account-mail.tsx', 'components/mail/cloud.ts'].includes(from)
+  if (['composition/cloud-account.ts', 'server/account.ts', 'clients/app/src/components/account-mail.tsx', 'components/mail/cloud.ts'].includes(from)
     && to === '@berry/cloud-client/mailboxes') return true
   if (from === 'machine/resource.ts') return false
   if (from === 'machine/browser.ts') return ['machine/resource.ts', 'machine/control/tool.ts', 'machine/control/step.ts'].includes(to)
@@ -34,7 +38,7 @@ function allowed(from: string, to: string): boolean {
   if (from === 'composition/instance.ts' && (to.startsWith('composition/ui-') || to.startsWith('machine/ui/') || to.startsWith('server/'))) return false
   if (to.startsWith('evals/')) return false
   if (to.startsWith('berry/') || to.startsWith('../')) return false
-  if (from.startsWith('clients/shared/')) return to.startsWith('clients/shared/') || ['eventsource-parser', 'machine/machine.ts', 'machine/agents.ts', 'machine/memory/value.ts'].includes(to)
+  if (from.startsWith('clients/shared/')) return to.startsWith('clients/shared/') || ['eventsource-parser', 'server/protocol.ts', 'server/observations.ts', 'machine/memory/value.ts'].includes(to)
   if (from.startsWith('bench/')) return to.startsWith('node:') || to === 'yaml' || to.startsWith('composition/')
     || to.startsWith('adapters/') || to.startsWith('components/computer/') || to.startsWith('utils/')
     || ['machine/machine.ts', 'machine/control/step.ts', 'components/openrouter/component.ts', 'machine/models/cost.ts'].includes(to)
@@ -44,6 +48,7 @@ function allowed(from: string, to: string): boolean {
     || to === 'utils/yaml.ts' && (from.startsWith('native/') || from.startsWith('composition/') || from === 'components/models/descriptions.ts')
     || to === 'utils/json-path.ts' && (from.startsWith('native/') || from === 'composition/execution-data.ts')
   if (from.startsWith('clients/app/')) {
+    if (['server/protocol.ts', 'server/presentation.ts', 'server/account.ts', 'server/observations.ts'].includes(to)) return true
     if (to.startsWith('clients/app/') || to.startsWith('clients/shared/')) return true
     if (['machine/machine.ts', 'machine/agents.ts', 'machine/services.ts', 'machine/components.ts', 'machine/component-capabilities.ts', 'machine/secrets.ts', 'machine/control/tool-definition.ts', 'machine/memory/value.ts', 'machine/ports/content.ts', 'machine/ui/content.ts', 'machine/ui/input.ts', 'machine/ui/components.ts'].includes(to)) return true
     if (from === 'clients/app/src/platform/mcp-app.ts') return ['@modelcontextprotocol/ext-apps/app-bridge', '@modelcontextprotocol/client'].includes(to)
@@ -139,6 +144,10 @@ try {
         if (file.startsWith('clients/') && ['machine/machine.ts', 'machine/agents.ts', 'machine/services.ts', 'machine/components.ts', 'machine/control/tool-definition.ts', 'machine/memory/value.ts'].includes(target)
           && !(ts.isImportDeclaration(node) && node.importClause?.phaseModifier === ts.SyntaxKind.TypeKeyword)) throw new Error(`${file}: machine implementation imports must be type-only`)
         if (!allowed(file, target)) throw new Error(`${file} imports outside its boundary: ${target}`)
+        if (['server/protocol.ts', 'server/presentation.ts', 'server/observations.ts', 'server/account.ts'].includes(file)
+          && target.startsWith('machine/') && !['machine/memory/json.ts', 'machine/ui/content.ts'].includes(target)
+          && !(ts.isImportDeclaration(node) && node.importClause?.phaseModifier === ts.SyntaxKind.TypeKeyword))
+          throw new Error(`${file}: public wire contracts cannot load machine owners`)
         if (text.startsWith('.')) dependencies.push(target)
       }
       if (ts.isIdentifier(node) && ['require', 'eval'].includes(node.text)) throw new Error(`${file}: dynamic loading is not permitted`)

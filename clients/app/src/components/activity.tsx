@@ -1,18 +1,51 @@
 import { useEffect, useState } from 'react'
 import { ScrollView, Text, View } from 'react-native'
-import type { Api, Observation } from '../../../shared/api.ts'
+import type { Api, Observation, Page } from '../../../shared/api.ts'
 import { useTheme } from '../theme.tsx'
 import { Button } from './button.tsx'
 import { activityRows, activityUsage, activityWait, outcomeText } from '../activity.ts'
 import { useAutoScroll } from '../scroll.ts'
+import type {Environment} from '../platform/contracts.ts'
+import type {MediaPart} from './attachments.tsx'
+import {Message} from './message.tsx'
+import {Surface} from './surface.tsx'
+import {audioInvitation} from '../../../shared/audio.ts'
+import {AudioPanel, AudioInvitation, useAudioConnection} from './audio-panel.tsx'
 
 // The journal owns call identities and parentage. This view only observes;
 // closing or switching it aborts reads without cancelling execution.
-export function Activity({api, executionId, close}: {api: Api; executionId: string | undefined; close(): void}) {
+export function Activity({api, executionId, output, close}: {api: Api; executionId: string | undefined;
+  output?: {cursor: number; environment: Environment; onOpen(parts: readonly MediaPart[], index: number): void} | undefined; close?(): void}) {
   const {color} = useTheme()
   const {scroll} = useAutoScroll(executionId)
   const [view, setView] = useState<Observation>()
   const [error, setError] = useState('')
+  const [records, setRecords] = useState<Page['records']>([])
+  const [outputError, setOutputError] = useState('')
+  const observeOutput = output !== undefined
+  const audio = useAudioConnection(api, executionId)
+  useEffect(() => {
+    setRecords([]); setOutputError('')
+    if (!executionId || !output) return
+    const controller = new AbortController()
+    let cursor = Math.max(0, output.cursor - 64), timer: ReturnType<typeof setTimeout> | undefined
+    const observe = async () => {
+      try {
+        for await (const page of api.subscribe(executionId, cursor, controller.signal)) {
+          if (controller.signal.aborted) return
+          cursor = page.cursor
+          setOutputError('')
+          setRecords(previous => [...previous, ...page.records.filter(record => record.direction === 'output')].slice(-128))
+          if (page.outcome && !page.more) return
+        }
+      } catch (error) {
+        if (!controller.signal.aborted) setOutputError(error instanceof Error ? error.message : 'Output could not be observed')
+      }
+      if (!controller.signal.aborted) timer = setTimeout(() => {void observe()}, 1000)
+    }
+    void observe()
+    return () => {controller.abort(); clearTimeout(timer)}
+  }, [api, executionId, observeOutput])
   useEffect(() => {
     setView(undefined); setError('')
     if (!executionId) return
@@ -40,10 +73,19 @@ export function Activity({api, executionId, close}: {api: Api; executionId: stri
   return <View style={{flex: 1, backgroundColor: color.surface}}>
     <View style={{flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 12}}>
       <Text style={{color: color.ink, fontWeight: '600'}}>Activity</Text>
-      <Button label="Close activity" icon="close" compact onPress={close} />
+      {close && <Button label="Close activity" icon="close" compact onPress={close} />}
     </View>
     <ScrollView {...scroll} accessibilityLabel="Activity history" contentContainerStyle={{padding: 18, gap: 14}}>
       {!!error && <Text accessibilityRole="alert" style={{color: color.danger}}>{error}</Text>}
+      {!!outputError && <Text accessibilityRole="alert" style={{color: color.danger}}>{outputError}</Text>}
+      {!!records.length && <View testID="execution-output" style={{gap: 8}}>
+        <Text style={{color: color.muted}}>Recent output</Text>
+        {records.map(record => audioInvitation(record.content) && executionId
+          ? <AudioInvitation key={record.sequence} audio={audio} source={{executionId, recordId: record.id}} />
+          : output && <Message key={record.sequence} value={record.content} mine={false} api={api}
+            source={executionId ? {executionId, recordId: record.id} : undefined} onOpen={output.onOpen}
+            renderSurface={source => <Surface key={`${source.surface}/${source.revision}`} api={api} source={source} identity={output.environment.identity} />} />)}
+      </View>}
       {outcome && <View style={{gap: 6}}>
         <Text style={{color: failed ? color.danger : color.muted, fontSize: 13}}>{outcome.status}</Text>
         {(failed || outcome.status === 'completed') && <Text selectable style={{color: color.secondary, fontSize: 12}}>{outcomeText(outcome.content)}</Text>}
@@ -68,5 +110,6 @@ export function Activity({api, executionId, close}: {api: Api; executionId: stri
       </View>})}
       {!rows.length && !outcome && <Text style={{color: color.muted}}>{executionId && !view ? 'Loading activity…' : 'No activity yet.'}</Text>}
     </ScrollView>
+    {audio.state && <AudioPanel state={audio.state} mute={audio.mute} close={audio.close} />}
   </View>
 }

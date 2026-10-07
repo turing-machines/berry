@@ -80,7 +80,7 @@ export class ProcessServiceDriver implements HostedServiceDriver {
     let terminal: Awaited<ReturnType<typeof terminalView>> | undefined
     try {
       await process.ready
-      terminal = accepting && args.terminal ? await terminalView(process) : undefined
+      terminal = accepting && args.terminal ? await terminalView(process, this.#clock) : undefined
       const probe = async (ms: number) => {
         try {await fetch(args.url!, {signal: AbortSignal.any([signal, AbortSignal.timeout(ms)])}); return true} catch {return false}
       }
@@ -97,8 +97,8 @@ export class ProcessServiceDriver implements HostedServiceDriver {
       const handle: ServiceHandle = {read: async () => {
         const {stdout, stderr, diagnostics, cursor, more, screen, ...observation} = await process.read()
         return {...observation, cursor, more, stdout: stdout.slice(0, 1024), stderr: diagnostics ?? stderr.slice(-1024),
-          ...(screen ? {screen: project(screen)} : {}), ...(terminal ? {url: terminal.url} : {}),
-          ...(args.url ? {url: args.url, ready: process.finished ? false : await probe(1000)} : {})}
+          ...(screen ? {screen: project(screen)} : {}), ...(terminal ? {url: terminal.url, presentation: 'terminal/1'} : {}),
+          ...(args.url ? {url: args.url, presentation: 'web/1', ready: process.finished ? false : await probe(1000)} : {})}
       }, io: {bytes: processIOBytes,
         read: async (signal, cursor = process.cursor) => {
           for (;;) {

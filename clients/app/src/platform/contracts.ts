@@ -1,6 +1,6 @@
 import type {Connection} from '../../../shared/api.ts'
 import type {Destination, Placement, PresentationResult} from '../../../shared/destination.ts'
-import type {Storage} from '../conversation.ts'
+import type {Storage} from '../client-storage.ts'
 import type {Part} from '../../../../machine/ports/content.ts'
 
 export type Startup = Readonly<{status: string; phase: string; startedAt?: number}>

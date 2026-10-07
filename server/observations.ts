@@ -1,0 +1,153 @@
+import {immutable, record} from './protocol.ts'
+import type {Json} from '../machine/memory/json.ts'
+import {readComponentViews, readInterfaceOffers, type InterfaceOffer} from './presentation.ts'
+import type {ComponentSnapshot} from '../machine/components.ts'
+import type {SecretsSnapshot} from '../machine/secrets.ts'
+import {readSurface, type SurfaceReference} from '../machine/ui/content.ts'
+import type {InputRequest, InputAnswer} from '../machine/ui/input.ts'
+
+export type SurfaceView = SurfaceReference & {title: string; fallback: string; active: boolean; format: string; instanceId?: string}
+export type UIObservation = {items: SurfaceView[]; offers?: readonly InterfaceOffer[]; pending: {id: string; error: string}[]}
+export type ResolvedSurface = SurfaceView & {current: boolean; url?: string; initial?: Json; inputRequest?: InputRequest;
+  inputResponse?: {answer: InputAnswer; outcome: null | {status: string; content: Json}}}
+export type ScheduleView = {id: string; configuration: {name: string}; status: string; runs: number; reason?: string}
+export type Notice = {id: string; title: string; text: string; createdAt: number; dismissed: boolean; presentation: 'pending' | 'claimed'}
+export type AssemblyStatus = Readonly<{pending: readonly Readonly<{id: string; reason: string;
+  agents: readonly Readonly<{id: string; name: string; title: string; description: string}>[]}>[]}>
+
+const text = (value: unknown): value is string => typeof value === 'string'
+const integer = (value: unknown) => Number.isSafeInteger(value) && Number(value) >= 0
+function ensure(condition: unknown, label: string): asserts condition {if (!condition) throw new Error(`Invalid ${label} observation`)}
+function list(value: unknown, label: string): Record<string, unknown>[] {
+  ensure(Array.isArray(value) && value.length <= 16384, label)
+  return value.map(item => record(item, label))
+}
+function strings(value: unknown): boolean {return Array.isArray(value) && value.every(text)}
+function fields(item: Record<string, unknown>, names: readonly string[]) {return names.every(name => text(item[name]))}
+
+export function readAssembly(value: unknown): AssemblyStatus {
+  const item = record(value, 'assembly')
+  for (const entry of list(item.pending, 'pending installations')) {
+    ensure(fields(entry, ['id', 'reason']), 'pending installation')
+    for (const agent of list(entry.agents, 'pending agents')) ensure(fields(agent, ['id', 'name', 'title', 'description']), 'pending agent')
+  }
+  return immutable(item) as AssemblyStatus
+}
+
+export function readUI(value: unknown): UIObservation {
+  const item = record(value, 'UI')
+  for (const surface of list(item.items, 'surfaces')) {
+    readSurface({surface: surface.surface, revision: surface.revision})
+    ensure(fields(surface, ['surface', 'title', 'fallback', 'format']) && integer(surface.revision) && Number(surface.revision) > 0
+      && typeof surface.active === 'boolean' && (surface.instanceId === undefined || text(surface.instanceId)), 'surface')
+  }
+  for (const pending of list(item.pending, 'pending UI interactions')) ensure(fields(pending, ['id', 'error']), 'pending UI interaction')
+  if (item.offers !== undefined) readInterfaceOffers(item.offers)
+  return immutable(item) as UIObservation
+}
+
+export function readResolvedSurface(value: unknown, source: SurfaceReference): ResolvedSurface {
+  const item = record(value, 'resolved surface')
+  readUI({items: [item], pending: []})
+  ensure(item.surface === source.surface && item.revision === source.revision && typeof item.current === 'boolean', 'resolved publication identity')
+  ensure(item.format === 'input' ? item.inputRequest !== undefined && item.url === undefined && item.initial === undefined
+    : item.inputRequest === undefined && item.inputResponse === undefined, 'native input presentation')
+  if (item.url !== undefined) {
+    ensure(text(item.url), 'mount URL')
+    const url = new URL(item.url)
+    ensure(['http:', 'https:'].includes(url.protocol) && !url.username && !url.password, 'mount URL')
+  }
+  if (item.inputRequest !== undefined) {
+    const input = record(item.inputRequest, 'input request')
+    ensure(text(input.question) && typeof input.multiple === 'boolean' && typeof input.allowText === 'boolean', 'input request')
+    for (const option of list(input.options, 'input options')) ensure(fields(option, ['id', 'label']), 'input option')
+  }
+  if (item.inputResponse !== undefined) {
+    const response = record(item.inputResponse, 'input response'), answer = record(response.answer, 'input answer')
+    ensure(['answered', 'declined'].includes(String(answer.status)) && strings(answer.selected) && text(answer.text), 'input answer')
+    if (response.outcome !== null) {
+      const outcome = record(response.outcome, 'input outcome')
+      ensure(['completed', 'failed', 'cancelled', 'deadline', 'unknown'].includes(String(outcome.status)) && Object.hasOwn(outcome, 'content'), 'input outcome')
+    }
+  }
+  return immutable(item) as ResolvedSurface
+}
+
+export function readSchedules(value: unknown): {items: ScheduleView[]; error?: string} {
+  const item = record(value, 'schedules')
+  for (const schedule of list(item.items, 'schedules')) {
+    ensure(fields(schedule, ['id', 'status']) && integer(schedule.runs) && text(record(schedule.configuration, 'schedule configuration').name)
+      && (schedule.reason === undefined || text(schedule.reason)), 'schedule')
+  }
+  ensure(item.error === undefined || text(item.error), 'schedule error')
+  return immutable(item) as {items: ScheduleView[]; error?: string}
+}
+
+export function readNotifications(value: unknown): {items: Notice[]} {
+  const item = record(value, 'notifications')
+  for (const notice of list(item.items, 'notifications')) ensure(fields(notice, ['id', 'title', 'text']) && integer(notice.createdAt)
+    && typeof notice.dismissed === 'boolean' && ['pending', 'claimed'].includes(String(notice.presentation)), 'notification')
+  return immutable(item) as {items: Notice[]}
+}
+
+export function readSecrets(value: unknown): SecretsSnapshot {
+  const item = record(value, 'Secrets')
+  ensure(item.contract === 'secrets-v1', 'Secrets contract')
+  const metadata = (entry: Record<string, unknown>) => {
+    ensure(fields(entry, ['name', 'hint']) && strings(entry.uses) && (entry.origin === undefined || text(entry.origin)), 'credential metadata')
+    ensure(!Object.hasOwn(entry, 'value'), 'credential metadata contains a value')
+  }
+  for (const store of list(item.stores, 'credential stores')) {
+    ensure(fields(store, ['id', 'identity', 'name', 'revision']) && typeof store.available === 'boolean' && typeof store.writable === 'boolean'
+      && (store.reason === undefined || text(store.reason)), 'credential store')
+    list(store.entries, 'credential metadata').forEach(metadata)
+  }
+  for (const entry of list(item.entries, 'credential references')) {
+    metadata(entry)
+    ensure(fields(entry, ['id', 'store', 'identity', 'item', 'revision']) && typeof entry.available === 'boolean', 'credential reference')
+  }
+  for (const entry of list(item.imports, 'credential imports')) ensure(fields(entry, ['name', 'status', 'reason']), 'credential import')
+  return immutable(item) as SecretsSnapshot
+}
+
+// This is the public observation shape. Configuration and resource descriptors
+// stay opaque JSON here; their owning admission contracts validate mutations.
+export function readComponents(value: unknown): ComponentSnapshot {
+  const item = record(value, 'components')
+  ensure(item.contract === 'components-v1' && item.application === 'next-host-open', 'component contract')
+  const pkg = (value: unknown) => {
+    const item = record(value, 'component package')
+    ensure(fields(item, ['id', 'revision']) && strings(item.dependencies) && strings(item.capabilities), 'component package')
+    for (const field of ['optionalDependencies', 'contracts', 'secretUses']) ensure(item[field] === undefined || strings(item[field]), 'component package list')
+    if (item.presentation !== undefined) ensure(fields(record(item.presentation, 'component presentation'), ['name', 'description', 'publisher', 'version', 'family']), 'component presentation')
+    if (item.credentials !== undefined) for (const entry of list(item.credentials, 'component credentials')) ensure(strings(entry.path) && text(entry.destination)
+      && (entry.environment === undefined || strings(entry.environment)) && (entry.managed === undefined || typeof entry.managed === 'boolean'), 'component credential')
+    return item
+  }
+  list(item.packages, 'component packages').forEach(pkg)
+  for (const entry of list(item.selections, 'component selections')) {
+    ensure(text(entry.id) && integer(entry.version), 'component selection')
+    if (entry.selection !== null) {
+      const selection = record(entry.selection, 'component selection')
+      pkg(selection.package)
+      ensure(typeof selection.enabled === 'boolean' && Object.values(record(selection.dependencies, 'component dependencies')).every(text), 'component selection')
+    }
+  }
+  const permissions = record(item.permissions, 'permissions')
+  for (const name of ['selected', 'applied']) {
+    const entry = record(permissions[name], 'permission selection')
+    ensure(integer(entry.version) && strings(entry.permissions), 'permission selection')
+  }
+  const activation = record(item.activation, 'component activation')
+  readComponentViews(activation.views)
+  ensure(Array.isArray(activation.services), 'component services')
+  for (const binding of list(activation.bindings, 'component bindings')) {
+    ensure(text(binding.id) && (binding.revision === null || text(binding.revision)) && integer(binding.appliedVersion)
+      && ['pending', 'ready', 'failed', 'unavailable'].includes(String(binding.status)), 'component binding')
+    for (const name of ['capabilities', 'providers']) ensure(binding[name] === undefined || strings(binding[name]), 'component binding list')
+    for (const name of ['reason', 'resourceError']) ensure(binding[name] === undefined || text(binding[name]), 'component diagnostic')
+    ensure(binding.refreshableResources === undefined || typeof binding.refreshableResources === 'boolean', 'component refresh')
+    if (binding.resources !== undefined) list(binding.resources, 'component resources')
+  }
+  return immutable(item) as ComponentSnapshot
+}

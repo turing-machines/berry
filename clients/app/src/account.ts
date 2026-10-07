@@ -2,29 +2,12 @@ import {useCallback, useEffect, useRef, useState} from 'react'
 import type {Api} from '../../shared/api.ts'
 import type {Json} from '../../../machine/memory/value.ts'
 import {useResource} from './resource.ts'
-import type {HostingSettings} from '../../shared/hosting.ts'
-import type {MailSettings} from '../../shared/mail.ts'
-
-export type Purchase = {id: string; product: string; kind: string; offerRevision: string; phase: string; blocking: boolean; cancelRequested: boolean;
-  fulfillment: {state: string} | null}
-export type Offer = {product: string; revision: string; offer: {kind: string; name: string; price: {amountMinor: string; currency: string; intervalMonths: number} | null;
-  grants: {meter: string; amount: string}[]}}
-export type Account = {contract: 'berry-cloud-account-v1'; origin: string; phase: string; message: string; busy: boolean;
-  machineId?: string; server?: {version: number; origin: string; reopenRequired: boolean; choices: {label: string; origin: string}[]};
-  access: {until: number} | null;
-  feedback?: 'info' | 'success' | 'error'; email?: string | null; verifiedAt?: string | null; profile?: {name: string; email: string} | null;
-  quotas?: {unit: string; available: string; reserved: string; charged: string}[];
-  models?: {available: number; applied: number; reopenRequired: boolean};
-  periods?: {offerRevision: string; startsAt: string; endsAt: string}[];
-  catalog?: {offers: Offer[]; meters: Record<string, {unit: string}>; checkout: {offerRevision: string; priceId: string}[]; next: string | null} | null;
-  billing?: {mode: string | null; embedded?: boolean; purchases: Purchase[]} | null;
-  pendingPurchase?: {id: string; priceId: string} | null;
-  mail?: MailSettings | null
-  hosting?: HostingSettings | null}
+import {readAccount} from '../../../server/account.ts'
+export type {Account, Purchase, Offer} from '../../../server/account.ts'
 
 /** One observation for the shell and account screen. Credentials stay on the machine. */
 export function useAccount(api: Api, enabled: boolean) {
-  const observation = useResource<Account>(api, 'account', enabled)
+  const observation = useResource(api, 'account', enabled, readAccount)
   const [working, setWorking] = useState(false), [error, setError] = useState('')
   const [signingOut, setSigningOut] = useState(false), [, tick] = useState(0)
   const alive = useRef(true), lock = useRef(false), polling = useRef({scope: '', attempts: 0})
@@ -56,7 +39,7 @@ export function useAccount(api: Api, enabled: boolean) {
     const timer = setTimeout(() => {polling.current.attempts++; void act({action: 'refresh'})}, 5000)
     return () => clearTimeout(timer)
   }, [enabled, observation.connected, value?.phase, value?.verifiedAt, act])
-  return {...observation, act, error, working, signingOut,
+  return {...observation, act, error: error || observation.error, working, signingOut,
     authenticated: enabled && !signingOut && !!value?.access && value.access.until > Date.now(),
     disabled: working || !observation.connected || !!value?.busy}
 }

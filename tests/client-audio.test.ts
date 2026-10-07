@@ -3,17 +3,17 @@ import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {setTimeout as delay} from 'node:timers/promises'
 import {clientAudioFixture} from './fixtures/client-audio.ts'
-import {Conversation} from '../clients/app/src/conversation.ts'
+import {Client} from '../clients/app/src/client.ts'
 import {audioInvitation} from '../clients/shared/audio.ts'
 import {buildComposition} from '../native/build.ts'
 import {RealtimeAudioChannel} from '../composition/realtime-audio.ts'
 
 test('a nested audio invitation resolves its original use, remains inert on replay and refuses forged ownership', {timeout: 20000}, async t => {
   const f = await clientAudioFixture(), values = new Map<string, string>()
-  const client = new Conversation(f.api, {read: async key => values.get(key) ?? null, write: async (key, value) => {values.set(key, value)}}, randomUUID)
+  const client = new Client(f.api, {read: async key => values.get(key) ?? null, write: async (key, value) => {values.set(key, value)}}, randomUUID)
   t.after(async () => {client.close(); await f.close()})
-  await client.connect(); await client.edit({text: 'Open audio', attachments: []}); await client.send()
-  const invitation = () => client.snapshot().messages.find(item => item.role === 'assistant' && audioInvitation(item.content))
+  await client.connect(); await client.conversation!.edit({text: 'Open audio', attachments: []}); await client.conversation!.send()
+  const invitation = () => client.conversation!.snapshot().messages.find(item => item.role === 'assistant' && audioInvitation(item.content))
   for (let i = 0; i < 200 && !invitation(); i++) await delay(25)
   const visible = invitation(); assert.ok(visible && visible.role === 'assistant' && visible.source)
   const signal = AbortSignal.timeout(10000), command = {action: 'resolve', source: visible.source}

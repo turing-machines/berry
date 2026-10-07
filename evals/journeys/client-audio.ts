@@ -8,8 +8,11 @@ import {execFileSync, fork} from 'node:child_process'
 import type {DesktopSession} from '../windows/session.ts'
 import type {HostChannel} from '../../server/channel.ts'
 import type {Json} from '../../machine/memory/value.ts'
+import {buildComposition} from '../../native/build.ts'
+import {packageBundle} from '../../machine/package.ts'
+import {history} from '../../tests/fixtures/client-navigation.ts'
 
-export default async function run(session: DesktopSession, input: {diagnose?: boolean; nativeNode?: string} = {}) {
+export default async function run(session: DesktopSession, input: {diagnose?: boolean; nativeNode?: string; finite?: boolean} = {}) {
   // Chromium's documented evaluation flags are confined to this isolated launch.
   // The packaged application has no media-permission or account bypass.
   await session.close()
@@ -34,7 +37,7 @@ export default async function run(session: DesktopSession, input: {diagnose?: bo
   const binary = nativeDigest(await readFile(join(packaged, 'node_modules/@roamhq/wrtc-win32-x64/wrtc.node')))
   assert.equal(binary, windowsNativeCorrected)
   await session.evidence.json('native-artifact', {production, binary})
-  const {clientAudioFixture} = await import(pathToFileURL(join(subject, 'tests/fixtures/client-audio.ts')).href) as typeof import('../../tests/fixtures/client-audio.ts')
+  const {clientAudioFixture, audioSources} = await import(pathToFileURL(join(subject, 'tests/fixtures/client-audio.ts')).href) as typeof import('../../tests/fixtures/client-audio.ts')
   await session.evidence.json('native-runtime', {node: process.version, dependencies: 'manifest-pinned Windows runtime', source: 'captured trial snapshot'})
   if (input.diagnose) {
     const executable = input.nativeNode ?? process.execPath
@@ -85,8 +88,20 @@ export default async function run(session: DesktopSession, input: {diagnose?: bo
       return {captures: value.captures, tracks: value.streams.flatMap(stream => stream.getTracks().map(track => track.readyState)),
         muted: value.streams[0]?.getAudioTracks()[0]?.enabled === false, peer: peer?.connectionState, received}
     })
-    await page.getByRole('textbox', {name: 'Message', exact: true}).fill('Open audio')
-    await page.getByRole('button', {name: 'Send', exact: true}).click()
+    if (input.finite) {
+      const root = await f.machine.prepare(packageBundle(buildComposition([audioSources[1]!], 'session', [], f.grants),
+        {name: 'test/standalone-audio', version: '1'}, {session: {title: 'Standalone audio', description: 'One explicitly connected media use', entry: 'session'}}), f.grants)
+      await f.machine.selectInstallation('standalone-audio', 0, root)
+      const agent = (await f.api.info(session.signal)).agents.find(agent => agent.name === 'session')!
+      assert.equal(agent.conversation, false)
+      const instance = await f.api.startAgent(agent.id, 'standalone-audio', session.signal)
+      await history(page)
+      await page.getByTestId('instance-' + instance).getByRole('button', {name: /^Open instance of /}).click()
+      await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toHaveCount(0)
+    } else {
+      await page.getByRole('textbox', {name: 'Message', exact: true}).fill('Open audio')
+      await page.getByRole('button', {name: 'Send', exact: true}).click()
+    }
     await expect(page.getByRole('button', {name: 'Connect audio', exact: true})).toBeVisible()
     const before = (await observe()).captures
     await page.getByRole('button', {name: 'Connect audio', exact: true}).click()
@@ -96,7 +111,7 @@ export default async function run(session: DesktopSession, input: {diagnose?: bo
     assert.ok(connection)
     let samples = 0, submitted = 0
     const reading = new AbortController()
-    const input = (async () => {try {while (!reading.signal.aborted) {
+    const inputFrames = (async () => {try {while (!reading.signal.aborted) {
       const frame = await connection.receive(reading.signal); if (!frame) break; samples += frame.samples.length
     }} catch (error) {if (!reading.signal.aborted) throw error}})()
     try {
@@ -106,7 +121,7 @@ export default async function run(session: DesktopSession, input: {diagnose?: bo
         await delay(10, undefined, {signal: session.signal})
       }
       await expect.poll(() => samples).toBeGreaterThan(4800)
-    } finally {reading.abort(); await input}
+    } finally {reading.abort(); await inputFrames}
     const connected = await observe()
     await session.evidence.save('audio.png', await page.screenshot(), 'image/png')
     await page.getByRole('button', {name: 'Mute microphone', exact: true}).click()
@@ -118,7 +133,9 @@ export default async function run(session: DesktopSession, input: {diagnose?: bo
     await page.getByRole('button', {name: 'Connect audio', exact: true}).click()
     await expect(page.getByText('Audio could not connect. Check microphone permission and connectivity before starting a new session.', {exact: true})).toBeVisible()
     const restoredCaptures = (await observe()).captures
-    await session.evidence.json('result', {capture: 'synthetic', before, connected, samples, submitted, muted, ended, outcome, restoredCaptures})
+    if (input.finite) assert.equal(f.requests, 0, 'A finite media view requires neither a conversation nor model inference')
+    await session.evidence.json('result', {capture: 'synthetic', finite: input.finite === true, requests: f.requests,
+      before, connected, samples, submitted, muted, ended, outcome, restoredCaptures})
   } finally {
     await session.evidence.save('controlled-history.bundle', f.api.export(undefined, AbortSignal.timeout(10000), {bytes: 16777216, values: 100000}), 'application/json')
     // DesktopSession captures its current API before this controlled owner ends.

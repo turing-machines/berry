@@ -226,10 +226,10 @@ export class PlaywrightBrowserResource extends BrowserResource {
         } else throw new Error('Unsupported browser result content')
       }
       return { isError: response.isError === true, content: { parts: parts.length ? parts : [{ text: 'Browser operation completed.' }] } }
-    }, model)
+    }, model, model ? call.id : undefined)
   }
 
-  async #operate<T>(caller: AbortSignal, action: (signal: AbortSignal) => Promise<T>, model = true): Promise<T> {
+  async #operate<T>(caller: AbortSignal, action: (signal: AbortSignal) => Promise<T>, model = true, callId?: string): Promise<T> {
     caller = AbortSignal.any([caller, this.#lifetime.signal])
     caller.throwIfAborted()
     if (this.#closed || !model && this.#pending) throw new Error('Browser is busy or closed; this input did not act')
@@ -249,15 +249,15 @@ export class PlaywrightBrowserResource extends BrowserResource {
       })])
       caller.throwIfAborted()
       if (this.#closed) throw new Error('Browser is closed')
-      return await this.#run(caller, action, model)
+      return await this.#run(caller, action, model, callId)
     } finally {
       caller.removeEventListener('abort', abort)
       this.#pending--; release()
     }
   }
 
-  async #run<T>(caller: AbortSignal, action: (signal: AbortSignal) => Promise<T>, model: boolean): Promise<T> {
-    this.view.busy(true, model)
+  async #run<T>(caller: AbortSignal, action: (signal: AbortSignal) => Promise<T>, model: boolean, callId?: string): Promise<T> {
+    this.view.busy(true, model, callId)
     const signal = AbortSignal.any([caller, AbortSignal.timeout(45000)])
     this.#signal = signal
     let stopping: Promise<void> | undefined

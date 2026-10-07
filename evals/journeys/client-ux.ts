@@ -23,7 +23,7 @@ export default async function run(session: DesktopSession) {
   const token = randomUUID() + randomUUID(), f = await clientUXFixture(account, new URL(page.url()).origin, token)
   const api = new Api({url: f.url, token}, fetch)
   try {
-    await session.connectRemote({url: f.url, token})
+    await session.connectRemote({url: f.url, token, sameHost: true})
     await page.setViewportSize({width: 1180, height: 900})
     const composer = page.getByRole('textbox', {name: 'Message', exact: true})
     await expect(composer).toBeEditable()
@@ -190,12 +190,16 @@ export default async function run(session: DesktopSession) {
     await enlarged.getByRole('button', {name: 'Zoom in', exact: true}).click()
     await expect.poll(() => enlarged.locator('svg').evaluate(node => node.getBoundingClientRect().width)).toBeGreaterThan(originalWidth)
     await enlarged.getByRole('button', {name: 'Fit', exact: true}).click()
+    await enlarged.locator('body').evaluate(node=>{node.dataset.presentationWitness='retained-document'})
     await session.evidence.save('diagram.png', await page.screenshot(), 'image/png')
     await page.emulateMedia({colorScheme: 'dark'})
     await expect.poll(() => enlarged.locator('body').evaluate(node => getComputedStyle(node).backgroundColor)).toBe('rgb(41, 36, 40)')
     await expect(enlarged.locator('svg')).toBeVisible()
+    await expect(enlarged.locator('body')).toHaveAttribute('data-presentation-witness','retained-document')
     await session.evidence.save('diagram-dark.png', await page.screenshot(), 'image/png')
     await page.emulateMedia({colorScheme: 'light'})
+    await expect.poll(() => enlarged.locator('body').evaluate(node => getComputedStyle(node).backgroundColor)).toBe('rgb(255, 255, 255)')
+    await expect(enlarged.locator('body')).toHaveAttribute('data-presentation-witness','retained-document')
     await enlarged.getByRole('button', {name: 'Fit', exact: true}).focus()
     await page.keyboard.press('Escape')
     await expect(dialog).toHaveCount(0)
@@ -243,7 +247,7 @@ export default async function run(session: DesktopSession) {
     const inlineHost = new Host(inline.machine, {token, clientOrigin: new URL(page.url()).origin,
       entry: inline.entry, executionId: inline.executionId, limits: inline.limits}, inline.clock, [account, inline.ui.resource])
     try {
-      await session.connectRemote({url: await inlineHost.listen(), token})
+      await session.connectRemote({url: await inlineHost.listen(), token, sameHost: true})
       await expect(composer).toBeEditable()
       await composer.fill('Show a note form here in the conversation')
       await page.getByRole('button', {name: 'Send', exact: true}).click()
@@ -258,7 +262,7 @@ export default async function run(session: DesktopSession) {
       await expect(page.locator('iframe[title="Conversation form"]')).toHaveCount(0)
       assert.deepEqual((await inline.machine.state!.get('user', 'inline-notes')).value, ['Saved inline'])
       await session.evidence.save('inline-history.bundle', await inline.machine.export(), 'application/json')
-      await session.connectRemote({url: f.url, token})
+      await session.connectRemote({url: f.url, token, sameHost: true})
     } finally {
       await session.evidence.save('inline-final-history.bundle', await inline.machine.export(), 'application/json')
       await inlineHost.close(); await inline.close()

@@ -9,7 +9,7 @@ import {agentFixture} from './fixtures/agent-ui.ts'
 import {Host} from '../composition/host.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {Api} from '../clients/shared/api.ts'
-import {Conversation} from '../clients/app/src/conversation.ts'
+import {Client} from '../clients/app/src/client.ts'
 import {openDestination} from '../clients/shared/opening.ts'
 
 test('ten independent views share work, keep separate drafts and navigate during unconfirmed delivery', async t => {
@@ -34,32 +34,32 @@ test('ten independent views share work, keep separate drafts and navigate during
     if (replaced && String(input) === url + '/machine') return Response.json({...info, machineId: 'replacement'})
     return fetch(input, init)
   }
-  const clients = Array.from({length: 10}, (_, index) => new Conversation(new Api({url, token}, request, 'poll'), storage, randomUUID, `view-${index}`, target))
+  const clients = Array.from({length: 10}, (_, index) => new Client(new Api({url, token}, request, 'poll'), storage, randomUUID, `view-${index}`, target))
   t.after(async () => {for (const client of clients) client.close(); await host.close(); rmSync(directory, {recursive: true, force: true})})
   await Promise.all(clients.map(client => client.connect()))
   assert.equal(fixture.requests.length, 0, 'Opening exact instances cannot infer or invoke')
-  await Promise.all(clients.map((client, index) => client.edit({text: `Draft ${index}`, attachments: []})))
-  await Promise.all(clients.map(client => client.send()))
+  await Promise.all(clients.map((client, index) => client.conversation!.edit({text: `Draft ${index}`, attachments: []})))
+  await Promise.all(clients.map(client => client.conversation!.send()))
   // The machine's bounded input queue remains authoritative. Retry retained
   // unconfirmed messages after consumers drain it, with their original IDs.
   await delay(200)
-  await Promise.all(clients.filter(client => client.snapshot().pending).map(client => client.send()))
-  for (let attempt = 0; attempt < 100 && clients.some(client => client.snapshot().messages.filter(item => item.role === 'user').length !== 10); attempt++) await delay(50)
-  for (const client of clients) assert.equal(client.snapshot().messages.filter(item => item.role === 'user').length, 10)
+  await Promise.all(clients.filter(client => client.conversation!.snapshot().pending).map(client => client.conversation!.send()))
+  for (let attempt = 0; attempt < 100 && clients.some(client => client.conversation!.snapshot().messages.filter(item => item.role === 'user').length !== 10); attempt++) await delay(50)
+  for (const client of clients) assert.equal(client.conversation!.snapshot().messages.filter(item => item.role === 'user').length, 10)
   held = true
   const first = clients[0]!
-  await first.edit({text: 'Pending at original target', attachments: []})
-  const sending = first.send()
+  await first.conversation!.edit({text: 'Pending at original target', attachments: []})
+  const sending = first.conversation!.send()
   await delay(30)
-  assert.ok(first.snapshot().pending)
+  assert.ok(first.conversation!.snapshot().pending)
   await first.select(fixture.assistant.id)
   assert.equal(first.snapshot().agentId, fixture.assistant.id, 'Navigation never waits for old delivery')
   held = false
   await sending
   await first.selectInstance(instance.id)
-  assert.equal(first.snapshot().pending?.content, 'Pending at original target')
-  await first.send()
-  assert.equal(first.snapshot().pending, undefined)
+  assert.equal(first.conversation!.snapshot().pending?.content, 'Pending at original target')
+  await first.conversation!.send()
+  assert.equal(first.conversation!.snapshot().pending, undefined)
   // Other views may still acknowledge inputs. Observe this opening's requests
   // directly; a global History revision can advance independently of it.
   for (let attempt = 0; attempt < 200 && !fixture.machine.inspect(execution).waitingInput; attempt++) await delay(50)

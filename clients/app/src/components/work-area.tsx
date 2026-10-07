@@ -1,6 +1,6 @@
 import {useEffect, useState, type ReactNode} from 'react'
 import {Text, View} from 'react-native'
-import type {Storage} from '../conversation.ts'
+import type {Storage} from '../client-storage.ts'
 import {Splitter} from '../platform/splitter'
 import {useTheme} from '../theme.tsx'
 import {Button} from './button.tsx'

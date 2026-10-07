@@ -1,6 +1,6 @@
-import {createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react'
+import {createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode} from 'react'
 import {ActivityIndicator, FlatList, KeyboardAvoidingView, Platform, Text, View, type LayoutChangeEvent, type StyleProp, type ViewStyle} from 'react-native'
-import {selectedAgent, type Conversation, type MessageView, type ReadingAnchor, type Snapshot} from '../conversation.ts'
+import {type Conversation, type MessageView, type ReadingAnchor} from '../conversation.ts'
 import type {Environment} from '../platform/contracts.ts'
 import type {Api} from '../../../shared/api.ts'
 import {metrics, useTheme} from '../theme.tsx'
@@ -14,9 +14,8 @@ import {Surface} from './surface.tsx'
 import {Button} from './button.tsx'
 import {ConversationWelcome} from './conversation-welcome.tsx'
 import type {MediaPart} from './attachments.tsx'
-import {audioInvitation, type AudioSource, type AudioState} from '../../../shared/audio.ts'
-import {AudioUse, audioSupported} from '../platform/audio'
-import {AudioPanel} from './audio-panel.tsx'
+import {audioInvitation} from '../../../shared/audio.ts'
+import {AudioPanel, AudioInvitation, useAudioConnection} from './audio-panel.tsx'
 
 type RowLayout = {y: number; height: number}
 const Layouts = createContext<(id: string, layout: RowLayout | null) => void>(() => {})
@@ -54,25 +53,14 @@ function MessageActions({message}: {message: MessageView}) {
   </View>
 }
 
-export function ConversationFeed({conversation, state, api, environment, onOpen}: {
-  conversation: Conversation; state: Snapshot; api: Api; environment: Environment
+export function ConversationFeed({conversation, api, environment, onOpen}: {
+  conversation: Conversation; api: Api; environment: Environment
   onOpen(parts: readonly MediaPart[], index: number): void
 }) {
-  const {color} = useTheme(), agent = selectedAgent(state)
-  const audio = useRef<AudioUse | undefined>(undefined)
-  const [audioState, setAudioState] = useState<AudioState>()
+  const state = useSyncExternalStore(conversation.subscribe, conversation.snapshot)
+  const {color} = useTheme(), agent = state.agent
+  const audio = useAudioConnection(api, state.instanceId), audioState = audio.state
   const [audioHeight, setAudioHeight] = useState(0)
-  useEffect(() => {
-    setAudioState(undefined)
-    return () => {const use = audio.current; audio.current = undefined; void use?.close()}
-  }, [api, state.instanceId])
-  const connectAudio = (source: AudioSource) => {
-    if (!audioSupported() || audio.current && audio.current.state.phase !== 'ended') return
-    const use = new AudioUse(api, source, next => {if (audio.current === use) setAudioState(next)})
-    audio.current = use
-    setAudioState({phase: 'starting', muted: false, message: 'Checking audio invitation…', remote: 'not-requested'})
-    void use.start()
-  }
   const list = useRef<FlatList<MessageView>>(null), rows = useRef(new Map<string, RowLayout>())
   const windowStart = useRef(state.history?.start)
   if (windowStart.current !== state.history?.start) {rows.current.clear(); windowStart.current = state.history?.start}
@@ -182,11 +170,8 @@ export function ConversationFeed({conversation, state, api, environment, onOpen}
       renderItem={({item: message, index}) => <View testID="conversation-message" {...{dataSet: {messageId: message.id, position: String(message.position)}}} style={{marginBottom: 8, minWidth: 0}}>
         {(!index || day(state.messages[index - 1]!.at) !== day(message.at)) && <Text style={{textAlign: 'center', color: color.muted, fontSize: 12, marginVertical: 16}}>{day(message.at)}</Text>}
         {message.role === 'progress' ? <Progress lines={message.content} working={working && index === state.messages.length - 1 && !state.preview} />
-          : message.role === 'assistant' && message.source && audioInvitation(message.content) ? <View style={{padding: 12, gap: 8}}>
-            <Text style={{color: color.ink}}>Audio invitation</Text>
-            <Text style={{color: color.secondary}}>{audioSupported() ? 'Connect your microphone and speakers while this session is available.' : 'Audio capture is unavailable on this client.'}</Text>
-            <Button label="Connect audio" disabled={!audioSupported() || !!audioState && audioState.phase !== 'ended'} onPress={() => connectAudio(message.source!)} />
-          </View> : <Message value={message.content} mine={message.role === 'user'} onOpen={onOpen} api={api} source={message.source}
+          : message.role === 'assistant' && message.source && audioInvitation(message.content) ? <AudioInvitation audio={audio} source={message.source} />
+          : <Message value={message.content} mine={message.role === 'user'} onOpen={onOpen} api={api} source={message.source}
             renderSurface={(source, index) => <Surface key={`${state.machineId}/${state.generation}/${message.id}/${index}/${source.surface}/${source.revision}`}
               api={api} source={source} identity={environment.identity} conversation autoOpen={() => conversation.claimPresentation(message.id, index)} />} />}
         <MessageActions message={message} />
@@ -209,7 +194,7 @@ export function ConversationFeed({conversation, state, api, environment, onOpen}
     </Layouts.Provider>
     {audioState && <View onLayout={event => setAudioHeight(event.nativeEvent.layout.height)}
       style={{marginBottom: agent?.conversation ? composerHeight : 0, width: '100%', maxWidth: metrics.contentWidth, alignSelf: 'center'}}>
-      <AudioPanel state={audioState} mute={muted => audio.current?.mute(muted)} close={() => {void audio.current?.close()}} />
+      <AudioPanel state={audioState} mute={audio.mute} close={audio.close} />
     </View>}
     {(!atBottom || conversation.hasNewer) && <View style={{position: 'absolute', bottom: composerHeight + (audioState ? audioHeight : 0) + 7, alignSelf: 'center', backgroundColor: color.surface, borderRadius: 22}}>
       <Button label="Latest messages" icon="arrow-down" disabled={!!state.loadingHistory} onPress={() => {void latest()}} />

@@ -168,6 +168,16 @@ recovery after restart. Use a completed `--desktop` distribution and
 The fixture never sends email or calls models. PostgreSQL ownership and actual
 delivery are separate acceptance boundaries.
 
+`presentation-foundation` version 3 changes the declared availability and format
+of an already selected interface, then removes its declaration and local route.
+It retains the actual launch/mount observations and full controlled History.
+The same-host checkbox is exercised through ordinary connection entry; it is
+not an evaluator bypass. A separate IPC refusal checks that this declaration
+cannot attach another machine's desktop browser. `client-ux` version 4 also
+requires the same diagram document to survive theme changes and Escape from its
+focused controls. These witnesses do not qualify external harness protocols or
+physical mobile behavior.
+
 One runner evaluates machine contracts and agents running on the machine.
 A scenario defines interactions and criteria. Drivers own temporary resources;
 graders read retained evidence. None of these introduce machine execution types,
@@ -363,7 +373,27 @@ a provider key. This scenario needs prepared model-dependent defaults: use
 The isolated launcher supplies the fixture through the normal one-time custody import. State, credentials and windows remain inside
 the evaluator's isolated profile.
 
-`evals/scenarios/host-capabilities.ts` checks a packaged Windows notification feed,
+`evals/scenarios/presentation-foundation.ts` checks the optional Conversation
+boundary in a manifest-pinned Windows client. A controlled machine supplies one
+conversation with a declared graphical interface, a graphical-only agent and a
+finite action with output. Main and independent windows retain the exact work,
+isolate drafts, switch renderers without dispatch and close without cancellation.
+It records wide/narrow screenshots and the fixture's full History. Use a completed
+`--desktop` distribution and `--resource eval-laptop`, with
+`OPENROUTER_API_KEY=fixture-no-inference`. The scenario delegates account entry to
+the ordinary isolated controlled account peer. It proves neither a real external
+harness integration nor native mobile acceptance.
+
+`client-audio-windows` version 3 also accepts input `{ "finite": true }` to open
+the same controlled audio composition as a public finite agent. Its output view
+must expose audio controls without a message composer or any model request. The
+existing synthetic capture, native RTP, mute, release and inert stale-invitation
+checks remain mandatory in both profiles. This is not physical microphone or
+external provider quality acceptance.
+
+`evals/scenarios/host-capabilities.ts` version 2 checks exclusive human terminal
+control and geometry, competing/stale writer refusal, duplicate input rejection
+and Tool input after closing the view. It also checks a packaged Windows notification feed,
 one shared ConPTY screen with human and Tool input, and authenticated process
 reattachment after killing only the isolated backend. It retains original launch
 counts and full machine History. Use the same fixture credential and `--desktop`

@@ -1,7 +1,7 @@
 import {useState, type ReactNode} from 'react'
 import {Text, View, useWindowDimensions} from 'react-native'
 import type {Agent, Api, PendingAgent} from '../../../shared/api.ts'
-import type {Snapshot} from '../conversation.ts'
+import type {Snapshot} from '../client.ts'
 import {useTheme} from '../theme.tsx'
 import {Button} from './button.tsx'
 import {BundleInstall} from './bundle-install.tsx'

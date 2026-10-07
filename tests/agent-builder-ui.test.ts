@@ -8,7 +8,7 @@ import { agentBuilderFixture } from './fixtures/agent-builder-ui.ts'
 import { Host } from '../composition/host.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
 import { Api } from '../clients/shared/api.ts'
-import { Conversation } from '../clients/app/src/conversation.ts'
+import { Client } from '../clients/app/src/client.ts'
 import { developmentNames } from '../composition/development.ts'
 
 test('shipped Agent Builder creates, tests and revises mixed agents through shared conversations on the same machine', async t => {
@@ -20,7 +20,7 @@ test('shipped Agent Builder creates, tests and revises mixed agents through shar
   let server = serverFor()
   const url = await server.listen(), api = new Api({ url, token }, fetch), storage = new Map<string, string>()
   let sequence = 0
-  const clientFor = () => new Conversation(api, { read: async key => storage.get(key) ?? null,
+  const clientFor = () => new Client(api, { read: async key => storage.get(key) ?? null,
     write: async (key, value) => { storage.set(key, value) } }, () => `input-${++sequence}`)
   let client = clientFor()
   t.after(async () => { client.close(); await server.close(); await fixture.host.close(); rmSync(directory, { recursive: true, force: true }) })
@@ -33,22 +33,22 @@ test('shipped Agent Builder creates, tests and revises mixed agents through shar
           outcome: call.outcome, dispatched: call.dispatched}))}))}))
   }
   const send = async (text: string, expected: string) => {
-    const count = client.snapshot().messages.filter(message => message.role === 'assistant' && message.content === expected).length
-    await client.edit({ text, attachments: [] })
-    await client.send()
-    await until(() => client.snapshot().messages.filter(message => message.role === 'assistant' && message.content === expected).length > count)
+    const count = client.conversation!.snapshot().messages.filter(message => message.role === 'assistant' && message.content === expected).length
+    await client.conversation!.edit({ text, attachments: [] })
+    await client.conversation!.send()
+    await until(() => client.conversation!.snapshot().messages.filter(message => message.role === 'assistant' && message.content === expected).length > count)
   }
   await client.connect()
   assert.deepEqual(client.snapshot().agents!.map(agent => agent.name).sort(), ['agent_builder', 'assistant'])
   const assistant = client.snapshot().agents!.find(agent => agent.name === 'assistant')!
   assert.ok(!fixture.assembly.entry!.permissions.includes('develop'), 'Assistant does not implicitly own the developer composition')
-  await client.edit({ text: 'Assistant draft', attachments: [] })
+  await client.conversation!.edit({ text: 'Assistant draft', attachments: [] })
   const developer = client.snapshot().agents!.find(agent => agent.name === 'agent_builder')!
   await client.select(developer.id)
   assert.equal(fixture.requests.length, 0, 'Selecting a developer starts no inference')
   const developerExecution = client.snapshot().executionId!
   await send('Create a notebook agent.', 'Verified and selected the requested revision.')
-  assert.deepEqual(client.snapshot().messages.filter(message => message.role === 'assistant').map(message => message.content),
+  assert.deepEqual(client.conversation!.snapshot().messages.filter(message => message.role === 'assistant').map(message => message.content),
     ['Checking the requested agent.', 'Waiting for accepted work.', 'Verified and selected the requested revision.'])
   const work = fixture.machine.executions.find(execution => execution.target.definition.name === 'develop')!
   assert.deepEqual(await fixture.machine.value(work.input!), {goal: 'Create a notebook agent.'}, 'The conversation passes the request itself')
@@ -74,7 +74,7 @@ test('shipped Agent Builder creates, tests and revises mixed agents through shar
   assert.notEqual(client.snapshot().executionId, trial.id, 'Testing and human conversation have independent lifetimes')
   const firstInstance = client.snapshot().instanceId!
   await send('first use', 'first: FIRST USE')
-  await client.edit({ text: 'Keep this draft', attachments: [] })
+  await client.conversation!.edit({ text: 'Keep this draft', attachments: [] })
   await client.select(developer.id)
   assert.equal(client.snapshot().executionId, developerExecution)
   await send('Revise the notebook prefix.', 'Verified and selected the requested revision.')
@@ -96,20 +96,20 @@ test('shipped Agent Builder creates, tests and revises mixed agents through shar
   await client.launch(second.id)
   await send('second use', 'second: SECOND USE')
   await client.selectInstance(firstInstance)
-  assert.equal(client.snapshot().draft.text, 'Keep this draft')
+  assert.equal(client.conversation!.snapshot().draft.text, 'Keep this draft')
   await send('old still works', 'first: OLD STILL WORKS')
-  await client.edit({text: 'Draft after removal', attachments: []})
+  await client.conversation!.edit({text: 'Draft after removal', attachments: []})
   await client.removeAgent(second.id)
   assert.ok(!client.snapshot().agents!.some(agent => agent.id === second.id))
   await client.select(developer.id)
   await client.selectInstance(firstInstance)
-  assert.equal(client.snapshot().draft.text, 'Draft after removal')
+  assert.equal(client.conversation!.snapshot().draft.text, 'Draft after removal')
   await send('removed still works', 'first: REMOVED STILL WORKS')
-  await client.cancel()
+  await client.conversation!.cancel()
   await send('resume after removal', 'first: RESUME AFTER REMOVAL')
   await client.select(developer.id)
-  await client.edit({ text: 'Next revision later', attachments: [] })
-  const messages = client.snapshot().messages, snapshot = await fixture.machine.export(), machineId = fixture.machine.id
+  await client.conversation!.edit({ text: 'Next revision later', attachments: [] })
+  const messages = client.conversation!.snapshot().messages, snapshot = await fixture.machine.export(), machineId = fixture.machine.id
   client.close(); await server.close(); await fixture.host.close()
   fixture = await agentBuilderFixture(path, fixture.bytes)
   assert.equal(fixture.machine.id, machineId)
@@ -121,14 +121,14 @@ test('shipped Agent Builder creates, tests and revises mixed agents through shar
   await client.connect()
   assert.equal(client.snapshot().instanceId, client.snapshot().home!.instanceId, 'A fresh main client opens Home')
   await client.select(developer.id)
-  assert.deepEqual(client.snapshot().messages, messages)
-  assert.equal(client.snapshot().draft.text, 'Next revision later')
+  assert.deepEqual(client.conversation!.snapshot().messages, messages)
+  assert.equal(client.conversation!.snapshot().draft.text, 'Next revision later')
   assert.equal(client.snapshot().executionId, developerExecution)
   await client.refreshAgents()
   assert.ok(client.snapshot().instances!.every(instance => !fixture.machine.inspect(instance.id).requestId?.startsWith('agent:')),
     'Reopening must not promote retained test executions into user instances')
   assert.ok(fixture.machine.inspect(trial.id), 'Test evidence remains inspectable in history')
   await client.select(assistant.id)
-  assert.equal(client.snapshot().draft.text, 'Assistant draft')
+  assert.equal(client.conversation!.snapshot().draft.text, 'Assistant draft')
   assert.equal(fixture.requests.length, 0)
 })

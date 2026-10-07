@@ -2,6 +2,8 @@ import { useRef } from 'react'
 import { Image, Pressable, TextInput, View } from 'react-native'
 import type { BrowserSurfaceProps } from './browser-surface.tsx'
 
+export const embeddedBrowserSupported = false
+
 export function BrowserSurface({ frame, disabled, send, resize }: BrowserSurfaceProps) {
   const size = useRef({ width: 1, height: 1 }), keyboard = useRef<TextInput>(null)
   return <View style={{ flex: 1, backgroundColor: '#fff' }} onLayout={({ nativeEvent: { layout } }) => {

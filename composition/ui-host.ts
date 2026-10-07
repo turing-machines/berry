@@ -263,7 +263,7 @@ export class UIHost {
   }
 
   #offer(found:Machine['installations'][number], offer:InterfaceOffer) {
-    return {root:found.root,name:offer.name,title:offer.title,fallback:offer.fallback,
+    return {root:found.root,name:offer.name,title:offer.title,fallback:offer.fallback,format:offer.format,
       ...(offer.scope?{scope:offer.scope}:{}),
       ...(offer.entry?{target:found.installation.exports.find(entry=>entry.name===offer.entry)!.target}:{}),
       available:found.available&&this.#renderers.has(offer.format),

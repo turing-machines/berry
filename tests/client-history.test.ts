@@ -5,7 +5,7 @@ import {hostAgentMachine, hostAgentId} from './fixtures/host-agent.ts'
 import {Agents} from '../machine/agents.ts'
 import {Host} from '../composition/host.ts'
 import {Api} from '../clients/shared/api.ts'
-import {Conversation} from '../clients/app/src/conversation.ts'
+import {Client} from '../clients/app/src/client.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import type {Binding} from '../machine/control/step.ts'
 
@@ -35,24 +35,24 @@ test('100, 1000 and 10000 retained messages open through a bounded tail and rest
     const api = new Api({url, token}, async (url, options) => {
       const response = await fetch(url, options)
       if (String(url).includes('/history')) transferred.push((await response.clone().text()).length)
-      assert.ok(!/\/executions\/[^/]+$/.test(String(url)), 'Conversation opening cannot fetch the full execution port')
+      assert.ok(!/\/executions\/[^/]+$/.test(String(url)), 'Client opening cannot fetch the full execution port')
       return response
     })
     const values = new Map<string, string>(), storage = {read: async (key: string) => values.get(key) ?? null, write: async (key: string, value: string) => {values.set(key, value)}}
-    const client = new Conversation(api, storage, () => 'new-message')
+    const client = new Client(api, storage, () => 'new-message')
     try {
       await client.connect()
-      assert.equal(client.snapshot().messages.length, 24)
-      const at = client.snapshot().messages[3]!
+      assert.equal(client.conversation!.snapshot().messages.length, 24)
+      const at = client.conversation!.snapshot().messages[3]!
       const offset = count === 100 ? -12 : 19
-      client.remember({id: at.id, position: at.position, offset})
+      client.conversation!.remember({id: at.id, position: at.position, offset})
       await client.connect()
-      assert.deepEqual(client.snapshot().anchor, {id: at.id, position: at.position, offset})
-      await client.history('older')
-      assert.ok(client.snapshot().history!.end < count)
-      assert.ok(client.snapshot().messages.length < 30)
-      await client.history('latest')
-      assert.equal(client.snapshot().history!.end, count)
+      assert.deepEqual(client.conversation!.snapshot().anchor, {id: at.id, position: at.position, offset})
+      await client.conversation!.history('older')
+      assert.ok(client.conversation!.snapshot().history!.end < count)
+      assert.ok(client.conversation!.snapshot().messages.length < 30)
+      await client.conversation!.history('latest')
+      assert.equal(client.conversation!.snapshot().history!.end, count)
       assert.ok(transferred.every(size => size < 16000))
       assert.equal(machine.revision, revision, 'Reading, paging and bookmarks cannot mutate History')
       t.diagnostic(JSON.stringify({messages: count, tailRecords: page.records.length, bytes, readMs: elapsed}))
@@ -121,47 +121,47 @@ test('local sends clear restored reading positions before dispatch, including re
   const api = new Api({url: await server.listen(), token}, async (url, options) => {
     if (options?.method === 'POST' && String(url).endsWith('/messages')) {
       attempts++
-      assert.equal(client.snapshot().anchor, null)
+      assert.equal(client.conversation!.snapshot().anchor, null)
       assert.ok([...values.values()].some(value => value.includes('"anchor":null') && value.includes('"pending"')))
       if (fail) {fail = false; throw new TypeError('Controlled lost connection')}
     }
     return fetch(url, options)
   })
-  const client = new Conversation(api, storage, () => `sent-${++serial}`)
+  const client = new Client(api, storage, () => `sent-${++serial}`)
   try {
     await client.connect()
-    const bookmark = () => {const message = client.snapshot().messages[2]!; client.remember({id: message.id, position: message.position, offset: 10})}
+    const bookmark = () => {const message = client.conversation!.snapshot().messages[2]!; client.conversation!.remember({id: message.id, position: message.position, offset: 10})}
     bookmark(); await client.connect()
-    assert.ok(client.snapshot().anchor)
-    await client.edit({text: 'From a restored tail', attachments: []})
-    await client.send()
-    assert.equal(client.snapshot().anchor, null)
-    assert.equal(client.snapshot().followRequest, 1)
-    const pending = client.snapshot().pending?.id
+    assert.ok(client.conversation!.snapshot().anchor)
+    await client.conversation!.edit({text: 'From a restored tail', attachments: []})
+    await client.conversation!.send()
+    assert.equal(client.conversation!.snapshot().anchor, null)
+    assert.equal(client.conversation!.snapshot().followRequest, 1)
+    const pending = client.conversation!.snapshot().pending?.id
     assert.ok(pending)
     bookmark()
-    await client.send()
-    assert.equal(client.snapshot().followRequest, 2)
-    assert.equal(client.snapshot().anchor, null)
-    assert.equal(client.snapshot().pending, undefined)
+    await client.conversation!.send()
+    assert.equal(client.conversation!.snapshot().followRequest, 2)
+    assert.equal(client.conversation!.snapshot().anchor, null)
+    assert.equal(client.conversation!.snapshot().pending, undefined)
     assert.equal(serial, 1, 'Retry retains the original message identity')
-    await client.history('older')
-    assert.equal(client.hasNewer, true)
+    await client.conversation!.history('older')
+    assert.equal(client.conversation!.hasNewer, true)
     bookmark()
-    await client.edit({text: 'From an earlier page', attachments: []})
-    await client.send()
-    assert.equal(client.snapshot().followRequest, 3)
-    assert.equal(client.snapshot().anchor, null)
-    assert.equal(client.hasNewer, false)
+    await client.conversation!.edit({text: 'From an earlier page', attachments: []})
+    await client.conversation!.send()
+    assert.equal(client.conversation!.snapshot().followRequest, 3)
+    assert.equal(client.conversation!.snapshot().anchor, null)
+    assert.equal(client.conversation!.hasNewer, false)
     await client.connect()
-    assert.equal(client.snapshot().anchor, null)
+    assert.equal(client.conversation!.snapshot().anchor, null)
     assert.equal((await agents.history(id)).total, 82)
     // Input admission and its SSE projection can complete on different turns.
     const until = Date.now() + 2000
-    while (client.snapshot().history?.total !== 82 && Date.now() < until) {
+    while (client.conversation!.snapshot().history?.total !== 82 && Date.now() < until) {
       await new Promise(resolve => setTimeout(resolve, 5))
     }
-    assert.equal(client.snapshot().history!.total, 82)
+    assert.equal(client.conversation!.snapshot().history!.total, 82)
     assert.equal(attempts, 3)
   } finally {client.close(); await server.close()}
 })

@@ -90,7 +90,7 @@ export class DesktopMachine {
           active()
           this.#connection = saved
           this.#change('Running')
-          return { url: saved.url, token: saved.token }
+          return { url: saved.url, token: saved.token, sameHost: true }
         }
       } catch { /* Check the recorded owner before considering a new writer. */ }
       try { process.kill(saved.pid, 0); throw new Error('The local machine owner is alive but not responding') }
@@ -170,7 +170,7 @@ export class DesktopMachine {
             try {
               this.#connection = connection(message.connection)
               this.#change('Running')
-              const connected = { url: this.#connection.url, token: this.#connection.token }
+              const connected = { url: this.#connection.url, token: this.#connection.token, sameHost: true }
               Promise.resolve(message.credentialsImported ? options.credentialsImported?.() : undefined).then(() => finish(undefined, connected), error => finish(error))
             } catch (error) { finish(error) }
           } else if (message?.type === 'progress' && ['components', 'assembly', 'history', 'restoring', 'services'].includes(message.phase)) {
