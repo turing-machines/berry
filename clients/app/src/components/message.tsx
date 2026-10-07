@@ -7,13 +7,13 @@ import type { ReactNode } from 'react'
 import { readPresentation, type SurfaceReference } from '../../../../machine/ui/content.ts'
 import {isObject} from '../../../../utils/object.ts'
 import type {Api} from '../../../shared/api.ts'
-import type {ResponseSource} from '../conversation.ts'
+import type {OutputSource} from '../../../../server/protocol.ts'
 import {InlineUI} from './inline-ui.tsx'
 import {Prose} from '../platform/prose'
 
-export function Message({ value, mine, provisional = false, onOpen, renderSurface, api, source }: { value: Json; mine: boolean; provisional?: boolean; api?:Api; source?:ResponseSource|undefined; onOpen(parts: readonly MediaPart[], index: number): void; renderSurface?(source: SurfaceReference, index: number): ReactNode }) {
+export function Message({ value, mine, provisional = false, onOpen, renderSurface, api, source }: { value: Json; mine: boolean; provisional?: boolean; api?:Api; source?:OutputSource|undefined; onOpen(parts: readonly MediaPart[], index: number): void; renderSurface?(source: SurfaceReference, index: number): ReactNode }) {
   const { color } = useTheme()
-  if(!mine && api && source && renderSurface && typeof value==='string')return <InlineUI api={api} source={source} text={value} provisional={provisional} renderSurface={renderSurface}
+  if(!mine && api && source && renderSurface && typeof value==='string' && /(^|\n)```spec\r?\n/.test(value))return <InlineUI api={api} source={source} text={value} provisional={provisional} renderSurface={renderSurface}
     renderText={text=><Message value={text} mine={false} onOpen={onOpen}/>}
     fallback={<Message value={value} mine={false} onOpen={onOpen}/>}/>
   let presentation

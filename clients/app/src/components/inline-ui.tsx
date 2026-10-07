@@ -2,14 +2,14 @@ import {useEffect,useRef,useState,type ReactNode} from 'react'
 import {Text,View} from 'react-native'
 import type {Json} from '../../../../machine/memory/value.ts'
 import type {SurfaceReference} from '../../../../machine/ui/content.ts'
-import type {ResponseSource} from '../conversation.ts'
+import type {OutputSource} from '../../../../server/protocol.ts'
 import type {Api} from '../../../shared/api.ts'
 import {Preview} from '../platform/preview'
 import {useTheme} from '../theme.tsx'
 
 type Response={before:string;after:string;complete:boolean;spec?:Json;source?:SurfaceReference;unavailable?:string}
 
-export function InlineUI({api,source,text,provisional,renderSurface,renderText,fallback}:{api:Api;source:ResponseSource;text:string;provisional:boolean;renderSurface(source:SurfaceReference,index:number):ReactNode;renderText(text:string):ReactNode;fallback:ReactNode}){
+export function InlineUI({api,source,text,provisional,renderSurface,renderText,fallback}:{api:Api;source:OutputSource;text:string;provisional:boolean;renderSurface(source:SurfaceReference,index:number):ReactNode;renderText(text:string):ReactNode;fallback:ReactNode}){
   const [value,setValue]=useState<Response>(),[error,setError]=useState('')
   const latest=useRef(text);latest.current=text
   const {color}=useTheme()

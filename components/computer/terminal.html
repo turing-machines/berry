@@ -6,6 +6,7 @@ html,body{margin:0;height:100%;background:#11141b;color:#e8edf6;font:14px system
 header{display:flex;align-items:center;gap:12px;padding:12px;flex-wrap:wrap}input{width:55px}#terminal{flex:1;overflow:auto;padding:8px}#status{color:#b8c4d8}#error{color:#ffb2ae;padding:0 12px}
 </style>
 <header><strong>Shared terminal</strong><span id="status">Connecting…</span>
+<button id="control">Take control</button><button id="release" disabled>Release control</button>
 <label>Columns <input id="cols" type="number" min="20" max="240" value="100"></label>
 <label>Rows <input id="rows" type="number" min="5" max="80" value="30"></label><button id="resize">Resize</button></header>
 <div id="error" role="alert"></div><div id="terminal" aria-label="Shared terminal screen"></div>
@@ -13,35 +14,72 @@ header{display:flex;align-items:center;gap:12px;padding:12px;flex-wrap:wrap}inpu
 const terminal = new Terminal({allowProposedApi:true,cols:100,rows:30,scrollback:256,fontSize:14,theme:{background:'#11141b'}})
 terminal.open(document.getElementById('terminal'))
 const error = document.getElementById('error'), status = document.getElementById('status')
-let revision = -1, writes = Promise.resolve(), pending = 0, halted = false
+const client = crypto.randomUUID(), claim = document.getElementById('control'), releaseButton = document.getElementById('release')
+let revision = -1, writes = Promise.resolve(), pending = 0, halted = true, token, sequence = 0, epoch = 0, renew, stopped = false
+terminal.options.disableStdin = true
+async function command(input, keepalive = false) {
+  const response = await fetch('api/resource',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input),signal:AbortSignal.timeout(5000),keepalive})
+  const value = await response.json()
+  if (!response.ok) throw new Error(value.error || 'Terminal command was not confirmed')
+  return value
+}
+function release() {
+  const held = token
+  token = undefined; halted = true; epoch++; clearInterval(renew)
+  terminal.options.disableStdin = true; releaseButton.disabled = true
+  if (held) void command({operation:'release',token:held},true).catch(()=>{})
+}
+claim.onclick = async () => {
+  if (pending || stopped || token) return
+  claim.disabled = true; error.textContent = ''
+  const opening = ++epoch
+  try {
+    const value = await command({operation:'claim',client})
+    if (stopped || opening !== epoch || document.visibilityState !== 'visible') {
+      void command({operation:'release',token:value.token},true).catch(()=>{}); return
+    }
+    token = value.token; sequence = value.sequence; halted = false; releaseButton.disabled = false
+    terminal.options.disableStdin = false
+    renew = setInterval(() => {
+      const held = token
+      if (held) void command({operation:'renew',token:held}).catch(cause => {
+        if (token === held) {release(); error.textContent = cause.message + '. Control was released locally; inspect the screen before taking control again.'}
+      })
+    },3000)
+  } catch(cause) {error.textContent = cause.message}
+  finally {claim.disabled = false}
+}
+releaseButton.onclick = release
+document.addEventListener('visibilitychange', () => {if (document.visibilityState !== 'visible') release()})
+window.addEventListener('pagehide', () => {stopped = true; release()})
 function send(input) {
-  if (halted || pending >= 32) {error.textContent='Input paused. Inspect the terminal before reconnecting.';return}
+  if (halted || !token || pending >= 32) {error.textContent='Take control before typing or resizing this terminal.';return}
+  const held = token, admitted = epoch, number = ++sequence
   pending++
   writes = writes.then(async () => {
-    if (halted) return
-    const response = await fetch('api/resource',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input),signal:AbortSignal.timeout(5000)})
-    const value = await response.json()
-    if (!response.ok) throw new Error(value.error || 'Terminal input failed')
-  }).catch(cause => {halted=true;terminal.options.disableStdin=true;error.textContent=cause.message+'. Input may be partial; it was not replayed. Reopen the view after inspecting the screen.'})
+    if (halted || admitted !== epoch) return
+    await command({...input,token:held,sequence:number})
+  }).catch(cause => {if (admitted === epoch) {release(); error.textContent=cause.message+'. Input may be partial; it was not replayed. Inspect the screen before taking control again.'}})
     .finally(() => pending--)
 }
-terminal.onData(chars => send({chars}))
-document.getElementById('resize').onclick=()=>send({cols:Number(document.getElementById('cols').value),rows:Number(document.getElementById('rows').value)})
+terminal.onData(chars => send({operation:'write',chars}))
+document.getElementById('resize').onclick=()=>send({operation:'resize',cols:Number(document.getElementById('cols').value),rows:Number(document.getElementById('rows').value)})
 async function observe() {
   try {
     const response=await fetch('api/resource',{signal:AbortSignal.timeout(5000)})
     const value=await response.json()
-    if(!response.ok || !value.screen) throw new Error(value.error || 'Terminal screen is unavailable')
-    status.textContent=value.state==='running'?'Shared with the agent':`Process ${value.state} · exit ${value.exitCode ?? 'unconfirmed'}`
-    terminal.options.disableStdin=halted || value.state!=='running'
+    if(!response.ok || value.presentation!=='terminal/1' || !value.screen) throw new Error(value.error || 'Terminal screen is unavailable')
+    status.textContent=value.state==='running' ? token ? 'You control input · the agent can also send commands' : value.control.held ? 'Another view controls input' : 'Observing · take control to type' : `Process ${value.state} · exit ${value.exitCode ?? 'unconfirmed'}`
+    terminal.options.disableStdin=halted || !token || value.state!=='running'
+    document.getElementById('resize').disabled = terminal.options.disableStdin
     if(revision!==value.cursor) {
       revision=value.cursor
       terminal.resize(value.screen.cols,value.screen.rows)
       terminal.reset()
       await new Promise(resolve=>terminal.write(value.screen.ansi,resolve))
     }
-  } catch(cause) {status.textContent='Disconnected';terminal.options.disableStdin=true;error.textContent=cause.message}
-  setTimeout(observe,250)
+  } catch(cause) {release();status.textContent='Disconnected';error.textContent=cause.message}
+  if (!stopped) setTimeout(observe,250)
 }
 observe()
 </script></html>

@@ -1,11 +1,11 @@
 import {Text, View} from 'react-native'
-import {selectedAgent, type Conversation, type Snapshot} from '../conversation.ts'
+import {type Conversation, type Snapshot} from '../conversation.ts'
 import {useTheme} from '../theme.tsx'
 import {AgentIcon, displayName} from './collection.tsx'
 import {Button} from './button.tsx'
 
 export function ConversationWelcome({state, conversation}: {state: Snapshot; conversation: Conversation}) {
-  const {color} = useTheme(), agent = selectedAgent(state)
+  const {color} = useTheme(), agent = state.agent
   if (state.status === 'connecting' || state.selecting) return null
   if (!agent?.conversation) return <Text style={{color: color.secondary, textAlign: 'center', padding: 24}}>{agent ? 'View this agent’s result in Activity.' : 'Open an agent to begin.'}</Text>
   const disabled = !agent.available || state.status !== 'connected' || !!state.draft.text || !!state.draft.attachments.length || !!state.pending

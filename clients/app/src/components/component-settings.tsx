@@ -7,16 +7,17 @@ import {componentCapabilities} from '../../../../machine/component-capabilities.
 import type {InstalledComponentView} from '../../../../machine/ui/components.ts'
 import type {Json} from '../../../../machine/memory/value.ts'
 import {useResource} from '../resource.ts'
+import {readComponents, readSecrets} from '../../../../server/observations.ts'
+import {immutable} from '../../../../server/protocol.ts'
 import {useTheme} from '../theme.tsx'
 import {Button, type IconName} from './button.tsx'
 import {BrowserPane} from './browser.tsx'
 import {ComponentCredentialField} from './secret-settings.tsx'
 import {credentialName} from '../../../../machine/secret-names.ts'
-import type {SecretsSnapshot} from '../../../../machine/secrets.ts'
 import {ConfigurationForm} from './configuration-form.tsx'
 
 export function ComponentSettings({api, apply, onNavigate, initialComponent}: {api: Api; apply?(): Promise<void>; onNavigate(): void; initialComponent?: string | undefined}) {
-  const {color} = useTheme(), snapshot = useResource<ComponentSnapshot>(api, 'components', true)
+  const {color} = useTheme(), snapshot = useResource(api, 'components', true, readComponents)
   const [page, setPage] = useState<'installed' | 'add' | 'access'>('installed'), [selected, setSelected] = useState<string | undefined>(initialComponent)
   const [search, setSearch] = useState(''), [filter, setFilter] = useState<'All' | 'Needs attention' | 'Disabled'>('All')
   const [error, setError] = useState(''), [busy, setBusy] = useState(false)
@@ -222,7 +223,7 @@ function ComponentSetting({api, record, packages, candidate, connected, observat
   const [trusted, setTrusted] = useState<boolean>()
   const [revision, setRevision] = useState<string>(), [dependencies, setDependencies] = useState<Record<string, string>>()
   const selectedPackage = packages.find(item => item.id === pkg?.id && item.revision === (revision ?? pkg?.revision)) ?? pkg
-  const secrets = useResource<SecretsSnapshot>(api, 'secrets', !!selectedPackage?.credentials?.length)
+  const secrets = useResource(api, 'secrets', !!selectedPackage?.credentials?.length, readSecrets)
   const devices = observation?.resources?.filter(resource => 'device' in resource) ?? []
   const exactTrust = trusted ?? (current.selection?.package.revision === selectedPackage?.revision && current.selection?.trusted === true)
   const dependencySelection = Object.fromEntries([...selectedPackage?.dependencies ?? [], ...selectedPackage?.optionalDependencies ?? []].map(role => [role, dependencies?.[role] ?? current.selection?.dependencies[role] ?? (selectedPackage?.dependencies.includes(role) ? role : '')]))
@@ -398,9 +399,9 @@ function ComponentPermissions({api, snapshot, connected}: {api: Api; snapshot: C
   </View>
 }
 
-export function ComponentViewPane({api, view, close}: {api: Api; view: InstalledComponentView; close(): void}) {
-  const {color} = useTheme(), observation = useResource<Json>(api, view.resource, view.available && view.profile === 'json')
-  if (view.available && view.profile === 'browser') return <BrowserPane api={api} resource={view.resource} close={close} />
+export function ComponentViewPane({api, view, close, resizing = false}: {api: Api; view: InstalledComponentView; close(): void; resizing?: boolean}) {
+  const {color} = useTheme(), observation = useResource(api, view.resource, view.available && view.profile === 'json', immutable)
+  if (view.available && view.profile === 'browser') return <BrowserPane api={api} resource={view.resource} resizing={resizing} close={close} />
   return <ScrollView style={{flex: 1}} contentContainerStyle={{padding: 24, gap: 12}}>
     <Text style={{color: color.ink, fontSize: 20}}>{view.title}</Text><Button label="Close component view" onPress={close} />
     <Text selectable style={{color: color.secondary}}>{view.available && view.profile === 'json'

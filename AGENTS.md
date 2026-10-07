@@ -2827,7 +2827,8 @@ Changes to their allowed dependencies belong in `scripts/arch-check.ts`.
 | `composition/service-connections.ts` | Live process-to-machine wiring, exclusive observation, authority, transport replies and explicit disconnection; no second durable inbox. |
 | `composition/development.ts` | Build/prepare/install/start/inspect Tools and their frozen Machine capability surface; native compilation stays separately callable without a live Machine. |
 | `clients/cli/` | Bundle build, startup, installed-agent execution, inspection, resume, cancellation, history export and restoration. |
-| `clients/app/` | Shared Expo/React Native UI, conversation ownership, machine HTTP access, themes and platform facilities. |
+| `clients/app/` | Shared Expo/React Native UI; Client owns verified connection and work selection, optional Conversation owns drafts, input and transcript observation. Themes and platform facilities remain presentation concerns. |
+| `server/protocol.ts`, `server/presentation.ts`, `server/observations.ts`, `server/account.ts` | Explicit public wire projections and readers for client observations; no runtime Machine/Agents dependency or second domain owner. |
 | `clients/app/src/views.ts` | Client-local closed-view preferences; opening and closing presentation never owns execution, service intent or installed membership. |
 | `clients/desktop/` | Electron window, tray, credential custody, native backend lifecycle and desktop packaging. |
 | `tests/`, `scripts/` | Failure witnesses, cross-component tests, bounded test runner, and dependency checks. |
@@ -2866,6 +2867,11 @@ must recover automatically when the backend is available. Keep the conversation
 and draft visible; brief transport failures must not require a Reconnect action
 or show a raw fetch error. Conversation owns recovery, and platform lifecycle
 events only notify it. Reconnection must not duplicate input or start new work.
+The presentation foundation refactor (2026-10-07) moves verified connection and
+selection recovery to Client; its optional Conversation retains draft, pending
+input and transcript recovery. Finite and graphical-only agents do not construct
+a Conversation. See [Client presentation architecture](docs/CLIENT_PRESENTATION_ARCHITECTURE.md#foundation-implementation-2026-10-07)
+for the isolated implementation, declared view profiles and acceptance evidence.
 
 ## Invariants
 

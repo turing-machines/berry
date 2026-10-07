@@ -1,7 +1,7 @@
 import {useEffect, useMemo, useState, useSyncExternalStore} from 'react'
 import {Text, View} from 'react-native'
 import type {Api} from '../../../shared/api.ts'
-import type {Snapshot} from '../conversation.ts'
+import type {Snapshot} from '../client.ts'
 import type {Environment} from '../platform/contracts.ts'
 import {BundleInstaller} from '../bundle-installer.ts'
 import {useTheme} from '../theme.tsx'

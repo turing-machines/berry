@@ -1,4 +1,3 @@
-import type {Json} from '../../../../machine/memory/value.ts'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Text, View } from 'react-native'
 import type { SurfaceReference } from '../../../../machine/ui/content.ts'
@@ -9,12 +8,9 @@ import { Button } from './button.tsx'
 import { UIOutbox, type UIRequest } from '../ui-outbox.ts'
 import { uiStorage } from '../platform/ui-storage'
 import {InputRequestView} from './input-request.tsx'
-import type {InputRequest, InputAnswer} from '../../../../machine/ui/input.ts'
-
-export type SurfaceView = SurfaceReference & {title: string; fallback: string; active: boolean; format: string; instanceId?: string}
-export type InterfaceOffer = {root: string; name: string; title: string; fallback: string; target?: string; scope?: 'instance'; instanceId?: string; available: boolean; reason?: string; selection?: {id: string; root: string; version: number}}
-type Resolved = SurfaceView & {current: boolean; url?: string; initial?: Json; inputRequest?:InputRequest;
-  inputResponse?:{answer:InputAnswer;outcome:null|{status:string;content:Json}}}
+import {readResolvedSurface, type ResolvedSurface} from '../../../../server/observations.ts'
+export type {SurfaceView} from '../../../../server/observations.ts'
+export type {InterfaceOffer} from '../../../../server/presentation.ts'
 
 // History is inert. Fresh output may claim one automatic opening from its host.
 // This component has no conversation dependency and owns no application state.
@@ -23,7 +19,7 @@ export function Surface({api, source, identity, onInstance, autoOpen, conversati
   const [opened, setOpened] = useState(false)
   const [height, setHeight] = useState(180)
   useEffect(() => {if (autoOpen?.()) setOpened(true)}, [autoOpen])
-  const [value, setValue] = useState<Resolved>()
+  const [value, setValue] = useState<ResolvedSurface>()
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
   const [outbox, setOutbox] = useState<UIOutbox>()
@@ -106,11 +102,11 @@ export function Surface({api, source, identity, onInstance, autoOpen, conversati
     }
     void request.then(result => {
       if (!controller.signal.aborted) {
-        const resolved=result as Resolved
+        const resolved=readResolvedSurface(result, source)
         setValue(resolved)
         if (resolved.inputRequest) {
           const poll=()=>{inputPoll=setTimeout(()=>{void api.resource('ui',controller.signal,{operation:'resolve',source}).then(next=>{
-            if (!controller.signal.aborted) {setValue(next as Resolved);if (!(next as Resolved).inputResponse?.outcome) poll()}
+            if (!controller.signal.aborted) {const resolved=readResolvedSurface(next, source);setValue(resolved);if (!resolved.inputResponse?.outcome) poll()}
           }).catch(error=>{if(!controller.signal.aborted)setError(error instanceof Error ? error.message : 'Input is unavailable')})},1000)}
           if (!resolved.inputResponse?.outcome) poll()
         } else if (opened) renew()

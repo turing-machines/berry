@@ -1,4 +1,4 @@
-import type { Storage } from './conversation.ts'
+import type { Storage } from './client-storage.ts'
 import {readClientState} from './client-storage.ts'
 import type {Service} from '../../../machine/services.ts'
 

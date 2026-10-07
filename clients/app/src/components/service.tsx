@@ -1,15 +1,14 @@
 import { useState } from 'react'
 import { ScrollView, Text, View } from 'react-native'
 import type { Api } from '../../../shared/api.ts'
-import type { Service } from '../../../../machine/services.ts'
+import {servicePresentation, type ServiceView} from '../../../../server/presentation.ts'
 import { SiteView } from '../platform/site'
 import { useTheme } from '../theme.tsx'
 import { Button } from './button.tsx'
 import { useAutoScroll } from '../scroll.ts'
 import {WorkArea} from './work-area.tsx'
 
-export type ServiceView = Pick<Service, 'id' | 'name' | 'driver' | 'desired' | 'status' | 'reason' | 'instanceId'> & {
-  observation?: {url?: string; stdout?: string; stderr?: string; reason?: string; screen?: {lines: string[]}}}
+export type {ServiceView} from '../../../../server/presentation.ts'
 
 export function ServicePane({service, api, connected, close}: {service: ServiceView | undefined; api: Api; connected: boolean; close(): void}) {
   const {color} = useTheme(), [error, setError] = useState(''), [stopping, setStopping] = useState(false)
@@ -33,9 +32,10 @@ export function ServicePane({service, api, connected, close}: {service: ServiceV
 export function ServiceContent({service}: {service: ServiceView}) {
   const {color} = useTheme(), {scroll} = useAutoScroll(service.id)
   const observation = service.observation, url = observation?.url
-  return url && service.desired === 'running' && service.status === 'running'
+  return url && servicePresentation(service)
     ? <SiteView key={url} name={service.name} url={url} />
     : <ScrollView {...scroll} accessibilityLabel="Service output" contentContainerStyle={{padding: 24, gap: 12}}>
+      {!!observation?.presentation && !servicePresentation(service) && <Text style={{color: color.muted}}>This interface is unavailable or unsupported by this client.</Text>}
       <Text selectable style={{color: color.secondary, ...(observation?.screen ? {fontFamily: 'monospace'} : {})}}>{[service.reason, observation?.reason, observation?.stdout, observation?.stderr, observation?.screen?.lines.join('\n')].filter(Boolean).join('\n') || 'No graphical interface is currently available.'}</Text>
     </ScrollView>
 }

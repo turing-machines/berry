@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Text, TextInput, View } from 'react-native'
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
 import { Api, type Connection } from '../shared/api.ts'
-import { Conversation } from './src/conversation.ts'
+import { Client } from './src/client.ts'
 import { environment } from './src/platform/environment'
 import type {Startup as StartupState} from './src/platform/contracts.ts'
 import { ThemeProvider, useTheme } from './src/theme.tsx'
@@ -16,9 +16,9 @@ import type {Destination} from '../shared/destination.ts'
 function AuthorizedWorkspace({api, settings, account, target, disconnect, reconnect}: {api: Api; settings: Connection;
   account: AccountController; target: {current: Destination | undefined}; disconnect(): void; reconnect(settings: Connection): Promise<void>}) {
   const {color} = useTheme()
-  const [conversation, setConversation] = useState<Conversation>()
+  const [client, setClient] = useState<Client>()
   const [error, setError] = useState(''), [attempt, setAttempt] = useState(0), [presented, setPresented] = useState(0)
-  const current = useRef<Conversation | undefined>(undefined)
+  const current = useRef<Client | undefined>(undefined)
   useEffect(() => environment.onResume(() => current.current?.refresh()), [])
   useEffect(() => environment.presentation.onDestination(value => {
     const next = current.current
@@ -31,14 +31,14 @@ function AuthorizedWorkspace({api, settings, account, target, disconnect, reconn
   }), [target])
   useEffect(() => {
     const controller = new AbortController()
-    let next: Conversation | undefined
+    let next: Client | undefined
     setError('')
     void (async () => {
       const info = await api.info(controller.signal), opening = target.current
       if (opening && (opening.machineId !== info.machineId || opening.generation !== info.generation)) throw new Error('Destination belongs to another machine or generation')
       await environment.saveConnection(settings, {machineId: info.machineId, generation: info.generation})
       controller.signal.throwIfAborted()
-      next = new Conversation(api, environment.storage, environment.identity, environment.presentation.viewId, opening)
+      next = new Client(api, environment.storage, environment.identity, environment.presentation.viewId, opening)
       current.current = next
       await next.connect()
       controller.signal.throwIfAborted()
@@ -46,16 +46,16 @@ function AuthorizedWorkspace({api, settings, account, target, disconnect, reconn
       controller.signal.throwIfAborted()
       if ((opening || target.current) && !next.snapshot().error) setPresented(value => value + 1)
       if (next.snapshot().status === 'connected' && !environment.presentation.dedicated) target.current = undefined
-      setConversation(next)
+      setClient(next)
     })().catch(error => {if (!controller.signal.aborted) setError(error instanceof Error ? error.message : 'Your machine could not be opened')})
     return () => {controller.abort(); next?.close(); current.current = undefined}
   }, [api, settings, target, attempt])
-  if (!conversation) return <View style={{flex: 1, justifyContent: 'center', alignItems: 'center', padding: 28, gap: 18}}>
+  if (!client) return <View style={{flex: 1, justifyContent: 'center', alignItems: 'center', padding: 28, gap: 18}}>
     <Text style={{color: color.ink}}>{error || 'Opening your machine…'}</Text>
     {!!error && <Button label="Try again" onPress={() => setAttempt(value => value + 1)} />}
     {!!error && <Button label="Connect to another machine" onPress={disconnect} />}
   </View>
-  return <Workspace conversation={conversation} api={api} account={account} environment={environment} presented={presented} disconnect={disconnect}
+  return <Workspace client={client} api={api} account={account} environment={environment} presented={presented} disconnect={disconnect}
     {...(environment.local ? {reopen: async () => {
       const id = current.current?.snapshot().machineId
       if (!id) throw new Error('The connected machine identity is unavailable')
@@ -76,7 +76,7 @@ function AccountClient({api, settings, disconnect, reconnect}: {api: Api; settin
     } : undefined} />
 }
 
-function Client() {
+function ClientView() {
   const { color } = useTheme()
   const [endpoint, setEndpoint] = useState<{api: Api; settings: Connection; id: number}>()
   const [connection, setConnection] = useState<Connection>({ url: 'http://127.0.0.1:8080', token: '' })
@@ -142,5 +142,5 @@ function Client() {
   </SafeAreaView>
 }
 export default function App() {
-  return <SafeAreaProvider><ThemeProvider storage={environment.storage}><Client /></ThemeProvider></SafeAreaProvider>
+  return <SafeAreaProvider><ThemeProvider storage={environment.storage}><ClientView /></ThemeProvider></SafeAreaProvider>
 }

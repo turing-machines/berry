@@ -1,6 +1,7 @@
 import type {Json} from '../../machine/memory/value.ts'
+import type {OutputSource} from '../../server/protocol.ts'
 
-export type AudioSource = Readonly<{executionId: string; recordId: string}>
+export type AudioSource = OutputSource
 
 // Display recognition is not admission. The host resolves the recorded source
 // before exposing the actual live use, rather than trusting these identifiers.

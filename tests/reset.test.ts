@@ -15,7 +15,7 @@ import { SystemClock } from '../adapters/clock/system.ts'
 import { Host } from '../composition/host.ts'
 import { ask, configuration, token } from './fixtures/server-bindings.ts'
 import { Api } from '../clients/shared/api.ts'
-import { Conversation } from '../clients/app/src/conversation.ts'
+import { Client } from '../clients/app/src/client.ts'
 import { address } from '../machine/memory/value.ts'
 import {hostAgentId, hostAgentMachine} from './fixtures/host-agent.ts'
 import {State} from '../machine/history/state.ts'
@@ -302,26 +302,26 @@ test('client reconciles a lost reset acknowledgement, clears its draft, and reje
     if (String(input).endsWith('/reset')) { posts++; await response.text(); throw new Error('Injected lost acknowledgement') }
     return response
   }
-  const client = new Conversation(new Api({ url: address, token }, request),
+  const client = new Client(new Api({ url: address, token }, request),
     { read: async key => values.get(key) ?? null, write: async (key, value) => { values.set(key, value) } }, () => 'input')
   t.after(async () => { restarting = false; client.close(); await restarted; await server!.close(); rmSync(directory, { recursive: true, force: true }) })
   await client.connect()
   const previous = client.snapshot().executionId
-  await client.edit({ text: 'private draft', attachments: [{ mediaType: 'image/png', raw: 'YWJj' }] })
+  await client.conversation!.edit({ text: 'private draft', attachments: [{ mediaType: 'image/png', raw: 'YWJj' }] })
   await client.reset()
   assert.equal(posts, 1)
   assert.equal(client.snapshot().status, 'connected')
   assert.equal(client.snapshot().machineId, 'http-reset')
   assert.notEqual(client.snapshot().executionId, previous)
   assert.ok(generation > 0)
-  assert.deepEqual(client.snapshot().draft, { text: '', attachments: [] })
-  assert.deepEqual(client.snapshot().messages, [])
+  assert.deepEqual(client.conversation!.snapshot().draft, { text: '', attachments: [] })
+  assert.deepEqual(client.conversation!.snapshot().messages, [])
   assert.equal([...values.values()].some(value => value.includes('private draft') || value.includes('YWJj')), false)
   const stale = await fetch(address + '/reset', { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ generation: 0 }) })
   assert.equal(stale.status, 409)
   await stale.text()
   assert.equal(reset.pending, false)
-  await client.edit({ text: 'new draft', attachments: [] })
+  await client.conversation!.edit({ text: 'new draft', attachments: [] })
   await client.connect()
-  assert.equal(client.snapshot().draft.text, 'new draft')
+  assert.equal(client.conversation!.snapshot().draft.text, 'new draft')
 })

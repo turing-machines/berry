@@ -1,24 +1,17 @@
 import { createParser } from 'eventsource-parser'
 import {connection as readConnection, type Connection} from './connection.ts'
 export type {Connection} from './connection.ts'
-import type { Machine } from '../../machine/machine.ts'
-import type { Agents } from '../../machine/agents.ts'
 import type { Json } from '../../machine/memory/value.ts'
+import {parse, immutable, readMachineInfo, readInstances, readExecutionStatus, readHistoryPage, readPage, readObservation,
+  type Page, type Execution, type ExecutionStatus, type HistoryPage, type Observation, type Instance,
+  type MachineInfo, type Preparation, type ConversationUpdate, type BundleInspection, type Target,
+  type InstallationSelection, type InstallationReview, type UnresolvedCall} from '../../server/protocol.ts'
 
-export type Page = Awaited<ReturnType<Machine['read']>>
-export type Execution = Awaited<ReturnType<Machine['inspect']>>
-export type ExecutionStatus = ReturnType<Machine['status']>
-export type HistoryPage = Awaited<ReturnType<Agents['history']>>
-export type Observation = Awaited<ReturnType<Machine['observe']>>
-export type Agent = Readonly<{ id: string; target: string; name: string; title?: string; description: string; conversation: boolean; acceptsEmptyInput?: boolean; available: boolean; reason?: string; executionId?: string; instanceId?: string | undefined; selection?: Machine['selections'][number] }>
-export type AssemblyStatus = Readonly<{pending: readonly Readonly<{id: string; reason: string;
-  agents: readonly Readonly<{id: string; name: string; title: string; description: string}>[]}>[]}>
+export type {Page, Execution, ExecutionStatus, HistoryPage, Observation, Agent, Instance, Home,
+  MachineInfo, Preparation, ConversationUpdate} from '../../server/protocol.ts'
+import type {AssemblyStatus} from '../../server/observations.ts'
+export type {AssemblyStatus} from '../../server/observations.ts'
 export type PendingAgent = AssemblyStatus['pending'][number]['agents'][number] & Readonly<{pending: true; available: false; installation: string; reason: string}>
-export type Instance = Awaited<ReturnType<Agents['describe']>>
-export type Home = NonNullable<Agents['home']>
-type MachineInfo = Readonly<{ machineId: string; generation: number; resettable: boolean; entry?: string; home?: Home; agents: readonly Agent[]; executionId?: string; resources?: readonly string[] }>
-export type Preparation = Machine['installations'][number]
-export type ConversationUpdate = ReturnType<Agents['reviewContinuation']>
 
 const pause = (signal: AbortSignal, milliseconds: number) => new Promise<void>((resolve, reject) => {
   signal.throwIfAborted()
@@ -91,7 +84,7 @@ export class Api {
         let text: string
         try { text = await response.text() }
         catch (error) { allowance.throwIfAborted(); throw new TransportError(body === undefined ? 'GET' : 'POST', path, error) }
-        return JSON.parse(text)
+        return parse(text)
       } catch (error) {
         allowance.throwIfAborted()
         if (body !== undefined || attempt >= 2 || !(error instanceof TransportError
@@ -109,17 +102,17 @@ export class Api {
   async prepare(root: string, permissions: readonly string[], signal: AbortSignal): Promise<Preparation> {
     return await this.#json('/preparations', signal, {root, permissions}) as Preparation
   }
-  async inspectBundle(root: string, signal: AbortSignal): Promise<Awaited<ReturnType<Machine['inspectBundle']>>> {
-    return await this.#json(`/bundles/${encodeURIComponent(root)}/inspection`, signal) as Awaited<ReturnType<Machine['inspectBundle']>>
+  async inspectBundle(root: string, signal: AbortSignal): Promise<BundleInspection> {
+    return await this.#json(`/bundles/${encodeURIComponent(root)}/inspection`, signal) as BundleInspection
   }
   async preparations(signal: AbortSignal): Promise<readonly Preparation[]> {
     return (await this.#json('/preparations', signal) as {items: Preparation[]}).items
   }
-  async targets(signal: AbortSignal): Promise<Machine['targets']> {
-    return (await this.#json('/targets', signal) as {items: Machine['targets']}).items
+  async targets(signal: AbortSignal): Promise<readonly Target[]> {
+    return (await this.#json('/targets', signal) as {items: readonly Target[]}).items
   }
-  async installations(signal: AbortSignal): Promise<Machine['selections']> {
-    return (await this.#json('/installations', signal) as {selections: Machine['selections']}).selections
+  async installations(signal: AbortSignal): Promise<readonly InstallationSelection[]> {
+    return (await this.#json('/installations', signal) as {selections: readonly InstallationSelection[]}).selections
   }
   async invoke(root: string, entry: string, requestId: string, signal: AbortSignal, input?: Json): Promise<string> {
     const value = await this.#json('/executions', signal, {root, entry, requestId, ...(input === undefined ? {} : {input})}) as {executionId?: unknown}
@@ -129,8 +122,8 @@ export class Api {
   async value(address: string, signal: AbortSignal): Promise<Json> {
     return await this.#json(`/values/${encodeURIComponent(address)}`, signal) as Json
   }
-  async unresolved(signal: AbortSignal): Promise<Machine['unresolvedCalls']> {
-    return await this.#json('/calls', signal) as Machine['unresolvedCalls']
+  async unresolved(signal: AbortSignal): Promise<readonly UnresolvedCall[]> {
+    return await this.#json('/calls', signal) as readonly UnresolvedCall[]
   }
   async reconcile(id: string, reason: string, signal: AbortSignal): Promise<void> {
     await this.#json(`/calls/${encodeURIComponent(id)}/reconcile`, signal, {reason})
@@ -155,18 +148,7 @@ export class Api {
   }
 
   async info(signal: AbortSignal): Promise<MachineInfo> {
-    const value = await this.#json('/machine', signal) as MachineInfo
-    if (typeof value.machineId !== 'string' || value.executionId !== undefined && typeof value.executionId !== 'string') throw new Error('Invalid machine identity')
-    if (value.entry !== undefined && typeof value.entry !== 'string' || !Array.isArray(value.agents) || value.agents.some(agent => !agent
-      || typeof agent.id !== 'string' || typeof agent.target !== 'string' || typeof agent.name !== 'string' || typeof agent.description !== 'string'
-      || agent.title !== undefined && typeof agent.title !== 'string'
-      || typeof agent.available !== 'boolean' || agent.reason !== undefined && typeof agent.reason !== 'string'
-      || agent.instanceId !== undefined && typeof agent.instanceId !== 'string'
-      || typeof agent.conversation !== 'boolean' || agent.executionId !== undefined && typeof agent.executionId !== 'string')
-      || new Set(value.agents.map(agent => agent.id)).size !== value.agents.length) throw new Error('Invalid agent listing')
-    if (value.resources !== undefined && (!Array.isArray(value.resources) || value.resources.some(name => typeof name !== 'string'))) throw new Error('Invalid machine resources')
-    if (!Number.isSafeInteger(value.generation) || Number(value.generation) < 0 || typeof value.resettable !== 'boolean') throw new Error('Invalid machine lifecycle')
-    return value
+    return readMachineInfo(await this.#json('/machine', signal))
   }
   async openAgent(id: string, signal: AbortSignal): Promise<string> {
     const value = await this.#json(`/agents/${encodeURIComponent(id)}/open`, signal, {}) as { executionId?: unknown }
@@ -177,18 +159,10 @@ export class Api {
     const items: Instance[] = []
     let after = 0
     for (;;) {
-      const page = await this.#json(`/instances?after=${after}&limit=128`, signal) as { items: Instance[]; cursor: number; more: boolean }
-      if (!Array.isArray(page.items) || !Number.isSafeInteger(page.cursor) || page.cursor < after
-        || typeof page.more !== 'boolean' || page.more && page.cursor <= after
-        || page.items.some(item => !item || typeof item.id !== 'string' || typeof item.target !== 'string' || typeof item.name !== 'string'
-          || item.agentId !== undefined && typeof item.agentId !== 'string'
-          || typeof item.description !== 'string' || item.title !== undefined && typeof item.title !== 'string'
-          || typeof item.executionId !== 'string' || typeof item.conversation !== 'boolean' || typeof item.available !== 'boolean'
-          || typeof item.preview !== 'string' || typeof item.acceptsInput !== 'boolean'
-          || !Number.isSafeInteger(item.startedAt) || !Number.isSafeInteger(item.updatedAt) || !Number.isSafeInteger(item.revision)
-          || !['running', 'idle', 'terminated', 'unknown'].includes(item.status))) throw new Error('Invalid instance listing')
+      const page = readInstances(await this.#json(`/instances?after=${after}&limit=128`, signal))
+      if (page.cursor < after || page.more && page.cursor <= after) throw new Error('Invalid instance listing')
       items.push(...page.items)
-      if (!page.more) return items
+      if (!page.more) return immutable(items)
       after = page.cursor
     }
   }
@@ -197,15 +171,15 @@ export class Api {
     if (typeof value.instanceId !== 'string') throw new Error('Invalid instance receipt')
     return value.instanceId
   }
-  async selectInstallation(id: string, version: number, root: string | null, signal: AbortSignal): Promise<Machine['selections'][number]> {
+  async selectInstallation(id: string, version: number, root: string | null, signal: AbortSignal): Promise<InstallationSelection> {
     const review = await this.reviewInstallation(id, version, root, signal)
     return await this.applyInstallation(id, version, root, review.review, signal)
   }
-  async reviewInstallation(id: string, version: number, root: string | null, signal: AbortSignal): Promise<Awaited<ReturnType<Machine['reviewInstallation']>>> {
-    return await this.#json(`/installations/${encodeURIComponent(id)}`, signal, {version, root, dryRun: true}) as Awaited<ReturnType<Machine['reviewInstallation']>>
+  async reviewInstallation(id: string, version: number, root: string | null, signal: AbortSignal): Promise<InstallationReview> {
+    return await this.#json(`/installations/${encodeURIComponent(id)}`, signal, {version, root, dryRun: true}) as InstallationReview
   }
-  async applyInstallation(id: string, version: number, root: string | null, review: string, signal: AbortSignal): Promise<Machine['selections'][number]> {
-    return await this.#json(`/installations/${encodeURIComponent(id)}`, signal, {version, root, review}) as Machine['selections'][number]
+  async applyInstallation(id: string, version: number, root: string | null, review: string, signal: AbortSignal): Promise<InstallationSelection> {
+    return await this.#json(`/installations/${encodeURIComponent(id)}`, signal, {version, root, review}) as InstallationSelection
   }
   async reset(generation: number, signal: AbortSignal): Promise<void> {
     await this.#json('/reset', signal, { generation })
@@ -224,7 +198,7 @@ export class Api {
     if (!response.headers.get('content-type')?.startsWith('text/event-stream') || !response.body) throw new Error('Resource stream is unavailable')
     const reader = response.body.getReader(), decoder = new TextDecoder()
     const values: unknown[] = []
-    const parser = createParser({ maxBufferSize: 2_097_152, onError: error => { throw error }, onEvent: event => { values.push(JSON.parse(event.data)) } })
+    const parser = createParser({ maxBufferSize: 2_097_152, onError: error => { throw error }, onEvent: event => { values.push(parse(event.data)) } })
     try {
       while (true) {
         const chunk = await reader.read()
@@ -249,35 +223,31 @@ export class Api {
     return value.executionId
   }
   async read(id: string, after: number, signal: AbortSignal): Promise<Page> {
-    return await this.#json(`/ports/${encodeURIComponent(id)}?after=${after}&limit=128`, signal) as Page
+    return readPage(await this.#json(`/ports/${encodeURIComponent(id)}?after=${after}&limit=128`, signal))
   }
   async inspect(id: string, signal: AbortSignal): Promise<Execution> {
     return await this.#json(`/executions/${encodeURIComponent(id)}`, signal) as Execution
   }
   async status(id: string, signal: AbortSignal): Promise<ExecutionStatus> {
-    return await this.#json(`/executions/${encodeURIComponent(id)}/status`, signal) as ExecutionStatus
+    const status = readExecutionStatus(await this.#json(`/executions/${encodeURIComponent(id)}/status`, signal))
+    if (status.id !== id) throw new Error('Execution observation belongs to another target')
+    return status
   }
   async history(id: string, signal: AbortSignal, options: {before?: number; after?: number; around?: number; pending?: string} = {}): Promise<HistoryPage> {
     const query = new URLSearchParams(Object.entries(options).map(([key, value]) => [key, String(value)]))
-    const page = await this.#json(`/instances/${encodeURIComponent(id)}/history?${query}`, signal) as HistoryPage
-    if (!Array.isArray(page.records) || page.records.length > 128 || ![page.start, page.end, page.cursor, page.total].every(Number.isSafeInteger)
-      || page.start < 0 || page.start > page.cursor || page.cursor > page.end || page.end > page.total
-      || page.more !== (page.cursor < page.end) || page.more && page.cursor <= page.start
-      || page.records.length !== page.cursor - page.start
-      || page.records.some((record, index) => record.position !== page.start + index || !Number.isSafeInteger(record.at)
-        || typeof record.executionId !== 'string' || !Number.isSafeInteger(record.sequence) || record.sequence < 1
-        || !['input', 'output'].includes(record.direction) || !['message', 'progress'].includes(record.kind))) throw new Error('Invalid conversation history page')
+    const page = readHistoryPage(await this.#json(`/instances/${encodeURIComponent(id)}/history?${query}`, signal))
+    if (page.execution.instanceId !== id) throw new Error('Conversation history belongs to another instance')
     return page
   }
   async calls(id: string, signal: AbortSignal): Promise<Observation> {
     const calls: Observation['calls'][number][] = []
     let after = 0
     for (;;) {
-      const page = await this.#json(`/executions/${encodeURIComponent(id)}/calls?after=${after}&limit=128`, signal) as Observation
+      const page = readObservation(await this.#json(`/executions/${encodeURIComponent(id)}/calls?after=${after}&limit=128`, signal))
       if (page.executionId !== id || !Array.isArray(page.calls) || !Number.isSafeInteger(page.cursor)
         || page.cursor < after || typeof page.more !== 'boolean' || page.more && page.cursor <= after) throw new Error('Invalid call listing')
       calls.push(...page.calls)
-      if (!page.more) return {...page, calls}
+      if (!page.more) return immutable({...page, calls})
       after = page.cursor
     }
   }
@@ -312,7 +282,7 @@ export class Api {
       maxBufferSize: 20_971_520,
       onError: error => { throw error },
       onEvent: event => {
-        const page = JSON.parse(event.data) as Page
+        const page = readPage(parse(event.data))
         if (!Array.isArray(page.records) || page.records.length > 128 || !Number.isSafeInteger(page.cursor)
           || page.cursor < cursor || typeof page.more !== 'boolean' || !Object.hasOwn(page, 'outcome')
           || event.id !== String(page.cursor)) throw new Error('Invalid stream page')

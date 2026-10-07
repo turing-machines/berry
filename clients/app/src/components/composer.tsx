@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { ActivityIndicator, Platform, Text, TextInput, View, type TextStyle } from 'react-native'
-import { selectedAgent, type Conversation, type Snapshot } from '../conversation.ts'
+import { type Conversation, type Snapshot } from '../conversation.ts'
 import type { Environment } from '../platform/contracts.ts'
 import { useTheme } from '../theme.tsx'
 import { Button } from './button.tsx'
@@ -15,8 +15,8 @@ export function Composer({ conversation, state, environment, onHeight }: {
   const [error, setError] = useState('')
   const pickingRef = useRef(false)
   const busy = state.execution?.status === 'running'
-  const editable = !!state.machineId && state.status !== 'closed' && !state.selecting && !state.resetting
-  const agent = selectedAgent(state)
+  const editable = !!state.machineId && state.status !== 'closed' && !state.selecting
+  const agent = state.agent
   const canSend = editable && state.status === 'connected' && agent?.conversation && agent.available
     && (!('acceptsInput' in agent) || agent.acceptsInput) && !picking && !state.pending && !state.sending && (!!state.draft.text.trim() || !!state.draft.attachments.length)
   const attach = async () => {

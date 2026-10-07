@@ -24,7 +24,7 @@ import {SystemClock} from '../adapters/clock/system.ts'
 import {FaultStore, TestClock} from './helpers.ts'
 import {Host} from '../composition/host.ts'
 import {Api} from '../clients/shared/api.ts'
-import {Conversation} from '../clients/app/src/conversation.ts'
+import {Client} from '../clients/app/src/client.ts'
 
 const limits = {calls: 16, steps: 32, concurrency: 2, timeout: 30000}
 const clock = new TestClock()
@@ -72,7 +72,7 @@ test('finite public agents start through the shared client only when their accep
   const required = await machine.prepare(bundle({required: {title: 'Needs input', description: 'Requires explicit input.', entry: 'required'}}, 'required'), [])
   await machine.selectInstallation('finite', 0, finite); await machine.selectInstallation('required', 0, required)
   const token = 'finite-client-controlled-token-32-characters', host = new Host(machine, {token, limits}, current)
-  const values = new Map<string, string>(), client = new Conversation(new Api({url: await host.listen(), token}, fetch, 'poll'), {
+  const values = new Map<string, string>(), client = new Client(new Api({url: await host.listen(), token}, fetch, 'poll'), {
     read: async key => values.get(key) ?? null, write: async (key, value) => {values.set(key, value)}, keys: async () => [...values.keys()],
   }, randomUUID)
   t.after(async () => {await client.close(); await host.close(); await machine.close()})
@@ -90,7 +90,9 @@ test('finite public agents start through the shared client only when their accep
   assert.equal(new Agents(machine, {limits}, current).instance(instance).conversation, false)
   await client.selectInstance(instance)
   assert.equal(client.snapshot().instanceId, instance)
-  assert.ok(client.snapshot().messages.some(message => message.content === 'Finite output.'), 'Finite output is read from its original Port without inventing a chat')
+  assert.equal(client.conversation, undefined, 'A finite action never creates a conversation or draft owner')
+  assert.deepEqual(client.snapshot().execution?.outcome, {status: 'completed', content: 'Controlled result'})
+  assert.ok((await machine.read(instance)).records.some(record => record.direction === 'output'), 'Finite output remains in its original Port')
   assert.equal(machine.executions.length, 1, 'Returning to the retained view does not repeat the finite action')
 })
 

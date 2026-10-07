@@ -1,0 +1,183 @@
+import {jsonCodec, type Json} from '../machine/memory/json.ts'
+import type {Call, Outcome, Target} from '../machine/control/call.ts'
+import type {ExecutionView} from '../machine/control/execution.ts'
+import type {Installation, InstallationSelection, InstallationReview, CompositionDescription, CompositionRequirements} from '../machine/installations.ts'
+import type {PackageDefinition, AgentDeclarations} from '../machine/package.ts'
+import type {PortRecord} from '../machine/ports/port.ts'
+import type {UpdateReview} from '../machine/updates.ts'
+
+// Published HTTP values. Internal method return types do not define this wire
+// contract. The server projects these values; clients validate before observing.
+export type {InstallationSelection, InstallationReview, Target}
+export type ExecutionState = 'running' | 'idle' | Outcome['status']
+export type Execution = ExecutionView & Readonly<{status: ExecutionState}>
+export type ExecutionStatus = Readonly<{id: string; instanceId: string; status: ExecutionState;
+  outcome: Outcome | null; waitingInput: boolean; portCursor: number;
+  port?: Readonly<{input: boolean; output: boolean}>;
+  calls: readonly Readonly<{id: string; target: Target | null}>[]; previousExecutionId?: string}>
+export type Agent = Readonly<{id: string; target: string; name: string; title?: string; description: string;
+  conversation: boolean; acceptsEmptyInput?: boolean; available: boolean; reason?: string;
+  executionId?: string; instanceId?: string; selection?: InstallationSelection}>
+export type Instance = Readonly<{id: string; target: string; name: string; title?: string; description: string;
+  agentId?: string; executionId: string; conversation: boolean; available: boolean; reason?: string;
+  startedAt: number; updatedAt: number; revision: number; preview: string; acceptsInput: boolean;
+  status: 'running' | 'idle' | 'terminated' | 'unknown'; outcome: Outcome | null; waitingInput: boolean}>
+export type Home = Readonly<{agentId?: string; installation?: string; instanceId?: string}>
+export type MachineInfo = Readonly<{machineId: string; generation: number; resettable: boolean;
+  revision?: number; entry?: string; home?: Home; agents: readonly Agent[]; executionId?: string; resources?: readonly string[]}>
+export type MessageRecord = Omit<PortRecord, 'content'> & Readonly<{at: number; content: Json}>
+export type OutputSource = Readonly<{executionId: string; recordId: string}>
+export type Page = Readonly<{records: readonly MessageRecord[]; cursor: number; more: boolean; outcome: Outcome | null}>
+export type HistoryPage = Readonly<{records: readonly (MessageRecord & Readonly<{executionId: string; position: number}>)[];
+  start: number; end: number; total: number; cursor: number; more: boolean; partial: boolean; execution: ExecutionStatus;
+  receipt?: Readonly<{executionId: string; sequence: number; content: string}> | null}>
+export type Observation = Readonly<{executionId: string; entry: string; input?: Json; output?: Json;
+  position?: Readonly<{target: Target; input: string | null; offset: number}>;
+  status: ExecutionState; outcome: Outcome | null; waitingInput: boolean; cursor: number; more: boolean;
+  calls: readonly Readonly<{executionId: string; parentCallId: string | null; id: string; name: string | null;
+    kind: 'tool' | 'step' | null; childId: string | null; recoveries?: number;
+    status: 'running' | 'pending' | Outcome['status']; args?: Json; outcome?: Outcome;
+    progress?: Readonly<{sequence: number; content: Json}>;
+    usage?: Readonly<{input_tokens: number | null; output_tokens: number | null; reasoning_tokens: number | null}>}>[]}>
+export type Preparation = Readonly<{root: string; installation: Installation; description: CompositionDescription;
+  agents: AgentDeclarations; package?: PackageDefinition; available: boolean; reason?: string}>
+export type BundleInspection = Readonly<{root: string; package: PackageDefinition; permissions: CompositionRequirements['permissions']; problems: readonly string[]}>
+export type UnresolvedCall = Readonly<{executionId: string; call: Call; inFlight: boolean}>
+export type ConversationUpdate = UpdateReview & Readonly<{instanceId: string; executionId: string; preparation: string;
+  target: Target; permissions: readonly string[]; origin: Json}>
+
+export const {immutable, parse} = jsonCodec()
+export type Reader<T> = (value: unknown) => T
+
+export function record(value: unknown, label: string): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`Invalid ${label}`)
+  return value as Record<string, unknown>
+}
+const string = (value: unknown): value is string => typeof value === 'string'
+const id = (value: unknown): value is string => string(value) && value.length > 0 && value.length <= 1024
+const integer = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) >= 0
+const optional = (value: unknown, check: (value: unknown) => boolean) => value === undefined || check(value)
+const states: readonly string[] = ['running', 'idle', 'completed', 'failed', 'cancelled', 'deadline', 'unknown']
+const outcome = (value: unknown) => value === null || !!value && typeof value === 'object' && !Array.isArray(value)
+  && ['completed', 'failed', 'cancelled', 'deadline', 'unknown'].includes(String((value as Record<string, unknown>).status))
+  && Object.hasOwn(value, 'content')
+
+function selection(value: unknown): boolean {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const item = value as Record<string, unknown>
+  return id(item.id) && integer(item.version) && (item.root === null || id(item.root)) && optional(item.preparation, id)
+}
+function agent(value: unknown): boolean {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const item = value as Record<string, unknown>
+  return id(item.id) && id(item.target) && id(item.name) && string(item.description) && optional(item.title, string)
+    && typeof item.conversation === 'boolean' && typeof item.available === 'boolean'
+    && optional(item.acceptsEmptyInput, value => typeof value === 'boolean') && optional(item.reason, string)
+    && optional(item.executionId, id) && optional(item.instanceId, id) && optional(item.selection, selection)
+}
+
+export function readMachineInfo(value: unknown): MachineInfo {
+  const item = record(value, 'machine observation')
+  if (!id(item.machineId) || !integer(item.generation) || typeof item.resettable !== 'boolean'
+    || !optional(item.revision, integer) || !optional(item.entry, id) || !optional(item.executionId, id)) throw new Error('Invalid machine lifecycle')
+  if (!Array.isArray(item.agents) || item.agents.length > 16384 || !item.agents.every(agent)
+    || new Set(item.agents.map(value => value.id)).size !== item.agents.length) throw new Error('Invalid agent listing')
+  if (item.resources !== undefined && (!Array.isArray(item.resources) || item.resources.length > 16384
+    || !item.resources.every(id) || new Set(item.resources).size !== item.resources.length)) throw new Error('Invalid machine resources')
+  if (item.home !== undefined) {
+    const home = record(item.home, 'Home observation')
+    if (!optional(home.agentId, id) || !optional(home.installation, id) || !optional(home.instanceId, id)) throw new Error('Invalid Home identity')
+  }
+  return immutable(item) as MachineInfo
+}
+
+export function readInstances(value: unknown): Readonly<{items: readonly Instance[]; cursor: number; more: boolean}> {
+  const page = record(value, 'instance page')
+  if (!Array.isArray(page.items) || page.items.length > 128 || !integer(page.cursor) || typeof page.more !== 'boolean') throw new Error('Invalid instance listing')
+  for (const value of page.items) {
+    const item = record(value, 'instance')
+    if (!agent(item) || !id(item.executionId) || !optional(item.agentId, id) || !string(item.preview)
+      || !integer(item.startedAt) || !integer(item.updatedAt) || !integer(item.revision)
+      || typeof item.acceptsInput !== 'boolean' || typeof item.waitingInput !== 'boolean' || !outcome(item.outcome)
+      || !['running', 'idle', 'terminated', 'unknown'].includes(String(item.status))) throw new Error('Invalid instance listing')
+  }
+  if (new Set(page.items.map(item => item.id)).size !== page.items.length) throw new Error('Duplicate instance identity')
+  return immutable(page) as Readonly<{items: readonly Instance[]; cursor: number; more: boolean}>
+}
+
+export function readExecutionStatus(value: unknown): ExecutionStatus {
+  const item = record(value, 'execution status')
+  if (item.port !== undefined) {
+    const port = record(item.port, 'execution port')
+    if (typeof port.input !== 'boolean' || typeof port.output !== 'boolean') throw new Error('Invalid execution port')
+  }
+  if (!id(item.id) || !id(item.instanceId) || !states.includes(String(item.status)) || !outcome(item.outcome)
+    || typeof item.waitingInput !== 'boolean' || !integer(item.portCursor) || !optional(item.previousExecutionId, id)
+    || !Array.isArray(item.calls) || item.calls.length > 16 || item.calls.some(call => !call || !id(call.id)
+      || call.target !== null && (!call.target || !id(call.target.id) || !id(call.target.version)
+        || !['tool', 'step'].includes(call.target.kind) || !call.target.definition || !id(call.target.definition.name)))) throw new Error('Invalid execution status')
+  return immutable(item) as ExecutionStatus
+}
+
+function readRecords(value: unknown): readonly MessageRecord[] {
+  if (!Array.isArray(value) || value.length > 128 || value.some(item => !item || !id(item.id) || !integer(item.at)
+    || !integer(item.sequence) || item.sequence < 1 || !['input', 'output'].includes(item.direction)
+    || !['message', 'progress'].includes(item.kind) || !Object.hasOwn(item, 'content')
+    || item.direction === 'input' && item.kind !== 'message')) throw new Error('Invalid port records')
+  for (const item of value) {
+    if (!optional(item.correlation, id)) throw new Error('Invalid message correlation')
+    if (item.source !== undefined) {
+      const source = record(item.source, 'message source')
+      if (!id(source.execution) || !id(source.instance) || !id(source.call)) throw new Error('Invalid message source')
+    }
+  }
+  return value
+}
+
+export function readObservation(value: unknown): Observation {
+  const item = record(value, 'execution observation')
+  if (!id(item.executionId) || !id(item.entry) || !states.includes(String(item.status)) || !outcome(item.outcome)
+    || typeof item.waitingInput !== 'boolean' || !integer(item.cursor) || typeof item.more !== 'boolean'
+    || !Array.isArray(item.calls) || item.calls.length > 128) throw new Error('Invalid execution observation')
+  for (const value of item.calls) {
+    const call = record(value, 'observed call')
+    if (!id(call.id) || !id(call.executionId) || call.parentCallId !== null && !id(call.parentCallId)
+      || call.childId !== null && !id(call.childId) || call.name !== null && !string(call.name)
+      || call.kind !== null && !['tool', 'step'].includes(String(call.kind))
+      || !['pending', ...states.filter(value => value !== 'idle')].includes(String(call.status))
+      || !optional(call.recoveries, integer) || !optional(call.outcome, outcome)) throw new Error('Invalid observed call')
+    if (call.progress !== undefined) {
+      const progress = record(call.progress, 'call progress')
+      if (!integer(progress.sequence) || !Object.hasOwn(progress, 'content')) throw new Error('Invalid call progress')
+    }
+    if (call.usage !== undefined) {
+      const usage = record(call.usage, 'call usage')
+      if (!['input_tokens', 'output_tokens', 'reasoning_tokens'].every(key => usage[key] === null || integer(usage[key]))) throw new Error('Invalid call usage')
+    }
+  }
+  return immutable(item) as Observation
+}
+
+export function readPage(value: unknown): Page {
+  const item = record(value, 'port page'), records = readRecords(item.records)
+  if (!integer(item.cursor) || typeof item.more !== 'boolean' || !outcome(item.outcome)
+    || records.some((record, index) => record.sequence !== Number(item.cursor) - records.length + index + 1)) throw new Error('Invalid port page')
+  return immutable(item) as Page
+}
+
+export function readHistoryPage(value: unknown): HistoryPage {
+  const item = record(value, 'conversation history page'), records = readRecords(item.records)
+  readExecutionStatus(item.execution)
+  const {start, end, cursor, total} = item
+  if (!integer(start) || !integer(end) || !integer(cursor) || !integer(total) || start > cursor || cursor > end || end > total
+    || item.more !== (cursor < end) || item.more && cursor <= start || typeof item.partial !== 'boolean'
+    || records.length !== cursor - start || records.some((record, index) => {
+      const located = record as MessageRecord & {position?: unknown; executionId?: unknown}
+      return located.position !== start + index || !id(located.executionId)
+    })) throw new Error('Invalid conversation history page')
+  if (item.receipt != null) {
+    const receipt = record(item.receipt, 'input receipt')
+    if (!id(receipt.executionId) || !integer(receipt.sequence) || receipt.sequence < 1 || !id(receipt.content)) throw new Error('Invalid input receipt')
+  }
+  return immutable(item) as HistoryPage
+}

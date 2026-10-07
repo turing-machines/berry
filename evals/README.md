@@ -290,7 +290,27 @@ a provider key. This scenario needs prepared model-dependent defaults: use
 The isolated launcher supplies the fixture through the normal one-time custody import. State, credentials and windows remain inside
 the evaluator's isolated profile.
 
-`evals/scenarios/host-capabilities.ts` checks a packaged Windows notification feed,
+`evals/scenarios/presentation-foundation.ts` checks the optional Conversation
+boundary in a manifest-pinned Windows client. A controlled machine supplies one
+conversation with a declared graphical interface, a graphical-only agent and a
+finite action with output. Main and independent windows retain the exact work,
+isolate drafts, switch renderers without dispatch and close without cancellation.
+It records wide/narrow screenshots and the fixture's full History. Use a completed
+`--desktop` distribution and `--resource eval-laptop`, with
+`OPENROUTER_API_KEY=fixture-no-inference`. The scenario delegates account entry to
+the ordinary isolated controlled account peer. It proves neither a real external
+harness integration nor native mobile acceptance.
+
+`client-audio-windows` version 3 also accepts input `{ "finite": true }` to open
+the same controlled audio composition as a public finite agent. Its output view
+must expose audio controls without a message composer or any model request. The
+existing synthetic capture, native RTP, mute, release and inert stale-invitation
+checks remain mandatory in both profiles. This is not physical microphone or
+external provider quality acceptance.
+
+`evals/scenarios/host-capabilities.ts` version 2 checks exclusive human terminal
+control and geometry, competing/stale writer refusal, duplicate input rejection
+and Tool input after closing the view. It also checks a packaged Windows notification feed,
 one shared ConPTY screen with human and Tool input, and authenticated process
 reattachment after killing only the isolated backend. It retains original launch
 counts and full machine History. Use the same fixture credential and `--desktop`

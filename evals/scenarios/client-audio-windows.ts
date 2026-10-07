@@ -2,16 +2,17 @@ import assert from 'node:assert/strict'
 import {scenario} from '../scenario.ts'
 import {DesktopDriver} from '../drivers/desktop.ts'
 
-export default scenario({id: 'client-audio-windows', version: '2', boundary: 'desktop', modelMode: 'controlled',
+export default scenario({id: 'client-audio-windows', version: '3', boundary: 'desktop', modelMode: 'controlled',
   timeoutMs: 240000, evidenceBytes: 33554432,
   description: 'Packaged Windows renderer and native WebRTC use synthetic media in an isolated profile through the normal account boundary.',
   async run(context) {
     const desktop = await DesktopDriver.open(context, {credentials: []})
     await desktop.run('evals/journeys/client-audio.ts', {...context.input, diagnose: true})
   },
-  graders: [{id: 'packaged-audio', version: '3', required: true, async assess(evidence) {
+  graders: [{id: 'packaged-audio', version: '4', required: true, async assess(evidence) {
     const result = await evidence.json<any>('desktop/result')
     assert.equal(result.capture, 'synthetic')
+    if (result.finite) assert.equal(result.requests, 0)
     assert.equal(result.before, 0)
     assert.equal(result.connected.captures, 1)
     assert.equal(result.connected.peer, 'connected')

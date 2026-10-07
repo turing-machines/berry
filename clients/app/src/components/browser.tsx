@@ -4,12 +4,11 @@ import type { Api } from '../../../shared/api.ts'
 import { useTheme } from '../theme.tsx'
 import { Button } from './button.tsx'
 import { BrowserSurface, type Frame } from '../platform/browser-surface'
-
-type State = { embedded?: boolean; active: string | null; busy: boolean; model: boolean; tabs: { id: string; title: string; url: string }[] }
+import {readBrowserEvent, type BrowserState} from '../../../../server/presentation.ts'
 
 export function BrowserPane({ api, close, resizing = false, resource = 'browser' }: { api: Api; close(): void; resizing?: boolean; resource?: string }) {
   const { color } = useTheme()
-  const [state, setState] = useState<State>({ active: null, busy: false, model: false, tabs: [] })
+  const [state, setState] = useState<BrowserState>({type: 'state', embedded: false, active: null, busy: false, model: false, tabs: [] })
   const [frame, setFrame] = useState<Frame>()
   const [address, setAddress] = useState(''), [error, setError] = useState(''), [connected, setConnected] = useState(false)
   const [size, setSize] = useState({ width: 0, height: 0 }), [retry, setRetry] = useState(0)
@@ -29,12 +28,10 @@ export function BrowserPane({ api, close, resizing = false, resource = 'browser'
     setConnected(false); setError(''); setFrame(undefined)
     void (async () => {
       for await (const raw of api.observe(resource, controller.signal, true)) {
-        const value = raw as State & Frame & { type: string; message?: string }
-        if (value.type === 'state' && Array.isArray(value.tabs)) { setState(value); setConnected(true) }
-        else if (value.type === 'frame' && typeof value.data === 'string' && value.data.length <= 1_900_000
-          && typeof value.pageId === 'string' && value.width > 0 && value.height > 0) setFrame(value)
-        else if (value.type === 'error') throw new Error(value.message ?? 'Browser view failed')
-        else throw new Error('Invalid browser observation')
+        const value = readBrowserEvent(raw)
+        if (value.type === 'state') { setState(value); setConnected(true) }
+        else if (value.type === 'frame') setFrame(value)
+        else throw new Error(value.message)
       }
       if (!controller.signal.aborted) throw new Error('Browser view disconnected')
     })().catch(error => { if (!controller.signal.aborted) { setConnected(false); setError(error instanceof Error ? error.message : 'Browser view failed') } })

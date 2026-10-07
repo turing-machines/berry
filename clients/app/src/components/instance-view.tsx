@@ -2,15 +2,18 @@ import {useCallback, useEffect, useRef, useState, type ReactNode} from 'react'
 import {ActivityIndicator, ScrollView, Text, View} from 'react-native'
 import type {Api, ConversationUpdate} from '../../../shared/api.ts'
 import type {Destination} from '../../../shared/destination.ts'
-import type {SurfaceReference} from '../../../../machine/ui/content.ts'
+import {readSurface, type SurfaceReference} from '../../../../machine/ui/content.ts'
 import {Surface, type InterfaceOffer} from './surface.tsx'
 import {Button} from './button.tsx'
 import {useTheme} from '../theme.tsx'
-import {selectedAgent, type Snapshot} from '../conversation.ts'
+import {selectedAgent, type Snapshot} from '../client.ts'
 import type {Environment} from '../platform/contracts.ts'
 import {WorkArea} from './work-area.tsx'
 import {Activity} from './activity.tsx'
-import {BrowserPane} from './browser.tsx'
+import {ComponentViewPane} from './component-settings.tsx'
+import type {InstalledComponentView} from '../../../../machine/ui/components.ts'
+import {readInterfaceOffers, readBrowserEvent} from '../../../../server/presentation.ts'
+import {record} from '../../../../server/protocol.ts'
 import {AttachmentViewer, type MediaPart} from './attachments.tsx'
 import {ServiceContent, type ServiceView} from './service.tsx'
 import {displayName} from './collection.tsx'
@@ -32,7 +35,7 @@ export function OfferView({api, offer, identity}: {api:Api; offer:InterfaceOffer
     if(!offer.available){setError(offer.reason??'Interface is unavailable');return}
     void api.resource('ui',controller.signal,{operation:'launch',root:offer.root,name:offer.name,requestId:'launcher',
       ...(offer.instanceId?{instanceId:offer.instanceId}:{})}).then(value=>{
-        if(!controller.signal.aborted)setSource(value as SurfaceReference)
+        if(!controller.signal.aborted)setSource(readSurface(value))
       }).catch(error=>{if(!controller.signal.aborted)setError(error instanceof Error?error.message:'Could not open interface')})
     return()=>controller.abort()
   },[api,offer.root,offer.name,offer.instanceId,offer.available,offer.reason,attempt])
@@ -45,7 +48,8 @@ export function OfferView({api, offer, identity}: {api:Api; offer:InterfaceOffer
 // Presentation is resolved from the exact retained instance, independently of
 // installation membership and of which client or Tool created the execution.
 // Opening a view never starts replacement work or attaches undeclared authority.
-type Panel = {type: 'activity' | 'browser' | 'interface'}
+type Panel = {type: 'activity' | 'interface'}
+  | {type: 'component'; view: InstalledComponentView}
   | {type: 'attachment'; parts: readonly MediaPart[]; index: number; dock: boolean}
 
 async function openInstanceWindow(environment: Environment, target: Destination): Promise<string | undefined> {
@@ -69,9 +73,9 @@ export function OpenInstanceWindow({environment, target, label = 'Open in new wi
   }} />{error && <Text accessibilityRole="alert" style={{color: color.danger, maxWidth: 320}}>{error}</Text>}</View>
 }
 
-export function InstanceView({api, state, environment, services, close, newConversation, manage, children}: {
+export function InstanceView({api, state, environment, services, componentViews, close, newConversation, manage, children}: {
   api: Api; state: Snapshot; environment: Environment; close?: () => void;
-  services: readonly ServiceView[];
+  services: readonly ServiceView[]; componentViews: readonly InstalledComponentView[];
   newConversation?: (() => void) | undefined; manage?: (() => void) | undefined
   children(onOpen: (parts: readonly MediaPart[], index: number) => void): ReactNode
 }) {
@@ -80,9 +84,10 @@ export function InstanceView({api, state, environment, services, close, newConve
   const agent = selectedAgent(state)
   const conversation = agent?.conversation ?? false
   const ui = state.resources?.includes('ui') ?? false
-  const [offers,setOffers]=useState<InterfaceOffer[]>()
-  const [selected,setSelected]=useState<InterfaceOffer>()
-  const [selectedService,setSelectedService]=useState<string>()
+  const [offers,setOffers]=useState<readonly InterfaceOffer[]>()
+  const [choice,setChoice]=useState<{kind:'offer'; offer:InterfaceOffer} | {kind:'service'; id:string}>()
+  const selected = choice?.kind === 'offer' ? choice.offer : undefined
+  const selectedService = choice?.kind === 'service' ? choice.id : undefined
   const attached = services.filter(service => service.instanceId === instanceId && serviceHasView(service))
   const service = attached.find(service => service.id === selectedService)
   const seenServices = useRef(new Set<string>())
@@ -114,24 +119,48 @@ export function InstanceView({api, state, environment, services, close, newConve
       else if (result.status === 'unsupported') setPresentationError('Agent shortcuts are unavailable in this client.')
     }).catch(error => setPresentationError(error instanceof Error ? error.message : 'Could not save the shortcut'))
   }
-  const browserAvailable = state.resources?.includes('browser') ?? false
-  const browserCall = state.execution?.calls.findLast(call => call.target?.definition.name.startsWith('browser_'))?.id
+  const browserViews = componentViews.filter(view => view.available && view.profile === 'browser')
+  const browser = browserViews.length === 1 ? browserViews[0] : undefined
   const observedCall = useRef<string | undefined>(undefined)
+  const recentCalls = useRef(state.execution?.calls)
+  recentCalls.current = state.execution?.calls
   useEffect(() => {
-    if (browserAvailable && browserCall && browserCall !== observedCall.current) {
-      observedCall.current = browserCall
-      setPanel({type: 'browser'})
+    if (!browser) return
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined, initial = true
+    const observe = async () => {
+      try {
+        const value = readBrowserEvent(await api.resource(browser.resource, controller.signal))
+        if (controller.signal.aborted) return
+        if (value.type === 'state' && value.callId) {
+          if (!initial && value.callId !== observedCall.current && recentCalls.current?.some(call => call.id === value.callId))
+            setPanel({type: 'component', view: browser})
+          observedCall.current = value.callId
+        }
+        initial = false
+      } catch { /* Discovery cannot infer a view from a failed observation. */ }
+      if (!controller.signal.aborted) timer = setTimeout(() => {void observe()}, 1000)
     }
-  }, [browserAvailable, browserCall])
+    void observe()
+    return () => {controller.abort(); clearTimeout(timer)}
+  }, [api, browser?.owner, browser?.revision, browser?.resource])
+  useEffect(() => {
+    if (panel?.type !== 'component') return
+    const selected = panel.view
+    if (!componentViews.some(view => view.available && view.owner === selected.owner && view.id === selected.id && view.revision === selected.revision))
+      setPanel(undefined)
+  }, [componentViews, panel])
   useEffect(()=>{
     const controller=new AbortController()
-    setOffers(undefined);setSelected(undefined);setSelectedService(undefined);setError('');seenServices.current.clear()
+    setError('')
     if(!instanceId||!ui){setOffers([]);return}
     void api.resource('ui',controller.signal,{operation:'offers',instanceId}).then(value=>{
       if(controller.signal.aborted)return
-      const items=(value as {items:InterfaceOffer[]}).items
+      const items=readInterfaceOffers(record(value, 'instance offers').items)
       setOffers(items)
-      if(items.length===1)setSelected(items[0]!)
+      setChoice(current => current?.kind === 'service' ? current
+        : current && items.some(offer => offer.root === current.offer.root && offer.name === current.offer.name && offer.instanceId === current.offer.instanceId) ? current
+          : items.length === 1 ? {kind: 'offer', offer: items[0]!} : undefined)
       if(items.length && conversation)setPanel(current => current ?? {type: 'interface'})
     }).catch(error=>{
       if(!controller.signal.aborted){
@@ -142,11 +171,11 @@ export function InstanceView({api, state, environment, services, close, newConve
     return()=>controller.abort()
   },[api,instanceId,state.executionId,ui,attempt,conversation])
   useEffect(() => {
-    if (selectedService && !attached.some(service => service.id === selectedService)) setSelectedService(undefined)
+    if (selectedService && !attached.some(service => service.id === selectedService)) setChoice(undefined)
     const fresh = attached.filter(service => !seenServices.current.has(service.id))
     attached.forEach(service => seenServices.current.add(service.id))
     if (!fresh.length) return
-    if (!selected && !selectedService && !offers?.length && attached.length === 1) setSelectedService(attached[0]!.id)
+    if (!selected && !selectedService && !offers?.length && attached.length === 1) setChoice({kind:'service',id:attached[0]!.id})
     if (conversation) setPanel(current => current ?? {type: 'interface'})
   }, [services, instanceId, offers, selected, selectedService, conversation])
   const interfaceCount = (offers?.length ?? 0) + attached.length
@@ -165,14 +194,16 @@ export function InstanceView({api, state, environment, services, close, newConve
   </View> : !offers ? <ActivityIndicator accessibilityLabel="Loading instance interfaces" color={color.accent} />
     : selected ? <OfferView key={`${selected.root}/${selected.name}/${selected.instanceId??''}`} api={api} offer={selected} identity={environment.identity} />
       : <ScrollView style={{flex:1}} contentContainerStyle={{padding:16,gap:8}}>
-        {offers.map(offer => <Button key={`${offer.root}/${offer.name}`} label={offer.title} onPress={()=>setSelected(offer)} />)}
-        {attached.map(service => <Button key={service.id} label={service.name} onPress={()=>{setSelected(undefined);setSelectedService(service.id)}} />)}
+        {offers.map(offer => <Button key={`${offer.root}/${offer.name}`} label={offer.title} disabled={!offer.available} onPress={()=>setChoice({kind:'offer',offer})} />)}
+        {attached.map(service => <Button key={service.id} label={service.name} onPress={()=>setChoice({kind:'service',id:service.id})} />)}
       </ScrollView>
   const viewer = panel?.type === 'attachment' ? <AttachmentViewer {...panel} environment={environment} close={closePanel}
     onIndex={index=>setPanel({...panel,index})} onDock={()=>setPanel({...panel,dock:!panel.dock})} /> : undefined
   const auxiliary = panel && (panel.type !== 'attachment' || panel.dock) ? (resizing:boolean) =>
-    panel.type === 'browser' ? <BrowserPane api={api} resizing={resizing} close={closePanel} />
-      : panel.type === 'activity' ? <Activity key={state.executionId} api={api} executionId={state.executionId} close={closePanel} />
+    panel.type === 'component' ? <ComponentViewPane api={api} view={panel.view} resizing={resizing} close={closePanel} />
+      : panel.type === 'activity' ? <Activity key={state.executionId} api={api} executionId={state.executionId} close={closePanel}
+        output={!conversation && state.execution?.port?.output ? {cursor: state.execution.portCursor, environment,
+          onOpen: (parts, index) => setPanel({type: 'attachment', parts, index, dock: false})} : undefined} />
         : panel.type === 'interface' ? interfaceContent : viewer : undefined
   const menu: MenuAction[][] = [
     [
@@ -180,8 +211,10 @@ export function InstanceView({api, state, environment, services, close, newConve
         disabled: !!state.selecting || !!state.launching || state.status !== 'connected', onPress: newConversation}] : []),
       {label: 'Activity', icon: 'pulse-outline', selected: panel?.type === 'activity', onPress: () => setPanel(panel?.type === 'activity' ? undefined : {type: 'activity'})},
       ...(interfaceCount > 1 && (selected || service) ? [{label: 'Choose interface', icon: 'list-outline' as const,
-        onPress: () => {setSelected(undefined); setSelectedService(undefined); if (conversation) setPanel({type: 'interface'})}}] : []),
+        onPress: () => {setChoice(undefined); if (conversation) setPanel({type: 'interface'})}}] : []),
     ],
+    componentViews.filter(view => view !== browser).map(view => ({label: view.title, icon: 'cube-outline' as const,
+      disabled: !view.available || !['browser', 'json'].includes(view.profile), onPress: () => setPanel({type: 'component', view})})),
     target ? [
       ...(!environment.presentation.dedicated && environment.presentation.placements.includes('independent') ? [{label: 'Open in new window', icon: 'open-outline' as const,
         onPress: () => {void openInstanceWindow(environment, target).then(error => {if (error) setPresentationError(error)})}}] : []),
@@ -195,8 +228,8 @@ export function InstanceView({api, state, environment, services, close, newConve
     ],
   ]
   return <WorkArea title={agent ? displayName(agent) : 'Berry'} status={headerStatus} problem={failure} close={close}
-    storage={environment.storage} wide={panel?.type==='interface'||panel?.type==='browser'} auxiliary={auxiliary} actions={<>
-      {browserAvailable && <Button label="Browser" icon="globe-outline" compact selected={panel?.type==='browser'} onPress={()=>setPanel(panel?.type==='browser'?undefined:{type:'browser'})} />}
+    storage={environment.storage} wide={panel?.type==='interface'||panel?.type==='component'} auxiliary={auxiliary} actions={<>
+      {browser && <Button label={browser.title} icon="globe-outline" compact selected={panel?.type==='component' && panel.view.id===browser.id} onPress={()=>setPanel(panel?.type==='component' && panel.view.id===browser.id?undefined:{type:'component',view:browser})} />}
       {conversation && (!!interfaceCount || !!error) && <Button label="Interface" icon="albums-outline" compact selected={panel?.type==='interface'} onPress={()=>setPanel(panel?.type==='interface'?undefined:{type:'interface'})} />}
       <ActionMenu label="More options" title="Agent options" groups={menu} />
     </>}>

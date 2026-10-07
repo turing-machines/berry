@@ -20,6 +20,7 @@ export class BrowserView implements HostChannel {
   #active: Tab | undefined
   #busy = false
   #model = false
+  #callId: string | undefined
   #casting: Page | undefined
   #reconciling: Promise<void> | undefined
   #closed = false
@@ -80,8 +81,9 @@ export class BrowserView implements HostChannel {
     }
   }
 
-  busy(value: boolean, model = false): void {
+  busy(value: boolean, model = false, callId?: string): void {
     this.#busy = value; this.#model = value && model
+    if (value && model && callId) this.#callId = callId
     if (!value) this.#selectNewPage = false
     this.#publish()
   }
@@ -112,6 +114,7 @@ export class BrowserView implements HostChannel {
 
   #state(): Json {
     return { type: 'state', embedded: this.#embedded, busy: this.#busy, model: this.#model, active: this.#active?.id ?? null,
+      ...(this.#callId ? {callId: this.#callId} : {}),
       tabs: this.#tabs.map(tab => ({ id: tab.id, title: tab.title, url: tab.page.url() })) }
   }
   async read(signal: AbortSignal): Promise<Json> { signal.throwIfAborted(); return this.#state() }

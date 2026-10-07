@@ -74,7 +74,7 @@ export class HttpServiceDriver implements HostedServiceDriver {
         return {executionId: id, outcome: execution.outcome}
       },
     })
-    try { const url = await site.listen(); return {read: () => ({url, status: 'listening'}), close: () => site.close()} }
+    try { const url = await site.listen(); return {read: () => ({url, presentation: 'web/1', status: 'listening'}), close: () => site.close()} }
     catch (error) { await site.close(); throw error }
   }
 }

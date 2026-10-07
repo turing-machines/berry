@@ -5,7 +5,7 @@ import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {cli, machineClient} from './fixtures/cli.ts'
 import {Api, ApiError, TransportError} from '../clients/shared/api.ts'
-import {Conversation} from '../clients/app/src/conversation.ts'
+import {Client} from '../clients/app/src/client.ts'
 import {importBundle} from '../machine/memory/bundle.ts'
 import {buildFile} from '../composition/build.ts'
 import {stringify} from 'yaml'
@@ -15,7 +15,7 @@ test('external author iterates uninstalled revisions through one running machine
   t.after(() => rmSync(directory, {recursive: true, force: true}))
   const state = join(directory, 'machine.sqlite')
   const first = await machineClient(t, state), signal = AbortSignal.timeout(60000)
-  const conversation = new Conversation(first.api, {async read() {return null}, async write() {}}, () => 'message')
+  const conversation = new Client(first.api, {async read() {return null}, async write() {}}, () => 'message')
   t.after(() => conversation.close())
   await conversation.connect()
   assert.equal(conversation.snapshot().status, 'connected')

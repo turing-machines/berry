@@ -1,0 +1,350 @@
+import {Api, ApiError, TransportError, type Agent, type Instance, type ExecutionStatus, type Home} from '../../shared/api.ts'
+import {destination, type Destination} from '../../shared/destination.ts'
+import {openDestination} from '../../shared/opening.ts'
+import {snapshot} from '../../shared/state.ts'
+import {Conversation} from './conversation.ts'
+import {readClientState, type Storage} from './client-storage.ts'
+
+export type Snapshot = Readonly<{
+  status: 'connecting' | 'connected' | 'offline' | 'closed'
+  machineId?: string | undefined
+  generation?: number
+  resettable?: boolean
+  resetting?: boolean
+  resources?: readonly string[]
+  agents?: readonly Agent[]
+  instances?: readonly Instance[]
+  instanceId?: string | undefined
+  agentId?: string | undefined
+  executionId?: string | undefined
+  execution?: ExecutionStatus | undefined
+  launching?: boolean
+  selecting?: boolean
+  entry?: string | undefined
+  home?: Home | undefined
+  error?: string | undefined
+}>
+
+export function selectedAgent(state: Snapshot): Agent | Instance | undefined {
+  return state.instances?.find(instance => instance.id === state.instanceId)
+    ?? state.agents?.find(agent => agent.id === state.agentId)
+}
+
+const errorText = (error: unknown) => error instanceof Error ? error.message : 'The machine could not be reached'
+const retryable = (error: unknown) => error === undefined || error instanceof TypeError || error instanceof TransportError
+  || error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name)
+  || error instanceof ApiError && (error.status === 408 || error.status === 429 || error.status >= 500)
+const pause = (milliseconds: number, signal: AbortSignal) => new Promise<void>((resolve, reject) => {
+  signal.throwIfAborted()
+  const abort = () => {clearTimeout(timer); reject(signal.reason)}
+  const timer = setTimeout(() => {signal.removeEventListener('abort', abort); resolve()}, milliseconds)
+  signal.addEventListener('abort', abort, {once: true})
+})
+
+// Owns the verified machine connection, catalog observation and selected work.
+// Conversation is an optional collaborator, never the shell's base interface.
+export class Client {
+  readonly #api: Api
+  readonly #storage: Storage
+  readonly #identity: () => string
+  readonly #viewId: string
+  readonly #listeners = new Set<() => void>()
+  #snapshot: Snapshot = snapshot({status: 'connecting'})
+  #lifetime = new AbortController()
+  #writes: Promise<void> = Promise.resolve()
+  #destination: Destination | undefined
+  #expected: Pick<Destination, 'machineId' | 'generation'> | undefined
+  #selected: string | undefined
+  #conversation: Conversation | undefined
+  #unsubscribe: (() => void) | undefined
+
+  constructor(api: Api, storage: Storage, identity: () => string, viewId = 'main', initial?: Destination) {
+    if (!/^[A-Za-z0-9._:-]{1,128}$/.test(viewId)) throw new Error('Invalid view identity')
+    this.#api = api; this.#storage = storage; this.#identity = identity; this.#viewId = viewId
+    this.#destination = initial === undefined ? undefined : destination(initial)
+    this.#expected = this.#destination
+  }
+  get conversation(): Conversation | undefined {return this.#conversation}
+  snapshot = (): Snapshot => this.#snapshot
+  subscribe = (listener: () => void): (() => void) => {this.#listeners.add(listener); return () => {this.#listeners.delete(listener)}}
+  #publish(change: Partial<Snapshot>): void {
+    this.#snapshot = snapshot({...this.#snapshot, ...change})
+    for (const listener of this.#listeners) listener()
+  }
+  #scope(machineId: string): string {return this.#viewId === 'main' ? machineId : `${machineId}/views/${this.#viewId}`}
+  #write(key: string, text: string): Promise<void> {
+    const write = this.#writes.catch(() => {}).then(() => this.#storage.write(key, text))
+    this.#writes = write
+    return write
+  }
+  async #detach(): Promise<void> {
+    const conversation = this.#conversation
+    const lifetime = this.#lifetime
+    conversation?.close()
+    await conversation?.flush()
+    if (this.#conversation !== conversation || this.#lifetime !== lifetime) return
+    this.#unsubscribe?.(); this.#unsubscribe = undefined
+    this.#conversation = undefined
+  }
+
+  async connect(open = false): Promise<void> {
+    this.#lifetime.abort()
+    const lifetime = this.#lifetime = new AbortController()
+    this.#publish({status: 'connecting', error: undefined})
+    // Suspend input immediately, but retain the draft owner until the verified
+    // destination is known. Reconnecting must not replace an unsaved draft.
+    this.#conversation?.close()
+    let failures = 0
+    while (!lifetime.signal.aborted) try {
+      const info = await this.#api.info(lifetime.signal)
+      if (this.#expected && (info.machineId !== this.#expected.machineId || info.generation !== this.#expected.generation))
+        throw new Error('Destination belongs to another machine or generation')
+      const requested = this.#destination
+      if (this.#destination) {
+        const target = this.#destination
+        this.#selected = await openDestination(this.#api, target, lifetime.signal)
+        lifetime.signal.throwIfAborted()
+        this.#destination = undefined
+      }
+      if (this.#snapshot.machineId && this.#snapshot.machineId !== info.machineId)
+        throw new Error('Connected machine identity changed; open the intended machine explicitly')
+      let instances = await this.#api.instances(lifetime.signal)
+      await this.#writes.catch(() => {})
+      lifetime.signal.throwIfAborted()
+      const scope = this.#scope(info.machineId)
+      const selected = this.#selected ?? (this.#viewId === 'main' ? info.home?.instanceId : undefined)
+        ?? await readClientState(this.#storage, `${scope}/selected-agent`, this.#api.url) ?? info.entry
+      lifetime.signal.throwIfAborted()
+      let instance = instances.find(item => item.id === selected)
+      const listed = info.agents.find(agent => instance ? agent.instanceId === instance.id || agent.id === instance.agentId : agent.id === selected)
+      if (requested && !instance && !listed) throw new Error('Agent instance was not found')
+      instance ??= instances.find(item => item.id === listed?.instanceId)
+      const agent: Agent | undefined = instance ? {...instance, id: instance.agentId ?? listed?.id ?? instance.id,
+        ...(listed?.instanceId === instance.id ? {instanceId: instance.id} : {})} : listed ?? info.agents.find(agent => agent.id === info.entry)
+      if (!agent) {
+        await this.#detach()
+        this.#selected = undefined
+        this.#publish({status: 'connected', machineId: info.machineId, generation: info.generation,
+          resettable: info.resettable, resources: info.resources ?? [], entry: info.entry, home: info.home,
+          agents: info.agents, instances, instanceId: undefined, agentId: undefined, executionId: undefined,
+          execution: undefined, selecting: false})
+        void this.#observeAgents(lifetime.signal)
+        return
+      }
+      let id = instance?.executionId ?? (agent.conversation ? agent.executionId ?? (open && agent.available ? await this.#api.openAgent(agent.id, lifetime.signal) : undefined) : undefined)
+      if (id && !instance) {
+        instances = await this.#api.instances(lifetime.signal)
+        instance = instances.find(item => item.executionId === id || item.id === id)
+        if (!instance) {
+          const observed = await this.#api.status(id, lifetime.signal)
+          instance = instances.find(item => item.id === observed.instanceId)
+        }
+        if (!instance) throw new Error('Opened agent instance was not found; no draft or pending input was moved')
+        id = instance.executionId
+      }
+      lifetime.signal.throwIfAborted()
+      const previous = this.#conversation?.snapshot()
+      const reuse = agent.conversation && previous?.machineId === info.machineId && previous.generation === info.generation
+        && previous.agentId === agent.id && (previous.instanceId === instance?.id || !previous.instanceId && open)
+      if (!reuse) await this.#conversation?.flush()
+      lifetime.signal.throwIfAborted()
+      this.#selected = instance?.id ?? agent.id
+      await this.#write(`${scope}/selected-agent`, this.#selected)
+      lifetime.signal.throwIfAborted()
+      if (!reuse) await this.#detach()
+      lifetime.signal.throwIfAborted()
+      this.#publish({machineId: info.machineId, generation: info.generation, resettable: info.resettable,
+        resources: info.resources ?? [], entry: info.entry, home: info.home, agents: info.agents, instances,
+        instanceId: instance?.id, agentId: agent.id, executionId: id, execution: undefined})
+      if (agent.conversation) {
+        const conversation: Conversation = this.#conversation ?? new Conversation(this.#api, this.#storage, this.#identity, this.#viewId, async () => {
+          if (this.#conversation !== conversation) return
+          await this.connect(true)
+          return this.#snapshot.agentId === agent.id ? this.#conversation : undefined
+        })
+        this.#conversation = conversation
+        this.#unsubscribe?.()
+        this.#unsubscribe = conversation.subscribe(() => {
+          if (this.#conversation !== conversation) return
+          const state = conversation.snapshot()
+          if (state.execution !== this.#snapshot.execution || state.executionId !== this.#snapshot.executionId)
+            this.#publish({execution: state.execution, executionId: state.executionId})
+        })
+        await conversation.connect({machineId: info.machineId, generation: info.generation, agent,
+          ...(instance ? {instance} : {}), opened: open && selected === agent.id, startup: agent.id === info.entry})
+        lifetime.signal.throwIfAborted()
+        if (conversation.snapshot().error) {
+          this.#publish({status: 'offline', error: conversation.snapshot().error})
+          return
+        }
+      } else {
+        if (id) this.#publish({execution: await this.#api.status(id, lifetime.signal)})
+      }
+      lifetime.signal.throwIfAborted()
+      this.#publish({status: 'connected', selecting: false})
+      void this.#observeAgents(lifetime.signal)
+      return
+    } catch (error) {
+      if (!await this.#retry(error, ++failures, lifetime.signal)) return
+    }
+  }
+
+  async select(id: string): Promise<void> {
+    if (this.#snapshot.resetting || !this.#snapshot.agents?.some(agent => agent.id === id && agent.conversation && agent.available)) return
+    this.#selected = id
+    this.#publish({selecting: true})
+    await this.connect(true)
+  }
+
+  async selectInstance(id: string): Promise<void> {
+    if (this.#snapshot.resetting || !this.#snapshot.instances?.some(item => item.id === id)) return
+    this.#selected = id
+    this.#publish({selecting: true})
+    await this.connect()
+  }
+
+  async selectHome(): Promise<void> {
+    const id = this.#snapshot.home?.instanceId
+    if (id && id !== this.#snapshot.instanceId) await this.selectInstance(id)
+  }
+
+  async launch(id: string): Promise<void> {
+    if (this.#snapshot.status !== 'connected' || this.#snapshot.resetting || this.#snapshot.launching
+      || !this.#snapshot.agents?.some(agent => agent.id === id && agent.available && (agent.conversation || agent.acceptsEmptyInput))) return
+    const signal = this.#lifetime.signal
+    this.#publish({ launching: true, error: undefined })
+    try {
+      const key = `${this.#scope(this.#snapshot.machineId!)}/${this.#snapshot.generation}/launch/${id}`
+      const requestId = await readClientState(this.#storage, key, this.#api.url) || this.#identity()
+      await this.#write(key, requestId)
+      signal.throwIfAborted()
+      const instance = await this.#api.startAgent(id, requestId, signal)
+      signal.throwIfAborted()
+      this.#selected = instance
+      this.#publish({selecting: true})
+      await this.connect()
+      // Clear only after selection is durable; an interrupted acknowledgement
+      // or reconnect reuses the same idempotent start request.
+      if (this.#snapshot.instanceId === instance) await this.#write(key, '')
+    } catch (error) {
+      if (!signal.aborted) this.#publish({ error: errorText(error) })
+    } finally { this.#publish({ launching: false }) }
+  }
+
+  async present(value: Destination): Promise<void> {
+    this.#destination = destination(value)
+    this.#expected = this.#destination
+    this.#publish({selecting: true})
+    await this.connect()
+  }
+
+  async refreshAgents(reportError = true): Promise<void> {
+    const signal = this.#lifetime.signal
+    try {
+      const info = await this.#api.info(signal)
+      if (info.machineId !== this.#snapshot.machineId || info.generation !== this.#snapshot.generation) {
+        await this.#detach()
+        this.#publish({status: 'offline', error: 'Connected machine identity or generation changed; reconnect to verify the destination'})
+        this.#lifetime.abort()
+        throw new Error('Connected machine identity or generation changed; reconnect to verify the destination')
+      }
+      const instances = await this.#api.instances(signal)
+      signal.throwIfAborted()
+      this.#publish({agents: info.agents, instances, entry: info.entry, home: info.home, resources: info.resources ?? []})
+      const selected = instances.find(item => item.id === this.#snapshot.instanceId)
+      if (selected) {
+        if (this.#conversation) await this.#conversation.update(selected)
+        else {
+          const execution = await this.#api.status(selected.executionId, signal)
+          signal.throwIfAborted()
+          this.#publish({execution, executionId: execution.id})
+        }
+      }
+    } catch (error) {
+      if (!signal.aborted && (reportError || !retryable(error))) this.#publish({error: errorText(error)})
+    }
+  }
+
+  // Instances may be opened by another agent or client while this client
+  // is observing. Observation cannot start work, select a view or change its draft.
+  async #observeAgents(signal: AbortSignal): Promise<void> {
+    try {
+      while (!signal.aborted) {
+        await pause(1000, signal)
+        if (this.#snapshot.status === 'connected') await this.refreshAgents(false)
+      }
+    } catch (error) { if (!signal.aborted) this.#publish({error: errorText(error)}) }
+  }
+
+  async removeAgent(id: string): Promise<void> {
+    const selected = this.#snapshot.agents?.find(agent => agent.id === id)?.selection
+    if (!selected || this.#snapshot.resetting) return
+    const signal = this.#lifetime.signal
+    try {
+      await this.#api.selectInstallation(selected.id, selected.version, null, signal)
+      await this.refreshAgents()
+    } catch (error) {
+      if (!signal.aborted) this.#publish({error: errorText(error)})
+    }
+  }
+
+  async #retry(error: unknown, failures: number, signal: AbortSignal): Promise<boolean> {
+    if (signal.aborted) return false
+    if (!retryable(error)) {
+      this.#publish({ status: 'offline', error: errorText(error) })
+      return false
+    }
+    this.#publish({ status: failures < 5 ? 'connecting' : 'offline', error: undefined })
+    await pause(Math.min(500 * 2 ** Math.min(failures - 1, 6), 30_000), signal).catch(() => {})
+    return !signal.aborted
+  }
+
+  async reset(): Promise<void> {
+    const { generation, machineId, resettable, resetting } = this.#snapshot
+    if (!resettable || resetting || generation === undefined) return
+    this.#lifetime.abort()
+    const lifetime = this.#lifetime = new AbortController()
+    const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(60_000)])
+    this.#publish({ status: 'connecting', resetting: true, error: undefined })
+    try {
+      await this.#detach()
+      try { await this.#api.reset(generation, signal) }
+      catch (error) {
+        // Reconcile a lost acknowledgement, but never retry the destructive POST.
+        if (error instanceof ApiError && error.status < 500 && error.status !== 409) throw error
+      }
+      for (;;) {
+        signal.throwIfAborted()
+        let info: Awaited<ReturnType<Api['info']>> | undefined
+        try { info = await this.#api.info(signal) } catch { signal.throwIfAborted() }
+        if (info && info.machineId === machineId && info.generation > generation) {
+          if (this.#expected) this.#expected = {machineId: info.machineId, generation: info.generation}
+          break
+        }
+        await pause(250, signal)
+      }
+      await this.#writes.catch(() => {})
+      const scope = this.#scope(machineId!)
+      const keys = new Set([scope, ...(this.#snapshot.agents ?? []).map(agent => `${scope}/agents/${agent.id}`),
+        ...(this.#snapshot.instances ?? []).map(instance => `${scope}/instances/${instance.id}`)])
+      for (const key of keys) await this.#storage.write(key, JSON.stringify({draft: {text: '', attachments: []}}))
+      await this.#storage.write(`${scope}/selected-agent`, '')
+      this.#selected = undefined
+      signal.throwIfAborted()
+      await this.connect()
+    } catch (error) {
+      if (!lifetime.signal.aborted) this.#publish({ status: 'offline', error: `Reset could not be confirmed. Reconnect to check the machine: ${errorText(error)}` })
+    } finally { this.#publish({ resetting: false }) }
+  }
+
+  refresh(): void {
+    if (this.#snapshot.status === 'closed' || this.#snapshot.resetting) return
+    this.#conversation?.refresh()
+    void this.refreshAgents(false)
+  }
+  close(): void {
+    this.#lifetime.abort()
+    void this.#detach().catch(() => {})
+    this.#publish({status: 'closed'})
+  }
+}

@@ -30,21 +30,40 @@ test('a PTY has one VT state for human and program input, terminal resizing and 
   // Frame the fixture's logical messages without assuming OS chunk boundaries.
   const program = `if (!process.stdin.isTTY) throw Error('A real PTY is required'); process.stdin.setRawMode(true); process.stdout.write('\\x1b[2J\\x1b[3;5HREADY'); let pending = ''; process.stdin.on('data', x => { pending += x.toString(); let end; while ((end = pending.indexOf('\\n')) >= 0) { process.stdout.write('[' + pending.slice(0, end) + ']'); pending = pending.slice(end + 1); } }); setTimeout(()=>process.exit(0),15000)`
   const process = await computer.start({command: globalThis.process.execPath, args: ['-e', program], cwd: directory, timeout: 16000, bytes: 1048576, terminal: {cols: 80, rows: 24}})
-  const site = await terminalView(process)
+  let elapsed = 0
+  const site = await terminalView(process, {now: () => clock.now() + elapsed, wait: (ms, signal) => clock.wait(ms, signal)})
   t.after(async () => {await site.close(); await process.stop(); await process.done; await rm(directory, {recursive: true, force: true})})
   await until(() => process.read(), page => page.screen!.lines[2] === '    READY')
   const send = (input: unknown) => fetch(site.url + 'api/resource', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(input)})
-  assert.equal((await send({chars: 'human\n'})).status, 200)
+  assert.equal((await send({chars: 'human\n'})).status, 409, 'Observation grants no input')
+  const held = await (await send({operation: 'claim', client: 'view-a'})).json()
+  assert.equal((await send({operation: 'claim', client: 'view-b'})).status, 409, 'Two observers cannot both become writers')
+  const input = {operation: 'write', token: held.token, sequence: 1, chars: 'human\n'}
+  assert.equal((await send(input)).status, 200)
+  assert.equal((await send(input)).status, 409, 'Losing a write acknowledgement cannot repeat its bytes')
   await process.write('agent\n', false, AbortSignal.timeout(1000))
   const observed = await until(() => process.read(), page => page.screen!.lines.join('\n').includes('[human][agent]'))
-  assert.equal((await send({cols: 100, rows: 30})).status, 200)
+  assert.equal((await send({operation: 'resize', token: held.token, sequence: 2, cols: 100, rows: 30})).status, 200)
   const late = await (await fetch(site.url + 'api/resource')).json() as any
   assert.equal(late.screen.cols, 100); assert.equal(late.screen.rows, 30)
   assert.match(late.screen.ansi, /READY\[human\]\[agent\]/)
   assert.ok(late.cursor > observed.cursor)
-  assert.equal((await send({cols: 1000, rows: 30})).status, 409)
+  assert.equal((await send({operation: 'resize', token: held.token, sequence: 3, cols: 1000, rows: 30})).status, 409)
+  elapsed = 10001
+  assert.equal((await send({operation: 'renew', token: held.token})).status, 409, 'An expired view cannot renew itself')
+  const next = await (await send({operation: 'claim', client: 'view-b'})).json()
+  assert.notEqual(next.token, held.token)
+  assert.equal((await send({...input, sequence: 3})).status, 409, 'Late input from the previous writer is fenced')
+  assert.equal((await send({operation: 'resize', token: next.token, sequence: 1, cols: 120, rows: 40})).status, 200)
+  assert.equal((await send({operation: 'release', token: next.token})).status, 200)
+  assert.equal((await send({operation: 'write', token: next.token, sequence: 2, chars: 'released\n'})).status, 409)
   await assert.rejects(process.write('', true, AbortSignal.timeout(1000)), /no pipe EOF/)
   assert.equal((await fetch(new URL('/api/resource', site.url))).status, 404)
+  await site.close()
+  assert.equal(process.finished, false, 'Detaching observers does not stop independent work')
+  await process.write('after-close\n', false, AbortSignal.timeout(1000))
+  const retained = await until(() => process.read(), page => page.screen!.lines.join('\n').includes('[after-close]'))
+  assert.equal(retained.screen!.lines.join('\n').match(/\[human\]/g)?.length, 1)
 })
 
 test('SIGKILL of the backend preserves the original process, filtered journal, IO and launch identity', async t => {

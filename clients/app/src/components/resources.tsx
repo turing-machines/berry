@@ -1,7 +1,7 @@
 import {useState} from 'react'
 import {Text, View} from 'react-native'
 import type {Instance} from '../../../shared/api.ts'
-import type {Snapshot} from '../conversation.ts'
+import type {Snapshot} from '../client.ts'
 import type {Environment} from '../platform/contracts.ts'
 import type {InstalledComponentView} from '../../../../machine/ui/components.ts'
 import {useTheme} from '../theme.tsx'
@@ -12,7 +12,8 @@ import type {ServiceView} from './service.tsx'
 import type {SurfaceView} from './surface.tsx'
 import {serviceHasView} from '../views.ts'
 
-export type ScheduleView = {id: string; configuration: {name: string}; status: string; runs: number; reason?: string}
+import type {ScheduleView} from '../../../../server/observations.ts'
+export type {ScheduleView} from '../../../../server/observations.ts'
 
 export function instanceStatus(item: Instance) {
   if (!item.available) return 'Needs attention'

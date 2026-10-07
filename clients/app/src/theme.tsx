@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useColorScheme } from 'react-native'
-import type { Storage } from './conversation.ts'
+import type { Storage } from './client-storage.ts'
 import { ThemeStyles } from './platform/theme-styles'
 
 const light = {

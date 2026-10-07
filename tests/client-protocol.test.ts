@@ -1,0 +1,80 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {Api} from '../clients/shared/api.ts'
+import {readMachineInfo, readExecutionStatus, readPage, readObservation} from '../server/protocol.ts'
+import {readAccount} from '../server/account.ts'
+import {readServices, servicePresentation, readInterfaceOffers, readBrowserEvent} from '../server/presentation.ts'
+import {readComponents, readUI, readResolvedSurface} from '../server/observations.ts'
+
+const agent = {id: 'agent', name: 'agent', target: 'routine', description: 'Public finite action', available: true, conversation: false}
+const info = {machineId: 'machine', generation: 0, resettable: true, agents: [agent]}
+
+test('wire readers refuse malformed lifecycle declarations before a client can observe or retry them', async () => {
+  const observed = readMachineInfo(info)
+  assert.equal(Object.isFrozen(observed.agents[0]), true)
+  agent.description = 'Changed by the producer after observation'
+  assert.equal(observed.agents[0]!.description, 'Public finite action')
+  for (const changed of [{...info, generation: -1}, {...info, agents: [{...agent, conversation: 'true'}]}, {...info, agents: [agent, agent]}]) {
+    let calls = 0
+    const api = new Api({url: 'http://127.0.0.1:8080', token: 'controlled-wire-token-at-least-32-characters'}, async () => {calls++; return Response.json(changed)})
+    await assert.rejects(api.info(AbortSignal.timeout(1000)), /Invalid/)
+    assert.equal(calls, 1, 'Invalid contracts are not transient transport failures')
+  }
+  assert.throws(() => readExecutionStatus({id: 'execution', instanceId: 'instance', status: 'idle', outcome: null,
+    waitingInput: true, portCursor: 0, calls: [], port: {input: 'true', output: true}}), /port/)
+})
+
+test('port provenance and call status must be valid data, not unchecked TypeScript assertions', () => {
+  const message = {sequence: 1, at: 1, id: 'message', direction: 'output', kind: 'message', content: 'Output'}
+  const page = {records: [message], cursor: 1, more: false, outcome: null}
+  assert.equal(readPage(page).records[0]!.content, 'Output')
+  assert.throws(() => readPage({...page, records: [{...message, source: {execution: 'someone-else'}}]}), /source/)
+  assert.throws(() => readPage({...page, cursor: 4}), /page/)
+  assert.throws(() => readObservation({executionId: 'execution', entry: 'agent', status: 'running', outcome: null,
+    waitingInput: false, cursor: 1, more: false, calls: [{id: 'call', executionId: 'execution', parentCallId: null, childId: null,
+      name: 'tool', kind: 'tool', status: 'apparently-done'}]}), /call/)
+})
+
+test('account entry refuses unknown contracts and malformed verification rather than opening a workspace', () => {
+  const account = {contract: 'berry-cloud-account-v1', machineId: 'machine', origin: 'https://cloud.example', phase: 'connected',
+    message: '', busy: false, access: {until: Date.now() + 60000}}
+  assert.ok(readAccount(account).access)
+  for (const changed of [{...account, contract: 'other'}, {...account, access: {}}, {...account, access: {until: 'tomorrow'}},
+    {...account, machineId: ''}, {...account, billing: {purchases: null}}]) assert.throws(() => readAccount(changed))
+  assert.equal(readAccount({...account, phase: 'signed-out', access: null}).access, null)
+})
+
+test('service rendering follows a declared supported profile, never a URL or a driver name', () => {
+  const service = {id: 'service', name: 'Test', driver: 'http', desired: 'running' as const, status: 'running' as const,
+    observation: {url: 'http://127.0.0.1:8080/'}}
+  const read = (value: unknown) => readServices({items: [value]}).items[0]!
+  assert.equal(servicePresentation(read(service)), undefined)
+  assert.equal(servicePresentation(read({...service, observation: {...service.observation, presentation: 'terminal/1'}})), 'terminal/1')
+  assert.equal(servicePresentation(read({...service, observation: {...service.observation, presentation: 'future/2'}})), undefined)
+  assert.equal(servicePresentation(read({...service, status: 'unknown', observation: {...service.observation, presentation: 'web/1'}})), undefined)
+  assert.throws(() => read({...service, observation: {presentation: {url: 'unexpected'}}}), /presentation/)
+  for (const url of ['javascript:alert(1)', 'file:///workspace/private', 'https://user:password@example.com/'])
+    assert.throws(() => read({...service, observation: {presentation: 'web/1', url}}), /presentation URL/)
+})
+
+test('discovery validates actual presentation declarations and preserves unsupported profiles for explicit feedback', () => {
+  const offer = {root: 'prepared', name: 'editor', title: 'Editor', fallback: 'Edit values', format: 'html', available: true}
+  assert.deepEqual(readInterfaceOffers([offer]), [offer])
+  const {format: _, ...missing} = offer
+  assert.throws(() => readInterfaceOffers([missing]), /offer/)
+  assert.throws(() => readUI({items: [], offers: [missing], pending: []}), /offer/)
+  assert.throws(() => readComponents({contract: 'wrong', packages: [], selections: []}), /contract/)
+  assert.throws(() => readBrowserEvent({type: 'state', active: null, busy: false, model: true, embedded: false, tabs: [], callId: {name: 'browser_tool'}}), /browser/)
+  assert.equal(readBrowserEvent({type: 'state', active: null, busy: false, model: true, embedded: false, tabs: [], callId: 'exact-admitted-call'}).type, 'state')
+})
+
+test('a mount receipt cannot substitute a different publication, revision or executable URL scheme', () => {
+  const source = {surface: 'surface:' + 'a'.repeat(64), revision: 1}
+  const receipt = {...source, title: 'Original form', fallback: 'Read the original form', active: true, current: true,
+    format: 'html', url: 'http://127.0.0.1:8080/scoped-view/'}
+  assert.equal(readResolvedSurface(receipt, source).url, receipt.url)
+  assert.throws(() => readResolvedSurface({...receipt, revision: 2}, source), /publication identity/)
+  assert.throws(() => readResolvedSurface({...receipt, surface: 'surface:' + 'b'.repeat(64)}, source), /publication identity/)
+  assert.throws(() => readResolvedSurface({...receipt, url: 'javascript:alert(1)'}, source), /mount URL/)
+  assert.throws(() => readResolvedSurface({...receipt, url: 'https://user:password@example.com'}, source), /mount URL/)
+})

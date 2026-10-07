@@ -5,12 +5,14 @@ import type {Api} from '../../../shared/api.ts'
 import type {SecretsSnapshot, SecretObservation, SecretStoreObservation} from '../../../../machine/secrets.ts'
 import {validSecretName} from '../../../../machine/secret-names.ts'
 import {useResource} from '../resource.ts'
+import {readSecrets} from '../../../../server/observations.ts'
+
 import {useTheme} from '../theme.tsx'
 import {Button} from './button.tsx'
 import {ConfigurationForm} from './configuration-form.tsx'
 
 export function SecretSettings({api}: {api: Api}) {
-  const snapshot = useResource<SecretsSnapshot>(api, 'secrets', true)
+  const snapshot = useResource(api, 'secrets', true, readSecrets)
   const {color} = useTheme(), [editing, setEditing] = useState<SecretObservation | 'new'>(), [removing, setRemoving] = useState<SecretObservation>()
   const [busy, setBusy] = useState(false), [error, setError] = useState('')
   const data = snapshot.value, entries = data?.entries ?? [], connected = snapshot.connected

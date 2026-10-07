@@ -17,6 +17,7 @@ import {MemoryStore} from '../adapters/stores/memory.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {Host} from '../composition/host.ts'
 import {Api} from '../clients/shared/api.ts'
+import {readAccount} from '../server/account.ts'
 import {profile} from './fixtures/cloud-model.ts'
 import type {ModelProfile} from '@berry/cloud-client/gateway'
 import {modelBindingVersion} from '../machine/models/resource.ts'
@@ -183,7 +184,11 @@ async function fixture(t: {after(fn: () => Promise<void>): void}) {
     ...custody, async replace(...args: Parameters<typeof custody.replace>) {if (state.failWrite) throw new Error('Controlled custody interruption'); return custody.replace(...args)},
   }}
   let component = new CloudAccount(host, record); await component.start()
-  const read = () => component.read(signal()) as Promise<View>
+  const read = async () => {
+    const value = JSON.parse(JSON.stringify(await component.read(signal())))
+    readAccount(value)
+    return value as View
+  }
   const send = (input: Json) => component.send(input, signal()) as Promise<View>
   const login = () => send({action: 'signin', email: 'fixture@example.invalid', password: 'controlled-password'})
   const reopen = async () => {await component.close(); component = new CloudAccount(host, record); await component.start(); return read()}

@@ -2,7 +2,8 @@ import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Api, ApiError, TransportError } from '../clients/shared/api.ts'
-import { Conversation, type Storage } from '../clients/app/src/conversation.ts'
+import { Client } from '../clients/app/src/client.ts'
+import type {Storage} from '../clients/app/src/client-storage.ts'
 import { Host } from '../composition/host.ts'
 import {Agents} from '../machine/agents.ts'
 import { History } from '../machine/history/history.ts'
@@ -112,7 +113,7 @@ async function fixture(t: TestContext, request: typeof fetch = fetch, program: B
   const storage: Storage = { read: async key => values.get(key) ?? null, write: async (key, value) => { values.set(key, value) } }
   let identity = 0
   const create = () => {
-    const conversation = new Conversation(new Api({ url, token }, request), storage, () => `message-${++identity}`)
+    const conversation = new Client(new Api({ url, token }, request), storage, () => `message-${++identity}`)
     t.after(() => conversation.close())
     return conversation
   }
@@ -120,36 +121,59 @@ async function fixture(t: TestContext, request: typeof fetch = fetch, program: B
   return { machine, id, values, create, url }
 }
 
+test('client captures draft values before asynchronous storage and exposes immutable observations', async t => {
+  const f = await fixture(t), client = f.create()
+  await client.connect()
+  const attachment = {mediaType: 'image/png', raw: 'YWJj', filename: 'original.png'}
+  const draft = {text: 'Original input', attachments: [attachment]}
+  const saving = client.conversation!.edit(draft)
+  draft.text = 'Changed outside the owner'
+  attachment.filename = 'changed.png'
+  draft.attachments.length = 0
+  await saving
+  assert.equal(client.conversation!.snapshot().draft.text, 'Original input')
+  assert.equal((client.conversation!.snapshot().draft.attachments[0] as typeof attachment).filename, 'original.png')
+  assert.ok(Object.isFrozen(client.snapshot()))
+  assert.ok(Object.isFrozen(client.conversation!.snapshot().draft.attachments))
+  assert.ok(Object.isFrozen(client.snapshot().instances))
+  await client.conversation!.send()
+  await until(() => client.conversation!.snapshot().messages.length === 2)
+  const input = client.conversation!.snapshot().messages[0]!.content as {parts: {text?: string; filename?: string}[]}
+  assert.equal(input.parts[0]!.text, 'Original input')
+  assert.equal(input.parts[1]!.filename, 'original.png')
+  assert.ok(Object.isFrozen(input.parts[1]))
+})
+
 test('client replays media and complete answers after reconnect without duplicating streamed text or losing a draft', async t => {
   const f = await fixture(t)
   const client = f.create()
   await client.connect()
-  await client.edit({ text: 'Inspect this', attachments: [{ mediaType: 'image/png', raw: 'YWJj', filename: 'sample.png' }] })
-  await client.send()
-  await until(() => client.snapshot().messages.length === 2)
-  assert.equal(client.snapshot().preview, '')
-  assert.equal(client.snapshot().messages[1]!.content, 'Complete answer')
-  const messages = client.snapshot().messages
-  await client.edit({ text: 'Keep this draft', attachments: [] })
+  await client.conversation!.edit({ text: 'Inspect this', attachments: [{ mediaType: 'image/png', raw: 'YWJj', filename: 'sample.png' }] })
+  await client.conversation!.send()
+  await until(() => client.conversation!.snapshot().messages.length === 2)
+  assert.equal(client.conversation!.snapshot().preview, '')
+  assert.equal(client.conversation!.snapshot().messages[1]!.content, 'Complete answer')
+  const messages = client.conversation!.snapshot().messages
+  await client.conversation!.edit({ text: 'Keep this draft', attachments: [] })
   client.close()
   const reopened = f.create()
   await reopened.connect()
-  await until(() => reopened.snapshot().messages.length === 2)
-  assert.deepEqual(reopened.snapshot().messages, messages)
-  assert.equal(reopened.snapshot().draft.text, 'Keep this draft')
+  await until(() => reopened.conversation!.snapshot().messages.length === 2)
+  assert.deepEqual(reopened.conversation!.snapshot().messages, messages)
+  assert.equal(reopened.conversation!.snapshot().draft.text, 'Keep this draft')
   assert.equal(f.machine.executions.length, 1)
-  await reopened.cancel()
+  await reopened.conversation!.cancel()
   await until(() => reopened.snapshot().execution?.outcome?.status === 'cancelled')
-  await reopened.send()
+  await reopened.conversation!.send()
   assert.notEqual(reopened.snapshot().executionId, f.id)
-  await until(() => reopened.snapshot().messages.length === 4)
-  assert.deepEqual(reopened.snapshot().messages.slice(0, 2), messages)
+  await until(() => reopened.conversation!.snapshot().messages.length === 4)
+  assert.deepEqual(reopened.conversation!.snapshot().messages.slice(0, 2), messages)
   const resumed = reopened.snapshot().executionId!
   assert.equal(f.machine.inspect(resumed).previousExecutionId, f.id)
   reopened.close()
   const again = f.create()
   await again.connect()
-  await until(() => again.snapshot().messages.length === 4)
+  await until(() => again.conversation!.snapshot().messages.length === 4)
   assert.equal(again.snapshot().executionId, resumed)
   assert.equal(f.machine.executions.length, 2)
 })
@@ -162,18 +186,18 @@ test('stopping a stream retains its visible text through continuation and replay
   })}
   const f = await fixture(t, fetch, program), client = f.create()
   await client.connect()
-  await client.edit({text:'Start', attachments:[]}); await client.send()
-  await until(() => client.snapshot().preview === 'Already visible text.')
-  await client.cancel()
-  await until(() => client.snapshot().messages.some(message => message.content === 'Already visible text.'))
-  assert.equal(client.snapshot().preview, '')
-  await client.edit({text:'Continue', attachments:[]}); await client.send()
-  await until(() => client.snapshot().messages.length === 4)
-  assert.deepEqual(client.snapshot().messages.map(message => message.content), ['Start','Already visible text.','Continue','Later answer.'])
-  const messages = client.snapshot().messages
+  await client.conversation!.edit({text:'Start', attachments:[]}); await client.conversation!.send()
+  await until(() => client.conversation!.snapshot().preview === 'Already visible text.')
+  await client.conversation!.cancel()
+  await until(() => client.conversation!.snapshot().messages.some(message => message.content === 'Already visible text.'))
+  assert.equal(client.conversation!.snapshot().preview, '')
+  await client.conversation!.edit({text:'Continue', attachments:[]}); await client.conversation!.send()
+  await until(() => client.conversation!.snapshot().messages.length === 4)
+  assert.deepEqual(client.conversation!.snapshot().messages.map(message => message.content), ['Start','Already visible text.','Continue','Later answer.'])
+  const messages = client.conversation!.snapshot().messages
   client.close()
   const restored = f.create(); await restored.connect()
-  assert.deepEqual(restored.snapshot().messages, messages)
+  assert.deepEqual(restored.conversation!.snapshot().messages, messages)
 })
 
 test('lost input acknowledgement keeps one identity across retry and authoritative replay clears pending delivery', async t => {
@@ -192,15 +216,15 @@ test('lost input acknowledgement keeps one identity across retry and authoritati
   }
   const f = await fixture(t, request), client = f.create()
   await client.connect()
-  await client.edit({ text: 'Send once', attachments: [] })
-  await client.send()
-  assert.ok(client.snapshot().pending)
-  await client.send()
+  await client.conversation!.edit({ text: 'Send once', attachments: [] })
+  await client.conversation!.send()
+  assert.ok(client.conversation!.snapshot().pending)
+  await client.conversation!.send()
   assert.deepEqual(sent, ['message-1', 'message-1'])
   streams = true
   await client.connect()
-  await until(() => client.snapshot().messages.length === 2)
-  assert.equal(client.snapshot().pending, undefined)
+  await until(() => client.conversation!.snapshot().messages.length === 2)
+  assert.equal(client.conversation!.snapshot().pending, undefined)
   assert.equal((await f.machine.read(f.id)).records.filter(record => record.direction === 'input').length, 1)
 })
 
@@ -211,19 +235,19 @@ test('terminal replay returns an unaccepted message to the draft and next send c
     pending: { id: 'never-accepted', content: 'Unsent message' } }))
   const client = f.create()
   await client.connect()
-  await until(() => client.snapshot().pending === undefined)
-  assert.equal(client.snapshot().draft.text, 'Unsent message\nNew draft')
-  await client.send()
+  await until(() => client.conversation!.snapshot().pending === undefined)
+  assert.equal(client.conversation!.snapshot().draft.text, 'Unsent message\nNew draft')
+  await client.conversation!.send()
   assert.notEqual(client.snapshot().executionId, f.id)
-  await until(() => client.snapshot().messages.length === 2)
-  assert.equal(client.snapshot().messages[0]!.content, 'Unsent message\nNew draft')
+  await until(() => client.conversation!.snapshot().messages.length === 2)
+  assert.equal(client.conversation!.snapshot().messages[0]!.content, 'Unsent message\nNew draft')
 })
 
 test('closing a client during storage prevents the delayed send from reaching the machine', async t => {
   const f = await fixture(t), client = f.create()
   await client.connect()
-  await client.edit({ text: 'Do not dispatch after close', attachments: [] })
-  const sent = client.send()
+  await client.conversation!.edit({ text: 'Do not dispatch after close', attachments: [] })
+  const sent = client.conversation!.send()
   client.close()
   await sent
   assert.equal((await f.machine.read(f.id)).records.filter(record => record.direction === 'input').length, 0)
@@ -248,20 +272,21 @@ test('observation recovers after more than three failures without clearing the c
   }
   const f = await fixture(t, request), client = f.create()
   await client.connect()
-  await client.edit({ text: 'First message', attachments: [] })
-  await client.send()
-  await until(() => client.snapshot().messages.length === 2)
-  const messages = client.snapshot().messages
-  await client.edit({ text: 'Keep this draft', attachments: [] })
-  const observed: ReturnType<Conversation['snapshot']>[] = []
-  client.subscribe(() => observed.push(client.snapshot()))
+  await client.conversation!.edit({ text: 'First message', attachments: [] })
+  await client.conversation!.send()
+  await until(() => client.conversation!.snapshot().messages.length === 2)
+  const messages = client.conversation!.snapshot().messages
+  await client.conversation!.edit({ text: 'Keep this draft', attachments: [] })
+  const conversation = client.conversation!
+  const observed: ReturnType<typeof conversation.snapshot>[] = []
+  conversation.subscribe(() => observed.push(conversation.snapshot()))
   remaining = 3
   stream!.abort()
-  await until(() => client.snapshot().status === 'connecting')
+  await until(() => conversation.snapshot().status === 'connecting')
   await f.machine.send(f.id, { id: 'accepted-while-disconnected', content: 'Recorded during the outage' })
-  await until(() => attempts === 5 && client.snapshot().status === 'connected' && client.snapshot().messages.length === 4, 12_000)
+  await until(() => attempts === 5 && conversation.snapshot().status === 'connected' && conversation.snapshot().messages.length === 4, 12_000)
   assert.ok(observed.every(state => !state.error && state.messages.length >= 2 && state.draft.text === 'Keep this draft'))
-  assert.deepEqual(client.snapshot().messages.slice(0, 2), messages)
+  assert.deepEqual(client.conversation!.snapshot().messages.slice(0, 2), messages)
   assert.ok(cursors.slice(1).every(cursor => cursor === 3), 'Recovery must start at the last applied cursor')
   assert.equal(f.machine.executions.length, 1)
   assert.equal((await f.machine.read(f.id)).records.filter(record => record.direction === 'input').length, 2)
@@ -269,7 +294,7 @@ test('observation recovers after more than three failures without clearing the c
   for (let cycle = 0; cycle < 4; cycle++) {
     const before = attempts
     stream!.abort()
-    await until(() => attempts === before + 1 && client.snapshot().status === 'connected')
+    await until(() => attempts === before + 1 && conversation.snapshot().status === 'connected')
   }
   assert.ok(observed.every(state => !state.error && state.status !== 'offline'))
 })
@@ -295,24 +320,24 @@ test('wake-up replaces a stalled stream without cancelling a pending send or los
   }
   const f = await fixture(t, request), client = f.create()
   await client.connect()
-  await client.edit({ text: 'Send once', attachments: [] })
-  const pending = client.send()
+  await client.conversation!.edit({ text: 'Send once', attachments: [] })
+  const pending = client.conversation!.send()
   await until(() => sending)
-  await client.edit({ text: 'Still editing', attachments: [] })
+  await client.conversation!.edit({ text: 'Still editing', attachments: [] })
   stalled = false
   client.refresh()
   client.refresh()
   await until(() => signals.length === 3)
   assert.ok(signals.slice(0, -1).every(signal => signal.aborted))
   assert.equal(signals.at(-1)!.aborted, false)
-  assert.equal(client.snapshot().sending, true)
-  assert.equal(client.snapshot().draft.text, 'Still editing')
+  assert.equal(client.conversation!.snapshot().sending, true)
+  assert.equal(client.conversation!.snapshot().draft.text, 'Still editing')
   release()
   await pending
-  await until(() => client.snapshot().messages.length === 2)
+  await until(() => client.conversation!.snapshot().messages.length === 2)
   assert.deepEqual(sent, ['message-1'])
-  assert.equal(client.snapshot().pending, undefined)
-  assert.equal(client.snapshot().draft.text, 'Still editing')
+  assert.equal(client.conversation!.snapshot().pending, undefined)
+  assert.equal(client.conversation!.snapshot().draft.text, 'Still editing')
   client.close()
   client.refresh()
   assert.ok(signals.every(signal => signal.aborted))
@@ -357,8 +382,8 @@ test('authentication and malformed streams require attention instead of endless 
     }
     const f = await fixture(t, request), client = f.create()
     await client.connect()
-    await until(() => client.snapshot().status === 'offline')
-    assert.match(client.snapshot().error!, status === 401 ? /Access denied/ : /skipped/)
+    await until(() => client.conversation!.snapshot().status === 'offline')
+    assert.match(client.conversation!.snapshot().error!, status === 401 ? /Access denied/ : /skipped/)
     client.refresh()
     await delay(600)
     assert.equal(attempts, 1)
@@ -377,18 +402,18 @@ test('only newly observed presentations can open once; history, reconnect and vi
   await client.connect()
   // Wait for the initial subscription page, which is replay rather than fresh work.
   await delay(30)
-  await client.edit({text:'Show a form',attachments:[]});await client.send()
+  await client.conversation!.edit({text:'Show a form',attachments:[]});await client.conversation!.send()
   const isPresentation=(m:{content:Json})=>typeof m.content==='object' && m.content!==null && 'presentation' in m.content
-  await until(()=>client.snapshot().messages.some(isPresentation))
-  const id=client.snapshot().messages.find(isPresentation)!.id
-  assert.equal(client.snapshot().preview,'Visible unfinished answer')
-  assert.equal(client.claimPresentation(id,0),true)
-  assert.equal(client.claimPresentation(id,0),false,'Closing or remounting does not reopen the view')
+  await until(()=>client.conversation!.snapshot().messages.some(isPresentation))
+  const id=client.conversation!.snapshot().messages.find(isPresentation)!.id
+  assert.equal(client.conversation!.snapshot().preview,'Visible unfinished answer')
+  assert.equal(client.conversation!.claimPresentation(id,0),true)
+  assert.equal(client.conversation!.claimPresentation(id,0),false,'Closing or remounting does not reopen the view')
   client.close()
   const reopened=f.create();await reopened.connect()
-  assert.equal(reopened.claimPresentation(id,0),false)
-  assert.deepEqual(reopened.snapshot().messages.find(m=>m.id===id)?.content,{presentation:[source]})
-  await reopened.cancel()
+  assert.equal(reopened.conversation!.claimPresentation(id,0),false)
+  assert.deepEqual(reopened.conversation!.snapshot().messages.find(m=>m.id===id)?.content,{presentation:[source]})
+  await reopened.conversation!.cancel()
 })
 
 test('a completed structured response consolidates its streamed fragments into one presentation', async t => {
@@ -400,11 +425,11 @@ test('a completed structured response consolidates its streamed fragments into o
     ])})}
   const f=await fixture(t,fetch,program),client=f.create()
   await client.connect()
-  await client.edit({text:'Show a form',attachments:[]});await client.send()
-  await until(()=>client.snapshot().messages.length===2)
-  assert.equal(client.snapshot().preview,'')
-  assert.deepEqual(client.snapshot().messages[1]!.content,content)
-  await client.cancel()
+  await client.conversation!.edit({text:'Show a form',attachments:[]});await client.conversation!.send()
+  await until(()=>client.conversation!.snapshot().messages.length===2)
+  assert.equal(client.conversation!.snapshot().preview,'')
+  assert.deepEqual(client.conversation!.snapshot().messages[1]!.content,content)
+  await client.conversation!.cancel()
 })
 
 // The builder's lines reach the user through the conversation's port as the
@@ -430,32 +455,32 @@ test('lines of connected work group into one progress message beside the assista
   } }
   const f = await fixture(t, fetch, program, [worker]), client = f.create()
   await client.connect()
-  await client.edit({ text: 'Build it', attachments: [] }); await client.send()
-  await until(() => client.snapshot().messages.length === 3)
-  const [, progress, answer] = client.snapshot().messages
+  await client.conversation!.edit({ text: 'Build it', attachments: [] }); await client.conversation!.send()
+  await until(() => client.conversation!.snapshot().messages.length === 3)
+  const [, progress, answer] = client.conversation!.snapshot().messages
   assert.deepEqual({ role: progress!.role, content: progress!.content }, { role: 'progress', content: ['Checking the workspace.', 'Building the candidate.'] }, 'A verbatim repeat is shown once; surrounding whitespace is not part of a line and an empty line is not shown')
   assert.deepEqual({ role: answer!.role, content: answer!.content }, { role: 'assistant', content: 'Complete answer' })
-  assert.equal(client.snapshot().preview, '')
+  assert.equal(client.conversation!.snapshot().preview, '')
   // Replay after reconnect groups the same lines again, once.
   const again = f.create()
   await again.connect()
-  await until(() => again.snapshot().messages.length === 3)
-  assert.deepEqual(again.snapshot().messages.map(message => message.role), ['user', 'progress', 'assistant'])
-  await client.cancel()
+  await until(() => again.conversation!.snapshot().messages.length === 3)
+  assert.deepEqual(again.conversation!.snapshot().messages.map(message => message.role), ['user', 'progress', 'assistant'])
+  await client.conversation!.cancel()
 })
 
 test('a continuation started by another client follows the selected instance without sending its draft', async t => {
   const f=await fixture(t),client=f.create()
   await client.connect()
-  await client.edit({text:'Keep my unsent draft',attachments:[]})
+  await client.conversation!.edit({text:'Keep my unsent draft',attachments:[]})
   await f.machine.cancel(f.id)
   const receipt=await f.machine.sendInstance(f.id,{id:'external-answer',content:'Selected Detailed'},
     {calls:4,steps:32,concurrency:2,deadline:Date.now()+60000})
   await client.refreshAgents()
-  await until(()=>client.snapshot().messages.length===2)
+  await until(()=>client.conversation!.snapshot().messages.length===2)
   assert.equal(client.snapshot().executionId,receipt.executionId)
   assert.equal(client.snapshot().instanceId,f.id)
-  assert.equal(client.snapshot().draft.text,'Keep my unsent draft')
-  assert.equal(client.snapshot().messages[0]!.content,'Selected Detailed')
+  assert.equal(client.conversation!.snapshot().draft.text,'Keep my unsent draft')
+  assert.equal(client.conversation!.snapshot().messages[0]!.content,'Selected Detailed')
   assert.equal(f.machine.executions.length,2)
 })

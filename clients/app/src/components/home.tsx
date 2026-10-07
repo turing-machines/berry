@@ -1,5 +1,5 @@
 import {ActivityIndicator, Text, View} from 'react-native'
-import type {Snapshot} from '../conversation.ts'
+import type {Snapshot} from '../client.ts'
 import type {PendingAgent} from '../../../shared/api.ts'
 import {useTheme} from '../theme.tsx'
 import {Button} from './button.tsx'
