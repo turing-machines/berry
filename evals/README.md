@@ -44,7 +44,7 @@ both Histories. Initial enrollment, CA trust and supplier output are controlled.
 This is neither public deployment, customer custody/provisioning, live inference,
 general Internet egress nor a packaged client or density acceptance.
 
-`cloud-host-relay` version 1 composes the private Cloud relay, local authenticated
+`cloud-host-relay` version 2 composes the private Cloud relay, local authenticated
 edge, two ordinary gVisor machines and actual isolated Fleet/session rows. In a frozen Cloud copy,
 run `node scripts/test.ts --host-relay` with `BERRY_CLOUD_HOST_INPUT` naming the
 reviewed SSH paths, private machine image, public volume helper and an unused
@@ -55,11 +55,16 @@ The bounded fixture retains its private database and remote roots; the grader
 requires cross-account refusal, continued SSE, actual session revocation,
 control-loss fencing, retained original History and independent physical cleanup.
 Actual Auth signup, controlled in-memory verification delivery and sign-in issue
-the signed test sessions. Readiness is an explicit operator fixture. The transport
+the signed test sessions. The actual remote coordinator probes each original API
+and publishes initial readiness through mTLS; the grader requires those exact
+authenticated publications. The transport
 uses pinned SSH connections and private TLS; this is not public ingress deployment,
-real email, shared client UX, automatic readiness publication, provider egress or
+real email, shared client UX, ongoing API health, provider egress or
 density acceptance. Prepare the fixture after the shared evaluation resource is
 available; its finite waiting lifetime does not renew while another trial runs.
+The witness kills its original coordinator before removing control contact, so
+the independent host expiry process must stop both runtimes without coordinator
+cleanup. The original disks remain retained and detached.
 
 `cloud-private-network` grades two separate ordinary machines on the published
 private gVisor host network profile. Its explicit input pins a preloaded machine
