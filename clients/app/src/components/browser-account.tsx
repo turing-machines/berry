@@ -14,8 +14,8 @@ export function BrowserAccountView({environment, connect, open}: {environment: E
   const owner = useRef<BrowserAccount | undefined>(undefined)
   const [state, setState] = useState<BrowserAccountSnapshot>()
   const selected = environment.browserAccount!
-  const [recovery, setRecovery] = useState(selected.recovery)
-  const finishRecovery = () => {if (recovery) recovery.token = null; setRecovery(undefined)}
+  const [recovery, setRecovery] = useState(selected.recovery?.finished ? undefined : selected.recovery)
+  const finishRecovery = () => {if (recovery) {recovery.token = null; recovery.finished = true} setRecovery(undefined)}
   useEffect(() => {
     const account = new BrowserAccount(selected.origin, selected.returnOrigin, environment.storage, environment.request)
     owner.current = account; setState(account.snapshot())

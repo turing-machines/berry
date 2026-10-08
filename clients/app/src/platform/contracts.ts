@@ -19,7 +19,7 @@ export type Presentation = Readonly<{
 }>
 
 export interface Environment {
-  browserAccount?: Readonly<{origin: string; returnOrigin: string; recovery?: {token: string | null}}>
+  browserAccount?: Readonly<{origin: string; returnOrigin: string; recovery?: {token: string | null; finished?: true}}>
   ready?(): Promise<void>
   request: typeof fetch
   identity(): string
