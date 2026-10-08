@@ -1,0 +1,131 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {randomUUID} from 'node:crypto'
+import {BrowserAccount} from '../clients/app/src/browser-account.ts'
+
+const cloud = 'https://account.example.test', web = 'https://app.example.test'
+function fixture() {
+  const stored = new Map<string, string>(), requests: {path: string; method: string; data: unknown; session: string | null}[] = []
+  const id = randomUUID(), sessionId = randomUUID(), secret = 'must-never-be-stored-or-published', price = 'price_fixture'
+  let signedIn = false, lost = false, changed = false, lostSignout = false
+  const storage = {read: async (key: string) => stored.get(key) ?? null, write: async (key: string, value: string) => {stored.set(key, value)}}
+  const request = (async (url, init) => {
+    const path = new URL(String(url)).pathname, method = init?.method ?? 'GET', headers = new Headers(init?.headers)
+    assert.equal(init?.credentials, 'include'); assert.equal(init?.redirect, 'error'); assert.equal(headers.has('authorization'), false)
+    const data = init?.body ? JSON.parse(String(init.body)) : undefined
+    requests.push({path, method, data, session: headers.get('x-berry-session-id')})
+    if (path === '/api/auth/get-session') return Response.json(signedIn ? {user: {id, name: 'Person', email: 'person@example.test', emailVerified: true},
+      session: {id: sessionId, expiresAt: new Date(Date.now() + 3600000).toISOString(), token: secret}} : null)
+    if (path === '/api/auth/sign-in/email') {signedIn = true; return Response.json({token: secret})}
+    if (path === '/api/auth/sign-up/email' || path === '/api/auth/send-verification-email' || path === '/api/auth/request-password-reset') return Response.json({success: true})
+    if (path === '/api/auth/reset-password') {signedIn = false; return Response.json({status: true})}
+    assert.equal(headers.get('x-berry-session-id'), sessionId)
+    if (changed) return Response.json({error: 'session changed'}, {status: 401})
+    if (path === '/api/auth/sign-out') {if (lostSignout) throw new TypeError('unknown signout'); signedIn = false; return Response.json({success: true})}
+    if (path === '/api/account') return Response.json({account: {id}, quotas: [], periods: []})
+    if (path === '/api/catalog') return Response.json({offers: [], meters: {}, checkout: [], next: null})
+    if (path === '/api/billing') return Response.json({purchases: [], mode: 'test', embedded: true})
+    if (path === '/api/billing/checkouts') {if (lost) throw new TypeError('unknown effect'); return Response.json({id: data.id})}
+    if (path === '/api/hosting') return Response.json({profile: null})
+    if (path === '/api/machines') return Response.json([])
+    if (path === '/api/auth/update-user') return Response.json({success: true})
+    throw new Error('Unexpected route: ' + path)
+  }) as typeof fetch
+  const account = new BrowserAccount(cloud, web, storage, request)
+  return {account, storage, stored, requests, id, secret, price, request, setLost: () => {lost = true}, setChanged: () => {changed = true}, setLostSignout: (value: boolean) => {lostSignout = value}}
+}
+const signin = (account: BrowserAccount) => account.act({action: 'signin', email: 'person@example.test', password: 'isolated-password'})
+
+test('browser uses cookie custody and existing account data without creating a machine', async t => {
+  const f = fixture(); t.after(() => f.account.close())
+  await f.account.act({action: 'session'})
+  assert.equal(f.account.snapshot().value.phase, 'signed-out')
+  await signin(f.account)
+  assert.equal(f.account.snapshot().authenticated, true)
+  assert.equal(f.account.snapshot().value.access, null, 'A browser account is not machine authorization')
+  assert.equal(f.account.snapshot().value.machineId, undefined)
+  await f.account.act({action: 'machines-refresh'})
+  assert.equal(f.account.snapshot().value.hosting?.fresh, true)
+  assert.equal(f.account.snapshot().value.hosting?.data?.profile, null)
+  const observed = f.account.snapshot().value.hosting?.data
+  await f.account.act({action: 'refresh'})
+  assert.deepEqual(f.account.snapshot().value.hosting?.data, observed)
+  assert.equal(f.account.snapshot().value.hosting?.fresh, false, 'Account refresh retains but does not requalify machine observations')
+  assert.ok(f.requests.every(r => r.method === 'GET' || r.path === '/api/auth/sign-in/email'))
+  assert.ok(!JSON.stringify(f.account.snapshot()).includes(f.secret))
+  assert.ok([...f.stored.values()].every(value => value === 'null'))
+  await f.account.act({action: 'disconnect'})
+  assert.equal(f.account.snapshot().authenticated, false)
+  assert.equal(f.account.snapshot().value.phase, 'signed-out')
+})
+
+test('lost purchase retains its original account-scoped intent across reload and observation never replays it', async t => {
+  const f = fixture(); t.after(() => f.account.close()); await signin(f.account)
+  const id = randomUUID(); f.setLost()
+  await f.account.act({action: 'checkout', id, priceId: f.price})
+  assert.deepEqual(f.account.snapshot().value.pendingPurchase, {id, priceId: f.price})
+  const second = new BrowserAccount(cloud, web, f.storage, f.request); t.after(() => second.close())
+  await second.act({action: 'session'})
+  assert.deepEqual(second.snapshot().value.pendingPurchase, {id, priceId: f.price})
+  await second.act({action: 'checkout', id: randomUUID(), priceId: f.price})
+  assert.equal(f.requests.filter(r => r.path === '/api/billing/checkouts').length, 1)
+  await second.act({action: 'checkout', id, priceId: f.price})
+  assert.equal(f.requests.filter(r => r.path === '/api/billing/checkouts').length, 2)
+  assert.ok([...f.stored.values()].every(value => !value.includes(f.secret) && !value.includes('isolated-password')))
+})
+
+test('changed ambient session refuses the original action and closes account entry', async t => {
+  const f = fixture(); t.after(() => f.account.close()); await signin(f.account)
+  f.setChanged(); await f.account.act({action: 'profile', name: 'New name'})
+  assert.equal(f.account.snapshot().authenticated, false)
+  assert.equal(f.account.snapshot().value.phase, 'expired')
+  assert.equal(f.requests.filter(r => r.path === '/api/auth/update-user').length, 1)
+})
+
+test('closing the browser owner fences a late observation', async () => {
+  let finish!: (value: Response) => void
+  const request = (() => new Promise<Response>(resolve => {finish = resolve})) as typeof fetch
+  const account = new BrowserAccount(cloud, web, {read: async () => null, write: async () => {}}, request)
+  const pending = account.act({action: 'session'})
+  await new Promise(resolve => setImmediate(resolve)); account.close()
+  finish(Response.json(null)); await pending
+  assert.equal(account.snapshot().authenticated, false)
+  assert.equal(account.snapshot().value.phase, 'saved')
+})
+
+test('verification and recovery use the common routes without claiming sign-in or machine allocation', async t => {
+  const f = fixture(); t.after(() => f.account.close()); await f.account.act({action: 'session'})
+  for (const action of ['signup', 'verify', 'reset']) {
+    await f.account.act({action, email: 'person@example.test', password: 'isolated-password', name: 'Person'})
+    assert.equal(f.account.snapshot().authenticated, false)
+    assert.equal(f.account.snapshot().value.feedback, 'success')
+  }
+  assert.deepEqual(f.requests[1]!.data, {email: 'person@example.test', name: 'Person', password: 'isolated-password', callbackURL: web})
+  assert.ok([...f.stored.values()].every(value => value === 'null'))
+})
+
+
+test('uncertain logout keeps account hidden across reload; only explicit retry completes the original signout', async t => {
+  const f = fixture(); t.after(() => f.account.close()); await signin(f.account); f.setLostSignout(true)
+  await f.account.act({action: 'disconnect'})
+  assert.equal(f.account.snapshot().authenticated, false)
+  const next = new BrowserAccount(cloud, web, f.storage, f.request); t.after(() => next.close())
+  await next.act({action: 'session'})
+  assert.equal(next.snapshot().signingOut, true); assert.equal(next.snapshot().authenticated, false)
+  assert.equal(f.requests.filter(r => r.path === '/api/auth/sign-out').length, 1)
+  f.setLostSignout(false); await next.act({action: 'disconnect'})
+  assert.equal(next.snapshot().value.phase, 'signed-out'); assert.equal(next.snapshot().signingOut, false)
+})
+
+test('password recovery never retains token or password, grants no machine and sends only an explicit reset', async t => {
+  const f = fixture(); t.after(() => f.account.close())
+  await f.account.act({action: 'session'})
+  await f.account.act({action: 'reset-password', token: 'isolated-token', password: 'replacement-password'})
+  assert.equal(f.account.snapshot().authenticated, false)
+  assert.equal(f.account.snapshot().value.feedback, 'success')
+  assert.equal(f.requests.filter(r => r.path === '/api/auth/reset-password').length, 1)
+  const kept = JSON.stringify({stored: [...f.stored], state: f.account.snapshot()})
+  assert.ok(!kept.includes('isolated-token') && !kept.includes('replacement-password'))
+  await f.account.act({action: 'refresh'})
+  assert.equal(f.requests.filter(r => r.path === '/api/auth/reset-password').length, 1)
+})

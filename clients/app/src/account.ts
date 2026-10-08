@@ -39,8 +39,8 @@ export function useAccount(api: Api, enabled: boolean) {
     const timer = setTimeout(() => {polling.current.attempts++; void act({action: 'refresh'})}, 5000)
     return () => clearTimeout(timer)
   }, [enabled, observation.connected, value?.phase, value?.verifiedAt, act])
-  return {...observation, act, error: error || observation.error, working, signingOut,
+  return {...observation, scope: 'machine' as const, act, error: error || observation.error, working, signingOut,
     authenticated: enabled && !signingOut && !!value?.access && value.access.until > Date.now(),
     disabled: working || !observation.connected || !!value?.busy}
 }
-export type AccountController = ReturnType<typeof useAccount>
+export type AccountController = Omit<ReturnType<typeof useAccount>, 'scope'> & {scope: 'machine' | 'browser'}

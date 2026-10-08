@@ -19,8 +19,8 @@ function price(offer: Offer['offer']) {
 }
 
 /** One account screen for all clients. The authenticated transport owns sessions. */
-export function CloudAccount({account, environment, apply, openHosted}: {account: AccountController; environment: Pick<Environment, 'identity'>;
-  apply?(): Promise<void>; secrets(): void; openHosted?(id: string): Promise<void>}) {
+export function CloudAccount({account, environment, apply, openHosted, connect}: {account: AccountController; environment: Pick<Environment, 'identity'>;
+  apply?(): Promise<void>; secrets?(): void; openHosted?(id: string): Promise<void>; connect?(): void}) {
   const {color} = useTheme(), {value, act, disabled} = account
   const connected = value?.phase === 'connected'
   const [name, setName] = useState(''), [error, setError] = useState(''), [payment, setPayment] = useState<PaymentDetails>()
@@ -34,7 +34,7 @@ export function CloudAccount({account, environment, apply, openHosted}: {account
       autoComplete="name" editable={!disabled} maxLength={128}
       style={{padding: 12, borderWidth: 1, borderColor: color.border, borderRadius: 10, color: color.ink, backgroundColor: color.surface}} />
   </View>
-  return <AccountSettings account={account} apply={apply}><ScrollView style={{flex: 1}} keyboardShouldPersistTaps="handled" contentContainerStyle={{padding: 24, paddingTop: 56, alignItems: 'center'}}>
+  return <AccountSettings account={account} apply={apply} connect={connect}><ScrollView style={{flex: 1}} keyboardShouldPersistTaps="handled" contentContainerStyle={{padding: 24, paddingTop: 56, alignItems: 'center'}}>
     <View style={{gap: 20, maxWidth: 680, width: '100%'}}>
     <Text accessibilityRole="header" style={{color: color.ink, fontSize: 24, fontWeight: '600'}}>Berry Account</Text>
     <Text style={{color: color.secondary}}>Your profile, plan and usage, in one place.</Text>
@@ -50,7 +50,7 @@ export function CloudAccount({account, environment, apply, openHosted}: {account
         <Text selectable style={{color: color.secondary}}>{value.profile?.email ?? value.email}</Text>
         {field('Profile name', name, setName)}
         <Button label="Save profile" disabled={disabled || name === value.profile?.name} onPress={() => {void act({action: 'profile', name})}} />
-        <AccountMail account={account} identity={environment.identity} />
+        {account.scope === 'machine' && <AccountMail account={account} identity={environment.identity} />}
       <AccountMachines account={account} identity={environment.identity} {...(openHosted ? {openHosted} : {})} />
         <Text accessibilityRole="header" style={{color: color.ink, fontSize: 20, fontWeight: '600'}}>Usage</Text>
         {!value.quotas?.length && <Text style={{color: color.secondary}}>No active allowance yet. Refresh or check your plan below.</Text>}
@@ -84,7 +84,7 @@ export function CloudAccount({account, environment, apply, openHosted}: {account
           {purchase.blocking && !['complete', 'manual'].includes(purchase.phase) && !purchase.cancelRequested && <Button label="Cancel purchase" disabled={disabled} onPress={() => {setPayment(undefined); void act({action: 'cancel-checkout', id: purchase.id})}} />}
         </View>)}
         {!!payment && <><Payment details={payment} complete={() => {setPayment(undefined); void act({action: 'refresh'})}} /><Button label="Close payment" onPress={() => setPayment(undefined)} /></>}
-        <Details label="Connection details">
+        {account.scope === 'machine' && <Details label="Connection details">
         {!!value.verifiedAt && <Text style={{color: color.secondary}}>Last verified: {new Date(value.verifiedAt).toLocaleString()}</Text>}
         {!!value.models?.reopenRequired && !!apply && <>
           <Text style={{color: color.secondary}}>Allow this machine to use the {value.models.available} available Berry Cloud models for new work using your account allowance. Existing conversations keep their original connections.</Text>
@@ -98,7 +98,7 @@ export function CloudAccount({account, environment, apply, openHosted}: {account
         </>}
         <Button label="Refresh available models" disabled={disabled} onPress={() => {void act({action: 'models'})}} />
         <Button label="Renew machine access" disabled={disabled} onPress={() => {void act({action: 'rotate'})}} />
-        </Details>
+        </Details>}
       </>}
       {value.phase !== 'signed-out' && <Button label="Sign out" disabled={disabled} onPress={() => {setPayment(undefined); void act({action: 'disconnect'})}} />}
     </>}

@@ -11,6 +11,7 @@ import { Workspace } from './src/components/workspace.tsx'
 import { Button } from './src/components/button.tsx'
 import { Startup } from './src/components/startup.tsx'
 import {AccountGate} from './src/components/account-gate.tsx'
+import {BrowserAccountView} from './src/components/browser-account.tsx'
 import {useAccount, type AccountController} from './src/account.ts'
 import type {Destination} from '../shared/destination.ts'
 
@@ -120,6 +121,7 @@ function ClientView() {
   const [starting, setStarting] = useState(false)
   const [startup, setStartup] = useState<StartupState>()
   const [localFailure, setLocalFailure] = useState(false)
+  const [manual, setManual] = useState(false)
   const target = environment.presentation.initial
   useEffect(() => environment.local?.onStartup(setStartup), [])
   const connect = async (settings: Connection) => {
@@ -132,7 +134,7 @@ function ClientView() {
   }
   useEffect(() => {
     let live = true
-    void Promise.resolve(environment.ready?.()).then(() => environment.connection()).then(async settings => {
+    void Promise.resolve(environment.ready?.()).then(() => environment.browserAccount?.recovery ? null : environment.connection()).then(async settings => {
       if (environment.presentation.error) return
       const selected = settings ?? (target ? null : await environment.local?.connection())
       if (live && selected) { setRemote(settings !== null); setConnection(selected); await connect(selected) }
@@ -143,6 +145,7 @@ function ClientView() {
   }, [])
   const disconnect = () => {
     setEndpoint(undefined)
+    setManual(false)
     void environment.saveConnection(null).catch(() => setError('Saved connection could not be removed'))
   }
   const startLocal = async () => {
@@ -161,6 +164,8 @@ function ClientView() {
     {!ready || starting || localFailure && !remote ? <Startup state={startup} error={localFailure ? error : undefined}
       retry={() => { void startLocal() }} remote={() => { setRemote(true); setLocalFailure(false); setError('') }} /> : endpoint
       ? <AccountClient key={endpoint.id} api={endpoint.api} settings={endpoint.settings} disconnect={disconnect} reconnect={connect} />
+      : environment.browserAccount && !manual && !target && !environment.presentation.error
+      ? <BrowserAccountView environment={environment} connect={() => setManual(true)} open={connect} />
       : <View style={{ width: '100%', maxWidth: 420, alignSelf: 'center', padding: 28, gap: 18, marginVertical: 'auto' }}>
         <Text style={{ fontSize: 32, fontWeight: '600', color: color.ink }}>Berry</Text><Text style={{ color: color.secondary, fontSize: 15 }}>{remote ? 'Connect to your language machine.' : 'Start your language machine on this computer.'}</Text>
         {remote ? <><Text style={{ color: color.muted, fontSize: 12 }}>Machine address</Text><TextInput accessibilityLabel="Machine address" autoCapitalize="none" autoCorrect={false} value={connection.url}
@@ -176,6 +181,7 @@ function ClientView() {
         {!!error && <Text accessibilityRole="alert" style={{ color: color.danger }}>{error}</Text>}
         {remote ? <Button label="Connect" primary onPress={() => { void connect(connection) }} /> : <Button label={starting ? 'Starting…' : 'Start machine'} primary disabled={starting} onPress={() => { void startLocal() }} />}
         {!!environment.local && <Button label={remote ? 'Use local machine' : 'Connect to a remote machine'} onPress={() => setRemote(!remote)} />}
+        {!!environment.browserAccount && !target && <Button label="Back to Berry Account" onPress={() => setManual(false)} />}
       </View>}
   </SafeAreaView>
 }

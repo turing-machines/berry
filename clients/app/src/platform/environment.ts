@@ -26,9 +26,19 @@ if (!window.berry) sessionStorage.setItem('berry:view', viewId)
 let initial: Destination | undefined, initialError: string | undefined
 try {initial = window.berry?.view.destination ?? (location.pathname.startsWith('/open/') ? parseDestination(location.href, location.origin) : undefined)}
 catch (error) {initialError = error instanceof Error ? error.message : 'Invalid destination link'}
+// Recovery authority remains only in this document's memory, never preferences
+// or machine custody. Remove it before subsequent navigation can disclose it.
+let recovery: {token: string | null} | undefined
+if (!window.berry && process.env.EXPO_PUBLIC_BERRY_CLOUD_ORIGIN && location.pathname === '/reset-password') {
+  const token = new URL(location.href).searchParams.get('token')
+  recovery = {token: token && /^[A-Za-z0-9_-]{1,512}$/.test(token) ? token : null}
+  history.replaceState(null, '', '/')
+}
 const destinations = new Set<(target: Destination) => void>()
 let ready: Promise<void> | undefined
 export const environment: Environment = {
+  ...(!window.berry && process.env.EXPO_PUBLIC_BERRY_CLOUD_ORIGIN ? {browserAccount: {
+    origin: process.env.EXPO_PUBLIC_BERRY_CLOUD_ORIGIN, returnOrigin: location.origin, ...(recovery ? {recovery} : {})}} : {}),
   ready: () => ready ??= window.berry ? Promise.resolve() : new Promise<void>((resolve, reject) => {
     if (!navigator.locks) {reject(new Error('This browser cannot safely retain independent views')); return}
     const claim = () => navigator.locks.request(`berry:view:${viewId}`, {ifAvailable: true}, lock => {

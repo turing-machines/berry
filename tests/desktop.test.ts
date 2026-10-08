@@ -344,6 +344,9 @@ test('packaged assets allow only their origin and safe static paths', async t =>
   const page = await fetch(assets.url, { signal: AbortSignal.timeout(2000) })
   assert.equal(await page.text(), '<html>Berry</html>')
   assert.match(page.headers.get('content-security-policy')!, /script-src 'self';/)
+  const recovery = await fetch(assets.url + '/reset-password?token=isolated-token')
+  assert.equal(await recovery.text(), '<html>Berry</html>')
+  assert.equal(recovery.headers.get('referrer-policy'), 'no-referrer')
   for (const [path, method, expected] of [['/', 'POST', 403], ['/%2e%2e%2fsecret', 'GET', 403], ['/missing', 'GET', 404]] as const) {
     const response = await fetch(assets.url + path, { method, signal: AbortSignal.timeout(2000) })
     assert.equal(response.status, expected)

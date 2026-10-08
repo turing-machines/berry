@@ -5,7 +5,7 @@ import type {Account, AccountController} from '../account.ts'
 import {useTheme} from '../theme.tsx'
 import {Button} from './button.tsx'
 
-type Mode = 'choose' | 'signin' | 'signup' | 'reset' | 'verify' | 'reset-sent'
+type Mode = 'choose' | 'signin' | 'signup' | 'reset' | 'verify' | 'reset-sent' | 'new-password'
 const berries = [
   {top: '8%', right: '16%', size: 80, rotate: '12deg'},
   {top: '15%', left: '8%', size: 54, rotate: '-15deg'},
@@ -14,32 +14,34 @@ const berries = [
   {top: '82%', right: '14%', size: 50, rotate: '-12deg'},
 ] as const
 
-export function AccountEntry({account}: {account: AccountController}) {
+export type AccountRecovery = {token: string | null; finish(): void}
+export function AccountEntry({account, recovery}: {account: AccountController; recovery?: AccountRecovery | undefined}) {
   const {color} = useTheme(), {width, height} = useWindowDimensions(), compact = width < 600
-  const [mode, setMode] = useState<Mode>(account.value?.phase === 'expired' ? 'signin' : 'choose')
+  const [mode, setMode] = useState<Mode>(recovery ? recovery.token ? 'new-password' : 'reset' : account.value?.phase === 'expired' ? 'signin' : 'choose')
   const [email, setEmail] = useState(account.value?.email ?? ''), [password, setPassword] = useState(''), [name, setName] = useState('')
   const [visible, setVisible] = useState(false), [error, setError] = useState('')
   const emailField = useRef<TextInput>(null), passwordField = useRef<TextInput>(null), nameField = useRef<TextInput>(null)
   const alive = useRef(true)
   useEffect(() => {alive.current = true; return () => {alive.current = false}}, [])
   const change = (next: Mode) => {setPassword(''); setVisible(false); setError(''); setMode(next)}
-  const submit = async (action: 'signin' | 'signup' | 'verify' | 'reset') => {
+  const submit = async (action: 'signin' | 'signup' | 'verify' | 'reset' | 'new-password') => {
     if (account.disabled) return
     setError('')
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {setError('Enter a valid email address.'); emailField.current?.focus(); return}
+    if (action !== 'new-password' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {setError('Enter a valid email address.'); emailField.current?.focus(); return}
     if (action === 'signup' && !name.trim()) {setError('Enter your name.'); nameField.current?.focus(); return}
-    if (['signin', 'signup'].includes(action) && (password.length < 12 || password.length > 128)) {
+    if (['signin', 'signup', 'new-password'].includes(action) && (password.length < 12 || password.length > 128)) {
       setError('Use a password with 12–128 characters.'); passwordField.current?.focus(); return
     }
-    const input = {action, email: email.trim(), ...(['signin', 'signup'].includes(action) ? {password} : {}), ...(action === 'signup' ? {name: name.trim()} : {})}
+    const input = {action: action === 'new-password' ? 'reset-password' : action, ...(action === 'new-password' ? {token: recovery?.token ?? null} : {}), email: email.trim(), ...(['signin', 'signup', 'new-password'].includes(action) ? {password} : {}), ...(action === 'signup' ? {name: name.trim()} : {})}
     setPassword(''); setVisible(false)
     const result = await account.act(input) as Account | undefined
     if (!alive.current || !result || result.feedback !== 'success') return
     if (action === 'signup' || action === 'verify') change('verify')
     if (action === 'reset') change('reset-sent')
+    if (action === 'new-password') {recovery?.finish(); change('signin')}
   }
-  const expanded = mode !== 'choose', form = mode === 'signin' || mode === 'signup' || mode === 'reset'
-  const title = {choose: '', signin: 'Welcome back', signup: 'Create your account', reset: 'Reset your password', verify: 'Check your email', 'reset-sent': 'Check your email'}[mode]
+  const expanded = mode !== 'choose', form = mode === 'signin' || mode === 'signup' || mode === 'reset' || mode === 'new-password'
+  const title = {choose: '', signin: 'Welcome back', signup: 'Create your account', reset: 'Reset your password', verify: 'Check your email', 'reset-sent': 'Check your email', 'new-password': 'Choose a new password'}[mode]
   const message = error || account.error || (account.value?.feedback === 'error' ? account.value.message : '')
   const field = (label: 'Name' | 'Email' | 'Password') => {
     const secret = label === 'Password', current = secret ? password : label === 'Email' ? email : name
@@ -50,7 +52,7 @@ export function AccountEntry({account}: {account: AccountController}) {
           onChangeText={secret ? setPassword : label === 'Email' ? setEmail : setName} editable={!account.disabled}
           secureTextEntry={secret && !visible} autoCapitalize={label === 'Name' ? 'words' : 'none'} autoCorrect={false}
           keyboardType={label === 'Email' ? 'email-address' : 'default'} maxLength={label === 'Email' ? 254 : 128}
-          autoComplete={secret ? mode === 'signup' ? 'new-password' : 'current-password' : label === 'Email' ? 'email' : 'name'}
+          autoComplete={secret ? ['signup', 'new-password'].includes(mode) ? 'new-password' : 'current-password' : label === 'Email' ? 'email' : 'name'}
           returnKeyType={label === 'Name' || label === 'Email' && mode !== 'reset' ? 'next' : 'go'}
           onSubmitEditing={() => {if (label === 'Name') emailField.current?.focus(); else if (label === 'Email' && mode !== 'reset') passwordField.current?.focus(); else if (form) void submit(mode)}}
           style={{flex: 1, minWidth: 0, minHeight: 48, padding: 12, fontSize: 16, color: color.ink}} />
@@ -88,15 +90,16 @@ export function AccountEntry({account}: {account: AccountController}) {
         <Text style={{color: color.secondary, fontSize: 12, lineHeight: 18, textAlign: 'center'}}>Google and Apple sign-in are not available yet. You can use email today.</Text>
       </>}
       {expanded && <Text accessibilityRole="header" style={{color: color.ink, fontSize: 22, fontWeight: '600'}}>{title}</Text>}
-      {account.value?.phase === 'expired' && <Text style={{color: color.secondary}}>Your session has ended. Sign in again to reconnect this machine.</Text>}
-      {!account.connected && <Text accessibilityRole="alert" style={{color: color.secondary}}>Waiting for your machine. Sign-in will be available when it reconnects.</Text>}
+      {account.value?.phase === 'expired' && <Text style={{color: color.secondary}}>{account.scope === 'browser' ? 'Your session has ended. Sign in again to reconnect.' : 'Your session has ended. Sign in again to reconnect this machine.'}</Text>}
+      {!account.connected && <Text accessibilityRole="alert" style={{color: color.secondary}}>{account.scope === 'browser' ? 'Connecting to your account…' : 'Waiting for your machine. Sign-in will be available when it reconnects.'}</Text>}
       {mode === 'choose' && account.value?.feedback === 'success' && <Text accessibilityLiveRegion="polite" style={{color: color.secondary}}>{account.value.message}</Text>}
+      {recovery && !recovery.token && <Text style={{color: color.secondary}}>This password reset link is missing or expired. Request a fresh link below.</Text>}
       {form && <>
         {mode === 'signup' && field('Name')}
-        {field('Email')}
+        {mode !== 'new-password' && field('Email')}
         {mode !== 'reset' && field('Password')}
         {mode === 'signup' && <Text style={{color: color.secondary, fontSize: 12}}>Use 12–128 characters for your password.</Text>}
-        <Button label={account.working ? 'Please wait…' : mode === 'signup' ? 'Create account' : mode === 'reset' ? 'Send reset link' : 'Sign in'} primary
+        <Button label={account.working ? 'Please wait…' : mode === 'signup' ? 'Create account' : mode === 'reset' ? 'Send reset link' : mode === 'new-password' ? 'Save new password' : 'Sign in'} primary
           disabled={account.disabled} onPress={() => {void submit(mode)}} />
         {mode === 'signin' && <View style={{flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap'}}>
           <Button label="Create an account" disabled={account.disabled} onPress={() => change('signup')} />
@@ -113,7 +116,7 @@ export function AccountEntry({account}: {account: AccountController}) {
       {!!message && <Text accessibilityRole="alert" style={{color: color.danger, lineHeight: 21}}>{message}</Text>}
       {account.working && <ActivityIndicator accessibilityLabel="Updating account" color={color.accent} />}
       {expanded && <Button label={mode === 'signin' ? 'Other sign-in options' : 'Back to sign in'} disabled={account.disabled}
-        onPress={() => change(mode === 'signin' ? 'choose' : 'signin')} />}
+        onPress={() => {recovery?.finish(); change(mode === 'signin' ? 'choose' : 'signin')}} />}
     </View>
   </View>
 }

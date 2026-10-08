@@ -6,7 +6,7 @@ import {Button} from './button.tsx'
 import {Dialog} from '../platform/dialog'
 
 /** The same secondary settings surface on web, desktop and native clients. */
-export function AccountSettings({account, apply, children}: {account: AccountController; apply?: (() => Promise<void>) | undefined; children: ReactNode}) {
+export function AccountSettings({account, apply, connect, children}: {account: AccountController; apply?: (() => Promise<void>) | undefined; connect?: (() => void) | undefined; children: ReactNode}) {
   const [open, setOpen] = useState(false)
   const {color} = useTheme()
   return <View style={{flex: 1}}>
@@ -17,6 +17,7 @@ export function AccountSettings({account, apply, children}: {account: AccountCon
     {open && <Dialog title="Developer settings" close={() => setOpen(false)}>
       <Text style={{color: color.secondary, lineHeight: 21}}>Connection settings for development and testing.</Text>
       <CloudServer account={account} apply={apply} />
+      {connect && <Button label="Connect to a machine" onPress={() => {setOpen(false); connect()}} />}
     </Dialog>}
   </View>
 }
@@ -48,14 +49,14 @@ export function CloudServer({account, apply}: {account: AccountController; apply
         : <Text style={{color: color.secondary, lineHeight: 21}}>Reopen this machine on its host to apply the saved server. Then reconnect here.</Text>}
     </> : <>
       <Text selectable style={{color: color.secondary, fontSize: 13}}>{server.origin}</Text>
-      <Text style={{color: color.secondary, lineHeight: 21}}>Choose the account service for this machine. Each server keeps its own sign-in and allowance. Your conversations and installed agents stay here.</Text>
+      <Text style={{color: color.secondary, lineHeight: 21}}>{account.scope === 'browser' ? 'Choose the account service for this browser. Each server keeps its own sign-in and allowance.' : 'Choose the account service for this machine. Each server keeps its own sign-in and allowance. Your conversations and installed agents stay here.'}</Text>
       {!signedOut && <Text style={{color: color.secondary, lineHeight: 21}}>Sign out before changing servers.</Text>}
       {server.choices.map(choice => <Button key={choice.origin} label={choice.label} disabled={disabled || !signedOut}
         primary={origin === choice.origin} onPress={() => setOrigin(choice.origin)} />)}
       <TextInput accessibilityLabel="Cloud server address" value={origin} onChangeText={setOrigin} editable={!disabled && signedOut}
         autoCapitalize="none" autoCorrect={false} keyboardType="url" maxLength={256}
         style={{padding: 12, borderWidth: 1, borderColor: color.border, borderRadius: 10, color: color.ink, backgroundColor: color.surface}} />
-      <Text style={{color: color.secondary, fontSize: 12, lineHeight: 18}}>Use an HTTPS address. Dev Cloud at 127.0.0.1 runs on the machine's host.</Text>
+      <Text style={{color: color.secondary, fontSize: 12, lineHeight: 18}}>{account.scope === 'browser' ? 'Use an HTTPS address. The server must allow this web application. Loopback development addresses refer to this device.' : "Use an HTTPS address. Dev Cloud at 127.0.0.1 runs on the machine's host."}</Text>
       <Button label={apply ? 'Save and reconnect' : 'Save server'} primary disabled={disabled || !signedOut || !origin.trim() || origin.trim() === server.origin}
         onPress={() => {void select()}} />
     </>}

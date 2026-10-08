@@ -24,6 +24,7 @@ function allowed(from: string, to: string): boolean {
       'machine/ports/port.ts', 'machine/updates.ts', 'machine/ui/components.ts', 'machine/ui/content.ts', 'machine/services.ts',
       'machine/components.ts', 'machine/secrets.ts', 'machine/ui/input.ts', 'machine/retrieval.ts'].includes(to) || from === 'server/account.ts' && ['@berry/cloud-client/mailboxes', '@berry/cloud-client/machines'].includes(to)
   if (from.startsWith('clients/app/') && to === 'machine/secret-names.ts') return true
+  if (from === 'clients/app/src/browser-account.ts' && to === '@berry/cloud-client/machines') return true
   if (['composition/cloud-account.ts', 'adapters/models/cloud.ts', 'adapters/models/cloud-classification.ts', 'adapters/models/cloud-operation.ts', 'components/mail/cloud.ts', 'components/mail/cloud-component.ts'].includes(from) && to === '@berry/cloud-client/gateway') return true
   if (['composition/cloud-account.ts', 'composition/serve.ts', 'composition/components.ts'].includes(from) && to === '@berry/cloud-client/machines') return true
   if (from === 'adapters/models/cloud.ts' && to === '@berry/cloud-client/chat') return true
