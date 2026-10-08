@@ -12,6 +12,7 @@ function Preview({source, expanded = false, dismiss}: {source: string; expanded?
   const appearance = useRef({scheme,color});appearance.current={scheme,color}
   const present = useCallback(() => frame.current?.contentWindow?.postMessage({protocol:'berry.diagram.appearance/1',channel,dark:scheme==='dark',color},'*'),[channel,scheme,color])
   const [document, setDocument] = useState(''), [height, setHeight] = useState(280), [error, setError] = useState('')
+  const [documentReady, setDocumentReady] = useState(false)
   useEffect(() => {
     if (visible) return
     const observer = new IntersectionObserver(entries => {if (entries.some(entry => entry.isIntersecting)) setVisible(true)}, {rootMargin: '200px'})
@@ -21,7 +22,7 @@ function Preview({source, expanded = false, dismiss}: {source: string; expanded?
   useEffect(() => {
     if (!visible) return
     let active = true
-    setDocument(''); setError('')
+    setDocument(''); setError(''); setDocumentReady(false)
     const receive = (event: MessageEvent) => {
       if (event.source !== frame.current?.contentWindow || event.data?.channel !== channel) return
       if (event.data.status === 'dismiss') {dismiss?.(); return}
@@ -32,6 +33,7 @@ function Preview({source, expanded = false, dismiss}: {source: string; expanded?
         return
       }
       if (event.data.status !== 'ready' && event.data.status !== 'error') return
+      setDocumentReady(true)
       clearTimeout(timeout)
       if (typeof event.data.height === 'number' && Number.isFinite(event.data.height)) setHeight(Math.max(160, Math.min(560, event.data.height)))
     }
@@ -49,7 +51,10 @@ function Preview({source, expanded = false, dismiss}: {source: string; expanded?
   useEffect(present,[present])
   if (error) return <p role="status" style={{padding: 16}}>{error}</p>
   return <div ref={host} style={{minHeight: 160}}>{document ? <iframe ref={frame} title="Mermaid diagram" sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={document} onLoad={present}
-    style={{display: 'block', border: 0, width: '100%', height: expanded ? 'min(65dvh, 720px)' : height}} /> : <p role="status" style={{padding: 16}}>Drawing diagram…</p>}</div>
+    // Before the document installs its gesture handler, let the feed receive
+    // input directly; native iframe chaining cannot report reading intent.
+    style={{display: 'block', border: 0, width: '100%', height: expanded ? 'min(65dvh, 720px)' : height,
+      pointerEvents: documentReady ? 'auto' : 'none'}} /> : <p role="status" style={{padding: 16}}>Drawing diagram…</p>}</div>
 }
 
 export function Diagram({source, complete}: {source: string; complete: boolean}) {

@@ -1,7 +1,7 @@
 import {scenario} from '../scenario.ts'
 import {DesktopDriver} from '../drivers/desktop.ts'
 
-export default scenario({id: 'client-ux', version: '7', boundary: 'desktop', modelMode: 'none', timeoutMs: 480000, evidenceBytes: 67108864,
+export default scenario({id: 'client-ux', version: '9', boundary: 'desktop', modelMode: 'none', timeoutMs: 480000, evidenceBytes: 67108864,
   description: 'Packaged Windows client first use, Markdown, bounded history and reviewed file installation against an isolated controlled machine.',
   async run(context) {
     const desktop = await DesktopDriver.open(context)
