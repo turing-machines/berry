@@ -13,7 +13,7 @@ import {cloudSubmission} from '../../adapters/models/cloud-operation.ts'
 export default cloudConversation('controlled')
 
 export function cloudConversation(mode: 'controlled' | 'live') {
-  return scenario({id: 'cloud-gemini-conversation' + (mode === 'live' ? '-live' : ''), version: '1', boundary: 'contract', modelMode: mode,
+  return scenario({id: 'cloud-gemini-conversation' + (mode === 'live' ? '-live' : ''), version: '2', boundary: 'contract', modelMode: mode,
     timeoutMs: mode === 'live' ? 1890000 : 120000, assessmentTimeoutMs: 120000, evidenceBytes: 805306368,
     description: 'One unchanged Cloud call composition through account-funded Gemini and account-issued TURN, with original machine media and independent Cloud accounting.',
     async run(context) {
@@ -74,7 +74,7 @@ export function cloudConversation(mode: 'controlled' | 'live') {
       await runAudioAttachment({...context, input: {...context.input, profile: 'conversation', milliseconds}}, undefined,
         {account, accountId: before.accountId, profile, mode})
     },
-    graders: [{id: 'funded-call-media-and-accounting', version: '1', required: true, assess: assessCloudCall}],
+    graders: [{id: 'funded-call-media-and-accounting', version: '2', required: true, assess: assessCloudCall}],
   })
 }
 
@@ -127,7 +127,12 @@ async function assessCloudCall(evidence: Parameters<Grader['assess']>[0]): Promi
   const controlled = cloud.mode !== 'controlled' || cloud.controlled?.connections === 1 && cloud.controlled.responseReports === 1
     && cloud.controlled.inputFrames >= 500 && cloud.controlled.inputFrames <= original.frames - original.omitted
     && cloud.controlled.inputBytes === cloud.controlled.inputFrames * 960
-  const route = continuous.selectedPair?.local === 'relay' && continuous.selectedPair?.remote === 'relay' && continuous.selectedPair?.state === 'succeeded'
+  // The transport's selectedCandidatePairId identifies the route. A pending
+  // checklist transaction can coexist with that selected, nominated pair and
+  // actual RTP. Preserve its original state; sustainedRelay independently
+  // requires connected transport, selected relay addresses and advancing RTP.
+  // https://www.w3.org/TR/webrtc-stats/#dom-rtctransportstats-selectedcandidatepairid
+  const route = continuous.selectedPair?.local === 'relay' && continuous.selectedPair?.remote === 'relay'
   // The supplier deadline starts before the local media allowance. Preserve the
   // exact observed duration rather than inventing the final input packets.
   const duration = media?.input_samples / 48

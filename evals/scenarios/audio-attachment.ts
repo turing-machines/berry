@@ -114,7 +114,6 @@ export async function runAudioAttachment(context: TrialContext, credential?: str
     const contribution = await transport.start(); context.defer('native audio', () => transport.close())
     const services = new Services(state, [transport.resource]); context.defer('services', () => services.close())
     const channel = new RealtimeAudioChannel(services, [transport.resource], clock)
-    process.env.TMPDIR = context.directory
     const executablePath = typeof context.input.chromium === 'string' ? context.input.chromium : chromium.executablePath()
     const browser = await chromium.launch({executablePath,
       headless: true, args: ['--mute-audio', '--autoplay-policy=no-user-gesture-required']})
