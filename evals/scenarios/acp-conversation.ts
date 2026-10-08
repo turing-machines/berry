@@ -32,7 +32,8 @@ export default scenario({id: 'acp-conversation', version: '1', boundary: 'deskto
     await writeFile(declaration, stringify({packages: [{package: 'berry/vault@1'}, {package: 'berry/local-computer@2'},
       {package: 'berry/acp@1', dependencies: {computer: 'computer'}, config: {runtime, cwd: context.workspace, home, seconds: 60}},
       {package: 'berry/acp-conversation@1'}], entry: null, permissions,
-      capabilities: [...permissions], limits: {calls: 256, steps: 2048, concurrency: 4, timeout: 180000}}))
+      capabilities: [...permissions, 'ui_action', 'submit_user_input'],
+      limits: {calls: 256, steps: 2048, concurrency: 4, timeout: 180000}}))
     const bytes = await buildAssembly(declaration), peer = await accountService(), password = 'controlled-acp-password'
     Object.assign(peer.state, {registered: true, verified: true, password, name: 'ACP evaluator'})
     context.defer('account-peer', () => peer.close())
