@@ -84,6 +84,14 @@ The witness kills its original coordinator before removing control contact, so
 the independent host expiry process must stop both runtimes without coordinator
 cleanup. The original disks remain retained and detached.
 
+`code-conversation` checks an ordinary packaged deterministic agent in the
+Windows Conversation UI. It prepares with no Tool grants, sends two messages
+across an isolated desktop restart, and retains the original instance, transcript
+and draft. Use a freshly built `--desktop` distribution and
+`OPENROUTER_API_KEY=fixture-no-inference` only to prepare the idle default Home.
+The witness performs no inference and qualifies no external harness or native
+permission flow. Run with `--resource eval-laptop`.
+
 `cloud-private-network` grades two separate ordinary machines on the published
 private gVisor host network profile. Its explicit input pins a preloaded machine
 image, reviewed SSH identity/known-hosts paths, a private IPv4 `/24`, and the
@@ -190,10 +198,20 @@ of an already selected interface, then removes its declaration and local route.
 It retains the actual launch/mount observations and full controlled History.
 The same-host checkbox is exercised through ordinary connection entry; it is
 not an evaluator bypass. A separate IPC refusal checks that this declaration
-cannot attach another machine's desktop browser. `client-ux` version 4 also
-requires the same diagram document to survive theme changes and Escape from its
+cannot attach another machine's desktop browser. `client-ux` version 4 added a
+requirement that the same diagram document survive theme changes and Escape from its
 focused controls. These witnesses do not qualify external harness protocols or
 physical mobile behavior.
+
+`client-ux` version 5 adds reviewed installation of a bundle with an unavailable
+Tool, retained explicit access, visible setup state and refusal under the current
+machine ceiling without executing work. `configured-agents` version 3 reads
+pending declarations from the ordinary machine observation and removes them at
+their actual selection version, checking that restart does not resurrect them.
+`tests/pending-installations.test.ts` separately qualifies later preparation,
+removal races, stale reviews and lost durable acknowledgements. These are generic
+installation prerequisites; they do not qualify ACP discovery/adoption or an
+external runtime session.
 
 One runner evaluates machine contracts and agents running on the machine.
 A scenario defines interactions and criteria. Drivers own temporary resources;

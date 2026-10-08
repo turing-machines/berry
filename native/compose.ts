@@ -1,5 +1,6 @@
 import {invoke} from '../machine/control/invoke.ts'
 import {toolNames, nextNames, connection, continuation} from './links.ts'
+import {CodeRoutine} from './code.ts'
 import {callProtocol} from '../machine/control/call.ts'
 import { compare } from '../utils/string.ts'
 import { address, encode, immutable, type Json } from '../machine/memory/value.ts'
@@ -278,23 +279,15 @@ export function composeRoutines(management: ContextManagement, definitions: read
       permissions: granted(adapter ? source.definition.name : route.name)}
   }
   const routines = nodes.map(({ source, model, compiled, instructions, configuration, template, templateParts }) => {
-    if ('code' in source && compiled) return Object.freeze({ permissions: granted(source.definition.name), binding: Object.freeze({
-      id: identity(source.definition.name), version, definition: source.definition,
-      ...(source.port ? { port: source.port } : {}),
-      step: async (input: Parameters<typeof compiled>[0]) => {
-        const step = await compiled(input)
-        if (!step || !Array.isArray(step.calls)) throw new Error('Invalid JavaScript adapter proposal: calls must be an array')
-        const next = source.next && step.result?.status === 'completed' ? transfer(source)(input.input, step.result.content) : undefined
-        return { ...step, ...(next ? {next} : {}), calls: step.calls.map((call, index) => {
+    if ('code' in source && compiled) return new CodeRoutine(source, compiled, identity(source.definition.name), version,
+      granted(source.definition.name), (call, index) => {
           if (!call || typeof call.target !== 'string' || !call.target.trim()) {
             throw new Error(`Invalid JavaScript adapter proposal: calls[${index}].target must name a declared tool`)
           }
           if (call.permissions !== undefined) throw new Error('Code call cannot override dependency permissions')
           const name = resolveName(call.target, new Set(toolNames(source)), source.definition.name)
           return { ...call, target: targets.get(name)!, permissions: granted(name), ...connection(source, name) }
-        }) }
-      },
-    }) })
+      }, source.next ? transfer(source) : undefined)
     if (!('model' in source) || !model) throw new Error('Invalid native routine implementation')
     if ('session' in model) return new SessionRoutine(immutable({...source, instructions: instructions!}), model, composition,
       toolNames(source).map(id => ({target: targets.get(id)!, permissions: granted(id), ...connection(source, id), ...(imports.has(id) ? {name: id} : {})})),

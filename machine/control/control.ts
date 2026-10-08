@@ -8,7 +8,7 @@ import { prepareValues } from '../memory/memory.ts'
 import type { Call, Outcome, Target } from './call.ts'
 import type { Clock } from './clock.ts'
 import { eventJson, readEvent, validateReconciliation, type Event } from './events.ts'
-import { Execution, type ExecutionView } from './execution.ts'
+import { Execution, executionPermissions, type ExecutionView } from './execution.ts'
 import { Executions } from './executions.ts'
 import { childLimits, validateLimits, type Limits } from './limits.ts'
 import { type Step } from './step.ts'
@@ -288,7 +288,7 @@ export class Control {
     const binding = this.#continuation(previous, permissions !== undefined, replacement?.target)
     if (!previous.outcome || !binding
       || permissions === undefined && address(binding.target) !== address(previous.position?.target ?? previous.target)) throw new Error('Execution does not support continuation')
-    const granted = permissions ?? previous.position?.permissions ?? previous.permissions
+    const granted = permissions ?? executionPermissions(previous)
     if (new Set(granted).size !== granted.length || granted.some(id => !this.#bindings.has(id))) throw new Error('Invalid continuation permissions')
     const inputRef = previous.position ? previous.position.input : previous.input
     const input = inputRef === null ? undefined : await this.value(inputRef)
@@ -477,7 +477,7 @@ export class Control {
 
   async #advance(transaction: Transaction, execution: ExecutionView, computed?: () => Step, retained?: Retained): Promise<void> {
     const target = execution.position?.target ?? execution.target
-    const permissions = execution.position?.permissions ?? execution.permissions
+    const permissions = executionPermissions(execution)
     const offset = execution.position?.offset ?? 0
     const configured = this.#bindings.get(target)
     if (!configured || address(configured.target) !== address(target) || !('step' in configured.implementation)) {

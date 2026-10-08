@@ -112,6 +112,12 @@ export class Agents {
     })
   }
 
+  pending() {
+    return this.#machine.pendingInstallations.map(({selection, agents, reason}) => ({id: selection.id, version: selection.version, reason,
+      agents: Object.entries(agents).map(([name, declaration]) => ({id: agentId(selection.id, name), name,
+        title: declaration.title, description: declaration.description}))}))
+  }
+
   #opened(execution: ExecutionView): boolean {
     if (execution.parentCallId !== null || execution.previousExecutionId !== undefined) return false
     const startup = this.#configuration.executionId

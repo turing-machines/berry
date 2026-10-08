@@ -6,17 +6,14 @@ import {mkdtemp, rm, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {address} from '../../machine/memory/value.ts'
-import {isObject} from '../../utils/object.ts'
 import {Refusal} from '../../adapters/workspace/workspace.ts'
 import {WorkspaceDisk} from '../../adapters/workspace/disk.ts'
 import type {Launch} from '../../machine/computer.ts'
 import {Resource, type ResourceInterface} from '../../machine/resource.ts'
 
-import {SandboxUncertain, type SandboxConfiguration} from './contract.ts'
+import {SandboxUncertain, sandboxConfiguration, type SandboxConfiguration, type ResolvedSandboxConfiguration} from './contract.ts'
 
 const interfaces = Object.freeze([Object.freeze({name: 'berry.local-process-sandbox', version: 1})])
-
-type Configuration = Required<Omit<SandboxConfiguration, 'workspaceMB'>> & Pick<SandboxConfiguration, 'workspaceMB'>
 
 // A configured Linux-container boundary. The one Workspace is bind mounted;
 // no copied workspace, secondary file API, daemon socket or host home is exposed.
@@ -27,7 +24,7 @@ export class DockerSandboxResource extends Resource {
   get interfaces(): readonly ResourceInterface[] {return interfaces}
 
   readonly version: string
-  readonly configuration: Configuration
+  readonly configuration: ResolvedSandboxConfiguration
   readonly #workspace: string
   readonly #environment: Readonly<Record<string, string>>
   readonly #disk: WorkspaceDisk | undefined
@@ -36,19 +33,14 @@ export class DockerSandboxResource extends Resource {
   #inherited = 0
 
   constructor(component: string, input: SandboxConfiguration, scope: {workspace: string; environment: Readonly<Record<string, string>>; workspaceMB?: number}) {
-    if (!isObject(input) || Object.keys(input).some(key => !['image', 'memoryMB', 'cpus', 'pids', 'temporaryMB', 'fileMB', 'processes', 'workspaceMB'].includes(key))
-      || typeof input.image !== 'string' || !/^(?:sha256:|[^\s@]+@sha256:)[a-f0-9]{64}$/.test(input.image)) throw new Error('Sandbox requires a local immutable image ID or repository@sha256 digest')
-    const configuration = {memoryMB: 512, cpus: 1, pids: 64, temporaryMB: 64, fileMB: 64, processes: 4, ...input}
-    for (const key of ['memoryMB', 'pids', 'temporaryMB', 'fileMB', 'processes'] as const)
-      if (!Number.isSafeInteger(configuration[key]) || configuration[key] < 1 || configuration[key] > (key === 'processes' ? 8 : 65536)) throw new Error('Invalid sandbox resource allowance: ' + key)
-    if (!Number.isFinite(configuration.cpus) || configuration.cpus < 0.1 || configuration.cpus > 8) throw new Error('Sandbox cpus must be from 0.1 through 8')
+    const configuration = sandboxConfiguration(input)
     if (configuration.workspaceMB !== undefined && configuration.workspaceMB !== scope.workspaceMB)
       throw new Error('Sandbox workspace limit must match the host filesystem boundary')
     const workspace = realpathSync(scope.workspace), environment = Object.freeze({...scope.environment})
     super(address({component, configuration, workspace, environment}))
     if (!component.trim()) throw new Error('Sandbox resource requires its supplying component')
     this.#component = component
-    this.configuration = Object.freeze(configuration)
+    this.configuration = configuration
     this.#workspace = workspace
     this.#environment = environment
     this.#docker = new DockerClient(this.#environment)

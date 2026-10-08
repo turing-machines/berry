@@ -2,16 +2,13 @@ import { createParser } from 'eventsource-parser'
 import {connection as readConnection, hostedConnection, type Connection} from './connection.ts'
 export type {Connection} from './connection.ts'
 import type { Json } from '../../machine/memory/value.ts'
-import {parse, immutable, readMachineInfo, readInstances, readExecutionStatus, readHistoryPage, readPage, readObservation,
+import {parse, immutable, readMachineInfo, readInstallations, readInstances, readExecutionStatus, readHistoryPage, readPage, readObservation,
   type Page, type Execution, type ExecutionStatus, type HistoryPage, type Observation, type Instance,
   type MachineInfo, type Preparation, type ConversationUpdate, type BundleInspection, type Target,
   type InstallationSelection, type InstallationReview, type UnresolvedCall} from '../../server/protocol.ts'
 
-export type {Page, Execution, ExecutionStatus, HistoryPage, Observation, Agent, Instance, Home,
+export type {Page, Execution, ExecutionStatus, HistoryPage, Observation, Agent, Instance, Home, PendingAgent, PendingInstallation,
   MachineInfo, Preparation, ConversationUpdate} from '../../server/protocol.ts'
-import type {AssemblyStatus} from '../../server/observations.ts'
-export type {AssemblyStatus} from '../../server/observations.ts'
-export type PendingAgent = AssemblyStatus['pending'][number]['agents'][number] & Readonly<{pending: true; available: false; installation: string; reason: string}>
 
 const pause = (signal: AbortSignal, milliseconds: number) => new Promise<void>((resolve, reject) => {
   signal.throwIfAborted()
@@ -142,7 +139,7 @@ export class Api {
     return (await this.#json('/targets', signal) as {items: readonly Target[]}).items
   }
   async installations(signal: AbortSignal): Promise<readonly InstallationSelection[]> {
-    return (await this.#json('/installations', signal) as {selections: readonly InstallationSelection[]}).selections
+    return readInstallations(await this.#json('/installations', signal))
   }
   async invoke(root: string, entry: string, requestId: string, signal: AbortSignal, input?: Json): Promise<string> {
     const value = await this.#json('/executions', signal, {root, entry, requestId, ...(input === undefined ? {} : {input})}) as {executionId?: unknown}
@@ -205,11 +202,13 @@ export class Api {
     const review = await this.reviewInstallation(id, version, root, signal)
     return await this.applyInstallation(id, version, root, review.review, signal)
   }
-  async reviewInstallation(id: string, version: number, root: string | null, signal: AbortSignal): Promise<InstallationReview> {
-    return await this.#json(`/installations/${encodeURIComponent(id)}`, signal, {version, root, dryRun: true}) as InstallationReview
+  async reviewInstallation(id: string, version: number, root: string | null, signal: AbortSignal, permissions?: readonly string[]): Promise<InstallationReview> {
+    return await this.#json(`/installations/${encodeURIComponent(id)}`, signal, {version, root, dryRun: true,
+      ...(permissions === undefined ? {} : {permissions})}) as InstallationReview
   }
-  async applyInstallation(id: string, version: number, root: string | null, review: string, signal: AbortSignal): Promise<InstallationSelection> {
-    return await this.#json(`/installations/${encodeURIComponent(id)}`, signal, {version, root, review}) as InstallationSelection
+  async applyInstallation(id: string, version: number, root: string | null, review: string, signal: AbortSignal, permissions?: readonly string[]): Promise<InstallationSelection> {
+    return await this.#json(`/installations/${encodeURIComponent(id)}`, signal, {version, root, review,
+      ...(permissions === undefined ? {} : {permissions})}) as InstallationSelection
   }
   async reset(generation: number, signal: AbortSignal): Promise<void> {
     await this.#json('/reset', signal, { generation })

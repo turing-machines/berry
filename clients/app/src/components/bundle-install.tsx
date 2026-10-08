@@ -19,7 +19,7 @@ export function BundleInstall({api, state, environment, refresh, open, configure
   useEffect(() => {void installer.load(); return () => installer.close()}, [installer])
   const {proposal, inspection, installed, busy} = form, connected = state.status === 'connected'
   const needsSetup = inspection && (inspection.problems.length > 0 || inspection.permissions.some(item => !item.available))
-  const allowed = inspection && !needsSetup && inspection.permissions.every(item => proposal?.permissions.includes(item.id))
+  const allowed = inspection && !inspection.problems.length && inspection.permissions.every(item => proposal?.permissions.includes(item.id))
   const agents = Object.entries(inspection?.package.agents ?? {})
   return <View style={{gap: 8}}>
     <Button label={proposal && !installed ? 'Finish installation' : 'Install from file'} icon="add-outline" disabled={!form.ready || !connected}
@@ -44,14 +44,16 @@ export function BundleInstall({api, state, environment, refresh, open, configure
           {!!inspection?.permissions.length && <Text style={{color: color.ink, fontWeight: '600', marginTop: 8}}>Required access</Text>}
           {inspection?.permissions.map(item => <View key={item.id} style={{gap: 3, marginBottom: 8}}>
             <Checkbox label={item.title} accessibilityLabel={`Allow ${item.title}`} checked={proposal.permissions.includes(item.id)}
-              disabled={busy || !connected || !item.available || !!proposal.review || !!proposal.uncertain} change={() => {void installer.permission(item.id)}} />
+              disabled={busy || !connected || !!proposal.review || !!proposal.uncertain} change={() => {void installer.permission(item.id)}} />
             <Text style={{color: color.secondary, fontSize: 13, lineHeight: 20, paddingHorizontal: 12}}>{item.description}</Text>
             {!item.available && <StatusLabel label="Needs setup" attention />}
             <Details><Text selectable style={{color: color.secondary, fontSize: 12}}>{item.id}{item.reason ? `\n${item.reason}` : ''}</Text></Details>
           </View>)}
           {needsSetup && <>
             <StatusLabel label="Needs setup" attention />
-            <Text style={{color: color.secondary, lineHeight: 22}}>A required connection or capability is unavailable. This proposal is saved; finish setup and return to check it again.</Text>
+            <Text style={{color: color.secondary, lineHeight: 22}}>{inspection.problems.length
+              ? 'Resolve the reported setup problems before installing.'
+              : 'You can add this bundle now. Its agents will be available after the required connections are configured and the machine reopens. Only the access selected here will be used.'}</Text>
             <Button label="Open component settings" icon="settings-outline" onPress={() => {setShown(false); configure(inspection.permissions.filter(item => !item.available).map(item => item.id))}} />
           </>}
           {!!inspection?.problems.length && <Details>{inspection.problems.map((problem, index) => <Text key={index} selectable style={{color: color.secondary, fontSize: 12}}>{problem}</Text>)}</Details>}
@@ -65,7 +67,8 @@ export function BundleInstall({api, state, environment, refresh, open, configure
           </View>
         </>}
         {installed && <>
-          <StatusLabel label="Installed" />
+          <StatusLabel label={!proposal.prepared && agents.length ? 'Added · needs setup' : 'Installed'} attention={!proposal.prepared && agents.length > 0} />
+          {!proposal.prepared && agents.length > 0 && <Text style={{color: color.secondary, lineHeight: 22}}>Find these agents in All agents. Finish their connection setup and reopen the machine when you are ready.</Text>}
           {state.agents?.filter(agent => agent.selection?.id === proposal.id).map(agent => <Button key={agent.id} label={`Open ${agent.title ?? agent.name}`} primary
             disabled={!agent.available || !connected || busy} onPress={() => {setShown(false); void installer.discard(); open(agent.id)}} />)}
           <Button label="Done" onPress={() => {setShown(false); void installer.discard()}} />

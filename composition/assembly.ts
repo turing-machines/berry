@@ -54,7 +54,6 @@ export type Assembly = Readonly<{
   installations: readonly Readonly<{id: string; bundle: Uint8Array}>[]
   grants: readonly string[]
   entrySelection?: Readonly<{id: string; agent?: string}>
-  pending?: readonly Readonly<{id: string; reason: string}>[]
 }>
 
 type AssemblyDefinition = Readonly<{
@@ -284,6 +283,10 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
   }
   const load: CompositionLoader = (...args) => assembly.load(...args)
   load.describe = (read, root) => assembly.load.describe?.(read, root) ?? {}
+  load.inspect = (read, root, resources) => {
+    if (!assembly.load.inspect) throw new Error('Composition inspection is unavailable')
+    return assembly.load.inspect(read, root, resources)
+  }
   const options = {load}
   // Factories only assemble bindings. Validate their actual contracts using an
   // in-memory Machine before opening user storage; then bind the real owner.
@@ -334,6 +337,7 @@ function bindAssembly(bytes: Uint8Array, { memory, data }: ReturnType<typeof rea
   const load: CompositionLoader = (read, root, permissions, resources, expected, captures) => native(read, root, permissions,
     development ? development.resources(resources, expected) : resources, expected, captures)
   if (native.describe) load.describe = native.describe
+  if (native.inspect) load.inspect = native.inspect
   const configured = new Bindings([...code, ...catalog.bindings])
   if (!managed && ceiling.some(id => !configured.has(id) && !unavailable.includes(id))) throw new Error('Assembly permission names an unavailable binding')
   const selected = applicationEntry(data)
@@ -350,7 +354,6 @@ function bindAssembly(bytes: Uint8Array, { memory, data }: ReturnType<typeof rea
 
 async function initializeAssembly(machine: Machine, assembly: Assembly, managed = false): Promise<Assembly> {
   try {
-    const pending: {id: string; reason: string}[] = []
     for (const item of assembly.installations) {
       // A selection (including a removal tombstone) is user-owned. Defaults only
       // initialize absent selections; opening a host never overwrites that choice.
@@ -360,12 +363,14 @@ async function initializeAssembly(machine: Machine, assembly: Assembly, managed 
         await machine.selectInstallation(item.id, 0, root)
       } catch (error) {
         // A missing optional resource must not hide machine administration.
-        // Preparation is refused before acceptance; a later configured opening
-        // can initialize this still-absent default. Existing selections stay exact.
+        // Retain explicit selection intent at the same owner as other bundles.
+        // Existing selections, including removal tombstones, stay exact.
         if (!managed || !(error instanceof UnavailableResource)) throw error
-        pending.push({id: item.id, reason: error.message})
+        const root = await machine.admit(item.bundle)
+        await machine.selectInstallation(item.id, 0, root, assembly.grants)
       }
     }
+    await machine.prepareRequestedInstallations()
     const selected = assembly.entrySelection === undefined ? undefined
       : machine.selections.find(item => item.id === assembly.entrySelection!.id)
     const prepared = selected?.preparation ? machine.installations.find(item => item.root === selected.preparation) : undefined
@@ -378,7 +383,7 @@ async function initializeAssembly(machine: Machine, assembly: Assembly, managed 
       : prepared?.available && callable ? {...callable, origin: {preparation: reference(prepared.root), agent: name!, selection: selected!.id}} : undefined
     if (prepared?.available && !entry) throw new Error('Assembly entry installation has no launcher')
     if (assembly.startup && entry) validateInput(machine.targets.find(target => target.id === entry.target)!.definition, undefined)
-    return Object.freeze({...assembly, entry, pending: Object.freeze(pending)})
+    return Object.freeze({...assembly, entry})
   } catch (error) { await machine.close(); throw error }
 }
 

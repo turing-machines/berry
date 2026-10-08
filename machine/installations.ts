@@ -4,7 +4,7 @@ import { History, type Transaction } from './history/history.ts'
 import { State, stateChange, type StateCondition } from './history/state.ts'
 import {reviewUpdate, requireUpdateReview, type UpdateReview, type UpdateOwner} from './updates.ts'
 import { address, immutable, type Json } from './memory/value.ts'
-import { reference, isReference, type Reference } from './memory/memory.ts'
+import { reference, isReference, type Memory, type Reference } from './memory/memory.ts'
 import { importBundle } from './memory/bundle.ts'
 import { Bindings, UnavailableBinding } from './control/bindings.ts'
 import {UnavailableTool} from './control/unavailable.ts'
@@ -42,6 +42,8 @@ export type Installation = Readonly<{
 type Installed = Readonly<{ root: string; installation: Installation; package?: PackageDefinition; agents: AgentDeclarations; description: CompositionDescription; available: boolean; reason?: string }>
 type Observed = Readonly<{ installation: Installation; package?: PackageDefinition; description?: CompositionDescription; reason?: string; warning?: string }>
 type RetainedExport = Readonly<{prepared: Installed; entry: Entry; agent?: AgentDeclaration & Readonly<{id: string}>}>
+type Candidate = {memory: Memory; id: string; installed: Installation; content: ReturnType<typeof packageContent>;
+  bound: BoundComposition; projection: {description: CompositionDescription}; publish(): void}
 
 // A root opening pins its preparation when provenance is present. Older or
 // explicitly technical openings can establish only matching bindings and grants;
@@ -75,8 +77,14 @@ function describe(load: CompositionLoader, read: (ref: string) => Json, installa
   }
   return {description}
 }
-export type InstallationSelection = Readonly<{ id: string; version: number; root: string | null; preparation?: string }>
-export type InstallationChange = Readonly<{id: string; version: number; root: string | null}>
+export type InstallationSelection = Readonly<{ id: string; version: number; root: string | null; preparation?: string; permissions?: readonly string[] }>
+export type InstallationChange = Readonly<{id: string; version: number; root: string | null; permissions?: readonly string[]}>
+export type PendingInstallation = Readonly<{selection: InstallationSelection; agents: AgentDeclarations; reason: string}>
+function requestedPermissions(value: unknown): readonly string[] {
+  if (!Array.isArray(value) || value.length > 4096 || value.some(id => typeof id !== 'string' || !id || id.length > 512)
+    || new Set(value).size !== value.length) throw new Error('Installation permissions must be distinct nonempty capability names')
+  return immutable([...value].sort()) as readonly string[]
+}
 export type InstallationReview = UpdateReview & Readonly<{
   selection: InstallationSelection
   packages: Readonly<{before: Pick<PackageDefinition, 'name' | 'version'> | null; after: Pick<PackageDefinition, 'name' | 'version'> | null}>
@@ -137,6 +145,9 @@ export class Installations implements UpdateOwner<InstallationChange, Installati
   #entries: readonly Installed[] | undefined
   readonly #selections = new Map<string, InstallationSelection>()
   #selected: readonly InstallationSelection[] | undefined
+  // Rebuilt observations of selected, unprepared content. Selection remains
+  // authoritative in State; readiness errors are neither grants nor a journal.
+  readonly #pending = new Map<string, PendingInstallation>()
 
   private constructor(history: History, bindings: Bindings, state: State) {
     this.#history = history
@@ -161,15 +172,18 @@ export class Installations implements UpdateOwner<InstallationChange, Installati
         // facts without rewriting history or reinterpreting their authority.
         const selection = value === null ? {root: null} : isReference(value)
           ? installations.#selectedPreparation(value.$ref)
-          : isObject(value) && hasKeys(value, ['content'], ['preparation']) && isReference(value.content!)
+          : isObject(value) && hasKeys(value, ['content'], ['preparation', 'permissions']) && isReference(value.content!)
             && (value.preparation === undefined || isReference(value.preparation))
-            ? {root: value.content.$ref, ...(value.preparation ? {preparation: (value.preparation as Reference).$ref} : {})}
+            && !(value.preparation !== undefined && value.permissions !== undefined)
+            ? {root: value.content.$ref, ...(value.preparation ? {preparation: (value.preparation as Reference).$ref} : {}),
+              ...(value.permissions === undefined ? {} : {permissions: requestedPermissions(value.permissions)})}
             : undefined
         if (!selection || selection.root !== null && !history.has(selection.root, sequence + 1)) throw new Error('Invalid selected content')
         if ('preparation' in selection && selection.preparation && installations.#selectedPreparation(selection.preparation).root !== selection.root) throw new Error('Selected preparation does not match its content')
         installations.#selections.set(change.key, immutable({id: change.key, version: sequence, ...selection}))
       }
     }
+    for (const selected of installations.#selections.values()) await installations.#observeRequest(selected)
     return installations
   }
 
@@ -236,6 +250,15 @@ export class Installations implements UpdateOwner<InstallationChange, Installati
   }
 
   get selections(): readonly InstallationSelection[] { return this.#selected ??= Object.freeze([...this.#selections.values()]) }
+  get pending(): readonly PendingInstallation[] { return Object.freeze([...this.#pending.values()]) }
+
+  async #observeRequest(selection: InstallationSelection): Promise<void> {
+    if (selection.permissions === undefined) {this.#pending.delete(selection.id); return}
+    const packaged = selection.root === null ? undefined : await this.#package(selection.root)
+    if (!packaged?.agents || selection.preparation !== undefined) throw new Error('A pending installation requires public package content and explicit permissions')
+    this.#pending.set(selection.id, immutable({selection, agents: packaged.agents,
+      reason: 'Installation is selected. Reopen the machine to prepare its configured connections and tools.'}))
+  }
 
   // Upgrade only selections present at the first opening of this contract.
   // The original content, accepted bindings, grants and executions stay exact;
@@ -315,13 +338,17 @@ export class Installations implements UpdateOwner<InstallationChange, Installati
   // What a selection would select, by the rules that admit it. `select` and
   // `check` share them, so a checked selection is refused for the same reasons
   // an installation would be.
-  async #target(id: string, root: string | null): Promise<Readonly<{root: string | null; preparation?: string}>> {
+  async #target(id: string, root: string | null, permissions?: readonly string[]): Promise<Readonly<{root: string | null; preparation?: string; permissions?: readonly string[]}>> {
     if ((await this.#state.get('machine.components', id)).version) throw new Error('Package instance identity belongs to a component installation: ' + id)
     const target = root !== null && this.#installed.has(root) ? this.#selectedPreparation(root) : {root}
     if (target.root !== null) reference(target.root)
     const packaged = target.root === null ? undefined : await this.#package(target.root)
-    if (target.root !== null && !('preparation' in target)) this.#refuseRunnableContent(packaged)
     const current = this.#selections.get(id)
+    if (permissions !== undefined) {
+      requestedPermissions(permissions)
+      if (!packaged?.agents || 'preparation' in target || current?.preparation)
+        throw new Error('Deferred installation requires unprepared public package content; update an accepted agent through an exact preparation')
+    } else if (target.root !== null && !('preparation' in target)) this.#refuseRunnableContent(packaged)
     if (target.root !== null && current?.root) {
       const previous = await this.#package(current.root)
       if (previous && packaged?.name !== previous.name) {
@@ -333,15 +360,15 @@ export class Installations implements UpdateOwner<InstallationChange, Installati
         if (!packaged || !unnamed) throw new Error('An installed package update must retain its distribution name; use a separate selection for another package')
       }
     }
-    return target
+    return {...target, ...(permissions === undefined ? {} : {permissions: requestedPermissions(permissions)})}
   }
 
   // Validates a selection without changing membership. A builder that may not
   // install had no act for "install the agent" and spent a dozen turns on
   // substitute calls; a proposed selection with a stale version or a content
   // root otherwise fails only after it was accepted.
-  async check(id: string, version: number, root: string | null): Promise<InstallationSelection> {
-    const target = await this.#target(id, root)
+  async check(id: string, version: number, root: string | null, permissions?: readonly string[]): Promise<InstallationSelection> {
+    const target = await this.#target(id, root, permissions)
     const current = (await this.#state.get('selected.installations', id)).version
     if (current !== version) throw new Error(`Selection ${JSON.stringify(id)} is at version ${current}, not ${version}; `
       + (current === 0 ? 'it does not exist yet, so a new selection uses version 0.' : 'an update names the current version.'))
@@ -349,12 +376,12 @@ export class Installations implements UpdateOwner<InstallationChange, Installati
   }
 
   async reviewUpdate(request: InstallationChange): Promise<InstallationReview> {
-    const held = immutable(request)
+    const held = immutable({...request, ...(request.permissions === undefined ? {} : {permissions: requestedPermissions(request.permissions)})})
     // Discovery reads these collections. Their existing versions cover changes
     // during the asynchronous checks and before final durable selection.
-    const conditions = ['selected.installations', 'installations', 'machine.components'].map(namespace =>
+    const conditions = ['selected.installations', 'installations', 'machine.components', 'machine.permissions'].map(namespace =>
       ({namespace, version: this.#state.version(namespace)}))
-    const selection = await this.check(held.id, held.version, held.root)
+    const selection = await this.check(held.id, held.version, held.root, held.permissions)
     const current = this.#selections.get(held.id)
     const before = this.entries.find(item => item.root === current?.preparation)
     const after = this.entries.find(item => item.root === selection.preparation)
@@ -369,46 +396,59 @@ export class Installations implements UpdateOwner<InstallationChange, Installati
       bindings: {added: [...candidate.keys()].filter(id => !previous.has(id)).sort(),
         removed: [...previous.keys()].filter(id => !candidate.has(id)).sort(),
         changed: [...candidate.keys()].filter(id => previous.has(id) && address(candidate.get(id)) !== address(previous.get(id))).sort()},
-      permissions: {before: before?.installation.permissions ?? [], after: after?.installation.permissions ?? []}}
+      permissions: {before: before?.installation.permissions ?? current?.permissions ?? [], after: after?.installation.permissions ?? selection.permissions ?? []}}
     if (conditions.some(condition => this.#state.version(condition.namespace) !== condition.version))
       throw new Error('The configuration changed during review; review again before applying')
     return immutable({...evidence, ...reviewUpdate({owner: 'bundle', machineId: this.#history.machineId,
-      generation: this.#history.generation, activation: 'new-instances', conditions}, held, evidence)})
+      generation: this.#history.generation, activation: selection.permissions === undefined ? 'new-instances' : 'next-host-open', conditions}, held, evidence)})
   }
 
   async applyUpdate(request: InstallationChange, review: string): Promise<InstallationSelection> {
     const held = immutable(request), current = await this.reviewUpdate(held)
     requireUpdateReview(review, current)
-    return this.select(held.id, held.version, held.root, current.update.conditions)
+    return this.select(held.id, held.version, held.root, current.update.conditions, held.permissions)
   }
 
-  select(id: string, version: number, root: string | null, conditions: readonly StateCondition[] = []): Promise<InstallationSelection> {
-    const checked = immutable(conditions)
-    return this.#history.transaction(async transaction => {
-      const target = await this.#target(id, root)
+  select(id: string, version: number, root: string | null, conditions: readonly StateCondition[] = [], permissions?: readonly string[]): Promise<InstallationSelection> {
+    const checked = immutable(conditions), grants = permissions === undefined ? undefined : requestedPermissions(permissions)
+    return this.#history.transaction(transaction => this.#select(transaction, id, version, root, checked, grants))
+  }
+
+  async #select(transaction: Transaction, id: string, version: number, root: string | null, checked: readonly StateCondition[], permissions?: readonly string[]): Promise<InstallationSelection> {
+      const target = await this.#target(id, root, permissions)
       this.#state.assertConditions(transaction, checked)
       const current = this.#selections.get(id)
-      if (current?.version === version && current.root === target.root && current.preparation === ('preparation' in target ? target.preparation : undefined)) return current
+      if (current?.version === version && current.root === target.root && current.preparation === target.preparation
+        && address(current.permissions ?? null) === address(target.permissions ?? null)) return current
       const value = target.root === null ? null : {content: reference(target.root),
-        ...('preparation' in target ? {preparation: reference(target.preparation)} : {})}
+        ...(target.preparation === undefined ? {} : {preparation: reference(target.preparation)}),
+        ...(target.permissions === undefined ? {} : {permissions: target.permissions})}
       const selected = await this.#state.commit(transaction, 'selected.installations', id, version, value, [], undefined, checked)
       const result = immutable({id, version: selected.version, ...target})
       this.#selections.set(id, result)
       this.#selected = undefined
+      await this.#observeRequest(result)
       return result
-    })
   }
 
   async prepare(bytes: Uint8Array, permissions: readonly string[]): Promise<string> {
     const held = bytes.slice(), grants = immutable(permissions)
-    return this.#history.transaction(async transaction => {
+    const {memory, root} = importBundle(held)
+    return this.#history.transaction(transaction => this.#accept(transaction, this.#candidate(memory, root, grants)))
+  }
+
+  #candidate(memory: Memory, root: string, grants: readonly string[]): Candidate {
       if (!this.#load) throw new Error('No composition loader is configured')
-      const { memory, root } = importBundle(held)
       const content = packageContent(ref => memory.get(ref), root)
       const bound = this.#load(ref => memory.get(ref), content.root, grants, Object.freeze(this.#bindings.implementations))
       const installed = description(content.root, grants, bound, content.package ? root : undefined), id = memory.put(installed)
       const projection = describe(this.#load, ref => memory.get(ref), installed, content.package)
       const publish = this.#bindings.prepare(bound.bindings)
+      return {memory, id, installed, content, bound, projection, publish}
+  }
+
+  async #accept(transaction: Transaction, candidate: Candidate): Promise<string> {
+      const {memory, id, installed, content, bound, projection, publish} = candidate
       if (!this.#installed.has(id)) await this.#state.commit(transaction, 'installations', id, 0, reference(id),
         [...Array.from(memory.closure(id), ref => memory.get(ref)), ...bound.captures ?? []])
       publish()
@@ -417,7 +457,27 @@ export class Installations implements UpdateOwner<InstallationChange, Installati
         ...(warning ? {warning} : {}) })
       this.#entries = undefined
       return id
-    })
+  }
+
+  // Host opening retries only selected content preparation, which performs no
+  // external work. Every request uses its saved ceiling and the current loader's
+  // authority checks. A removal/edited request wins before this transaction.
+  async prepareRequested(): Promise<void> {
+    for (const selected of this.selections.filter(item => item.permissions !== undefined)) {
+      await this.#history.transaction(async transaction => {
+        if (this.#selections.get(selected.id)?.version !== selected.version) return
+        const memory = await this.#history.load(selected.root!)
+        let candidate
+        try {candidate = this.#candidate(memory, selected.root!, selected.permissions!)}
+        catch (error) {
+          const pending = this.#pending.get(selected.id)!
+          this.#pending.set(selected.id, immutable({...pending, reason: error instanceof Error ? error.message : 'Installation could not be prepared'}))
+          return
+        }
+        const prepared = await this.#accept(transaction, candidate)
+        await this.#select(transaction, selected.id, selected.version, prepared, [])
+      })
+    }
   }
 
   // Reading a proposal neither accepts executable bindings nor selects an

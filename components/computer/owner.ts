@@ -1,6 +1,7 @@
 import {fork} from 'node:child_process'
 import {randomBytes} from 'node:crypto'
-import {mkdir, lstat, readFile, writeFile, rename, rm, readdir} from 'node:fs/promises'
+import {mkdir, lstat, readFile, writeFile, rename, rm, readdir, open} from 'node:fs/promises'
+import {constants} from 'node:fs'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {address} from '../../machine/memory/value.ts'
@@ -9,6 +10,7 @@ import type {Environment} from '../../machine/secrets.ts'
 import type {SandboxConfiguration} from '../sandbox/contract.ts'
 import type {Launch, ProcessHandle, ProcessObservation} from '../../machine/computer.ts'
 import {Refusal} from '../../adapters/workspace/workspace.ts'
+import {hasKeys, isObject} from '../../utils/object.ts'
 
 export type OwnerConfiguration = {version: string; component: string; directory: string; workspace?: string; environment: Readonly<Record<string, string>>; secretNamespace?: string;
   sandbox?: {component: string; configuration: SandboxConfiguration; workspace: string; environment: Readonly<Record<string, string>>}}
@@ -21,7 +23,88 @@ export class OwnerUnavailable extends Error {}
 export async function ownerRead<T>(path: string): Promise<T> {
   const info = await lstat(path)
   if (!info.isFile() || info.isSymbolicLink() || info.size > 8 * 1024 * 1024) throw new Error('Invalid process owner record')
-  return JSON.parse(await readFile(path, 'utf8')) as T
+  const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
+  try {
+    const opened = await file.stat()
+    if (!opened.isFile() || opened.dev !== info.dev || opened.ino !== info.ino || opened.size > 8 * 1024 * 1024)
+      throw new Error('Process owner record changed while opening')
+    const bytes = Buffer.alloc(opened.size + 1)
+    let size = 0
+    while (size < bytes.length) {
+      const part = await file.read(bytes, size, bytes.length - size, size)
+      if (!part.bytesRead) break
+      size += part.bytesRead
+    }
+    if (size !== opened.size) throw new Error('Process owner record changed while reading')
+    return JSON.parse(bytes.subarray(0, size).toString('utf8')) as T
+  } finally {await file.close()}
+}
+
+export function ownerIdentity(value: unknown): OwnerIdentity {
+  if (!isObject(value) || !hasKeys(value, ['token', 'version', 'context'], ['port'])
+    || typeof value.token !== 'string' || !/^[a-f0-9]{64}$/.test(value.token)
+    || typeof value.version !== 'string' || !value.version || !isObject(value.context)
+    || !hasKeys(value.context, ['cwd', 'deadline']) || typeof value.context.cwd !== 'string' || !value.context.cwd
+    || value.context.deadline !== null && (!Number.isSafeInteger(value.context.deadline) || Number(value.context.deadline) < 0)
+    || value.port !== undefined && (!Number.isInteger(value.port) || Number(value.port) < 1 || Number(value.port) > 65535))
+    throw new OwnerUnavailable('Invalid process owner identity')
+  return value as OwnerIdentity
+}
+
+function observation(value: unknown): value is ProcessObservation {
+  if (!isObject(value) || !hasKeys(value, ['stdout', 'stderr', 'cursor', 'more', 'state', 'exitCode', 'signal', 'timedOut', 'truncated'], ['screen', 'reason', 'diagnostics'])
+    || typeof value.stdout !== 'string' || typeof value.stderr !== 'string' || !Number.isSafeInteger(value.cursor) || Number(value.cursor) < 0
+    || typeof value.more !== 'boolean' || typeof value.state !== 'string'
+    || value.exitCode !== null && !Number.isInteger(value.exitCode)
+    || value.signal !== null && typeof value.signal !== 'string' && !Number.isInteger(value.signal)
+    || typeof value.timedOut !== 'boolean' || typeof value.truncated !== 'boolean'
+    || value.reason !== undefined && typeof value.reason !== 'string' || value.diagnostics !== undefined && typeof value.diagnostics !== 'string') return false
+  if (value.screen !== undefined) {
+    const screen = value.screen
+    if (!isObject(screen) || !hasKeys(screen, ['cols', 'rows', 'x', 'y', 'lines', 'ansi'])
+      || ![screen.cols, screen.rows, screen.x, screen.y].every(item => Number.isSafeInteger(item) && Number(item) >= 0)
+      || !Array.isArray(screen.lines) || !screen.lines.every(item => typeof item === 'string') || typeof screen.ansi !== 'string') return false
+  }
+  return true
+}
+
+function ownerJournal(value: unknown, identity: OwnerIdentity): OwnerJournal {
+  if (!isObject(value) || value.token !== identity.token || value.version !== identity.version)
+    throw new OwnerUnavailable('Retained journal identity mismatch')
+  if (!hasKeys(value, ['token', 'version', 'observation', 'offset', 'pages', 'finished'], ['port', 'context', 'failure', 'cleanupFailure'])
+    || !observation(value.observation) || !Number.isSafeInteger(value.offset) || Number(value.offset) < 0
+    || typeof value.finished !== 'boolean' || !Array.isArray(value.pages) || value.pages.length > 257
+    || !value.pages.every(page => isObject(page) && hasKeys(page, ['after', 'value'])
+      && Number.isSafeInteger(page.after) && Number(page.after) >= 0 && observation(page.value))
+    || value.failure !== undefined && typeof value.failure !== 'string'
+    || value.cleanupFailure !== undefined && typeof value.cleanupFailure !== 'string')
+    throw new OwnerUnavailable('Invalid process owner journal')
+  return value as OwnerJournal
+}
+
+function ownerFinished(journal: OwnerJournal): boolean {
+  return journal.finished && journal.cleanupFailure === undefined && journal.observation.state === 'exited'
+}
+
+async function ownerDirectory(directory: string): Promise<void> {
+  const info = await lstat(directory)
+  if (!info.isDirectory() || info.isSymbolicLink() || process.platform !== 'win32' && (info.mode & 0o077))
+    throw new OwnerUnavailable('Process ownership requires a private directory')
+}
+
+async function ownerEvidence(directory: string) {
+  await ownerDirectory(directory)
+  const identity = ownerIdentity(await ownerRead(join(directory, 'owner.json')))
+  const journal = ownerJournal(await ownerRead(join(directory, 'journal.json')), identity)
+  return {identity, journal}
+}
+
+async function settledOwner(directory: string) {
+  try {
+    await lstat(join(directory, 'starting'))
+    throw new OwnerUnavailable('Process admission is unfinished; original completion does not confirm a replacement')
+  } catch (error) {if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error}
+  return ownerEvidence(directory)
 }
 // Windows refuses to replace a file while another process holds it open, even
 // for reading: the backend reading a journal, or a scanner, made an owner's
@@ -51,6 +134,22 @@ export class ProcessOwners {
   constructor(directory: string, configuration: OwnerConfiguration, clock: Clock) {
     this.#directory = directory; this.#configuration = configuration; this.#clock = clock
   }
+  // Offline erasure needs no live component, endpoint or current binding. The
+  // original identity and supported record shape still have to agree. Validate
+  // the complete set before removing any evidence; the caller holds host shutdown.
+  static async erase(directory: string): Promise<void> {
+    try {await ownerDirectory(directory)}
+    catch (error) {if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; throw error}
+    const entries = await readdir(directory)
+    for (const entry of entries) {
+      if (!/^[a-f0-9]{64}$/.test(entry)) throw new OwnerUnavailable('Unknown process owner entry; no evidence was erased')
+      try {
+        const {journal} = await settledOwner(join(directory, entry))
+        if (!ownerFinished(journal)) throw new OwnerUnavailable('Original process termination is unconfirmed')
+      } catch (cause) {throw new OwnerUnavailable('Reset cannot erase an unconfirmed process owner; reconcile its original resource first', {cause})}
+    }
+    await rm(directory, {recursive: true, force: true})
+  }
   async start(id: string, launch: Launch, added: Environment, redactions: readonly string[], signal?: AbortSignal, cleanup?: string): Promise<ProcessHandle> {
     await this.#prune(id)
     const directory = await this.#path(id, true)
@@ -58,13 +157,14 @@ export class ProcessOwners {
     let token: string | undefined
     try {
       try {
-        const prior = await ownerRead<OwnerIdentity>(join(directory, 'owner.json'))
-        const journal = await ownerRead<OwnerJournal>(join(directory, 'journal.json'))
-        if (prior.token !== journal.token || !journal.finished || journal.cleanupFailure || journal.observation.state !== 'exited')
+        const {journal} = await ownerEvidence(directory)
+        if (!ownerFinished(journal))
           throw new OwnerUnavailable('Previous process termination is unconfirmed; no replacement was launched')
       } catch (error) {if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
         // A descriptor without its journal is uncertain, never a fresh slot.
         try {await lstat(join(directory, 'owner.json')); throw new OwnerUnavailable('Previous process owner has no final journal')}
+        catch (missing) {if ((missing as NodeJS.ErrnoException).code !== 'ENOENT') throw missing}
+        try {await lstat(join(directory, 'journal.json')); throw new OwnerUnavailable('Previous process journal has no owner identity')}
         catch (missing) {if ((missing as NodeJS.ErrnoException).code !== 'ENOENT') throw missing}
       }
       signal?.throwIfAborted()
@@ -100,7 +200,7 @@ export class ProcessOwners {
   async attach(id: string): Promise<ProcessHandle> {
     const directory = await this.#path(id)
     let identity: OwnerIdentity
-    try {identity = await ownerRead<OwnerIdentity>(join(directory, 'owner.json'))}
+    try {identity = ownerIdentity(await ownerRead(join(directory, 'owner.json')))}
     catch {throw new OwnerUnavailable('No retained process owner identity; the command was not relaunched')}
     if (identity.version !== this.#configuration.version || !/^[a-f0-9]{64}$/.test(identity.token)) throw new OwnerUnavailable('Retained process owner binding changed')
     const handle = new OwnedProcess(directory, identity, this.#clock)
@@ -108,22 +208,20 @@ export class ProcessOwners {
     return handle
   }
   async inspect(id: string) {
-    const directory = await this.#path(id), identity = await ownerRead<OwnerIdentity>(join(directory, 'owner.json'))
-    const journal = await ownerRead<OwnerJournal>(join(directory, 'journal.json'))
-    if (identity.version !== this.#configuration.version || journal.token !== identity.token || journal.version !== identity.version) throw new OwnerUnavailable('Retained journal identity mismatch')
+    const {identity, journal} = await ownerEvidence(await this.#path(id))
+    if (identity.version !== this.#configuration.version) throw new OwnerUnavailable('Retained journal identity mismatch')
     return journal
   }
   async active(): Promise<ReadonlyMap<string, 'command' | 'service' | 'unknown'>> {
     const active = new Map<string, 'command' | 'service' | 'unknown'>()
     const entries = await readdir(this.#directory, {withFileTypes: true}).catch(error => {if (error.code === 'ENOENT') return []; throw error})
     for (const entry of entries) {
-      if (!entry.isDirectory() || !/^[a-f0-9]{64}$/.test(entry.name)) continue
+      if (!/^[a-f0-9]{64}$/.test(entry.name)) {active.set(entry.name, 'unknown'); continue}
       let kind: 'command' | 'service' | 'unknown' = 'unknown'
       try {
-        const root = join(this.#directory, entry.name), identity = await ownerRead<OwnerIdentity>(join(root, 'owner.json'))
+        const {identity, journal} = await settledOwner(join(this.#directory, entry.name))
         kind = identity.context.deadline === null ? 'service' : 'command'
-        const journal = await ownerRead<OwnerJournal>(join(root, 'journal.json'))
-        if (journal.token === identity.token && journal.finished && !journal.cleanupFailure && journal.observation.state === 'exited') continue
+        if (ownerFinished(journal)) continue
       } catch {}
       active.set(entry.name, kind)
     }
@@ -139,8 +237,8 @@ export class ProcessOwners {
     for (const entry of entries) {
       const directory = join(this.#directory, entry.name)
       try {
-        const journal = await ownerRead<OwnerJournal>(join(directory, 'journal.json'))
-        if (journal.finished && !journal.cleanupFailure && journal.observation.state === 'exited') completed.push({directory, time: (await lstat(join(directory, 'journal.json'))).mtimeMs})
+        const {journal} = await settledOwner(directory)
+        if (ownerFinished(journal)) completed.push({directory, time: (await lstat(join(directory, 'journal.json'))).mtimeMs})
       } catch {}
     }
     completed.sort((a, b) => a.time - b.time)
@@ -151,8 +249,7 @@ export class ProcessOwners {
   async #path(id: string, create = false) {
     const directory = join(this.#directory, address(id).slice(7))
     if (create) await mkdir(directory, {recursive: true, mode: 0o700})
-    const info = await lstat(directory)
-    if (!info.isDirectory() || info.isSymbolicLink() || process.platform !== 'win32' && (info.mode & 0o077)) throw new Error('Process ownership requires a private directory')
+    await ownerDirectory(directory)
     return directory
   }
 }
@@ -184,12 +281,12 @@ class OwnedProcess implements ProcessHandle {
   get cursor() {return this.#offset}
   async #refresh() {
     try {
-      const value = await this.#request({action: 'status'}) as OwnerJournal
+      const value = ownerJournal(await this.#request({action: 'status'}), this.#identity)
       this.#accept(value); this.#offset = value.offset
     } catch {
       let journal: OwnerJournal | undefined
-      try {journal = await ownerRead<OwnerJournal>(join(this.#directory, 'journal.json')); this.#accept(journal)} catch {}
-      if (!journal || journal.token !== this.#identity.token || !journal.finished || journal.cleanupFailure) {
+      try {const accepted = ownerJournal(await ownerRead(join(this.#directory, 'journal.json')), this.#identity); this.#accept(accepted); journal = accepted} catch {}
+      if (!journal || !ownerFinished(journal)) {
         this.#unavailable = 'Original process owner is unavailable; retained output does not confirm current process state or termination'
         this.#observation = {...this.#observation, state: 'unknown', reason: this.#unavailable}
         this.#cleanupFailure = new OwnerUnavailable(this.#unavailable)
@@ -198,7 +295,7 @@ class OwnedProcess implements ProcessHandle {
     }
   }
   #accept(value: OwnerJournal) {
-    if (value.token !== this.#identity.token || value.version !== this.#identity.version || !value.observation) throw new OwnerUnavailable('Process owner identity mismatch')
+    ownerJournal(value, this.#identity)
     this.#observation = value.observation; this.#finished = value.finished
     this.#offset = value.offset; this.#pages = value.pages
     if (value.failure) this.#observation = {...this.#observation, reason: value.failure}

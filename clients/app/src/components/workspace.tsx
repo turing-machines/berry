@@ -8,7 +8,7 @@ import {ConversationFeed} from './conversation-feed.tsx'
 import { Button } from './button.tsx'
 import type { Api, PendingAgent } from '../../../shared/api.ts'
 import { useResource } from '../resource.ts'
-import {readComponents, readAssembly, readUI, readSchedules} from '../../../../server/observations.ts'
+import {readComponents, readUI, readSchedules} from '../../../../server/observations.ts'
 import {readServices, servicePresentation} from '../../../../server/presentation.ts'
 import { ServicePane } from './service.tsx'
 import { Views, serviceHasView } from '../views.ts'
@@ -63,9 +63,8 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
   const settingsScroll = useRef<ScrollView>(null)
   const components = useResource(api, 'components', state.resources?.includes('components') ?? false, readComponents)
   const componentView = selectedComponent ? resolveComponentView(components.value?.activation.views ?? [], selectedComponent) : undefined
-  const assembly = useResource(api, 'assembly', !dedicated && (state.resources?.includes('assembly') ?? false), readAssembly)
-  const pendingAgents: PendingAgent[] = (assembly.value?.pending ?? []).filter(item => !state.agents?.some(agent => agent.selection?.id === item.id))
-    .flatMap(item => (item.agents ?? []).map(agent => ({...agent, pending: true as const, available: false as const, installation: item.id, reason: item.reason})))
+  const pendingAgents: PendingAgent[] = (state.pending ?? []).flatMap(item => item.agents.map(agent =>
+    ({...agent, pending: true as const, available: false as const, installation: item.id, version: item.version, reason: item.reason})))
   const [surface, setSurface] = useState<SurfaceReference>()
   const [selectedOffer, setSelectedOffer] = useState<OfferReference>()
   const surfaces = useResource(api, 'ui', !dedicated && (state.resources?.includes('ui') ?? false), readUI)
@@ -190,10 +189,10 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
         {hasAccount && <Button label="Account" icon="person-circle-outline" onPress={() => setPlace('account')} />}
       </View>
       {settingsTab === 'components' && state.resources?.includes('components') ? <>
-        {!!assembly.value?.pending.length && <View style={{gap: 8, padding: 16, borderRadius: 14, backgroundColor: color.notice}}>
+        {!!state.pending?.length && <View style={{gap: 8, padding: 16, borderRadius: 14, backgroundColor: color.notice}}>
           <Text style={{color: color.noticeInk, fontWeight: '600'}}>Finish setup to use your agents</Text>
           <Text style={{color: color.noticeInk, lineHeight: 21}}>Some agents need a configured connection. Open the relevant component below, then apply your changes.</Text>
-          <Details>{assembly.value.pending.map(item => <Text key={item.id} selectable style={{color: color.noticeInk, fontSize: 12}}>{item.id}: {item.reason}</Text>)}</Details>
+          <Details>{state.pending.map(item => <Text key={item.id} selectable style={{color: color.noticeInk, fontSize: 12}}>{item.id}: {item.reason}</Text>)}</Details>
         </View>}
         <ComponentSettings api={api} initialComponent={configuredComponent} onNavigate={() => settingsScroll.current?.scrollTo({y: 0, animated: false})} {...(reopen ? {apply: reopen} : {})} />
       </> : settingsTab === 'secrets' && state.resources?.includes('secrets') ? <SecretSettings api={api} />

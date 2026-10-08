@@ -33,6 +33,12 @@ export type ExecutionView = Readonly<{
   position?: Readonly<{target: Target; input: string | null; permissions: readonly string[]; offset: number}>
 }>
 
+// Use a historical view for delegated authority and a current view for new
+// admission. The opening grants are not the grants of a transferred position.
+export function executionPermissions(view: ExecutionView): readonly string[] {
+  return view.position?.permissions ?? view.permissions
+}
+
 // Waiting is idle only after all accepted work and input have been consumed.
 // The recorded wait flag can coexist with outgoing calls or queued messages.
 export function executionStatus(view: ExecutionView) {
@@ -95,7 +101,7 @@ export class Execution {
     if (event.executionId !== current.id) throw new Error('Wrong execution')
     if (event.type === 'execution.started') throw new Error('Execution already exists')
     if (event.type === 'execution.advanced') {
-      const permissions = current.position?.permissions ?? current.permissions
+      const permissions = executionPermissions(current)
       if (current.outcome || event.outcome.status !== 'completed' || event.target.kind !== 'step'
         || event.offset !== current.calls.length || (this.#replaySync ? this.#replaySync.size > 0 : current.calls.some(call => !call.outcome && !call.async))
         || !permissions.includes(event.target.id) || new Set(event.permissions).size !== event.permissions.length

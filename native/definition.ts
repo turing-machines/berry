@@ -8,7 +8,7 @@ import {definitionFields} from '../machine/control/tool-definition.ts'
 export const sourceFields: Readonly<Record<'instructions' | 'model' | 'code', readonly string[]>> = Object.freeze({
   instructions: Object.freeze(['name', 'title', 'description', 'tools']),
   model: Object.freeze([...definitionFields, 'model', 'configure', 'tools', 'compaction', 'port', 'conversation', 'next']),
-  code: Object.freeze([...definitionFields, 'language', 'tools', 'port', 'next']),
+  code: Object.freeze([...definitionFields, 'language', 'tools', 'port', 'conversation', 'next']),
 })
 
 // Both implementations expose the same native invocation and connection contract.
@@ -17,6 +17,7 @@ type RoutineContract = Readonly<{
   tools: readonly ToolLink[]
   next?: Next
   port?: PortDefinition
+  conversation?: true
 }>
 
 export type ModelRoutineDefinition = RoutineContract & Readonly<{
@@ -24,7 +25,6 @@ export type ModelRoutineDefinition = RoutineContract & Readonly<{
   configure?: Readonly<{routine: string; fields: readonly string[]}>
   instructions: string
   compaction?: CompactionOptions
-  conversation?: true
 }>
 
 export type CodeRoutineDefinition = RoutineContract & Readonly<{

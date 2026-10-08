@@ -1,0 +1,123 @@
+import {lstat, realpath, readlink, open} from 'node:fs/promises'
+import {constants, type BigIntStats} from 'node:fs'
+import {createHash} from 'node:crypto'
+import {posix, win32} from 'node:path'
+import {immutable, address} from '../../machine/memory/value.ts'
+
+export type RuntimeProfile = Readonly<{
+  id: string
+  title: string
+  commands: Readonly<Record<string, readonly string[]>>
+  args: readonly string[]
+}>
+export type DiscoveryScope = Readonly<{
+  platform: string
+  paths: readonly string[]
+  workspace: string
+}>
+export type RuntimeCandidate = Readonly<{
+  id: string
+  profile: string
+  title: string
+  platform: string
+  path: string
+  resolved: string
+  args: readonly string[]
+  link?: string
+  observation: Readonly<{device: string; inode: string; bytes: string; modified: string; changed: string}>
+}>
+
+// A discovery result describes an entrypoint, not its dependencies, identity,
+// credentials or protocol compatibility. Review and handshake are separate.
+export async function discoverRuntimes(profiles: readonly RuntimeProfile[], scope: DiscoveryScope, signal: AbortSignal) {
+  signal.throwIfAborted()
+  // Type-level readonly does not capture inputs across filesystem waits.
+  // Reuse the platform's JSON snapshot law before validating or yielding.
+  profiles = immutable(profiles)
+  scope = immutable(scope)
+  if (scope.platform !== process.platform) throw new Error('Discovery must run in the selected machine execution scope')
+  const path = scope.platform === 'win32' ? win32 : posix
+  const absolute = (value: string) => scope.platform === 'win32' ? /^[a-z]:[\\/]/i.test(value) : path.isAbsolute(value)
+  if (!absolute(scope.workspace)) throw new Error('Discovery requires an absolute local workspace boundary')
+  if (profiles.length > 16 || new Set(profiles.map(profile => profile.id)).size !== profiles.length)
+    throw new Error('Discovery requires at most 16 distinct supported profiles')
+  for (const profile of profiles) {
+    if (!/^[a-zA-Z0-9_-]{1,64}$/.test(profile.id) || !profile.title.trim() || profile.title.length > 200
+      || profile.args.length > 16 || profile.args.some(arg => typeof arg !== 'string' || arg.length > 1024 || arg.includes('\0')))
+      throw new Error('Invalid runtime discovery profile')
+    const commands = profile.commands[scope.platform] ?? []
+    if (commands.length > 8 || commands.some(command => !command || path.basename(command) !== command
+      || command === '.' || command === '..' || command.includes('\0')))
+      throw new Error('Invalid runtime discovery command')
+  }
+  const inside = (root: string, candidate: string) => {
+    const relative = path.relative(root, candidate)
+    return !relative || relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)
+  }
+  const workspace = await realpath(scope.workspace)
+  const eligible = [...new Set(scope.paths.filter(absolute).map(directory => path.normalize(directory)))]
+  const directories = eligible.slice(0, 64)
+  const candidates: RuntimeCandidate[] = []
+  let inaccessible = 0, inspected = 0
+  for (const directory of directories) {
+    signal.throwIfAborted()
+    if (inside(scope.workspace, directory)) continue
+    let physical: string
+    try {physical = await realpath(directory)}
+    catch (error) {if ((error as NodeJS.ErrnoException).code !== 'ENOENT') inaccessible++; continue}
+    if (inside(workspace, physical)) continue
+    for (const profile of profiles) for (const command of profile.commands[scope.platform] ?? []) {
+      signal.throwIfAborted()
+      if (candidates.length >= 32 || inspected >= 256) return immutable({candidates, incomplete: true, inaccessible})
+      const location = path.join(directory, command)
+      inspected++
+      try {
+        const entry = await lstat(location), resolved = await realpath(location)
+        if (inside(workspace, resolved)) continue
+        const file = await lstat(resolved, {bigint: true})
+        if (!file.isFile() || file.isSymbolicLink() || file.size === 0n || file.size > 268_435_456n) continue
+        if (scope.platform !== 'win32' && !(file.mode & 0o111n)) continue
+        const observation = {device: String(file.dev), inode: String(file.ino), bytes: String(file.size), modified: String(file.mtimeNs), changed: String(file.ctimeNs)}
+        const value = {profile: profile.id, title: profile.title, platform: scope.platform, path: location, resolved,
+          args: profile.args, observation, ...(entry.isSymbolicLink() ? {link: await readlink(location)} : {})}
+        candidates.push({id: address(value), ...value})
+      } catch (error) {if ((error as NodeJS.ErrnoException).code !== 'ENOENT') inaccessible++}
+    }
+  }
+  signal.throwIfAborted()
+  return immutable({candidates, incomplete: eligible.length > 64 || inaccessible > 0, inaccessible})
+}
+
+// Called after a person chooses the observed candidate. Pin only bytes that
+// were actually read; a digest of this entrypoint is not a dependency-closure
+// attestation for a borrowed runtime. No version command or login is executed.
+export async function inspectRuntime(candidate: RuntimeCandidate, scope: DiscoveryScope, profiles: readonly RuntimeProfile[], signal: AbortSignal) {
+  signal.throwIfAborted()
+  candidate = immutable(candidate)
+  const found = (await discoverRuntimes(profiles, scope, signal)).candidates.find(item => item.id === candidate.id)
+  if (!found || address(found) !== address(candidate)) throw new Error('The detected runtime changed; refresh and review it again before connecting')
+  const file = await open(found.resolved, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
+  try {
+    const info = await file.stat({bigint: true})
+    const same = (info: BigIntStats) => info.isFile()
+      && String(info.dev) === found.observation.device && String(info.ino) === found.observation.inode
+      && String(info.size) === found.observation.bytes && String(info.mtimeNs) === found.observation.modified
+      && String(info.ctimeNs) === found.observation.changed
+    if (!same(info)) throw new Error('The detected runtime changed while opening')
+    const digest = createHash('sha256'), buffer = Buffer.alloc(65536)
+    let offset = 0
+    for (;;) {
+      signal.throwIfAborted()
+      const part = await file.read(buffer, 0, buffer.length, offset)
+      if (!part.bytesRead) break
+      offset += part.bytesRead
+      if (offset > Number(info.size)) throw new Error('The detected runtime grew during review')
+      digest.update(buffer.subarray(0, part.bytesRead))
+    }
+    if (offset !== Number(info.size) || !same(await file.stat({bigint: true}))) throw new Error('The detected runtime changed during review')
+    if (await realpath(found.path) !== found.resolved || !same(await lstat(found.resolved, {bigint: true})))
+      throw new Error('The detected runtime location changed during review')
+    signal.throwIfAborted()
+    return immutable({candidate: found, integrity: 'sha256:' + digest.digest('hex')})
+  } finally {await file.close()}
+}

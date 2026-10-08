@@ -1,0 +1,30 @@
+import {Component} from '../../machine/component.ts'
+import type {ComponentRecord} from '../../machine/components.ts'
+import type {ComponentContribution} from '../contracts.ts'
+import type {ComponentHost} from '../host.ts'
+import {ComputerComponent} from '../computer/contract.ts'
+import {acpConfiguration, readACPConfiguration, type ACPConfiguration} from './configuration.ts'
+import {ACPResource} from './resource.ts'
+
+export class ACPComponent extends Component<ComponentContribution> {
+  static readonly package = {id: 'acp', revision: '1', dependencies: ['computer'], capabilities: ['{id}.prompt'],
+    presentation: {name: 'ACP harness', description: 'Use an explicitly reviewed local harness and its native profile through Berry conversations.',
+      publisher: 'Berry', version: '1', family: 'harness'}, configuration: acpConfiguration}
+  readonly #computer: ComputerComponent
+  readonly #configuration: ACPConfiguration
+  readonly #workspace: string
+  constructor(host: ComponentHost, installation: ComponentRecord, dependencies: ReadonlyMap<string, Component<ComponentContribution>>) {
+    super(installation.id, [...dependencies.values()])
+    const computer = dependencies.get('computer')
+    if (!(computer instanceof ComputerComponent) || !host.workspace) throw new Error('ACP requires a Computer and an explicit workspace')
+    this.#computer = computer; this.#workspace = host.workspace.root
+    this.#configuration = readACPConfiguration(installation.selection?.configuration ?? {})
+  }
+  start(): ComponentContribution {
+    return {bind: ({state}) => {
+      if (!this.#computer.resource) throw new Error('ACP Computer is unavailable')
+      const resource = new ACPResource(this.id, this.#computer.resource, this.#configuration, this.#workspace, state)
+      return {value: {resources: [resource], bindings: [resource.binding]}, close: () => resource.close()}
+    }}
+  }
+}

@@ -31,7 +31,7 @@ test('the optional Gemini call assembly prepares its published agent through ord
   const opened = await openAssembly(new MemoryStore(), bytes, host, {}, noNetwork, host.code, undefined, host.files, '5')
   machine = opened.machine
   assert.equal(opened.assembly.entry, undefined)
-  assert.equal(opened.assembly.pending?.length ?? 0, 0)
+  assert.equal(opened.machine.pendingInstallations.length, 0)
   assert.equal(machine.executions.length, 0)
   const installed = machine.installations.find(item => item.package?.name === 'berry/gemini-call')!
   assert.ok(installed)

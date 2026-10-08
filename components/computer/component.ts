@@ -6,6 +6,7 @@ import type {ComponentRecord} from '../../machine/components.ts'
 import type {Component} from '../../machine/component.ts'
 import {LocalComputerResource} from './resource.ts'
 import {DockerSandboxComponent} from '../sandbox/component.ts'
+import {sandboxConfiguration} from '../sandbox/contract.ts'
 import {isObject} from '../../utils/object.ts'
 import {address} from '../../machine/memory/value.ts'
 
@@ -21,7 +22,7 @@ export class LocalComputerComponent extends ComputerComponent {
     const sandbox = dependencies.get('docker-process-sandbox-v1')
     if (sandbox && !(sandbox instanceof DockerSandboxComponent)) throw new Error('Local Computer requires the Docker durable-owner sandbox contract; remote providers supply their own Computer/service driver')
     const boundary = (sandbox as DockerSandboxComponent | undefined)?.resource
-    if (host.sandbox && (!boundary || address(boundary.configuration) !== address({memoryMB: 512, cpus: 1, pids: 64, temporaryMB: 64, fileMB: 64, processes: 4, ...host.sandbox})))
+    if (host.sandbox && (!boundary || address(boundary.configuration) !== address(sandboxConfiguration(host.sandbox))))
       throw new Error('Local Computer must retain the sandbox constraints required by its host')
     const configuration = installation.selection?.configuration ?? {}
     if (!isObject(configuration) || Object.keys(configuration).length) throw new Error('Computer has no mutable installation settings; execution constraints belong to the host')

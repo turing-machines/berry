@@ -93,6 +93,7 @@ function allowed(from: string, to: string): boolean {
     || from.startsWith('components/anthropic/') && to === '@anthropic-ai/sdk'
     || from.startsWith('components/web/') && ['htmlparser2', 'html-to-text'].includes(to)
     || from.startsWith('components/mcp/') && ['components/computer/contract.ts'].includes(to)
+    || from.startsWith('components/acp/') && ['components/computer/contract.ts', '@agentclientprotocol/sdk'].includes(to)
     || from.startsWith('components/mcp/') && (to.startsWith('@modelcontextprotocol/sdk/') || ['ajv', 'ajv/dist/2020.js', 'ajv-formats/dist/formats.js'].includes(to))
     || from === 'components/computer/pty.ts' && ['node-pty', '@xterm/headless', '@xterm/addon-serialize'].includes(to)
     || from.startsWith('components/browser/') && (['@playwright/mcp', 'playwright-core'].includes(to) || to.startsWith('@modelcontextprotocol/sdk/'))

@@ -1,5 +1,5 @@
 import { immutable, type Json } from '../memory/value.ts'
-import type { ExecutionView } from './execution.ts'
+import { executionPermissions, type ExecutionView } from './execution.ts'
 import type { Call, Target } from './call.ts'
 import type { Tool } from './tool.ts'
 
@@ -19,7 +19,7 @@ export function executionObservation(execution: ExecutionView, resolve: (target:
   const resources: {call: string; tool: string; value: Json}[] = []
   let omitted = 0
   for (const call of calls) {
-    if (!call.dispatched || !call.target || call.childId || !(execution.position?.permissions ?? execution.permissions).includes(call.target.id)) continue
+    if (!call.dispatched || !call.target || call.childId || !executionPermissions(execution).includes(call.target.id)) continue
     const observe = resolve(call.target)?.observe
     if (!observe) continue
     let value: Json

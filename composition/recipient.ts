@@ -2,6 +2,7 @@ import type {Machine} from '../machine/machine.ts'
 import type {Clock} from '../machine/control/clock.ts'
 import {Endpoint, type Recipient} from '../machine/endpoint.ts'
 import {ServiceRefusal} from '../machine/services.ts'
+import {executionPermissions} from '../machine/control/execution.ts'
 
 // Shared receiving-host authority for external inputs. Transport names and
 // sender-provided fields never determine a recipient's resource grants.
@@ -17,7 +18,7 @@ export class RecipientAccess {
     const call = caller.calls.find(item => item.id === callId)
     if (!call?.dispatched || call.outcome || caller.outcome) throw new ServiceRefusal('Recipient admission requires an active admitted call')
     new Endpoint(this.#machine, this.#clock, callId, recipient)
-    const grants = this.#grants ?? caller.permissions
+    const grants = this.#grants ?? executionPermissions(accepted)
     if ('execution' in recipient) {
       const receiver = this.#machine.inspect(recipient.execution)
       const installation = this.#machine.installations.find(item => item.installation.exports.some(entry => entry.target === receiver.target.id))

@@ -128,9 +128,10 @@ test('a managed machine opens without model credentials and installs its absent 
   const opened = await openAssembly(store, bytes, host, {}, noNetwork, host.code)
   let machine = opened.machine
   t.after(async () => {await host.close(); await machine.close(); await rm(directory, {recursive: true, force: true})})
-  assert.equal(machine.selections.length, 0)
+  assert.equal(machine.selections.length, 1)
+  assert.equal(machine.selections[0]!.preparation, undefined)
   assert.equal(machine.executions.length, 0)
-  assert.deepEqual(opened.assembly.pending?.map(item => item.id), ['assistant'])
+  assert.deepEqual(opened.machine.pendingInstallations.map(item => item.selection.id), ['assistant'])
   assert.ok(host.channels(machine).some(resource => resource.name === 'components'))
   const originalId = machine.id
   await host.release(machine); await machine.close()

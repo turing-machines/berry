@@ -1,0 +1,145 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {compose} from '../composition/compose.ts'
+import {compositionLoader} from '../composition/native.ts'
+import {MemoryStore} from '../adapters/stores/memory.ts'
+import {JavaScript} from '../adapters/code/javascript.ts'
+import {SystemClock} from '../adapters/clock/system.ts'
+import {ModelCatalog} from '../machine/models/catalog.ts'
+import {Agents} from '../machine/agents.ts'
+import {packageBundle} from '../machine/package.ts'
+import {buildComposition} from '../native/build.ts'
+import type {Binding} from '../machine/control/step.ts'
+import {MachinePermissions} from '../machine/permissions.ts'
+import {FaultStore} from './helpers.ts'
+
+const bytes = packageBundle(buildComposition([{path: 'bridge.md', content: `---
+name: bridge
+description: Invoke one declared external capability.
+language: javascript
+tools: [external]
+---
+export default (_, tools) => tools.external({text: 'Deliberate input'})`}], 'bridge', [], ['external']),
+{name: 'test/pending-bridge', version: '1'}, {bridge: {title: 'Pending bridge', description: 'A saved installation request.', entry: 'bridge'}})
+const limits = {calls: 4, steps: 16, concurrency: 1, timeout: 10000}
+
+test('selected package intent survives restart, respects the receiving ceiling and gains readiness without starting work', async t => {
+  const code = new JavaScript(), clock = new SystemClock(), effects: unknown[] = []
+  let store = new MemoryStore()
+  const binding: Binding = {id: 'external', version: 'original', tool: {
+    definition: {name: 'external', description: 'Execute only a deliberate invocation.'},
+    execute: async input => {effects.push(input); return {isError: false, content: 'Observed'}}}}
+  const open = (bindings: readonly Binding[], grants: readonly string[]) => compose(store, bindings, 1,
+    {load: compositionLoader(new ModelCatalog([]), grants, code)})
+  let machine = await open([], ['external'])
+  t.after(async () => {await machine.close(); await code.close()})
+  const root = await machine.admit(bytes), change = {id: 'chosen', version: 0, root, permissions: ['external']}
+  const review = await machine.reviewInstallation(change)
+  assert.equal(review.update.activation, 'next-host-open')
+  assert.deepEqual(review.permissions.after, ['external'])
+  assert.equal(machine.selections.length, 0, 'Review does not select or launch')
+  const selected = await machine.updateInstallation(change, review.review)
+  let agents = new Agents(machine, {limits}, clock)
+  const publicId = agents.pending()[0]!.agents[0]!.id
+  assert.deepEqual(agents.list(), [])
+  await assert.rejects(agents.start(publicId, undefined, 'must-not-start'), /Unknown public agent/)
+  await machine.prepareRequestedInstallations()
+  assert.match(agents.pending()[0]!.reason, /unavailable/)
+  assert.equal(machine.installations.length, 0)
+  assert.deepEqual(machine.selections[0], selected)
+  assert.deepEqual(effects, [])
+  const original = await Array.fromAsync(store.read())
+  const reopen = async (bindings: readonly Binding[], grants: readonly string[]) => {
+    await machine.close(); store = new MemoryStore(await Array.fromAsync(store.read()))
+    machine = await open(bindings, grants); agents = new Agents(machine, {limits}, clock)
+    await machine.prepareRequestedInstallations()
+  }
+  await reopen([binding], [])
+  assert.match(agents.pending()[0]!.reason, /exceeds the machine grant/)
+  assert.deepEqual(machine.selections[0], selected, 'Availability cannot widen the saved or current ceiling')
+  await reopen([binding], ['external'])
+  assert.deepEqual(agents.pending(), [])
+  assert.equal(agents.list()[0]!.id, publicId)
+  assert.equal(agents.list()[0]!.available, true)
+  assert.equal(machine.selections[0]!.root, root)
+  assert.deepEqual(machine.installations[0]!.installation.permissions, ['external'])
+  assert.deepEqual(machine.executions, [])
+  assert.deepEqual(effects, [])
+  assert.deepEqual((await Array.fromAsync(store.read())).slice(0, original.length), original)
+  const execution = await agents.start(publicId, undefined, 'explicit-start')
+  assert.deepEqual(await machine.run(execution), {status: 'completed', content: 'Observed'})
+  assert.equal(effects.length, 1)
+  await machine.prepareRequestedInstallations()
+  assert.equal(machine.installations.length, 1)
+  assert.equal(effects.length, 1)
+  await assert.rejects(machine.selectInstallation('chosen', machine.selections[0]!.version, root, ['external']), /update an accepted agent/)
+})
+
+test('removal and changed review conditions defeat a queued installation without resurrecting content', async t => {
+  const code = new JavaScript(), store = new MemoryStore()
+  const machine = await compose(store, [], 1, {load: compositionLoader(new ModelCatalog([]), ['external'], code)})
+  t.after(async () => {await machine.close(); await code.close()})
+  const root = await machine.admit(bytes), change = {id: 'chosen', version: 0, root, permissions: ['external']}
+  const stale = await machine.reviewInstallation(change)
+  await new MachinePermissions(machine.state!).select(0, [])
+  await assert.rejects(machine.updateInstallation(change, stale.review), /review|changed/)
+  assert.equal(machine.selections.length, 0)
+  const selected = await machine.selectInstallation(change.id, change.version, root, change.permissions)
+  const reordered = await machine.reviewInstallation({id: 'another', version: 0, root, permissions: ['later', 'external']})
+  const other = await machine.updateInstallation({id: 'another', version: 0, root, permissions: ['external', 'later']}, reordered.review)
+  assert.deepEqual(other.permissions, ['external', 'later'], 'Permission sets are canonical across review and confirmation')
+  await machine.selectInstallation('another', other.version, null)
+  const removal = machine.selectInstallation('chosen', selected.version, null)
+  await Promise.all([removal, machine.prepareRequestedInstallations()])
+  assert.equal(machine.selections[0]!.root, null)
+  assert.deepEqual(machine.pendingInstallations, [])
+  assert.deepEqual(machine.installations, [])
+  await assert.rejects(machine.selectInstallation('chosen', selected.version, root, ['external']), /version|changed|conflict/i)
+  await machine.close()
+  const restored = await compose(new MemoryStore(await Array.fromAsync(store.read())), [], 1,
+    {load: compositionLoader(new ModelCatalog([]), ['external'], code)})
+  try {
+    await restored.prepareRequestedInstallations()
+    assert.equal(restored.selections[0]!.root, null)
+    assert.deepEqual(restored.pendingInstallations, [])
+  } finally {await restored.close()}
+})
+
+test('interrupted preparation or selection retains the original request and never publishes unacknowledged readiness', async () => {
+  for (const offset of [0, 1]) for (const after of [false, true]) {
+    const store = new FaultStore(), code = new JavaScript()
+    let effects = 0
+    const bindings: Binding[] = [{id: 'external', version: 'original', tool: {
+      definition: {name: 'external', description: 'A deliberate external operation.'},
+      execute: async () => {effects++; return {isError: false, content: 'Observed'}}}}]
+    const load = compositionLoader(new ModelCatalog([]), ['external'], code)
+    const machine = await compose(store, bindings, 1, {load})
+    try {
+      const root = await machine.admit(bytes)
+      const selected = await machine.selectInstallation('original', 0, root, ['external'])
+      const prefix = await Array.fromAsync(store.read())
+      store.failAt = machine.revision + offset
+      store.after = after
+      await assert.rejects(machine.prepareRequestedInstallations(), /Injected/)
+      assert.equal(machine.available, false)
+      assert.deepEqual(machine.selections, [selected], 'Unacknowledged readiness is never published')
+      assert.equal(effects, 0)
+      const retained = await Array.fromAsync(store.read())
+      assert.deepEqual(retained.slice(0, prefix.length), prefix)
+      await machine.close()
+      const reopened = await compose(new MemoryStore(retained), bindings, 1, {load})
+      try {
+        assert.equal(reopened.selections[0]!.id, selected.id)
+        assert.equal(!!reopened.selections[0]!.preparation, offset === 1 && after,
+          'Only a durably selected preparation is ready on reopening')
+        await reopened.prepareRequestedInstallations()
+        assert.equal(reopened.selections.length, 1)
+        assert.equal(reopened.selections[0]!.root, root)
+        assert.equal(reopened.installations.length, 1, 'A retained preparation is reused without duplicate acceptance')
+        assert.deepEqual(reopened.pendingInstallations, [])
+        assert.deepEqual(reopened.executions, [])
+        assert.equal(effects, 0)
+      } finally {await reopened.close()}
+    } finally {await machine.close(); await code.close()}
+  }
+})

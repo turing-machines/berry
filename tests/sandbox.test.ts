@@ -14,10 +14,34 @@ import {Processes} from '../components/computer/processes.ts'
 import {Workspace} from '../adapters/workspace/workspace.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {SecretVault} from './fixtures/secrets.ts'
+import {LocalComputerComponent} from '../components/computer/component.ts'
+import {address} from '../machine/memory/value.ts'
+import {realpath} from 'node:fs/promises'
 
 test('sandbox configuration refuses mutable images and unsupported quotas before host effects', async () => {
   assert.throws(() => new DockerSandboxComponent({environment: {}, workspace: {root: '.'}}, {id: 'sandbox', version: 0, selection: {package: DockerSandboxComponent.package, enabled: true, dependencies: {}, configuration: {image: 'node:latest'}}}), /immutable/)
   assert.throws(() => new DockerSandboxComponent({environment: {}, workspace: {root: '.'}}, {id: 'sandbox', version: 0, selection: {package: DockerSandboxComponent.package, enabled: true, dependencies: {}, configuration: {image: 'sha256:' + 'a'.repeat(64), cpus: 0}}}), /cpus/)
+})
+
+test('sandbox identity and host admission share normalization without changing accepted identities', async t => {
+  const workspace = await mkdtemp(join(tmpdir(), 'berry-sandbox-identity-'))
+  t.after(() => rm(workspace, {recursive: true, force: true}))
+  const input = {image: 'sha256:' + 'a'.repeat(64), cpus: 0.5}
+  const expected = {image: input.image, memoryMB: 512, cpus: 0.5, pids: 64, temporaryMB: 64, fileMB: 64, processes: 4}
+  const host = {clock: new SystemClock(), environment: {}, sandbox: input}
+  const boundary = new DockerSandboxComponent({...host, workspace: {root: workspace}}, {id: 'sandbox', version: 1,
+    selection: {package: DockerSandboxComponent.package, enabled: true, dependencies: {}, configuration: expected}})
+  const identity = address({component: 'sandbox', configuration: expected, workspace: await realpath(workspace), environment: {}})
+  assert.deepEqual(boundary.resource.configuration, expected)
+  assert.equal(boundary.resource.identity, identity)
+  assert.equal(boundary.resource.version, address({implementation: 'docker-sandbox-v2', resource: identity}))
+  const installation = {id: 'computer', version: 1, selection: {package: LocalComputerComponent.package, enabled: true, dependencies: {}, configuration: {}}}
+  const dependencies = new Map([['docker-process-sandbox-v1', boundary]])
+  assert.doesNotThrow(() => new LocalComputerComponent(host, installation, dependencies))
+  assert.throws(() => new LocalComputerComponent({...host, sandbox: {...input, pids: 32}}, installation, dependencies), /must retain/)
+  input.cpus = 1
+  assert.equal(boundary.resource.configuration.cpus, 0.5, 'The accepted boundary does not alias caller-owned settings')
+  assert.throws(() => new LocalComputerComponent(host, installation, dependencies), /must retain/)
 })
 
 // Explicit local infrastructure witness, never downloads images or changes an
