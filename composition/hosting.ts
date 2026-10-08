@@ -14,10 +14,27 @@ import {resolveInstance, type InstanceScope} from './instance.ts'
 import {InvocationRefusal} from '../machine/invocation-authority.ts'
 import {processIOBytes, processProtocol} from '../components/computer/service.ts'
 import type {HostedServiceDriver} from '../machine/service-driver.ts'
+import type {DelegatedBindings} from './delegated-bindings.ts'
 
 // Assembly connects retained service intent to the two concrete host facilities.
 // The web API invokes Machine admission, never a Tool implementation directly.
 export class Hosting {
+  // Version preimages retain delegation through the original driver. Other
+  // implementation/schema changes still have to reproduce the complete Target.
+  async grantsOf(machine: Machine, value: Json): Promise<unknown> {
+    if (!isObject(value)) return undefined
+    if (Array.isArray(value.grants)) return value.grants
+    const versions = typeof value.driver === 'string' ? [value.driver]
+      : Array.isArray(value.drivers) ? value.drivers.flatMap(item => isObject(item) && typeof item.version === 'string' ? [item.version] : []) : []
+    for (const version of versions) {
+      const data = await machine.value(version).catch(error => {
+        if (error instanceof Error && error.message.startsWith('Unknown value')) return undefined
+        throw error
+      })
+      if (isObject(data) && Array.isArray(data.grants)) return data.grants
+    }
+    return undefined
+  }
   async close(): Promise<void> {
     try {await this.schedules.close()} finally {await this.resource.close?.()}
   }
@@ -27,6 +44,7 @@ export class Hosting {
   readonly bindings: readonly Binding[]
   readonly resource: HostChannel
   readonly scheduleResource: HostChannel
+  readonly delegated: (grants: readonly string[]) => DelegatedBindings
 
   constructor(machine: Machine, clock: Clock, drivers: readonly HostedServiceDriver[], grants?: readonly string[], instanceScope?: InstanceScope,
     selected?: (owner: NonNullable<Service['component']>) => boolean) {
@@ -56,22 +74,23 @@ export class Hosting {
         call.signal.throwIfAborted()
         return {isError: true, content: {error: error instanceof Error ? error.message : 'Invalid service configuration'}}
       }
-      const record = await this.services.start(configuration.name, driver.name, retained, configuration.restore ?? driver.restoreDefault ?? false, call.id, call.signal, instanceId, undefined, previous?.id)
+      const record = await this.services.start(configuration.name, driver.name, retained, configuration.restore ?? driver.restoreDefault ?? false, call.id, call.signal, instanceId, undefined, previous?.id, driver.version)
       // The readiness of a declared HTTP interface is part of the receipt.
       const live = record.status === 'running' ? await this.services.read(record.id).catch(() => undefined) : undefined
       const ready = isObject(live) && typeof live.ready === 'boolean' ? {ready: live.ready} : {}
       return {isError: record.status !== 'running', content: {...record, ...ready}}
     }
+    const startConfiguration = (definition: ToolDefinition, driver: HostedServiceDriver) => ({implementation: 'hosting-v1', definition, driver: driver.version, ...(instanceScope ? {instanceScope: instanceScope.version} : {})})
     const start = (definition: ToolDefinition, driver: HostedServiceDriver): Binding => ({id: definition.name,
-      version: address({implementation: 'hosting-v1', definition, driver: driver.version, ...(instanceScope ? {instanceScope: instanceScope.version} : {})}),
+      version: address(startConfiguration(definition, driver)),
       tool: {definition, observe: callId => {
         const service = this.services.observe(callId)
         return driver.observe ? driver.observe(service) : service
       }, execute: (input, call) => launch(definition, driver, input, call)},
     })
-    const control = (name: string, description: string, properties: Record<string, Schema>, required: string[], operation: (input: Record<string, Json>, call: {id: string; signal: AbortSignal}) => Promise<Json>) => {
+    const control = (name: string, description: string, properties: Record<string, Schema>, required: string[], operation: (input: Record<string, Json>, call: {id: string; signal: AbortSignal}) => Promise<Json>, ceiling = grants) => {
       const definition: ToolDefinition = {name, description, input: {type: 'object', properties, required, additionalProperties: false}, output: {type: 'object'}}
-      return {id: name, version: address({implementation: 'hosting-v1', definition, ...(name === connectName ? {grants: grants ?? null} : {})}), tool: {definition, execute: async (input: Json | undefined, call: {id: string; signal: AbortSignal}) => {
+      return {id: name, version: address({implementation: 'hosting-v1', definition, ...(name === connectName ? {grants: ceiling ?? null} : {})}), tool: {definition, execute: async (input: Json | undefined, call: {id: string; signal: AbortSignal}) => {
         validateInput(definition, input); call.signal.throwIfAborted()
         try { return {isError: false, content: await operation(input as Record<string, Json>, call)} }
         catch (error) {
@@ -84,8 +103,12 @@ export class Hosting {
     const pause = control('pause_schedule', 'Pause future schedule occurrences. Accepted executions continue under their original limits.', {id: {type: 'string'}}, ['id'], async input => this.schedules.pause(input.id as string))
     const replacement: ToolDefinition = {name: 'replace_service', description: 'Replace one exact application service with a new revision. Supply its id from inspect_services and the complete configuration accepted by its original serve or start_service Tool. Validation happens first; the old resource is then stopped and its termination confirmed before the new one starts, allowing reuse of its port and data directory. This interrupts availability. A failed new start leaves the old service stopped; inspect the result before further action. A competing replacement of the same old ID is refused. History and data remain. To run a separate copy, use serve or start_service with its own data and port. Never select a replacement by matching only a name or program.',
       input: {type: 'object', properties: {id: {type: 'string'}, configuration: {type: 'object', description: 'Complete original start arguments including name; roots are ordinary strings, not retained $ref objects. Obtain the original configuration through inspect_services and deliberately apply the intended changes.'}}, required: ['id', 'configuration'], additionalProperties: false}, output: {type: 'object'}}
-    this.bindings = [...drivers.flatMap(driver => driver.definition ? [start(driver.definition, driver)] : []),
-      {id: replacement.name, version: address({implementation: 'service-replacement-v1', definition: replacement, drivers: drivers.map(driver => ({name: driver.name, version: driver.version})), ...(instanceScope ? {instanceScope: instanceScope.version} : {})}),
+    const connect = (ceiling = grants) => control(connectName, `Connect a live service to machine IO. One consumer per service. With recipient, ${processProtocol} A resident execution retains its own state, while a prepared export starts fresh bounded work per message. This channel outlives the creating call/execution but ends at its original deadline, service stop or host shutdown; its request count is capped by the creating execution call allowance. Without recipient, deliver {service,connection,output} pages and {service,connection,closed:true,error?} to the caller input port for an authored protocol, ending with that execution. Returns a connection for explicitly recorded write_service calls. Listening holds no Tool slot and performs no inference. Frames and writes are limited to ${processIOBytes} UTF-8 bytes including the newline. Read pages are independent of message size. Connections are never silently restored.`,
+      {id: {type: 'string'}, recipient: recipientSchema}, ['id'],
+      (input, call) => this.connections.connect(input.id as string, call.id, call.signal, input.recipient as Recipient | undefined, ceiling), ceiling)
+    const replacementConfiguration = (drivers: readonly HostedServiceDriver[]) => ({implementation: 'service-replacement-v1', definition: replacement, drivers: drivers.map(driver => ({name: driver.name, version: driver.version})), ...(instanceScope ? {instanceScope: instanceScope.version} : {})})
+    const replace = (drivers: readonly HostedServiceDriver[]): Binding =>
+      ({id: replacement.name, version: address(replacementConfiguration(drivers)),
         tool: {definition: replacement, observe: callId => this.services.observe(callId), execute: async (input, call) => {
           validateInput(replacement, input)
           const args = input as {id: string; configuration: Json}
@@ -97,10 +120,21 @@ export class Hosting {
             if (!(error instanceof ServiceRefusal)) throw error
             return {isError: true, content: {error: error.message}}
           }
-        }}},
-      control(connectName, `Connect a live service to machine IO. One consumer per service. With recipient, ${processProtocol} A resident execution retains its own state, while a prepared export starts fresh bounded work per message. This channel outlives the creating call/execution but ends at its original deadline, service stop or host shutdown; its request count is capped by the creating execution call allowance. Without recipient, deliver {service,connection,output} pages and {service,connection,closed:true,error?} to the caller input port for an authored protocol, ending with that execution. Returns a connection for explicitly recorded write_service calls. Listening holds no Tool slot and performs no inference. Frames and writes are limited to ${processIOBytes} UTF-8 bytes including the newline. Read pages are independent of message size. Connections are never silently restored.`,
-        {id: {type: 'string'}, recipient: recipientSchema}, ['id'],
-        (input, call) => this.connections.connect(input.id as string, call.id, call.signal, input.recipient as Recipient | undefined)),
+        }}})
+    this.delegated = ceiling => {
+      ceiling = Object.freeze([...ceiling])
+      const binding = connect(ceiling), variants = drivers.map(driver => driver.delegated?.(ceiling) ?? {driver})
+      const selected = variants.map(item => item.driver)
+      return {configurations: [{implementation: 'hosting-v1', definition: binding.tool.definition, grants: ceiling},
+        replacementConfiguration(selected), ...variants.flatMap(item => 'configuration' in item ? [item.configuration] : []),
+        ...selected.flatMap(driver => driver.definition ? [startConfiguration(driver.definition, driver)] : [])],
+        bindings: [binding, replace(selected), ...selected.flatMap(driver => driver.definition ? [start(driver.definition, driver)] : [])],
+        activate: () => {for (const driver of selected) if (!drivers.includes(driver)) {
+          driver.connect?.(this.connections); this.services.retain(driver)
+        }}}
+    }
+    this.bindings = [...drivers.flatMap(driver => driver.definition ? [start(driver.definition, driver)] : []), replace(drivers),
+      connect(),
       control('write_service', 'Write exact UTF-8 text to the live connection returned by connect_service in this same execution. No newline is added. end closes stdin. A failed or interrupted write may be partial; never automatically repeat an uncertain write. Old connections cannot address replacement processes.',
         {connection: {type: 'string'}, chars: {type: 'string'}, end: {type: 'boolean'}}, ['connection'], async (input, call) => {
           await this.connections.write(input.connection as string, call.id, (input.chars as string | undefined) ?? '', input.end === true, call.signal)

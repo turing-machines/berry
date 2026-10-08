@@ -4,7 +4,7 @@ import type {ServiceConnectionAccess} from '../../machine/service-driver.ts'
 import {recipientSchema, type Recipient} from '../../machine/endpoint.ts'
 import type {Clock} from '../../machine/control/clock.ts'
 import {validateInput, type ToolDefinition} from '../../machine/control/tool-definition.ts'
-import {address, type Json} from '../../machine/memory/value.ts'
+import {address, immutable, type Json} from '../../machine/memory/value.ts'
 import {isReference, reference} from '../../machine/memory/memory.ts'
 import {isObject} from '../../utils/object.ts'
 import {Refusal, type Workspace} from '../../adapters/workspace/workspace.ts'
@@ -48,11 +48,15 @@ export class ProcessServiceDriver implements HostedServiceDriver {
   readonly #clock: Clock
   readonly #workspace: Workspace
   readonly #computer: LocalComputerResource
+  readonly #grants: readonly string[] | undefined
+  readonly #descriptor: Json
   #connections: ServiceConnectionAccess | undefined
   constructor(content: Pick<ComponentContent, 'export'>, clock: Clock, workspace: Workspace, computer: LocalComputerResource, grants?: readonly string[]) {
     this.#content = content; this.#clock = clock; this.#workspace = workspace; this.#computer = computer
+    this.#grants = grants && immutable(grants)
     this.definition = {...native, description: native.description.replace('This is trusted host code, not a sandbox.', computer.description)}
-    this.version = address({implementation: 'process-service-v2', workspace: workspace.version, computer: computer.version, durable: computer.durable, grants: grants ?? null, bytes: processIOBytes, inputBytes: processIOBytes, diagnostics: 1024, io: true, definition: native})
+    this.#descriptor = immutable({implementation: 'process-service-v2', workspace: workspace.version, computer: computer.version, durable: computer.durable, grants: grants ?? null, bytes: processIOBytes, inputBytes: processIOBytes, diagnostics: 1024, io: true, definition: native})
+    this.version = address(this.#descriptor)
     if (computer.durable) {
       this.recover = async (id, configuration, signal, desired) => this.#handle(id, configuration, signal, await computer.attach(id), undefined, desired === 'running')
       this.inspect = this.#inspect.bind(this)
@@ -61,6 +65,11 @@ export class ProcessServiceDriver implements HostedServiceDriver {
   connect(connections: ServiceConnectionAccess): void {
     if (this.#connections) throw new Error('Process service driver is already attached')
     this.#connections = connections
+  }
+  delegated(grants: readonly string[]) {
+    const driver = address(grants) === address(this.#grants ?? null) ? this
+      : new ProcessServiceDriver(this.#content, this.#clock, this.#workspace, this.#computer, grants)
+    return {driver, configuration: driver.#descriptor}
   }
   #connection(): ServiceConnectionAccess {
     if (!this.#connections) throw new Error('Process service driver is not attached')
@@ -115,7 +124,7 @@ export class ProcessServiceDriver implements HostedServiceDriver {
         if (result.reason || result.exitCode !== 0 || result.truncated) throw new Error(result.reason ?? (result.truncated ? 'Service output limit reached' : `Service exited with ${result.signal ?? result.exitCode}`))
       }).catch(error => {if (error instanceof OwnerUnavailable || error instanceof SandboxUncertain) throw new ServiceUncertain(error.message); throw error}).finally(cleanup),
         close: async () => {try {await terminal?.close(); await process.stop(); await process.done} finally {await cleanup?.()}}}
-      if (accepting && args.recipient && !process.finished) this.#connection().attach(id, handle.io!, signal, args.recipient)
+      if (accepting && args.recipient && !process.finished) this.#connection().attach(id, handle.io!, signal, args.recipient, this.#grants)
       return handle
     } catch (error) {await terminal?.close(); await process.stop(); await process.done.catch(() => {}); await cleanup?.(); throw error}
   }
@@ -126,7 +135,7 @@ export class ProcessServiceDriver implements HostedServiceDriver {
     let retained = input
     if (isObject(input) && input.recipient !== undefined) {
       const recipient = input.recipient as Recipient
-      await this.#connection().authorize(recipient, call.id)
+      await this.#connection().authorize(recipient, call.id, this.#grants)
       if ('execution' in recipient) throw new Error('A service-owned recipient must be a finite installed export')
       retained = {...input, recipient: {...recipient, root: reference(recipient.root)}} as Json
     }
@@ -153,7 +162,7 @@ export class ProcessServiceDriver implements HostedServiceDriver {
     }
     if (args.url && this.#computer.sandboxed) throw new Refusal('This sandbox publishes no HTTP ports. Use a stdio service or the retained-content serve Tool; no process was started.')
     if (args.recipient) {
-      this.#connection().validate(args.recipient)
+      this.#connection().validate(args.recipient, this.#grants)
     }
     if ((!args.command && !args.program) || args.command !== undefined && (!args.command || args.command.includes('\0')) || args.args?.some(arg => arg.includes('\0'))) throw new Error('Supply a command or a captured program; process arguments must not contain NUL bytes')
     if (args.program) {

@@ -57,6 +57,22 @@ test('state serializes competing writes, detects ABA, isolates scopes and retain
   await assert.rejects(new State(history, 4).set('shared', 'x', 0, 'too large'), /byte limit/)
 })
 
+test('state predecessor observation follows exact key links with bounded generation-local reads', async t => {
+  const history = await History.open(new MemoryStore(), () => 'state-predecessors'), state = new State(history)
+  t.after(() => history.close())
+  const first = await state.set('shared', 'item', 0, 'first')
+  await state.set('other', 'item', 0, 'unrelated')
+  const second = (await state.setBatch([{namespace: 'shared', key: 'item', version: first.version, value: null},
+    {namespace: 'shared', key: 'peer', version: 0, value: 'peer'}]))[0]!
+  assert.deepEqual(await Array.fromAsync(state.versions('shared', 'item')), [second, first])
+  assert.deepEqual(await Array.fromAsync(state.versions('shared', 'item', 1)), [second])
+  assert.deepEqual(await Array.fromAsync(state.versions('shared', 'absent')), [])
+  await assert.rejects(Array.fromAsync(state.versions('shared', 'item', 257)), /limit/)
+  await history.reset(history.generation)
+  await assert.rejects(Array.fromAsync(state.versions('shared', 'item')), /reopen/)
+  assert.deepEqual(await Array.fromAsync(new State(history).versions('shared', 'item')), [])
+})
+
 test('state publishes only acknowledged writes and reconciles uncertain append by reopening', async t => {
   const store = new MemoryStore(), history = await History.open(store, () => 'uncertain-state'), state = new State(history)
   const append = store.append.bind(store)

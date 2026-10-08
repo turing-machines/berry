@@ -5,7 +5,7 @@ import {RealtimeAudioResource} from '../machine/realtime-audio.ts'
 import {RealtimeAudioChannel, audioAttachments} from './realtime-audio.ts'
 import type {AudioAttachments} from '../machine/audio-attachment.ts'
 import {Device, type DeviceDescription} from '../machine/device.ts'
-import {immutable} from '../machine/memory/value.ts'
+import {address, immutable} from '../machine/memory/value.ts'
 import type {Machine} from '../machine/machine.ts'
 import {ComponentScope, type Component, type ComponentInstance} from '../machine/component.ts'
 import {ComponentManager, type ComponentPackage, type ComponentPlan, type ComponentObservation} from '../machine/components.ts'
@@ -24,6 +24,8 @@ import {HttpServiceDriver} from './http-service.ts'
 import {htmlRenderer, a2uiRenderer, mcpAppRenderer, jsonRenderer, type UIRenderer} from './ui-renderers.ts'
 import {UIHost} from './ui-host.ts'
 import {Hosting} from './hosting.ts'
+import {retainDelegatedBindings} from './delegated-bindings.ts'
+import type {Target} from '../machine/control/call.ts'
 import {Communication, communicationNames, type ConfiguredExecutions} from './communication.ts'
 import {Notifications} from './notifications.ts'
 import {instanceTools} from './instance.ts'
@@ -108,6 +110,7 @@ class BorrowedChannel implements HostChannel {
 }
 
 type Attachment = {
+  retainedBindings: Map<string, Binding>
   audio?: AudioAttachments
   secrets: Secrets; manager: ComponentManager; channels: HostChannel[]; owners: {close(): Promise<void>}[];
   authority: MachinePermissions; permissions: PermissionSelection;
@@ -418,7 +421,7 @@ export class HostComponents implements MachineComponents {
         return [supplied?.value.refreshResources, supplied?.attached?.value.refreshResources,
           packaged ? packageScope.get(packaged).refreshResources : undefined].filter((value): value is NonNullable<ComponentContribution['refreshResources']> => !!value)
       }
-      const held: Attachment = {secrets, manager, authority, permissions, scope, channels: [], views: [], owners: [...modules, secrets, scope, ...attachments], providers: contributions.flatMap(({value}) => value.providers ?? []),
+      const held: Attachment = {secrets, manager, authority, permissions, scope, retainedBindings: new Map(), channels: [], views: [], owners: [...modules, secrets, scope, ...attachments], providers: contributions.flatMap(({value}) => value.providers ?? []),
         unavailable: [], environment: new Map(contributions.flatMap(({value}) => Object.entries(value.environment ?? {}))),
         models: () => Object.freeze([...contributions.flatMap(item => item.models), ...[...packages]
           .filter(([id]) => observations.find(item => item.id === id)?.status === 'ready')
@@ -466,6 +469,8 @@ export class HostComponents implements MachineComponents {
         // capability list must not hide new operations from explicit permission
         // selection; the saved permission ceiling still controls their use.
         bindings.push(...hosting.bindings)
+        for (const [key, binding] of await retainDelegatedBindings(machine, grants, hosting.delegated, () => authority.previous(), value => hosting!.grantsOf(machine, value)))
+          held.retainedBindings.set(key, binding)
         held.channels.push(hosting.resource, hosting.scheduleResource)
         const audio = contributions.flatMap(({value}) => value.resources ?? []).filter((resource): resource is RealtimeAudioResource => resource instanceof RealtimeAudioResource)
         held.audio = audioAttachments(machine, audio)
@@ -474,6 +479,8 @@ export class HostComponents implements MachineComponents {
       if (wants(communicationNames)) {
         const communication = new Communication(machine, this.#clock, grants, configured)
         held.owners.push(communication.observations)
+        for (const [key, binding] of await retainDelegatedBindings(machine, grants, values => communication.delegated(values), () => authority.previous()))
+          held.retainedBindings.set(key, binding)
         bindings.push(...communication.bindings); held.channels.push(communication.resource)
       }
       if (wants(['notify'])) {
@@ -573,6 +580,14 @@ export class HostComponents implements MachineComponents {
   unavailable(machine: Machine) {return this.#attachments.get(machine)!.unavailable}
   environment(machine: Machine) {return this.#attachments.get(machine)!.environment}
   permissions(machine: Machine) {return this.#attachments.get(machine)!.permissions.permissions}
+  bindingsFor(machine: Machine, bindings: readonly Binding[], expected: readonly Target[]): readonly Binding[] {
+    const targets = new Map(expected.map(target => [target.id, target]))
+    const retained = this.#attachments.get(machine)!.retainedBindings
+    return bindings.map(binding => {
+      const target = targets.get(binding.id)
+      return target ? retained.get(address(target)) ?? binding : binding
+    })
+  }
   async release(machine: Machine): Promise<void> {
     const held = this.#attachments.get(machine)
     if (!held) return

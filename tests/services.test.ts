@@ -6,6 +6,27 @@ import { History } from '../machine/history/history.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import { FaultStore, flush } from './helpers.ts'
 
+test('retained driver versions resolve exactly without changing the current driver or replaying an old start', async t => {
+  const history = await History.open(new MemoryStore(), () => 'retained-driver'), starts: string[] = []
+  const driver = (version: string): ServiceDriver => ({name: 'process', version, recoverable: true, validate: async () => {},
+    start: async () => {starts.push(version); return {read: () => ({version}), close: async () => {}}}})
+  const first = new Services(new State(history), [driver('old')])
+  await first.start('Old', 'process', {}, false, 'accepted')
+  await first.close()
+  const services = new Services(new State(history), [driver('current')])
+  services.retain(driver('old'))
+  t.after(async () => {await services.close(); await history.close()})
+  await services.open()
+  assert.deepEqual(starts, ['old'])
+  assert.equal((await services.start('Old', 'process', {}, false, 'accepted', undefined, undefined, undefined, undefined, 'old')).status, 'stopped')
+  await services.start('New', 'process', {}, false, 'new')
+  await services.start('Exact', 'process', {}, false, 'exact', undefined, undefined, undefined, undefined, 'old')
+  assert.deepEqual(starts, ['old', 'current', 'old'])
+  await assert.rejects(services.start('Missing', 'process', {}, false, 'missing', undefined, undefined, undefined, undefined, 'missing'), /Unknown service driver/)
+  assert.throws(() => services.retain(driver('late')), /Cannot retain/)
+  assert.deepEqual(starts, ['old', 'current', 'old'])
+})
+
 test('exact replacement joins the old owner, leaves copies alone and refuses competing replacements', async () => {
   const history = await History.open(new MemoryStore(), () => 'replacement'), events: string[] = []
   const driver: ServiceDriver = {name: 'http', version: '1', recoverable: true, validate: async configuration => {

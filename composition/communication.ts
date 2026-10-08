@@ -9,6 +9,7 @@ import {Observations} from '../machine/observations.ts'
 import type {HostChannel} from '../server/channel.ts'
 import {textEvidence} from '../machine/context/evidence.ts'
 import type {Entry} from '../machine/installations.ts'
+import type {DelegatedBindings} from './delegated-bindings.ts'
 
 export type ConfiguredExecutions = Readonly<{version: string; entries(): readonly Entry[]}>
 
@@ -18,7 +19,6 @@ export const communicationNames = ['list_executions', 'inspect_execution', 'star
 // accepted Tool binding captures its ceiling; guest IDs never confer access.
 export class Communication {
   readonly #machine: Machine
-  readonly #grants: readonly string[]
   readonly #configured: ConfiguredExecutions | undefined
   readonly observations: Observations
   readonly bindings: readonly Binding[]
@@ -26,10 +26,20 @@ export class Communication {
 
   constructor(machine: Machine, clock: Clock, grants: readonly string[], configured?: ConfiguredExecutions) {
     this.#machine = machine
-    this.#grants = immutable(grants)
     this.#configured = configured
     this.observations = new Observations(machine, clock)
-    const version = address({implementation: 'communication-v1', grants: [...this.#grants].sort(), configured: configured?.version ?? null})
+    this.bindings = this.delegated(grants).bindings
+    const read = async () => ({entries: await this.observations.list(), error: this.observations.failure})
+    this.resource = {name: 'observations', open: () => this.observations.open(), close: () => this.observations.close(), read,
+      send: async () => { throw new Error('Use the granted execution communication Tools') },
+      subscribe: async function* () { yield await read() }}
+  }
+
+  delegated(grants: readonly string[]): DelegatedBindings {
+    grants = immutable(grants)
+    const machine = this.#machine
+    const configuration = {implementation: 'communication-v1', grants: [...grants].sort(), configured: this.#configured?.version ?? null}
+    const version = address(configuration)
     const string: Schema = {type: 'string'}
     const execution: Schema = {...string, description: 'Exact executionId from discovery, a call receipt or message provenance. Never a service ID or target name.'}
     const integer = (maximum: number): Schema => ({type: 'integer', minimum: 0, maximum})
@@ -50,7 +60,7 @@ export class Communication {
       }
       return {id: name, version, tool: {definition, execute, recover: execute}}
     }
-    this.bindings = [
+    const bindings = [
       binding('cancel_call', 'Cancel your own admitted child call through Control. Supply its exact callId receipt. Cancellation closes local admission and signals running work; it neither undoes external effects nor proves that a provider stopped. Late observations remain in History. Repeating cancellation preserves the existing outcome. Parents, siblings and unrelated calls are excluded.', {
         call: {...string, description: 'Exact callId admitted by this invocation. A Port is not required.'},
       }, ['call'], async (args, caller) => {
@@ -96,10 +106,10 @@ export class Communication {
       }, [], async (args, caller) => {
         const page = machine.queries.list({...(args.after === undefined ? {} : {after: Number(args.after)}), limit: Number(args.limit ?? 16), roots: args.roots !== false, reverse: true})
         const items = []
-        for (const view of page.items) if (this.#allowed(view, caller)) items.push(await this.#describe(view))
+        for (const view of page.items) if (this.#allowed(view, caller, grants)) items.push(await this.#describe(view))
         return {items, cursor: page.cursor, more: page.more,
           caller: {execution: caller.id, instance: this.#root(caller)},
-          targets: machine.targets.filter(target => this.#entries().some(entry => entry.target === target.id))
+          targets: machine.targets.filter(target => this.#entries(grants).some(entry => entry.target === target.id))
             .map(target => ({id: target.id, description: target.definition.description, input: target.definition.input ?? null, port: target.port ?? null}))}
       }),
       binding('inspect_execution', 'Read the current status and bounded retained evidence of one permitted execution. Does not wait, launch, resume or infer success. Instance selects the latest accepted continuation. Evidence previews may be truncated; a preview is not the full result, and an absent outcome is not success or failure. Use returned status, exact output cursor and subscription state to decide whether to wait, inspect a notice or report a blocker.', {
@@ -107,7 +117,7 @@ export class Communication {
         sequence: {type: 'integer', minimum: 1, description: 'Read this exact output position from an execution.output notification instead of the latest message. Do not combine with instance:true.'},
       }, ['execution'], async (args, caller) => {
         if (args.sequence !== undefined && args.instance === true) throw new Error('An output position belongs to an exact execution, not a changing instance tip')
-        const view = this.#recipient(String(args.execution), args.instance === true, caller)
+        const view = this.#recipient(String(args.execution), args.instance === true, caller, grants)
         const output = view.ports[view.id]?.records.findLast(record => record.direction === 'output' && record.kind === 'message'
           && (args.sequence === undefined || record.sequence === args.sequence))
         if (args.sequence !== undefined && !output) throw new Error(`Output position is unavailable in this execution: execution=${view.id}, sequence=${args.sequence}. Copy both values from the same execution.output notice; another execution or the latest instance tip does not identify this retained output.`)
@@ -123,7 +133,7 @@ export class Communication {
         const target = String(args.target), requestId = `message:${address(call.id).slice(7)}`
         const prior = machine.queries.request(requestId)
         if (prior) return {executionId: prior, accepted: true}
-        const entry = this.#entries().find(entry => entry.target === target)
+        const entry = this.#entries(grants).find(entry => entry.target === target)
         if (!entry) throw new Error('Target is outside the communication grant')
         // The assembly owns its bound exports, including exact dependency
         // permissions. Discovery must not reconstruct that closure from names.
@@ -133,7 +143,7 @@ export class Communication {
       binding('send_message', 'Deliver content to a permitted execution input port. instance:true follows an explicit initial root continuation, resuming only when supported. A receipt proves admission, not consumption or a reply. Source is assigned from this accepted call. To reply, send to source.instance with instance:true and correlation set to the received message ID; the recipient must support input.', {
         execution, instance: {type: 'boolean', description: 'True resolves the latest continuation of the supplied initial root instance; false or omitted addresses the exact execution.'}, content: {description: 'Application message in the recipient input contract. Preserve relevant original user content and structured values. A delivery receipt does not establish that the recipient processed it.'}, correlation: {...string, description: 'Optional exact received message ID when replying. Correlation links messages; it does not grant access, start work or imply successful delivery.'},
       }, ['execution', 'content'], async (args, caller, call) => {
-        const view = this.#recipient(String(args.execution), args.instance === true, caller)
+        const view = this.#recipient(String(args.execution), args.instance === true, caller, grants)
         const id = `message:${call.id}`
         const message = {id, content: args.content!, source: {execution: caller.id, instance: this.#root(caller), call: call.id},
           ...(args.correlation === undefined ? {} : {correlation: String(args.correlation)})}
@@ -147,7 +157,7 @@ export class Communication {
         filter: {type: 'object', description: 'Optional supported JSON Schema selecting output message content. Nonmatching messages advance the cursor without waking the recipient. Completion is always observed. For native completed responses use type:object, properties:{type:{const:"response.completed"}}, required:["type"].'},
         messages: {type: 'integer', minimum: 1, maximum: 128},
       }, ['execution'], async (args, caller, call) => {
-        this.#recipient(String(args.execution), false, caller)
+        this.#recipient(String(args.execution), false, caller, grants)
         const entry = await this.observations.register(call.id, {execution: String(args.execution), recipient: this.#root(caller),
           source: {execution: caller.id, instance: this.#root(caller), call: call.id}, limits: caller.limits,
           after: Number(args.after ?? 0), output: args.output === true, messages: Number(args.messages ?? 1),
@@ -161,10 +171,7 @@ export class Communication {
         return {subscriptionId: entry.id, status: entry.status}
       }),
     ]
-    const read = async () => ({entries: await this.observations.list(), error: this.observations.failure})
-    this.resource = {name: 'observations', open: () => this.observations.open(), close: () => this.observations.close(), read,
-      send: async () => { throw new Error('Use the granted execution communication Tools') },
-      subscribe: async function* () { yield await read() }}
+    return {configurations: [configuration], bindings}
   }
 
   #root(caller: ExecutionView): string { return this.#machine.queries.first(caller.rootId) }
@@ -175,28 +182,28 @@ export class Communication {
     return child.childId ?? child.id
   }
 
-  #entries(): readonly Entry[] {
-    const configured = this.#configured?.entries().filter(entry => this.#grants.includes(entry.target)) ?? []
+  #entries(grants: readonly string[]): readonly Entry[] {
+    const configured = this.#configured?.entries().filter(entry => grants.includes(entry.target)) ?? []
     const selected = new Set(this.#machine.selections.flatMap(item => item.preparation ? [item.preparation] : []))
     const installed = this.#machine.installations.filter(item => selected.has(item.root) && item.available
-      && item.installation.permissions.every(id => this.#grants.includes(id))).flatMap(item => item.installation.exports)
+      && item.installation.permissions.every(id => grants.includes(id))).flatMap(item => item.installation.exports)
     return [...new Map([...configured, ...installed].map(entry => [entry.target, entry])).values()]
   }
 
-  #allowed(view: ExecutionView, caller: ExecutionView): boolean {
+  #allowed(view: ExecutionView, caller: ExecutionView, grants: readonly string[]): boolean {
     if (this.#root(view) === this.#root(caller)) return true
     const root = this.#machine.inspect(view.rootId)
-    if (this.#entries().some(entry => entry.target === root.target.id)) return true
+    if (this.#entries(grants).some(entry => entry.target === root.target.id)) return true
     return this.#machine.installations.some(item => item.installation.exports.some(entry => entry.target === root.target.id)
-      && item.installation.permissions.every(permission => this.#grants.includes(permission)))
+      && item.installation.permissions.every(permission => grants.includes(permission)))
   }
 
-  #recipient(id: string, instance: boolean, caller: ExecutionView): ExecutionView {
+  #recipient(id: string, instance: boolean, caller: ExecutionView, grants: readonly string[]): ExecutionView {
     const initial = this.#machine.inspect(id)
-    if (!this.#allowed(initial, caller)) throw new Error('Execution is outside the communication grant')
+    if (!this.#allowed(initial, caller, grants)) throw new Error('Execution is outside the communication grant')
     if (instance && (initial.parentCallId !== null || initial.previousExecutionId)) throw new Error('Instance delivery requires an initial root identity')
     const view = instance ? this.#machine.inspect(this.#machine.queries.latest(id)) : initial
-    if (!this.#allowed(view, caller)) throw new Error('Continuation is outside the communication grant')
+    if (!this.#allowed(view, caller, grants)) throw new Error('Continuation is outside the communication grant')
     return view
   }
 

@@ -62,7 +62,7 @@ export class ServiceConnections {
     })()
   }
 
-  async connect(service: string, callId: string, signal: AbortSignal, recipient?: Recipient): Promise<Json> {
+  async connect(service: string, callId: string, signal: AbortSignal, recipient?: Recipient, grants?: readonly string[]): Promise<Json> {
     await this.open()
     signal.throwIfAborted()
     if (this.#closed) throw new ServiceRefusal('Service connections are closed')
@@ -71,7 +71,7 @@ export class ServiceConnections {
     let endpoint: Endpoint | undefined
     if (recipient !== undefined) {
       try {
-        await this.authorize(recipient, callId)
+        await this.#recipients.authorize(recipient, callId, grants)
         endpoint = new Endpoint(this.#machine, this.#clock, service, recipient)
       } catch (error) { throw new ServiceRefusal(error instanceof Error ? error.message : 'Invalid recipient') }
     } else if (!caller.target.port?.input) throw new ServiceRefusal('Service connection requires the caller input port')
@@ -89,17 +89,17 @@ export class ServiceConnections {
     return { connection: callId, service, executionId: execution, ...(recipient ? {recipient} : {}) }
   }
 
-  async authorize(recipient: Recipient, callId: string): Promise<void> {
-    return this.#recipients.authorize(recipient, callId)
+  async authorize(recipient: Recipient, callId: string, grants?: readonly string[]): Promise<void> {
+    return this.#recipients.authorize(recipient, callId, grants)
   }
 
-  validate(recipient: Recipient): void {this.#recipients.validate(recipient)}
+  validate(recipient: Recipient, grants?: readonly string[]): void {this.#recipients.validate(recipient, grants)}
 
   // The process driver supplies an exact live handle for a recipient already
   // admitted in its service configuration. It never resurrects an old pipe or
   // extends a creating execution; each new request has its declared limits.
-  attach(service: string, io: ServiceIO, source: AbortSignal, recipient: Recipient): void {
-    this.validate(recipient)
+  attach(service: string, io: ServiceIO, source: AbortSignal, recipient: Recipient, grants?: readonly string[]): void {
+    this.validate(recipient, grants)
     if (this.#closed || this.#connections.size >= 8 || [...this.#connections.values()].some(item => item.service === service)) throw new ServiceRefusal('Service output already has a consumer or connections are unavailable')
     const endpoint = new Endpoint(this.#machine, this.#clock, service, recipient)
     const lifetime = new AbortController()

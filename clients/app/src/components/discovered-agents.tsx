@@ -59,14 +59,17 @@ export function DiscoveredAgents({api, state, search, refresh, apply}: {
         <Text selectable style={{color: color.secondary, lineHeight: 21}}>{review.workspace}</Text>
         <Text style={{color: color.secondary, lineHeight: 21}}>Its native tools keep the access allowed by your system and its settings.</Text>
       </View>}
+      {!added && !!apply && <Text style={{color: color.secondary, lineHeight: 21}}>Berry will reopen the machine and take you straight to this agent. Active connections will be interrupted; saved conversations are kept.</Text>}
       <Details label="Connection details"><Text selectable style={{color: color.secondary}}>{review.path}</Text></Details>
       <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>
         {added ? apply ? <Button label="Apply and open" primary icon="arrow-forward" disabled={busy || !connected} onPress={() => run(async () => {await apply(added)})} />
           : <Text style={{color: color.secondary}}>Reopen this machine on its host to activate the agent.</Text>
-          : <Button label={busy ? 'Adding…' : `Add ${review.title}`} primary icon="add-outline" disabled={busy || !connected} onPress={() => run(async signal => {
+          : <Button label={busy ? 'Adding…' : `${apply ? 'Add and open' : 'Add'} ${review.title}`} primary icon="add-outline" disabled={busy || !connected} onPress={() => run(async signal => {
             const receipt = await api.resource('harnesses', signal, {action: 'add', candidate: review.candidate, review: review.review}) as {agent?: unknown}
             if (typeof receipt.agent !== 'string') throw new Error('The installation receipt was not recognized. Refresh the list to inspect the saved state.')
             signal.throwIfAborted(); setAdded(receipt.agent); await refresh()
+            signal.throwIfAborted()
+            if (apply) await apply(receipt.agent)
           })} />}
         <Button label={added ? 'Done' : 'Cancel'} disabled={busy} onPress={() => {setReview(undefined); setAdded(undefined); setError('')}} />
       </View>

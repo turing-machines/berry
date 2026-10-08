@@ -13,12 +13,12 @@ export class RecipientAccess {
   constructor(machine: Machine, clock: Clock, grants?: readonly string[]) {
     this.#machine = machine; this.#clock = clock; this.#grants = grants && Object.freeze([...grants])
   }
-  async authorize(recipient: Recipient, callId: string): Promise<void> {
+  async authorize(recipient: Recipient, callId: string, ceiling = this.#grants): Promise<void> {
     const accepted = await this.#machine.queries.atCall(callId), caller = this.#machine.inspect(accepted.id)
     const call = caller.calls.find(item => item.id === callId)
     if (!call?.dispatched || call.outcome || caller.outcome) throw new ServiceRefusal('Recipient admission requires an active admitted call')
     new Endpoint(this.#machine, this.#clock, callId, recipient)
-    const grants = this.#grants ?? executionPermissions(accepted)
+    const grants = ceiling ?? executionPermissions(accepted)
     if ('execution' in recipient) {
       const receiver = this.#machine.inspect(recipient.execution)
       const installation = this.#machine.installations.find(item => item.installation.exports.some(entry => entry.target === receiver.target.id))

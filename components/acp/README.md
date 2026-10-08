@@ -172,9 +172,12 @@ search and does not qualify every installation layout.
 Review rehashes the selected entrypoint, captures its working/account scope and
 shows native access. Add combines the existing Components, MachinePermissions
 and Installations proposals in one State/History transaction. Until the next
-host opening, the ordinary installation remains pending. `Apply and open`
-explicitly reopens the machine and carries the selected agent destination into
-the shared Conversation. Removing that selection leaves native software, account,
+host opening, the ordinary installation remains pending. On the local desktop,
+`Add and open` confirms the reviewed selection, reopens the machine and carries
+the selected agent destination into the shared Conversation in one user action.
+The review explains the restart before confirmation. An interrupted activation
+keeps the ordinary pending selection and its explicit apply action; it never
+repeats an uncertain Add or asks for another native provider key. Removing that selection leaves native software, account,
 sessions and retained Berry conversations intact.
 
 For another OS scope, optional `berry/host-computer@1` supplies ProcessResource.
@@ -201,3 +204,12 @@ and Claude Max passed that Linux witness; earlier expired-login and obsolete-key
 failures remain recorded. `evals/scenarios/harness-discovery.ts` is the independent
 packaged Windows Add/open/continuation journey. These are narrow protocol and
 account witnesses, not broad native tool safety, task quality or billing audits.
+
+Adding a harness expands the selected host permission ceiling. Existing agents
+retain their exact Hosting, process-driver and Communication delegations through
+ordinary Content/History constructor evidence and complete Target matching.
+The existing Services owner resolves retained driver versions without selecting
+them for new work or broadening their recipient access. A removed grant refuses
+restoration. The version 2 Windows journey begins with the pinned predecessor,
+reproduces unavailable original agents after Add, and qualifies candidate adoption
+before adding the second harness and checking both conversations across restart.

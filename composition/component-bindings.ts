@@ -6,6 +6,7 @@ import type {ModelCatalog} from '../machine/models/catalog.ts'
 import type {ConfiguredExecutions} from './communication.ts'
 import type {HostConfiguration} from './distribution.ts'
 import type {AudioAttachments} from '../machine/audio-attachment.ts'
+import type {Target} from '../machine/control/call.ts'
 
 // A preflight and the real machine have different owners. Releasing one must
 // never close the shared host components or another machine's bound resources.
@@ -22,5 +23,6 @@ export interface MachineComponents {
   unavailable?(machine: Machine): readonly string[]
   environment?(machine: Machine): ReadonlyMap<string, string>
   permissions?(machine: Machine): readonly string[]
+  bindingsFor?(machine: Machine, bindings: readonly Binding[], expected: readonly Target[]): readonly Binding[]
   release?(machine: Machine): Promise<void>
 }

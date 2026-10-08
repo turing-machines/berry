@@ -56,6 +56,7 @@ const serviceId = (requestId: string) => `service:${address(requestId).slice(7)}
 export class Services {
   readonly #state: Store
   readonly #drivers: ReadonlyMap<string, ServiceDriver>
+  readonly #implementations = new Map<string, ServiceDriver>()
   readonly #selected: (owner: NonNullable<Service['component']>) => boolean
   readonly #live = new Map<string, { handle: ServiceHandle; lifetime: AbortController; ended?: 'completed' | 'failed' | 'unknown' }>()
   #records: readonly Service[] = []
@@ -73,6 +74,7 @@ export class Services {
       || new Set(drivers.map(driver => driver.name)).size !== drivers.length) throw new Error('Invalid service drivers')
     this.#state = state
     this.#drivers = new Map(drivers.map(driver => [driver.name, driver]))
+    for (const driver of drivers) this.#implementations.set(address([driver.name, driver.version]), driver)
     this.#selected = selected
   }
 
@@ -104,7 +106,7 @@ export class Services {
         if (record.component && !this.#selected(record.component) && record.desired !== 'stopped') {
           record = await this.#save({...record, desired: 'stopped'})
         }
-        const driver = this.#drivers.get(record.driver)
+        const driver = this.#implementations.get(address([record.driver, record.binding]))
         if (record.desired === 'stopped') {
           if (driver?.version === record.binding && driver.recover && ['starting', 'running', 'unknown'].includes(record.status)) {
             const lifetime = new AbortController()
@@ -136,12 +138,18 @@ export class Services {
     })
   }
 
-  async start(name: string, driverName: string, configuration: Json, restore: boolean, requestId: string, signal?: AbortSignal, instanceId?: string, component?: Service['component'], replace?: string): Promise<Service> {
+  retain(driver: ServiceDriver): void {
+    if (this.#opening || !this.#drivers.has(driver.name) || !driver.version) throw new Error('Cannot retain this service driver')
+    const key = address([driver.name, driver.version])
+    if (!this.#implementations.has(key)) this.#implementations.set(key, driver)
+  }
+
+  async start(name: string, driverName: string, configuration: Json, restore: boolean, requestId: string, signal?: AbortSignal, instanceId?: string, component?: Service['component'], replace?: string, binding?: string): Promise<Service> {
     await this.open()
     return this.#serialize(async () => {
       signal?.throwIfAborted()
       if (!name || name.length > 128 || !requestId || requestId.length > 256 || typeof restore !== 'boolean') throw new Error('Invalid service start')
-      const driver = this.#drivers.get(driverName)
+      const driver = binding === undefined ? this.#drivers.get(driverName) : this.#implementations.get(address([driverName, binding]))
       if (!driver) throw new Error('Unknown service driver')
       const id = serviceId(requestId)
       const prior = this.#records.find(record => record.id === id)
@@ -228,7 +236,7 @@ export class Services {
     return Promise.all(this.#records.map(async record => {
       const live = this.#live.get(record.id)
       try {
-        const driver = this.#drivers.get(record.driver)
+        const driver = this.#implementations.get(address([record.driver, record.binding]))
         const observation = live ? await live.handle.read() : driver?.version === record.binding ? await driver.inspect?.(record.id, record.configuration) : undefined
         return {...record, ...(observation === undefined ? {} : {observation})}
       }

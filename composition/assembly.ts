@@ -278,7 +278,11 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
       const former = permissions.filter(id => external.has(id))
       await development.retain(machine, new Development(developmentAccess(machine), former, data.limits, new SystemClock(), former, files))
     }
-    assembly = bindAssembly(bytes, content, [...supplied, ...development?.bindings ?? []], usage, catalog, runtime, currentEnvironment, unavailable, managed, ceiling, development)
+    assembly = bindAssembly(bytes, content, [...supplied, ...development?.bindings ?? []], usage, catalog, runtime, currentEnvironment, unavailable, managed, ceiling,
+      (resources, expected) => {
+        const restored = 'bind' in installed ? installed.bindingsFor?.(machine, resources, expected) ?? resources : resources
+        return development ? development.resources(restored, expected) : restored
+      })
     return assembly.bindings
   }
   const load: CompositionLoader = (...args) => assembly.load(...args)
@@ -316,7 +320,8 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
 function bindAssembly(bytes: Uint8Array, { memory, data }: ReturnType<typeof readAssembly>, installed: readonly Binding[],
   usage: Usage,
   catalog: ModelCatalog, runtime?: CodeRuntime,
-  environment: ReadonlyMap<string, string> = new Map(), unavailable: readonly string[] = [], managed = false, ceiling: readonly string[] = data.permissions, development?: Development): Assembly {
+  environment: ReadonlyMap<string, string> = new Map(), unavailable: readonly string[] = [], managed = false, ceiling: readonly string[] = data.permissions,
+  bindingsFor: (bindings: readonly Binding[], expected: readonly Target[]) => readonly Binding[] = bindings => bindings): Assembly {
 
   const supplied = new Map(installed.map(binding => [binding.id, binding]))
   if (supplied.size !== installed.length) throw new Error('Duplicate installed component ID')
@@ -335,7 +340,7 @@ function bindAssembly(bytes: Uint8Array, { memory, data }: ReturnType<typeof rea
   const grants = ceiling.filter(id => !steps.has(id))
   const native = compositionLoader(catalog, ceiling, runtime, environment)
   const load: CompositionLoader = (read, root, permissions, resources, expected, captures, connections) => native(read, root, permissions,
-    development ? development.resources(resources, expected) : resources, expected, captures, connections)
+    bindingsFor(resources, expected ?? []), expected, captures, connections)
   if (native.describe) load.describe = native.describe
   if (native.inspect) load.inspect = native.inspect
   const configured = new Bindings([...code, ...catalog.bindings])

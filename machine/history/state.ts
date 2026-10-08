@@ -55,6 +55,23 @@ export class State {
     return head ? immutable({version: head.version, value: await this.#history.value(head.value.$ref)}) : immutable({version: 0, value: null})
   }
 
+  // Read accepted predecessors through their existing History links. This is
+  // bounded evidence for exact compatibility, never a selection or rollback.
+  async *versions(namespace: string, key: string, limit = 64): AsyncGenerator<StateValue> {
+    const name = location(namespace, key)
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 256) throw new Error('Invalid state history limit')
+    if (!this.#history.available || this.#history.generation !== this.#generation) throw new Error('History is unavailable; reopen to reconcile')
+    let version = this.#heads.get(name)?.version ?? 0
+    for (let count = 0; version && count < limit; count++) {
+      if (!this.#history.available || this.#history.generation !== this.#generation) throw new Error('History is unavailable; reopen to reconcile')
+      if (version < this.#generation) throw new Error('State predecessor is outside this generation')
+      const change = this.#history.at(version).events.map(stateChange).find(change => change?.namespace === namespace && change.key === key)
+      if (!change || change.previous >= version) throw new Error('Invalid state predecessor')
+      yield immutable({version, value: await this.#history.value(change.value.$ref)})
+      version = change.previous
+    }
+  }
+
   set(namespace: string, key: string, version: number, value: Json, signal?: AbortSignal, conditions: readonly StateCondition[] = []): Promise<StateValue> {
     const held = immutable(value)
     return this.setBatch([{namespace, key, version, value: held}], signal, conditions).then(values => values[0]!)
