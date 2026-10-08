@@ -9,7 +9,6 @@ import type {ComponentProfile} from '../components/profile.ts'
 import type {MachinePermissions, PermissionSelection} from '../machine/permissions.ts'
 import {acquireComponent} from '../components/package.ts'
 import {hasKeys, isObject} from '../utils/object.ts'
-import {developmentNames} from './development.ts'
 
 // The authenticated administration adapter uses the machine's one installation
 // owner. Selecting infrastructure never grants its operations to an agent.
@@ -69,18 +68,17 @@ export class ComponentAdministration implements HostChannel {
       const check = await this.#manager.reviewUpdate(change)
       const observations = (await this.#observe(signal)).bindings.filter(item => check.affected.some(affected => affected.id === item.id))
       const capabilities = new Set([...check.affected.flatMap(item => item.capabilities), ...observations.flatMap(item => item.capabilities ?? [])])
-      // Model connections and implementation-owned services can be dependencies
-      // without a direct Tool name in the descriptor. Report conservative impact
-      // instead of claiming that a matching family or schema proves compatibility.
+      // Captured bindings establish direct use, not a complete dependency graph
+      // of arbitrary implementations. Retain every preparation in the review;
+      // unknown indirect use cannot be excluded by recognizing frontend names.
       const uncertain = observations.some(item => item.providers?.length)
         || check.affected.some(item => !item.capabilities.length)
-      const preparations = this.#machine.installations.filter(item => uncertain
-        || item.installation.bindings.some(target => capabilities.has(target.id) || developmentNames.includes(target.id)))
+      const preparations = this.#machine.installations
       const applications = this.#machine.selections.flatMap(item => {
         const prepared = preparations.find(prepared => prepared.root === item.preparation)
+        const direct = prepared?.installation.bindings.filter(target => capabilities.has(target.id)).map(target => target.id) ?? []
         return prepared ? [{id: item.id, preparation: prepared.root,
-          uncertain: uncertain || prepared.installation.bindings.some(target => developmentNames.includes(target.id)),
-          capabilities: prepared.installation.bindings.filter(target => capabilities.has(target.id)).map(target => target.id)}] : []
+          uncertain: uncertain || !direct.length, capabilities: direct}] : []
       })
       conditions.push(...check.update.conditions)
       if (conditions.some(condition => this.#machine.state!.version(condition.namespace) !== condition.version))

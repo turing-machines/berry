@@ -44,7 +44,8 @@ export type Observation = Readonly<{executionId: string; entry: string; input?: 
     usage?: Readonly<{input_tokens: number | null; output_tokens: number | null; reasoning_tokens: number | null}>}>[]}>
 export type Preparation = Readonly<{root: string; installation: Installation; description: CompositionDescription;
   agents: AgentDeclarations; package?: PackageDefinition; available: boolean; reason?: string}>
-export type BundleInspection = Readonly<{root: string; package: PackageDefinition; permissions: CompositionRequirements['permissions']; problems: readonly string[]}>
+export type BundleInspection = Readonly<{root: string; package: PackageDefinition; permissions: CompositionRequirements['permissions']; problems: readonly string[];
+  exports?: readonly string[]; requirements?: CompositionRequirements['requirements']}>
 export type UnresolvedCall = Readonly<{executionId: string; call: Call; inFlight: boolean}>
 export type ConversationUpdate = UpdateReview & Readonly<{instanceId: string; executionId: string; preparation: string;
   target: Target; permissions: readonly string[]; origin: Json}>

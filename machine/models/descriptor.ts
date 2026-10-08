@@ -4,6 +4,7 @@ import type {Json} from '../memory/value.ts'
 import {validateSchema, validateValue, type Schema} from '../control/tool-definition.ts'
 import {validatePort, type PortDefinition} from '../ports/port.ts'
 import type {ToolChoiceMode} from './tool-choice.ts'
+import {validateEmbeddingSpec, type EmbeddingSpec} from './embedding.ts'
 
 type Descriptor = Readonly<{
   connection: string
@@ -48,22 +49,30 @@ export type TranscriptionDescriptor = Descriptor & Readonly<{
   operation: 'transcription'; interaction: 'request'
   audio: Readonly<{encoding: string; sample_rate: number; channels: number; max_samples: number}>
 }>
-export type ModelDescriptor = GenerationDescriptor | SessionDescriptor | ClassificationDescriptor | TranscriptionDescriptor
+export type EmbeddingDescriptor = Descriptor & Readonly<{
+  operation: 'embedding'; interaction: 'request'; embedding: EmbeddingSpec
+}>
+export type ModelDescriptor = GenerationDescriptor | SessionDescriptor | ClassificationDescriptor | TranscriptionDescriptor | EmbeddingDescriptor
 
 export function readModelDescriptor(value: unknown): ModelDescriptor {
   const d = immutable(value) as ModelDescriptor
   if (!isObject(d)
-    || !['generation', 'classification', 'transcription'].includes(d.operation)
+    || !['generation', 'classification', 'transcription', 'embedding'].includes(d.operation)
     || Object.keys(d).some(k => !['connection', 'version', 'provider', 'id', 'operation', 'input_modalities',
       'output_modalities', 'interaction', 'settings', 'defaults', 'pricing', 'source', 'observed_at',
       ...(d.operation === 'generation' ? ['context_length', 'tools', 'tool_choice', 'structured_output', 'max_output_tokens', 'port', ...(d.interaction === 'session' ? ['session', 'output_audio', 'input_audio'] : [])]
-        : d.operation === 'classification' ? ['context_length', 'max_input_tokens'] : ['audio'])].includes(k))
+        : d.operation === 'classification' ? ['context_length', 'max_input_tokens'] : d.operation === 'embedding' ? ['embedding'] : ['audio'])].includes(k))
     || ![d.connection, d.version, d.provider, d.id, d.source, d.observed_at].every(s => typeof s === 'string' && s.length > 0)
     || !['request', 'stream', 'session'].includes(d.interaction) || !Array.isArray(d.input_modalities) || !Array.isArray(d.output_modalities)
     || !d.input_modalities.length || !d.output_modalities.length
     || ![...d.input_modalities, ...d.output_modalities].every(s => typeof s === 'string' && s.length > 0)) throw new Error('Invalid model descriptor')
   // Current finite text operations require a context window. This is not a
   // universal field imposed on every future model operation (e.g. media IO).
+  if (d.operation === 'embedding') {
+    validateEmbeddingSpec(d.embedding)
+    if (d.interaction !== 'request' || d.input_modalities.length !== 1 || d.input_modalities[0] !== 'text'
+      || d.output_modalities.length !== 1 || d.output_modalities[0] !== 'vector') throw new Error('Finite embeddings require text input and vector output')
+  }
   if ((d.operation === 'generation' || d.operation === 'classification')
     && (!Number.isSafeInteger(d.context_length) || d.context_length < 1)) throw new Error('Invalid model context capacity')
   if (d.operation === 'transcription' && (d.interaction !== 'request' || !isObject(d.audio)

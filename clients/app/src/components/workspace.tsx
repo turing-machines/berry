@@ -159,7 +159,7 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
       secrets={() => {setSettingsTab('secrets'); setPlace('settings')}} {...(reopen ? {apply: reopen} : {})} />
       : place === 'home' && !isHome ? <Home state={state} pendingAgents={pendingAgents} agents={showAgents}
       configure={configure} retry={() => {void client.connect()}} />
-      : place === 'component' && selectedComponent ? componentView ? <ComponentViewPane key={JSON.stringify(selectedComponent)} api={api} view={componentView} close={() => {setSelectedComponent(undefined); showResources('tools')}} />
+      : place === 'component' && selectedComponent ? componentView ? <ComponentViewPane key={JSON.stringify(selectedComponent)} api={api} view={componentView} environment={environment} close={() => {setSelectedComponent(undefined); showResources('tools')}} />
         : <WorkArea title="Component interface" close={() => {setSelectedComponent(undefined); showResources('tools')}}><Text accessibilityRole="alert" style={{padding:20,color:color.secondary}}>The selected component interface is no longer available.</Text></WorkArea>
       : place === 'resources' ? <Resources state={state} environment={environment} tab={resourceTab} navigate={showResources}
         componentViews={components.value?.activation.views ?? []} surfaces={surfaces.value?.items ?? []} pending={surfaces.value?.pending ?? []}

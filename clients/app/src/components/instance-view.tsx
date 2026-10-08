@@ -211,7 +211,7 @@ export function InstanceView({api, state, environment, services, componentViews,
   const viewer = panel?.type === 'attachment' ? <AttachmentViewer {...panel} environment={environment} close={closePanel}
     onIndex={index=>setPanel({...panel,index})} onDock={()=>setPanel({...panel,dock:!panel.dock})} /> : undefined
   const auxiliary = panel && (panel.type !== 'attachment' || panel.dock) ? (resizing:boolean) =>
-    panel.type === 'component' ? component ? <ComponentViewPane api={api} view={component} resizing={resizing} close={closePanel} />
+    panel.type === 'component' ? component ? <ComponentViewPane api={api} view={component} environment={environment} resizing={resizing} close={closePanel} />
       : <Text accessibilityRole="alert" style={{padding:20,color:color.secondary}}>The selected component interface is no longer available.</Text>
       : panel.type === 'activity' ? <Activity key={state.executionId} api={api} executionId={state.executionId} close={closePanel}
         output={!conversation && state.execution?.port?.output ? {cursor: state.execution.portCursor, environment,

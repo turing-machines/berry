@@ -5,8 +5,10 @@ import {readClientState} from './client-storage.ts'
 type Inspection = Awaited<ReturnType<Api['inspectBundle']>>
 type Review = Awaited<ReturnType<Api['reviewInstallation']>>
 type Proposal = Readonly<{id: string; name: string; root: string; permissions: readonly string[];
+  connections?: Readonly<Record<string, string>>;
   prepared?: string | undefined; review?: Review | undefined; uncertain?: boolean}>
 type Snapshot = Readonly<{ready: boolean; busy: boolean; proposal?: Proposal | undefined; inspection?: Inspection | undefined;
+  targets?: Awaited<ReturnType<Api['targets']>>;
   installed?: boolean; error?: string | undefined}>
 
 // A resumable client form, scoped to one machine generation. The server owns
@@ -46,7 +48,10 @@ export class BundleInstaller {
       const saved: Proposal | null = value ? JSON.parse(value) : null
       if (!saved) return
       if (typeof saved.id !== 'string' || typeof saved.name !== 'string' || typeof saved.root !== 'string'
-        || !Array.isArray(saved.permissions) || saved.permissions.some(id => typeof id !== 'string')) throw new Error('Saved installation proposal is unreadable')
+        || !Array.isArray(saved.permissions) || saved.permissions.some(id => typeof id !== 'string')
+        || saved.connections !== undefined && (!saved.connections || Array.isArray(saved.connections)
+          || typeof saved.connections !== 'object' || Object.values(saved.connections).some(id => typeof id !== 'string')))
+        throw new Error('Saved installation proposal is unreadable')
       this.#publish({proposal: saved})
       await this.#inspect(signal)
       await this.#reconcile(signal)
@@ -55,9 +60,11 @@ export class BundleInstaller {
   async #inspect(signal: AbortSignal) {
     const proposal = this.#snapshot.proposal
     if (!proposal) return
-    const inspection = await this.#api.inspectBundle(proposal.root, signal)
+    const [inspection, targets] = await Promise.all([
+      this.#api.inspectBundle(proposal.root, signal, proposal.connections), this.#api.targets(signal),
+    ])
     signal.throwIfAborted()
-    this.#publish({inspection})
+    this.#publish({inspection, targets: targets.filter(target => target.kind === 'tool')})
   }
   async #reconcile(signal: AbortSignal) {
     const proposal = this.#snapshot.proposal
@@ -70,7 +77,10 @@ export class BundleInstaller {
     if (requested !== undefined) {
       const receipt = selected.preparation && (await this.#api.preparations(signal)).find(item => item.root === selected.preparation)
       const permissions = receipt ? receipt.installation.permissions : selected.permissions
+      const connections = receipt ? receipt.installation.connections : selected.connections
+      const entries = (value: Readonly<Record<string, string>> | undefined) => Object.entries(value ?? {}).sort(([a], [b]) => a.localeCompare(b))
       same = permissions !== undefined && JSON.stringify([...permissions].sort()) === JSON.stringify([...requested].sort())
+        && JSON.stringify(entries(connections)) === JSON.stringify(entries(proposal.review?.selection.connections))
       if (same) prepared = selected.preparation
     }
     if (selected.root !== proposal.root || !same)
@@ -92,6 +102,35 @@ export class BundleInstaller {
       this.#publish({inspection: undefined, installed: !!existing})
       await this.#inspect(signal)
     }, true)
+  }
+  async choosePublished(selector: string) {
+    await this.#run(async signal => {
+      const captured = await this.#api.resource('configuration', signal, {action: 'capture', package: selector}) as {root?: unknown}
+      if (typeof captured?.root !== 'string') throw new Error('The captured bundle receipt is unreadable')
+      // A new explicit proposal can connect the same published library to a
+      // different corpus. Its accepted predecessor is never edited in place.
+      await this.#save({id: this.#environment.identity(), name: selector, root: captured.root, permissions: []})
+      this.#publish({inspection: undefined, installed: false})
+      await this.#inspect(signal)
+    })
+  }
+  async connection(name: string, binding: string) {
+    const proposal = this.#snapshot.proposal
+    if (!proposal || this.#snapshot.busy || this.#snapshot.installed || proposal.uncertain
+      || !this.#snapshot.inspection?.requirements?.some(item => item.name === name)) return
+    await this.#run(async signal => {
+      const connections = Object.fromEntries([...Object.entries(proposal.connections ?? {}).filter(([key]) => key !== name),
+        ...(binding === name ? [] : [[name, binding]])])
+      const {connections: _previous, ...retained} = proposal
+      const next = {...retained, permissions: [], prepared: undefined, review: undefined,
+        ...(Object.keys(connections).length ? {connections} : {})}
+      // Validate before saving; a rejected mapping cannot strand the form or
+      // leave an old inspection authorizing different dependencies.
+      const inspection = await this.#api.inspectBundle(next.root, signal, next.connections)
+      signal.throwIfAborted()
+      await this.#save(next)
+      this.#publish({inspection})
+    })
   }
   async permission(id: string) {
     const proposal = this.#snapshot.proposal
@@ -119,10 +158,10 @@ export class BundleInstaller {
       if (inspection.problems.length || inspection.permissions.some(item => !proposal.permissions.includes(item.id)))
         throw new Error('Review each required permission and resolve the reported bundle problems before continuing')
       const deferred = !!inspection.package.agents && inspection.permissions.some(item => !item.available)
-      const prepared = inspection.package.agents && !deferred ? await this.#api.prepare(proposal.root, proposal.permissions, signal) : undefined
+      const prepared = (inspection.package.agents || inspection.exports?.length) && !deferred ? await this.#api.prepare(proposal.root, proposal.permissions, signal, proposal.connections) : undefined
       const next = {...proposal, prepared: prepared?.root, review: undefined, uncertain: false}
       await this.#save(next)
-      const review = await this.#api.reviewInstallation(proposal.id, 0, prepared?.root ?? proposal.root, signal, deferred ? proposal.permissions : undefined)
+      const review = await this.#api.reviewInstallation(proposal.id, 0, prepared?.root ?? proposal.root, signal, deferred ? proposal.permissions : undefined, deferred ? proposal.connections : undefined)
       await this.#save({...next, review})
     })
   }
@@ -133,7 +172,7 @@ export class BundleInstaller {
       const pending = {...proposal, uncertain: true}
       await this.#save(pending)
       try {
-        await this.#api.applyInstallation(proposal.id, 0, proposal.prepared ?? proposal.root, proposal.review.review, signal, proposal.review.selection.permissions)
+        await this.#api.applyInstallation(proposal.id, 0, proposal.prepared ?? proposal.root, proposal.review.review, signal, proposal.review.selection.permissions, proposal.review.selection.connections)
       } catch (error) {
         if (error instanceof ApiError && error.status === 409) await this.#save({...pending, review: undefined, uncertain: false})
         // Reads never retry a write. Retrying the proposal retains the same ID

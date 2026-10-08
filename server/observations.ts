@@ -5,6 +5,9 @@ import type {ComponentSnapshot} from '../machine/components.ts'
 import type {SecretsSnapshot} from '../machine/secrets.ts'
 import {readSurface, type SurfaceReference} from '../machine/ui/content.ts'
 import type {InputRequest, InputAnswer} from '../machine/ui/input.ts'
+import type {CorpusView, CorpusPage, RetrievalResult} from '../machine/retrieval.ts'
+
+export type {CorpusView, CorpusPage, RetrievalResult}
 
 export type SurfaceView = SurfaceReference & {title: string; fallback: string; active: boolean; format: string; instanceId?: string}
 export type UIObservation = {items: SurfaceView[]; offers?: readonly InterfaceOffer[]; pending: {id: string; error: string}[]}
@@ -22,6 +25,21 @@ function list(value: unknown, label: string): Record<string, unknown>[] {
 }
 function strings(value: unknown): boolean {return Array.isArray(value) && value.every(text)}
 function fields(item: Record<string, unknown>, names: readonly string[]) {return names.every(name => text(item[name]))}
+
+export function readCorpus(value: unknown): CorpusView {
+  const item = record(value, 'corpus')
+  ensure(['version', 'passages', 'missing', 'indexed'].every(name => integer(item[name]))
+    && (item.root === null || text(item.root)), 'corpus')
+  const limits = record(item.limits, 'corpus limits')
+  ensure(['passages', 'passageBytes', 'corpusBytes', 'dimensions', 'resultBytes', 'pageBytes', 'updatePassages', 'vectorValues']
+    .every(name => integer(limits[name]) && Number(limits[name]) > 0), 'corpus limits')
+  if (item.space !== null) {
+    const space = record(item.space, 'embedding space')
+    ensure(text(space.space) && integer(space.dimensions) && Number(space.dimensions) > 0
+      && ['none', 'l2'].includes(String(space.normalization)), 'embedding space')
+  }
+  return immutable(item) as CorpusView
+}
 
 export function readUI(value: unknown): UIObservation {
   const item = record(value, 'UI')

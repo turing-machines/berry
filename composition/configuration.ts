@@ -7,6 +7,7 @@ import {isObject, hasKeys} from '../utils/object.ts'
 import type {Json} from '../machine/memory/value.ts'
 import {distribution, readPackageRequests} from './distribution.ts'
 import {assemblyConfiguration} from './assembly.ts'
+import {buildFile} from './build.ts'
 
 // Configuration is a projection of the existing authoritative selections. It
 // never mirrors them into a second file or creates another installation journal.
@@ -51,10 +52,20 @@ export class MachineConfiguration implements HostChannel {
     }
     const declaration = isReference(source.value) ? await this.#machine.value(source.value.$ref) : undefined
     return {configuration: {packages, ...(isObject(declaration) && declaration.entry !== null ? {entry: declaration.entry!} : {})}, versions,
-      application: 'next-host-open'}
+      application: 'next-host-open', bundles: distribution.bundles}
   }
   async send(input: Json, signal: AbortSignal): Promise<Json> {
     signal.throwIfAborted()
+    if (isObject(input) && input.action === 'capture') {
+      if (!hasKeys(input, ['action', 'package']) || typeof input.package !== 'string') throw new Error('Capture requires one published package selector')
+      const manifest = distribution.manifest(input.package)
+      if (!manifest) throw new Error('The requested package is not in this distribution')
+      // Capture from the trusted distribution only. This retains content;
+      // preparation, permission review and installation remain separate steps.
+      const bytes = await buildFile(manifest, this.#machine.targets.map(target => target.id), signal)
+      signal.throwIfAborted()
+      return {package: input.package, root: await this.#machine.admit(bytes)}
+    }
     if (!isObject(input) || !hasKeys(input, ['id', 'version', 'selection']) || typeof input.id !== 'string'
       || !Number.isSafeInteger(input.version) || Number(input.version) < 0)
       throw new Error('Select {id, version, selection}. Read the current instance version first; null removes it.')

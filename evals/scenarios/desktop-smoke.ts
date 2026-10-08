@@ -6,17 +6,40 @@ import {DesktopDriver} from '../drivers/desktop.ts'
 import {agentFixture} from '../../tests/fixtures/agent-ui.ts'
 import {Host} from '../../composition/host.ts'
 import {SystemClock} from '../../adapters/clock/system.ts'
+import {accountService} from '../fixtures/account-service.ts'
+import {CloudAccount} from '../../composition/cloud-account.ts'
+import {ComponentAccess} from '../../composition/component-access.ts'
+import {SecretVault} from '../../components/secrets/vault.ts'
+import {Secrets} from '../../machine/secrets.ts'
+import {MachinePermissions} from '../../machine/permissions.ts'
+import {address} from '../../machine/memory/value.ts'
+import assert from 'node:assert/strict'
 
 export default scenario({
-  id: 'desktop-isolation', version: '2', boundary: 'desktop', modelMode: 'controlled', timeoutMs: 180000, evidenceBytes: 134217728,
+  id: 'desktop-isolation', version: '3', boundary: 'desktop', modelMode: 'controlled', timeoutMs: 180000, evidenceBytes: 134217728,
   description: 'Actual Windows Electron, an isolated native machine, user message, independent window and retained owner evidence.',
   async run(context) {
     const desktop = await DesktopDriver.open(context)
     const fixture = await agentFixture(join(context.directory, 'machine.sqlite'))
+    const clock = new SystemClock(), peer = await accountService(), password = 'controlled-desktop-password'
+    Object.assign(peer.state, {registered: true, verified: true, password, name: 'Desktop evaluator'})
+    context.defer('account-peer', () => peer.close())
+    const vault = new SecretVault('vault', join(context.directory, 'vault')), secrets = new Secrets(fixture.machine.state!, vault.storeIdentity)
+    secrets.admit('vault', 'Evaluation Vault', vault)
+    context.defer('account-vault', async () => {await vault.close()})
+    const permissions = new MachinePermissions(fixture.machine.state!)
+    await permissions.initialize(['openrouter-haiku'])
+    const account = new CloudAccount({clock, machineId: fixture.machine.id, permissions,
+      namespace: 'component:' + address(['cloud', 'account']).slice(7), state: new ComponentAccess(fixture.machine, clock, 'cloud').state,
+      stores: () => secrets.snapshot(), credentials: secrets.manage('Desktop evaluation', [{name: 'BERRY_CLOUD', destination: 'cloud:cloud'}])},
+    {id: 'cloud', origin: peer.origin, secret: 'BERRY_CLOUD'})
     const token = randomBytes(32).toString('hex')
     const host = new Host(fixture.machine, {token, entry: fixture.entry, clientOrigin: desktop.origin,
-      limits: {calls: 64, steps: 256, concurrency: 4, timeout: 120000}}, new SystemClock())
+      limits: {calls: 64, steps: 256, concurrency: 4, timeout: 120000}}, clock, [account])
     context.defer('controlled-machine', () => host.close())
+    await account.start()
+    const admitted = await account.send({action: 'signin', email: peer.email, password}, context.signal) as {phase: string}
+    assert.equal(admitted.phase, 'connected', 'The real account owner must verify the controlled session before client access')
     await desktop.run('evals/journeys/smoke.ts', context.input, {url: await host.listen(), token})
     await context.evidence.json('provider-requests', {count: fixture.requests.length})
   },

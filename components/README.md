@@ -93,6 +93,14 @@ configuration and cleanup. Family bases own real shared behavior or operations:
   or alternate process-launch path is allowed.
 - `model-server/`: separately running model infrastructure, operation profiles
   and package construction. Parakeet belongs in the server, not the client adapter.
+- `tei/`: optional Hugging Face TEI connection with an installation-owned model
+  declaration, finite EmbeddingResource and explicit vector-space compatibility.
+  The official SDK implements transport. The server is independently managed;
+  no second model loader, service supervisor or vector store is introduced.
+- `retained-index/`: optional explicitly populated RetrievalResource. Existing
+  Content retains original passages/vectors and State selects one corpus snapshot.
+  Independent Recall/indexing libraries call embedding suppliers through Control;
+  the index itself performs no inference. See [Recall](../docs/RECALL.md).
 
 MCP is one possible internal protocol, not the base class of every component.
 Shared codecs/HTTP libraries are not additional fake installed components.
@@ -365,8 +373,9 @@ Module closing during asynchronous import releases its exact temporary directory
 distribution loading publishes no partial catalog after a failed load.
 
 The component envelope is broader than the current model catalog. Generation and
-classification have published model connections; finite PCM transcription has a
-separate operation contract. Other audio/media/session operations require their
+classification have published model connections; finite PCM transcription and
+text embeddings have separate operation contracts. Bounded sessions retain their
+own documented profiles. Other audio/media operations require their
 own supported schemas and lifecycle witnesses. BYOK custody does not itself
 deliver paid gateway access. The [provider audit](../docs/PROVIDER_INTEGRATION_AUDIT_2026_10_04.md)
 separates current capabilities from managed billing, durable jobs, callback
@@ -471,16 +480,14 @@ preserves destination grants and metadata, and never recreates a removed value.
 Ordinary consumer fields and `secretUses` wildcard declarations do not grant
 mutation. Storage implementations still own encryption and atomic writes.
 
-The optional `berry/cloud@1` package uses this contract for browser account
-authorization and recoverable local-machine enrollment. Its view is available
-under Tools after installation and reopening; it is not a distribution default.
-Explicit model discovery saves immutable funded text profiles in component State;
-after reopening, the same component supplies normal model resources. History and
-Control own accepted calls, while the public Cloud client recovers their exact
-remote operation through reads only. Removed profiles retain recovery access
-without becoming eligible for new selection. Model capability, account funding
-and machine permission remain independent checks.
-See [Cloud account connection](cloud/README.md) for its authority, recovery and
+Berry Account is a built-in integration owned by `composition/cloud-account.ts`.
+It implements ModelProvider and supplies Cloud model resources through ordinary
+catalog admission; it is not an installed `berry/cloud@1` component. Account
+enrollment, retained profile observations and credential references use existing
+State and Secrets. Model capability, account funding and machine permission
+remain independent checks. The account contract owns the detailed discovery,
+activation and remote recovery rules.
+See [Cloud account connection](../composition/CLOUD_ACCOUNT.md) for its authority, recovery and
 acceptance boundaries. Cloud funding and provider execution stay outside the
 machine's credential owner.
 
@@ -663,6 +670,16 @@ client environment. These are configuration-scope identities, not physical host
 or daemon-incarnation attestations. Historical bindings that omitted these scopes
 are not accepted as aliases. Existing evidence is retained; a different scope
 cannot adopt an earlier process or silently become a new accepted binding.
+
+Docker context resolution is a bounded, once-per-owner observation. The selected
+local socket/pipe is carried explicitly into every CLI command, attached process
+and separate sandbox owner. Changing the CLI's default or named context cannot
+redirect an opened use. Container service receipts additionally retain that
+endpoint; recovery refuses changed or missing route evidence before inspecting
+or removing the original object. The socket address is not daemon attestation.
+Older receipts remain retained and unconfirmed rather than acquiring guessed
+endpoints. These concrete local drivers do not establish a local-only Resource
+or service contract; an independent remote driver can implement its own scope.
 
 Sandbox creation must return an exact container ID before start or removal can
 use it. A generated name is only a diagnostic locator. Missing creation identity

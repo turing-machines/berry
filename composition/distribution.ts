@@ -95,6 +95,7 @@ export class Distribution {
   }
   get types(): readonly ComponentType[] {return [...this.#types.values()]}
   get profiles(): readonly ComponentProfile[] {return Object.freeze([...this.#profiles])}
+  get bundles(): readonly string[] {return this.#published.filter(item => item.manifest).map(item => item.package)}
   component(selector: string): ComponentType | undefined {return this.#types.get(selector)}
   manifest(selector: string): string | undefined {
     const entry = this.#published.find(item => item.package === selector)

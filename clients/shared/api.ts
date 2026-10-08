@@ -126,11 +126,11 @@ export class Api {
     if (typeof value.root !== 'string') throw new Error('Invalid content receipt')
     return value.root
   }
-  async prepare(root: string, permissions: readonly string[], signal: AbortSignal): Promise<Preparation> {
-    return await this.#json('/preparations', signal, {root, permissions}) as Preparation
+  async prepare(root: string, permissions: readonly string[], signal: AbortSignal, connections?: Readonly<Record<string, string>>): Promise<Preparation> {
+    return await this.#json('/preparations', signal, {root, permissions, ...(connections === undefined ? {} : {connections})}) as Preparation
   }
-  async inspectBundle(root: string, signal: AbortSignal): Promise<BundleInspection> {
-    return await this.#json(`/bundles/${encodeURIComponent(root)}/inspection`, signal) as BundleInspection
+  async inspectBundle(root: string, signal: AbortSignal, connections?: Readonly<Record<string, string>>): Promise<BundleInspection> {
+    return await this.#json(`/bundles/${encodeURIComponent(root)}/inspection`, signal, connections === undefined ? undefined : {connections}) as BundleInspection
   }
   async preparations(signal: AbortSignal): Promise<readonly Preparation[]> {
     return (await this.#json('/preparations', signal) as {items: Preparation[]}).items
@@ -202,13 +202,13 @@ export class Api {
     const review = await this.reviewInstallation(id, version, root, signal)
     return await this.applyInstallation(id, version, root, review.review, signal)
   }
-  async reviewInstallation(id: string, version: number, root: string | null, signal: AbortSignal, permissions?: readonly string[]): Promise<InstallationReview> {
+  async reviewInstallation(id: string, version: number, root: string | null, signal: AbortSignal, permissions?: readonly string[], connections?: Readonly<Record<string, string>>): Promise<InstallationReview> {
     return await this.#json(`/installations/${encodeURIComponent(id)}`, signal, {version, root, dryRun: true,
-      ...(permissions === undefined ? {} : {permissions})}) as InstallationReview
+      ...(permissions === undefined ? {} : {permissions}), ...(connections ? {connections} : {})}) as InstallationReview
   }
-  async applyInstallation(id: string, version: number, root: string | null, review: string, signal: AbortSignal, permissions?: readonly string[]): Promise<InstallationSelection> {
+  async applyInstallation(id: string, version: number, root: string | null, review: string, signal: AbortSignal, permissions?: readonly string[], connections?: Readonly<Record<string, string>>): Promise<InstallationSelection> {
     return await this.#json(`/installations/${encodeURIComponent(id)}`, signal, {version, root, review,
-      ...(permissions === undefined ? {} : {permissions})}) as InstallationSelection
+      ...(permissions === undefined ? {} : {permissions}), ...(connections ? {connections} : {})}) as InstallationSelection
   }
   async reset(generation: number, signal: AbortSignal): Promise<void> {
     await this.#json('/reset', signal, { generation })

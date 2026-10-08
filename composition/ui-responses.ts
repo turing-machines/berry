@@ -6,6 +6,7 @@ import {UIRefusal} from '../machine/ui/surfaces.ts'
 import {isObject} from '../utils/object.ts'
 import {readModelGeneration} from '../machine/models/state.ts'
 import {recordedOutput, outputRecords} from './recorded-output.ts'
+import {executionPermissions} from '../machine/control/execution.ts'
 
 export type ResponseSource=Readonly<{executionId:string;recordId:string}>
 
@@ -33,7 +34,7 @@ export class UIResponses {
     const accepted=await this.machine.queries.atCall(callId)
     const caller=this.machine.inspect(accepted.id),call=caller.calls.find(item=>item.id===callId)
     if(!call?.dispatched || call.target?.kind!=='tool' || complete && caller.id!==executionId)throw new UIRefusal('UI response is outside its recorded producer')
-    const permissions=accepted.position?.permissions ?? accepted.permissions
+    const permissions=executionPermissions(accepted)
     const generation=readModelGeneration(await this.machine.describeState(accepted))
     const capability=generation.tools.find(item=>item.kind==='tool' && item.id===this.capability.id)
     if(call.target.id!==generation.connection || !capability || !permissions.includes(this.capability.id))throw new UIRefusal('This response has no matching installed UI output contract')

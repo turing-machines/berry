@@ -12,6 +12,8 @@ import {buildComposition} from '../native/build.ts'
 import type {Binding} from '../machine/control/step.ts'
 import {MachinePermissions} from '../machine/permissions.ts'
 import {FaultStore} from './helpers.ts'
+import {Server} from '../server/http.ts'
+import {Api} from '../clients/shared/api.ts'
 
 const bytes = packageBundle(buildComposition([{path: 'bridge.md', content: `---
 name: bridge
@@ -22,6 +24,46 @@ tools: [external]
 export default (_, tools) => tools.external({text: 'Deliberate input'})`}], 'bridge', [], ['external']),
 {name: 'test/pending-bridge', version: '1'}, {bridge: {title: 'Pending bridge', description: 'A saved installation request.', entry: 'bridge'}})
 const limits = {calls: 4, steps: 16, concurrency: 1, timeout: 10000}
+
+test('deferred preparation retains its reviewed connection through restart without choosing a same-name supplier', async t => {
+  const code = new JavaScript()
+  let store = new MemoryStore()
+  const effects: string[] = []
+  const binding = (id: string): Binding => ({id, version: 'original', tool: {
+    definition: {name: id, description: 'Observe the selected supplier'},
+    execute: async () => {effects.push(id); return {isError: false, content: id}}}})
+  const open = (bindings: Binding[]) => compose(store, bindings, 1,
+    {load: compositionLoader(new ModelCatalog([]), ['external', 'chosen.external'], code)})
+  let machine = await open([binding('external')])
+  t.after(async () => {await machine.close(); await code.close()})
+  const root = await machine.admit(bytes)
+  const change = {id: 'chosen', version: 0, root, permissions: ['chosen.external'], connections: {external: 'chosen.external'}}
+  const clock = new SystemClock(), token = 'pending-connections-controlled-token'
+  const host = new Server(machine, new Agents(machine, {limits}, clock), {token, limits}, clock)
+  const api = new Api({url: await host.listen(), token}, fetch, 'poll')
+  try {
+    const signal = new AbortController().signal
+    const review = await api.reviewInstallation(change.id, 0, root, signal, change.permissions, change.connections)
+    await assert.rejects(api.applyInstallation(change.id, 0, root, review.review, signal, change.permissions, {external: 'external'}), /review|changed/)
+    await api.applyInstallation(change.id, 0, root, review.review, signal, change.permissions, change.connections)
+    assert.deepEqual((await api.installations(signal))[0]!.connections, change.connections)
+  } finally {await host.close()}
+  await machine.prepareRequestedInstallations()
+  assert.equal(machine.installations.length, 0)
+  assert.deepEqual(machine.selections[0]!.connections, change.connections)
+  await machine.close()
+  store = new MemoryStore(await Array.fromAsync(store.read()))
+  machine = await open([binding('external'), binding('chosen.external')])
+  await machine.prepareRequestedInstallations()
+  const selection = machine.selections[0]!
+  assert.ok(selection.preparation)
+  assert.deepEqual(machine.installations[0]!.installation.connections, change.connections)
+  assert.deepEqual(effects, [])
+  const instance = await machine.invoke(selection.preparation!, 'bridge', null,
+    {calls: 4, steps: 16, concurrency: 1, deadline: Date.now() + 10000})
+  assert.deepEqual(await machine.run(instance), {status: 'completed', content: 'chosen.external'})
+  assert.deepEqual(effects, ['chosen.external'])
+})
 
 test('selected package intent survives restart, respects the receiving ceiling and gains readiness without starting work', async t => {
   const code = new JavaScript(), clock = new SystemClock(), effects: unknown[] = []

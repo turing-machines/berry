@@ -8,6 +8,7 @@ import type {PermissionSelection} from './permissions.ts'
 import type {InstalledComponentView} from './ui/components.ts'
 import type {ResourceDescription} from './resource.ts'
 import type {DeviceDescription} from './device.ts'
+import type {ModelResourceDescription} from './models/resource.ts'
 import {componentCapabilities} from './component-capabilities.ts'
 import {reviewUpdate, requireUpdateReview, type UpdateOwner, type UpdateReview} from './updates.ts'
 
@@ -62,7 +63,7 @@ export type ComponentReview = ComponentUpdate & Readonly<{
 // operation results remain separate observations with their original owners.
 export type ComponentObservation = {id: string; revision: string | null; appliedVersion: number;
   status: 'pending' | 'ready' | 'failed' | 'unavailable'; reason?: string;
-  capabilities?: readonly string[]; providers?: readonly string[]; resources?: readonly (ResourceDescription | DeviceDescription)[];
+  capabilities?: readonly string[]; providers?: readonly string[]; resources?: readonly (ResourceDescription | DeviceDescription | ModelResourceDescription)[];
   resourceError?: string; refreshableResources?: boolean}
 export type ComponentActivation = Readonly<{bindings: readonly ComponentObservation[]; views: readonly InstalledComponentView[]; services: readonly Json[]}>
 export type ComponentSnapshot = Readonly<{contract: 'components-v1'; packages: readonly ComponentPackage[]; selections: readonly ComponentRecord[];

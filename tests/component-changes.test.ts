@@ -97,3 +97,30 @@ test('a reviewed component change reports both agents, refuses stale confirmatio
   assert.equal(calls, 1)
   assert.ok(machine.targets.some(target => target.id === 'shared_read'), 'Saved selection does not replace active bindings')
 })
+
+test('component review retains indirect consumers without knowing their language or Tool names', async t => {
+  const runtime = new JavaScript()
+  const names = ['vendor.delegate', 'build_agent']
+  const machine = await compose(new MemoryStore(), names.map(id => ({id, version: '1', tool: {
+    definition: {name: id, description: 'A controlled indirect consumer'},
+    execute: async () => {throw new Error('Review must not execute the consumer')},
+  }})), 1, {load: compositionLoader(new ModelCatalog([]), names, runtime)})
+  t.after(async () => {await machine.close(); await runtime.close()})
+  const pkg = {id: 'example/device', revision: '1', capabilities: ['device.read'], dependencies: []}
+  const manager = new ComponentManager(machine.state!, [pkg])
+  const component = await manager.select('device', 0, {package: pkg.id, revision: pkg.revision, enabled: true})
+  const authority = new MachinePermissions(machine.state!), permissions = await authority.initialize(names)
+  const admin = new ComponentAdministration(manager, machine, new SystemClock(), [], authority, permissions,
+    async () => ({bindings: [{id: 'device', revision: '1', appliedVersion: component.version, status: 'ready', capabilities: ['device.read']}], views: [], services: []}))
+  for (const [index, name] of names.entries()) {
+    const bytes = buildComposition([{path: 'indirect.md', content: `---\nname: indirect\ndescription: Use a captured indirect dependency\nlanguage: javascript\ntools: [${name}]\n---\nexport default (_, tools) => tools[${JSON.stringify(name)}]()\n`}], 'indirect', [], [name])
+    const preparation = await machine.prepare(bytes, [name])
+    await machine.selectInstallation('consumer-' + index, 0, preparation)
+  }
+  const revision = machine.revision
+  const preview = await admin.send({id: 'device', version: component.version, selection: null, dryRun: true}, AbortSignal.timeout(10000)) as unknown as ComponentReview
+  assert.deepEqual(preview.applications.map(item => item.id), ['consumer-0', 'consumer-1'])
+  assert.ok(preview.applications.every(item => item.uncertain && item.capabilities.length === 0))
+  assert.equal(preview.retainedPreparations, 2)
+  assert.equal(machine.revision, revision)
+})

@@ -44,7 +44,7 @@ import type {HostedAccount} from '@berry/cloud-client/machines'
 import type {InstalledComponentView} from '../machine/ui/components.ts'
 import {readModelInventory, type ModelProvider} from '../machine/models/provider.ts'
 import type {ModelCatalog} from '../machine/models/catalog.ts'
-import {isModelOperationResource, type ModelOperationResource} from '../machine/models/resource.ts'
+import {isModelOperationResource, type ModelOperationResource, type ModelResourceDescription} from '../machine/models/resource.ts'
 import type {MachineComponents} from './component-bindings.ts'
 import type {BoundComponent, ComponentContribution} from '../components/contracts.ts'
 import {ComponentAccess} from './component-access.ts'
@@ -72,7 +72,7 @@ function physicalPath(path: string): string {
 
 // Describe the admitted supplier's current facts, never an independent resource
 // selection or authority table. Family owners retain operations and lifetimes.
-function describeResources(component: string, resources: readonly Resource[]): readonly (ResourceDescription | DeviceDescription)[] {
+function describeResources(component: string, resources: readonly Resource[]): readonly (ResourceDescription | DeviceDescription | ModelResourceDescription)[] {
   const ids = new Set<string>()
   return immutable(resources.map(resource => {
     if (!(resource instanceof Resource) || resource.component !== component || typeof resource.id !== 'string'
@@ -83,7 +83,9 @@ function describeResources(component: string, resources: readonly Resource[]): r
       || !contract.name.trim() || contract.name.length > 128 || !Number.isSafeInteger(contract.version) || contract.version < 1)
       || new Set(interfaces.map(contract => contract.name + '@' + contract.version)).size !== interfaces.length) throw new Error('Invalid supplied resource interfaces: ' + component + '/' + resource.id)
     return {component, id: resource.id, identity: resource.identity, interfaces: interfaces.map(({name, version}) => ({name, version})),
-      ...(resource instanceof Device ? {device: resource.description.device} : {})}
+      ...(resource instanceof Device ? {device: resource.description.device} : {}),
+      ...(isModelOperationResource(resource) ? {model: resource.descriptor,
+        ...(resource.unavailable === undefined ? {} : {unavailable: resource.unavailable})} : {})}
   }))
 }
 

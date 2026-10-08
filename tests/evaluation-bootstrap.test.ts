@@ -1,0 +1,53 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {mkdtemp, mkdir, readFile, writeFile, rm} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {spawnSync} from 'node:child_process'
+
+test('Windows evaluator bootstrap resolves captured Cloud exports without using an ambient workspace package', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-evaluator-bootstrap-'))
+  t.after(() => rm(directory, {recursive: true, force: true}))
+  const subject = join(directory, 'subject'), client = join(subject, 'cloud/client')
+  const ambient = join(directory, 'ambient'), ambientClient = join(ambient, 'node_modules/@berry/cloud-client')
+  await mkdir(join(subject, 'evals/windows'), {recursive: true})
+  await mkdir(client, {recursive: true}); await mkdir(ambientClient, {recursive: true})
+  await mkdir(join(ambient, 'node_modules/fixture-dependency'), {recursive: true})
+  await writeFile(join(subject, 'package.json'), JSON.stringify({type: 'module'}))
+  const bootstrap = join(subject, 'evals/windows/bootstrap.mjs'), bridge = join(subject, 'evals/windows/bridge.ts')
+  await writeFile(bootstrap, await readFile(new URL('../evals/windows/bootstrap.mjs', import.meta.url)))
+  await writeFile(join(client, 'package.json'), JSON.stringify({name: '@berry/cloud-client', type: 'module', exports: {
+    '.': {types: './index.d.ts', default: './index.js'}, './machines': {types: './machines.d.ts', default: './machines.js'},
+  }}))
+  await writeFile(join(client, 'index.js'), 'export const value = "captured-client"')
+  await writeFile(join(client, 'operation.js'), 'export const operation = "captured-operation"')
+  await writeFile(join(client, 'machines.js'), 'import {operation} from "./operation.js"; export const machines = operation')
+  await writeFile(join(ambientClient, 'package.json'), JSON.stringify({name: '@berry/cloud-client', type: 'module', exports: {
+    '.': './index.js', './machines': './machines.js', './ambient-only': './index.js',
+  }}))
+  await writeFile(join(ambientClient, 'index.js'), 'export const value = "WRONG-AMBIENT-CLIENT"')
+  await writeFile(join(ambientClient, 'machines.js'), 'export const machines = "WRONG-AMBIENT-MACHINES"')
+  await writeFile(join(ambient, 'node_modules/fixture-dependency/package.json'), JSON.stringify({name: 'fixture-dependency', type: 'module', exports: './index.js'}))
+  await writeFile(join(ambient, 'node_modules/fixture-dependency/index.js'), 'export const dependency = "recorded-dependency"')
+  const configuration = join(directory, 'configuration.json')
+  await writeFile(configuration, JSON.stringify({dependencies: join(ambient, 'anchor.cjs')}))
+  const run = () => spawnSync(process.execPath, [bootstrap, configuration], {cwd: subject, encoding: 'utf8', timeout: 10000})
+  const ordinary = 'import {value} from "@berry/cloud-client"; import {machines} from "@berry/cloud-client/machines"; import {dependency} from "fixture-dependency"; process.stdout.write([value, machines, dependency].join(":"))'
+  await writeFile(bridge, ordinary)
+  // There is deliberately no node_modules link under the subject. This models
+  // the exact Windows/WSL boundary that requires the evaluator's fallback.
+  const accepted = run()
+  assert.equal(accepted.status, 0, accepted.stderr)
+  assert.equal(accepted.stdout, 'captured-client:captured-operation:recorded-dependency')
+  await writeFile(bridge, 'import {value} from "@berry/cloud-client/ambient-only"; process.stdout.write(value)')
+  const unknown = run()
+  assert.notEqual(unknown.status, 0)
+  assert.match(unknown.stderr, /ERR_PACKAGE_PATH_NOT_EXPORTED/)
+  assert.equal(unknown.stdout, '')
+  await writeFile(bridge, ordinary)
+  await rm(join(client, 'machines.js'))
+  const missing = run()
+  assert.notEqual(missing.status, 0)
+  assert.match(missing.stderr, /MODULE_NOT_FOUND/)
+  assert.equal(missing.stdout, '', 'Missing captured bytes never fall back to the ambient client')
+})

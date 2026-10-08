@@ -187,8 +187,9 @@ export class Server {
         lifetime.signal.throwIfAborted()
         if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
         json({root: await this.#operation(() => this.#machine.admit(bytes))})
-      } else if (resource === 'bundles' && id && action === 'inspection' && path.length === 3 && request.method === 'GET') {
-        json(await this.#operation(() => this.#machine.inspectBundle(id)))
+      } else if (resource === 'bundles' && id && action === 'inspection' && path.length === 3 && ['GET', 'POST'].includes(request.method!)) {
+        const data = request.method === 'POST' ? object(await body(request), ['connections']) : {}
+        json(await this.#operation(() => this.#machine.inspectBundle(id, data.connections as Readonly<Record<string, string>> | undefined)))
       } else if (isExport) {
         const allowance = {bytes: integer(url.searchParams.get('bytes'), bundleLimits.bytes), values: integer(url.searchParams.get('values'), bundleLimits.values)}
         const stream = await this.#operation(async () => { validateBundleLimits(allowance); return this.#machine.exportStream(id, allowance) })
@@ -205,27 +206,29 @@ export class Server {
           response.end()
         } finally { await stream.return?.(undefined) }
       } else if (resource === 'preparations' && path.length === 1 && request.method === 'POST') {
-        const data = object(await body(request), ['root', 'permissions'])
+        const data = object(await body(request), ['root', 'permissions', 'connections'])
         if (typeof data.root !== 'string' || !Array.isArray(data.permissions) || data.permissions.some(id => typeof id !== 'string')) throw new HTTPError(400, 'Preparation requires root and permissions')
         lifetime.signal.throwIfAborted()
         if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
-        const root = await this.#operation(async () => this.#machine.prepare(await this.#machine.export(data.root as string), data.permissions as string[]))
+        const root = await this.#operation(async () => this.#machine.prepare(await this.#machine.export(data.root as string), data.permissions as string[], data.connections as Readonly<Record<string, string>> | undefined))
         json(this.#machine.installations.find(item => item.root === root))
       } else if (resource === 'preparations' && path.length === 1 && request.method === 'GET') {
         json({items: this.#machine.installations})
       } else if (resource === 'installations' && path.length === 1 && request.method === 'GET') {
         json({selections: this.#machine.selections})
       } else if (resource === 'installations' && id && path.length === 2 && request.method === 'POST') {
-        const data = object(await body(request), ['version', 'root', 'dryRun', 'review', 'permissions'])
+        const data = object(await body(request), ['version', 'root', 'dryRun', 'review', 'permissions', 'connections'])
         if (!Number.isSafeInteger(data.version) || Number(data.version) < 0 || data.root !== null && typeof data.root !== 'string'
           || data.dryRun !== undefined && data.dryRun !== true || data.review !== undefined && typeof data.review !== 'string'
           || data.permissions !== undefined && (!Array.isArray(data.permissions) || data.permissions.some(id => typeof id !== 'string')
-            || data.root === null || !data.dryRun && data.review === undefined))
+            || data.root === null || !data.dryRun && data.review === undefined)
+          || data.connections !== undefined && data.permissions === undefined)
           throw new HTTPError(400, 'Selection requires version and root or null; dryRun reviews without selecting, and review applies the exact reviewed change')
         lifetime.signal.throwIfAborted()
         if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
         const change = {id, version: data.version as number, root: data.root as string | null,
-          ...(data.permissions === undefined ? {} : {permissions: data.permissions as string[]})}
+          ...(data.permissions === undefined ? {} : {permissions: data.permissions as string[]}),
+          ...(data.connections === undefined ? {} : {connections: data.connections as Readonly<Record<string, string>>})}
         json(await this.#operation(async () => data.dryRun ? await this.#machine.reviewInstallation(change)
           : data.review !== undefined ? this.#machine.updateInstallation(change, data.review as string)
           : this.#machine.selectInstallation(id, change.version, change.root)))

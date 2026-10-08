@@ -3,7 +3,7 @@ import type { Json } from './memory/value.ts'
 import type { Limits } from './control/limits.ts'
 import type {Target} from './control/call.ts'
 import type { Message } from './ports/port.ts'
-import type { Installations, InstallationChange } from './installations.ts'
+import type { Installations, InstallationChange, InstallationConnections } from './installations.ts'
 import type { BundleLimits } from './memory/bundle.ts'
 import { executionStatus, type ExecutionView } from './control/execution.ts'
 import type { State, StateCondition } from './history/state.ts'
@@ -92,8 +92,8 @@ export class Machine {
   reviewInstallation(change: InstallationChange) { return this.#installed().reviewUpdate(change) }
   updateInstallation(change: InstallationChange, review: string) { return this.#installed().applyUpdate(change, review) }
   checkInstallation(id: string, version: number, root: string) { return this.#installed().check(id, version, root) }
-  prepare(bytes: Uint8Array, permissions: readonly string[]): Promise<string> { return this.#installed().prepare(bytes, permissions) }
-  inspectBundle(root: string) { return this.#installed().inspect(root) }
+  prepare(bytes: Uint8Array, permissions: readonly string[], connections?: InstallationConnections): Promise<string> { return this.#installed().prepare(bytes, permissions, connections) }
+  inspectBundle(root: string, connections?: InstallationConnections) { return this.#installed().inspect(root, connections) }
   invoke(root: string, entry: string, input: Json | undefined, limits: Limits, requestId?: string, origin?: Json): Promise<string> {
     const accepted = this.#installed().entry(root, entry)
     return this.start(accepted.target, input, accepted.permissions, limits, requestId, origin)

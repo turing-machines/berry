@@ -75,6 +75,21 @@ export function modelCost(descriptor: ModelDescriptor, usage: unknown): Cost {
     return {usd, basis: 'catalog_estimate', quantities: {audio_seconds: seconds}}
   }
   const count = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+  if (descriptor.operation === 'embedding') {
+    const input = usage.prompt_tokens ?? usage.input_tokens
+    if (!count(input) || usage.prompt_tokens !== undefined && usage.input_tokens !== undefined && usage.prompt_tokens !== usage.input_tokens
+      || usage.total_tokens !== undefined && usage.total_tokens !== input
+      || [usage.completion_tokens, usage.output_tokens].some(value => value !== undefined && value !== 0))
+      return unknown('Missing or inconsistent reported embedding input counters')
+    const rates = descriptor.pricing
+    if (!rates?.length || rates.some(rate => rate.quantity !== 'input_tokens' || rate.unit !== 'million_tokens' || rate.currency !== 'USD'))
+      return unknown('Embedding pricing requires declared USD input-token rates')
+    const rate = [...rates].filter(rate => (rate.min_prompt_tokens ?? 0) <= input)
+      .sort((a, b) => (b.min_prompt_tokens ?? 0) - (a.min_prompt_tokens ?? 0))[0]
+    if (!rate || rate.amount.length > 128) return unknown('No supported input tariff applies to this embedding response')
+    const amount = decimal(rate.amount)
+    return {usd: format(amount.units * BigInt(input), amount.scale + 6), basis: 'catalog_estimate', quantities: {input_tokens: input}}
+  }
   const details = isObject(usage.prompt_tokens_details) ? usage.prompt_tokens_details : {}
   const completed = isObject(usage.completion_tokens_details) ? usage.completion_tokens_details : {}
   if ((details.unclassified_tokens ?? 0) !== 0 || (completed.unclassified_tokens ?? 0) !== 0)

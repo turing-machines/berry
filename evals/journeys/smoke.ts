@@ -51,6 +51,7 @@ export default async function run(session: DesktopSession, input: {holdMs?: numb
   }
   const httpDownload = await downloads(session)
   const {page, expect} = session
+  await page.getByRole('button', {name: 'Agents', exact: true}).click()
   await page.getByRole('button', {name: 'Open assistant', exact: true}).click()
   const composer = page.getByRole('textbox', {name: 'Message', exact: true})
   await expect(composer).toBeEditable()

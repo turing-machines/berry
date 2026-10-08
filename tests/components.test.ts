@@ -515,7 +515,8 @@ test('a contributed model provider builds and binds without adding a branch to t
   const selected = assembly.catalog.resolve({provider: 'local-fixture', id: descriptor.id}, {operation: 'generation', tools: false, structured_output: false})
   const observed = await host.channels(machine).find(channel => channel.name === 'components')!.read(new AbortController().signal) as ComponentSnapshot
   assert.deepEqual(observed.activation.bindings.find(item => item.id === 'local-fixture')!.resources,
-    [{component: 'local-fixture', id: descriptor.connection, identity: selected.resource.identity, interfaces: selected.resource.interfaces}])
+    [{component: 'local-fixture', id: descriptor.connection, identity: selected.resource.identity, interfaces: selected.resource.interfaces,
+      model: selected.resource.descriptor}])
   assert.equal(assembly.catalog.resources()[0], selected.resource, 'The management projection uses the actual admitted model owner')
   assert.equal((await selected.generation.execute(null, {id: 'fixture', signal: new AbortController().signal})).content, 'Local reply')
 })

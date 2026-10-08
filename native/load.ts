@@ -8,7 +8,7 @@ import { contentToolName, type Dependency } from './content.ts'
 import { isRoutine } from './definition.ts'
 import { ContentResourceReader } from '../machine/content-resources.ts'
 import type {ModelCatalog} from '../machine/models/catalog.ts'
-import type { BoundComposition, CompositionLoader, CompositionRequirements } from '../machine/installations.ts'
+import {readInstallationConnections, type BoundComposition, type CompositionLoader, type CompositionRequirements, type InstallationConnections} from '../machine/installations.ts'
 import { targetOf, type Binding } from '../machine/control/step.ts'
 import type { CodeRuntime } from '../machine/code.ts'
 import { address, type Json } from '../machine/memory/value.ts'
@@ -17,32 +17,69 @@ import {contextManagement, type ContextManagement} from '../machine/context/poli
 import {isObject} from '../utils/object.ts'
 import {sessionConnections} from './session.ts'
 
+// One preparation selects external dependencies across its complete import
+// closure. Names remain authored names; authority always names actual bindings.
+function selectedConnections(read: (ref: string) => Json, root: string, input?: InstallationConnections): InstallationConnections | undefined {
+  const selected = readInstallationConnections(input)
+  if (!selected) return undefined
+  const required = new Set<string>(), local = new Set(['load', 'read_resource']), visited = new Set<string>()
+  const visit = (ref: string, depth: number) => {
+    if (depth > 128) throw new UnavailableBinding('Composition import depth exceeds 128 levels')
+    if (visited.has(ref)) return
+    visited.add(ref)
+    const composition = readComposition(read, ref)
+    for (const id of composition.definition.requirements) required.add(id)
+    for (const source of composition.sources.values()) local.add(source.source.definition.name)
+    for (const item of composition.definition.imports ?? []) {
+      local.add(item.name)
+      if ('composition' in item) visit(item.composition.$ref, depth + 1)
+    }
+  }
+  visit(root, 0)
+  const destinations = new Set<string>()
+  for (const [name, target] of Object.entries(selected)) {
+    if (!required.has(name) || local.has(name)) throw new UnavailableBinding('Connection must name an unambiguous external requirement in this import closure: ' + name)
+    if (local.has(target) || name !== target && Object.hasOwn(selected, target) || destinations.has(target))
+      throw new UnavailableBinding('Connection destinations must be distinct real binding IDs, not local names or chained mappings: ' + target)
+    destinations.add(target)
+  }
+  if (new Set([...required].map(name => Object.hasOwn(selected, name) ? selected[name]! : name)).size !== required.size)
+    throw new UnavailableBinding('External requirements must resolve to distinct binding IDs')
+  return selected
+}
+
 export function compositionLoader(management: ContextManagement, catalog: ModelCatalog, ceiling: readonly string[], code?: CodeRuntime,
   environment: ReadonlyMap<string, string> = new Map()): CompositionLoader {
   const granted = Object.freeze([...ceiling])
   management = contextManagement(management)
   const snapshot = new Map(environment)
-  const load: CompositionLoader = (read, root, permissions, resources, _expected, captures) => {
+  const load: CompositionLoader = (read, root, permissions, resources, _expected, captures, connections) => {
     if (new Set(permissions).size !== permissions.length) throw new Error('Duplicate installation permissions')
     const denied = permissions.find(id => !granted.includes(id))
     if (denied !== undefined) throw new UnavailableBinding(`Installation permission exceeds the machine grant: ${denied}`)
     const modelIds = new Set(catalog.bindings.map(binding => binding.id))
     const tools = resources.filter(binding => 'tool' in binding && !modelIds.has(binding.id) && granted.includes(binding.id))
-    return loadComposition(management, read, root, catalog, tools, permissions, code, true, snapshot, captures)
+    return loadComposition(management, read, root, catalog, tools, permissions, code, true, snapshot, captures, connections)
   }
   load.describe = (read, root) => {
     const {entry, resources, interfaces} = readCompositionDefinition(read(root))
     return {...(entry === null ? {} : {entry}), ...(resources ? {resources} : {}), ...(interfaces ? {interfaces} : {})}
   }
-  load.inspect = (read, root, resources) => {
+  load.inspect = (read, root, resources, connections) => {
+    const definition = read(root)
+    if (!isObject(definition) || definition.implementation !== 'composition-v1') return undefined
+    const selected = selectedConnections(read, root, connections)
     const permissions = new Map<string, CompositionRequirements['permissions'][number]>(), problems: string[] = []
+    const requirements = new Map<string, string>()
     const visited = new Set<string>(), allowed = new Set(granted)
     const inspect = (ref: string, depth: number) => {
       if (depth > 128) throw new Error('Composition import depth exceeds 128 levels')
       if (visited.has(ref)) return
       visited.add(ref)
       const source = readComposition(read, ref)
-      for (const id of source.definition.requirements) {
+      for (const name of source.definition.requirements) {
+        const id = selected && Object.hasOwn(selected, name) ? selected[name]! : name
+        requirements.set(name, id)
         const binding = resources.find(item => item.id === id), target = binding && targetOf(binding)
         const reason = !allowed.has(id) ? `Outside the machine’s installation permissions: ${id}`
           : !binding ? `Required capability is unavailable: ${id}` : 'tool' in binding ? binding.tool.unavailable : undefined
@@ -71,7 +108,8 @@ export function compositionLoader(management: ContextManagement, catalog: ModelC
     }
     inspect(root, 0)
     const source = readComposition(read, root)
-    return {permissions: [...permissions.values()], problems, exports: [...new Set([source.definition.entry, ...source.exports.map(item => item.definition.name)].filter((name): name is string => name !== null))]}
+    return {permissions: [...permissions.values()], requirements: [...requirements].map(([name, binding]) => ({name, binding})), problems,
+      exports: [...new Set([source.definition.entry, ...source.exports.map(item => item.definition.name)].filter((name): name is string => name !== null))]}
   }
   return load
 }
@@ -80,17 +118,21 @@ export function compositionLoader(management: ContextManagement, catalog: ModelC
 // binds under this receiver's grants; a diamond shares one effective binding.
 export function loadComposition(management: ContextManagement, read: (ref: string) => Json, root: string, catalog: ModelCatalog,
   tools: readonly Binding[], permissions: readonly string[], code?: CodeRuntime, scoped = true,
-  environment: ReadonlyMap<string, string> = new Map(), captures: ReadonlyMap<string, Json> = new Map()): BoundComposition {
+  environment: ReadonlyMap<string, string> = new Map(), captures: ReadonlyMap<string, Json> = new Map(), connections?: InstallationConnections): BoundComposition {
   type Loaded = BoundComposition & Readonly<{ interfaces: ReadonlyMap<string, readonly Dependency[]>; readers: ReadonlySet<string> }>
   const loaded = new Map<string, Loaded>(), active = new Set<string>()
   const capturedValues = new Map<string, Json>()
+  const selected = selectedConnections(read, root, connections)
   function load(ref: string, scoped: boolean): Loaded {
     const known = loaded.get(ref)
     if (known) return known
     if (active.has(ref) || active.size >= 128) throw new Error('Composition import cycle or depth exceeds 128 levels')
     active.add(ref)
     const source = readComposition(read, ref)
-    for (const id of source.definition.requirements) if (!permissions.includes(id)) throw new UnavailableBinding(`Composition requirement is not granted: ${id}`)
+    for (const name of source.definition.requirements) {
+      const id = selected && Object.hasOwn(selected, name) ? selected[name]! : name
+      if (!permissions.includes(id)) throw new UnavailableBinding(`Composition requirement is not granted: ${id}`)
+    }
     const imports = new Map<string, ImportedBinding>(), dependencies = new Map<string, Binding>()
     const interfaces = new Map<string, readonly Dependency[]>()
     // Installed Tool documentation is explicit immutable content, captured at
@@ -142,8 +184,10 @@ export function loadComposition(management: ContextManagement, read: (ref: strin
       ...[...imports.values()].flatMap(item => [item.binding.id, ...item.permissions])])]
     const retained = [...captures.values()].filter(value => isObject(value) && value.implementation === 'routine-v1' && value.content === reader.root)
     if (retained.length > 1) throw new UnavailableBinding('Ambiguous retained native construction')
+    const ownConnections = selected && Object.fromEntries(source.definition.requirements.filter(name => Object.hasOwn(selected, name)).map(name => [name, selected[name]!]))
     const { routines, bindings: nativeBindings, interfaces: boundInterfaces, readers: boundReaders, capture } = composeRoutines(management, source.routines, catalog, tools,
-      granted, new Map(), scoped, imports, code, { reader, sources: source.sources, interfaces, readers }, environment, retained[0])
+      granted, new Map(), scoped, imports, code, { reader, sources: source.sources, interfaces, readers }, environment, retained[0],
+      ownConnections && Object.keys(ownConnections).length ? ownConnections : undefined)
     const used = new Set(routines.flatMap(routine => routine.permissions))
     const bindings = [...tools, ...catalog.bindings].filter(binding => used.has(binding.id))
     bindings.push(...dependencies.values(), ...nativeBindings)

@@ -10,7 +10,8 @@ const nativeIntegrations = new Set(['composition/build.ts',
   'composition/native.ts', 'composition/development.ts', 'composition/package.ts'])
 const languageIndependent = ['composition/context.ts', 'composition/ui-host.ts', 'composition/ui-actions.ts',
   'composition/ui-responses.ts', 'composition/hosting.ts', 'composition/instance.ts',
-  'composition/compose.ts', 'composition/communication.ts', 'composition/service-connections.ts']
+  'composition/compose.ts', 'composition/communication.ts', 'composition/service-connections.ts',
+  'composition/component-resource.ts']
 
 function files(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap(entry => entry.isDirectory()
@@ -21,7 +22,7 @@ function allowed(from: string, to: string): boolean {
   if (['server/protocol.ts', 'server/presentation.ts', 'server/observations.ts', 'server/account.ts'].includes(from)) return to.startsWith('server/')
     || ['machine/memory/json.ts', 'machine/control/call.ts', 'machine/control/execution.ts', 'machine/installations.ts', 'machine/package.ts',
       'machine/ports/port.ts', 'machine/updates.ts', 'machine/ui/components.ts', 'machine/ui/content.ts', 'machine/services.ts',
-      'machine/components.ts', 'machine/secrets.ts', 'machine/ui/input.ts'].includes(to) || from === 'server/account.ts' && ['@berry/cloud-client/mailboxes', '@berry/cloud-client/machines'].includes(to)
+      'machine/components.ts', 'machine/secrets.ts', 'machine/ui/input.ts', 'machine/retrieval.ts'].includes(to) || from === 'server/account.ts' && ['@berry/cloud-client/mailboxes', '@berry/cloud-client/machines'].includes(to)
   if (from.startsWith('clients/app/') && to === 'machine/secret-names.ts') return true
   if (['composition/cloud-account.ts', 'adapters/models/cloud.ts', 'adapters/models/cloud-classification.ts', 'adapters/models/cloud-operation.ts', 'components/mail/cloud.ts', 'components/mail/cloud-component.ts'].includes(from) && to === '@berry/cloud-client/gateway') return true
   if (['composition/cloud-account.ts', 'composition/serve.ts', 'composition/components.ts'].includes(from) && to === '@berry/cloud-client/machines') return true
@@ -88,6 +89,7 @@ function allowed(from: string, to: string): boolean {
     || from === 'components/host.ts' && to === 'components/sandbox/contract.ts'
     || from.startsWith('components/openrouter/') && ['components/anthropic/dialect.ts', 'components/anthropic/output.ts'].includes(to)
     || from.startsWith('components/openrouter/') && ['openai', '@typesafe-ai/sdk'].includes(to)
+    || from.startsWith('components/tei/') && to === 'openai'
     || from.startsWith('components/openai-realtime/') && ['openai/realtime/ws', 'openai/resources/realtime/realtime'].includes(to)
     || from.startsWith('components/gemini-live/') && to === '@google/genai'
     || from.startsWith('components/anthropic/') && to === '@anthropic-ai/sdk'

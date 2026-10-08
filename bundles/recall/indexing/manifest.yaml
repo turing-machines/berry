@@ -1,0 +1,6 @@
+package:
+  name: berry/index-semantic
+  version: "2"
+exports:
+  - index_semantic
+requires: [index.inspect, index.page, index.update, vectors-embedding]

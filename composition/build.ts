@@ -17,6 +17,7 @@ import type { Workspace } from '../adapters/workspace/workspace.ts'
 
 export type Manifest = Readonly<{
   agents?: AgentDeclarations
+  requires?: readonly string[]
   exports?: readonly string[]
   imports?: readonly (Readonly<{name: string; export?: string}> & (
     Readonly<{manifest: string}> | Readonly<{bundle: string}> | Readonly<{root: string}>))[]
@@ -44,13 +45,16 @@ export function workspaceBuildInput(workspace: Workspace) {
 }
 
 export function readManifest(value: unknown): Manifest {
-  if (!isObject(value) || !hasKeys(value, [], ['agents', 'exports', 'imports', 'resources', 'interfaces', 'package']))
+  if (!isObject(value) || !hasKeys(value, [], ['agents', 'requires', 'exports', 'imports', 'resources', 'interfaces', 'package']))
     throw new Error('Invalid manifest: expected agents, exports, imports, resources, interfaces or package. Declare public agents with title, description and entry; routine metadata never creates a launcher.')
   if (value.agents !== undefined) {
     const agents = readAgents(value.agents)
     if (Object.values(agents).some(agent => !agent.description.trim())) throw new Error('Manifest agents require a meaningful description')
     if (value.package === undefined) throw new Error('A manifest declaring agents requires package name and version')
   }
+  if (value.requires !== undefined && (!Array.isArray(value.requires) || value.requires.length > 128
+    || value.requires.some(name => typeof name !== 'string' || !/^[a-zA-Z0-9_.-]{1,128}$/.test(name))
+    || new Set(value.requires).size !== value.requires.length)) throw new Error('Manifest requires declares at most 128 distinct external dependency names; it grants no execution access')
   if (value.exports !== undefined && (!Array.isArray(value.exports) || value.exports.some(name => typeof name !== 'string' || !name.trim())
     || new Set(value.exports).size !== value.exports.length)) throw new Error('Manifest exports must be distinct declared names')
   if (value.imports !== undefined && (!Array.isArray(value.imports) || value.imports.some(item => !isObject(item)
@@ -162,7 +166,8 @@ export async function buildManifest(path: string, input: BuildInput, external: r
       blob: Buffer.from((await capture.read(filePath(resource.path))).content).toString('base64')})
     signal.throwIfAborted()
     const entries = Object.values(manifest.agents ?? {}).map(agent => agent.entry)
-    const bytes = buildComposition(sources, null, [...new Set([...entries, ...manifest.exports ?? []])], external, imports, resources, manifest.interfaces ?? [])
+    const bytes = buildComposition(sources, null, [...new Set([...entries, ...manifest.exports ?? []])],
+      [...new Set([...external, ...manifest.requires ?? []])], imports, resources, manifest.interfaces ?? [])
     if (entries.length) {
       const built = importBundle(bytes), composition = readComposition(ref => built.memory.get(ref), built.root)
       for (const entry of entries) if (!composition.exports.some(source => source.definition.name === entry && isRoutine(source))) {

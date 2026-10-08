@@ -36,6 +36,10 @@
   module: ../components/web/search-component.ts#DuckDuckGoComponent
 - package: berry/anthropic@2
   module: ../components/anthropic/component.ts#AnthropicComponent
+- package: berry/tei@1
+  module: ../components/tei/component.ts#TEIComponent
+- package: berry/retained-index@2
+  module: ../components/retained-index/component.ts#RetainedIndexComponent
 - package: berry/openrouter@2
   module: ../components/openrouter/component.ts#OpenRouterComponent
 - package: berry/openai-realtime@1
@@ -44,6 +48,20 @@
   module: ../components/gemini-live/component.ts#GeminiLiveComponent
 - package: berry/gemini-call@1
   manifest: ../bundles/gemini-call/manifest.yaml
+- package: berry/recall@2
+  manifest: ../bundles/recall/manifest.yaml
+- package: berry/recall-semantic@2
+  manifest: ../bundles/recall/semantic/manifest.yaml
+- package: berry/index-semantic@2
+  manifest: ../bundles/recall/indexing/manifest.yaml
+- package: berry/publish-recall@1
+  manifest: ../bundles/recall/publication/manifest.yaml
+- package: berry/recall-file@1
+  manifest: ../bundles/recall/files/manifest.yaml
+- package: berry/recall-result@1
+  manifest: ../bundles/recall/results/manifest.yaml
+- package: berry/recall-assistant@1
+  manifest: ../bundles/recall-assistant/manifest.yaml
 - package: berry/assistant@1
   manifest: ../bundles/assistant/manifest.yaml
 - package: berry/agent-builder@1

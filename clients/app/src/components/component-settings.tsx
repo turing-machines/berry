@@ -12,6 +12,8 @@ import {immutable} from '../../../../server/protocol.ts'
 import {useTheme} from '../theme.tsx'
 import {Button, type IconName} from './button.tsx'
 import {BrowserPane} from './browser.tsx'
+import {RetrievalPane} from './retrieval.tsx'
+import type {Environment} from '../platform/contracts.ts'
 import {ComponentCredentialField} from './secret-settings.tsx'
 import {credentialName} from '../../../../machine/secret-names.ts'
 import {ConfigurationForm} from './configuration-form.tsx'
@@ -399,9 +401,10 @@ function ComponentPermissions({api, snapshot, connected}: {api: Api; snapshot: C
   </View>
 }
 
-export function ComponentViewPane({api, view, close, resizing = false}: {api: Api; view: InstalledComponentView; close(): void; resizing?: boolean}) {
+export function ComponentViewPane({api, view, environment, close, resizing = false}: {api: Api; view: InstalledComponentView; environment: Environment; close(): void; resizing?: boolean}) {
   const {color} = useTheme(), observation = useResource(api, view.resource, view.available && view.profile === 'json', immutable)
   if (view.available && view.profile === 'browser') return <BrowserPane api={api} resource={view.resource} resizing={resizing} close={close} />
+  if (view.available && view.profile === 'retrieval-v2') return <RetrievalPane api={api} view={view} environment={environment} close={close} />
   return <ScrollView style={{flex: 1}} contentContainerStyle={{padding: 24, gap: 12}}>
     <Text style={{color: color.ink, fontSize: 20}}>{view.title}</Text><Button label="Close component view" onPress={close} />
     <Text selectable style={{color: color.secondary}}>{view.available && view.profile === 'json'

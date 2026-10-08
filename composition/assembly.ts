@@ -283,9 +283,9 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
   }
   const load: CompositionLoader = (...args) => assembly.load(...args)
   load.describe = (read, root) => assembly.load.describe?.(read, root) ?? {}
-  load.inspect = (read, root, resources) => {
+  load.inspect = (...args) => {
     if (!assembly.load.inspect) throw new Error('Composition inspection is unavailable')
-    return assembly.load.inspect(read, root, resources)
+    return assembly.load.inspect(...args)
   }
   const options = {load}
   // Factories only assemble bindings. Validate their actual contracts using an
@@ -334,8 +334,8 @@ function bindAssembly(bytes: Uint8Array, { memory, data }: ReturnType<typeof rea
   const steps = new Set(code.filter(binding => !('tool' in binding)).map(binding => binding.id))
   const grants = ceiling.filter(id => !steps.has(id))
   const native = compositionLoader(catalog, ceiling, runtime, environment)
-  const load: CompositionLoader = (read, root, permissions, resources, expected, captures) => native(read, root, permissions,
-    development ? development.resources(resources, expected) : resources, expected, captures)
+  const load: CompositionLoader = (read, root, permissions, resources, expected, captures, connections) => native(read, root, permissions,
+    development ? development.resources(resources, expected) : resources, expected, captures, connections)
   if (native.describe) load.describe = native.describe
   if (native.inspect) load.inspect = native.inspect
   const configured = new Bindings([...code, ...catalog.bindings])

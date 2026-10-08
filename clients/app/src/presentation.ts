@@ -25,7 +25,7 @@ export function resolveComponentView(items: readonly InstalledComponentView[], s
 }
 export function componentViewUnavailable(view: InstalledComponentView): string | undefined {
   if (!view.available) return view.reason ?? 'This component interface is unavailable.'
-  if (view.profile !== 'browser' && view.profile !== 'json') return 'This client does not support this component interface.'
+  if (view.profile !== 'browser' && view.profile !== 'json' && view.profile !== 'retrieval-v2') return 'This client does not support this component interface.'
 }
 
 export function formatUnavailable(format: string, formats: readonly string[]): string | undefined {

@@ -39,6 +39,30 @@ prompt after uncertainty. Run with a completed `--desktop` distribution and
 protocol/product witness, not real-harness, native Windows ACP execution or model
 quality acceptance. Original native observations and full History are retained.
 
+`recall` version 2 runs a configured retained-index component, the finite TEI
+SDK boundary and shipped native Recall compositions in an isolated machine.
+Its grader checks original passages, snapshot selection, separate document/query
+requests and one uncertain dispatch without replay. Synthetic vectors establish
+contracts, not relevance. It also checks preparation connections, unchanged
+indexing without model calls, one changed passage and incomplete-space refusal.
+
+`recall-quality` uses preregistered bilingual fixtures with a separately deployed
+local TEI pipeline. `evals/fixtures/recall-tei.ts` owns the bounded container and
+exact read-only weights. Positive retrieval, deliberately rotated vectors and
+original source checks are graded separately; unrelated queries are not calibrated
+absence claims. See Capability composition's dated Recall acceptance record.
+
+`recall-client` is the packaged Windows journey for distribution capture,
+explicit corpus/provider mappings and grants, publication, word search,
+incremental indexing, semantic search, lost acknowledgement and removal.
+Use an exact built `--desktop` artifact. Restoration never starts inference;
+uncertain admission resolves the original request. Its controlled vectors
+qualify the product route, not relevance or broad assistant quality.
+
+`embeddings` is a controlled finite ModelCatalog/SDK witness. It checks original
+requests, vector-space identity, ordering, revision refusal, invalid raw output
+and uncertain dispatch without replay. It needs no live model or credentials.
+
 `cloud-gateway-egress` version 2 qualifies one explicit HTTPS account/device endpoint
 from two ordinary isolated gVisor machines. Run the private Cloud's
 `node scripts/test.ts --host-egress` with `BERRY_CLOUD_HOST_INPUT` containing the
@@ -1067,6 +1091,19 @@ npm run eval -- run evals/scenarios/development-desktop.ts \
   --desktop clients/desktop/release/win-unpacked --repetitions 5 \
   --resource eval-laptop
 ```
+
+The current desktop CI runs `desktop-smoke` against its own completed Windows
+package and explicitly selects the package's Node through `--windows-node`.
+Revision 3 admits a controlled account through the real CloudAccount owner and
+opens Agents explicitly. This checks the packaged client against a separately
+controlled Host, not default-backend startup or real provider quality. Trial
+evidence is retained on failure as well as success.
+
+For WSL journeys that construct source-side worker threads, use an ignored
+checkout-local trial directory (`TMPDIR=$PWD/artifacts/e`, created beforehand).
+Module hooks do not propagate into workers that clear `execArgv`; those workers
+need ordinary dependency resolution. Do not weaken the runtime worker boundary
+to compensate for incorrectly placed evaluator snapshots.
 
 `--windows-node` overrides the bootstrap Node, defaulting to
 `C:\Berry\resources\runtime\node\node.exe`. Trials use the cached distribution's Node.

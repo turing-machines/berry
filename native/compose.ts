@@ -25,6 +25,7 @@ import {GenerationConfiguration} from '../machine/models/configuration.ts'
 import {nativeFormat, supportsNativeFormat} from './format.ts'
 import {InstructionTemplate} from './template.ts'
 import {isObject} from '../utils/object.ts'
+import type {InstallationConnections} from '../machine/installations.ts'
 
 export type BoundRoutine = Readonly<{ binding: Binding; permissions: readonly string[] }>
 export type ImportedBinding = BoundRoutine & Readonly<{ source?: RoutineDefinition }>
@@ -33,7 +34,7 @@ export function composeRoutines(management: ContextManagement, definitions: read
   bindings: readonly Binding[], permissions: readonly string[], context: ReadonlyMap<string, ContextPolicy> = new Map(), scoped = false,
   imports: ReadonlyMap<string, ImportedBinding> = new Map(), code?: CodeRuntime,
   content?: Readonly<{ reader: Content; sources: ReadonlyMap<string, CompiledSource>; interfaces: ReadonlyMap<string, readonly Dependency[]>; readers: ReadonlySet<string> }>,
-  environment: ReadonlyMap<string, string> = new Map(), captured?: Json): Readonly<{
+  environment: ReadonlyMap<string, string> = new Map(), captured?: Json, connections?: InstallationConnections): Readonly<{
     routines: readonly BoundRoutine[]; bindings: readonly Binding[]; interfaces: ReadonlyMap<string, readonly Dependency[]>; readers: ReadonlySet<string>; capture: Json
   }> {
   management = contextManagement(management)
@@ -42,7 +43,13 @@ export function composeRoutines(management: ContextManagement, definitions: read
   const declared = new Set(definitions.map(source => source.definition.name))
   const external = [...catalog.bindings, ...bindings].filter(binding => !declared.has(binding.id) && !imports.has(binding.id))
   const targets = new Map(external.map(binding => [binding.id, immutable(targetOf(binding))]))
+  const externalNames = new Map(Object.entries(connections ?? {}))
   if (targets.size !== external.length) throw new Error('Duplicate external binding ID')
+  for (const [name, id] of externalNames) {
+    const target = targets.get(id)
+    if (!target || target.kind !== 'tool') throw new UnavailableResource('Selected external connection is unavailable: ' + id)
+    targets.set(name, target)
+  }
   for (const [name, imported] of imports) {
     targets.set(name, immutable(targetOf(imported.binding)))
   }
@@ -189,7 +196,7 @@ export function composeRoutines(management: ContextManagement, definitions: read
       for (const id of dependencies(current.source)) {
         const imported = imports.get(id)
         if (imported) for (const permission of [imported.binding.id, ...imported.permissions]) needed.add(permission)
-        else needed.add(id)
+        else needed.add(externalNames.get(id) ?? id)
         if (byName.has(id)) pending.push(id)
       }
     }
@@ -213,11 +220,12 @@ export function composeRoutines(management: ContextManagement, definitions: read
       ...(policies.has(source.definition.name) ? { context: { version: policies.get(source.definition.name)!.version } } : {}) })),
     tools: [...new Map([...targets].filter(([name]) => referenced.has(name)).map(([, target]) => [target.id, target])).values()]
       .sort((a, b) => compare(a.id, b.id)),
+    ...(connections ? {externalConnections: immutable(connections)} : {}),
     ...(imports.size ? { imports: [...imports].map(([name, item]) => ({ name, target: targetOf(item.binding), permissions: item.permissions }))
       .sort((a, b) => compare(a.name, b.name)) } : {}),
   })
   const version = address(composition)
-  const identity = (name: string): string => imports.get(name)?.binding.id ?? (scoped && names.has(name) ? `${version}/${name}` : name)
+  const identity = (name: string): string => imports.get(name)?.binding.id ?? (scoped && names.has(name) ? `${version}/${name}` : externalNames.get(name) ?? name)
   const operationId = (key: string) => `${version}/call/${key}`
   const granted = (name: string): readonly string[] => imports.get(name)?.permissions ?? [...(required.get(name) ?? []).map(identity),
     ...(requiredOperations.get(name) ?? []).map(operationId)]
@@ -290,10 +298,10 @@ export function composeRoutines(management: ContextManagement, definitions: read
       }, source.next ? transfer(source) : undefined)
     if (!('model' in source) || !model) throw new Error('Invalid native routine implementation')
     if ('session' in model) return new SessionRoutine(immutable({...source, instructions: instructions!}), model, composition,
-      toolNames(source).map(id => ({target: targets.get(id)!, permissions: granted(id), ...connection(source, id), ...(imports.has(id) ? {name: id} : {})})),
+      toolNames(source).map(id => ({target: targets.get(id)!, permissions: granted(id), ...connection(source, id), ...(imports.has(id) || externalNames.has(id) ? {name: id} : {})})),
       granted(source.definition.name), identity(source.definition.name), targets.get(model.descriptor.connection)!, targets.get('read_call')!, targets.get('send_call')!, targets.get('cancel_call'))
     return new ModelRoutine(management, immutable({ ...source, instructions: instructions! }), model, composition,
-    toolNames(source).map(id => ({ target: targets.get(id)!, permissions: granted(id), ...connection(source, id), ...(imports.has(id) ? { name: id } : {}) })),
+    toolNames(source).map(id => ({ target: targets.get(id)!, permissions: granted(id), ...connection(source, id), ...(imports.has(id) || externalNames.has(id) ? { name: id } : {}) })),
     granted(source.definition.name), policies.get(source.definition.name), source.compaction?.summary
       ? { target: targets.get(source.compaction.summary)!, permissions: granted(source.compaction.summary) } : undefined,
     identity(source.definition.name), presentation, source.next ? transfer(source) : undefined,

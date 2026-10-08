@@ -2,12 +2,18 @@ import {Resource, type ResourceInterface} from '../resource.ts'
 import type {Tool, ToolResult} from '../control/tool.ts'
 import type {ToolDefinition} from '../control/tool-definition.ts'
 import {address, type Json} from '../memory/value.ts'
-import {readModelDescriptor, type ModelDescriptor, type GenerationDescriptor, type ClassificationDescriptor, type TranscriptionDescriptor, type SessionDescriptor} from './descriptor.ts'
+import {readModelDescriptor, type ModelDescriptor, type GenerationDescriptor, type ClassificationDescriptor, type TranscriptionDescriptor, type SessionDescriptor, type EmbeddingDescriptor} from './descriptor.ts'
 import type {SessionInput, ModelSession} from './session.ts'
 import type {Clock} from '../control/clock.ts'
 import type {Generation, GenerationInput} from './generation.ts'
 import type {Classification, ClassificationInput} from './classification.ts'
 import type {Transcription, TranscriptionInput} from './transcription.ts'
+import type {Embedding, EmbeddingInput} from './embedding.ts'
+import type {ResourceDescription} from '../resource.ts'
+
+// Disposable public description of an already supplied model. The descriptor
+// remains owned by that resource; this projection grants no use.
+export type ModelResourceDescription = ResourceDescription & Readonly<{model: ModelDescriptor; unavailable?: string}>
 
 export type ModelAccess = Readonly<{identity: string; authorize?(): Promise<void>}>
 
@@ -35,6 +41,7 @@ export abstract class ModelResource<D extends ModelDescriptor = ModelDescriptor>
 const generationInterfaces = Object.freeze([Object.freeze({name: 'berry.generation', version: 1})])
 const classificationInterfaces = Object.freeze([Object.freeze({name: 'berry.classification', version: 1})])
 const transcriptionInterfaces = Object.freeze([Object.freeze({name: 'berry.transcription', version: 1})])
+const embeddingInterfaces = Object.freeze([Object.freeze({name: 'berry.embedding', version: 1})])
 
 export abstract class GenerationResource extends ModelResource<GenerationDescriptor> implements Generation {
   protected constructor(descriptor: GenerationDescriptor, access: ModelAccess) {
@@ -75,6 +82,19 @@ export abstract class TranscriptionResource extends ModelResource<TranscriptionD
   recover?(args: unknown, call: Parameters<NonNullable<Tool['recover']>>[1]): Promise<ToolResult | undefined>
 }
 
+export abstract class EmbeddingResource extends ModelResource<EmbeddingDescriptor> implements Embedding {
+  protected constructor(descriptor: EmbeddingDescriptor, access: ModelAccess) {
+    super(descriptor, access)
+    if (descriptor.operation !== 'embedding') throw new Error('Embedding resource requires an embedding descriptor')
+  }
+  get interfaces(): readonly ResourceInterface[] {return embeddingInterfaces}
+  abstract readonly definition: ToolDefinition
+  get admission(): Json | undefined {return undefined}
+  abstract prepare(input: EmbeddingInput, settings: Readonly<Record<string, Json>>): Json
+  abstract execute(args: unknown, call: Parameters<Tool['execute']>[1]): Promise<ToolResult>
+  recover?(args: unknown, call: Parameters<NonNullable<Tool['recover']>>[1]): Promise<ToolResult | undefined>
+}
+
 export abstract class SessionResource extends ModelResource<SessionDescriptor> {
   readonly clock: Clock
   protected constructor(descriptor: SessionDescriptor, access: ModelAccess, clock: Clock) {
@@ -92,10 +112,10 @@ export abstract class SessionResource extends ModelResource<SessionDescriptor> {
 }
 const sessionInterfaces = Object.freeze([Object.freeze({name: 'berry.model-session', version: 1})])
 
-export type ModelOperationResource = GenerationResource | ClassificationResource | TranscriptionResource | SessionResource
+export type ModelOperationResource = GenerationResource | ClassificationResource | TranscriptionResource | SessionResource | EmbeddingResource
 
 export function isModelOperationResource(resource: unknown): resource is ModelOperationResource {
-  return resource instanceof GenerationResource || resource instanceof ClassificationResource || resource instanceof TranscriptionResource || resource instanceof SessionResource
+  return resource instanceof GenerationResource || resource instanceof ClassificationResource || resource instanceof TranscriptionResource || resource instanceof SessionResource || resource instanceof EmbeddingResource
 }
 
 export function modelExecution<T extends ModelDescriptor>(descriptor: T): Omit<T, 'pricing' | 'source' | 'observed_at'> {

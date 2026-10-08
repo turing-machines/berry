@@ -16,6 +16,11 @@ const captured = new Map(Object.keys(cloud.exports).map(key => {
 }))
 registerHooks({resolve(specifier, context, next) {
   if (captured.has(specifier)) return next(captured.get(specifier), context)
+  if (specifier === cloud.name || specifier.startsWith(cloud.name + '/')) {
+    const error = new Error('The captured Cloud client does not export ' + specifier)
+    error.code = 'ERR_PACKAGE_PATH_NOT_EXPORTED'
+    throw error
+  }
   try {return next(specifier, context)} catch (error) {
     if (error.code !== 'ERR_MODULE_NOT_FOUND' || specifier.startsWith('.') || specifier.startsWith('/') || specifier.includes(':')) throw error
     return next(pathToFileURL(dependencies.resolve(specifier)).href, context)

@@ -1,0 +1,29 @@
+package:
+  name: berry/recall-assistant
+  version: "1"
+  description: An opt-in assistant for explicitly retained notes and source-based answers. Existing assistants and grants are unchanged.
+agents:
+  recall_assistant:
+    title: Recall Assistant
+    description: Save selected notes and files, find retained sources, and answer with source references.
+    entry: recall_assistant
+imports:
+  - name: recall
+    manifest: ../recall/manifest.yaml
+    export: recall
+  - name: recall_semantic
+    manifest: ../recall/semantic/manifest.yaml
+    export: recall_semantic
+  - name: publish_document
+    manifest: ../recall/publication/manifest.yaml
+    export: publish_document
+  - name: forget_document
+    manifest: ../recall/publication/manifest.yaml
+    export: forget_document
+  - name: publish_file
+    manifest: ../recall/files/manifest.yaml
+    export: publish_file
+  - name: index_semantic
+    manifest: ../recall/indexing/manifest.yaml
+    export: index_semantic
+requires: [index.inspect]
