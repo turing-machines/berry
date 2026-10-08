@@ -2,14 +2,17 @@ import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
 import {randomUUID} from 'node:crypto'
 import {MailDirectoryPeer} from '../../tests/fixtures/mail-directory.ts'
+import type {ModelProfile} from '@berry/cloud-client/gateway'
+import type {TurnDiscovery} from '@berry/cloud-client/turn'
 
 /** Controlled HTTP peer for the packaged UI. This is not Better Auth acceptance. */
-export async function accountService() {
+export async function accountService(options: {models?: readonly ModelProfile[]; relayProfiles?: TurnDiscovery['profiles']} = {}) {
   const accountId = randomUUID(), subject = randomUUID(), email = 'person@example.invalid'
   const mail = new MailDirectoryPeer(accountId)
   const state = {name: '', password: '', registered: false, verified: false, session: '', key: '', enrollment: null as Record<string, unknown> | null,
     verification: '', reset: '', dropLogout: false, unavailable: '', sessionExpiresAt: new Date(Date.now() + 86400000).toISOString(),
-    signups: 0, signins: 0, logouts: 0, rotations: 0, hosted: 0, errors: [] as string[]}
+    signups: 0, signins: 0, logouts: 0, rotations: 0, hosted: 0, errors: [] as string[],
+    modelDiscoveries: 0, relayDiscoveries: 0, relayIssuances: 0}
   const server = createServer((request, response) => {void (async () => {
     const url = new URL(request.url!, 'http://127.0.0.1'), chunks = await Array.fromAsync(request)
     const input = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {}
@@ -50,7 +53,18 @@ export async function accountService() {
     if (url.pathname === '/api/device') {reply(device() ? state.enrollment : {}, device() ? 200 : 401); return}
     if (url.pathname === '/api/device/models') {
       if (!device()) {reply({}, 401); return}
-      reply({contract: 'berry-cloud-models-v1', enrollmentId: state.enrollment!.id, accountId, observedAt: new Date().toISOString(), models: []}); return
+      state.modelDiscoveries++
+      reply({contract: 'berry-cloud-models-v1', enrollmentId: state.enrollment!.id, accountId, observedAt: new Date().toISOString(), models: options.models ?? []}); return
+    }
+    if (url.pathname === '/api/device/relay') {
+      if (!device()) {reply({}, 401); return}
+      assert.equal(request.headers['x-berry-enrollment-id'], state.enrollment!.id)
+      if (request.method !== 'GET') {
+        state.relayIssuances++
+        throw Error('This account fixture does not issue relay credentials or open media')
+      }
+      state.relayDiscoveries++
+      reply({contract: 'berry-cloud-turn-discovery-v1', enrollmentId: state.enrollment!.id, accountId, profiles: options.relayProfiles ?? []}); return
     }
     if (url.pathname === '/api/device/mailboxes') {
       if (!device()) {reply({}, 401); return}

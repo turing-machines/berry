@@ -7,6 +7,7 @@ import {Button} from './button.tsx'
 import {BundleInstall} from './bundle-install.tsx'
 import type {Environment} from '../platform/contracts.ts'
 import {AgentUpdate} from './agent-update.tsx'
+import {PendingAgentSetup} from './pending-agent-setup.tsx'
 import {AgentIcon, CollectionPage, CollectionSearch, CollectionEmpty, Details, StatusLabel, displayName} from './collection.tsx'
 import type {InterfaceOffer} from './surface.tsx'
 import {DiscoveredAgents} from './discovered-agents.tsx'
@@ -41,7 +42,8 @@ export function Agents({api, environment, state, pendingAgents, offers, renderOf
       <View style={{alignItems: 'flex-start'}}><Button label="Back to agents" icon="arrow-back" onPress={() => navigate()} /></View>
       <View style={{padding: 24, gap: 16, borderRadius: 18, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface}}>
         <View style={{flexDirection: 'row', alignItems: 'center', gap: 12}}><AgentIcon name={pending.title} /><StatusLabel label="Needs setup" attention /></View>
-        <Text style={{color: color.secondary, fontSize: 15, lineHeight: 23}}>This agent is configured on your machine. A required connection or tool is unavailable, so it cannot open yet.</Text>
+        <Text style={{color: color.secondary, fontSize: 15, lineHeight: 23}}>This agent is configured on your machine. Review its required connections and access to finish setup.</Text>
+        <PendingAgentSetup key={`${pending.installation}:${pending.version}`} api={api} pending={pending} connected={!!connected} updated={refresh} />
         <View style={{alignItems: 'flex-start'}}><Button label="Open component settings" icon="settings-outline" onPress={configure} /></View>
         <Details label="Setup details"><Text selectable style={{color: color.secondary, fontSize: 13}}>{pending.reason}</Text></Details>
       </View>

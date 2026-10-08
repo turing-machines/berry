@@ -1,8 +1,9 @@
 # WebRTC audio infrastructure
 
 `berry/webrtc-audio@1` revision 10 supplies one `RealtimeAudioResource` per configured
-installation. It is available in the package catalog and is not installed by
-default. It supplies an optional task Tool, with no model connection, recording policy or call UI.
+installation. Fresh desktop defaults select it as `rtc` with the managed account
+relay configuration for Voice Call. Other installations can select it from the
+package catalog. It supplies a task Tool, with no model connection, recording policy or call UI.
 The existing finite capture, recording and transcription contracts are unchanged.
 
 ## Managed account relay

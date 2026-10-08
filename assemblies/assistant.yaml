@@ -39,6 +39,8 @@ permissions:
   - unsubscribe_execution
   - read_call
   - send_call
+  - cancel_call
+  - rtc.open_audio
   - serve
   - request_user_input
   - show_ui
@@ -112,9 +114,9 @@ permissions:
   - start_agent
   - inspect_agent
 limits:
-  calls: 1024
-  steps: 3072
-  concurrency: 2
+  calls: 8192
+  steps: 24576
+  concurrency: 6
   timeout: 86400000
 capabilities:
   - windows-audio.devices
@@ -132,6 +134,8 @@ capabilities:
   - unsubscribe_execution
   - read_call
   - send_call
+  - cancel_call
+  - rtc.open_audio
   - serve
   - ui_action
   - submit_user_input
@@ -211,5 +215,14 @@ packages:
   - package: berry/serper@1
   - package: berry/anthropic@2
   - package: berry/openrouter@2
+  - package: berry/webrtc-audio@1
+    id: rtc
+    config:
+      maxSeconds: 1860
+      taskMaxSeconds: 1860
+      maxConnections: 1
+      managedRelay:
+        serviceRevision: ""
   - package: berry/assistant@1
   - package: berry/agent-builder@1
+  - package: berry/cloud-call@1
