@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { BackHandler, ScrollView, Text, View } from 'react-native'
-import { useTheme, type ThemeMode } from '../theme.tsx'
+import { useTheme } from '../theme.tsx'
 import { selectedAgent, type Client } from '../client.ts'
 import type { Environment } from '../platform/contracts.ts'
 import {Activity} from './activity.tsx'
@@ -20,22 +20,54 @@ import type { SurfaceReference } from '../../../../machine/ui/content.ts'
 import {ComponentSettings, ComponentViewPane} from './component-settings.tsx'
 import {SecretSettings} from './secret-settings.tsx'
 import {CloudAccount} from './cloud-account.tsx'
-import {AccountMenu} from './account-menu.tsx'
+import {AccountMachines} from './account-machines.tsx'
+import {ApplicationShell, AppearanceSettings} from './application-shell.tsx'
 import type {AccountController} from '../account.ts'
 import {Agents} from './agents.tsx'
 import {Resources, instanceStatus} from './resources.tsx'
-import {Navigation, useTaskbarPosition, type OpenView, type TaskbarPosition} from './navigation.tsx'
+import {useTaskbarPosition, type OpenView} from './navigation.tsx'
 import {Home} from './home.tsx'
-import {Details, displayName} from './collection.tsx'
+import {CollectionPage, Details, displayName} from './collection.tsx'
 import {componentViewReference, offerReference, offerUnavailable, resolveComponentView, resolveOffer, type ComponentViewReference, type OfferReference} from '../presentation.ts'
 import {formats} from '../platform/site-support'
 import {componentCapabilities} from '../../../../machine/component-capabilities.ts'
 import type {Destination} from '../../../shared/destination.ts'
 
-export function Workspace({ client, api, environment, disconnect, reopen, presented, account, openHosted }: { account: AccountController; presented: number; client: Client; api: Api; environment: Environment; disconnect(): void; reopen?(target?: Destination): Promise<void>; openHosted?(id: string): Promise<void> }) {
+type WorkspaceProps = {account: AccountController; environment: Environment; disconnect(): void; openHosted?(id: string): Promise<void>} &
+  ({client: Client; api: Api; presented: number; reopen?(target?: Destination): Promise<void>} | {client?: undefined})
+
+/** The application opens at Home, with or without a selected machine. Account
+ * admission does not fabricate machine state or allocate a hosted process. */
+export function Workspace(props: WorkspaceProps) {
+  return props.client ? <MachineWorkspace {...props} /> : <UnconnectedWorkspace {...props} />
+}
+
+function UnconnectedWorkspace({account, environment, disconnect, openHosted}: WorkspaceProps) {
+  const [place, setPlace] = useState<'home' | 'agents' | 'resources' | 'settings' | 'account'>('home')
+  const taskbar = useTaskbarPosition(environment.storage)
+  useEffect(() => {
+    environment.presentation.title?.(place === 'home' ? '' : place === 'resources' ? 'History' : displayName({name: place}))
+    if (place === 'home') return
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {setPlace('home'); return true})
+    return () => back.remove()
+  }, [environment, place])
+  return <ApplicationShell account={account} position={taskbar.position} place={place} items={[]} navigate={setPlace}
+    openAccount={() => setPlace('account')} settings={() => setPlace('settings')}>
+    {place === 'account' ? <CloudAccount account={account} environment={environment} connect={disconnect} {...(openHosted ? {openHosted} : {})} />
+      : place === 'settings' ? <CollectionPage title="Settings" description="Make Berry feel at home."><AppearanceSettings taskbar={taskbar} /></CollectionPage>
+        : <CollectionPage title={place === 'home' ? 'Home' : place === 'agents' ? 'Agents' : 'History'}
+          description={place === 'home' ? 'Choose a machine to open your conversation.'
+            : place === 'agents' ? 'Connect a machine to use its installed agents.' : 'Connect a machine to view its retained conversations and work.'}>
+          <AccountMachines account={account} identity={environment.identity} {...(openHosted ? {openHosted} : {})} expanded />
+          <Button label="Connect to a machine" icon="link-outline" onPress={disconnect} />
+        </CollectionPage>}
+  </ApplicationShell>
+}
+
+function MachineWorkspace({ client, api, environment, disconnect, reopen, presented, account, openHosted }: { account: AccountController; presented: number; client: Client; api: Api; environment: Environment; disconnect(): void; reopen?(target?: Destination): Promise<void>; openHosted?(id: string): Promise<void> }) {
   const state = useSyncExternalStore(client.subscribe, client.snapshot)
   const dedicated = environment.presentation.dedicated
-  const { color, mode, setMode, error: themeError } = useTheme()
+  const { color } = useTheme()
   const taskbar = useTaskbarPosition(environment.storage)
   const [place, setPlace] = useState<'home' | 'instance' | 'agents' | 'settings' | 'account' | 'service' | 'resources' | 'surface' | 'component'>(dedicated || environment.presentation.initial ? 'instance' : 'home')
   const homeId = state.home?.instanceId
@@ -152,9 +184,10 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
       <Text style={{color: color.noticeInk}}>Your view preferences could not be saved or restored.</Text>
       <Details><Text selectable style={{color: color.noticeInk}}>{viewState.error}</Text></Details>
     </View>}
-    <View style={{flex: 1, minHeight: 0, minWidth: 0,
-      flexDirection: dedicated ? 'column' : taskbar.position === 'left' ? 'row-reverse' : taskbar.position === 'right' ? 'row' : taskbar.position === 'top' ? 'column-reverse' : 'column'}}>
-    <View testID="workspace-content" style={{flex: 1, minHeight: 0, minWidth: 0}}>
+    <ApplicationShell account={account} position={taskbar.position} place={place} items={opened} dedicated={dedicated}
+      navigate={next => {if (next === 'home') showHome(); else if (next === 'resources') showResources('recent'); else if (next === 'agents') showAgents(); else setPlace(next)}}
+      openAccount={() => setPlace('account')} settings={() => {setSettingsTab('general'); setPlace('settings')}}
+      notifications={state.resources?.includes('notifications') && <Notifications key={`${state.machineId}/${state.generation}`} api={api} feed={notifications} />}>
     {place === 'account' && hasAccount ? <CloudAccount account={account} environment={environment}
       {...(openHosted ? {openHosted} : {})}
       secrets={() => {setSettingsTab('secrets'); setPlace('settings')}} {...(reopen ? {apply: reopen} : {})} />
@@ -202,17 +235,7 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
         <ComponentSettings api={api} initialComponent={configuredComponent} onNavigate={() => settingsScroll.current?.scrollTo({y: 0, animated: false})} {...(reopen ? {apply: reopen} : {})} />
       </> : settingsTab === 'secrets' && state.resources?.includes('secrets') ? <SecretSettings api={api} />
         : <>
-      <View style={{ gap: 12 }}><Text style={{ color: color.secondary, fontSize: 13 }}>Appearance</Text>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{(['system', 'light', 'dark'] as ThemeMode[]).map(value => <Button key={value} label={value[0]!.toUpperCase() + value.slice(1)} selected={mode === value} onPress={() => setMode(value)} />)}</View>
-        {!!themeError && <Text style={{ color: color.danger }}>{themeError}</Text>}
-      </View>
-      <View style={{gap: 12}}>
-        <Text style={{color: color.secondary, fontSize: 13}}>Taskbar position</Text>
-        <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>{(['left', 'bottom', 'top', 'right'] as TaskbarPosition[]).map(position =>
-          <Button key={position} label={position[0]!.toUpperCase() + position.slice(1)} accessibilityLabel={`Taskbar on the ${position}`}
-            selected={taskbar.position === position} disabled={!taskbar.ready} onPress={() => taskbar.setPosition(position)} />)}</View>
-        {!!taskbar.error && <Text accessibilityRole="alert" style={{color: color.danger}}>{taskbar.error}</Text>}
-      </View>
+      <AppearanceSettings taskbar={taskbar} />
       <Details label="Advanced settings">
       <Details label="Connection details"><Text selectable style={{color: color.secondary, fontSize: 13}}>Machine: {state.machineId ?? 'Not connected'}</Text></Details>
       <View style={{ alignItems: 'flex-start' }}><Button label="Disconnect" icon="log-out-outline" disabled={!!state.resetting} onPress={disconnect} /></View>
@@ -239,17 +262,6 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
         : state.instanceId && !isHome ? {close:()=>closeInstance(state.instanceId!)} : {})}>
     {onOpen => client.conversation ? <ConversationFeed conversation={client.conversation} api={api} environment={environment} onOpen={onOpen} />
       : <Activity api={api} executionId={state.executionId} output={state.execution?.port?.output ? {cursor: state.execution.portCursor, environment, onOpen} : undefined} />}</InstanceView>}
-    </View>
-    {!dedicated && <View testID="shell-rail" style={{flexDirection: taskbar.position === 'left' || taskbar.position === 'right' ? 'column' : 'row',
-      flexShrink: 0, backgroundColor: color.panel, borderColor: color.border,
-      borderTopWidth: taskbar.position === 'bottom' ? 1 : 0, borderBottomWidth: taskbar.position === 'top' ? 1 : 0,
-      borderRightWidth: taskbar.position === 'left' ? 1 : 0, borderLeftWidth: taskbar.position === 'right' ? 1 : 0}}>
-      <Navigation position={taskbar.position} place={place} items={opened} settingsInAccount={hasAccount}
-        navigate={next => {if (next === 'home') showHome(); else if (next === 'resources') showResources('recent'); else if (next === 'agents') showAgents(); else setPlace(next)}} />
-      {state.resources?.includes('notifications') && <Notifications key={`${state.machineId}/${state.generation}`} api={api} feed={notifications} />}
-      {hasAccount && <AccountMenu account={account} position={taskbar.position} selected={place === 'account'} openAccount={() => setPlace('account')}
-        settings={() => {setSettingsTab('general'); setPlace('settings')}} />}
-    </View>}
-    </View>
+    </ApplicationShell>
   </View>
 }

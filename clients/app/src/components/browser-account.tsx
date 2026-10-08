@@ -6,7 +6,7 @@ import {BrowserAccount, type BrowserAccountSnapshot} from '../browser-account.ts
 import type {AccountController} from '../account.ts'
 import type {Environment} from '../platform/contracts.ts'
 import {AccountGate} from './account-gate.tsx'
-import {CloudAccount} from './cloud-account.tsx'
+import {Workspace} from './workspace.tsx'
 
 /** The shared account screens with browser cookie custody, before a machine is
  * selected. Machine entry still requires its own ordinary account admission. */
@@ -32,7 +32,7 @@ export function BrowserAccountView({environment, connect, open}: {environment: E
   const account: AccountController = {value: state?.value, scope: 'browser', canSelectServer: owner.current?.canSelectServer() ?? false, connected: state?.connected ?? false, error: state?.error ?? '',
     working: state?.working ?? false, signingOut: state?.signingOut ?? false, authenticated: state?.authenticated ?? false,
     disabled: !state || state.working, act}
-  return account.authenticated && !recovery ? <CloudAccount account={account} environment={environment} connect={connect} openHosted={async id => {
+  return account.authenticated && !recovery ? <Workspace account={account} environment={environment} disconnect={connect} openHosted={async id => {
     const scope = account.value
     if (!scope?.accountId) throw new Error('Sign in before opening a machine')
     const result = await act({action: 'machine-access', id})
