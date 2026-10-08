@@ -21,8 +21,9 @@ import {ConfigurationForm} from './configuration-form.tsx'
 export function ComponentSettings({api, apply, onNavigate, initialComponent}: {api: Api; apply?(): Promise<void>; onNavigate(): void; initialComponent?: string | undefined}) {
   const {color} = useTheme(), snapshot = useResource(api, 'components', true, readComponents)
   const configuration = useResource(api, 'configuration', true, readMachineLimits)
-  const [limitsReceipt, setLimitsReceipt] = useState<MachineLimitsView>()
-  const limits = limitsReceipt && (!configuration.value || limitsReceipt.version > configuration.value.version) ? limitsReceipt : configuration.value
+  const [limitsReceipt, setLimitsReceipt] = useState<{api: Api; value: MachineLimitsView}>()
+  const receipt = limitsReceipt?.api === api ? limitsReceipt.value : undefined
+  const limits = receipt && (!configuration.value || receipt.version > configuration.value.version) ? receipt : configuration.value
   const [page, setPage] = useState<'installed' | 'add' | 'access' | 'limits'>('installed'), [selected, setSelected] = useState<string | undefined>(initialComponent)
   const [search, setSearch] = useState(''), [filter, setFilter] = useState<'All' | 'Needs attention' | 'Disabled'>('All')
   const [error, setError] = useState(''), [busy, setBusy] = useState(false)
@@ -74,7 +75,7 @@ export function ComponentSettings({api, apply, onNavigate, initialComponent}: {a
         <View style={{alignItems: 'flex-start'}}><Button label="Back to components" icon="arrow-back-outline" onPress={back} /></View>
         {page === 'add' && data && <ComponentCatalog api={api} snapshot={{...data, selections: records}} connected={snapshot.connected} onNavigate={onNavigate} acknowledge={acknowledge} installed={id => navigate('installed', id)} />}
         {page === 'access' && data && <ComponentPermissions api={api} snapshot={data} connected={snapshot.connected} />}
-        {page === 'limits' && <MachineLimits api={api} limits={limits ?? null} connected={configuration.connected} error={configuration.error} acknowledge={setLimitsReceipt} />}
+        {page === 'limits' && <MachineLimits api={api} limits={limits ?? null} connected={configuration.connected} error={configuration.error} acknowledge={value => setLimitsReceipt({api, value})} />}
       </> : <>
         <View style={{flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 14}}>
           <View style={{gap: 6, flex: 1, minWidth: 200}}>
@@ -114,11 +115,12 @@ export function ComponentSettings({api, apply, onNavigate, initialComponent}: {a
 }
 
 function MachineLimits({api, limits, connected, error: observationError, acknowledge}: {api: Api; limits: MachineLimitsView | null; connected: boolean; error: string; acknowledge(value: MachineLimitsView): void}) {
-  const {color} = useTheme(), [draft, setDraft] = useState<{version: number; value: Json}>(), [busy, setBusy] = useState(false), [error, setError] = useState('')
+  const {color} = useTheme(), [review, setDraft] = useState<{api: Api; version: number; value: Json}>(), [busy, setBusy] = useState(false), [error, setError] = useState('')
+  const draft = review?.api === api ? review : undefined
   if (!limits) return <Text style={{color: color.secondary}}>{observationError || (connected ? 'This host does not expose editable execution limits.' : 'Loading execution limits…')}</Text>
   return <Section title="Execution limits" description="These limits bound each new task. Increasing them permits more work and can increase resource use and model costs. Saved changes take effect after reopening this machine; existing tasks keep their original limits.">
     <Text style={{color: color.secondary}}>Currently applied: {limits.applied.calls} calls · {limits.applied.steps} steps · {limits.applied.concurrency} concurrent calls · {limits.applied.timeout} ms</Text>
-    <ConfigurationForm label="Execution limits" disabled={busy || !connected} value={draft?.value ?? limits.selected} onChange={value => setDraft({version: draft?.version ?? limits.version, value})}
+    <ConfigurationForm label="Execution limits" disabled={busy || !connected} value={draft?.value ?? limits.selected} onChange={value => setDraft({api, version: draft?.version ?? limits.version, value})}
       schema={{type: 'object', additionalProperties: false, required: ['calls', 'steps', 'concurrency', 'timeout'], properties: {
         calls: {type: 'integer', minimum: 0, description: 'Maximum calls admitted by one task.'},
         steps: {type: 'integer', minimum: 1, description: 'Maximum execution steps in one task.'},

@@ -37,6 +37,16 @@ export async function retainMachineSetup(state: State): Promise<readonly ResetSt
   const initialization = await state.get('machine.configuration', 'components')
   if (initialization.version) entries.set(encode(['machine.configuration', 'components']),
     {namespace: 'machine.configuration', key: 'components', value: initialization.value})
+  const source = await state.get('machine.configuration', 'source')
+  if (source.version) {
+    entries.set(encode(['machine.configuration', 'source']), {namespace: 'machine.configuration', key: 'source', value: source.value})
+    // Retain the source's migration boundary too. Without it, an already
+    // reviewed technical entry could be mistaken for a pre-contract agent
+    // after reset. Selected/accepted behavioral installations remain erased.
+    const migration = await state.get('machine.migrations', 'agent-manifests')
+    if (migration.version) entries.set(encode(['machine.migrations', 'agent-manifests']),
+      {namespace: 'machine.migrations', key: 'agent-manifests', value: migration.value})
+  }
   return [...entries.values()]
 }
 
