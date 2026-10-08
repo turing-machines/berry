@@ -12,7 +12,8 @@ import type {Binding} from '../machine/control/step.ts'
 const token = 'history-window-controlled-token-12345'
 const chat: Binding = {id: 'chat', version: '1', definition: {name: 'chat', description: 'Retained history witness'},
   port: {input: true, output: true, limits: {messages: 20010, bytes: 10_000_000, pending: 20010}},
-  resume: () => null, step: () => ({state: null, consume: [], calls: [], wait: true})}
+  resume: () => null, step: ({messages}) => ({state: null, consume: [], calls: [],
+    consumeMessages: messages.map(message => message.id), wait: true})}
 const limits = {calls: 2, steps: 8, concurrency: 1, timeout: 60000}
 
 test('100, 1000 and 10000 retained messages open through a bounded tail and restore a reading anchor', async t => {
@@ -151,6 +152,8 @@ test('local sends clear restored reading positions before dispatch, including re
     await client.conversation!.edit({text: 'From an earlier page', attachments: []})
     await client.conversation!.send()
     assert.equal(client.conversation!.snapshot().followRequest, 3)
+    assert.equal(client.conversation!.snapshot().error, undefined)
+    assert.equal(client.conversation!.snapshot().pending, undefined)
     assert.equal(client.conversation!.snapshot().anchor, null)
     assert.equal(client.conversation!.hasNewer, false)
     await client.connect()

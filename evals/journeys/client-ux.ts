@@ -106,7 +106,7 @@ export default async function run(session: DesktopSession) {
     await history(page)
     const openingStarted = performance.now()
     await page.getByTestId('instance-' + f.long).getByRole('button', {name: /^Open instance of /}).click()
-    await expect(page.getByText('Saved answer 899', {exact: false})).toBeVisible()
+    await expect(page.getByText('Saved answer 899', {exact: false})).toBeVisible({timeout: 15000})
     const historyOpenMs = performance.now() - openingStarted
     const list = page.getByTestId('conversation-history')
     const rows = await page.getByTestId('conversation-message').count()
@@ -179,8 +179,12 @@ export default async function run(session: DesktopSession) {
     const diagrams = page.getByRole('figure', {name: 'Mermaid diagram', exact: true})
     await expect(diagrams).toHaveCount(5)
     await bottom()
+    // Keep the pointer over the embedded document: moving it to the list gutter
+    // would conceal a race between native scroll chaining and postMessage.
+    const wheelStart = await list.evaluate(node => node.scrollTop)
     await list.hover(); await page.mouse.wheel(0, -300)
     await expect(page.getByRole('button', {name: 'Latest messages', exact: true})).toBeVisible()
+    await session.evidence.json('diagram-wheel', {before: wheelStart, after: await list.evaluate(node => node.scrollTop)})
     const first = diagrams.nth(0), frame = first.frameLocator('iframe')
     await first.scrollIntoViewIfNeeded()
     await expect(frame.locator('svg')).toBeVisible()

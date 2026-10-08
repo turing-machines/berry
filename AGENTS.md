@@ -1,5 +1,17 @@
 # AGENTS.md
 
+Resource scheduling correction (2026-10-08): the user removed the two-core
+limit and blanket serialization of independent work when WSL has capacity.
+Inspect the current CPU allocation, available memory and load; use the existing
+test runner's up-to-eight-file concurrency without a two-core affinity mask.
+The inspected WSL allocation was 16 CPUs and 31 GiB RAM, with about 25 GiB
+available. These observations are not permanent resource limits. Independent
+builds/checks may overlap when their inputs and output directories are isolated
+and resources permit. Retain exclusive leases for an actually shared resource,
+including the Windows UI/clipboard or physical devices. This supersedes the
+earlier blanket `eval-laptop` queue and two-core execution convention; do not
+remove ownership protections merely to increase concurrency.
+
 Reset setup correction (2026-10-06): reset must retain configured component
 selections, package content, exact secret references, custody namespace, consumed
 import receipts and the host permission ceiling, in addition to account affinity.

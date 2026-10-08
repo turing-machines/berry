@@ -41,13 +41,18 @@ export function useReadingGesture(list: ReadingList, interrupt: () => void) {
     const node = list.current?.getScrollableNode()
     if (!(node instanceof HTMLElement)) return
     const move = () => callback.current()
+    const embedded = (event: Event) => {
+      move()
+      const delta = event instanceof CustomEvent ? event.detail : undefined
+      if (typeof delta === 'number' && Number.isFinite(delta)) node.scrollTop += delta
+    }
     const key = (event: KeyboardEvent) => {if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) move()}
     node.addEventListener('wheel', move, {passive: true})
     node.addEventListener('pointerdown', move, {passive: true})
     node.addEventListener('keydown', key)
     node.addEventListener('focusin', move)
-    node.addEventListener('berry:reading', move)
-    return () => {node.removeEventListener('wheel', move); node.removeEventListener('pointerdown', move); node.removeEventListener('keydown', key); node.removeEventListener('focusin', move); node.removeEventListener('berry:reading', move)}
+    node.addEventListener('berry:reading', embedded)
+    return () => {node.removeEventListener('wheel', move); node.removeEventListener('pointerdown', move); node.removeEventListener('keydown', key); node.removeEventListener('focusin', move); node.removeEventListener('berry:reading', embedded)}
   }, [list])
   return {onScrollBeginDrag: interrupt}
 }

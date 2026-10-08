@@ -8,7 +8,17 @@ const send = value => {
   if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(JSON.stringify(message))
   else parent.postMessage(message, '*')
 }
-window.addEventListener('wheel', () => send({status: 'reading'}), {passive: true})
+window.addEventListener('wheel', event => {
+  // Native scroll chaining can reach the feed before our asynchronous reading
+  // message. Hand off an edge gesture once, so its owner stops following first.
+  const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? window.innerHeight : 1)
+  const inside = output.contains(event.target), remaining = output.scrollHeight - output.clientHeight - output.scrollTop
+  const consumes = inside && (delta < 0 ? output.scrollTop > 0 : remaining > 1)
+  if (!window.ReactNativeWebView && !event.ctrlKey && delta && Number.isFinite(delta) && !consumes) {
+    event.preventDefault()
+    send({status: 'reading', scrollY: delta})
+  } else send({status: 'reading'})
+}, {passive: false})
 window.addEventListener('touchstart', () => send({status: 'reading'}), {passive: true})
 window.addEventListener('keydown', event => {
   if (event.key === 'Escape' && !event.isComposing && !event.defaultPrevented) {event.preventDefault(); send({status: 'dismiss'})}

@@ -25,7 +25,12 @@ function Preview({source, expanded = false, dismiss}: {source: string; expanded?
     const receive = (event: MessageEvent) => {
       if (event.source !== frame.current?.contentWindow || event.data?.channel !== channel) return
       if (event.data.status === 'dismiss') {dismiss?.(); return}
-      if (event.data.status === 'reading') {frame.current?.dispatchEvent(new Event('berry:reading', {bubbles: true})); return}
+      if (event.data.status === 'reading') {
+        const scrollY = event.data.scrollY
+        frame.current?.dispatchEvent(new CustomEvent('berry:reading', {bubbles: true,
+          detail: typeof scrollY === 'number' && Number.isFinite(scrollY) ? scrollY : 0}))
+        return
+      }
       if (event.data.status !== 'ready' && event.data.status !== 'error') return
       clearTimeout(timeout)
       if (typeof event.data.height === 'number' && Number.isFinite(event.data.height)) setHeight(Math.max(160, Math.min(560, event.data.height)))
