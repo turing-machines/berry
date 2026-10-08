@@ -30,7 +30,7 @@ export function sessionOperation(resource: SessionResource, accounting?: ModelAc
       signal.throwIfAborted()
       try {await authorize()} catch {signal.throwIfAborted(); return denied()}
       signal.throwIfAborted()
-      session = await open(args, signal)
+      session = await open(args, signal, {callId: call.id})
       const lost = session.closed.then(() => {throw new Error('Model session connection ended; unfinished inference must not be replayed')})
       // Observe rejection even while cleanup is running.
       void lost.catch(() => {})
@@ -78,7 +78,13 @@ export function sessionOperation(resource: SessionResource, accounting?: ModelAc
           const media = attachment
           media.startOutput(descriptor.output_audio!.max_buffer_samples!)
           stream = {capture: (consume, cancel, retain) => media.capture(consume, cancel, retain), write: samples => media.write(samples),
-            flush: () => media.flushOutput(), interrupt: () => media.interruptOutput(), failed: media.outputFailed}
+            flush: () => media.flushOutput(), interrupt: () => media.interruptOutput(), failed: media.outputFailed,
+            finish: async cancel => {
+              const stopped = AbortSignal.any([signal, media.signal, cancel])
+              stopped.throwIfAborted()
+              await interrupted(media.finishOutput(), stopped)
+              return media.observation()
+            }}
           const listen = session.listen.bind(session), audio = stream
           const operation: Tool = {definition, execute: async () => listen(signal, audio, {
             authorize: async () => {await wait(authorize()); signal.throwIfAborted()},

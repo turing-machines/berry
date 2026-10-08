@@ -1,5 +1,9 @@
 # Windows native loading correction
 
+The separate TURN TLS trust limitation and required cross-platform rebuild are
+recorded at the end of this document. The LLVM correction below does not update
+the native certificate store.
+
 Revision 5 qualifies a separately identified Windows x64 implementation of
 `@roamhq/wrtc@0.10.0`. The published binary's LLVM delay-load thunk stores XMM0
 and XMM1 inside the 32-byte shadow space reserved for `__delayLoadHelper2`.
@@ -75,3 +79,61 @@ the same acceptance and explicit implementation compatibility review. Do not
 accept arbitrary bytes merely because they report plausible capabilities.
 Physical acoustics, other CPU architectures, macOS and WAN remain separate
 qualification boundaries.
+
+## TURN TLS trust follow-up (2026-10-07)
+
+The current public package remains `@roamhq/wrtc@0.10.0`, published from
+`75f1f55642d803ee558abd7f99b1915598ad21a0`. Its
+[build declaration](https://github.com/node-webrtc/node-webrtc/blob/75f1f55642d803ee558abd7f99b1915598ad21a0/CMakeLists.txt)
+selects M106, branch 5249. That branch resolves to WebRTC
+`17f085c1d7f6f0cad9e6041aa55a22594925eca5` in this audit.
+The newer repository head `1752376a389878b10e926a6ce28da87fc73de6bb` selects M114,
+but is not a new qualified published prebuild. Its bundled roots also omit ISRG.
+An npm update or changing the branch label alone is not the demonstrated repair.
+
+The native [OpenSSL utility](https://webrtc.googlesource.com/src/+/17f085c1d7f6f0cad9e6041aa55a22594925eca5/rtc_base/openssl_utility.cc)
+loads the static `ssl_roots.h` arrays into its own trust store. Node's CA settings
+do not change that store. The upstream
+[root generator](https://webrtc.googlesource.com/src/+/17f085c1d7f6f0cad9e6041aa55a22594925eca5/tools_webrtc/sslroots/generate_sslroots.py)
+supports a Mozilla CA input as an alternative to the Google-specific bundle.
+Its historical OpenSSL `-C` conversion also needs review against modern build
+tools; generating source is not evidence that a rebuilt native library works.
+
+The next native artifact must therefore have a pinned source/toolchain and an
+explicit reviewed public CA input, with original licenses, input hashes and
+generated source retained. Build Linux and Windows binaries from that source;
+Windows must retain a correct delay-load ABI. Publish their exact hashes through
+the existing native verification and Resource implementation identity, using
+ordinary component review. Do not patch certificate bytes in the installed
+binary, accept arbitrary same-version prebuilds or relax verification.
+
+Acceptance must include authenticated TURN TLS to the staging endpoint on both
+hosts, refusal of an untrusted chain and wrong hostname, packaged Windows media
+and playout, and the existing UDP/TCP/loss witnesses. It must exercise the native
+library: OpenSSL or browser success alone cannot qualify it. This source audit
+does not provide those artifacts; the current Windows environment has no native
+compiler/SDK toolchain, and no replacement binary is admitted by this change.
+The explicit native-TCP/browser-TLS staging selection remains a separate supported
+route, not an automatic fallback from failed native TLS.
+
+The subsequent [Linux candidate](native-build/README.md) implements the pinned
+source build and CA regeneration. Candidate
+`a984c0d5f9f922e2da79d9695f25edddc826af3b977b83e75fe63f124429a01e` passed native
+public TURN TLS, hostname and untrusted-chain refusal, actual client media over
+TLS/UDP/TCP, local relay loss and the controlled Gemini attachment on Linux x64.
+Its full records are linked from that build guide. It is not selected by this
+component's ordinary runtime, not a replacement Windows binary, and not evidence
+of thirty-minute stability. The earlier source audit's lack of an artifact is
+superseded only for this explicitly identified Linux candidate.
+
+The subsequent [Windows cross-build](native-build/README.md#windows-cross-build-and-qualification-2026-10-07)
+produced candidate
+`234b7f2993c778ed88f5b0d11005c071b23cba64d02fef9f0c1a9cf201b4b9cb`.
+It passed native trust refusals and public TURN TLS, packaged Windows TLS/UDP/TCP
+media, and independently decoded local/TLS streaming playout. It uses a complete
+source build and corrected LLD, not this document's earlier PE-byte backport.
+The ordinary runtime and installed application still use their predecessors;
+the exact new native identity is confined to the isolated candidate distribution.
+Capability composition's Windows candidate record retains all source, artifact,
+positive/control and regrading identities. These short results do not qualify
+production activation or sustained operation on an independent network route.

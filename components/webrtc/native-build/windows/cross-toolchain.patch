@@ -1,0 +1,24 @@
+diff --git a/config/win/visual_studio_version.gni b/config/win/visual_studio_version.gni
+index 982fbe8..80eb035 100644
+--- a/config/win/visual_studio_version.gni
++++ b/config/win/visual_studio_version.gni
+@@ -35,5 +35,5 @@ if (visual_studio_path == "") {
+          "You must set the visual_studio_version if you set the path")
+   assert(wdk_path != "",
+          "You must set the wdk_path if you set the visual studio path")
+-  visual_studio_runtime_dirs = []
++  visual_studio_runtime_dirs = ""
+ }
+diff --git a/toolchain/win/setup_toolchain.py b/toolchain/win/setup_toolchain.py
+index e680ba0..136ae9b 100644
+--- a/toolchain/win/setup_toolchain.py
++++ b/toolchain/win/setup_toolchain.py
+@@ -273,7 +273,7 @@ def main():
+       env = _LoadToolchainEnv(cpu, toolchain_root, win_sdk_path, target_store)
+       env['PATH'] = runtime_dirs + os.pathsep + env['PATH']
+ 
+-      vc_bin_dir = FindFileInEnvList(env, 'PATH', os.pathsep, 'cl.exe')
++      vc_bin_dir = FindFileInEnvList(env, 'PATH', os.pathsep, 'cl.exe' if sys.platform in ('win32', 'cygwin') else 'clang-cl')
+ 
+       # The separator for INCLUDE here must match the one used in
+       # _LoadToolchainEnv() above.

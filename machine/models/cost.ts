@@ -30,6 +30,7 @@ export function subtractUSD(left: string, right: string): string {
 // Admission estimate only: this is never substituted for reported quantities
 // or an invoice. The original descriptor supplies both capacity and tariffs.
 export function sessionReserve(descriptor: ModelDescriptor, usage?: unknown): string | undefined {
+  if (descriptor.funding === 'account-quota') return undefined
   if (descriptor.operation !== 'generation' || descriptor.interaction !== 'session' || descriptor.session.budget !== 'conservative') return undefined
   const rates = descriptor.pricing
   if (!rates?.length || rates.some(rate => rate.currency !== 'USD' || rate.unit !== 'million_tokens'
@@ -51,11 +52,14 @@ export function sessionReserve(descriptor: ModelDescriptor, usage?: unknown): st
   return addUSD(price(inputRate, input), price(outputRate, output))
 }
 
-export type Cost = Readonly<{usd: string; basis: 'catalog_estimate'; quantities: Readonly<Record<string, number>>}> | Readonly<{usd: null; reason: string}>
+export type Cost = Readonly<{usd: string; basis: 'catalog_estimate'; quantities: Readonly<Record<string, number>>}>
+  | Readonly<{usd: null; reason: string; basis?: 'account-quota'}>
 
 // Use only supported reported counters. No inferred duration, tokenizer,
 // missing input/output count, or provider invoice substitutes for evidence.
 export function modelCost(descriptor: ModelDescriptor, usage: unknown): Cost {
+  if (descriptor.funding === 'account-quota') return {usd: null, basis: 'account-quota',
+    reason: 'The supplying account authority admits quota and retains the actual customer charge and supplier cost; neither is inferred by this machine'}
   const unknown = (reason: string): Cost => ({usd: null, reason})
   if (!isObject(usage)) return unknown('The operation reported no usage')
   if (descriptor.operation === 'transcription') {

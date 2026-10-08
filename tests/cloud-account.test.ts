@@ -24,6 +24,7 @@ import {modelBindingVersion} from '../machine/models/resource.ts'
 import {MachinePermissions} from '../machine/permissions.ts'
 import {CloudClassification} from '../adapters/models/cloud-classification.ts'
 import {CloudGeneration} from '../adapters/models/cloud.ts'
+import {CloudGeminiLiveResource} from '../components/gemini-live/cloud.ts'
 import {classificationProfile, classificationInput} from './fixtures/cloud-classification.ts'
 
 test('Cloud discovery admits classification through the existing model provider and preserves it for recovery', async t => {
@@ -216,7 +217,7 @@ async function fixture(t: {after(fn: () => Promise<void>): void}, hosted = false
   const custody = secrets.manage('Cloud fixture', [{name: 'BERRY_CLOUD', destination: 'cloud:cloud'}])
   const permissions = new MachinePermissions(machine.state!)
   await permissions.initialize(['existing-local-capability'])
-  const host = {clock, machineId: machine.id, permissions, namespace: 'component:' + address(['cloud', 'account']).slice(7), state: new ComponentAccess(machine, clock, 'cloud').state, stores: () => secrets.snapshot(), credentials: {
+  const host = {clock, machineId: machine.id, content: new ComponentAccess(machine, clock, 'cloud').content, permissions, namespace: 'component:' + address(['cloud', 'account']).slice(7), state: new ComponentAccess(machine, clock, 'cloud').state, stores: () => secrets.snapshot(), credentials: {
     ...custody, async replace(...args: Parameters<typeof custody.replace>) {if (state.failWrite) throw new Error('Controlled custody interruption'); return custody.replace(...args)},
   }}
   let component = new CloudAccount(host, record); await component.start()
@@ -895,4 +896,31 @@ test('hosted observations refuse wrong ownership, retain uncertain effects and h
   await f.send({action: 'machines-refresh'})
   assert.equal((await f.send({action: 'disconnect'})).hosting, null)
   assert.deepEqual(f.state.errors, [])
+})
+
+
+test('Cloud Live discovery retains its funded session profile without a provider key or a finite-generation alias', async t => {
+  const f = await fixture(t)
+  const live = {profile: 'berry-cloud-gemini-live-v1', reservation: 'reported-session-tokens-v1',
+    revision: address('cloud-live-discovery'), service: 'voice', model: 'gemini-3.8-live', meter: profile.meter,
+    contextTokens: 131072, outputTokens: 2048, maxDurationSeconds: 1800, maxTurns: 256, tools: true, expiresAt: profile.expiresAt} as const
+  f.state.models = [profile, live]
+  await f.login(); await f.send({action: 'models'}); await f.reopen()
+  const selected = f.channel().describe().models.find(model => model.interaction === 'session')!
+  assert.equal(selected.funding, 'account-quota'); assert.equal(selected.pricing, null)
+  assert.equal(selected.provider, 'cloud')
+  const model = f.channel().connect(selected, undefined, fetch, f.host.clock)
+  assert.ok(model instanceof CloudGeminiLiveResource)
+  assert.ok(!(model instanceof CloudGeneration))
+  const prepared = model.prepare({instructions: 'Answer briefly.', tools: []}, selected.defaults)
+  assert.ok(prepared)
+  assert.throws(() => f.channel().connect(selected, 'personal-provider-key', fetch, f.host.clock), /managed account custody/)
+  const identity = model.identity
+  f.state.models = [profile]
+  await f.send({action: 'models'}); await f.reopen()
+  const retained = f.channel().describe().models.find(model => model.interaction === 'session')!
+  const unavailable = f.channel().connect(retained, undefined, fetch, f.host.clock)
+  assert.equal(unavailable.identity, identity); assert.match(unavailable.unavailable!, /unavailable/)
+  assert.ok(unavailable instanceof CloudGeminiLiveResource)
+  assert.throws(() => unavailable.prepare({instructions: '', tools: []}, retained.defaults), /unavailable/)
 })

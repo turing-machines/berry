@@ -16,6 +16,7 @@ while (args.length) {
 if (!['run', 'assess'].includes(operation ?? '') || !selected) throw new Error('Usage: npm run eval -- run <finite|resident|bundle|conversation|desktop|desktop-smoke|scenario.ts> [--input file.json] [--repetitions N] [--timeout-ms N] [--resource name] [--desktop distribution] [--windows-node node.exe] [--resource-wait-ms N] | assess <trial-directory> [--scenario scenario.ts]')
 if (options['--windows-node'] && !options['--desktop']) throw new Error('--windows-node requires --desktop')
 const environment = Object.fromEntries(['OPENROUTER_API_KEY', 'ANTHROPIC_API_KEY', 'SERPER_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'BERRY_CLOUD_ENROLLMENT_KEY',
+  ...(['evals/scenarios/client-audio.ts', 'evals/scenarios/gemini-conversation.ts', 'evals/scenarios/gemini-conversation-live.ts', 'evals/scenarios/webrtc-native-tls.ts', 'evals/scenarios/webrtc-native-tls-windows.ts', 'evals/scenarios/client-audio-windows.ts', 'evals/scenarios/webrtc-playout-windows.ts'].includes(selected ?? '') ? ['BERRY_TURN_TEST_ISSUER'] : []),
   ...(['evals/scenarios/resend-receiving.ts', 'evals/scenarios/cloud-auth-mail.ts'].includes(selected ?? '') ? ['RESEND_API_KEY'] : [])]
   .flatMap(key => process.env[key] ? [[key, process.env[key]!]] : []))
 const controller = new AbortController()

@@ -10,18 +10,19 @@ import {instructionTemplateContract} from './template.ts'
 // Field inventories are the same ones used by admission. The receiving native
 // implementation captures this text in the ordinary preparation environment.
 export function nativeFormat(): string {
-  return format(true, true, true)
+  return format(true, true, true, true)
 }
 
-// Additive session and code-conversation declarations leave the predecessor
+// Additive session, code-conversation and funding requirements leave predecessor
 // contracts supported. Recognize complete predecessor text, never old fragments.
 // Other changes to this generated contract still require explicit validation.
 export function supportsNativeFormat(value: string): boolean {
-  return value === nativeFormat() || value === format(true, true, false)
-    || value === format(true, false, false) || value === format(false, false, false)
+  return value === nativeFormat() || value === format(true, true, true, false)
+    || value === format(true, true, false, false)
+    || value === format(true, false, false, false) || value === format(false, false, false, false)
 }
 
-function format(sessions: boolean, live: boolean, codeConversation: boolean): string {
+function format(sessions: boolean, live: boolean, codeConversation: boolean, funding: boolean): string {
   return `Berry native source contract
 
 Source: Markdown with strict YAML 1.2 between opening and closing --- lines,
@@ -71,7 +72,7 @@ correction before publishing effects; a downstream throw alone provides no repai
 
 Models
 Use either model.select or model.provider plus model.id, never both.
-select accepts only: ${modelSelectionFields.filter(value => live || value !== 'session').join(', ')}.
+select accepts only: ${modelSelectionFields.filter(value => (live || value !== 'session') && (funding || value !== 'funding')).join(', ')}.
 select.operation is required: ${textModelOperations.join(', ')}.
 select.interaction is optional: ${modelInteractions.filter(value => sessions || value !== 'session').join(', ')}.
 ${live ? `For continuous audio, use select: {operation: generation, interaction: session,

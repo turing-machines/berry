@@ -1,9 +1,35 @@
 # WebRTC audio infrastructure
 
-`berry/webrtc-audio@1` revision 6 supplies one `RealtimeAudioResource` per configured
+`berry/webrtc-audio@1` revision 10 supplies one `RealtimeAudioResource` per configured
 installation. It is available in the package catalog and is not installed by
 default. It supplies an optional task Tool, with no model connection, recording policy or call UI.
 The existing finite capture, recording and transcription contracts are unchanged.
+
+## Managed account relay
+
+Revision 10 adds optional `managedRelay: {serviceRevision: ""}`. It uses the
+machine's existing Cloud account connection and included relay issuance quota;
+the user supplies no TURN issuer or provider key. Empty revision selects the
+sole funded relay profile during component activation. An explicit revision
+pins that policy. The exact selected policy and account access identity become
+part of the Resource identity, so a policy/account change requires ordinary
+component review. Omission preserves the prior Resource and Tool identities.
+
+Managed relay excludes manually configured `iceServers`, `client` and `relay`.
+Each admitted opening requests one original bounded issuance before starting
+native media. Both peers use its same username and deadline. Only the original
+peer claim receives browser ICE credentials; ordinary observations retain the
+nonsecret issuance ID, enrollment, policy revision and deadline. Failed or lost
+issuance never retries or falls back to local credentials. Closing during account
+discovery fences activation, and account changes refuse the old Resource.
+
+The Cloud public `/turn` contract owns authentication, Ledger admission,
+idempotence and the exact catalog policy. Native and browser owners still own
+their original media uses. Credential expiry does not establish remote relay
+release: coturn may retain cached authentication for an existing allocation.
+Its actual user/global allocation and byte-rate limits remain separate physical
+controls. The Cloud operator contract is `turing-machines/berry-cloud: docs/TURN.md`;
+the existing staging and CI runbook remains `deploy/turn/README.md`.
 
 The platform study and legacy audit are recorded locally in
 [`docs/REALTIME_MEDIA_RESEARCH_2026_10_06.md`](../../docs/REALTIME_MEDIA_RESEARCH_2026_10_06.md).
@@ -96,8 +122,19 @@ Read `/resources/realtime-audio` with the machine bearer to obtain exact
 
 An offer can be requested once. The peer must accept the exact named MID as
 `sendrecv`, with one audio media section; video and data channels are not part of
-this profile. ICE is gathered into the offer/answer. SDP is capped at 64 KiB;
+this profile. ICE is gathered into one finite offer/answer candidate set. Each
+side waits for completion for at most seven seconds; a nonempty observed set can
+be published at that bound even when another interface is still gathering. Empty
+sets refuse. Native `offeredIce` reports candidate count, observed gathering state
+and whether the bound fired, without retaining SDP or credentials. Later candidates
+are not signaled, so this does not provide full trickle ICE or claim all possible
+routes were tried. Revision 8 changes the complete implementation Target; old
+preparations are never aliased. SDP is capped at 64 KiB;
 there is no trickle, renegotiation, ICE restart or retry of uncertain negotiation.
+The [WebRTC local-description contract](https://www.w3.org/TR/webrtc/#dom-rtcpeerconnection-localdescription)
+includes candidates collected so far. This implementation deliberately snapshots
+that set at its existing bound; it does not claim the incremental signaling of
+[Trickle ICE](https://www.rfc-editor.org/rfc/rfc8838).
 An HTTP response lost after offer creation requires inspecting/stopping that use
 and explicitly opening another. SDP includes ephemeral access material and is
 never retained in Services or returned by the observation endpoint.
@@ -130,12 +167,20 @@ heard. The caller retains no writable access to queued bytes. Native submission
 uses an exact-sized allocation because V8 IPC can deserialize a typed array as a
 view inside a larger backing buffer, which this addon rejects.
 
+Revision 7 changes the transport implementation Target; retained predecessors are
+not aliases. `writable(generation, signal)` waits for local queue capacity without
+reserving or submitting a frame. `drain` joins queue release in that generation,
+not native success, network delivery or physical hearing. An exclusive attachment
+keeps at most eight frames outstanding (80 ms), pacing conversion from these
+credits instead of a second timer. Cut, close and cancellation wake waiters;
+a waiting renderer rechecks its generation before submitting samples.
+
 | Boundary | Bound and overflow behavior |
 | --- | --- |
 | Worker to host decoded PCM | 16 credits across IPC plus the host queue; no credit drops new frames with counters |
 | PCM freshness | Frames older than 200 ms are discarded before host delivery/native output, with counters |
 | Host to worker output | At most 20 outstanding frames, including IPC and the worker queue; excess returns `full` |
-| Native output tick | One 10 ms frame; empty output submits silence; late ticks never send a catch-up burst |
+| Native output clock | Monotonic 10 ms deadlines; at most three due frames per wakeup; longer pauses count missed ticks and submit at most one frame; empty output submits silence |
 | Control | Two outstanding requests, 10-second deadline; cut calls share an in-flight acknowledgement |
 | Observation | One unacknowledged stats message, sampled at most once per second |
 | Lifetime | Configured wall duration, at most 3,600 seconds, including negotiation |
@@ -229,7 +274,12 @@ Target; a supplied `audio.ready` JSON object alone is insufficient.
 The shared browser client claims before requesting its microphone. It sends
 connected/close to the composition's resolved Port using ordinary stable message
 IDs. It owns local tracks, the peer and playback, and stops them on view exit,
-logout, media/observation loss or expiry. A delayed permission result cannot
+logout, terminal media/observation loss or expiry. A transient `disconnected`
+state keeps the original peer for at most five seconds, reports the interruption
+and preserves mute. Repeated events do not extend that monotonic deadline;
+`failed`, `closed`, expiry or explicit exit release immediately. Same-peer recovery
+does not repeat signaling, capture or the composition's `connected` command.
+A delayed permission result cannot
 reopen capture. No signaling or model input is replayed. Local release is shown
 separately from remote command admission/completion. Without a client ICE profile,
 the client uses host candidates. The component's custody values are never returned.
@@ -249,8 +299,30 @@ The TURN server must support coturn's TURN REST HMAC-SHA1 formula and hold the
 same authorization secret. `secret` names existing custody, authorized separately
 for `webrtc-client:<installation-id>` through ordinary component review. This is
 the issuer secret, not the installation's native TURN password. Native endpoints
-continue using `iceServers`, `username` and their own `webrtc:<installation-id>`
-grant. STUN client entries contain only `url`. There is no implicit public server.
+can use `iceServers`, `username` and their own `webrtc:<installation-id>` password
+grant. Revision 9 also supports native TURN REST issuance:
+
+```yaml
+iceServers:
+  - url: turn:relay.example.com:3478?transport=tcp
+    issuer: TURN_NATIVE_ISSUER
+relay: true
+maxSeconds: 1860
+taskMaxSeconds: 1860
+maxConnections: 4
+```
+
+`issuer` requires the separate `webrtc-issuer:<installation-id>` custody grant;
+it excludes `username` and `secret`. Each native opening resolves its configured
+authority and derives a fresh password before allocating the use. Its expiry is
+the requested native lifetime plus at most 30 seconds of clock-skew margin. No
+expiring password is saved as permanent configuration, and an old password/client
+grant never grants native issuance. Cancellation fences delayed custody results.
+Native and browser issuance remain independent even when the operator explicitly
+selects the same underlying issuer value. STUN entries contain only `url`.
+Revision 9 requires ordinary component review and has a distinct implementation
+Target; no existing preparation or installed permission is silently widened.
+There is no implicit public server or renewal of an already opened use.
 
 The connection reserves its one peer claim before asynchronous custody access.
 It returns freshly derived `iceServers`, `iceTransportPolicy` and `expiresAt`

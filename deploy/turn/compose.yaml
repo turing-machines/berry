@@ -1,0 +1,30 @@
+name: berry-turn-staging
+services:
+  turn:
+    image: coturn/coturn@sha256:bbefd3e1fdfdc0d58770fe01b581fd8b00d9f3a5580d00acb77cf719a6bc78e3
+    network_mode: host
+    user: "65534:65534"
+    entrypoint: [turnserver]
+    command: ["-c", /run/berry-turn/turn.conf]
+    read_only: true
+    cap_drop: [ALL]
+    # The upstream executable carries this file capability, including on high ports.
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: [no-new-privileges:true]
+    volumes: ["./private:/run/berry-turn:ro"]
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=16m,mode=1777", "/var/lib/coturn:rw,noexec,nosuid,size=1m,uid=65534,gid=65534"]
+    cpus: 0.5
+    mem_limit: 256m
+    pids_limit: 64
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 15s
+    healthcheck:
+      test: [CMD, turnutils_stunclient, "-p", "3479", "62.72.5.211"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: json-file
+      options: {max-size: "5m", max-file: "3"}

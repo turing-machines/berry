@@ -1,4 +1,4 @@
-import {Worker} from 'node:worker_threads'
+import {sdkConnection, type GeminiConnection, type GeminiConnectionFactory} from './connection.ts'
 import type {ActivityHandling, Behavior, Modality, LiveConnectConfig, LiveServerMessage, UsageMetadata} from '@google/genai'
 import {SessionResource, type ModelAccess} from '../../machine/models/resource.ts'
 import type {SessionDescriptor} from '../../machine/models/descriptor.ts'
@@ -25,15 +25,14 @@ type Prepared = Readonly<{instructions: string; tools: readonly ToolDefinition[]
 export class GeminiLiveResource extends SessionResource {
   static readonly endpoint = 'https://generativelanguage.googleapis.com'
   readonly definition: ToolDefinition
-  readonly #key: string
+  readonly #connection: GeminiConnectionFactory
   readonly #content: ComponentContent
-  readonly #endpoint: string
-  constructor(descriptor: SessionDescriptor, key: string, clock: Clock, content: ComponentContent, access: ModelAccess,
+  constructor(descriptor: SessionDescriptor, connection: string | GeminiConnectionFactory, clock: Clock, content: ComponentContent, access: ModelAccess,
     endpoint = GeminiLiveResource.endpoint) {
     super(descriptor, access, clock)
     if (!['turn', 'session'].includes(descriptor.session.metering) || descriptor.output_audio?.sample_rate !== 24000
       || descriptor.output_audio.max_samples > 1048576) throw new Error('Gemini requires the retained speech and turn metering profile')
-    this.#key = key; this.#content = content; this.#endpoint = endpoint
+    this.#connection = typeof connection === 'string' ? sdkConnection(connection, descriptor.id, endpoint, descriptor.session.continuation !== undefined) : connection; this.#content = content
     if (descriptor.session.continuation && !content.retain) throw new Error('Long sessions require incremental linking through the existing Content owner')
     this.definition = descriptor.input_audio ? {...request, description: 'Open one bounded Gemini Live context. Each explicitly admitted audio turn captures at most five seconds from an invocation-owned attachment; manual activity boundaries dispatch inference. Speech and input packets are retained, with optional scoped playback. Blocking functions yield to ordinary Control calls. No VAD, reconnect or replay.'} : request
     if (descriptor.input_audio?.delivery === 'stream') this.definition = {...request,
@@ -60,7 +59,7 @@ export class GeminiLiveResource extends SessionResource {
     }
     return prepared
   }
-  async open(args: unknown, signal: AbortSignal): Promise<ModelSession> {
+  async open(args: unknown, signal: AbortSignal, context?: Readonly<{callId: string}>): Promise<ModelSession> {
     signal.throwIfAborted()
     const prepared = this.#read(args)
     const config: LiveConnectConfig = {responseModalities: ['AUDIO' as Modality], systemInstruction: prepared.instructions,
@@ -75,14 +74,7 @@ export class GeminiLiveResource extends SessionResource {
         contextWindowCompression: {triggerTokens: '65536', slidingWindow: {targetTokens: '32768'}}} : {}),
       tools: prepared.tools.length ? [{functionDeclarations: prepared.tools.map(tool => ({name: tool.name, description: tool.description,
         behavior: 'BLOCKING' as Behavior, parametersJsonSchema: tool.input ?? {type: 'object', properties: {}, additionalProperties: false}}))}] : []}
-    const worker = new Worker(new URL(import.meta.url.endsWith('.ts') ? './worker.ts' : './worker.js', import.meta.url), {
-      workerData: {key: this.#key, model: this.descriptor.id, endpoint: this.#endpoint, config,
-        continuing: this.descriptor.session.continuation !== undefined},
-      execArgv: [], resourceLimits: {maxOldGenerationSizeMb: 128}, stdout: true, stderr: true,
-    })
-    // SDK diagnostics may contain credential-bearing URLs. They are not evidence.
-    worker.stdout.resume(); worker.stderr.resume()
-    const use = new GeminiUse(worker, prepared, config, this.descriptor, this.#content, this.clock, signal)
+    const use = new GeminiUse(this.#connection, prepared, config, this.descriptor, this.#content, this.clock, signal, context)
     try {await use.open(); return use}
     catch (error) {await use.close(); throw error}
   }
@@ -91,7 +83,7 @@ export class GeminiLiveResource extends SessionResource {
 // The opened use owns one worker and provider context. Content retains bytes;
 // Control owns tool execution; Usage owns admission and the single turn receipt.
 class GeminiUse implements ModelSession {
-  readonly #worker: Worker
+  readonly #connection: GeminiConnection
   readonly #prepared: Prepared
   readonly #config: LiveConnectConfig
   readonly #descriptor: SessionDescriptor
@@ -100,6 +92,7 @@ class GeminiUse implements ModelSession {
   readonly #signal: AbortSignal
   readonly #ready = Promise.withResolvers<void>()
   readonly #closed = Promise.withResolvers<void>()
+  readonly #useClosed = Promise.withResolvers<void>()
   readonly #abort: () => void
   #setup: Json = null
   #setupGeneration = -1
@@ -119,6 +112,7 @@ class GeminiUse implements ModelSession {
   #failure: Error | undefined
   #closing: Promise<Json> | undefined
   #activeTurn = false
+  #providerEnded: string | undefined
   #opened = false
   #exited = false
   #input: Json[] = []
@@ -126,7 +120,8 @@ class GeminiUse implements ModelSession {
   #stream: SessionAudio | undefined
   #inputTask: Promise<void> | undefined
   readonly #mediaStop = new AbortController()
-  #submitted: {id: number; receipt: ReturnType<typeof Promise.withResolvers<void>>} | undefined
+  readonly #submitted = new Map<number, {audio: boolean; receipt: ReturnType<typeof Promise.withResolvers<void>>}>()
+  #submissionPeak = 0
   #submission = 0
   #inputComplete = false
   #inputObservation: Json = null
@@ -138,7 +133,7 @@ class GeminiUse implements ModelSession {
   #inputPending = 0
   #inputPendingPeak = 0
   #inputRetentionMs = 0
-  #checkpoint: {handle: string; submitted: number} | undefined
+  #checkpoint: {handle?: string; submitted: number} | undefined
   #continuing = false
   #continuations = 0
   #omittedFrames = 0
@@ -146,21 +141,30 @@ class GeminiUse implements ModelSession {
   #resumeTask: Promise<void> | undefined
   #resumed: ReturnType<typeof Promise.withResolvers<void>> | undefined
 
-  constructor(worker: Worker, prepared: Prepared, config: LiveConnectConfig, descriptor: SessionDescriptor,
-    content: ComponentContent, clock: Clock, signal: AbortSignal) {
-    this.#worker = worker; this.#prepared = prepared; this.#config = config; this.#descriptor = descriptor
+  constructor(connection: GeminiConnectionFactory, prepared: Prepared, config: LiveConnectConfig, descriptor: SessionDescriptor,
+    content: ComponentContent, clock: Clock, signal: AbortSignal, context?: Readonly<{callId: string}>) {
+    this.#prepared = prepared; this.#config = config; this.#descriptor = descriptor
     this.#content = content; this.#clock = clock; this.#signal = signal
     this.#abort = () => this.#fail('Gemini session cancelled; unfinished inference and charge remain uncertain')
     void this.#ready.promise.catch(() => {})
-    worker.on('message', message => {
+    this.#connection = connection(prepared, config, {message: message => {
       // Input submission cannot wait behind Content retention or playback.
       if (message.kind === 'submitted') {
-        const submitted = this.#submitted
-        if (submitted && submitted.id === message.id) submitted.receipt.resolve()
+        const submitted = this.#submitted.get(message.id)
+        if (submitted) {
+          if (submitted.audio) this.#framesSubmitted++
+          this.#submitted.delete(message.id); submitted.receipt.resolve()
+        }
         return
       }
       this.#tail = this.#tail.then(async () => {
-        if (this.#failure || this.#closing) return
+        if (this.#failure || this.#closing) {
+          if (message.kind === 'event' || message.kind === 'retired') {
+            await this.#event(message.value, true, message.generation)
+            this.#connection.send({kind: 'ack', id: message.id})
+          }
+          return
+        }
         if (message.kind === 'ready') {
           this.#opened = true
           if (message.generation) this.#resumed?.resolve()
@@ -172,23 +176,30 @@ class GeminiUse implements ModelSession {
           // Fence it here as well as in the worker; late proposals are evidence,
           // never fresh tool authority for the replacement connection.
           await this.#event(message.value, message.kind === 'retired' || generation < this.#continuations, generation)
-          this.#worker.postMessage({kind: 'ack', id: message.id})
+          this.#connection.send({kind: 'ack', id: message.id})
+        } else if (message.kind === 'ended') {
+          this.#providerEnded = message.reason; this.#goAway?.abort()
+          this.#mediaStop.abort(new Error('Original Cloud session allowance ended'))
+          for (const item of this.#submitted.values()) item.receipt.reject(new Error('Original Cloud session allowance ended before submission acknowledgment'))
+          this.#live?.done.resolve('cloud-' + message.reason)
         } else if (message.kind === 'failure') this.#fail(String(message.reason))
       }).catch(() => this.#fail('Gemini event or retention violated the admitted profile; no automatic replay'))
-    })
-    worker.on('error', () => this.#fail('Gemini SDK worker failed; unfinished inference and charge remain uncertain'))
-    worker.on('exit', () => {
+    }, drain: () => this.#tail, failed: () => this.#fail('Gemini transport failed; unfinished inference and charge remain uncertain'), closed: () => {
       this.#exited = true
-      if (!this.#closing) this.#fail('Gemini SDK worker ended; no automatic replay')
+      if (!this.#closing && !this.#providerEnded) this.#fail('Gemini connection ended; no automatic replay')
       this.#closed.resolve()
-    })
+      // A normal Cloud terminal stops the provider while the existing media
+      // lease may still drain. Its command Port must remain usable for End.
+      if (!this.#providerEnded || this.#closing || this.#failure) this.#useClosed.resolve()
+    }}, signal, context)
     signal.addEventListener('abort', this.#abort, {once: true})
     if (signal.aborted) this.#abort()
   }
   get ready(): Json {return {model: this.#descriptor.id, setup: this.#setup, requested: JSON.parse(JSON.stringify(this.#config)),
+    ...(this.#connection.observation ? {connection: this.#connection.observation} : {}),
     output: 'retained-pcm-and-provider-transcript', metering: this.#descriptor.session.metering, configuration_echo: false,
     ...(this.#descriptor.input_audio?.delivery === 'stream' ? {audio_delivery: 'stream'} : {})}}
-  get closed(): Promise<void> {return this.#closed.promise}
+  get closed(): Promise<void> {return this.#useClosed.promise}
   async open(): Promise<void> {await this.#bounded(this.#ready.promise, 15000)}
   takeAudio(): Int16Array | undefined {const audio = this.#delivery; this.#delivery = undefined; return audio}
   async respond(command: SessionCommand, signal: AbortSignal, audio?: CapturedAudio, stream?: SessionAudio): Promise<ToolResult> {
@@ -222,14 +233,14 @@ class GeminiUse implements ModelSession {
           if (this.#stream === stream && this.#activeTurn) this.#fail('Audio delivery failed during inference; unfinished charge remains uncertain')
         })
       })
-      if ('input' in command) this.#worker.postMessage({kind: 'content', value: {turns: [{role: 'user', parts: [{text: command.input}]}], turnComplete: true}})
+      if ('input' in command) this.#connection.send({kind: 'content', value: {turns: [{role: 'user', parts: [{text: command.input}]}], turnComplete: true}})
       else if (stream) {
         const media = stream
         this.#inputTask = this.#sendAudio(media).catch(() => this.#fail('Audio input ended before a complete activity; dispatched input and charge remain uncertain'))
       }
-      else this.#worker.postMessage({kind: 'audio', frames: this.#input.map(frame => (frame as {data: string}).data)})
+      else this.#connection.send({kind: 'audio', frames: this.#input.map(frame => (frame as {data: string}).data)})
     } else {
-      this.#worker.postMessage({kind: 'tools', value: {functionResponses: command.results.map(result => ({id: result.id,
+      this.#connection.send({kind: 'tools', value: {functionResponses: command.results.map(result => ({id: result.id,
         name: this.#tools.find(tool => tool.id === result.id)!.name, response: {result: result.output}}))}})
       this.#tools = []
     }
@@ -243,24 +254,27 @@ class GeminiUse implements ModelSession {
       throw new Error('Continuous Gemini use is unavailable or already opened')
     signal.throwIfAborted()
     const live = {exchange, stop: new AbortController(), done: Promise.withResolvers<string>(), interrupted: false}
+    const finishStop = new AbortController()
+    let callerClosed = false
     this.#live = live; this.#stream = audio
     void live.done.promise.catch(() => {})
     const aborted = () => this.#fail('Continuous Gemini use cancelled; unreported input and inference charges remain uncertain')
     signal.addEventListener('abort', aborted, {once: true})
     this.#inputTask = this.#captureLive(audio, AbortSignal.any([live.stop.signal, this.#mediaStop.signal])).then(captured => {
-      if (!captured.complete && !live.stop.signal.aborted && !this.#failure) this.#fail(`Continuous input ended (${captured.reason}); no input is replayed`)
+      if (!captured.complete && !live.stop.signal.aborted && !this.#failure && !this.#providerEnded) this.#fail(`Continuous input ended (${captured.reason}); no input is replayed`)
       else live.done.resolve('input-allowance-ended')
-    }).catch(() => this.#fail('Continuous input submission failed; no input is replayed'))
+    }).catch(() => {if (!this.#providerEnded) this.#fail('Continuous input submission failed; no input is replayed')})
     const commands = (async () => {
       while (!live.stop.signal.aborted) {
         const command = await exchange.receive(live.stop.signal)
-        if (command.type === 'close') {live.done.resolve('closed-by-caller'); return}
+        if (command.type === 'close') {callerClosed = true; finishStop.abort(new Error('Audio ended by caller')); live.done.resolve('closed-by-caller'); return}
+        if (this.#providerEnded) throw new Error('The original provider use has ended')
         if (command.type !== 'respond' || !('results' in command)) throw new Error('An active listen use accepts exact function results or close')
         const results = command.results, ids = new Set(results.map(result => result.id))
         if (ids.size !== results.length || results.some(result => !this.#tools.some(tool => tool.id === result.id) && !this.#cancelledTools.has(result.id))
           || this.#tools.some(tool => !ids.has(tool.id))) throw new Error('Live function results do not match the exact pending or provider-cancelled calls')
         const accepted = results.filter(result => !this.#cancelledTools.has(result.id))
-        if (accepted.length) this.#worker.postMessage({kind: 'tools', value: {functionResponses: accepted.map(result => ({id: result.id,
+        if (accepted.length) this.#connection.send({kind: 'tools', value: {functionResponses: accepted.map(result => ({id: result.id,
           name: this.#tools.find(tool => tool.id === result.id)!.name, response: {result: result.output}}))}})
         this.#tools = []
         await exchange.emit({type: 'tool_results', accepted: accepted.map(result => result.id),
@@ -271,12 +285,26 @@ class GeminiUse implements ModelSession {
       this.#tail = this.#tail.then(() => {if (!this.#closing && !live.stop.signal.aborted) this.#fail('Continuous playback failed; no output is replayed')})
     })
     try {
-      const reason = await live.done.promise
-      live.stop.abort()
+      let reason = await live.done.promise
+      const drain = audio.finish && !this.#activeTurn && ['cloud-quota', 'cloud-response-limit', 'cloud-duration'].includes(reason)
+      if (!drain) live.stop.abort()
       await this.#inputTask
       if (this.#failure) throw this.#failure
-      if (this.#framesSubmitted && !this.#failure) await this.#submit({audioStreamEnd: true})
-      const media = await audio.interrupt()
+      if (this.#framesSubmitted && !this.#failure && !this.#providerEnded) await this.#submit({audioStreamEnd: true})
+      let media: Json
+      if (drain && !callerClosed) {
+        // The provider and its financial observation finish independently of
+        // local playback. No new provider command or input is admitted here.
+        void this.#connection.close().catch(() => this.#fail('Original Cloud termination could not be joined'))
+        const deadline = new AbortController(), timerStop = new AbortController()
+        const timer = this.#clock.wait(Math.ceil(this.#descriptor.output_audio!.max_buffer_samples! / 24) + 2000, timerStop.signal)
+          .then(() => deadline.abort(new Error('Final local audio drain timed out')), () => {})
+        try {media = await audio.finish!(AbortSignal.any([signal, live.stop.signal, finishStop.signal, deadline.signal]))}
+        catch (error) {if (!callerClosed) throw error; media = await audio.interrupt()}
+        finally {timerStop.abort(); await timer}
+      } else media = await audio.interrupt()
+      if (callerClosed) reason = 'closed-by-caller'
+      live.stop.abort()
       const observation = await this.close()
       if (this.#failure) throw this.#failure
       return {isError: false, content: {status: 'closed', reason, turns: this.#turn, usage: null,
@@ -297,12 +325,12 @@ class GeminiUse implements ModelSession {
       if (this.#continuing) this.#omittedFrames++
       else {
         await this.#submit({audio: {data: (original as {data: string}).data, mimeType: 'audio/pcm;rate=48000'}})
-        this.#framesSubmitted++
       }
       this.#inputObservation = {complete: false, reason: 'input-in-progress', frames_submitted: this.#framesSubmitted,
         ...(continuing ? {frames_omitted: this.#omittedFrames, provider_consumption: 'unconfirmed'} : {})}
       if (continuing && this.#input.length >= inputRetention.frames) this.#retainInput()
     }, signal, !continuing)
+    if (!this.#failure && !this.#providerEnded) await this.#drainSubmissions()
     this.#input.push(...(continuing ? captured.frames.filter(frame => frame.sequence !== lastSequence) : captured.frames.slice(observed)).map(retainFrame))
     this.#inputObservation = {complete: captured.complete, reason: captured.reason, frames_submitted: this.#framesSubmitted,
       ...(continuing ? {frames_omitted: this.#omittedFrames, provider_consumption: 'unconfirmed'} : {})}
@@ -333,14 +361,24 @@ class GeminiUse implements ModelSession {
     })()
     void this.#inputRetention.catch(() => this.#fail('Original audio could not be retained within its bounded storage allowance'))
   }
+  async #drainSubmissions(): Promise<void> {
+    await this.#bounded(Promise.all([...this.#submitted.values()].map(item => item.receipt.promise)), 2000)
+  }
   async #submit(value: Json): Promise<void> {
     if (this.#failure) throw this.#failure
-    if (this.#submitted) throw new Error('Audio input submission is already pending')
-    const pending = {id: ++this.#submission, receipt: Promise.withResolvers<void>()}
-    this.#submitted = pending
-    this.#worker.postMessage({kind: 'realtimeInput', id: pending.id, value})
-    try {await this.#bounded(pending.receipt.promise, 2000)}
-    finally {this.#submitted = undefined}
+    const audio = value !== null && typeof value === 'object' && 'audio' in value
+    // Cloud needs a finite window to absorb network RTT. Every receipt still
+    // comes from the upstream SDK; accepting a local write is never substituted.
+    if (!audio) await this.#drainSubmissions()
+    while (this.#submitted.size >= this.#connection.inputWindow) {
+      await this.#bounded(this.#submitted.values().next().value!.receipt.promise, 2000)
+    }
+    const id = ++this.#submission, pending = {audio, receipt: Promise.withResolvers<void>()}
+    void pending.receipt.promise.catch(() => {})
+    this.#submitted.set(id, pending)
+    this.#submissionPeak = Math.max(this.#submissionPeak, this.#submitted.size)
+    this.#connection.send({kind: 'realtimeInput', id, value})
+    if (!audio || this.#connection.inputWindow === 1) await this.#bounded(pending.receipt.promise, 2000)
   }
   async #sendAudio(stream: SessionAudio): Promise<void> {
     this.#input = []; this.#inputComplete = false; this.#framesSubmitted = 0
@@ -350,7 +388,7 @@ class GeminiUse implements ModelSession {
       const original = retainFrame(frame)
       this.#input.push(original)
       await this.#submit({audio: {data: (original as {data: string}).data, mimeType: 'audio/pcm;rate=48000'}})
-      this.#inputObservation = {complete: false, reason: 'input-in-progress', frames_submitted: ++this.#framesSubmitted}
+      this.#inputObservation = {complete: false, reason: 'input-in-progress', frames_submitted: this.#framesSubmitted}
     }, this.#mediaStop.signal)
     // Includes the original offending packet when continuity/format validation
     // stopped the source before it could be sent to the provider.
@@ -370,13 +408,15 @@ class GeminiUse implements ModelSession {
     // A resumable handle is ephemeral access material, not retained content.
     // Receiving an unsolicited checkpoint never authorizes reconnection.
     if (event.sessionResumptionUpdate) {
-      const {sessionResumptionUpdate: checkpoint, ...observed} = event
+      const {sessionResumptionUpdate: original, ...observed} = event
+      const checkpoint = original as typeof original & {handleAvailable?: boolean}
       if (continuing && !retired) {
         if (checkpoint.newHandle && (typeof checkpoint.newHandle !== 'string' || checkpoint.newHandle.length > 4096)) throw new Error('Invalid provider checkpoint')
-        this.#checkpoint = checkpoint.resumable && checkpoint.newHandle ? {handle: checkpoint.newHandle, submitted: this.#framesSubmitted} : undefined
+        this.#checkpoint = checkpoint.resumable && (checkpoint.newHandle || checkpoint.handleAvailable === true)
+          ? {...(checkpoint.newHandle ? {handle: checkpoint.newHandle} : {}), submitted: this.#framesSubmitted} : undefined
       }
       this.#events.push(JSON.parse(JSON.stringify({...observed, sessionResumptionUpdate: {
-        resumable: checkpoint.resumable === true, handle_received: Boolean(checkpoint.newHandle), handle_retained: false}, ...(retired ? {retired_connection: true} : {})})))
+        resumable: checkpoint.resumable === true, handle_received: Boolean(checkpoint.newHandle), checkpoint_available: Boolean(checkpoint.newHandle || checkpoint.handleAvailable), handle_retained: false}, ...(retired ? {retired_connection: true} : {})})))
     } else this.#events.push(retired ? {retired_connection: true, event: value} : value)
     if (retired) return
     if (event.setupComplete) {
@@ -476,15 +516,17 @@ class GeminiUse implements ModelSession {
       this.#stream!.flush()
       await this.#publishLive([], true, content.turnCompleteReason)
       this.#activeTurn = false
-      if (this.#turn >= this.#descriptor.session.max_responses) live.done.resolve('response-allowance-ended')
+      // Cloud owns its durable allowance and sends the original terminal after
+      // the final report. Its next unexpected response still fails above.
+      if (this.#connection.kind !== 'cloud' && this.#turn >= this.#descriptor.session.max_responses) live.done.resolve('response-allowance-ended')
     }
   }
   async #publishLive(calls: GenerationResult['calls'], complete: boolean, reason?: string): Promise<void> {
     if (++this.#batches > (this.#descriptor.session.continuation ? 1024 : 64)) throw new Error('Live semantic response allowance exhausted')
-    const retained = await this.#bounded(this.#retain(), 2000)
+    const retained = await this.#retain()
     const refused = reason !== undefined && reason !== 'TURN_COMPLETE_REASON_UNSPECIFIED'
     const result: ToolResult = {isError: false, content: readGeneration({status: calls.length ? 'tool_calls' : refused ? 'refused' : this.#live!.interrupted ? 'incomplete' : 'completed',
-      text: this.#transcript, calls, continuation: null, usage: complete ? turnUsage(this.#usage, this.#descriptor.session.budget === 'conservative') : null,
+      text: this.#transcript, calls, continuation: null, usage: complete ? turnUsage(this.#usage, this.#descriptor.session.budget === 'conservative', this.#descriptor.funding === 'account-quota') : null,
       metadata: {turn: this.#turn, batch: this.#batches, turn_complete: complete, interrupted: this.#live!.interrupted,
         retained, usage_observations: JSON.parse(JSON.stringify(this.#usage)), text_source: 'output_transcription', remote_playback: 'unobserved'}})}
     this.#transcript = ''
@@ -499,7 +541,7 @@ class GeminiUse implements ModelSession {
     this.#resumeTask = (async () => {
       // Stop new submissions before awaiting authorization or provider setup.
       // Capture stays open, retaining the explicitly omitted transition range.
-      if (this.#submitted) await this.#submitted.receipt.promise
+      await this.#drainSubmissions()
       const allowed = await live.exchange.emit({type: 'connection', phase: 'continuing', continuation,
         observation: {submitted_at_checkpoint_observation: checkpoint.submitted, submitted_before_transition: this.#framesSubmitted,
           checkpoint_input_coverage: 'unconfirmed', replay: false}})
@@ -509,7 +551,7 @@ class GeminiUse implements ModelSession {
       const cut = await this.#stream!.interrupt()
       this.#resumed = Promise.withResolvers<void>()
       void this.#resumed.promise.catch(() => {})
-      this.#worker.postMessage({kind: 'resume', handle: checkpoint.handle})
+      this.#connection.send({kind: 'resume', ...(checkpoint.handle ? {handle: checkpoint.handle} : {})})
       await this.#bounded(this.#resumed.promise, 15000)
       this.#goAway?.abort(); this.#goAway = undefined
       await live.exchange.emit({type: 'connection', phase: 'continued', continuation,
@@ -533,8 +575,8 @@ class GeminiUse implements ModelSession {
       ...(this.#inputObservation ? {input_observation: this.#inputObservation} : {})}
     let root = memory.put(value)
     try {
-      await this.#content.admit(exportBundle(memory, root))
-      if (segments.length) root = await this.#content.retain!({...value, input_segments: segments})
+      await this.#bounded(this.#content.admit(exportBundle(memory, root)), 2000)
+      if (segments.length) root = await this.#bounded(this.#content.retain!({...value, input_segments: segments}), 2000)
     }
     catch (error) {
       this.#events.unshift(...observed); this.#pcm.unshift(...pcm); this.#samples += samples; this.#input.unshift(...input)
@@ -553,7 +595,7 @@ class GeminiUse implements ModelSession {
       const bytes = Buffer.concat(this.#pcm)
       this.#delivery = Int16Array.from({length: this.#samples}, (_, i) => bytes.readInt16LE(i * 2))
     }
-    const retained = await this.#bounded(this.#retain(), 2000)
+    const retained = await this.#retain()
     const usage = complete ? turnUsage(this.#usage) : null
     const refused = reason !== undefined && reason !== 'TURN_COMPLETE_REASON_UNSPECIFIED'
     const result = readGeneration({status: calls.length ? 'tool_calls' : refused ? 'refused' : 'completed', text: this.#transcript, calls,
@@ -574,9 +616,9 @@ class GeminiUse implements ModelSession {
     this.#live?.done.reject(this.#failure)
     this.#live?.stop.abort(this.#failure)
     this.#mediaStop.abort(this.#failure)
-    this.#submitted?.receipt.reject(this.#failure)
+    for (const item of this.#submitted.values()) item.receipt.reject(this.#failure)
     this.#ready.reject(this.#failure); this.#pending?.reject(this.#failure)
-    if (!this.#exited) void this.#worker.terminate()
+    if (!this.#exited) void this.#connection.close()
   }
   async #bounded<T>(operation: Promise<T>, milliseconds: number): Promise<T> {
     const stop = new AbortController()
@@ -593,24 +635,26 @@ class GeminiUse implements ModelSession {
       this.#goAway?.abort(); this.#checkpoint = undefined
       this.#resumed?.reject(new Error('Model use closed during checkpoint continuation'))
       this.#mediaStop.abort(new Error('Gemini input closed'))
-      this.#submitted?.receipt.reject(new Error('Gemini input closed before SDK submission acknowledgment'))
+      for (const item of this.#submitted.values()) item.receipt.reject(new Error('Gemini input closed before SDK submission acknowledgment'))
       this.#pending?.reject(new Error('Gemini session closed before response completion'))
-      if (!this.#exited) await this.#worker.terminate()
+      await this.#connection.close()
       await this.#closed.promise
       await this.#inputTask
       await this.#tail
       await this.#resumeTask
       await this.#inputRetention.catch(() => {})
       this.#delivery = undefined
-      const partial = this.#events.length || this.#input.length || this.#inputSegments.length ? await this.#bounded(this.#retain(), 2000) : null
-      return {worker_joined: true, turns: this.#turn, batches: this.#batches, events: this.#totalEvents,
+      const partial = this.#events.length || this.#input.length || this.#inputSegments.length ? await this.#retain() : null
+      return {...(this.#connection.kind === 'sdk-worker' ? {worker_joined: true} : {transport_joined: true, connection: this.#connection.observation ?? null}),
+        turns: this.#turn, batches: this.#batches, events: this.#totalEvents,
+        input_submission_peak: this.#submissionPeak, input_acknowledged: this.#framesSubmitted, input_pending: this.#submitted.size,
         ...(this.#descriptor.session.continuation ? {continuations: Math.max(0, this.#setupGeneration),
           continuation_attempts: this.#continuations, frames_omitted: this.#omittedFrames,
           input_retention_peak_segments: this.#inputPendingPeak, input_retention_max_ms: this.#inputRetentionMs,
           input_retention: inputRetention,
           checkpoint_input_coverage: 'unconfirmed'} : {}),
         bytes: this.#totalBytes, incomplete_turn: this.#activeTurn, failed: this.#failure !== undefined, partial}
-    })
+    }).finally(() => this.#useClosed.resolve())
   }
 }
 
@@ -628,12 +672,19 @@ function pcmBytes(samples: Int16Array): Buffer {
 // No microphone input is admitted, but provider context can contain earlier
 // generated audio. Ambiguous/multiple snapshots remain unpriced, with every raw snapshot
 // retained. No subtraction of cumulative counts or estimated audio duration.
-function turnUsage(observations: readonly UsageMetadata[], conservative = false): Json {
+function turnUsage(observations: readonly UsageMetadata[], conservative = false, accountFunded = false): Json {
   if (observations.length !== 1) return conservative && observations.length > 1 ? {invalid: true} : null
   const usage = observations[0]!
   const count = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0
   const input = usage.promptTokenCount, response = usage.responseTokenCount, thoughts = usage.thoughtsTokenCount ?? 0
   if (!count(input) || !count(response) || !count(thoughts)) return conservative ? {invalid: true} : null
+  if (accountFunded) {
+    // Live's aggregate is prompt + response. Its auxiliary thought/tool counts
+    // are retained in the original provider event, never charged a second time.
+    const total = usage.totalTokenCount, tools = usage.toolUsePromptTokenCount ?? 0
+    if (!count(total) || !count(tools) || !Number.isSafeInteger(input + response) || total !== input + response) return null
+    return {prompt_tokens: input, completion_tokens: response}
+  }
   if (!conservative && ((usage.cachedContentTokenCount ?? 0) !== 0 || (usage.toolUsePromptTokenCount ?? 0) !== 0)) return null
   const details = (rows: UsageMetadata['responseTokensDetails']) => {
     const found = new Map<string, number>()

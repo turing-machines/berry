@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto'
+import assert from 'node:assert/strict'
 import {MemoryStore} from '../../adapters/stores/memory.ts'
 import {JavaScript} from '../../adapters/code/javascript.ts'
 import {SystemClock} from '../../adapters/clock/system.ts'
@@ -22,7 +23,9 @@ import type {HostChannel} from '../../server/channel.ts'
 import type {SecretResolver} from '../../machine/secrets.ts'
 import type {Json} from '../../machine/memory/value.ts'
 
-export const audioSources = [{path: 'main.md', content: `---
+export function audioSources(seconds = 60) {
+  assert.ok(Number.isSafeInteger(seconds) && seconds >= 1 && seconds <= 1860)
+  return [{path: 'main.md', content: `---
 name: audio
 description: Controlled conversation with one explicitly connected microphone use.
 conversation: true
@@ -41,7 +44,7 @@ tools:
 port: {input: true, output: true, limits: {messages: 32, bytes: 65536, pending: 4}}
 ---
 export default async function(_, tools, context) {
-  const opened = tools['rtc.open_audio']({seconds: 60});
+  const opened = tools['rtc.open_audio']({seconds: ${seconds}});
   void opened.catch(() => {});
   const receipt = await context.receipt(opened);
   try {
@@ -60,8 +63,9 @@ export default async function(_, tools, context) {
     await opened;
   }
 }`}]
+}
 
-export async function clientAudioFixture(extra: (machine: Awaited<ReturnType<typeof compose>>) => Promise<readonly HostChannel[]> = async () => [], clientOrigin?: string, audio?: {configuration: Json; secrets: SecretResolver}) {
+export async function clientAudioFixture(extra: (machine: Awaited<ReturnType<typeof compose>>) => Promise<readonly HostChannel[]> = async () => [], clientOrigin?: string, audio?: {configuration: Json; secrets: SecretResolver; seconds?: number}) {
   const clock = new SystemClock(), runtime = new JavaScript(), store = new MemoryStore()
   const transport = new WebRTCAudioComponent({clock, environment: {}, ...(audio ? {secrets: audio.secrets} : {})}, {id: 'rtc', version: 1,
     selection: {package: WebRTCAudioComponent.package, enabled: true, dependencies: {}, configuration: audio?.configuration ?? {iceServers: [], relay: false, maxSeconds: 60, maxConnections: 2}}})
@@ -80,11 +84,11 @@ export async function clientAudioFixture(extra: (machine: Awaited<ReturnType<typ
   const grants = ['openrouter-haiku', 'rtc.open_audio', 'read_call', 'send_call']
   const machine = await compose(store, machine => [...catalog.bindings, realtimeAudioBinding(transport.resource),
     ...new Communication(machine, clock, grants).bindings], 4, {clock, load: compositionLoader(catalog, grants, runtime)})
-  const root = await machine.prepare(packageBundle(buildComposition(audioSources, 'audio', [], grants), {name: 'test/audio', version: '1'},
+  const root = await machine.prepare(packageBundle(buildComposition(audioSources(audio?.seconds), 'audio', [], grants), {name: 'test/audio', version: '1'},
     {audio: {title: 'Audio fixture', description: 'Controlled audio invitation', entry: 'audio'}}), grants)
   await machine.selectInstallation('audio', 0, root)
   const entry = machine.installations.find(item => item.root === root)!.installation.exports[0]!
-  const limits = {calls: 80, steps: 256, concurrency: 4, timeout: 180000}
+  const limits = {calls: 80, steps: 256, concurrency: 4, timeout: ((audio?.seconds ?? 60) + 120) * 1000}
   const agents = new Agents(machine, {entry, limits}, clock), executionId = await agents.open(agents.entry!)
   const services = new Services(machine.state!, [transport.resource])
   const channel = new RealtimeAudioChannel(services, [transport.resource], clock, machine)

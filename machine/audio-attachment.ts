@@ -15,6 +15,11 @@ export interface AudioIO {
   receive(signal: AbortSignal): Promise<AudioFrame | undefined>
   // One 10 ms mono 48 kHz PCM16 frame. Acceptance is only local queue admission.
   write(samples: Int16Array, generation: number): AudioWriteReceipt
+  // The output owner supplies pacing through bounded queue credits. Waiting
+  // neither submits a frame nor reserves capacity for another producer.
+  writable(generation: number, signal: AbortSignal): Promise<void>
+  // Join local queue release, not remote playback or physical device drain.
+  drain(generation: number, signal: AbortSignal): Promise<void>
   cut(): Promise<Readonly<{generation: number}>>
 }
 export type CapturedAudio = Readonly<{frames: readonly AudioFrame[]; complete: boolean; reason: string | null}>
@@ -22,7 +27,7 @@ export type AudioAttachmentScope = Readonly<{invocation: string; sender: string;
 export type AudioAttachments = (scope: AudioAttachmentScope, signal: AbortSignal) => Promise<AudioAttachment>
 
 // An exclusive, bounded lease over an existing use. This object owns the input
-// window, output conversion/pacing and fencing, never a transport or registry.
+// window, output conversion and fencing, never a transport or a second clock.
 export class AudioAttachment {
   readonly scope: AudioAttachmentScope
   readonly signal: AbortSignal
@@ -101,6 +106,8 @@ export class AudioAttachment {
       // separately; these frames are a delivery conversion, not original PCM.
       for (let offset = 0; offset < samples.length * 2; offset += 480) {
         this.signal.throwIfAborted()
+        await this.#io.writable(this.#generation, this.signal)
+        this.signal.throwIfAborted()
         const frame = new Int16Array(480), count = Math.min(480, samples.length * 2 - offset)
         for (let j = 0; j < count; j++) {
           const position = offset + j, i = Math.floor(position / 2)
@@ -109,15 +116,14 @@ export class AudioAttachment {
         const receipt = this.#io.write(frame, this.#generation)
         if (receipt.status !== 'accepted') throw new Error('Audio output refused: ' + receipt.status)
         this.#output += count; this.#padding += 480 - count
-        // Do not catch up after scheduling delay or retry an uncertain frame.
-        await this.#clock.wait(10, this.signal)
       }
+      await this.#io.drain(this.#generation, this.signal)
     } finally {this.#playing = false}
   }
   // Provider event processing never waits for the audio clock. A single bounded
   // ring retains unplayed samples; overflow is terminal, never silent dropping.
   startOutput(maxSamples: number): void {
-    if (this.#buffer || this.#playing || this.#closed || !Number.isSafeInteger(maxSamples) || maxSamples < 241 || maxSamples > 120000)
+    if (this.#buffer || this.#playing || this.#closed || !Number.isSafeInteger(maxSamples) || maxSamples < 241 || maxSamples > 1048576)
       throw new Error('Invalid or already opened streaming output allowance')
     this.#buffer = new Int16Array(maxSamples)
     this.#pump = this.#render().catch(error => this.#failOutput(error instanceof Error ? error : new Error('Audio output failed')))
@@ -161,7 +167,7 @@ export class AudioAttachment {
       this.signal.throwIfAborted()
       if (this.#cutting) {await this.#cutting; continue}
       if (this.#outputError) return
-      if (!this.#queued && this.#finished) return
+      if (!this.#queued && this.#finished) {await this.#io.drain(this.#generation, this.signal); return}
       while (this.#boundaries[0] !== undefined && this.#boundaries[0] <= this.#read) this.#boundaries.shift()
       const available = Math.min(this.#queued, (this.#boundaries[0] ?? Infinity) - this.#read)
       const ended = this.#finished || this.#boundaries[0] !== undefined
@@ -173,6 +179,13 @@ export class AudioAttachment {
         if (this.#wake === wake) this.#wake = Promise.withResolvers<void>()
         continue
       }
+      const generation = this.#generation
+      await this.#io.writable(generation, this.signal)
+      this.signal.throwIfAborted()
+      if (this.#outputError) return
+      // Interruption can clear this ring while output credits are pending.
+      // Re-evaluate the new generation before copying or submitting any frame.
+      if (this.#cutting || generation !== this.#generation) continue
       const count = Math.min(240, available), frame = new Int16Array(480), buffer = this.#buffer!
       for (let i = 0; i < count; i++) {
         const sample = buffer[(this.#head + i) % buffer.length]!
@@ -184,7 +197,6 @@ export class AudioAttachment {
       this.#head = (this.#head + count) % buffer.length; this.#queued -= count
       this.#read += count
       this.#output += count * 2; this.#padding += 480 - count * 2
-      await this.#clock.wait(10, this.signal)
     }
   }
   observation(): Json {return {scope: this.scope, input_samples: this.#input, output_samples_accepted: this.#output,

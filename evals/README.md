@@ -41,27 +41,39 @@ quality acceptance. Original native observations and full History are retained.
 
 `recall` version 2 runs a configured retained-index component, the finite TEI
 SDK boundary and shipped native Recall compositions in an isolated machine.
-Its grader checks original passages, snapshot selection, separate document/query
-requests and one uncertain dispatch without replay. Synthetic vectors establish
-contracts, not relevance. It also checks preparation connections, unchanged
-indexing without model calls, one changed passage and incomplete-space refusal.
+Run `npm run eval -- run evals/scenarios/recall.ts --resource eval-laptop`.
+Its independent grader verifies original retained passages, snapshot selection,
+document/query request separation and one unknown model dispatch without replay
+or loss of the previous corpus. Synthetic vectors establish contract mechanics,
+not live semantic relevance, automatic History indexing or desktop acceptance.
+Version 2 also checks preparation connections, unchanged indexing without model
+calls, one changed passage, and incomplete-space refusal before query inference.
 
-`recall-quality` uses preregistered bilingual fixtures with a separately deployed
-local TEI pipeline. `evals/fixtures/recall-tei.ts` owns the bounded container and
-exact read-only weights. Positive retrieval, deliberately rotated vectors and
-original source checks are graded separately; unrelated queries are not calibrated
-absence claims. See Capability composition's dated Recall acceptance record.
+`recall-quality` uses preregistered bilingual source/query fixtures with an
+explicit independently deployed local TEI pipeline. Its operator-side helper is
+`evals/fixtures/recall-tei.ts`; it holds the existing host lease, mounts exact
+cached weights read-only, bounds CPU/RAM and removes its own container. No legacy
+service is reused or started. Positive retrieval, deliberately rotated accepted
+vectors and original retained-source checks are graded separately. Unrelated
+queries do not become calibrated absence claims. This small workload is not a
+general model benchmark. See the dated Recall record in Capability composition.
 
-`recall-client` is the packaged Windows journey for distribution capture,
-explicit corpus/provider mappings and grants, publication, word search,
-incremental indexing, semantic search, lost acknowledgement and removal.
-Use an exact built `--desktop` artifact. Restoration never starts inference;
-uncertain admission resolves the original request. Its controlled vectors
-qualify the product route, not relevance or broad assistant quality.
+`recall-client` is the independent packaged Windows journey: distribution capture,
+explicit corpus/provider mapping and grants, publication, word search, incremental
+indexing, semantic search, lost invocation acknowledgement and current removal.
+Run with an exact built artifact via the ordinary evaluator's `--desktop` option.
+The same original invocation request resolves an uncertain receipt; restoring
+the view never creates new model work. Controlled provider responses qualify the
+product route, not relevance. No user's machine or accepted agent is a fixture.
 
-`embeddings` is a controlled finite ModelCatalog/SDK witness. It checks original
-requests, vector-space identity, ordering, revision refusal, invalid raw output
-and uncertain dispatch without replay. It needs no live model or credentials.
+`embeddings` version 1 is a controlled finite catalog/SDK witness. Run
+`npm run eval -- run evals/scenarios/embeddings.ts`. It uses synthetic TEI data,
+isolated History/Usage and the official SDK with controlled transport; it requires
+no model download, container, physical device or production profile. The grader
+checks original requests, retained vector space, ordering, revision refusal,
+invalid raw output and one uncertain dispatch without replay. Installation and
+native-consumer integration have separate tests. This is not a live quality,
+persisted index, server attestation or desktop acceptance gate.
 
 `cloud-gateway-egress` version 2 qualifies one explicit HTTPS account/device endpoint
 from two ordinary isolated gVisor machines. Run the private Cloud's
@@ -144,7 +156,6 @@ canonical authenticated owner reads and policy-loss fencing, retaining both full
 Histories. It does not qualify public egress, hostile packet fuzzing, rate-pressure
 fairness, account edge access, Fleet transport integration or resident density.
 The scenario accepts no live provider credential and performs no inference.
-
 Version 2 additionally projects distinct hosted account/directory identities and
 checks the ordinary account channel, read-only bind and in-container write refusal.
 Both machines must remain signed out with no workspace access receipt. Its
@@ -1092,18 +1103,11 @@ npm run eval -- run evals/scenarios/development-desktop.ts \
   --resource eval-laptop
 ```
 
-The current desktop CI runs `desktop-smoke` against its own completed Windows
-package and explicitly selects the package's Node through `--windows-node`.
-Revision 3 admits a controlled account through the real CloudAccount owner and
-opens Agents explicitly. This checks the packaged client against a separately
-controlled Host, not default-backend startup or real provider quality. Trial
-evidence is retained on failure as well as success.
-
-For WSL journeys that construct source-side worker threads, use an ignored
-checkout-local trial directory (`TMPDIR=$PWD/artifacts/e`, created beforehand).
-Module hooks do not propagate into workers that clear `execArgv`; those workers
-need ordinary dependency resolution. Do not weaken the runtime worker boundary
-to compensate for incorrectly placed evaluator snapshots.
+The `desktop-smoke` scenario revision 3 admits its controlled account through
+the real CloudAccount owner before exposing the remote fixture machine to the
+client. Its journey opens the Agents destination explicitly; Home is reserved
+for the configured continuing conversation. The controlled Host and provider
+prove the packaged client path, not shipped-backend or real-model task quality.
 
 `--windows-node` overrides the bootstrap Node, defaulting to
 `C:\Berry\resources\runtime\node\node.exe`. Trials use the cached distribution's Node.
@@ -1111,6 +1115,14 @@ Dependencies must already be installed. Lockfiles are frozen; Windows resolves
 packages against recorded dependency roots because Windows cannot traverse a
 WSL snapshot's Unix symlinks. Playwright's installed version must match its
 snapshotted lockfile. Shared dependency directories are read-only during trials.
+
+For WSL desktop journeys that construct source-side worker threads, place trial
+snapshots beneath the checkout with `TMPDIR=$PWD/artifacts/e` (create that ignored
+directory first). The Windows bridge's module hooks do not propagate into workers
+that explicitly clear `execArgv`; those workers need ordinary ancestor dependency
+resolution. A snapshot under `/tmp` can therefore fail to load QuickJS even when
+the packaged backend works. Keep the isolated profile and captured source intact;
+do not patch the runtime or weaken its worker boundary to repair trial setup.
 
 `DesktopDriver.open(context)` launches the isolated client and exposes its actual
 origin. `run(journeyPath, input, optionalConnection)` runs a frozen journey module.
@@ -1226,6 +1238,47 @@ Regrading does not contact the host. Offline sandbox acceptance does not qualify
 networked tenant execution, Fleet fencing, browser compatibility, pressure/load
 limits, backups, cross-host migration or a commercial hosting service.
 
+### Native TURN TLS trust
+
+`webrtc-native-tls` version 1 is a model-free dependency witness using the ordinary
+isolated trial and a disposable native process. Input pins the SDK entry, native
+binary and SHA-256, public TLS relay, same-listener IP endpoint for hostname
+refusal, and expected relay address. The protected `BERRY_TURN_TEST_ISSUER`
+environment feeds the actual native REST issuance path; the child receives only
+derived credentials through private stdin. A passing grade requires native TLS
+allocation, hostname refusal and an unknown-CA alert from the client to an
+isolated self-signed listener before handshake completion or application data.
+The exact native module must load without SDK fallback; all peers/processes close.
+The published prebuild remains a failing control. Read the
+[native build guide](../components/webrtc/native-build/README.md) for reproducible
+inputs and commands. This witness does not qualify RTP, physical audio, Windows
+loading, desktop delivery or thirty-minute WAN stability; the shared-client and
+attachment scenarios retain those separate boundaries.
+
+`webrtc-native-tls-windows` version 1 runs the corresponding dependency witness
+through DesktopDriver/DesktopSession, a pinned Windows runtime, an isolated
+profile and Windows Job Object ownership. It additionally checks the first
+audio codec capability report before peer setup. Supply the same six public
+input fields, `--desktop` and `--windows-node`; the SDK and binary paths are
+converted to Windows paths. A Linux-generated self-signed certificate is used
+only by the private Windows loopback listener. The issuer stays in the protected
+environment, with derived credentials passed through native-child stdin.
+Grader version 2 reports a missing positive TLS allocation as `fail`; earlier
+assertion-based assessment results remain retained and may be regraded without
+replaying the subject. This witness is not a media or duration gate.
+
+`client-audio-windows` version 4 optionally accepts `externalRelay` and
+`expectedRelayAddress`; both nominated candidates must use the selected public
+relay and the browser candidate must report the requested relay protocol.
+`webrtc-playout-windows` version 4 accepts the same route fields, plus its existing
+`ffmpeg` and `stream`/`burst` profiles. It independently decodes the receiver's
+retained recording and checks waveform continuity as well as the selected route.
+Only these explicit relay profiles receive `BERRY_TURN_TEST_ISSUER`. Candidate
+bytes must retain their own implementation identity in a private source and
+manifest-pinned distribution; do not replace a shared native dependency. See the
+[Windows source candidate guide](../components/webrtc/native-build/README.md#windows-cross-build-and-qualification-2026-10-07)
+for exact artifacts, original controls and evidence limits.
+
 ### Shared-client audio participation
 
 `evals/scenarios/client-audio.ts` builds the actual shared web client in its isolated
@@ -1271,6 +1324,57 @@ attempts remain failures; no transport timeout or authentication rule was relaxe
 playback, observation loss, page exit and refused peer claims; these controlled
 lifecycle tests do not substitute for the browser witness.
 
+Version 4 additionally accepts `externalRelay` containing an explicit TURN URL,
+`expectedRelayAddress` containing the public IPv4 candidate address and `relay`
+equal to `true`, `tcp` or `tls`. The staging issuer is supplied only through
+`BERRY_TURN_TEST_ISSUER`, never retained input JSON. The grader requires both
+nominated candidates to match that public address and checks the actual relay
+protocol. `invalidCredentials: true` checks refusal with a wrong browser issuer;
+external process-loss control is deliberately absent. See the
+[staging deployment and CI handoff](../deploy/turn/README.md) for provisioning,
+custody, exact endpoints, TLS checks and remaining acceptance boundaries.
+The negative grader requires a successful native offer and browser answer creation
+before accepting credential refusal. Version 3's initial negative trial did not
+establish this precondition and is not native connectivity evidence.
+
+Version 5 uses the component's native TURN REST issuance as well as its client
+claim, with separate `webrtc-issuer:rtc` and `webrtc-client:rtc` grants. The scenario
+no longer constructs a native test password outside that owner. Native-password
+compatibility remains covered by the ordinary component tests.
+
+Version 6 accepts `holdMilliseconds` from 1 through 1,800,000 for a valid external
+relay profile. Run a thirty-minute actual-client hold with
+`--timeout-ms 1980000`; setup and cleanup need a separate allowance. The existing
+source duration is explicitly configured for that trial. The grader requires one
+capture/peer, live tracks, the selected public relay and advancing RTP in both
+directions throughout the requested duration. It retains at most 64 observations
+at thirty-second intervals and a bounded connection-state event trace. Any
+transient `disconnected` must recover on the original peer within the client's
+five-second allowance; overflow, terminal loss or a replacement peer refuses.
+Mute/end, a second explicit opening, logout and inert restored invitations still
+run after the hold. This controlled-model witness does not replay Gemini inference
+or prove gap-free sound. Focused BrowserAudio tests also qualify repeated loss,
+expiry, explicit exit and a recovery event delayed past the monotonic deadline.
+Version 7 additionally captures candidate-pair request/response counters, observed
+packet times and RTT at connection-state events. Their observation time remains
+separate from the original event time. These diagnostics do not attribute a delay
+to a provider, relay or network without additional evidence.
+
+`gemini-conversation` version 3 and `gemini-conversation-live` version 4 also accept
+`externalRelay`, optional explicit `nativeRelay` and `expectedRelayAddress`, using
+the same protected `BERRY_TURN_TEST_ISSUER` environment input. The live scenario
+alone can dispatch paid Gemini inference. Set `milliseconds: 1800000` for the full
+requested duration; a shorter run cannot qualify it. At most 64 network samples
+retain the transport's actual `selectedCandidatePairId`, original pair state,
+relay addresses, protocol and bidirectional RTP counters at 30-second intervals.
+An ICE check's transient pair state is distinct from the transport's selected
+route, as defined by the [W3C statistics contract](https://www.w3.org/TR/webrtc-stats/#dom-rtctransportstats-selectedcandidatepairid).
+The controlled WAN continuation witness retains ten predetermined waveform
+windows over 2.5 seconds for each tone; all windows remain available for grading.
+This tests delivery within that bound, not a particular latency or physical sound.
+The original failed trials and their earlier single-instant observations remain
+retained. External trials cannot stop the shared staging relay.
+
 `evals/scenarios/client-audio-windows.ts` uses DesktopDriver and a completed,
 manifest-pinned Windows distribution. It launches only its isolated profile with
 Chromium synthetic-media flags and muted physical output, uses ordinary account
@@ -1285,3 +1389,17 @@ substitute for the required client result. Optional `nativeNode` is a separately
 identified diagnostic interpreter, not a runtime downgrade. Supply `--desktop` and
 `--resource eval-laptop`. An available scenario is not a passing Windows gate;
 consult its report and the current Capability composition record.
+
+
+`webrtc-playout-windows` records a retained eight-second tone from the actual
+AudioAttachment through the pinned Windows WebRTC worker and browser receiver.
+It requires `--desktop` and an input JSON containing the absolute `ffmpeg` decoder
+path; optional `stream: true` supplies paced provider-sized chunks through the
+streaming output ring. Optional `burst: true` instead delivers the complete
+eight-second source immediately under the pinned conversation buffer allowance.
+The decoder hash is retained and verified during grading. Source and
+received Opus bytes remain evidence. The independent grade checks decoded
+duration, low-energy windows and tone coherence, plus ordinary connection cleanup.
+No model inference or physical microphone is used. This detects playout pacing
+faults that RTP counters miss; physical speech quality remains a separate
+participant-assisted `gemini-call-windows` acceptance.

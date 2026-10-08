@@ -29,6 +29,7 @@ import {exportBundle} from '../../machine/memory/bundle.ts'
 import {ModelCatalog} from '../../machine/models/catalog.ts'
 import {retainRequest} from '../../machine/models/request.ts'
 import {WebRTCAudioComponent} from '../../components/webrtc/component.ts'
+import {iceEndpoint} from '../../components/webrtc/ice.ts'
 import {GeminiLiveResource} from '../../components/gemini-live/resource.ts'
 import {geminiLiveDescriptor} from '../../components/gemini-live/component.ts'
 import {RealtimeAudioChannel, audioAttachments} from '../../composition/realtime-audio.ts'
@@ -53,12 +54,20 @@ export async function runAudioAttachment(context: TrialContext, credential?: str
     const duration = conversation ? Number(context.input.milliseconds ?? 5000) : undefined
     const stimulusOffsetsMs = real && conversation ? [0, 660000, 1260000].filter(offset => offset + 15000 <= duration!) : [0]
     if (conversation) assert.ok(Number.isSafeInteger(duration) && duration! >= 1000 && duration! <= 1800000 && duration! % 10 === 0)
-    const relay = context.input.relay === true || context.input.relay === 'loss', loss = context.input.relay === 'loss'
-    assert.ok(!relay || live && !real, 'Relay qualification uses the controlled continuous profile')
+    const external = typeof context.input.externalRelay === 'string' ? context.input.externalRelay : undefined
+    const nativeRelay = typeof context.input.nativeRelay === 'string' ? context.input.nativeRelay : external
+    const relay = !!external || context.input.relay === true || context.input.relay === 'loss', loss = context.input.relay === 'loss'
+    assert.ok(!relay || live && (!real || external), 'Real-provider relay qualification requires an explicit external deployment')
+    assert.ok(!external || !loss && iceEndpoint(external) && external.startsWith('turn')
+      && nativeRelay && iceEndpoint(nativeRelay) && nativeRelay.startsWith('turn')
+      && typeof context.input.expectedRelayAddress === 'string', 'External relay qualification requires explicit endpoints and its public candidate address; shared relay loss is prohibited')
+    assert.ok(context.input.nativeRelay === undefined || external, 'A native endpoint override requires an external deployment')
+    const issuer = external ? process.env.BERRY_TURN_TEST_ISSUER : undefined
+    assert.ok(!external || issuer && issuer.length >= 32 && issuer.length <= 4096, 'External TURN requires its issuer through the protected evaluator environment')
     let turn: ProcessDriver | undefined, turnPort = 0
     const relayAddress = typeof context.input.relayAddress === 'string' ? context.input.relayAddress : '127.0.0.1'
     const turnPassword = 'isolated-evaluation-only'
-    if (relay) {
+    if (relay && !external) {
       assert.ok(Object.values(networkInterfaces()).flat().some(item => item?.family === 'IPv4' && item.address === relayAddress),
         'The evaluation TURN address must belong to this host')
       const reservation = createServer(); reservation.listen(0, '127.0.0.1'); await once(reservation, 'listening')
@@ -84,13 +93,19 @@ export async function runAudioAttachment(context: TrialContext, credential?: str
     const runtime = new JavaScript(); context.defer('code runtime', () => runtime.close())
     const transport = new WebRTCAudioComponent({clock, environment: {}, ...(relay ? {secrets: {version: 'evaluation',
       use: async (name: string, destination: string) => {
+        if (external) {
+          assert.equal(name, 'turn-issuer'); assert.ok(['webrtc-issuer:rtc', 'webrtc-client:rtc'].includes(destination))
+          return {value: issuer!, version: 'evaluation-turn-issuer'}
+        }
         assert.equal(name, 'turn-evaluation'); assert.equal(destination, 'webrtc:rtc')
         return {value: turnPassword, version: 'evaluation-turn-password'}
       }}} : {})}, {id: 'rtc', version: 1, selection: {
       package: WebRTCAudioComponent.package, enabled: true, dependencies: {}, configuration: {
-        iceServers: relay ? [{url: 'turn:' + relayAddress + ':' + turnPort + '?transport=udp', username: 'evaluation', secret: 'turn-evaluation'}] : [],
+        iceServers: external ? [{url: nativeRelay!, issuer: 'turn-issuer'}]
+          : relay ? [{url: 'turn:' + relayAddress + ':' + turnPort + '?transport=udp', username: 'evaluation', secret: 'turn-evaluation'}] : [],
+        ...(external ? {client: {iceServers: [{url: external, secret: 'turn-issuer'}], relay: true, ttlSeconds: 1890}} : {}),
         relay, maxSeconds: conversation ? 1860 : loss ? 50 : 30, ...(conversation ? {taskMaxSeconds: 1860} : {}), maxConnections: 1}}})
-    const contribution = transport.start(); context.defer('native audio', () => transport.close())
+    const contribution = await transport.start(); context.defer('native audio', () => transport.close())
     const services = new Services(state, [transport.resource]); context.defer('services', () => services.close())
     const channel = new RealtimeAudioChannel(services, [transport.resource], clock)
     process.env.TMPDIR = context.directory
@@ -103,6 +118,37 @@ export async function runAudioAttachment(context: TrialContext, credential?: str
     await context.evidence.json('runtime', {node: process.version, platform: process.platform, architecture: process.arch,
       browser: browser.version(), browserSha256: digest.digest('hex'), sdk: '@google/genai@2.27.0', native: '@roamhq/wrtc@0.10.0'})
     const page = await browser.newPage()
+    const network: {external: boolean; expectedAddress: string | null; protocol: string | null; samples: any[]; errors: string[]} = {
+      external: !!external, expectedAddress: external ? String(context.input.expectedRelayAddress) : null,
+      protocol: external ? external.startsWith('turns:') ? 'tls' : external.endsWith('transport=tcp') ? 'tcp' : 'udp' : null,
+      samples: [], errors: []}
+    const networkStop = new AbortController()
+    let networkTask: Promise<void> | undefined
+    const sampleNetwork = async (terminal = false) => {
+      const sample = await page.evaluate(async () => {
+        const peer = (globalThis as any).fixtureAudio.peer as RTCPeerConnection, stats = await peer.getStats()
+        let candidate: any = null, sent = 0, received = 0
+        const transport = [...stats.values()].find((value: any) => value.type === 'transport' && value.selectedCandidatePairId) as any
+        const pair = transport && stats.get(transport.selectedCandidatePairId)
+        if (pair) {
+          const local = stats.get(pair.localCandidateId), remote = stats.get(pair.remoteCandidateId)
+          candidate = {selected: true, nominated: pair.nominated ?? null, state: pair.state,
+            local: local?.candidateType, remote: remote?.candidateType, localAddress: local?.address,
+            remoteAddress: remote?.address, protocol: local?.relayProtocol}
+        }
+        stats.forEach(value => {
+          if (value.type === 'outbound-rtp') sent += value.bytesSent ?? 0
+          if (value.type === 'inbound-rtp') received += value.bytesReceived ?? 0
+        })
+        return {at: performance.now(), state: peer.connectionState, candidate, sent, received}
+      })
+      assert.ok(network.samples.length < 64, 'WAN observations exceeded their finite bound')
+      network.samples.push({...sample, terminal})
+    }
+    context.collect('network path', async () => {
+      networkStop.abort(); await networkTask
+      await context.evidence.json('network', network)
+    })
     let speech: number[] | undefined
     if (real) {
       const bytes = await readFile(new URL('../../node_modules/.cache/berry-live-input/speech.pcm', import.meta.url))
@@ -126,7 +172,7 @@ export async function runAudioAttachment(context: TrialContext, credential?: str
       return {sampleRate: fixture.audio.sampleRate, values: Array.from(values)}
     })
     let afterInterruption: Promise<Samples> | undefined
-    const afterContinuations: Promise<{connection: number; expectedHz: number; samples: Samples}>[] = []
+    const afterContinuations: Promise<{connection: number; expectedHz: number; samples: Samples; windows?: Samples[]}>[] = []
     let relayStopped: Promise<void> | undefined, selectedPair: Json = null, relayLostAfterSamples = 0
     context.defer('controlled output', async () => {await outputTask?.catch(() => {})})
     peer.on('connection', socket => {
@@ -161,8 +207,19 @@ export async function runAudioAttachment(context: TrialContext, credential?: str
             connectionFrames++
             if (conversation && connection > 1) {
               const expectedHz = 880 + connection * 110
-              if (connectionFrames === 20) send(sound(expectedHz))
-              if (connectionFrames === 55) afterContinuations.push(sampleOutput().then(samples => ({connection, expectedHz, samples})))
+              if (connectionFrames === 20) {
+                send(sound(expectedHz))
+                if (external) afterContinuations.push((async () => {
+                  // Predeclared windows retain the complete observation series;
+                  // a LAN-only instant cannot bound WAN playout latency.
+                  const windows: Samples[] = []
+                  for (let index = 0; index < 10; index++) {
+                    await delay(250, undefined, {signal: context.signal}); windows.push(await sampleOutput())
+                  }
+                  return {connection, expectedHz, samples: windows[0]!, windows}
+                })())
+              }
+              if (connectionFrames === 55 && !external) afterContinuations.push(sampleOutput().then(samples => ({connection, expectedHz, samples})))
               if (connectionFrames === 70) complete()
             }
             if (liveFrames === 20) {
@@ -234,9 +291,10 @@ export async function runAudioAttachment(context: TrialContext, credential?: str
       {id: 'negotiate', version: '1', tool: {definition: {name: 'negotiate', description: 'Connect the isolated synthetic browser peer to the specified audio call.',
         input: {type: 'object', properties: {call: {type: 'string'}}, required: ['call'], additionalProperties: false}}, execute: async args => {
         const reference = {call: (args as {call: string}).call, component: 'rtc', resource: transport.resource.id, identity: transport.resource.identity}
+        const issued = external ? await transport.resource.connection(reference.call)!.claimPeer('evaluation-' + randomUUID(), context.signal) : undefined
         const offer = await channel.send({action: 'offer', ...reference}, context.signal) as {type: 'offer'; sdp: string; mid: string}
         await context.evidence.json('negotiation', {candidateTypes: [...offer.sdp.matchAll(/a=candidate:.* typ ([a-z]+)/g)].map(match => match[1]!)})
-        const peerIce = relay ? [{urls: 'turn:' + relayAddress + ':' + turnPort + '?transport=udp', username: 'evaluation', credential: turnPassword}] : []
+        const peerIce = issued ? [...issued.iceServers] : relay ? [{urls: 'turn:' + relayAddress + ':' + turnPort + '?transport=udp', username: 'evaluation', credential: turnPassword}] : []
         const sdp = await page.evaluate(async ({offer, speech, peerIce, relay}) => {
           const peer = new RTCPeerConnection({iceServers: peerIce, iceTransportPolicy: relay ? 'relay' : 'all'}), audio = new AudioContext({sampleRate: 48000})
           await audio.resume()
@@ -278,6 +336,24 @@ export async function runAudioAttachment(context: TrialContext, credential?: str
           const local = pair && stats.get(pair.localCandidateId), remote = pair && stats.get(pair.remoteCandidateId)
           return pair ? {state: pair.state, local: local?.candidateType ?? null, remote: remote?.candidateType ?? null} : null
         })
+        if (external) {
+          await page.waitForFunction(async () => {
+            const stats = await (globalThis as any).fixtureAudio.peer.getStats()
+            return [...stats.values()].some((value: any) => value.type === 'transport' && value.selectedCandidatePairId)
+          }, undefined, {timeout: 5000})
+          await sampleNetwork()
+          networkTask = (async () => {
+            const signal = AbortSignal.any([context.signal, networkStop.signal])
+            try {
+              while (!signal.aborted) {
+                await delay(30000, undefined, {signal})
+                await sampleNetwork()
+              }
+            } catch (error) {
+              if (!signal.aborted) {network.errors.push(String(error)); await machine.cancel(id)}
+            }
+          })()
+        }
         return {isError: false, content: {negotiated: true}}
       }}}])()
     await installations.bind(compositionLoader(catalog, grants, runtime))
@@ -391,6 +467,8 @@ export default async function(input, tools, context) {
     try {
       const outcome = await machine.run(id)
       await client
+      networkStop.abort(); await networkTask
+      if (external) await sampleNetwork(true)
       await context.evidence.json('result', {id, outcome})
       if (observation) await context.evidence.json('provider-to-browser', await observation)
       if (afterInterruption) await context.evidence.json('after-interruption', await afterInterruption)

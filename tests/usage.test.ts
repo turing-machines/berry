@@ -14,6 +14,7 @@ import type {Tool} from '../machine/control/tool.ts'
 import type {TranscriptionDescriptor} from '../machine/models/descriptor.ts'
 import {address} from '../machine/memory/value.ts'
 import {geminiLiveDescriptor} from '../components/gemini-live/component.ts'
+import {readModelDescriptor, type SessionDescriptor} from '../machine/models/descriptor.ts'
 
 const catalog = describeModels([new OpenRouterComponent(), new AnthropicComponent()])
 const descriptor = catalog.models.find(d => d.connection === 'openrouter-gpt-6-luna')!
@@ -26,6 +27,85 @@ const audio: TranscriptionDescriptor = {connection: 'controlled.audio', provider
   settings: {type: 'object', properties: {}, additionalProperties: false}, defaults: {},
   pricing: [{quantity: 'audio_seconds', unit: 'second', currency: 'USD', amount: '0.006'}],
   source: 'Controlled audio tariff, not a provider offer', observed_at: '2026-10-05'}
+
+function accountSession(): SessionDescriptor {
+  const base = geminiLiveDescriptor('controlled-account', 'conversation'), {budget: _budget, ...session} = base.session
+  return {...base, funding: 'account-quota', pricing: null, session}
+}
+
+test('account quota retains external charges independently while the original direct USD ceiling remains stopped', async t => {
+  const history = await History.open(new MemoryStore(), () => 'account-funding'), state = new State(history)
+  t.after(() => history.close())
+  const usage = new Usage(state, 0, '0.1'), profile = accountSession()
+  await usage.bind(descriptor, operation).execute({}, call('direct-first'))
+  const before = await usage.read() as any
+  assert.equal(before.usd, '0.2'); assert.equal(before.stopped, true)
+  let direct = false
+  assert.equal((await usage.bind(descriptor, {...operation, execute: async () => {direct = true; return response}})
+    .execute({}, call('direct-refused'))).isError, true)
+  assert.equal(direct, false)
+  const original = {usage: null, metadata: {providerCounters: {ambiguous: true}}}
+  const financial = {phase: 'dispatched', charged: '15', unreported: 'company', supplierCost: null}
+  const result = await usage.bind(profile, {...operation, execute: async () => {
+    assert.equal(await usage.observe(profile, 'account-original', 'turn:1', {isError: false, content: original}), true)
+    assert.equal(await usage.observe(profile, 'account-original', 'turn:1', {isError: false, content: original}), true)
+    return {isError: false, content: {status: 'closed', usage: null, financial}}
+  }}, {session: 'session-original', message: 'listen', source: {execution: 'caller', instance: 'root', call: 'account-original'}})
+    .execute({}, call('account-original'))
+  assert.equal(result.isError, false)
+  const after = await usage.read() as any
+  assert.equal(after.usd, before.usd); assert.equal(after.budget_usd, '0.1'); assert.equal(after.stopped, true)
+  assert.equal(after.unknown, 1); assert.equal(after.uncovered, 0); assert.equal(after.account_quota_unknown, 1)
+  assert.equal(after.account_quota_completed, 1); assert.equal(after.account_quota_outstanding, 0)
+  const receipt = (await state.get('model-usage', address('account-original'))).value as any
+  assert.equal(receipt.funding, 'account-quota'); assert.equal(receipt.threshold, '0.1')
+  assert.equal(receipt.cost.usd, null); assert.equal(receipt.cost.basis, 'account-quota')
+  assert.equal(receipt.observations.length, 1); assert.deepEqual(receipt.observations[0].evidence, original)
+  assert.deepEqual(receipt.evidence.financial, financial, 'Machine Usage preserves the actual account receipt independently of its unpriced supplier evidence')
+})
+
+test('lost account-funded use stays unknown across restart without poisoning direct budgets or authorizing replay', async t => {
+  const store = new MemoryStore(), history = await History.open(store, () => 'account-loss'), state = new State(history)
+  t.after(() => history.close())
+  const usage = new Usage(state, 0, '1'), profile = accountSession()
+  const lost = usage.bind(profile, {...operation, execute: async () => {throw new Error('Original account transport lost')}})
+  await assert.rejects(lost.execute({}, call('lost-account')), /transport lost/)
+  const first = await usage.read() as any
+  assert.equal(first.unknown, 1); assert.equal(first.account_quota_unknown, 1); assert.equal(first.uncovered, 0); assert.equal(first.stopped, false)
+  const restored = await History.open(new MemoryStore(await Array.fromAsync(store.read())), () => 'restored-account-loss')
+  t.after(() => restored.close())
+  const resumed = new Usage(new State(restored), 0, '1')
+  assert.deepEqual(await resumed.read(), first)
+  let replayed = false
+  const replay = await resumed.bind(profile, {...operation, execute: async () => {replayed = true; return response}}).execute({}, call('lost-account'))
+  assert.equal(replay.isError, true); assert.equal(replayed, false)
+  assert.equal((await resumed.bind(descriptor, operation).execute({}, call('new-direct'))).isError, false)
+  const stillUnknown = (await resumed.read()) as any
+  assert.equal(stillUnknown.usd, '0.2'); assert.equal(stillUnknown.account_quota_unknown, 1)
+})
+
+test('account funding is an explicit captured contract, never a fabricated zero tariff or retrofit to old receipts', async t => {
+  const funded = accountSession()
+  assert.deepEqual(readModelDescriptor(funded), funded)
+  const {funding: _funding, ...unfunded} = funded
+  assert.notEqual(address(funded), address(unfunded))
+  assert.equal(modelCost(funded, null).usd, null)
+  assert.equal(modelCost(funded, null).basis, 'account-quota')
+  for (const invalid of [{...funded, pricing: [{quantity: 'input_tokens', unit: 'million_tokens', currency: 'USD', amount: '0'}]},
+    {...funded, session: {...funded.session, budget: 'conservative'}}, {...funded, funding: 'invented-account'}]) {
+    assert.throws(() => readModelDescriptor(invalid), /funding/)
+  }
+  const history = await History.open(new MemoryStore(), () => 'old-unfunded'), state = new State(history)
+  t.after(() => history.close())
+  const usage = new Usage(state, 0, '1')
+  await assert.rejects(usage.bind(unfunded, {...operation, execute: async () => {throw new Error('Lost original')}})
+    .execute({}, call('old-original')), /Lost/)
+  const before = await usage.read() as any
+  assert.equal(before.uncovered, 1); assert.equal(before.stopped, true)
+  const recovery = usage.bind(funded, {...operation, recover: async () => ({isError: false, content: {usage: null}})})
+  await assert.rejects(recovery.recover!({}, call('old-original')), /original dispatch funding/)
+  assert.deepEqual(await usage.read(), before, 'An added funding marker cannot rewrite historical unknown monetary exposure')
+})
 
 test('conservative sessions retain unknown costs while reservations bound subsequent admission across restart', async t => {
   const store = new MemoryStore(), history = await History.open(store, () => 'reserved-usage'), state = new State(history)

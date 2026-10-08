@@ -1,0 +1,13 @@
+diff --git a/rtc_base/third_party/sigslot/sigslot.h b/rtc_base/third_party/sigslot/sigslot.h
+index a4de0e6..7c9b1f8 100644
+--- a/rtc_base/third_party/sigslot/sigslot.h
++++ b/rtc_base/third_party/sigslot/sigslot.h
+@@ -292,7 +292,7 @@ class _opaque_connection {
+   has_slots_interface* pdest;
+   // Pointers to member functions may be up to 16 bytes (24 bytes for MSVC)
+   // for virtual classes, so make sure we have enough space to store it.
+-#if defined(_MSC_VER) && !defined(__clang__)
++#if defined(_MSC_VER)
+   unsigned char pmethod[24];
+ #else
+   unsigned char pmethod[16];

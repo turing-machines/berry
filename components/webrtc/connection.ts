@@ -27,6 +27,7 @@ export class WebRTCAudioConnection implements RealtimeAudioConnection {
   #sequence = 0
   #generation = 0
   #writes = 0
+  #outputReady = Promise.withResolvers<void>()
   #accepted = 0
   #full = 0
   #delivered = 0
@@ -38,11 +39,13 @@ export class WebRTCAudioConnection implements RealtimeAudioConnection {
   #abort: (() => void) | undefined
   #attached = false
   readonly #provision: (signal: AbortSignal) => Promise<PeerConfiguration>
+  readonly #relay: Json | undefined
 
   private constructor(iceServers: readonly IceServer[], relay: boolean, seconds: number, signal: AbortSignal,
-    provision: (signal: AbortSignal) => Promise<PeerConfiguration>) {
+    provision: (signal: AbortSignal) => Promise<PeerConfiguration>, relayEvidence?: Json) {
     signal.throwIfAborted()
     this.#provision = provision
+    this.#relay = relayEvidence
     this.#child = fork(fileURLToPath(new URL('./worker.ts', import.meta.url)), [], {
       execArgv: [], serialization: 'advanced', stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true,
       // Native media has no ambient provider credentials or authoring workspace.
@@ -67,8 +70,8 @@ export class WebRTCAudioConnection implements RealtimeAudioConnection {
     if (signal.aborted) abort()
   }
   static async open(iceServers: readonly IceServer[], relay: boolean, seconds: number, signal: AbortSignal,
-    provision: (signal: AbortSignal) => Promise<PeerConfiguration> = async () => ({iceServers: [], iceTransportPolicy: 'all'})): Promise<WebRTCAudioConnection> {
-    const connection = new WebRTCAudioConnection(iceServers, relay, seconds, signal, provision)
+    provision: (signal: AbortSignal) => Promise<PeerConfiguration> = async () => ({iceServers: [], iceTransportPolicy: 'all'}), relayEvidence?: Json): Promise<WebRTCAudioConnection> {
+    const connection = new WebRTCAudioConnection(iceServers, relay, seconds, signal, provision, relayEvidence)
     const timer = setTimeout(() => connection.#ready.reject(new Error('Native WebRTC initialization timed out')), limits.operationMs)
     try {await connection.#ready.promise; signal.throwIfAborted(); return connection}
     catch (error) {await connection.close(); throw error}
@@ -94,6 +97,7 @@ export class WebRTCAudioConnection implements RealtimeAudioConnection {
   read(): Json {
     return immutable({profile: 'webrtc-audio-v1', backend: '@roamhq/wrtc@0.10.0', track: 'audio', state: this.#closed ? 'closed' : 'open',
       generation: this.#generation, queuedReceive: this.#queue.length, pendingOutput: this.#writes,
+      ...(this.#relay ? {relay: this.#relay} : {}),
       local: {acceptedOutput: this.#accepted, refusedFull: this.#full, deliveredInput: this.#delivered, expiredInput: this.#expiredInput, discardedInputOnClose: this.#discardedOnClose},
       observation: this.#observation ?? null, release: this.#exited ? 'confirmed' : 'unconfirmed', forced: this.#forced,
       terminal: this.#terminal ? {reason: this.#terminal.reason, observation: this.#terminal.value} : null})
@@ -141,12 +145,38 @@ export class WebRTCAudioConnection implements RealtimeAudioConnection {
     this.#send({op: 'write', generation, queuedAt: monotonic(), samples: samples.slice()})
     return {status: 'accepted', generation}
   }
+  writable(generation: number, signal: AbortSignal): Promise<void> {
+    return this.#waitOutput(limits.sendFrames - 1, generation, signal)
+  }
+  async drain(generation: number, signal: AbortSignal): Promise<void> {
+    await this.#waitOutput(0, generation, signal)
+    if (this.#closed || generation !== this.#generation) throw new ServiceRefusal('Audio output ended before its original queue was released')
+  }
+  async #waitOutput(maximum: number, generation: number, signal: AbortSignal): Promise<void> {
+    const waiting = AbortSignal.any([signal, AbortSignal.timeout(limits.operationMs)])
+    waiting.throwIfAborted()
+    while (this.#writes > maximum && !this.#closed && generation === this.#generation) {
+      const wake = this.#outputReady
+      const cancelled = Promise.withResolvers<void>()
+      const stop = () => cancelled.reject(waiting.reason)
+      waiting.addEventListener('abort', stop, {once: true})
+      try {await Promise.race([wake.promise, cancelled.promise])} finally {waiting.removeEventListener('abort', stop)}
+      waiting.throwIfAborted()
+    }
+  }
+  #wakeOutput(): void {
+    const ready = this.#outputReady
+    this.#outputReady = Promise.withResolvers<void>()
+    ready.resolve()
+  }
   attach(scope: AudioAttachmentScope, signal: AbortSignal): AudioAttachment {
     signal.throwIfAborted()
     if (this.#closed || this.#attached || this.#reader || this.#writes || this.#cutting)
       throw new ServiceRefusal('Audio use is closed or already has an active consumer or output')
     const attachment = new AudioAttachment(scope, {done: this.done, generation: this.#generation,
-      receive: signal => this.#receive(signal), write: (samples, generation) => this.#write(samples, generation), cut: () => this.cut()},
+      receive: signal => this.#receive(signal), write: (samples, generation) => this.#write(samples, generation),
+      writable: (generation, signal) => this.#waitOutput(limits.playoutFrames - 1, generation, signal),
+      drain: (generation, signal) => this.drain(generation, signal), cut: () => this.cut()},
     new SystemClock(), signal, () => {this.#attached = false})
     this.#attached = true
     return attachment
@@ -155,6 +185,7 @@ export class WebRTCAudioConnection implements RealtimeAudioConnection {
     if (this.#cutting) return this.#cutting
     if (this.#closed) return Promise.reject(new ServiceRefusal('Connection is closed'))
     const generation = ++this.#generation
+    this.#wakeOutput()
     this.#cutting = this.#request({op: 'cut', generation}).then(() => ({generation})).finally(() => {this.#cutting = undefined})
     return this.#cutting
   }
@@ -200,7 +231,7 @@ export class WebRTCAudioConnection implements RealtimeAudioConnection {
       case 'pulse': this.#pulse = false; this.#lastPulse = monotonic(); break
       case 'stats': this.#observation = message.value; this.#send({op: 'stats-ack'}); break
       case 'terminal': this.#terminal = message; this.#observation = message.value; this.#fence(); break
-      case 'released': this.#writes = Math.max(0, this.#writes - message.count); break
+      case 'released': this.#writes = Math.max(0, this.#writes - message.count); this.#wakeOutput(); break
       case 'frame':
         if (this.#closed) {this.#discardedOnClose++; break}
         if (monotonic() - message.frame.receivedAt > limits.frameAgeMs) {this.#expiredInput++; this.#send({op: 'credit'}); break}
@@ -215,6 +246,7 @@ export class WebRTCAudioConnection implements RealtimeAudioConnection {
   #fence() {
     if (this.#closed) return
     this.#closed = true; clearInterval(this.#heartbeat); this.#abort?.(); this.#abort = undefined
+    this.#wakeOutput()
     this.#discardedOnClose += this.#queue.length; this.#queue.length = 0
     this.#reader?.cleanup(); this.#reader?.resolve(undefined); this.#reader = undefined
     for (const pending of this.#pending.values()) {clearTimeout(pending.timer); pending.reject(new ServiceUncertain('Connection closed before control acknowledgement'))}

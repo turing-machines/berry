@@ -3,6 +3,7 @@
 import {createRequire} from 'node:module'
 import {limits, monotonic, type WorkerInput, type WorkerOutput, type Observation} from './protocol.ts'
 import {verifyWebRTCNative} from './native.ts'
+import {gatherIce} from '../../utils/webrtc.ts'
 
 // The published addon declarations re-export undeclared browser globals. Keep
 // the narrow native ABI here instead of weakening the machine's type checking.
@@ -22,9 +23,10 @@ let sequence = 0, epoch = 0, position = 0, format = ''
 let lastPulse = monotonic(), previousTick = monotonic(), statsPending = false, collecting = false
 const queue: Extract<WorkerInput, {op: 'write'}>[] = []
 const timers: ReturnType<typeof setInterval>[] = []
-const observation: Observation = {connection: 'new', ice: 'new', connectedAt: null, mid: null, generation: 0, queuedOutput: 0, rtp: {}, rtpObservedAt: null,
+let outputTimer: ReturnType<typeof setTimeout> | undefined
+const observation: Observation = {connection: 'new', ice: 'new', offeredIce: null, connectedAt: null, mid: null, generation: 0, queuedOutput: 0, rtp: {}, rtpObservedAt: null,
   counters: {receivedFrames: 0, receivedSamples: 0, droppedReceiveFrames: 0, droppedReceiveSamples: 0,
-    submittedFrames: 0, discardedOutputFrames: 0, failedOutputFrames: 0, silenceFrames: 0, lateTicks: 0}}
+    submittedFrames: 0, discardedOutputFrames: 0, failedOutputFrames: 0, silenceFrames: 0, lateTicks: 0, missedOutputTicks: 0}}
 const lifetime = new AbortController()
 function send(message: WorkerOutput) {
   if (process.connected) process.send!(message, error => {if (error) shutdown('ipc-failed')})
@@ -43,6 +45,7 @@ function shutdown(reason: string) {
   if (closing) return
   closing = true; lifetime.abort()
   for (const timer of timers) clearInterval(timer)
+  clearTimeout(outputTimer)
   discard()
   try {sink?.stop(); track?.stop(); peer?.close()} catch {reason = 'native-close-failed'}
   observation.connection = 'closed'
@@ -108,26 +111,36 @@ function init(message: Extract<WorkerInput, {op: 'init'}>) {
     }
   }
   const deadline = monotonic() + message.seconds * 1000
-  timers.push(setInterval(() => {
+  let nextOutput = monotonic() + 10
+  const output = () => {
+    if (closing) return
     const now = monotonic()
     if (now >= deadline) {shutdown('duration-limit'); return}
     if (now - lastPulse > limits.hostTimeoutMs) {shutdown('host-unresponsive'); return}
     if (now - previousTick > 25) observation.counters.lateTicks++
     previousTick = now
-    // No catch-up burst after an event-loop pause. Only the native engine owns
-    // RTP clocking; stale producer frames are discarded with explicit counters.
+    // Timer callbacks are wakeups, not a sample clock (Windows may round a
+    // 10 ms wait to about 16 ms). Correct bounded ordinary timer jitter using
+    // monotonic deadlines. A long pause never creates an unbounded burst.
+    let due = Math.max(0, Math.floor((now - nextOutput) / 10) + 1)
+    if (due > 3) {observation.counters.missedOutputTicks += due - 1; due = 1; nextOutput = now}
+    nextOutput += due * 10
     while (queue.length && now - queue[0]!.queuedAt > limits.frameAgeMs) {
       queue.shift(); observation.counters.discardedOutputFrames++; release(1)
     }
-    const frame = queue.shift()
-    if (frame) release(1)
-    try {
-      // V8 IPC may deserialize a view inside a larger buffer. This addon checks
-      // backing byteLength, so give native code a fresh exact-sized allocation.
-      source!.onData({samples: frame ? new Int16Array(frame.samples) : new Int16Array(480), sampleRate: 48000, channelCount: 1, numberOfFrames: 480})
-      if (frame) observation.counters.submittedFrames++; else observation.counters.silenceFrames++
-    } catch {if (frame) observation.counters.failedOutputFrames++; shutdown('native-output-failed')}
-  }, 10))
+    for (let i = 0; i < due && !closing; i++) {
+      const frame = queue.shift()
+      if (frame) release(1)
+      try {
+        // V8 IPC may deserialize a view inside a larger buffer. This addon checks
+        // backing byteLength, so give native code a fresh exact-sized allocation.
+        source!.onData({samples: frame ? new Int16Array(frame.samples) : new Int16Array(480), sampleRate: 48000, channelCount: 1, numberOfFrames: 480})
+        if (frame) observation.counters.submittedFrames++; else observation.counters.silenceFrames++
+      } catch {if (frame) observation.counters.failedOutputFrames++; shutdown('native-output-failed')}
+    }
+    if (!closing) outputTimer = setTimeout(output, Math.max(1, nextOutput - monotonic()))
+  }
+  outputTimer = setTimeout(output, 10)
   timers.push(setInterval(() => void stats(), 1000))
   send({op: 'ready'})
 }
@@ -135,18 +148,9 @@ async function offer() {
   if (offered || answered) throw new Error('The offer has already been requested; this connection cannot renegotiate')
   offered = true
   await peer!.setLocalDescription(await peer!.createOffer())
-  if (peer!.iceGatheringState !== 'complete') await new Promise<void>((resolve, reject) => {
-    const finish = (error?: Error) => {
-      clearTimeout(timer); peer!.removeEventListener('icegatheringstatechange', change); lifetime.signal.removeEventListener('abort', abort)
-      error ? reject(error) : resolve()
-    }
-    const change = () => {if (peer!.iceGatheringState === 'complete') finish()}
-    const abort = () => finish(new Error('Connection closed during ICE gathering'))
-    const timer = setTimeout(() => finish(new Error('ICE gathering timed out; open a new connection')), 7000)
-    peer!.addEventListener('icegatheringstatechange', change); lifetime.signal.addEventListener('abort', abort, {once: true})
-    if (lifetime.signal.aborted) abort(); else change()
-  })
-  const sdp = peer!.localDescription!.sdp, mid = transceiver!.mid
+  const gathered = await gatherIce(peer!, lifetime.signal, AbortSignal.timeout(7000))
+  observation.offeredIce = {gathering: gathered.gathering, candidates: gathered.candidates, bounded: gathered.bounded}
+  const sdp = gathered.sdp, mid = transceiver!.mid
   if (!mid || sdp.length > limits.sdpBytes) throw new Error('Unsupported local description')
   observation.mid = mid
   return {sdp, mid}

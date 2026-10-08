@@ -44,7 +44,7 @@ test('code conversation is explicit and requires duplex ports', () => {
 })
 
 test('the additive code declaration preserves the exact predecessor native guidance', () => {
-  const predecessor = nativeFormat().replace(/(- code: [^\n]*), conversation, next/, '$1, next')
+  const predecessor = nativeFormat().replace(', funding.', '.').replace(/(- code: [^\n]*), conversation, next/, '$1, next')
     .replace('generation or code with both ports', 'generation and both ports')
     .replace(/A code conversation can continue[\s\S]*?Prior results confer no new grants\.\n/, '')
   assert.equal(address(predecessor), 'sha256:ac331be204b29cf88acbdd741bc89059b5cb80ff86a3ba15d438b43400daf87f')

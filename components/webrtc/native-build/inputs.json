@@ -1,0 +1,59 @@
+{
+  "addon": {
+    "url": "https://github.com/node-webrtc/node-webrtc",
+    "commit": "75f1f55642d803ee558abd7f99b1915598ad21a0",
+    "archiveSha256": "1d25b038073e659b4eef4c4ea4f26f63aa20ff86daf12e73e29de3251eee8fd5"
+  },
+  "webrtc": {
+    "url": "https://webrtc.googlesource.com/src.git",
+    "commit": "17f085c1d7f6f0cad9e6041aa55a22594925eca5"
+  },
+  "depotTools": {
+    "url": "https://chromium.googlesource.com/chromium/tools/depot_tools.git",
+    "commit": "495b23b39aaba2ca3b55dd27cadc523f1cb17ee6"
+  },
+  "roots": {
+    "url": "https://curl.se/ca/cacert-2026-09-25.pem",
+    "sha256": "a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505",
+    "count": 121,
+    "license": "MPL-2.0"
+  },
+  "linux": {
+    "cmake": "3.31.6",
+    "ninja": "1.11.1.git.kitware.jobserver-1",
+    "clangSha256": "95b5a79a28400115081756f1fc76f188dbd2290403debd8e25cd6553e0578d08",
+    "gnSha256": "cc717fa7a5c6b92d53ade7612a83379d71721f4b063a251dfadeb2017c4d6504",
+    "nodeHeadersUrl": "https://nodejs.org/dist/v24.21.0/node-v24.21.0-headers.tar.gz",
+    "nodeHeadersSha256": "57c6bee2e30bbbee5bd51d6cc343eb992e174b56a2a1d0eab7a7510771c20ea2",
+    "nodeAddonApi": "7.0.0",
+    "nodeAddonApiIntegrity": "sha512-vgbBJTS4m5/KkE16t5Ly0WW9hz46swAstv0hYYwMtbG7AznRhNyfLRe8HZAiWIpcHzoO7HxhLuBQj9rJ/Ho0ZA==",
+    "dependenciesSha256": "29344ce82b8979bc53906195ac79aa22eb87d302cd5038431c1cf3a9606ee312"
+  },
+  "windows": {
+    "host": "Linux x64",
+    "target": "Windows x64",
+    "dependenciesSha256": "b0c4e57c27504d8b74315558b124673ff927b837a689a40df8c7394e715479be",
+    "xwinVersion": "0.10.0",
+    "xwinArchiveSha256": "d870eb4b2f390878af6da1ccd3cf321d22fcb72720984853b4be732ae597fc88",
+    "visualStudioChannelManifestSha256": "ce478cd78cce92c5c8bdcf4bd5cb17f90ec7be245a772a030563cc7aa096c4c6",
+    "visualStudioPackageManifestSha256": "406969c30f4eb8bf0075a0850e339340ac83942705b76269156bb5b70f01b631",
+    "crt": "14.29.16.10",
+    "sdk": "10.0.22621",
+    "sdkFilesSha256": "d58a9c09f49824e1074ab919143b01b4ed7bad426b31959ae749e676aad84fb1",
+    "clangSha256": "95b5a79a28400115081756f1fc76f188dbd2290403debd8e25cd6553e0578d08",
+    "llvmArSha256": "5e32684fc83aa6e6391b9a7269f22371111bc6e8c546eeb2304940c732723ef0",
+    "lldVersion": "21.1.8",
+    "lldDebSha256": "1d2d0b57dd351c7152e52515ccae786a7fc459b757b865cdde57ad71a96a3d15",
+    "libLLVMDebSha256": "13fdd571dadfe7d55325fafbb84b0e09e4f97157ade4b4928bf7b4866426ac8b",
+    "lldSha256": "69f840501a291503f3ae413bff49439f1f5ed5104c99713934099064d985ad1b",
+    "libLLVMSha256": "8a051ec0f53b36ed0cf8eae097c519aec8e329fa86e3992a20f8b8304dc174fc",
+    "nodeImportLibraryUrl": "https://nodejs.org/dist/v24.21.0/win-x64/node.lib",
+    "nodeImportLibrarySha256": "a0a84aa03917b578d286010b7521837e9ff1136ffb2e4a406c14316c33fd06f7",
+    "cmakeJsVersion": "7.3.0",
+    "cmakeJsArchiveSha256": "92100f11132243e04099907991bdbbc98a62a685ad5f421164c15f88c43f7064",
+    "delayHookSha256": "81b14cbf90522fe2875d26f02588ebd4f070d5b5da40b1ef0ceca785599d4dc1",
+    "crossToolchainPatchSha256": "3ee9282f1620c9206684bc86c195a722e5ce3c5dfb9a0081bce1da40052f5f0f",
+    "sigslotPatchSha256": "8c5a861f14232c5eafbd33e5968860907c6998813334f692a3c3bb238e4e7603",
+    "compilerFilesSha256": "e55683778dc2a28b7e92218f6c63d6582a65cb9f0088b18f626ced61738ca963"
+  }
+}

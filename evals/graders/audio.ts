@@ -44,3 +44,18 @@ export function frequency(sample: Samples) {
   const rms = Math.sqrt(energy / values.length), amplitude = 4 * Math.sqrt(peak) / (values.length - 1)
   return {hz, rms, coherentEnergy: rms ? amplitude ** 2 / (2 * rms ** 2) : 0, zeroCrossingHz: crossings * sample.sampleRate / values.length}
 }
+
+// A connection at startup alone does not establish a sustained external path.
+export function sustainedRelay(network: {external: boolean; expectedAddress: string | null; protocol: string | null;
+  errors: string[]; samples: {at: number; terminal: boolean; state: string; sent: number; received: number;
+    candidate: {selected: boolean; local: string; remote: string; localAddress: string; remoteAddress: string; protocol: string} | null}[]}, milliseconds: number): boolean {
+  if (!network.external) return true
+  const samples = network.samples.filter(sample => !sample.terminal), first = samples[0], last = samples.at(-1)
+  return !!first && !!last && network.errors.length === 0 && samples.length >= Math.max(1, Math.floor(milliseconds / 30000))
+    && last.at - first.at >= milliseconds - 31000
+    && samples.every((sample, index) => sample.state === 'connected' && sample.candidate?.selected === true && sample.candidate.local === 'relay'
+      && sample.candidate.remote === 'relay' && sample.candidate.localAddress === network.expectedAddress
+      && sample.candidate.remoteAddress === network.expectedAddress && sample.candidate.protocol === network.protocol
+      && sample.sent > 0 && sample.received > 0 && (!index || sample.at - samples[index - 1]!.at <= 45000
+        && sample.at > samples[index - 1]!.at && sample.sent > samples[index - 1]!.sent && sample.received > samples[index - 1]!.received))
+}

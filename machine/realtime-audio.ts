@@ -18,8 +18,9 @@ export interface RealtimeAudioConnection extends ServiceHandle, AudioIO {
   // correlation under host admission, not a guest credential or recovery token.
   readonly peerClaim: string | undefined
   claimPeer(participant: string, signal: AbortSignal): Promise<PeerConfiguration>
-  // One server offer and one answer. Full ICE gathering, no trickle, restart or
-  // renegotiation. SDP is ephemeral access material, never retained in State.
+  // One server offer and one answer with finite candidate sets. Gathering can
+  // end at a bound with observed candidates; no trickle, restart or renegotiation.
+  // SDP is ephemeral access material, never retained in State.
   offer(): Promise<Readonly<{type: 'offer'; sdp: string; track: 'audio'; mid: string}>>
   answer(sdp: string): Promise<void>
   // Host composition admits the exact scope before claiming exclusive frame IO.

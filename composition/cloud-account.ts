@@ -6,12 +6,13 @@ import {readMailDirectory, readMailbox, readMailboxAccess, readMailActivity, typ
 import type {CredentialStoreSelection, ManagedCredential, ManagedCredentials, SecretsSnapshot} from '../machine/secrets.ts'
 import {address, encode, type Json} from '../machine/memory/value.ts'
 import {readModelInventory, type ModelInventory, type ModelProvider} from '../machine/models/provider.ts'
-import type {ModelDescriptor, GenerationDescriptor} from '../machine/models/descriptor.ts'
+import type {ModelDescriptor, GenerationDescriptor, SessionDescriptor} from '../machine/models/descriptor.ts'
 import type {Clock} from '../machine/control/clock.ts'
 import {CloudGeneration} from '../adapters/models/cloud.ts'
 import {CloudClassification} from '../adapters/models/cloud-classification.ts'
+import {CloudGeminiLiveResource, cloudSessionDescriptor} from '../components/gemini-live/cloud.ts'
 import type {HostChannel} from '../server/channel.ts'
-import type {ComponentState} from '../components/contracts.ts'
+import type {ComponentState, ComponentContent} from '../components/contracts.ts'
 import {hasKeys, isObject} from '../utils/object.ts'
 import type {Machine} from '../machine/machine.ts'
 import type {Secrets} from '../machine/secrets.ts'
@@ -65,7 +66,7 @@ export async function retainCloudAccount(state: State): Promise<readonly Omit<St
   return [...entries.values()]
 }
 
-export type CloudAccountHost = Readonly<{clock: Clock; machineId: string; state: ComponentState;
+export type CloudAccountHost = Readonly<{clock: Clock; machineId: string; state: ComponentState; content?: ComponentContent;
   credentials: ManagedCredentials; stores(): Promise<SecretsSnapshot>; permissions?: MachinePermissions; namespace?: string;
   server?: {read(): Promise<{version: number; origin: string}>; select(origin: string, version: number, signal: AbortSignal): Promise<void>}}>
 export type CloudAccountConfiguration = Readonly<{id: string; origin: string; secret: string; hosted?: HostedAccount}>
@@ -139,6 +140,7 @@ export async function openCloudAccount(machine: Machine, secrets: Secrets, manag
         ], signal, [{namespace, key: nextKey, version: next.version}])
       },
     },
+    content: {admit: machine.admit.bind(machine), retain: machine.retain.bind(machine), export: machine.export.bind(machine), value: machine.value.bind(machine)},
     stores: () => secrets.snapshot(), state: {get: (_collection, key) => state.get(scope, key),
       set: (_collection, key, version, value, signal) => state.set(scope, key, version, value, signal),
       keys: (_collection, filter, after, limit) => state.keys(scope, filter, after, limit)}}, {id: config.id, origin: config.origin, secret: config.secret, ...(hosted ? {hosted} : {})})
@@ -226,7 +228,8 @@ export class CloudAccount implements HostChannel, ModelProvider {
   async start(): Promise<void> {
     this.#scope = (await this.#identity()).value
     this.#models = (await this.#readModels(this.#scope)).value
-    this.#inventory = readModelInventory({models: this.#models.profiles.map(profile => ({
+    this.#inventory = readModelInventory({models: this.#models.profiles.map(profile => profile.profile === 'berry-cloud-gemini-live-v1'
+      ? cloudSessionDescriptor(this.id, profile, this.#origin, this.#models!.observedAt!) : ({
       connection: `${this.id}-${profile.revision.slice(7)}`, version: profile.revision, provider: this.id, id: profile.model,
       ...(profile.profile === 'berry-cloud-classification-v1' ? {
         operation: 'classification', input_modalities: ['text'], output_modalities: ['decisions'], interaction: 'request',
@@ -252,8 +255,8 @@ export class CloudAccount implements HostChannel, ModelProvider {
       credential: (signal: AbortSignal) => this.#device(scope, signal)}
   }
   connect(descriptor: GenerationDescriptor, credential: string | undefined, send: typeof fetch, clock: Clock): CloudGeneration
-  connect(descriptor: ModelDescriptor, credential: string | undefined, send: typeof fetch, clock: Clock): CloudGeneration | CloudClassification
-  connect(descriptor: ModelDescriptor, credential: string | undefined, send: typeof fetch, clock: Clock): CloudGeneration | CloudClassification {
+  connect(descriptor: ModelDescriptor, credential: string | undefined, send: typeof fetch, clock: Clock): CloudGeneration | CloudClassification | CloudGeminiLiveResource
+  connect(descriptor: ModelDescriptor, credential: string | undefined, send: typeof fetch, clock: Clock): CloudGeneration | CloudClassification | CloudGeminiLiveResource {
     const original = this.#inventory.models.find(model => model.connection === descriptor.connection)
     if (!this.#scope || !this.#models || encode(original) !== encode(descriptor)
       || credential !== undefined) throw new ConnectionRefusal('Cloud models require the original saved profile and managed account custody')
@@ -262,10 +265,15 @@ export class CloudAccount implements HostChannel, ModelProvider {
     const access = {identity: address({origin: this.#origin, connection: scope.id, enrollmentId: scope.enrollmentId,
       accountId: scope.accountId, profile: profile.revision}), authorize: async () => {await this.#device(scope, this.#stop.signal)}}
     const active = this.#models.active.includes(profile.revision) && Date.parse(profile.expiresAt) > this.#host.clock.now()
+    if (profile.profile === 'berry-cloud-gemini-live-v1' && descriptor.interaction === 'session') {
+      if (!this.#host.content?.retain) throw new ConnectionRefusal('Cloud Live requires the existing Content owner')
+      return new CloudGeminiLiveResource(descriptor as SessionDescriptor, profile, {origin: this.#origin, enrollmentId: scope.enrollmentId,
+        credential: signal => this.#device(scope, signal)}, clock, this.#host.content, access, active)
+    }
     if (profile.profile === 'berry-cloud-classification-v1' && descriptor.operation === 'classification') {
       return new CloudClassification(descriptor, profile, this.#gateway(scope, send), clock, access, active)
     }
-    if (profile.profile !== 'berry-cloud-classification-v1' && descriptor.operation === 'generation') {
+    if (profile.profile !== 'berry-cloud-classification-v1' && profile.profile !== 'berry-cloud-gemini-live-v1' && descriptor.operation === 'generation') {
       return new CloudGeneration(descriptor as GenerationDescriptor, profile, this.#gateway(scope, send), access, active)
     }
     throw new ConnectionRefusal('Cloud operation does not match its retained profile')

@@ -1,6 +1,6 @@
 # Gemini Live
 
-`berry/gemini-live@1` revision 5 is an optional model provider. It supplies
+`berry/gemini-live@1` revision 6 is an optional model provider. It supplies
 `SessionResource` for `gemini-3.8-live` through the official `@google/genai@2.27.0`
 SDK. It is not installed by default. The selected credential uses the existing
 Secrets owner and `model:<installation ID>` destination; one-time environment
@@ -242,8 +242,9 @@ Original input is retained asynchronously in one-second Content segments, with
 at most eight queued/in-flight segments plus the current segment. Capture does not
 wait for storage; backlog or the ten-second retention deadline, including queue
 wait, stops the use
-without replay. Semantic results
-link those segments without re-exporting the whole input. The attachment drops
+without replay. Semantic results join that already bounded queue before their
+own two-second Content admissions; a response does not shorten an input segment's
+retention allowance. Results link those segments without re-exporting the whole input. The attachment drops
 its duplicate frame array only after the retention consumer accepts each frame;
 offending and unaccepted tails remain observable. A 30-minute recording still
 requires substantial durable storage. Provider delivery permits 65,536 events
@@ -295,3 +296,14 @@ Primary sources checked on 2026-10-06:
 Cross-layer laws and the remaining media/call gates belong to
 [Model Catalog](../../docs/MODEL_CATALOG.md#bounded-session-interaction-2026-10-06)
 and [Capability composition](../../docs/CAPABILITY_COMPOSITION.md#28-live-models-and-composed-routines).
+
+
+Revision 6 increases only the `conversation` output ring to its existing complete
+response allowance: 1,048,576 mono PCM16 samples (2 MiB, about 43.7 seconds at
+24 kHz). Provider speech can arrive faster than playback; the former five-second
+ring rejected an ordinary response during physical acceptance. This changes the
+conversation descriptor and Target. The four predecessor descriptors remain
+exact, including their five-second streaming rings. The larger bound does not
+delay playback until the response is complete, alter tariffs or weaken overflow,
+interruption, lifetime and session byte limits. No dropped or uncertain speech
+is replayed, and physical hearing remains distinct from queue admission.

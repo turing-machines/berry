@@ -1,5 +1,6 @@
 import type {Api} from './api.ts'
 import type {AudioSource, AudioState} from './audio.ts'
+import {gatherIce} from '../../utils/webrtc.ts'
 
 // One explicitly opened local use. No global inventory or reconnect policy.
 // Signaling stays ephemeral; semantic commands use the original admitted Port.
@@ -16,6 +17,8 @@ export class BrowserAudio {
   #output: HTMLAudioElement | undefined
   #execution: string | undefined
   #timer: ReturnType<typeof setTimeout> | undefined
+  #lossTimer: ReturnType<typeof setTimeout> | undefined
+  #lossDeadline = 0
   #closing: Promise<void> | undefined
   constructor(api: Api, source: AudioSource, changed: (state: AudioState) => void) {
     this.#api = api; this.#source = source; this.#changed = changed
@@ -63,7 +66,19 @@ export class BrowserAudio {
         peer.addTrack(track, stream)
       }
       peer.addEventListener('connectionstatechange', () => {
-        if (['failed', 'disconnected', 'closed'].includes(peer.connectionState)) void this.close('Audio connection ended. It will not reconnect automatically.')
+        if (this.#lifetime.signal.aborted) return
+        if (['failed', 'closed'].includes(peer.connectionState)) void this.close('Audio connection ended. Start a new session when connectivity is available.')
+        else if (peer.connectionState === 'disconnected' && this.#lossTimer === undefined) {
+          // ICE disconnected is transient. Keep only this admitted peer for a
+          // finite grace period; repeated events cannot extend it or reopen IO.
+          this.#publish({message: 'Audio connection interrupted. Waiting up to five seconds for the existing connection.'})
+          this.#lossDeadline = performance.now() + 5000
+          this.#lossTimer = setTimeout(() => {void this.close('Audio connection did not recover within five seconds. Audio has ended.')}, 5000)
+        } else if (peer.connectionState === 'connected' && this.#lossTimer !== undefined) {
+          if (performance.now() >= this.#lossDeadline) {void this.close('Audio connection recovery arrived after its five-second allowance.'); return}
+          clearTimeout(this.#lossTimer); this.#lossTimer = undefined
+          this.#publish({message: this.#state.phase === 'connected' ? 'Audio connected.' : 'Connecting audio…'})
+        }
       })
       this.#publish({message: 'Connecting audio…'})
       const offer = await this.#api.resource('realtime-audio', setup, {action: 'offer', source: this.#source, participant: this.#id}) as RTCSessionDescriptionInit
@@ -72,9 +87,8 @@ export class BrowserAudio {
       await this.#wait(peer.setRemoteDescription({type: 'offer', sdp: offer.sdp}), setup)
       if (peer.getTransceivers().length !== 1) throw new Error('Audio requires one duplex track')
       await this.#wait(peer.setLocalDescription(await this.#wait(peer.createAnswer(), setup)), setup)
-      await this.#event(peer, 'icegatheringstatechange', () => peer.iceGatheringState === 'complete', setup)
-      const sdp = peer.localDescription?.sdp
-      if (!sdp) throw new Error('Local audio answer is unavailable')
+      const gathered = await gatherIce(peer, setup, AbortSignal.timeout(7000))
+      const sdp = gathered.sdp
       await this.#api.resource('realtime-audio', setup, {action: 'answer', source: this.#source, participant: this.#id, sdp})
       await this.#event(peer, 'connectionstatechange', () => peer.connectionState === 'connected', setup)
       setup.throwIfAborted()
@@ -98,6 +112,7 @@ export class BrowserAudio {
     // Release local capture synchronously, before attempting any network IO.
     this.#lifetime.abort()
     clearTimeout(this.#timer)
+    clearTimeout(this.#lossTimer); this.#lossTimer = undefined
     window.removeEventListener('pagehide', this.#hide)
     for (const track of this.#stream?.getTracks() ?? []) track.stop()
     this.#stream = undefined

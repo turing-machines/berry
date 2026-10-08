@@ -27,6 +27,9 @@ export type SessionAudio = Readonly<{
   capture(consume: (frame: AudioFrame) => Promise<void>, signal: AbortSignal, retainFrames?: boolean): Promise<CapturedAudio>
   write(samples: Int16Array): void
   flush(): void
+  // Join already queued local output after provider termination. This neither
+  // admits new inference nor establishes that the remote participant heard it.
+  finish?(signal: AbortSignal): Promise<Json>
   interrupt(): Promise<Json>
   failed: Promise<void>
 }>

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {setTimeout as delay} from 'node:timers/promises'
-import {cp, readFile, symlink} from 'node:fs/promises'
+import {cp, readFile, symlink, writeFile} from 'node:fs/promises'
 import {createHash} from 'node:crypto'
 import {basename, dirname, join, resolve} from 'node:path'
 import {fileURLToPath, pathToFileURL} from 'node:url'
@@ -11,8 +11,10 @@ import type {Json} from '../../machine/memory/value.ts'
 import {buildComposition} from '../../native/build.ts'
 import {packageBundle} from '../../machine/package.ts'
 import {history} from '../../tests/fixtures/client-navigation.ts'
+import {iceEndpoint} from '../../components/webrtc/ice.ts'
+import type {SecretResolver} from '../../machine/secrets.ts'
 
-export default async function run(session: DesktopSession, input: {diagnose?: boolean; nativeNode?: string; finite?: boolean} = {}) {
+export default async function run(session: DesktopSession, input: {diagnose?: boolean; nativeNode?: string; quality?: boolean; stream?: boolean; burst?: boolean; finite?: boolean; externalRelay?: string; expectedRelayAddress?: string} = {}) {
   // Chromium's documented evaluation flags are confined to this isolated launch.
   // The packaged application has no media-permission or account bypass.
   await session.close()
@@ -33,10 +35,32 @@ export default async function run(session: DesktopSession, input: {diagnose?: bo
     assert.deepEqual(original, installed, 'Captured media source must match the manifest-pinned distribution: ' + path)
     production[path] = createHash('sha256').update(installed).digest('hex')
   }
-  const {nativeDigest, windowsNativeCorrected} = await import(pathToFileURL(join(subject, 'components/webrtc/native.ts')).href)
+  for (const path of ['utils/webrtc.ts']) {
+    const original = await readFile(join(subject, path)), installed = await readFile(join(packaged, path))
+    assert.deepEqual(original, installed, 'Captured ICE source must match the pinned distribution: ' + path)
+    production[path] = createHash('sha256').update(installed).digest('hex')
+  }
+  if (input.quality) {
+    const path = 'machine/audio-attachment.ts'
+    const original = await readFile(join(subject, path)), installed = await readFile(join(packaged, path))
+    assert.deepEqual(original, installed, 'Captured attachment must match the pinned distribution')
+    production[path] = createHash('sha256').update(installed).digest('hex')
+    if (input.burst) {
+      const profile = 'components/gemini-live/models.yaml'
+      const bytes = await readFile(join(packaged, profile))
+      assert.deepEqual(await readFile(join(subject, profile)), bytes)
+      production[profile] = createHash('sha256').update(bytes).digest('hex')
+    }
+  }
+  const selectionPath = 'components/webrtc/native-selection.json'
+  const selectionBytes = await readFile(join(packaged, selectionPath)).catch(error => {if (error.code !== 'ENOENT') throw error})
+  if (selectionBytes) await writeFile(join(subject, selectionPath), selectionBytes, {flag: 'wx'})
+  const {nativeDigest, windowsNativeCorrected, nativeImplementation, verifyWebRTCNative} = await import(pathToFileURL(join(subject, 'components/webrtc/native.ts')).href)
+  verifyWebRTCNative()
+  const selection = selectionBytes ? JSON.parse(selectionBytes.toString('utf8')) : undefined
   const binary = nativeDigest(await readFile(join(packaged, 'node_modules/@roamhq/wrtc-win32-x64/wrtc.node')))
-  assert.equal(binary, windowsNativeCorrected)
-  await session.evidence.json('native-artifact', {production, binary})
+  assert.equal(binary, selection?.sha256 ?? windowsNativeCorrected)
+  await session.evidence.json('native-artifact', {production, binary, nativeImplementation, ...(selection ? {selection} : {})})
   const {clientAudioFixture, audioSources} = await import(pathToFileURL(join(subject, 'tests/fixtures/client-audio.ts')).href) as typeof import('../../tests/fixtures/client-audio.ts')
   await session.evidence.json('native-runtime', {node: process.version, dependencies: 'manifest-pinned Windows runtime', source: 'captured trial snapshot'})
   if (input.diagnose) {
@@ -68,28 +92,61 @@ export default async function run(session: DesktopSession, input: {diagnose?: bo
   const account: HostChannel = {name: 'account', read: async signal => await local.resource('account', signal) as Json,
     send: async (value, signal) => await local.resource('account', signal, value) as Json,
     async *subscribe(signal) {for await (const value of local.observe('account', signal)) yield value as Json}}
-  const f = await clientAudioFixture(async () => [account], new URL(page.url()).origin)
+  let audio: {configuration: Json; secrets: SecretResolver} | undefined
+  if (input.externalRelay) {
+    assert.ok(iceEndpoint(input.externalRelay) && typeof input.expectedRelayAddress === 'string')
+    const issuer = session.credential('BERRY_TURN_TEST_ISSUER')
+    assert.ok(issuer.length >= 32 && issuer.length <= 4096)
+    audio = {configuration: {iceServers: [{url: input.externalRelay, issuer: 'native-issuer'}], relay: true, maxSeconds: 60, maxConnections: 2,
+      client: {iceServers: [{url: input.externalRelay, secret: 'client-issuer'}], relay: true, ttlSeconds: 90}},
+    secrets: {version: 'evaluation', use: async (name, destination) => {
+      assert.ok(['native-issuer', 'client-issuer'].includes(name))
+      assert.equal(destination, name === 'native-issuer' ? 'webrtc-issuer:rtc' : 'webrtc-client:rtc')
+      return {value: issuer, version: 'isolated-windows-media'}
+    }}}
+    await session.evidence.json('turn/deployment', {url: input.externalRelay, expectedRelayAddress: input.expectedRelayAddress, managedByTrial: false})
+  }
+  const f = await clientAudioFixture(async () => [account], new URL(page.url()).origin, audio)
   try {
     await session.connectRemote(f.connection)
     await page.setViewportSize({width: 1100, height: 850})
-    await page.evaluate(() => {
+    await page.evaluate(quality => {
       const value = {captures: 0, streams: [] as MediaStream[], peers: [] as RTCPeerConnection[]}
       ;(window as any).audioEvidence = value
       const capture = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
       navigator.mediaDevices.getUserMedia = async constraints => {value.captures++; const stream = await capture(constraints); value.streams.push(stream); return stream}
       const Peer = RTCPeerConnection
-      window.RTCPeerConnection = class extends Peer {constructor(config?: RTCConfiguration) {super(config); value.peers.push(this)}}
-    })
+      window.RTCPeerConnection = class extends Peer {constructor(config?: RTCConfiguration) {
+        super(config); value.peers.push(this)
+        if (quality) this.addEventListener('track', event => {
+          const chunks: Blob[] = [], recorder = new MediaRecorder(new MediaStream([event.track]), {mimeType: 'audio/webm;codecs=opus'})
+          recorder.ondataavailable = event => chunks.push(event.data)
+          ;(window as any).qualityCapture = () => new Promise<number[]>(resolve => {
+            recorder.onstop = async () => resolve([...new Uint8Array(await new Blob(chunks).arrayBuffer())])
+            recorder.stop()
+          })
+          recorder.start()
+        })
+      }}
+    }, input.quality === true)
     const observe = () => page.evaluate(async () => {
       const value = (window as any).audioEvidence as {captures: number; streams: MediaStream[]; peers: RTCPeerConnection[]}
       const peer = value.peers.at(-1)
-      let received = 0
-      if (peer) (await peer.getStats()).forEach(report => {if (report.type === 'inbound-rtp') received += report.bytesReceived ?? 0})
+      let received = 0, candidates = null
+      if (peer) {
+        const stats = await peer.getStats()
+        stats.forEach(report => {if (report.type === 'inbound-rtp') received += report.bytesReceived ?? 0})
+        const transport = [...stats.values()].find(report => report.type === 'transport' && report.selectedCandidatePairId)
+        const pair = transport && stats.get(transport.selectedCandidatePairId)
+        if (pair) candidates = {local: stats.get(pair.localCandidateId)?.candidateType, remote: stats.get(pair.remoteCandidateId)?.candidateType,
+          localAddress: stats.get(pair.localCandidateId)?.address ?? null, remoteAddress: stats.get(pair.remoteCandidateId)?.address ?? null,
+          relayProtocol: stats.get(pair.localCandidateId)?.relayProtocol ?? null}
+      }
       return {captures: value.captures, tracks: value.streams.flatMap(stream => stream.getTracks().map(track => track.readyState)),
-        muted: value.streams[0]?.getAudioTracks()[0]?.enabled === false, peer: peer?.connectionState, received}
+        muted: value.streams[0]?.getAudioTracks()[0]?.enabled === false, peer: peer?.connectionState, received, candidates}
     })
     if (input.finite) {
-      const root = await f.machine.prepare(packageBundle(buildComposition([audioSources[1]!], 'session', [], f.grants),
+      const root = await f.machine.prepare(packageBundle(buildComposition([audioSources()[1]!], 'session', [], f.grants),
         {name: 'test/standalone-audio', version: '1'}, {session: {title: 'Standalone audio', description: 'One explicitly connected media use', entry: 'session'}}), f.grants)
       await f.machine.selectInstallation('standalone-audio', 0, root)
       const agent = (await f.api.info(session.signal)).agents.find(agent => agent.name === 'session')!
@@ -109,9 +166,39 @@ export default async function run(session: DesktopSession, input: {diagnose?: bo
     const call = f.machine.executions.flatMap(execution => execution.calls).find(call => call.target?.id === 'rtc.open_audio' && !call.outcome)!
     const connection = f.transport.resource.connection(call.id)!
     assert.ok(connection)
+    if (input.externalRelay) await session.evidence.json('turn/connected', await observe())
+    if (input.quality) {
+      const source = Int16Array.from({length: 24000 * 8}, (_, i) => Math.round(8000 * Math.sin(2 * Math.PI * 997 * i / 24000)))
+      const attachment = connection.attach({invocation: 'quality-model', sender: 'quality-sender', source: call.id, milliseconds: 10000}, session.signal)
+      try {
+        await delay(300, undefined, {signal: session.signal})
+        if (input.burst) {
+          const {geminiLiveDescriptor} = await import(pathToFileURL(join(subject, 'components/gemini-live/component.ts')).href) as typeof import('../../components/gemini-live/component.ts')
+          attachment.startOutput(geminiLiveDescriptor('gemini-live', 'conversation').output_audio!.max_buffer_samples!)
+          attachment.write(source)
+          await attachment.finishOutput()
+        } else if (input.stream) {
+          attachment.startOutput(120000)
+          for (let offset = 0; offset < source.length; offset += 2400) {
+            attachment.write(source.slice(offset, offset + 2400))
+            await delay(75, undefined, {signal: session.signal})
+          }
+          await attachment.finishOutput()
+        } else await attachment.play(source)
+        await delay(300, undefined, {signal: session.signal})
+        const recorded = await page.evaluate(async () => await (window as any).qualityCapture() as number[])
+        await session.evidence.save('quality/source.pcm', Buffer.from(source.buffer), 'application/octet-stream')
+        await session.evidence.save('quality/received.webm', Buffer.from(recorded), 'audio/webm')
+        await session.evidence.json('quality/output', {attachment: attachment.observation(), transport: connection.read()})
+      } finally {await attachment.close()}
+      await page.getByRole('button', {name: 'End audio', exact: true}).click()
+      await expect.poll(async () => !!(await f.machine.read(call.id)).outcome).toBe(true)
+      await session.evidence.json('quality/end', {browser: await observe(), outcome: (await f.machine.read(call.id)).outcome})
+      return
+    }
     let samples = 0, submitted = 0
     const reading = new AbortController()
-    const inputFrames = (async () => {try {while (!reading.signal.aborted) {
+    const inputTask = (async () => {try {while (!reading.signal.aborted) {
       const frame = await connection.receive(reading.signal); if (!frame) break; samples += frame.samples.length
     }} catch (error) {if (!reading.signal.aborted) throw error}})()
     try {
@@ -121,7 +208,7 @@ export default async function run(session: DesktopSession, input: {diagnose?: bo
         await delay(10, undefined, {signal: session.signal})
       }
       await expect.poll(() => samples).toBeGreaterThan(4800)
-    } finally {reading.abort(); await inputFrames}
+    } finally {reading.abort(); await inputTask}
     const connected = await observe()
     await session.evidence.save('audio.png', await page.screenshot(), 'image/png')
     await page.getByRole('button', {name: 'Mute microphone', exact: true}).click()
@@ -135,7 +222,8 @@ export default async function run(session: DesktopSession, input: {diagnose?: bo
     const restoredCaptures = (await observe()).captures
     if (input.finite) assert.equal(f.requests, 0, 'A finite media view requires neither a conversation nor model inference')
     await session.evidence.json('result', {capture: 'synthetic', finite: input.finite === true, requests: f.requests,
-      before, connected, samples, submitted, muted, ended, outcome, restoredCaptures})
+      before, connected, samples, submitted, muted, ended, outcome, restoredCaptures,
+      externalRelay: input.externalRelay ?? null, expectedRelayAddress: input.expectedRelayAddress ?? null})
   } finally {
     await session.evidence.save('controlled-history.bundle', f.api.export(undefined, AbortSignal.timeout(10000), {bytes: 16777216, values: 100000}), 'application/json')
     // DesktopSession captures its current API before this controlled owner ends.

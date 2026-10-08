@@ -82,11 +82,11 @@ async function peer(t: TestContext, mode = 'normal') {
         if (value.realtimeInput.audio) firstAudio.resolve()
         if (value.realtimeInput.audio && mode.startsWith('conversation')) {
           const count = record.inputs.filter(input => input.audio).length
-          if (count === 3 && mode !== 'conversation-storage') send({serverContent: {outputTranscription: {text: 'A retained answer.'}, turnComplete: true},
+          if (count === (mode === 'conversation-storage-response' ? 101 : 3) && mode !== 'conversation-storage') send({serverContent: {outputTranscription: {text: 'A retained answer.'}, turnComplete: true},
             usageMetadata: {promptTokenCount: 1275, responseTokenCount: 55, thoughtsTokenCount: 87,
               promptTokensDetails: [{modality: 'TEXT', tokenCount: 785}, {modality: 'AUDIO', tokenCount: 388}],
               responseTokensDetails: [{modality: 'AUDIO', tokenCount: 51}]}})
-          if (count === 5 && ordinal === 1 && mode !== 'conversation-storage' && mode !== 'conversation-tail') {
+          if (count === 5 && ordinal === 1 && !mode.startsWith('conversation-storage') && mode !== 'conversation-tail') {
             if (mode === 'conversation-loss') {socket.terminate(); return}
             send({sessionResumptionUpdate: {resumable: mode !== 'conversation-no-checkpoint', newHandle: mode === 'conversation-no-checkpoint' ? '' : 'private-latest-checkpoint'}})
             send({goAway: {timeLeft: '0.3s'}})
@@ -160,7 +160,7 @@ for (const mode of ['conversation', 'conversation-late-event', 'conversation-los
     if (value.event.type === 'connection' && value.event.phase === 'continuing' && mode === 'conversation-revoked') revoked = true
   }})
   const f = await fixture(t, mode, geminiLiveDescriptor('gemini-live', 'conversation'), async (scope, signal) => new AudioAttachment(scope,
-    {done: new Promise(() => {}), generation: 0, receive: async stopped => {
+    {writable: async () => {}, drain: async () => {}, done: new Promise(() => {}), generation: 0, receive: async stopped => {
       await clock.wait(2, stopped)
       const current = sequence++
       if (current === 220 && success) io.send(command('close', {type: 'close'}))
@@ -206,7 +206,7 @@ test('long input continues through a delayed Content acknowledgment and joins it
   let sequence = 0, storageWait = false, advanced = false
   const io = livePort(() => {})
   const f = await fixture(t, 'conversation-storage', geminiLiveDescriptor('gemini-live', 'conversation'), async (scope, signal) => new AudioAttachment(scope,
-    {done: new Promise(() => {}), generation: 0, receive: async stopped => {
+    {writable: async () => {}, drain: async () => {}, done: new Promise(() => {}), generation: 0, receive: async stopped => {
       await clock.wait(2, stopped)
       const current = sequence++
       if (current === 220) io.send(command('close', {type: 'close'}))
@@ -243,7 +243,7 @@ test('closing on an exact segment boundary joins the last Content admission afte
   const reported = Promise.withResolvers<void>()
   const io = livePort(value => {if (value.type === 'session.event' && value.event?.type === 'response') reported.resolve()})
   const f = await fixture(t, 'conversation-tail', geminiLiveDescriptor('gemini-live', 'conversation'), async (scope, signal) => new AudioAttachment(scope,
-    {done: new Promise(() => {}), generation: 0, receive: async stopped => {
+    {writable: async () => {}, drain: async () => {}, done: new Promise(() => {}), generation: 0, receive: async stopped => {
       if (sequence === 3) await reported.promise
       await clock.wait(2, stopped)
       const current = sequence++
@@ -272,12 +272,13 @@ test('closing on an exact segment boundary joins the last Content admission afte
   assert.equal(frames[0].sequence, 3); assert.equal(frames.at(-1).sequence, 102)
 })
 
-for (const pressure of [false, true]) test(pressure ? 'exhausted input retention stops once and preserves its original bounded tail'
-  : 'a bounded multi-second storage stall does not stop or duplicate continuous input', async t => {
+for (const mode of ['stall', 'response', 'pressure']) test(mode === 'pressure' ? 'exhausted input retention stops once and preserves its original bounded tail'
+  : `a bounded multi-second storage stall preserves continuous input${mode === 'response' ? ' while publishing a response' : ''}`, async t => {
+  const pressure = mode === 'pressure'
   let sequence = 0, delayed = false, advanced = false
   const io = livePort(() => {})
-  const f = await fixture(t, 'conversation-storage', geminiLiveDescriptor('gemini-live', 'conversation'), async (scope, signal) => new AudioAttachment(scope,
-    {done: new Promise(() => {}), generation: 0, receive: async stopped => {
+  const f = await fixture(t, mode === 'response' ? 'conversation-storage-response' : 'conversation-storage', geminiLiveDescriptor('gemini-live', 'conversation'), async (scope, signal) => new AudioAttachment(scope,
+    {writable: async () => {}, drain: async () => {}, done: new Promise(() => {}), generation: 0, receive: async stopped => {
       await clock.wait(pressure ? 1 : 5, stopped)
       const current = sequence++
       return {track: 'audio', sequence: current, epoch: 0, position: current * 480, receivedAt: current * 10,
@@ -299,7 +300,10 @@ for (const pressure of [false, true]) test(pressure ? 'exhausted input retention
   assert.equal(result.isError, pressure, JSON.stringify(result)); assert.equal(advanced, true)
   const observation = pressure ? (result.content as any).observation : (result.content as any).result.observation
   assert.ok(observation.input_retention_peak_segments >= 3 && observation.input_retention_peak_segments <= 8)
-  const values = [...f.retained.memory.closure(observation.partial.$ref)].map(ref => f.retained.memory.get(ref))
+  const responses = io.io.outputs.map(message => message.content as any).filter(value => value.type === 'session.event' && value.event?.type === 'response')
+  assert.equal(responses.length, mode === 'response' ? 1 : 0)
+  const roots = [observation.partial.$ref, ...responses.map(value => value.event.result.content.metadata.retained.$ref)]
+  const values = [...new Set(roots.flatMap(root => [...f.retained.memory.closure(root)]))].map(ref => f.retained.memory.get(ref))
   const frames = values.filter(value => typeof value === 'string' && value.startsWith('[{')).flatMap(value =>
     (JSON.parse(value as string) as any[]).filter(frame => frame.track === 'audio'))
   assert.equal(frames.length, pressure ? 900 : 700); assert.equal(new Set(frames.map(frame => frame.sequence)).size, frames.length)
@@ -313,7 +317,7 @@ for (const pressure of [false, true]) test(pressure ? 'exhausted input retention
 test('streaming admits Usage before input and plays before provider completion, without buffering either whole turn', async t => {
   let sequence = 0, writes = 0, released = 0
   const f = await fixture(t, 'stream', geminiLiveDescriptor('gemini-live', 'stream'), async (scope, signal) => new AudioAttachment(scope,
-    {done: new Promise(() => {}), generation: 0, receive: async () => {
+    {writable: async () => {}, drain: async () => {}, done: new Promise(() => {}), generation: 0, receive: async () => {
       assert.equal((await f.usage.read() as any).pending, 1)
       if (sequence === 1) await f.firstAudio
       const current = sequence++
@@ -339,7 +343,7 @@ test('streaming admits Usage before input and plays before provider completion, 
 test('a streamed input gap retains offending packets and an unknown charge after the first SDK submission', async t => {
   let sequence = 0
   const f = await fixture(t, 'normal', geminiLiveDescriptor('gemini-live', 'stream'), async (scope, signal) => new AudioAttachment(scope,
-    {done: new Promise(() => {}), generation: 0, receive: async () => {
+    {writable: async () => {}, drain: async () => {}, done: new Promise(() => {}), generation: 0, receive: async () => {
       if (sequence) await f.firstAudio
       const current = sequence++ * 2
       return {track: 'audio', sequence: current, epoch: 0, position: current * 480, receivedAt: current * 10,
@@ -366,7 +370,7 @@ for (const mode of ['live', 'live-unpriced']) test(`${mode} keeps one admitted i
   let sequence = 0, generation = 0, released = 0
   const writes: {generation: number; samples: Int16Array}[] = []
   const f = await fixture(t, mode, geminiLiveDescriptor('gemini-live', 'live'), async (scope, signal) => new AudioAttachment(scope,
-    {done: new Promise(() => {}), get generation() {return generation}, receive: async stopped => {
+    {writable: async () => {}, drain: async () => {}, done: new Promise(() => {}), get generation() {return generation}, receive: async stopped => {
       await clock.wait(10, stopped)
       assert.equal((await f.usage.read() as any).pending, 1)
       const current = sequence++
@@ -418,7 +422,7 @@ for (const mode of ['normal', 'stream-overflow']) test(`output overflow preserve
   const original = geminiLiveDescriptor('gemini-live', 'stream')
   const profile = {...original, output_audio: {...original.output_audio!, max_buffer_samples: 241}}
   const f = await fixture(t, mode, profile, async (scope, signal) => new AudioAttachment(scope,
-    {done: new Promise(() => {}), generation: 0, receive: async () => {
+    {writable: async () => {}, drain: async () => {}, done: new Promise(() => {}), generation: 0, receive: async () => {
       const current = sequence++
       return {track: 'audio', sequence: current, epoch: 0, position: current * 480, receivedAt: current * 10,
         format: {encoding: 'pcm_s16le', sampleRate: 48000, channels: 1}, samples: new Int16Array(480)}
@@ -440,7 +444,7 @@ for (const mode of ['stream-input-loss', 'cancel']) test(`${mode} joins input ac
   let sequence = 0, released = 0
   const cancel = new AbortController()
   const f = await fixture(t, mode, geminiLiveDescriptor('gemini-live', 'stream'), async (scope, signal) => new AudioAttachment(scope,
-    {done: new Promise(() => {}), generation: 0, receive: async stopped => {
+    {writable: async () => {}, drain: async () => {}, done: new Promise(() => {}), generation: 0, receive: async stopped => {
       if (sequence) await clock.wait(100, stopped)
       const current = sequence++
       return {track: 'audio', sequence: current, epoch: 0, position: current * 480, receivedAt: current * 10,
@@ -466,7 +470,7 @@ test('streaming profiles require paired bounded formats and the Usage owner befo
   const profile = geminiLiveDescriptor('gemini-live', 'stream')
   assert.deepEqual(readModelDescriptor(profile), profile)
   for (const invalid of [
-    {...profile, output_audio: {...profile.output_audio, max_buffer_samples: 120001}},
+    {...profile, output_audio: {...profile.output_audio, max_buffer_samples: 1048577}},
     {...profile, output_audio: {...profile.output_audio, max_buffer_samples: undefined}},
     {...profile, input_audio: {...profile.input_audio, delivery: undefined}},
   ]) assert.throws(() => readModelDescriptor(JSON.parse(JSON.stringify(invalid))), /bounded|profile/)
@@ -484,7 +488,7 @@ test('Gemini audio turn retains exact input, sends manual boundaries and settles
     const done = Promise.withResolvers<void>()
     const f = await fixture(t, 'normal', geminiLiveDescriptor('gemini-live', 'duplex'), async (scope, signal) => {
       scopes.push(scope)
-      return new AudioAttachment(scope, {done: done.promise, generation,
+      return new AudioAttachment(scope, {writable: async () => {}, drain: async () => {}, done: done.promise, generation,
         receive: async () => {const current = sequence++; return {track: 'audio', sequence: current, epoch: 0, position: current * 480,
           receivedAt: current * 10, format: {encoding: 'pcm_s16le', sampleRate: 48000, channels: 1}, samples: new Int16Array(480).fill(1234)}},
         write: samples => {if (refuse) return {status: 'full', generation}; writes.push(samples); return {status: 'accepted', generation}},
@@ -517,7 +521,7 @@ test('Gemini audio turn retains exact input, sends manual boundaries and settles
 test('an incomplete audio window retains its packets and refuses before provider dispatch or Usage', async t => {
   let sequence = 0
   const f = await fixture(t, 'normal', geminiLiveDescriptor('gemini-live', 'duplex'), async (scope, signal) => new AudioAttachment(scope,
-    {done: new Promise(() => {}), generation: 0,
+    {writable: async () => {}, drain: async () => {}, done: new Promise(() => {}), generation: 0,
       receive: async () => {const current = sequence++ * 2; return {track: 'audio', sequence: current, epoch: 0, position: current * 480,
         receivedAt: current * 10, format: {encoding: 'pcm_s16le', sampleRate: 48000, channels: 1}, samples: new Int16Array(480).fill(4321)}},
       write: () => {throw new Error('Unexpected playback')}, cut: async () => {throw new Error('Source already ended')}}, clock, signal, () => {}))
@@ -539,7 +543,7 @@ test('transport loss during an admitted audio turn closes the model and preserve
   let sequence = 0, released = 0
   const done = Promise.withResolvers<void>()
   const f = await fixture(t, 'audio-silence', geminiLiveDescriptor('gemini-live', 'duplex'), async (scope, signal) => new AudioAttachment(scope,
-    {done: done.promise, generation: 0,
+    {writable: async () => {}, drain: async () => {}, done: done.promise, generation: 0,
       receive: async () => {const current = sequence++; return {track: 'audio', sequence: current, epoch: 0, position: current * 480,
         receivedAt: current * 10, format: {encoding: 'pcm_s16le', sampleRate: 48000, channels: 1}, samples: new Int16Array(480)}},
       write: () => {throw new Error('Unexpected playback')}, cut: async () => ({generation: 1})}, clock, signal, () => {released++}))
@@ -633,7 +637,7 @@ test('a native live prompt borrows only parent audio and cancels its own tool wh
       const done = Promise.withResolvers<void>()
       let generation = 0
       let peerClaim: string | undefined
-      const io: RealtimeAudioConnection = {done: done.promise, get generation() {return generation},
+      const io: RealtimeAudioConnection = {writable: async () => {}, drain: async () => {}, done: done.promise, get generation() {return generation},
         get peerClaim() {return peerClaim}, claimPeer: async participant => {if (peerClaim) throw new Error('Peer already claimed'); peerClaim = participant; return {iceServers: [], iceTransportPolicy: 'all'}},
         offer: async () => ({type: 'offer', sdp: '', track: 'audio', mid: '0'}), answer: async () => {},
         receive: async cancel => {
@@ -769,6 +773,7 @@ test('the thirty-minute profile preserves all predecessor declarations and requi
   assert.deepEqual({...current, models: current.models.filter(model => model.connection !== 'gemini-live-conversation')}, prior)
   const conversation = geminiLiveDescriptor('gemini-live', 'conversation')
   assert.deepEqual(readModelDescriptor(conversation), conversation)
+  assert.equal(conversation.output_audio!.max_buffer_samples, conversation.output_audio!.max_samples, 'A bounded complete response can arrive before playback consumes it')
   for (const session of [{...conversation.session, continuation: undefined}, {...conversation.session, max_duration_ms: 1860001},
     {...conversation.session, max_responses: 257}, {...conversation.session, budget: 'guess'}, {...conversation.session, continuation: 'replay'}])
     assert.throws(() => readModelDescriptor({...conversation, session}))

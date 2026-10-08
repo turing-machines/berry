@@ -1,0 +1,16 @@
+{
+  "iceServers": [
+    {"url": "turn:62.72.5.211:3479?transport=tcp", "issuer": "BERRY_STAGING_TURN_NATIVE_ISSUER"}
+  ],
+  "relay": true,
+  "maxSeconds": 1860,
+  "taskMaxSeconds": 1860,
+  "maxConnections": 4,
+  "client": {
+    "iceServers": [
+      {"url": "turns:billing.stage.strawberry.ai:5349?transport=tcp", "secret": "BERRY_STAGING_TURN_CLIENT_ISSUER"}
+    ],
+    "relay": true,
+    "ttlSeconds": 1890
+  }
+}

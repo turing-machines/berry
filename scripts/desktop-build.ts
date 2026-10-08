@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { writeDesktopManifest } from './desktop-deploy.ts'
 import {mkdirSync, readFileSync, writeFileSync} from 'node:fs'
-import {stripTypeScriptTypes} from 'node:module'
+import {createRequire, stripTypeScriptTypes} from 'node:module'
 
 const [platform = process.platform, arch = process.arch] = process.argv.slice(2)
 const target = { win32: 'win', darwin: 'mac', linux: 'linux' }[platform]
@@ -20,7 +20,7 @@ writeFileSync('clients/desktop/generated/credentials.mjs', stripTypeScriptTypes(
 writeFileSync('clients/desktop/generated/deployment.mjs', stripTypeScriptTypes(readFileSync('clients/desktop/deployment.ts', 'utf8')))
 for (const name of ['destination', 'connection']) writeFileSync(`clients/desktop/generated/${name}.mjs`,
   stripTypeScriptTypes(readFileSync(`clients/shared/${name}.ts`, 'utf8')).replaceAll("'@berry/cloud-client/machines'", "'./cloud-machines.mjs'"))
-writeFileSync('clients/desktop/generated/cloud-machines.mjs', readFileSync('cloud/client/machines.js', 'utf8'))
+writeFileSync('clients/desktop/generated/cloud-machines.mjs', readFileSync(createRequire(import.meta.url).resolve('@berry/cloud-client/machines'), 'utf8'))
 run(['clients/desktop/node_modules/electron-builder/cli.js', '--projectDir', 'clients/desktop', `--${target}`, `--${arch}`, '--dir'])
 if (platform === 'win32') {
   const directory = `clients/desktop/release/win${arch === 'x64' ? '' : '-' + arch}-unpacked`

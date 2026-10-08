@@ -1,0 +1,10 @@
+{
+  "directory": "/opt/berry-turn-staging",
+  "public_ipv4": "62.72.5.211",
+  "listen_port": 3479,
+  "tls_port": 5349,
+  "relay_min": 50400,
+  "relay_max": 50527,
+  "tls_hostname": "billing.stage.strawberry.ai",
+  "certificate_directory": "/var/lib/docker/volumes/berry-cloud_caddydata/_data/caddy/certificates/acme-v02.api.letsencrypt.org-directory/billing.stage.strawberry.ai"
+}

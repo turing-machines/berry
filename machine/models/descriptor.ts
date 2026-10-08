@@ -17,6 +17,8 @@ type Descriptor = Readonly<{
   settings: Schema
   defaults: Readonly<Record<string, Json>>
   pricing: readonly Readonly<{ quantity: string; unit: string; currency: string; amount: string; min_prompt_tokens?: number }>[] | null
+  /** Account quota is admitted and settled by the supplying account authority. */
+  funding?: 'account-quota'
   source: string
   observed_at: string
 }>
@@ -59,13 +61,17 @@ export function readModelDescriptor(value: unknown): ModelDescriptor {
   if (!isObject(d)
     || !['generation', 'classification', 'transcription', 'embedding'].includes(d.operation)
     || Object.keys(d).some(k => !['connection', 'version', 'provider', 'id', 'operation', 'input_modalities',
-      'output_modalities', 'interaction', 'settings', 'defaults', 'pricing', 'source', 'observed_at',
+      'output_modalities', 'interaction', 'settings', 'defaults', 'pricing', 'funding', 'source', 'observed_at',
       ...(d.operation === 'generation' ? ['context_length', 'tools', 'tool_choice', 'structured_output', 'max_output_tokens', 'port', ...(d.interaction === 'session' ? ['session', 'output_audio', 'input_audio'] : [])]
         : d.operation === 'classification' ? ['context_length', 'max_input_tokens'] : d.operation === 'embedding' ? ['embedding'] : ['audio'])].includes(k))
     || ![d.connection, d.version, d.provider, d.id, d.source, d.observed_at].every(s => typeof s === 'string' && s.length > 0)
     || !['request', 'stream', 'session'].includes(d.interaction) || !Array.isArray(d.input_modalities) || !Array.isArray(d.output_modalities)
     || !d.input_modalities.length || !d.output_modalities.length
     || ![...d.input_modalities, ...d.output_modalities].every(s => typeof s === 'string' && s.length > 0)) throw new Error('Invalid model descriptor')
+  if (d.funding !== undefined && (d.funding !== 'account-quota' || d.pricing !== null
+    || d.operation === 'generation' && d.interaction === 'session' && d.session?.budget !== undefined)) {
+    throw new Error('Account quota funding requires distinct external accounting without a local monetary tariff or reservation')
+  }
   // Current finite text operations require a context window. This is not a
   // universal field imposed on every future model operation (e.g. media IO).
   if (d.operation === 'embedding') {
@@ -113,7 +119,7 @@ export function readModelDescriptor(value: unknown): ModelDescriptor {
         || audio.channels !== 1 || !Number.isSafeInteger(audio.sample_rate) || audio.sample_rate < 8000 || audio.sample_rate > 48000
         || !Number.isSafeInteger(audio.max_samples) || audio.max_samples < 1 || audio.max_samples > 2097152
         || (audio.delivery === 'stream' && (!Number.isSafeInteger(audio.max_buffer_samples)
-          || audio.max_buffer_samples! < 241 || audio.max_buffer_samples! > 120000 || d.input_audio?.delivery !== 'stream')))
+          || audio.max_buffer_samples! < 241 || audio.max_buffer_samples! > 1048576 || d.input_audio?.delivery !== 'stream')))
         throw new Error('Session audio requires a bounded PCM format and explicit streaming buffer allowance')
     } else if (d.output_audio !== undefined) throw new Error('Text sessions cannot declare audio output')
     if (d.input_modalities.includes('audio')) {

@@ -8,6 +8,8 @@ import {realtimeAudioBinding} from '../machine/realtime-audio.ts'
 import {targetOf} from '../machine/control/step.ts'
 import type {Json} from '../machine/memory/value.ts'
 import type {ComponentHost} from '../components/host.ts'
+import {nativeIce} from '../components/webrtc/ice.ts'
+import {address} from '../machine/memory/value.ts'
 
 const native = {iceServers: [], relay: false, maxSeconds: 60, maxConnections: 2}
 const client = {iceServers: [{url: 'turn:relay.example.invalid:3478?transport=udp', secret: 'issuer'}], relay: true, ttlSeconds: 120}
@@ -17,15 +19,66 @@ function component(host: ComponentHost, configuration: Json = {...native, client
     enabled: true, dependencies: {}, configuration}})
 }
 
-test('unconfigured client ICE preserves the predecessor Target except the qualified Windows native version', async () => {
+test('managed relay captures exact account policy, issues once and releases only ephemeral client credentials', async t => {
+  const enrollmentId = randomUUID(), accountId = randomUUID(), clock = new SystemClock()
+  let identity = 'controlled-account-a', issues = 0
+  const revision = address('controlled-relay-policy'), credential = 'a'.repeat(43)
+  const account = () => ({identity, origin: 'https://cloud.example', accountId, enrollmentId, credential: async () => credential})
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    assert.equal(url, 'https://cloud.example/api/device/relay')
+    assert.equal((init.headers as Record<string, string>).authorization, 'Bearer ' + credential)
+    if (init.method === 'GET') return Response.json({contract: 'berry-cloud-turn-discovery-v1', enrollmentId, accountId,
+      profiles: [{profile: 'berry-cloud-turn-v1', revision, service: 'relay', meter: address('issuance-meter'),
+        maxSeconds: 1860, expiresAt: new Date(Date.now() + 600000).toISOString()}]})
+    issues++
+    const input = JSON.parse(init.body as string), expiry = Math.ceil(Date.now() / 1000) + Number(input.seconds) + 30
+    const configuration = {iceTransportPolicy: 'relay', iceServers: [{urls: 'turn:127.0.0.1:3478?transport=udp',
+      username: `${expiry}:${'b'.repeat(43)}`, credential: 'c'.repeat(27) + '='}]}
+    return Response.json({contract: 'berry-cloud-turn-v1', enrollmentId, id: input.id, expiresAt: new Date(expiry * 1000).toISOString(),
+      native: configuration, client: configuration})
+  })
+  const host = {clock, environment: {}, accountConnection: async () => account()}
+  const owner = component(host, {...native, managedRelay: {serviceRevision: ''}})
+  t.after(() => owner.close())
+  await owner.start()
+  const original = owner.resource.identity, signal = AbortSignal.timeout(10000)
+  const connection = await owner.resource.start('managed', {seconds: 5}, signal)
+  assert.equal(issues, 1)
+  const peer = await connection.claimPeer(randomUUID(), signal)
+  assert.equal(peer.iceTransportPolicy, 'relay')
+  const retained = JSON.stringify(connection.read())
+  assert.ok(retained.includes(revision)); assert.ok(retained.includes(enrollmentId))
+  assert.ok(!retained.includes(credential)); assert.ok(!retained.includes(peer.iceServers[0]!.credential!))
+  await assert.rejects(connection.claimPeer(randomUUID(), signal), /claimed/)
+  identity = 'controlled-account-b'
+  await assert.rejects(owner.resource.start('changed', {seconds: 5}, signal), /original Berry account/)
+  assert.equal(issues, 1)
+  const replacement = component(host, {...native, managedRelay: {serviceRevision: ''}})
+  t.after(() => replacement.close()); await replacement.start()
+  assert.notEqual(replacement.resource.identity, original)
+})
+
+test('managed relay rejects manual ICE fallback and late activation after close', async t => {
+  const host = {clock: new SystemClock(), environment: {}}
+  assert.throws(() => component(host, {...native, client, managedRelay: {serviceRevision: ''}}), /cannot combine/)
+  const pending = Promise.withResolvers<Response>()
+  t.mock.method(globalThis, 'fetch', async () => pending.promise)
+  const account = {identity: 'account', origin: 'https://cloud.example', accountId: randomUUID(), enrollmentId: randomUUID(), credential: async () => 'a'.repeat(43)}
+  const owner = component({...host, accountConnection: async () => account}, {...native, managedRelay: {serviceRevision: ''}})
+  const starting = Promise.resolve(owner.start()); void starting.catch(() => {})
+  const closing = owner.close()
+  pending.resolve(Response.json({contract: 'berry-cloud-turn-discovery-v1', enrollmentId: account.enrollmentId, accountId: account.accountId, profiles: []}))
+  await assert.rejects(starting, /abort/i); await closing
+  assert.throws(() => owner.resource, /activate/)
+})
+
+test('flow-controlled playout preserves the predecessor schema while changing its implementation Target', async () => {
   const owner = new WebRTCAudioComponent({clock: new SystemClock(), environment: {}}, {id: 'rtc', version: 1,
     selection: {package: WebRTCAudioComponent.package, enabled: true, dependencies: {}, configuration: native}})
   const captured = JSON.parse(await readFile(new URL('./fixtures/webrtc-task-v3.json', import.meta.url), 'utf8'))
   const current = targetOf(realtimeAudioBinding(owner.resource))
-  if (process.platform === 'win32') {
-    assert.notEqual(current.version, captured.version, 'The corrected native implementation must not alias the defective predecessor')
-    assert.deepEqual({...current, version: captured.version}, captured)
-  } else assert.deepEqual(current, captured)
+  assert.notEqual(current.version, captured.version, 'The output implementation must not alias the timer-paced predecessor')
+  assert.deepEqual({...current, version: captured.version}, captured)
   assert.notEqual(component({clock: new SystemClock(), environment: {}}).resource.identity, owner.resource.identity)
 })
 
@@ -97,4 +150,44 @@ test('invalid relay credentials and endpoints are rejected before opening native
     [{url: 'turn:relay.example.invalid:65536', secret: 'issuer'}], [{url: 'turns:relay.example.invalid?transport=udp', secret: 'issuer'}],
     [{url: 'turn:relay.example.invalid'}], [{url: 'stun:relay.example.invalid', secret: 'issuer'}], [{url: 'stun:relay.example.invalid'}]])
     assert.throws(() => component(host, {...native, client: {...client, iceServers}}), /ICE endpoints|explicit TURN/)
+})
+
+test('native TURN issuance uses a separate grant and fresh bounded credentials for each opening', async () => {
+  const clock = new SystemClock(), reads: string[] = []
+  const host: ComponentHost = {clock, environment: {}, secrets: {version: 'test', use: async (name, destination) => {
+    reads.push(name + '/' + destination); return {value: issuer, version: 'original'}
+  }}}
+  const servers = [{url: 'turn:relay.example.invalid:3478?transport=tcp', issuer: 'native-issuer'}]
+  const before = clock.now(), first = await nativeIce(host, 'rtc', servers, 1860, new AbortController().signal)
+  const second = await nativeIce(host, 'rtc', servers, 1860, new AbortController().signal)
+  assert.deepEqual(reads, ['native-issuer/webrtc-issuer:rtc', 'native-issuer/webrtc-issuer:rtc'])
+  assert.ok(first.deadline >= before + 1860000 && first.deadline <= clock.now() + 1860000)
+  const value = first.iceServers[0]!
+  assert.equal(Number(value.username!.split(':')[0]), Math.floor((first.deadline + 30000) / 1000))
+  assert.equal(value.credential, createHmac('sha1', issuer).update(value.username!).digest('base64'))
+  assert.notEqual(value.username, second.iceServers[0]!.username)
+  assert.doesNotMatch(JSON.stringify(first), /controlled-turn-rest-issuer|native-issuer/)
+  assert.notEqual(component(host, {...native, iceServers: servers}).resource.identity,
+    component(host, {...native, iceServers: [{url: servers[0]!.url, username: 'fixed', secret: 'native-issuer'}]}).resource.identity)
+})
+
+test('native TURN rejects mixed credential modes and never widens password or client authority', async () => {
+  const host = {clock: new SystemClock(), environment: {}}
+  const url = 'turn:relay.example.invalid:3478?transport=tcp'
+  for (const server of [{url, issuer: ''}, {url, issuer: 'key', username: 'name'}, {url, issuer: 'key', secret: 'key'},
+    {url, issuer: 'key', username: 'name', secret: 'key'}, {url: 'stun:relay.example.invalid', issuer: 'key'}])
+    assert.throws(() => component(host, {...native, iceServers: [server]}), /ICE endpoints/)
+  const destinations: string[] = []
+  await assert.rejects(nativeIce({...host, secrets: {version: 'test', use: async (_, destination) => {
+    destinations.push(destination); throw new Error('Issuer grant is absent')
+  }}}, 'rtc', [{url, issuer: 'key'}], 60, new AbortController().signal), /grant is absent/)
+  assert.deepEqual(destinations, ['webrtc-issuer:rtc'])
+})
+
+test('cancellation fences delayed native issuer resolution before credential publication', async () => {
+  const pending = Promise.withResolvers<{value: string; version: string}>(), stop = new AbortController()
+  const opened = nativeIce({clock: new SystemClock(), environment: {}, secrets: {version: 'test', use: () => pending.promise}},
+    'rtc', [{url: 'turn:relay.example.invalid', issuer: 'key'}], 60, stop.signal)
+  stop.abort(); pending.resolve({value: issuer, version: 'original'})
+  await assert.rejects(opened, {name: 'AbortError'})
 })

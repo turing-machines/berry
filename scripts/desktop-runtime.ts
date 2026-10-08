@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { join, resolve } from 'node:path'
 import {buildWindowsAudio} from '../components/audio/build.ts'
 import {buildWindowsWebRTC} from '../components/webrtc/build.ts'
+import {stageSourceNative} from '../components/webrtc/native-build/install.ts'
 
 const [platform = process.platform, arch = process.arch] = process.argv.slice(2)
 if (!['win32', 'darwin', 'linux'].includes(platform) || !['x64', 'arm64'].includes(arch)) throw new Error('Unsupported desktop target')
@@ -43,17 +44,16 @@ for (const path of ['machine', 'server', 'adapters', 'components', 'native', 'ut
 }
 if (platform === 'win32') buildWindowsAudio(join(host, 'components/audio/wasapi.exe'))
 const npm = process.env.npm_execpath
-// Only the public, selected Cloud client package enters the machine distribution.
-cpSync(resolve('cloud/client'), join(host, 'cloud/client'), {recursive: true})
+// The immutable public client archive is part of the pinned npm closure.
+mkdirSync(join(host, 'vendor'), {recursive: true})
+cpSync(resolve('vendor/berry-cloud-client-0.1.0.tgz'), join(host, 'vendor/berry-cloud-client-0.1.0.tgz'))
 if (!npm) throw new Error('Build the runtime through npm run desktop:runtime')
 run(process.execPath, [npm, 'ci', '--omit=dev', '--ignore-scripts', '--no-bin-links', '--no-audit', '--no-fund', `--os=${platform}`, `--cpu=${arch}`], host)
 if (['linux-x64', 'linux-arm64', 'win32-x64', 'darwin-x64', 'darwin-arm64'].includes(`${platform}-${arch}`)
   && !existsSync(join(host, `node_modules/@roamhq/wrtc-${platform}-${arch}`))) throw new Error('The target WebRTC prebuild is missing')
-if (platform === 'win32' && arch === 'x64') buildWindowsWebRTC(join(host, 'node_modules/@roamhq/wrtc-win32-x64/wrtc.node'))
-// npm's local-package symlink is not portable to a Windows distribution.
-const cloudClient = join(host, 'node_modules/@berry/cloud-client')
-rmSync(cloudClient, {force: true})
-cpSync(join(host, 'cloud/client'), cloudClient, {recursive: true})
+const sourceNativeArchive = process.env.BERRY_WEBRTC_NATIVE_ARCHIVE
+if (sourceNativeArchive) stageSourceNative(host, platform, arch, resolve(sourceNativeArchive))
+else if (platform === 'win32' && arch === 'x64') buildWindowsWebRTC(join(host, 'node_modules/@roamhq/wrtc-win32-x64/wrtc.node'))
 // PTY is a native host facility. Windows/macOS ship pinned N-API prebuilds;
 // Linux builds this one reviewed dependency for its actual target ABI.
 if (platform === 'linux') {

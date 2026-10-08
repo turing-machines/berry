@@ -342,7 +342,7 @@ models:
       encoding: pcm_s16le
       max_samples: 1048576
       sample_rate: 24000
-      max_buffer_samples: 120000
+      max_buffer_samples: 1048576
     output_modalities:
       - audio
     port:

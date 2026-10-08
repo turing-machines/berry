@@ -9,9 +9,11 @@ import {isObject} from '../utils/object.ts'
 
 const namespace = 'model-usage'
 type Totals = {usd: string; completed: number; unpriced: number; outstanding: number; since: number;
-  provisional_usd?: string; reserved_usd?: string; covered?: number}
+  provisional_usd?: string; reserved_usd?: string; covered?: number;
+  account_quota_completed?: number; account_quota_outstanding?: number}
 type Receipt = {connection: string; descriptor: string; threshold: string | null; cost: Cost | null;
   pricing: {rates: ModelDescriptor['pricing']; source: string; observed_at: string};
+  funding?: 'account-quota';
   reservation?: {usd: string; valid: boolean};
   observations?: readonly Readonly<{id: string; evidence: Json; cost: Cost; provisional_usd?: string}>[]}
 
@@ -21,7 +23,7 @@ export class Usage implements ModelAccounting {
   readonly #state: State
   readonly #budget: string | null
   readonly #since: number
-  readonly #active = new Map<string, boolean>()
+  readonly #active = new Map<string, {uncertain: boolean; funding?: 'account-quota'}>()
   readonly #covered = new Set<string>()
   #tail: Promise<unknown> = Promise.resolve()
 
@@ -37,10 +39,12 @@ export class Usage implements ModelAccounting {
       const unknown = this.#unknown(totals.value)
       return {...totals.value, pending: this.#active.size, unknown, budget_usd: this.#budget,
         uncovered: this.#uncovered(totals.value), budget_estimate_usd: this.#estimate(totals.value),
+        account_quota_unknown: this.#accountUnknown(totals.value),
         basis: 'catalog_estimate', currency: 'USD',
         stopped: !this.#allowed(totals.value),
+        stopped_scope: 'local-monetary-dispatch',
         scope: 'Model dispatches recorded since the accounting revision in this machine generation. Earlier history is not included.',
-        policy: 'Stops new dispatches at the estimated threshold or after an uncovered unknown charge. Explicit conservative session profiles hold a catalog capacity reservation and retain provisional amounts separately from reported estimates. Loss remains uncovered. In-flight work may exceed the threshold. This is not an invoice or a hard spending cap.'}
+        policy: 'The USD threshold stops locally rated monetary dispatches after its estimated limit or uncovered unknown charge. Explicit account-quota models retain separate external accounting, never zero cost; their supplying account admits and settles quota. Conservative sessions hold catalog capacity reservations and retain provisional amounts separately. Loss remains unknown. In-flight work may exceed the threshold. This is not an invoice or a hard spending cap.'}
     })
   }
 
@@ -48,6 +52,11 @@ export class Usage implements ModelAccounting {
     // Capture methods now, like ModelCatalog: later mutation cannot replace an
     // accepted operation behind its descriptor identity.
     const execute = operation.execute.bind(operation), recover = operation.recover?.bind(operation)
+    const funded = descriptor.funding === 'account-quota'
+    if (descriptor.funding !== undefined && (!funded || descriptor.pricing !== null
+      || descriptor.operation === 'generation' && descriptor.interaction === 'session' && descriptor.session.budget)) {
+      throw new Error('Account quota funding cannot replace a local tariff or conservative monetary reservation')
+    }
     return {...operation, execute: async (args, call) => {
       const refused = await this.#serial(async () => {
         call.signal.throwIfAborted()
@@ -59,16 +68,18 @@ export class Usage implements ModelAccounting {
         if (descriptor.operation === 'generation' && descriptor.interaction === 'session' && descriptor.session.budget && reserve === undefined)
           return this.#refusal('This session requires supported original catalog tariffs and capacities for conservative budget admission')
         const estimated = addUSD(this.#estimate(totals.value), reserve ?? '0')
-        if (!this.#allowed(totals.value) || this.#budget !== null && !atLeastUSD(this.#budget, estimated))
+        if (!funded && (!this.#allowed(totals.value) || this.#budget !== null && !atLeastUSD(this.#budget, estimated)))
           return this.#refusal(`Model dispatch stopped before input: reported estimate USD ${totals.value.usd}, budget exposure including this reservation USD ${estimated}, threshold USD ${this.#budget}, unknown charges ${unknown}, uncovered ${this.#uncovered(totals.value)}. Inspect the original usage receipts and host budget before admitting new work.`)
         await this.#state.setBatch([
           {namespace, key: 'total', version: totals.version, value: {...totals.value, outstanding: totals.value.outstanding + 1,
+            ...(funded ? {account_quota_outstanding: (totals.value.account_quota_outstanding ?? 0) + 1} : {}),
             ...(reserve !== undefined ? {reserved_usd: addUSD(totals.value.reserved_usd ?? '0', reserve)} : {})}},
           {namespace, key: address(call.id), version: 0, value: {connection: descriptor.connection, descriptor: address(descriptor),
             pricing: {rates: descriptor.pricing, source: descriptor.source, observed_at: descriptor.observed_at}, threshold: this.#budget, cost: null,
+            ...(funded ? {funding: 'account-quota'} : {}),
             ...(scope ? {response: scope} : {}), ...(reserve !== undefined ? {reservation: {usd: reserve, valid: true}} : {})}},
         ], call.signal)
-        this.#active.set(call.id, false)
+        this.#active.set(call.id, {uncertain: false, ...(funded ? {funding: 'account-quota' as const} : {})})
         return undefined
       })
       if (refused) return refused
@@ -110,13 +121,13 @@ export class Usage implements ModelAccounting {
           {namespace, key: address(call), version: held.version, value: {...receipt, ...(reservation ? {reservation} : {}),
             observations: [...observations, {id, evidence: result.content, cost, ...(provision !== undefined ? {provisional_usd: provision} : {})}]}},
         ])
-        if (cost.usd === null) this.#active.set(call, true)
+        if (cost.usd === null) this.#active.get(call)!.uncertain = true
         if (reservation?.valid) this.#covered.add(call)
         else this.#covered.delete(call)
-        if (reservation && !reservation.valid) {this.#active.set(call, true); return false}
+        if (reservation && !reservation.valid) {this.#active.get(call)!.uncertain = true; return false}
       }
       const totals = await this.#totals()
-      return receipt.reservation?.valid !== false && this.#allowed(totals.value)
+      return receipt.funding === 'account-quota' || receipt.reservation?.valid !== false && this.#allowed(totals.value)
     })
   }
 
@@ -124,11 +135,14 @@ export class Usage implements ModelAccounting {
     await this.#serial(async () => {
       const held = await this.#state.get(namespace, address(id)), receipt = held.value as Receipt
       if (!receipt || receipt.connection !== descriptor.connection) throw new Error('Model result has no matching dispatch receipt')
+      if (receipt.funding !== descriptor.funding) throw new Error('Model recovery cannot change original dispatch funding')
       if (receipt.cost !== null) return
       // Recovery settles the original dispatch at its retained tariff. A later
       // observation cannot reprice work or create another accounting receipt.
       const continuous = descriptor.operation === 'generation' && descriptor.interaction === 'session' && descriptor.session.metering === 'session'
-      const cost = continuous ? {usd: null, reason: 'Observed response charges are retained individually; continuous input outside those reported responses has no complete provider receipt'} as const
+      const funded = receipt.funding === 'account-quota'
+      const cost = funded ? modelCost({...descriptor, pricing: receipt.pricing.rates, funding: 'account-quota'}, undefined)
+        : continuous ? {usd: null, reason: 'Observed response charges are retained individually; continuous input outside those reported responses has no complete provider receipt'} as const
         : receipt.pricing ? modelCost({...descriptor, pricing: receipt.pricing.rates}, isObject(result.content) ? result.content.usage : undefined)
         : {usd: null, reason: 'The original dispatch has no retained price observation'} as const
       const totals = await this.#totals()
@@ -137,6 +151,8 @@ export class Usage implements ModelAccounting {
       await this.#state.setBatch([
         {namespace, key: 'total', version: totals.version, value: {...totals.value,
           usd: addUSD(totals.value.usd, cost.usd ?? '0'), completed: totals.value.completed + 1,
+          ...(funded ? {account_quota_completed: (totals.value.account_quota_completed ?? 0) + 1,
+            account_quota_outstanding: (totals.value.account_quota_outstanding ?? 0) - 1} : {}),
           ...(reserved ? {reserved_usd: subtractUSD(totals.value.reserved_usd ?? '0', reserved.usd),
             provisional_usd: addUSD(totals.value.provisional_usd ?? '0', reserved.usd),
             covered: (totals.value.covered ?? 0) + (covered ? 1 : 0)} : {}),
@@ -152,10 +168,15 @@ export class Usage implements ModelAccounting {
   }
 
   #unknown(totals: Totals): number {
-    return totals.unpriced + totals.outstanding - [...this.#active.values()].filter(uncertain => !uncertain).length
+    return totals.unpriced + totals.outstanding - [...this.#active.values()].filter(item => !item.uncertain).length
+  }
+  #accountUnknown(totals: Totals): number {
+    return (totals.account_quota_completed ?? 0) + (totals.account_quota_outstanding ?? 0)
+      - [...this.#active.values()].filter(item => item.funding === 'account-quota' && !item.uncertain).length
   }
   #uncovered(totals: Totals): number {
-    return this.#unknown(totals) - (totals.covered ?? 0) - [...this.#covered].filter(id => this.#active.get(id) === true).length
+    return this.#unknown(totals) - this.#accountUnknown(totals) - (totals.covered ?? 0)
+      - [...this.#covered].filter(id => this.#active.get(id)?.uncertain === true).length
   }
   #estimate(totals: Totals): string {return addUSD(addUSD(totals.usd, totals.provisional_usd ?? '0'), totals.reserved_usd ?? '0')}
   #allowed(totals: Totals): boolean {

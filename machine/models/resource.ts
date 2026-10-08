@@ -108,7 +108,7 @@ export abstract class SessionResource extends ModelResource<SessionDescriptor> {
   abstract prepare(input: SessionInput, settings: Readonly<Record<string, Json>>): Json
   // Open establishes context, with no billable input processing or inference.
   // The returned use owns the connection and joined cleanup, not another registry.
-  abstract open(args: unknown, signal: AbortSignal): Promise<ModelSession>
+  abstract open(args: unknown, signal: AbortSignal, context?: Readonly<{callId: string}>): Promise<ModelSession>
 }
 const sessionInterfaces = Object.freeze([Object.freeze({name: 'berry.model-session', version: 1})])
 

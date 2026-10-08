@@ -2,8 +2,48 @@ import {createHmac, randomBytes} from 'node:crypto'
 import type {ComponentHost} from '../host.ts'
 import type {PeerConfiguration} from '../../machine/realtime-audio.ts'
 import {ServiceRefusal} from '../../machine/services.ts'
+import type {IceServer} from './protocol.ts'
 
 export type ClientIce = Readonly<{iceServers: readonly Readonly<{url: string; secret?: string}>[]; relay: boolean; ttlSeconds: number}>
+export type NativeIce = Readonly<{url: string; username?: string; secret?: string; issuer?: string}>
+
+async function turnIssuer(host: ComponentHost, name: string, destination: string): Promise<string> {
+  if (!host.secrets) throw new ServiceRefusal('TURN issuance requires its configured custody resolver')
+  const credential = await host.secrets.use(name, destination)
+  if (Buffer.byteLength(credential.value) < 32 || Buffer.byteLength(credential.value) > 4096)
+    throw new ServiceRefusal('TURN authorization secret must contain 32 to 4096 bytes')
+  return credential.value
+}
+
+function issue(issuer: string, expiry: number): {username: string; credential: string} {
+  const username = `${expiry}:${randomBytes(18).toString('base64url')}`
+  return {username, credential: createHmac('sha1', issuer).update(username).digest('base64')}
+}
+
+// Resolve the selected authority once per opening, before allocating the native
+// use. Password and issuer custody have distinct grants; neither implies the other.
+export async function nativeIce(host: ComponentHost, component: string, servers: readonly NativeIce[],
+  seconds: number, signal: AbortSignal): Promise<{iceServers: IceServer[]; deadline: number}> {
+  signal.throwIfAborted()
+  const passwords = new Map<string, string>(), issuers = new Map<string, string>()
+  for (const server of servers) {
+    if (server.secret && !passwords.has(server.secret)) {
+      if (!host.secrets) throw new ServiceRefusal('TURN requires the configured credential resolver')
+      const credential = await host.secrets.use(server.secret, 'webrtc:' + component)
+      if (!credential.value || credential.value.length > 4096) throw new ServiceRefusal('TURN credential is empty or exceeds its bound')
+      passwords.set(server.secret, credential.value)
+    }
+    if (server.issuer && !issuers.has(server.issuer))
+      issuers.set(server.issuer, await turnIssuer(host, server.issuer, 'webrtc-issuer:' + component))
+    signal.throwIfAborted()
+  }
+  const deadline = host.clock.now() + seconds * 1000
+  const expiry = Math.floor((deadline + 30000) / 1000)
+  return {deadline, iceServers: servers.map(server => server.issuer
+    ? {urls: server.url, ...issue(issuers.get(server.issuer)!, expiry)}
+    : server.secret ? {urls: server.url, username: server.username!, credential: passwords.get(server.secret)!}
+      : {urls: server.url})}
+}
 
 // RFC 7064/7065 endpoint spelling; credentials belong in custody, never URLs.
 export function iceEndpoint(url: string): boolean {
@@ -20,11 +60,7 @@ export async function clientIce(host: ComponentHost, component: string, profile:
   if (!profile) return {iceServers: [], iceTransportPolicy: 'all'}
   const secrets = new Map<string, string>()
   for (const server of profile.iceServers) if (server.secret && !secrets.has(server.secret)) {
-    if (!host.secrets) throw new ServiceRefusal('Client TURN requires its configured custody resolver')
-    const credential = await host.secrets.use(server.secret, 'webrtc-client:' + component)
-    if (Buffer.byteLength(credential.value) < 32 || Buffer.byteLength(credential.value) > 4096)
-      throw new ServiceRefusal('Client TURN authorization secret must contain 32 to 4096 bytes')
-    secrets.set(server.secret, credential.value)
+    secrets.set(server.secret, await turnIssuer(host, server.secret, 'webrtc-client:' + component))
   }
   signal.throwIfAborted()
   const now = host.clock.now()

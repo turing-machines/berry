@@ -16,7 +16,7 @@ function fixture(t: TestContext) {
   class Peer extends EventTarget {
     connectionState = 'new'
     iceGatheringState = 'complete'
-    localDescription = {sdp: 'controlled-answer'}
+    localDescription = {sdp: 'controlled-answer\r\na=candidate:1 1 udp 1 192.0.2.1 50000 typ host\r\n'}
     ontrack: ((event: any) => void) | undefined
     constructor() {super(); peers.push(this)}
     addTrack() {}
@@ -125,4 +125,62 @@ test('expired issued credentials release the claimed original use before microph
   assert.deepEqual(f.calls, ['claim', 'close'])
   assert.equal(f.peers.length, 0)
   assert.equal(f.audio.state.remote, 'admitted')
+})
+
+test('transient ICE loss keeps one original peer while repeated loss cannot extend the five-second bound', async t => {
+  t.mock.timers.enable({apis: ['setTimeout']})
+  const f = fixture(t); f.capture.resolve(f.stream)
+  const starting = f.audio.start()
+  for (let index = 0; index < 50 && !f.calls.includes('answer'); index++) await Promise.resolve()
+  assert.ok(f.calls.includes('answer'))
+  const peer = f.peers[0]!, change = (state: string) => {peer.connectionState = state; peer.dispatchEvent(new Event('connectionstatechange'))}
+  change('connected'); await starting
+  f.audio.mute(true)
+  change('disconnected'); t.mock.timers.tick(4000)
+  assert.equal(f.audio.state.phase, 'connected'); assert.equal(f.input.readyState, 'live')
+  change('connected'); t.mock.timers.tick(5000)
+  assert.equal(f.input.enabled, false, 'Transport recovery must preserve the user\'s mute choice')
+  assert.equal(f.audio.state.message, 'Audio connected.')
+  change('disconnected'); t.mock.timers.tick(4000); change('disconnected'); t.mock.timers.tick(1000)
+  assert.equal(f.audio.state.phase, 'ended'); assert.equal(f.input.readyState, 'ended')
+  await f.audio.close()
+  assert.deepEqual(f.calls, ['claim', 'capture', 'offer', 'answer', 'connected', 'close'])
+  assert.equal(f.peers.length, 1)
+})
+
+test('terminal failure and explicit close release immediately during ICE grace and fence late recovery', async t => {
+  for (const terminal of ['failed', 'close']) {
+    const f = fixture(t); f.capture.resolve(f.stream)
+    const starting = f.audio.start()
+    await until(() => f.calls.includes('answer'))
+    const peer = f.peers[0]!, change = (state: string) => {peer.connectionState = state; peer.dispatchEvent(new Event('connectionstatechange'))}
+    change('connected'); await starting
+    change('disconnected')
+    if (terminal === 'close') await f.audio.close(); else change('failed')
+    assert.equal(f.input.readyState, 'ended')
+    change('connected')
+    assert.equal(f.audio.state.phase, 'ended')
+    assert.equal(f.calls.filter(value => value === 'capture').length, 1)
+    await f.audio.close()
+  }
+})
+
+test('a delayed recovery event cannot outrun an expired monotonic ICE deadline', async t => {
+  t.mock.timers.enable({apis: ['setTimeout']})
+  let now = 100
+  t.mock.method(performance, 'now', () => now)
+  const f = fixture(t); f.capture.resolve(f.stream)
+  const starting = f.audio.start()
+  for (let index = 0; index < 50 && !f.calls.includes('answer'); index++) await Promise.resolve()
+  assert.ok(f.calls.includes('answer'))
+  const peer = f.peers[0]!, change = (state: string) => {peer.connectionState = state; peer.dispatchEvent(new Event('connectionstatechange'))}
+  change('connected'); await starting
+  change('disconnected')
+  // The clock advances while the timer callback remains delayed by the host.
+  now += 5000
+  change('connected')
+  assert.equal(f.audio.state.phase, 'ended'); assert.equal(f.input.readyState, 'ended')
+  assert.match(f.audio.state.message, /after its five-second allowance/)
+  await f.audio.close()
+  assert.deepEqual(f.calls, ['claim', 'capture', 'offer', 'answer', 'connected', 'close'])
 })

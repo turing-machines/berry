@@ -26,6 +26,7 @@ export type ModelSelection = Readonly<{
   select?: Readonly<{
     operation: ModelDescriptor['operation']
     interaction?: ModelDescriptor['interaction']
+    funding?: 'account-quota'
     session?: Readonly<{trigger: SessionDescriptor['session']['trigger']}>
     input_modalities?: readonly string[]
     output_modalities?: readonly string[]
@@ -193,6 +194,7 @@ export class ModelCatalog {
       if (select) {
         if (select.operation !== d.operation) reasons.push('operation does not match')
         if (select.interaction !== undefined && select.interaction !== d.interaction) reasons.push('interaction does not match')
+        if (select.funding !== undefined && select.funding !== d.funding) reasons.push('funding does not match')
         if (select.session && (d.interaction !== 'session' || !('session' in d) || select.session.trigger !== d.session.trigger)) reasons.push('session trigger does not match')
         if (select.input_modalities?.some(m => !d.input_modalities.includes(m))) reasons.push('input modalities do not match')
         if (select.output_modalities?.some(m => !d.output_modalities.includes(m))) reasons.push('output modalities do not match')
@@ -225,7 +227,7 @@ export class ModelCatalog {
   }
 }
 
-export const modelSelectionFields = Object.freeze(['operation', 'interaction', 'input_modalities', 'output_modalities', 'supported_parameters', 'tool_choice', 'context_length', 'session'])
+export const modelSelectionFields = Object.freeze(['operation', 'interaction', 'input_modalities', 'output_modalities', 'supported_parameters', 'tool_choice', 'context_length', 'session', 'funding'])
 export const textModelOperations = Object.freeze(['generation', 'classification'])
 export const modelOperations = Object.freeze([...textModelOperations, 'transcription', 'embedding'])
 export const modelInteractions = Object.freeze(['request', 'stream', 'session'])
@@ -243,6 +245,7 @@ export function validateSelection(value: ModelSelection): void {
       + 'Only settings declared by the model catalog belong alongside select, not inside it. Catalog metadata is not a model setting.')
     const operations = modelOperations
     if (!operations.includes(s.operation)) throw new Error(`model.select.operation: expected one of: ${operations.join(', ')}`)
+    if (s.funding !== undefined && s.funding !== 'account-quota') throw new Error('Unsupported model funding requirement')
     if (s.interaction !== undefined && !modelInteractions.includes(s.interaction)) throw new Error('Invalid interaction requirement')
     if (s.session !== undefined && (s.interaction !== 'session' || s.operation !== 'generation' || !isObject(s.session)
       || !hasKeys(s.session, ['trigger']) || !['explicit', 'voice_activity'].includes(s.session.trigger)))

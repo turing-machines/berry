@@ -13,7 +13,7 @@ const frame = (sequence: number): AudioFrame => ({track: 'audio', sequence, epoc
 function fixture(frames = [frame(0), frame(1)]) {
   const writes: Int16Array[] = [], done = Promise.withResolvers<void>()
   let generation = 0, released = false
-  const io: AudioIO = {done: done.promise, get generation() {return generation}, receive: async () => frames.shift(),
+  const io: AudioIO = {writable: async () => {}, drain: async () => {}, done: done.promise, get generation() {return generation}, receive: async () => frames.shift(),
     write: (samples, expected) => {if (expected !== generation) return {status: 'stale', generation}; writes.push(samples); return {status: 'accepted', generation}},
     cut: async () => ({generation: ++generation})}
   const clock = {now: () => 0, wait: (ms: number, signal?: AbortSignal) => ms === 10 ? Promise.resolve() : new SystemClock().wait(ms, signal)}
@@ -63,6 +63,39 @@ test('streaming conversion preserves interpolation across arbitrary provider chu
   await expected.attachment.close(); await streamed.attachment.close()
 })
 
+test('output waits for transport credits and final local release without a second pacing clock', async () => {
+  const f = fixture(), credit = Promise.withResolvers<void>(), drained = Promise.withResolvers<void>()
+  let credits = 0, finished = false, draining = false
+  f.io.writable = async () => {if (++credits === 2) await credit.promise}
+  f.io.drain = async () => {draining = true; await drained.promise}
+  const playing = f.attachment.play(new Int16Array(480).fill(123)).then(() => {finished = true})
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(f.writes.length, 1); assert.equal(finished, false); assert.equal(draining, false)
+  credit.resolve()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(f.writes.length, 2); assert.equal(draining, true); assert.equal(finished, false)
+  drained.resolve(); await playing
+  assert.equal(finished, true)
+  await f.attachment.close()
+})
+
+test('interruption while waiting for output credit cannot submit discarded samples under the new generation', async () => {
+  const f = fixture(), waiting = Promise.withResolvers<void>(), ready = Promise.withResolvers<void>()
+  let first = true
+  f.io.writable = async () => {if (first) {first = false; ready.resolve(); await waiting.promise}}
+  f.attachment.startOutput(2400)
+  f.attachment.write(new Int16Array(960).fill(111))
+  await ready.promise
+  await f.attachment.interruptOutput()
+  f.attachment.write(new Int16Array(240).fill(222))
+  waiting.resolve()
+  await f.attachment.finishOutput()
+  assert.equal(f.writes.length, 1)
+  assert.ok(f.writes[0]!.every(sample => sample === 222))
+  assert.equal((f.attachment.observation() as any).output_discarded_samples, 960)
+  await f.attachment.close()
+})
+
 test('streaming output pressure is terminal and close wakes an idle renderer', async () => {
   const f = fixture()
   f.attachment.startOutput(480)
@@ -75,6 +108,25 @@ test('streaming output pressure is terminal and close wakes an idle renderer', a
   idle.attachment.startOutput(480)
   await idle.attachment.close()
   assert.equal(idle.released(), true)
+})
+
+test('a complete bounded speech burst may exceed five seconds while transport readiness is pending', async () => {
+  const f = fixture(), ready = Promise.withResolvers<void>()
+  f.io.writable = () => ready.promise
+  f.attachment.startOutput(1048576)
+  // Eight seconds arrives before the output owner releases any credit.
+  const source = new Int16Array(192000).fill(123)
+  for (let offset = 0; offset < source.length; offset += 24000) f.attachment.write(source.slice(offset, offset + 24000))
+  assert.equal((f.attachment.observation() as any).output_error, null)
+  assert.equal((f.attachment.observation() as any).output_pending_samples, source.length)
+  ready.resolve()
+  await f.attachment.finishOutput()
+  assert.equal(f.writes.length, 800)
+  assert.ok(f.writes.every(frame => frame.every(sample => sample === 123)))
+  await f.attachment.close()
+  const bounded = fixture()
+  assert.throws(() => bounded.attachment.startOutput(1048577), /allowance/)
+  await bounded.attachment.close()
 })
 
 test('turn boundaries flush their own tails and interruption fences queued audio without ending input', async () => {

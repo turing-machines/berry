@@ -1,0 +1,15 @@
+[Unit]
+Description=Refresh the staging TURN certificate from its existing Caddy owner
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/berry-turn-staging/provision.py refresh-certificate /opt/berry-turn-staging/staging.json
+TimeoutStartSec=60
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/opt/berry-turn-staging

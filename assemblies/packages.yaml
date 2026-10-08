@@ -48,6 +48,8 @@
   module: ../components/gemini-live/component.ts#GeminiLiveComponent
 - package: berry/gemini-call@1
   manifest: ../bundles/gemini-call/manifest.yaml
+- package: berry/cloud-call@1
+  manifest: ../bundles/cloud-call/manifest.yaml
 - package: berry/recall@2
   manifest: ../bundles/recall/manifest.yaml
 - package: berry/recall-semantic@2
