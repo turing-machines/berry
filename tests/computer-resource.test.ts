@@ -9,9 +9,10 @@ import {Component, ComponentScope} from '../machine/component.ts'
 import {LocalComputerResource} from '../components/computer/resource.ts'
 import {LocalComputerComponent} from '../components/computer/component.ts'
 import {DockerSandboxResource} from '../components/sandbox/resource.ts'
+import {DockerSandboxComponent} from '../components/sandbox/component.ts'
+import {address} from '../machine/memory/value.ts'
 import {Workspace} from '../adapters/workspace/workspace.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
-import {address} from '../machine/memory/value.ts'
 
 const clock = new SystemClock()
 const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP'].flatMap(name => process.env[name] ? [[name, process.env[name]!]] : []))
@@ -35,6 +36,25 @@ test('explicit environment selection is captured before waits and applies to dir
   const predecessor = await resource.start({command: process.execPath, args: ['-e', 'process.stdout.write(String(!!process.env.BERRY_PRIVATE_SENTINEL))'], cwd: directory, timeout: 10000, bytes: 1024})
   await predecessor.done; assert.equal((await predecessor.read()).stdout, 'true')
   await assert.rejects(resource.start({command: process.execPath, cwd: directory, timeout: 1000, bytes: 1024, inheritEnvironment: ['A', 'A']}), /distinct variable/)
+})
+
+test('sandbox normalization preserves accepted identity and the computer host ceiling', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-sandbox-contract-'))
+  t.after(() => rm(directory, {recursive: true, force: true}))
+  const image = 'sha256:' + 'a'.repeat(64)
+  const configuration = {memoryMB: 512, cpus: 1, pids: 64, temporaryMB: 64, fileMB: 64, processes: 4, image}
+  const sandbox = new DockerSandboxComponent({environment: {}, workspace: {root: directory}},
+    {id: 'sandbox', version: 1, selection: {package: DockerSandboxComponent.package, enabled: true, dependencies: {}, configuration: {image}}})
+  const dependencies = new Map([['docker-process-sandbox-v1', sandbox]])
+  const resource = sandbox.resource
+  assert.deepEqual(resource.configuration, configuration)
+  assert.equal(resource.identity, address({component: 'sandbox', configuration, workspace: directory, environment: {}}))
+  assert.equal(resource.version, address({implementation: 'docker-sandbox-v2', resource: resource.identity}))
+  const installed = {id: 'computer', version: 0, selection: null}
+  for (const required of [{image}, configuration])
+    assert.doesNotThrow(() => new LocalComputerComponent({environment: {}, clock, sandbox: required}, installed, dependencies))
+  assert.throws(() => new LocalComputerComponent({environment: {}, clock, sandbox: {...configuration, processes: 1}}, installed, dependencies), /retain the sandbox constraints/)
+  assert.throws(() => new LocalComputerComponent({environment: {}, clock, sandbox: {image}}, installed), /retain the sandbox constraints/)
 })
 
 test('computer resources pin the supplying installation, execution environment, workspace and durable owner scope', async t => {
@@ -105,7 +125,6 @@ test('sandbox resources capture one daemon scope and keep capacity with the conc
   assert.deepEqual(resource.interfaces, [{name: 'berry.local-process-sandbox', version: 1}])
   source.DOCKER_CONTEXT = 'replacement'; configuration.processes = 8
   assert.equal(resource.configuration.processes, 1)
-  assert.equal(resource.ownerConfiguration.environment.DOCKER_CONTEXT, 'local')
   const same = new DockerSandboxResource('isolation', {...configuration, processes: 1}, {workspace, environment: {...source, DOCKER_CONTEXT: 'local'}})
   assert.equal(same.identity, resource.identity); assert.equal(same.version, resource.version)
   const replacement = new DockerSandboxResource('isolation', resource.configuration, {workspace, environment: source})

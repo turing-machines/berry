@@ -13,8 +13,10 @@ export class ControlledDocker extends DockerClient {
   missingStartReply = true
   missingRemoveReply = false
   objectAbsent = false
+  selectedEndpoint = 'unix:///controlled-docker.sock'
   constructor(environment: Readonly<Record<string, string>> = {}) {super(environment)}
   override async local() {}
+  override get endpoint() {return this.selectedEndpoint}
   override async run(args: readonly string[], signal?: AbortSignal): Promise<string> {
     if (args[0] === 'info') return JSON.stringify({OSType: 'linux', MemoryLimit: true, PidsLimit: true, CpuCfsQuota: true})
     if (args[0] === 'image' && args[1] === 'inspect') {

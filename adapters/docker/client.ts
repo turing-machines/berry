@@ -14,23 +14,49 @@ export class DockerFailure extends Error {
 export class DockerClient {
   readonly version: string
   readonly #environment: Readonly<Record<string, string>>
-  constructor(environment: Readonly<Record<string, string>>) {
+  #selected: Readonly<Record<string, string>> | undefined
+  #opening: Promise<void> | undefined
+  constructor(environment: Readonly<Record<string, string>>, endpoint?: string) {
     this.#environment = Object.freeze({...environment})
     this.version = address({implementation: 'docker-cli-v1', environment})
+    if (endpoint !== undefined) this.#select(endpoint)
   }
-  run(args: readonly string[], signal?: AbortSignal, timeout = 15000): Promise<string> {
+  // Preserve the selected route across commands, including an attached CLI in
+  // a separate process. A context name is mutable and is not a daemon identity.
+  get endpoint(): string {
+    if (!this.#selected) throw new Error('Docker endpoint has not been selected')
+    return this.#selected.DOCKER_HOST!
+  }
+  get launchEnvironment(): Readonly<Record<string, string>> {
+    if (!this.#selected) throw new Error('Docker endpoint has not been selected')
+    return this.#selected
+  }
+  async run(args: readonly string[], signal?: AbortSignal, timeout = 15000): Promise<string> {
+    await this.local(signal)
+    return this.#run(args, this.launchEnvironment, signal, timeout)
+  }
+  #run(args: readonly string[], environment: Readonly<Record<string, string>>, signal?: AbortSignal, timeout = 15000): Promise<string> {
     return new Promise((resolve, reject) => {
-      execFile('docker', [...args], {env: this.#environment, timeout, signal, maxBuffer: 1048576, windowsHide: true}, (error, stdout, stderr) => {
+      execFile('docker', [...args], {env: environment, timeout, signal, maxBuffer: 1048576, windowsHide: true}, (error, stdout, stderr) => {
         if (!error) resolve(stdout)
         else reject(new DockerFailure(args[0] ?? 'request', error.killed ? 'deadline or cancellation' : String(error.code ?? 'unknown'), stderr))
       })
     })
   }
   async local(signal?: AbortSignal): Promise<void> {
-    const environment = this.#environment
-    const endpoint = !environment.DOCKER_CONTEXT && environment.DOCKER_HOST ? environment.DOCKER_HOST
-      : JSON.parse(await this.run(['context', 'inspect', ...(environment.DOCKER_CONTEXT ? [environment.DOCKER_CONTEXT] : []), '--format', '{{json .Endpoints.docker.Host}}'], signal)) as string
-    if (typeof endpoint !== 'string' || !/^(unix:\/\/\/|npipe:\/\/)/.test(endpoint)) throw new Error('Docker requires an explicitly configured local endpoint')
+    signal?.throwIfAborted()
+    if (!this.#selected) await (this.#opening ??= (async () => {
+      const environment = this.#environment
+      const endpoint = !environment.DOCKER_CONTEXT && environment.DOCKER_HOST ? environment.DOCKER_HOST
+        : JSON.parse(await this.#run(['context', 'inspect', ...(environment.DOCKER_CONTEXT ? [environment.DOCKER_CONTEXT] : []), '--format', '{{json .Endpoints.docker.Host}}'], environment, signal)) as string
+      this.#select(endpoint)
+    })())
+    signal?.throwIfAborted()
+  }
+  #select(endpoint: string): void {
+    if (typeof endpoint !== 'string' || !/^(unix:\/\/\/.+|npipe:\/\/.+)$/.test(endpoint) || /[\r\n\0]/.test(endpoint)) throw new Error('Docker requires an explicitly configured local endpoint')
+    const {DOCKER_CONTEXT: _context, ...environment} = this.#environment
+    this.#selected = Object.freeze({...environment, DOCKER_HOST: endpoint})
   }
   async remove(id: string): Promise<void> {
     try {await this.run(['container', 'rm', '--force', id])}

@@ -1,6 +1,7 @@
 import {address, immutable, type Json} from '../../machine/memory/value.ts'
 import type {SecretResolver} from '../../machine/secrets.ts'
 import {isObject} from '../../utils/object.ts'
+import {serviceURL} from '../../adapters/http/service-url.ts'
 
 export class ModelServerRefusal extends Error {}
 export type ModelServerConnection = Readonly<{url: string; secret: string}>
@@ -14,13 +15,12 @@ export class ModelServerClient {
   readonly #secrets: SecretResolver
   readonly #fetch: typeof fetch
   readonly #credential: string
+  readonly #destination: string
   readonly #lifetime = new AbortController()
   constructor(connection: ModelServerConnection, secrets: SecretResolver, credential: string, request: typeof fetch = fetch) {
-    const url = new URL(connection.url)
-    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash || url.pathname !== '/' || !connection.secret)
-      throw new Error('Inference connection requires an HTTP origin and credential reference')
-    if (url.protocol === 'http:' && !['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname)) throw new Error('Remote inference requires HTTPS')
-    this.#connection = Object.freeze({url: url.origin, secret: connection.secret})
+    if (!connection.secret) throw new Error('Model-server access requires a credential reference')
+    this.#connection = Object.freeze({url: serviceURL(connection.url), secret: connection.secret})
+    this.#destination = new URL(this.#connection.url).origin
     this.#secrets = secrets; this.#fetch = request; this.#credential = credential
     this.version = address({implementation: 'inference-client-v1', connection: this.#connection, custody: secrets.version, credential})
   }
@@ -31,7 +31,7 @@ export class ModelServerClient {
 
   async #credentialValue(): Promise<string> {
     this.#lifetime.signal.throwIfAborted()
-    const selected = await this.#secrets.use(this.#connection.secret, this.#connection.url)
+    const selected = await this.#secrets.use(this.#connection.secret, this.#destination)
     if (selected.version !== this.#credential) throw new ModelServerRefusal('Selected model-server credential changed; prepare a new resource. No request was dispatched')
     return selected.value
   }

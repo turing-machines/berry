@@ -149,15 +149,16 @@ test('unattached command owners retain the eight-process admission bound across 
   for (let index = 0; index < 8; index++) {
     const root = join(owners, address('command:' + index).slice(7))
     await mkdir(root, {recursive: true, mode: 0o700})
-    await writeFile(join(root, 'owner.json'), JSON.stringify({token: String(index).repeat(64), version: computer.version, context: {cwd: directory, deadline: Date.now() + 10000}}))
-    await writeFile(join(root, 'journal.json'), JSON.stringify({token: String(index).repeat(64), version: computer.version, offset: 0, pages: [], finished: false,
+    const identity = {token: String(index).padStart(64, '0'), version: computer.version, context: {cwd: directory, deadline: Date.now() + 10000}}
+    await writeFile(join(root, 'owner.json'), JSON.stringify(identity))
+    await writeFile(join(root, 'journal.json'), JSON.stringify({token: identity.token, version: identity.version, finished: false, offset: 0, pages: [],
       observation: {stdout: '', stderr: '', cursor: 0, more: false, state: 'running', exitCode: null, signal: null, timedOut: false, truncated: false}}))
   }
   const launch = {command: process.execPath, args: ['-e', 'process.stdout.write("ADMITTED")'], cwd: directory, timeout: 5000, bytes: 65536}
   await assert.rejects(computer.own('command:extra', launch), /Eight command owners/)
   const ended = join(owners, address('command:0').slice(7), 'journal.json')
-  const journal = JSON.parse(await readFile(ended, 'utf8'))
-  await writeFile(ended, JSON.stringify({...journal, finished: true, observation: {...journal.observation, state: 'exited'}}))
+  const retained = JSON.parse(await readFile(ended, 'utf8'))
+  await writeFile(ended, JSON.stringify({...retained, finished: true, observation: {...retained.observation, state: 'exited'}}))
   const admitted = await computer.own('command:extra', launch)
   await admitted.done
   assert.equal((await admitted.read()).stdout, 'ADMITTED')

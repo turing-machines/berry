@@ -17,6 +17,7 @@ import type {TranscriptionInput} from '../machine/models/transcription.ts'
 import type {GenerationInput, GenerationResult} from '../machine/models/generation.ts'
 import {ModelConstraintError} from '../machine/models/constraints.ts'
 import {ModelServerClient} from '../components/model-server/client.ts'
+import {modelServerPackage} from '../components/model-server/package.ts'
 import {ModelServerTranscription} from '../components/model-server/transcription.ts'
 import {ModelProviderComponent} from '../components/models/provider.ts'
 import {ControlledGeneration} from './fixtures/model-resource.ts'
@@ -298,7 +299,10 @@ test('a packaged transcription owner supplies code and offered Tools through one
     const memory = new Memory(), root = memory.put({implementation: 'component-v1', dependencies: [], services: {},
       capabilities: {transcribe: {profile: 'inference.transcription.v1', definition: {connection: 'server', model: 'speech', revision: 'one'}}},
       configuration: {type: 'object', properties: {connections: {type: 'object'}}, required: ['connections'], additionalProperties: false}})
-    const data = packageBundle(exportBundle(memory, root), {name: 'independent/audio', version}), path = join(directory, version + '.bundle')
+    const data = version === 'one'
+      ? modelServerPackage({kind: 'external'}, [{capability: 'transcribe', model: 'speech', revision: 'one'}])
+      : packageBundle(exportBundle(memory, root), {name: 'independent/audio', version})
+    const path = join(directory, version + '.bundle')
     await writeFile(path, data)
     return (await admin().send({action: 'acquire', source: path, integrity: 'sha256:' + createHash('sha256').update(data).digest('hex')}, call('acquire').signal) as {package: {id: string; revision: string}}).package
   }
@@ -311,6 +315,7 @@ test('a packaged transcription owner supplies code and offered Tools through one
   assert.equal(owner.assembly.catalog.resolve({provider: 'speech', id: 'speech'}, {operation: 'transcription'}).resource, resource)
   assert.equal(owner.machine.targets.filter(target => target.id === 'speech.transcribe').length, 1)
   assert.equal(owner.machine.targets.find(target => target.id === 'speech.transcribe')!.version, original)
+  assert.deepEqual(owner.machine.state!.keys('machine.services'), [], 'A borrowed server creates no machine-owned service intent')
   const roots: string[] = [], executions: string[] = []
   for (const [name, source] of [
     ['direct', 'language: javascript\ntools: [speech.transcribe]\n---\nexport default (input, tools) => tools["speech.transcribe"](input)'],
@@ -340,4 +345,7 @@ test('a packaged transcription owner supplies code and offered Tools through one
   assert.equal(owner.assembly.catalog.bindings.some(binding => binding.id === 'speech.transcribe'), false)
   assert.deepEqual(executions.map(id => owner.machine.inspect(id).outcome), outcomes)
   assert.equal(requests, 2, 'Update, removal and reopening never replay an accepted inference')
+  const probe = new ModelServerClient({url, secret: 'MODEL'}, vault, (await vault.use('MODEL', url)).version)
+  t.after(() => probe.close())
+  assert.equal((await probe.catalog(call('observe-after-removal').signal)).length, 1, 'Removing the connector does not stop the independently managed server')
 })

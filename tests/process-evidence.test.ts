@@ -1,73 +1,85 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtemp, mkdir, readFile, writeFile, rm, symlink} from 'node:fs/promises'
+import fs, {mkdtemp, mkdir, writeFile, readFile, rm, symlink, readdir, unlink, rename} from 'node:fs/promises'
+import {syncBuiltinESMExports} from 'node:module'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {ProcessOwners, type OwnerIdentity, type OwnerJournal} from '../components/computer/owner.ts'
+import {ProcessOwners, ownerRead, type OwnerIdentity} from '../components/computer/owner.ts'
+import {Reset} from '../composition/reset.ts'
 import {History} from '../machine/history/history.ts'
 import {FileStore} from '../adapters/stores/file.ts'
+import {SystemClock} from '../adapters/clock/system.ts'
 import {address} from '../machine/memory/value.ts'
-import {Reset} from '../composition/reset.ts'
+
 import {TestClock} from './helpers.ts'
 
-test('process inspection and reset agree on original completion evidence', async t => {
-  const cases: Record<string, (directory: string, identity: OwnerIdentity, journal: OwnerJournal) => Promise<void>> = {
-    version: async (directory, _identity, journal) => {await writeFile(join(directory, 'journal.json'), JSON.stringify({...journal, version: 'different'}))},
-    token: async (directory, _identity, journal) => {await writeFile(join(directory, 'journal.json'), JSON.stringify({...journal, token: 'b'.repeat(64)}))},
-    missing: async directory => {await rm(join(directory, 'journal.json'))},
-    oversized: async directory => {await writeFile(join(directory, 'journal.json'), ' '.repeat(8 * 1024 * 1024 + 1))},
-    symlink: async directory => {
-      await writeFile(join(directory, 'elsewhere.json'), await readFile(join(directory, 'journal.json')))
-      await rm(join(directory, 'journal.json'))
-      await symlink(join(directory, 'elsewhere.json'), join(directory, 'journal.json'))
-    },
-    incomplete: async (directory, _identity, journal) => {await writeFile(join(directory, 'journal.json'), JSON.stringify({...journal, finished: false}))},
-    cleanup: async (directory, _identity, journal) => {await writeFile(join(directory, 'journal.json'), JSON.stringify({...journal, cleanupFailure: 'Unconfirmed child process'}))},
-    unknown: async (directory, _identity, journal) => {await writeFile(join(directory, 'journal.json'), JSON.stringify({...journal, observation: {...journal.observation, state: 'unknown'}}))},
-    format: async (directory, _identity, journal) => {await writeFile(join(directory, 'journal.json'), JSON.stringify({...journal, finished: 'yes'}))},
-    identity: async (directory, identity) => {await writeFile(join(directory, 'owner.json'), JSON.stringify({...identity, token: 'invalid'}))},
-    field: async (directory, _identity, journal) => {await writeFile(join(directory, 'journal.json'), JSON.stringify({...journal, newFormat: 2}))},
-    admitting: async directory => {await mkdir(join(directory, 'starting'), {mode: 0o700})},
-  }
-  for (const [name, corrupt] of Object.entries(cases)) await t.test(name, async t => {
-    const directory = await mkdtemp(join(tmpdir(), 'berry-process-evidence-')), state = join(directory, 'machine.sqlite')
-    t.after(() => rm(directory, {recursive: true, force: true}))
-    const history = await History.open(new FileStore(state), () => 'evidence-reset')
-    await history.commit(history.revision, [{type: 'fixture'}], ['retained evidence'])
-    const revision = history.revision
-    await history.close()
-    const root = state + '.processes', owner = join(root, address('original').slice(7))
-    await mkdir(owner, {recursive: true, mode: 0o700})
-    const identity: OwnerIdentity = {version: 'original', token: 'a'.repeat(64), context: {cwd: directory, deadline: null}}
-    const journal: OwnerJournal = {version: identity.version, token: identity.token, offset: 0, pages: [], finished: true,
-      observation: {stdout: 'original output', stderr: '', cursor: 0, more: false, state: 'exited', exitCode: 0, signal: null, timedOut: false, truncated: false}}
-    const save = async () => {
-      await writeFile(join(owner, 'owner.json'), JSON.stringify(identity))
-      await writeFile(join(owner, 'journal.json'), JSON.stringify(journal))
-    }
-    await save()
-    await corrupt(owner, identity, journal)
-    const original = await readFile(join(owner, 'owner.json'))
-    const owners = new ProcessOwners(root, {version: 'original', component: 'computer', directory: root, environment: {}}, new TestClock())
-    if (['version', 'token', 'missing', 'oversized', 'symlink', 'format', 'identity', 'field'].includes(name)) await assert.rejects(owners.inspect('original'))
-    const reset = new Reset(directory)
-    reset.request('evidence-reset', 0)
-    await assert.rejects(reset.complete())
-    assert.equal((await owners.active()).has(address('original').slice(7)), true, 'Unconfirmed records remain active or unknown')
-    assert.equal(reset.pending, true)
-    assert.deepEqual(await readFile(join(owner, 'owner.json')), original)
-    const retained = await History.open(new FileStore(state), () => {throw new Error('History must survive')})
-    assert.equal(retained.revision, revision)
-    assert.equal(retained.generation, 0)
-    await retained.close()
-    await rm(join(owner, 'journal.json'), {force: true})
-    await rm(join(owner, 'starting'), {recursive: true, force: true})
-    await save()
-    assert.deepEqual(await owners.inspect('original'), journal)
-    assert.equal((await owners.active()).size, 0)
-    await reset.complete()
-    await assert.rejects(readFile(join(owner, 'owner.json')), {code: 'ENOENT'})
+const token='a'.repeat(64),version='accepted-version'
+const identity=(cwd:string)=>({token,version,context:{cwd,deadline:1000}})
+const observation={stdout:'retained output',stderr:'',cursor:1,more:false,state:'exited',exitCode:0,signal:null,timedOut:false,truncated:false}
+const journal=()=>({token,version,finished:true,offset:0,pages:[{after:0,value:observation}],observation})
+
+test('process evidence refuses a replaced file between metadata inspection and opening', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-owner-race-'))
+  t.after(() => rm(directory, {recursive: true, force: true}))
+  const path = join(directory, 'journal.json'), replacement = join(directory, 'replacement.json')
+  await writeFile(path, JSON.stringify(journal()))
+  await writeFile(replacement, JSON.stringify(journal()))
+  const inspect = fs.lstat
+  t.mock.method(fs, 'lstat', async (...args: Parameters<typeof fs.lstat>) => {
+    const original = await inspect(...args)
+    if (args[0] === path) await rename(replacement, path)
+    return original
   })
+  syncBuiltinESMExports()
+  try {await assert.rejects(ownerRead(path), /changed while opening/)}
+  finally {t.mock.restoreAll(); syncBuiltinESMExports()}
+})
+
+for(const fault of ['version','token','missing','shape','unfinished','unknown','cleanup','oversized','record-symlink','directory-symlink','unknown-field','invalid-page','invalid-identity','pending-start'])
+test(`reset preserves process evidence and workspace when termination cannot be established: ${fault}`,async t=>{
+  const directory=await mkdtemp(join(tmpdir(),'berry-process-evidence-')),state=join(directory,'machine.sqlite')
+  t.after(()=>rm(directory,{recursive:true,force:true}))
+  const history=await History.open(new FileStore(state),()=> 'evidence-machine')
+  await history.commit(history.revision,[{type:'fixture'}],['original history']);await history.close()
+  await mkdir(join(directory,'workspace'));await writeFile(join(directory,'workspace','keep'),'original workspace')
+  const owners=state+'.processes',id='command:evidence',root=join(owners,address(id).slice(7)),record=join(root,'journal.json')
+  await mkdir(root,{recursive:true,mode:0o700})
+  await writeFile(join(root,'owner.json'),JSON.stringify(identity(directory)))
+  const value={...journal(),...(fault==='version'?{version:'different'}:fault==='token'?{token:'b'.repeat(64)}:
+    fault==='unfinished'?{finished:false}:fault==='unknown'?{observation:{...observation,state:'unknown'}}:
+    fault==='cleanup'?{cleanupFailure:'unconfirmed release'}:fault==='shape'?{finished:'true'}:
+    fault==='unknown-field'?{newFormat:2}:fault==='invalid-page'?{pages:[{after:0,value:{state:'exited'}}]}:{})}
+  await writeFile(record,JSON.stringify(value))
+  if(fault==='invalid-identity')await writeFile(join(root,'owner.json'),JSON.stringify({...identity(directory),token:'invalid'}))
+  if(fault==='pending-start')await mkdir(join(root,'starting'))
+  if(fault==='missing')await unlink(record)
+  if(fault==='oversized')await writeFile(record,' '.repeat(8*1024*1024+1))
+  if(fault==='record-symlink'){const external=join(directory,'external');await writeFile(external,JSON.stringify(journal()));await unlink(record);await symlink(external,record)}
+  if(fault==='directory-symlink'){await rm(root,{recursive:true});const external=join(directory,'external');await mkdir(external);await writeFile(join(external,'owner.json'),JSON.stringify(identity(directory)));await writeFile(join(external,'journal.json'),JSON.stringify(journal()));await symlink(external,root,'dir')}
+  const reset=new Reset(directory);reset.request('evidence-machine',0)
+  await assert.rejects(reset.complete())
+  assert.equal(reset.pending,true)
+  assert.equal(await readFile(join(directory,'workspace','keep'),'utf8'),'original workspace')
+  assert.ok((await readdir(owners)).includes(address(id).slice(7)))
+  const retained=await History.open(new FileStore(state),()=>assert.fail('Must retain original history'))
+  assert.equal(retained.generation,0);assert.equal(await retained.value(address('original history')),'original history');await retained.close()
+})
+
+test('conflicting completed records remain active and cannot be replaced or pruned',async t=>{
+  const directory=await mkdtemp(join(tmpdir(),'berry-process-capacity-'))
+  t.after(()=>rm(directory,{recursive:true,force:true}))
+  const owners=new ProcessOwners(directory,{version,component:'fixture',directory,environment:{}},new SystemClock())
+  for(let index=0;index<128;index++){
+    const root=join(directory,address('service:'+index).slice(7));await mkdir(root,{mode:0o700})
+    await writeFile(join(root,'owner.json'),JSON.stringify({...identity(directory),context:{cwd:directory,deadline:null}}))
+    await writeFile(join(root,'journal.json'),JSON.stringify({...journal(),version:'conflicting'}))
+  }
+  await assert.rejects(owners.inspect('service:0'),/identity mismatch/)
+  assert.equal((await owners.active()).size,128)
+  const launch={command:'must-not-run',cwd:directory,timeout:1000,bytes:1024}
+  await assert.rejects(owners.start('service:0',launch,[],[]))
+  await assert.rejects(owners.start('service:new',launch,[],[]),/capacity/)
+  assert.equal((await readdir(directory)).length,128)
 })
 
 test('attachment rejects an apparently finished journal whose original identity was not accepted', async t => {

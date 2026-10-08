@@ -11,7 +11,7 @@ import {WorkspaceDisk} from '../../adapters/workspace/disk.ts'
 import type {Launch} from '../../machine/computer.ts'
 import {Resource, type ResourceInterface} from '../../machine/resource.ts'
 
-import {SandboxUncertain, sandboxConfiguration, type SandboxConfiguration, type ResolvedSandboxConfiguration} from './contract.ts'
+import {SandboxUncertain, sandboxConfiguration, type SandboxConfiguration} from './contract.ts'
 
 const interfaces = Object.freeze([Object.freeze({name: 'berry.local-process-sandbox', version: 1})])
 
@@ -24,7 +24,7 @@ export class DockerSandboxResource extends Resource {
   get interfaces(): readonly ResourceInterface[] {return interfaces}
 
   readonly version: string
-  readonly configuration: ResolvedSandboxConfiguration
+  readonly configuration: ReturnType<typeof sandboxConfiguration>
   readonly #workspace: string
   readonly #environment: Readonly<Record<string, string>>
   readonly #disk: WorkspaceDisk | undefined
@@ -32,7 +32,7 @@ export class DockerSandboxResource extends Resource {
   #active = 0
   #inherited = 0
 
-  constructor(component: string, input: SandboxConfiguration, scope: {workspace: string; environment: Readonly<Record<string, string>>; workspaceMB?: number}) {
+  constructor(component: string, input: SandboxConfiguration, scope: {workspace: string; environment: Readonly<Record<string, string>>; workspaceMB?: number; endpoint?: string}) {
     const configuration = sandboxConfiguration(input)
     if (configuration.workspaceMB !== undefined && configuration.workspaceMB !== scope.workspaceMB)
       throw new Error('Sandbox workspace limit must match the host filesystem boundary')
@@ -43,7 +43,7 @@ export class DockerSandboxResource extends Resource {
     this.configuration = configuration
     this.#workspace = workspace
     this.#environment = environment
-    this.#docker = new DockerClient(this.#environment)
+    this.#docker = new DockerClient(this.#environment, scope.endpoint)
     this.#disk = configuration.workspaceMB === undefined ? undefined : new WorkspaceDisk(this.#workspace, configuration.workspaceMB)
     this.version = address({implementation: 'docker-sandbox-v2', resource: this.identity})
   }
@@ -62,7 +62,10 @@ export class DockerSandboxResource extends Resource {
     return `Execution uses a Linux Docker sandbox at /workspace, image ${c.image}, network disabled, read-only image, ${c.memoryMB} MiB RAM without swap, ${c.cpus} CPUs, ${c.pids} PIDs, ${c.temporaryMB} MiB temporary filesystem and ${c.fileMB} MiB per-file limit. At most ${c.processes} processes run concurrently. Workspace is the same mounted host directory; ${this.#disk ? `its aggregate allocated storage is bounded by ${c.workspaceMB} MiB, including filesystem overhead. list_directory reports disk capacity and availability` : 'its aggregate disk usage is not capped'}. Absolute workspace arguments are translated; paths embedded in code are not. HTTP ports are not published.`
   }
 
-  get ownerConfiguration() {return {component: this.component, configuration: this.configuration, workspace: this.#workspace, environment: this.#environment}}
+  async ownerConfiguration(signal?: AbortSignal) {
+    await this.#docker.local(signal)
+    return {component: this.component, configuration: this.configuration, workspace: this.#workspace, environment: this.#environment, endpoint: this.#docker.endpoint}
+  }
   inherit(count: number) {
     if (!Number.isSafeInteger(count) || count < 0) throw new Error('Invalid inherited sandbox reservation count')
     this.#inherited = count
@@ -131,7 +134,7 @@ export class DockerSandboxResource extends Resource {
     }
     const owned = container!
     let closing: Promise<void> | undefined
-    return {launch: {...launch, command: 'docker', args: ['start', '--attach', '--interactive', owned]}, environment: this.#environment,
+    return {launch: {...launch, command: 'docker', args: ['start', '--attach', '--interactive', owned]}, environment: this.#docker.launchEnvironment,
       close: () => closing ??= (async () => {
         // Cleanup is one owned operation. An uncertain result stays uncertain
         // for later callers and cannot release capacity for another process.

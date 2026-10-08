@@ -4,6 +4,7 @@ import {ModelServerClient} from './client.ts'
 import {ModelServerTranscription} from './transcription.ts'
 import type {Json} from '../../machine/memory/value.ts'
 import type {SecretResolver} from '../../machine/secrets.ts'
+import {serviceURL} from '../../adapters/http/service-url.ts'
 
 function definition(value: unknown): {connection: string; model: string; revision: string} {
   if (!isObject(value) || !hasKeys(value, ['connection', 'model', 'revision'])
@@ -19,15 +20,16 @@ export class TranscriptionProfile implements ComponentProfile {
   credentials(value: Json, connections: Readonly<Record<string, Json>>) {
     const connection = connections[definition(value).connection]
     if (!isObject(connection) || typeof connection.secret !== 'string' || typeof connection.url !== 'string') throw new Error('Inference credential reference is unavailable')
-    return [{name: connection.secret, destination: new URL(connection.url).origin}]
+    return [{name: connection.secret, destination: new URL(serviceURL(connection.url)).origin}]
   }
   async bind(scope: Readonly<{component: string; id: string; identity: string}>, value: Json, connections: Readonly<Record<string, Json>>, secrets: SecretResolver, ready: () => Promise<void>): Promise<ProfileCapability> {
     const selected = definition(value), connection = connections[selected.connection]
     if (!isObject(connection) || !hasKeys(connection, ['url', 'secret']) || typeof connection.url !== 'string' || typeof connection.secret !== 'string')
       throw new Error('Inference connection requires {url, secret}; secret is a custody reference')
-    const credential = await secrets.use(connection.secret, new URL(connection.url).origin)
+    const url = serviceURL(connection.url)
+    const credential = await secrets.use(connection.secret, new URL(url).origin)
     const operation = new ModelServerTranscription(scope.component, scope.id,
-      new ModelServerClient({url: connection.url, secret: connection.secret}, secrets, credential.version), selected.model, selected.revision,
+      new ModelServerClient({url, secret: connection.secret}, secrets, credential.version), selected.model, selected.revision,
       {scope: scope.identity, ready})
     return {close: async () => operation.close(), value: operation}
   }

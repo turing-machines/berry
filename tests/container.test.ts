@@ -159,6 +159,31 @@ test('container recovery separates changed runtime access from an absent object 
   await reopened.close()
 })
 
+test('container receipts refuse a changed endpoint or an unpinned predecessor before contacting a daemon', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-container-endpoint-'))
+  t.after(() => rm(directory, {recursive: true, force: true}))
+  const machine = await compose(new MemoryStore(), [], 1), clock = new SystemClock(), vault = new SecretVault(join(directory, 'custody'))
+  t.after(() => machine.close())
+  const state = new ComponentAccess(machine, clock, 'container').state, docker = new ControlledDocker()
+  const driver = new ContainerServiceDriver('container', docker, state, vault, machine.id)
+  const configuration = {image: 'example.com/stack@sha256:' + 'a'.repeat(64)}
+  await assert.rejects(driver.start('original', configuration, AbortSignal.timeout(10000)), ServiceUncertain)
+  const original = await state.get('containers', 'original')
+  const receipt = original.value as {configuration: string; endpoint: string; container: string; closed: boolean}
+  assert.equal(receipt.endpoint, docker.endpoint)
+  const changedDocker = new ControlledDocker(); changedDocker.selectedEndpoint = 'unix:///replacement.sock'
+  const changed = new ContainerServiceDriver('container', changedDocker, state, vault, machine.id)
+  assert.equal(changed.version, driver.version, 'A reused selector can retain scope identity while its observed route changes')
+  await assert.rejects(changed.recover('original', configuration, AbortSignal.timeout(10000), 'running'), /endpoint differs/)
+  await assert.rejects(changed.recover('original', configuration, AbortSignal.timeout(10000), 'stopped'), /endpoint differs/)
+  assert.equal(changedDocker.inspected + changedDocker.created + changedDocker.removed + changedDocker.started, 0)
+  assert.deepEqual(await state.get('containers', 'original'), original)
+  const {endpoint: _endpoint, ...unscoped} = receipt
+  await state.set('containers', 'predecessor', 0, unscoped)
+  await assert.rejects(driver.recover('predecessor', configuration, AbortSignal.timeout(10000), 'stopped'), /no accepted endpoint/)
+  assert.equal(docker.inspected, 0, 'An old receipt is preserved as uncertain, never silently adopted')
+})
+
 test('a real container uses Services, exact image identity, scoped credentials and confirmed cleanup', {skip: !process.env.BERRY_TEST_CONTAINER_IMAGE, timeout: 60000}, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-container-live-'))
   t.after(() => rm(directory, {recursive: true, force: true}))

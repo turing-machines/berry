@@ -16,7 +16,7 @@ type Configuration = Readonly<{image: string; command?: readonly string[]; envir
   ports?: readonly Readonly<{host: number; container: number}>[];
   mounts?: readonly Readonly<{source: string; target: string; readOnly: boolean}>[];
   memoryMB?: number; cpus?: number; gpus?: 'all'}>
-type Receipt = Readonly<{configuration: string; container: string | null; closed: boolean}>
+type Receipt = Readonly<{configuration: string; endpoint: string; container: string | null; closed: boolean}>
 type Observation = Readonly<{id: string; image: string; state: string; running: boolean; exitCode: number; oomKilled: boolean; service: string; configuration: string}>
 const image = /^(?:sha256:|[^\s@]+@sha256:)[a-f0-9]{64}$/
 const port = (value: unknown) => Number.isSafeInteger(value) && Number(value) > 0 && Number(value) <= 65535
@@ -67,6 +67,11 @@ export class ContainerServiceDriver extends Resource implements ServiceDriver {
     const receipt = held.value as Receipt | null
     if (receipt && (receipt.configuration !== address(value) || typeof receipt.closed !== 'boolean'
       || receipt.container !== null && !/^[a-f0-9]{64}$/.test(receipt.container))) throw new ServiceUncertain('Container ownership receipt does not match this service')
+    if (receipt) {
+      if (typeof receipt.endpoint !== 'string') throw new ServiceUncertain('Retained container has no accepted endpoint; no daemon was contacted or object adopted')
+      await this.#docker.local()
+      if (receipt.endpoint !== this.#docker.endpoint) throw new ServiceUncertain('Container endpoint differs from its original receipt; no replacement daemon was contacted')
+    }
     return {held, receipt}
   }
   async #observe(id: string, value: Json): Promise<Observation> {
@@ -81,10 +86,10 @@ export class ContainerServiceDriver extends Resource implements ServiceDriver {
   async start(id: string, value: Json, signal: AbortSignal): Promise<ServiceHandle> {
     const selected = configuration(value)
     await this.#docker.local(signal)
-    const system = JSON.parse(await this.#docker.run(['info', '--format', '{{json .}}'], signal)) as {OSType?: string; MemoryLimit?: boolean; PidsLimit?: boolean; CpuCfsQuota?: boolean}
-    if (system.OSType !== 'linux' || !system.MemoryLimit || !system.PidsLimit || !system.CpuCfsQuota) throw new Error('Container services require a Linux engine with memory, PID and CPU limits')
     const prior = await this.#receipt(id, value)
     if (prior.receipt && !prior.receipt.closed) throw new ServiceUncertain('An earlier container start is unconfirmed; inspect its original identity')
+    const system = JSON.parse(await this.#docker.run(['info', '--format', '{{json .}}'], signal)) as {OSType?: string; MemoryLimit?: boolean; PidsLimit?: boolean; CpuCfsQuota?: boolean}
+    if (system.OSType !== 'linux' || !system.MemoryLimit || !system.PidsLimit || !system.CpuCfsQuota) throw new Error('Container services require a Linux engine with memory, PID and CPU limits')
     const resolved = await resolveEnvironment(this.#secrets, {}, selected.environment, 'container')
     if (Object.values(resolved.environment).some(value => /[\r\n\0]/.test(value))) throw new Error('Container environment values must be single-line strings')
     const mounts = await Promise.all((selected.mounts ?? []).map(async mount => ({...mount, source: await realpath(mount.source)})))
@@ -95,7 +100,7 @@ export class ContainerServiceDriver extends Resource implements ServiceDriver {
       if (!(error instanceof DockerFailure) || !error.absent || !selected.image.includes('@sha256:')) throw error
       await this.#docker.run(['image', 'pull', '--quiet', selected.image], signal, 1800000)
     }
-    const pending = await this.#state.set('containers', id, prior.held.version, {configuration: address(value), container: null, closed: false}, signal)
+    const pending = await this.#state.set('containers', id, prior.held.version, {configuration: address(value), endpoint: this.#docker.endpoint, container: null, closed: false}, signal)
     const directory = await mkdtemp(join(tmpdir(), 'berry-container-env-'))
     try {
       await writeFile(join(directory, 'environment'), Object.entries(resolved.environment).map(([key, value]) => key + '=' + value).join('\n'), {flag: 'wx', mode: 0o600})
@@ -111,7 +116,7 @@ export class ContainerServiceDriver extends Resource implements ServiceDriver {
       args.push(selected.image, ...selected.command ?? [])
       const container = (await this.#docker.run(args, signal)).trim()
       if (!/^[a-f0-9]{64}$/.test(container)) throw new ServiceUncertain('Container creation returned no exact identity')
-      await this.#state.set('containers', id, pending.version, {configuration: address(value), container, closed: false}, signal)
+      await this.#state.set('containers', id, pending.version, {configuration: address(value), endpoint: this.#docker.endpoint, container, closed: false}, signal)
       await this.#docker.run(['container', 'start', container], signal)
       return await this.#handle(id, value, signal)
     } catch (error) {

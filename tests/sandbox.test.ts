@@ -112,7 +112,7 @@ test('sandbox cleanup uses the acknowledged object ID and retains an uncertain r
     }
     throw new Error('Unexpected Docker operation')
   })
-  const resource = new DockerSandboxResource('sandbox', {image: 'sha256:' + 'a'.repeat(64), processes: 1}, {workspace, environment: {}})
+  const resource = new DockerSandboxResource('sandbox', {image: 'sha256:' + 'a'.repeat(64), processes: 1}, {workspace, environment: {}, endpoint: 'unix:///controlled.sock'})
   const prepared = await resource.prepare({command: 'node', cwd: workspace, timeout: 1000, bytes: 1024}, {})
   assert.equal(prepared.launch.args.at(-1), id, 'Start cannot adopt a reused container name')
   let failure: unknown
@@ -131,7 +131,7 @@ test('missing sandbox creation identity never becomes a name-based cleanup or fr
     if (args[0] === 'create') return 'missing exact identity'
     assert.fail('An uncertain creation cannot be adopted, started or removed by name')
   })
-  const resource = new DockerSandboxResource('sandbox', {image: 'sha256:' + 'a'.repeat(64), processes: 1}, {workspace, environment: {}})
+  const resource = new DockerSandboxResource('sandbox', {image: 'sha256:' + 'a'.repeat(64), processes: 1}, {workspace, environment: {}, endpoint: 'unix:///controlled.sock'})
   await assert.rejects(resource.prepare({command: 'node', cwd: workspace, timeout: 1000, bytes: 1024}, {}), SandboxUncertain)
   assert.equal(calls.length, 1)
   assert.throws(() => resource.reserve(), /capacity/)
@@ -146,7 +146,7 @@ test('confirmed sandbox cleanup releases its reservation once for concurrent clo
     if (args[0] === 'container' && args[1] === 'rm') {removals++; return ''}
     throw new Error('Unexpected Docker operation')
   })
-  const resource = new DockerSandboxResource('sandbox', {image: 'sha256:' + 'a'.repeat(64), processes: 1}, {workspace, environment: {}})
+  const resource = new DockerSandboxResource('sandbox', {image: 'sha256:' + 'a'.repeat(64), processes: 1}, {workspace, environment: {}, endpoint: 'unix:///controlled.sock'})
   const prepared = await resource.prepare({command: 'node', cwd: workspace, timeout: 1000, bytes: 1024}, {})
   await Promise.all([prepared.close(), prepared.close()])
   assert.equal(removals, 1)

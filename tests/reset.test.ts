@@ -202,8 +202,8 @@ test('reset preserves uncertain process journals and erases only confirmed compl
   await history.close()
   const owners = state + '.processes', owner = join(owners, 'a'.repeat(64))
   mkdirSync(owner, {recursive: true, mode: 0o700})
-  const identity = {token: 'a'.repeat(64), version: 'original', context: {cwd: directory, deadline: null}}
-  const journal = {...identity, offset: 0, pages: [], finished: false,
+  const identity = {token: 'b'.repeat(64), version: 'original', context: {cwd: directory, deadline: 1000}}
+  const journal = {token: identity.token, version: identity.version, finished: false, offset: 0, pages: [],
     observation: {stdout: '', stderr: '', cursor: 0, more: false, state: 'running', exitCode: null, signal: null, timedOut: false, truncated: false}}
   writeFileSync(join(owner, 'owner.json'), JSON.stringify(identity))
   writeFileSync(join(owner, 'journal.json'), JSON.stringify(journal))

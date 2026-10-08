@@ -2,6 +2,8 @@
 // contracts belong to resource families; the root imposes no universal lifecycle.
 // id is local to the supplying component. identity pins that implementation's
 // concrete scope, not a global UUID, an external ownership claim or permission.
+// Placement and transport belong to implementations, never a local/cloud split
+// or a mandatory address on this root. Access does not imply deployment ownership.
 export type ResourceInterface = Readonly<{name: string; version: number}>
 // Observation only: this description grants no access and is not a second
 // inventory. Suppliers and their family contracts own the actual resources.

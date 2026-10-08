@@ -75,7 +75,7 @@ export class LocalComputerResource extends ProcessResource {
     this.version = LocalComputerResource.bindingVersion(component, environment, secrets?.version, sandbox?.version, directory, workspace?.version)
     /* binding identity is shared with the authenticated durable owner */
     if (directory) this.#owners = new ProcessOwners(directory, {version: this.version, component, directory: resolve(directory), environment: this.#environment, ...(workspace ? {workspace: workspace.version} : {}),
-      ...(secrets ? {secretNamespace: secrets.version} : {}), ...(sandbox ? {sandbox: sandbox.ownerConfiguration} : {})}, clock)
+      ...(secrets ? {secretNamespace: secrets.version} : {})}, clock)
     this.#workspace = workspace
     this.#interfaces = Object.freeze([...super.interfaces, Object.freeze({name: 'berry.process.environment', version: 1}), ...(directory ? [Object.freeze({name: 'berry.durable-local-process', version: 1})] : []),
       ...(workspace ? [Object.freeze({name: 'berry.workspace', version: 1})] : [])])
@@ -116,9 +116,10 @@ export class LocalComputerResource extends ProcessResource {
     if (!this.#owners) return this.start(launch, added, undefined, signal)
     return this.#hold(id, async () => {
       const resolved = await resolveEnvironment(this.#secrets, {}, added)
+      const sandbox = await this.#sandbox?.ownerConfiguration(signal)
       signal?.throwIfAborted()
       this.#available()
-      return this.#owners!.start(id, launch, Object.entries(resolved.environment).map(([name, value]) => ({name, value})), resolved.values, signal, cleanup)
+      return this.#owners!.start(id, launch, Object.entries(resolved.environment).map(([name, value]) => ({name, value})), resolved.values, signal, cleanup, sandbox)
     })
   }
   async attach(id: string): Promise<ProcessHandle> {

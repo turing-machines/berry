@@ -1,4 +1,4 @@
-# Local model server component package
+# Model server component package
 
 Terminology alignment: 2026-10-05. The installed package, configured service,
 model-access resource and accepted transcription call are separate identities
@@ -14,6 +14,14 @@ operation; the ordinary `PackageComponent` activates the selected package, while
 ComponentManager owns persisted installation intent and Services owns service
 intent. No dependency on the protected legacy tree exists.
 
+Hosting is explicit package data: `external`, `process`, or `container`.
+An external package connects to an independently operated server, including one
+on the same computer. It declares no Services intent or Computer/Container
+dependency. A managed package declares its service through the existing driver.
+All three supply the same transcription resource, profile, catalog binding and
+Usage path. Closing a connection is distinct from stopping an owned deployment.
+The abstract Component and Resource contracts do not acquire hosting fields.
+
 `ModelServerTranscription` extends `TranscriptionResource`, which specializes
 `ModelResource`. It owns the scoped client and exact model revision. The profile
 contributes that object; ModelCatalog publishes its sole authorized, metered Tool
@@ -23,6 +31,48 @@ Native prompt routines still use generation/classification semantics; finite ASR
 is an ordinary Tool, not a new routine kind. `inference.transcription.v1` is the
 retained profile ID, not an InferenceComponent family. Further operations follow the single
 [capability plan](../../docs/CAPABILITY_COMPOSITION.md#resource-migration-order).
+
+## Connect to an existing server
+
+Obtain exact model IDs and revisions from the authenticated `<base URL>/v1/models` catalog.
+The manifest is an array of `{capability, model, revision}`. It declares supported
+finite transcription operations, not a universal schema for arbitrary models.
+
+```sh
+node scripts/model-server-package.ts /tmp/model-capabilities.json /tmp/model-connection.bundle external
+```
+
+Acquire and select the resulting package through ordinary component management.
+Its name is **Berry Model Server Connection**; its description and settings
+identify the external ownership boundary. The installation configuration is:
+
+```json
+{
+  "connections": {
+    "server": {"url": "https://models.example.com/team/speech", "secret": "MODEL_SERVER"}
+  }
+}
+```
+
+The secret is an existing custody reference authorized for this exact origin
+(`https://models.example.com` in this example). The complete base URL, including
+the mount path, identifies the selected access. Paths do not narrow an existing
+origin-wide secret grant. Root URLs keep their original identities. HTTPS may
+address a private network, a user-operated server or an external provider;
+loopback may use HTTP. Redirects are refused. The route never chooses ownership.
+The external schema rejects `services` settings. No local stack is started,
+downloaded or stopped; removing the component closes only its access. Two
+installations may share a server while retaining independent custody and resource
+identities. Upstream tenant enforcement remains the server operator's job.
+
+The URL must implement this server's protocol; an arbitrary provider or TEI
+endpoint is not compatible merely because it uses HTTP. Another protocol belongs
+in its concrete integration, implementing the relevant semantic Resource contract.
+The [infrastructure study](../../docs/INFRASTRUCTURE_BOUNDARIES_RESEARCH_2026_10_07.md)
+records that boundary and the retained-vector-space requirements for future
+embeddings. This package does not ship embeddings or a vector index.
+
+## Operate the model server
 
 Configure the server with `INFERENCE_CONFIG`, a JSON object with a `models` list.
 Each entry has `id`, `backend`, backend-owned `options`, and `capacity` with
@@ -104,7 +154,7 @@ artifacts, device and settings. A capability manifest is a JSON array:
 From the repository root, encode the program and supported capabilities:
 
 ```sh
-node scripts/model-server-package.ts /tmp/model-capabilities.json /tmp/model-server.bundle
+node scripts/model-server-package.ts /tmp/model-capabilities.json /tmp/model-server.bundle process
 ```
 
 For a CPU container, build with an exact Python base and a model directory
@@ -114,7 +164,7 @@ containing `parakeet.nemo` and `tokenizer.model`:
 docker buildx build --load --build-arg PYTHON_IMAGE=python@sha256:<base-digest> \
   --build-context models=/absolute/path/to/asr \
   --iidfile /tmp/model-server-image.id -f components/model-server/Dockerfile components/model-server
-node scripts/model-server-package.ts /tmp/model-capabilities.json /tmp/model-server.bundle sha256:<built-image-id>
+node scripts/model-server-package.ts /tmp/model-capabilities.json /tmp/model-server.bundle container sha256:<built-image-id>
 ```
 
 The base argument is required. Direct dependencies and the Parakeet source commit
@@ -149,6 +199,13 @@ CPU and PID limits. Ports bind only to loopback. Explicit mounts are optional;
 the self-contained image needs none. A host with a configured Computer sandbox
 refuses this independent container driver rather than bypassing that policy.
 Remote engines and multi-host scheduling are outside this driver contract.
+Docker resolves its configured context once per live owner and carries that
+exact endpoint through command launch and cleanup. Services' existing container
+receipt retains the selected endpoint beside the exact object ID. Recovery
+refuses a changed route before inspecting/removing an object. An old receipt
+without a captured endpoint remains unconfirmed; its endpoint is never guessed
+from the current context, and its original evidence is retained. This checks the
+route, not daemon attestation or atomic protection against socket replacement.
 
 Reopen the machine to apply the installation. The selected service is started
 by existing Services; an operation checks the exact ready model and operation
@@ -160,7 +217,7 @@ State versions; old accepted work retains its grants.
 Server catalog observations describe models already available to that service;
 they neither publish remote models nor grant access. A successful `/ready` or
 component binding does not establish recognition quality.
-Two instances use distinct service identities and settings. Removing or
+Two managed instances use distinct service identities and settings. Removing or
 disabling the instance takes effect on reopen and preserves data and historical
 observations. An unconfirmed process loss never authorizes inference replay.
 

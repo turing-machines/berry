@@ -74,7 +74,7 @@ test('a self-contained model image installs through the common package and execu
   }
   const revision = await ready(() => services.list())
   await services.stop(started.id)
-  const bytes = modelServerPackage({image}, [{capability: 'transcribe', model: 'speech', revision}])
+  const bytes = modelServerPackage({kind: 'container', image}, [{capability: 'transcribe', model: 'speech', revision}])
   const source = join(directory, 'model.bundle'), manifest = join(directory, 'assembly.yaml')
   await writeFile(source, bytes)
   await writeFile(manifest, stringify({capabilities: [], entry: null, permissions: [], limits: {calls: 4, steps: 12, concurrency: 1, timeout: 60000}}))

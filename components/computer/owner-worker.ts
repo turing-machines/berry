@@ -100,7 +100,7 @@ process.once('message', async (message: OwnerStart) => {
     await persist()
     const c = message.configuration
     const sandbox = c.sandbox ? new DockerSandboxResource(c.sandbox.component, c.sandbox.configuration,
-      {workspace: c.sandbox.workspace, environment: c.sandbox.environment,
+      {workspace: c.sandbox.workspace, environment: c.sandbox.environment, endpoint: c.sandbox.endpoint,
         ...(c.sandbox.configuration.workspaceMB === undefined ? {} : {workspaceMB: c.sandbox.configuration.workspaceMB})}) : undefined
     await sandbox?.open()
     const computer = new LocalComputerResource(c.component, c.environment, new SystemClock(), undefined, sandbox)
