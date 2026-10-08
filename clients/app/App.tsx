@@ -16,7 +16,7 @@ import {useAccount, type AccountController} from './src/account.ts'
 import type {Destination} from '../shared/destination.ts'
 
 function AuthorizedWorkspace({api, settings, account, target, disconnect, reconnect}: {api: Api; settings: Connection;
-  account: AccountController; target: {current: Destination | undefined}; disconnect(): void; reconnect(settings: Connection): Promise<void>}) {
+  account: AccountController; target: {current: Destination | undefined}; disconnect(): void; reconnect(settings: Connection, destination?: Destination): Promise<void>}) {
   const {color} = useTheme()
   const [client, setClient] = useState<Client>()
   const [error, setError] = useState(''), [attempt, setAttempt] = useState(0), [presented, setPresented] = useState(0)
@@ -96,13 +96,13 @@ function AuthorizedWorkspace({api, settings, account, target, disconnect, reconn
       if (!id) throw new Error('The connected machine identity is unavailable')
       if (destination && (destination.machineId !== id || destination.generation !== observed.generation)) throw new Error('The selected destination belongs to another machine')
       const connection = await environment.local!.reopen(id)
-      if (destination) target.current = destination
-      await reconnect(connection)
+      await reconnect(connection, destination)
     }} : {})} />
 }
 
-function AccountClient({api, settings, disconnect, reconnect}: {api: Api; settings: Connection; disconnect(): void; reconnect(settings: Connection): Promise<void>}) {
-  const account = useAccount(api, true), target = useRef(environment.presentation.initial)
+function AccountClient({api, settings, opening, disconnect, reconnect}: {api: Api; settings: Connection; opening?: Destination | undefined;
+  disconnect(): void; reconnect(settings: Connection, destination?: Destination): Promise<void>}) {
+  const account = useAccount(api, true), target = useRef(opening ?? environment.presentation.initial)
   useEffect(() => environment.presentation.onDestination(value => {target.current = value}), [])
   useEffect(() => environment.onResume(() => {void account.act({action: 'session'})}), [account.act])
   useEffect(() => {if (!account.authenticated) environment.presentation.title?.('Sign in to Berry')}, [account.authenticated])
@@ -116,7 +116,7 @@ function AccountClient({api, settings, disconnect, reconnect}: {api: Api; settin
 
 function ClientView() {
   const { color } = useTheme()
-  const [endpoint, setEndpoint] = useState<{api: Api; settings: Connection; id: number}>()
+  const [endpoint, setEndpoint] = useState<{api: Api; settings: Connection; id: number; destination?: Destination}>()
   const [connection, setConnection] = useState<Connection>({ url: 'http://127.0.0.1:8080', token: '' })
   const [ready, setReady] = useState(false)
   const [error, setError] = useState(environment.presentation.error ?? '')
@@ -127,12 +127,12 @@ function ClientView() {
   const [manual, setManual] = useState(false)
   const target = environment.presentation.initial
   useEffect(() => environment.local?.onStartup(setStartup), [])
-  const connect = async (settings: Connection) => {
+  const connect = async (settings: Connection, destination?: Destination) => {
     try {
       if (environment.presentation.error) throw new Error(environment.presentation.error)
       setError('')
       const api = new Api(settings, environment.request, 'poll')
-      setEndpoint(previous => ({api, settings, id: (previous?.id ?? 0) + 1}))
+      setEndpoint(previous => ({api, settings, id: (previous?.id ?? 0) + 1, ...(destination ? {destination} : {})}))
     } catch (error) {setError(error instanceof Error ? error.message : 'Connection failed')}
   }
   useEffect(() => {
@@ -166,7 +166,7 @@ function ClientView() {
   return <SafeAreaView style={{ flex: 1, backgroundColor: color.ground }}>
     {!ready || starting || localFailure && !remote ? <Startup state={startup} error={localFailure ? error : undefined}
       retry={() => { void startLocal() }} remote={() => { setRemote(true); setLocalFailure(false); setError('') }} /> : endpoint
-      ? <AccountClient key={endpoint.id} api={endpoint.api} settings={endpoint.settings} disconnect={disconnect} reconnect={connect} />
+      ? <AccountClient key={endpoint.id} api={endpoint.api} settings={endpoint.settings} opening={endpoint.destination} disconnect={disconnect} reconnect={connect} />
       : environment.browserAccount && !manual && !target && !environment.presentation.error
       ? <BrowserAccountView environment={environment} connect={() => setManual(true)} open={connect} />
       : <View style={{ width: '100%', maxWidth: 420, alignSelf: 'center', padding: 28, gap: 18, marginVertical: 'auto' }}>

@@ -23,6 +23,7 @@ export default async function run(session: DesktopSession, input: {location: str
   }
   await session.page.getByRole('button', {name: 'Apply and open', exact: true}).click()
   await session.expect(session.page.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable({timeout: 60000})
+  await session.expect(session.page.getByRole('heading', {name: input.titles.at(-1)!, exact: true}).first()).toBeVisible()
   await session.attachLocal()
   const installed = await session.api.info(session.signal)
   assert.equal(installed.machineId, initial.machineId)
@@ -50,7 +51,7 @@ export default async function run(session: DesktopSession, input: {location: str
     })
     const reply = history.records.filter(record => record.direction === 'output' && (record.content as {type?: string})?.type === 'response.completed').at(-1)!
     entry.replies.push(JSON.stringify(reply.content))
-    await session.evidence.json(entry.agent.title! + '-turn-' + index, {reply: reply.content, marker: entry.marker})
+    await session.evidence.json(entry.agent.title!.toLowerCase().replaceAll(' ', '-') + '-turn-' + index, {reply: reply.content, marker: entry.marker})
     assert.ok(entry.replies[index]!.includes(entry.marker), 'The original native reply failed; no prompt is repeated')
     await session.expect(session.page.getByText(entry.marker, {exact: true}).last()).toBeVisible()
   }

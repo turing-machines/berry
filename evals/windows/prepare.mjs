@@ -1,5 +1,5 @@
 import {createHash, randomUUID} from 'node:crypto'
-import {readFileSync, mkdirSync, existsSync, renameSync, rmSync, readdirSync, linkSync, writeFileSync} from 'node:fs'
+import {readFileSync, mkdirSync, existsSync, renameSync, rmSync, readdirSync, linkSync, writeFileSync, statSync} from 'node:fs'
 import {join, dirname} from 'node:path'
 import {tmpdir} from 'node:os'
 import {execFileSync} from 'node:child_process'
@@ -23,8 +23,13 @@ if (!existsSync(join(destination, '.berry-desktop-files.json'))) {
     // Reuse immutable files from a completed cache. Only changed build bytes
     // cross the WSL/Windows boundary; hard links never seed mutable profiles.
     const builds = join(root, 'desktop')
-    const previous = existsSync(builds) ? readdirSync(builds).find(name => /^[a-f0-9]{64}$/.test(name)
-      && existsSync(join(builds, name, '.berry-desktop-files.json'))) : undefined
+    const candidates = existsSync(builds) ? readdirSync(builds).filter(name => /^[a-f0-9]{64}$/.test(name)
+      && existsSync(join(builds, name, '.berry-desktop-files.json')))
+      .sort((a, b) => statSync(join(builds, b)).mtimeMs - statSync(join(builds, a)).mtimeMs).slice(0, 32) : []
+    const previous = candidates.map(name => {
+      const old = JSON.parse(readFileSync(join(builds, name, '.berry-desktop-files.json'), 'utf8'))
+      return {name, matches: Object.entries(files).filter(([file, digest]) => old[file] === digest).length}
+    }).sort((a, b) => b.matches - a.matches)[0]?.name
     if (previous) {
       const from = join(builds, previous), old = JSON.parse(readFileSync(join(from, '.berry-desktop-files.json'), 'utf8')), reused = {}
       for (const [file, value] of Object.entries(files)) {
