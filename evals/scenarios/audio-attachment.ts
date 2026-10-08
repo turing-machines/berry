@@ -32,12 +32,14 @@ import {WebRTCAudioComponent} from '../../components/webrtc/component.ts'
 import {iceEndpoint} from '../../components/webrtc/ice.ts'
 import {GeminiLiveResource} from '../../components/gemini-live/resource.ts'
 import {geminiLiveDescriptor} from '../../components/gemini-live/component.ts'
+import {CloudGeminiLiveResource, cloudSessionDescriptor, type CloudLiveAccess} from '../../components/gemini-live/cloud.ts'
+import type {SessionProfile} from '@berry/cloud-client/gateway'
 import {RealtimeAudioChannel, audioAttachments} from '../../composition/realtime-audio.ts'
 import {Communication} from '../../composition/communication.ts'
 import {compositionLoader} from '../../composition/native.ts'
 import {buildComposition} from '../../native/build.ts'
 import {buildFile} from '../../composition/build.ts'
-import type {Json} from '../../machine/memory/value.ts'
+import {address, type Json} from '../../machine/memory/value.ts'
 
 export default scenario({id: 'audio-attachment', version: '4', boundary: 'contract', modelMode: 'controlled', timeoutMs: 60000,
   description: 'An isolated composition streams its own WebRTC call through the Gemini SDK, with independent decoded waveforms and input/output timing witnesses.', evidenceBytes: 16777216,
@@ -47,27 +49,30 @@ export default scenario({id: 'audio-attachment', version: '4', boundary: 'contra
 
 // Shared evaluation driver, outside machine ownership. Only the live scenario
 // passes a credential; controlled input cannot enable paid inference.
-export async function runAudioAttachment(context: TrialContext, credential?: string) {
-    const real = credential !== undefined
+export async function runAudioAttachment(context: TrialContext, credential?: string,
+  funded?: Readonly<{account: CloudLiveAccess; accountId: string; profile: SessionProfile; mode: 'controlled' | 'live'}>) {
+    assert.ok(!credential || !funded, 'One original model route must be selected')
+    const real = credential !== undefined || funded !== undefined
     const conversation = context.input.profile === 'conversation'
+    assert.ok(!funded || conversation, 'The funded witness uses the shipped Cloud call composition')
     const live = context.input.profile === 'live' || conversation, dictation = context.input.mode === 'dictation'
     const duration = conversation ? Number(context.input.milliseconds ?? 5000) : undefined
     const stimulusOffsetsMs = real && conversation ? [0, 660000, 1260000].filter(offset => offset + 15000 <= duration!) : [0]
     if (conversation) assert.ok(Number.isSafeInteger(duration) && duration! >= 1000 && duration! <= 1800000 && duration! % 10 === 0)
     const external = typeof context.input.externalRelay === 'string' ? context.input.externalRelay : undefined
     const nativeRelay = typeof context.input.nativeRelay === 'string' ? context.input.nativeRelay : external
-    const relay = !!external || context.input.relay === true || context.input.relay === 'loss', loss = context.input.relay === 'loss'
-    assert.ok(!relay || live && (!real || external), 'Real-provider relay qualification requires an explicit external deployment')
+    const relay = !!funded || !!external || context.input.relay === true || context.input.relay === 'loss', loss = context.input.relay === 'loss'
+    assert.ok(!relay || live && (!real || external || funded), 'Real-provider relay qualification requires an explicit external deployment')
     assert.ok(!external || !loss && iceEndpoint(external) && external.startsWith('turn')
       && nativeRelay && iceEndpoint(nativeRelay) && nativeRelay.startsWith('turn')
       && typeof context.input.expectedRelayAddress === 'string', 'External relay qualification requires explicit endpoints and its public candidate address; shared relay loss is prohibited')
     assert.ok(context.input.nativeRelay === undefined || external, 'A native endpoint override requires an external deployment')
-    const issuer = external ? process.env.BERRY_TURN_TEST_ISSUER : undefined
-    assert.ok(!external || issuer && issuer.length >= 32 && issuer.length <= 4096, 'External TURN requires its issuer through the protected evaluator environment')
+    const issuer = external && !funded ? process.env.BERRY_TURN_TEST_ISSUER : undefined
+    assert.ok(!external || funded || issuer && issuer.length >= 32 && issuer.length <= 4096, 'External TURN requires its issuer through the protected evaluator environment')
     let turn: ProcessDriver | undefined, turnPort = 0
     const relayAddress = typeof context.input.relayAddress === 'string' ? context.input.relayAddress : '127.0.0.1'
     const turnPassword = 'isolated-evaluation-only'
-    if (relay && !external) {
+    if (relay && !external && !funded) {
       assert.ok(Object.values(networkInterfaces()).flat().some(item => item?.family === 'IPv4' && item.address === relayAddress),
         'The evaluation TURN address must belong to this host')
       const reservation = createServer(); reservation.listen(0, '127.0.0.1'); await once(reservation, 'listening')
@@ -91,7 +96,8 @@ export async function runAudioAttachment(context: TrialContext, credential?: str
     const control = await Control.open(history, bindings, clock, 6), machine = new Machine(control, installations, state)
     context.defer('machine', () => machine.close())
     const runtime = new JavaScript(); context.defer('code runtime', () => runtime.close())
-    const transport = new WebRTCAudioComponent({clock, environment: {}, ...(relay ? {secrets: {version: 'evaluation',
+    const transport = new WebRTCAudioComponent({clock, environment: {}, ...(funded ? {accountConnection: async () => ({...funded.account,
+      accountId: funded.accountId, identity: address({origin: funded.account.origin, enrollment: funded.account.enrollmentId, account: funded.accountId})})} : {}), ...(relay && !funded ? {secrets: {version: 'evaluation',
       use: async (name: string, destination: string) => {
         if (external) {
           assert.equal(name, 'turn-issuer'); assert.ok(['webrtc-issuer:rtc', 'webrtc-client:rtc'].includes(destination))
@@ -101,10 +107,10 @@ export async function runAudioAttachment(context: TrialContext, credential?: str
         return {value: turnPassword, version: 'evaluation-turn-password'}
       }}} : {})}, {id: 'rtc', version: 1, selection: {
       package: WebRTCAudioComponent.package, enabled: true, dependencies: {}, configuration: {
-        iceServers: external ? [{url: nativeRelay!, issuer: 'turn-issuer'}]
+        iceServers: funded ? [] : external ? [{url: nativeRelay!, issuer: 'turn-issuer'}]
           : relay ? [{url: 'turn:' + relayAddress + ':' + turnPort + '?transport=udp', username: 'evaluation', secret: 'turn-evaluation'}] : [],
-        ...(external ? {client: {iceServers: [{url: external, secret: 'turn-issuer'}], relay: true, ttlSeconds: 1890}} : {}),
-        relay, maxSeconds: conversation ? 1860 : loss ? 50 : 30, ...(conversation ? {taskMaxSeconds: 1860} : {}), maxConnections: 1}}})
+        ...(funded ? {managedRelay: {serviceRevision: ''}} : external ? {client: {iceServers: [{url: external, secret: 'turn-issuer'}], relay: true, ttlSeconds: 1890}} : {}),
+        relay: funded ? false : relay, maxSeconds: conversation ? 1860 : loss ? 50 : 30, ...(conversation ? {taskMaxSeconds: 1860} : {}), maxConnections: 1}}})
     const contribution = await transport.start(); context.defer('native audio', () => transport.close())
     const services = new Services(state, [transport.resource]); context.defer('services', () => services.close())
     const channel = new RealtimeAudioChannel(services, [transport.resource], clock)
@@ -170,6 +176,15 @@ export async function runAudioAttachment(context: TrialContext, credential?: str
       const fixture = (globalThis as any).fixtureAudio, values = new Float32Array(fixture.analyser.fftSize)
       fixture.analyser.getFloatTimeDomainData(values)
       return {sampleRate: fixture.audio.sampleRate, values: Array.from(values)}
+    })
+    if (funded) context.collect('decoded Cloud output', async () => {
+      const output = await page.evaluate(() => {
+        const fixture = (globalThis as any).fixtureAudio
+        if (!fixture?.decodedOutput) return null
+        clearInterval(fixture.decodedTimer)
+        return fixture.decodedOutput
+      })
+      await context.evidence.json('decoded-output', output)
     })
     let afterInterruption: Promise<Samples> | undefined
     const afterContinuations: Promise<{connection: number; expectedHz: number; samples: Samples; windows?: Samples[]}>[] = []
@@ -269,11 +284,14 @@ export async function runAudioAttachment(context: TrialContext, credential?: str
       })
     })
     // The buffered predecessor is an explicit negative control for this grader.
-    const selected = geminiLiveDescriptor('gemini-live', conversation ? 'conversation' : live ? 'live' : context.input.profile === 'duplex' ? 'duplex' : 'stream')
+    const selected = funded ? cloudSessionDescriptor('cloud', funded.profile, funded.account.origin, new Date().toISOString())
+      : geminiLiveDescriptor('gemini-live', conversation ? 'conversation' : live ? 'live' : context.input.profile === 'duplex' ? 'duplex' : 'stream')
     const descriptor = live && !conversation ? {...selected, session: {...selected.session, max_responses: real ? 1 : 2}} : selected
-    const usage = new Usage(state, history.revision, conversation && (!real || duration! > 1200000) ? '5' : '1')
-    const model = new GeminiLiveResource(descriptor, credential ?? 'controlled-no-secret', clock,
-      {admit: bytes => machine.admit(bytes), retain: value => machine.retain(value), export: root => machine.export(root), value: root => machine.value(root)},
+    const usage = new Usage(state, history.revision, funded ? '0' : conversation && (!real || duration! > 1200000) ? '5' : '1')
+    const content = {admit: (bytes: Uint8Array) => machine.admit(bytes), retain: (value: Json) => machine.retain(value),
+      export: (root: string) => machine.export(root), value: (root: string) => machine.value(root)}
+    const model = funded ? new CloudGeminiLiveResource(descriptor, funded.profile, funded.account, clock, content,
+      {identity: 'isolated-funded-call'}, true) : new GeminiLiveResource(descriptor, credential ?? 'controlled-no-secret', clock, content,
       {identity: real ? 'isolated-live-credential' : 'controlled-peer'}, real ? undefined : `http://127.0.0.1:${(peer.address() as {port: number}).port}`)
     const catalog = new ModelCatalog([model], [], usage, audioAttachments(machine, [transport.resource]))
     const grants = ['rtc.open_audio', descriptor.connection, 'read_call', 'send_call', 'negotiate', ...(live ? ['cancel_call', 'lookup'] : [])]
@@ -291,7 +309,7 @@ export async function runAudioAttachment(context: TrialContext, credential?: str
       {id: 'negotiate', version: '1', tool: {definition: {name: 'negotiate', description: 'Connect the isolated synthetic browser peer to the specified audio call.',
         input: {type: 'object', properties: {call: {type: 'string'}}, required: ['call'], additionalProperties: false}}, execute: async args => {
         const reference = {call: (args as {call: string}).call, component: 'rtc', resource: transport.resource.id, identity: transport.resource.identity}
-        const issued = external ? await transport.resource.connection(reference.call)!.claimPeer('evaluation-' + randomUUID(), context.signal) : undefined
+        const issued = external || funded ? await transport.resource.connection(reference.call)!.claimPeer('evaluation-' + randomUUID(), context.signal) : undefined
         const offer = await channel.send({action: 'offer', ...reference}, context.signal) as {type: 'offer'; sdp: string; mid: string}
         await context.evidence.json('negotiation', {candidateTypes: [...offer.sdp.matchAll(/a=candidate:.* typ ([a-z]+)/g)].map(match => match[1]!)})
         const peerIce = issued ? [...issued.iceServers] : relay ? [{urls: 'turn:' + relayAddress + ':' + turnPort + '?transport=udp', username: 'evaluation', credential: turnPassword}] : []
@@ -374,7 +392,8 @@ export async function runAudioAttachment(context: TrialContext, credential?: str
       await context.evidence.json('usage', await usage.read())
       await context.evidence.json('protocol', {contexts, events: protocol})
       await context.evidence.json('browser-to-provider', {sampleRate: 48000, values: input, totalSamples: inputSamples})
-      await context.evidence.json('model', {descriptor, requestedInputMs: duration ?? null, real})
+      await context.evidence.json('model', {descriptor, requestedInputMs: duration ?? null, real: funded ? funded.mode === 'live' : real,
+        route: funded ? 'cloud' : 'direct'})
       if (conversation && !real) await context.evidence.json('provider-after-continuations', await Promise.all(afterContinuations))
       await context.evidence.json('timing', {...timing, firstUsage: await firstUsage ?? null, profile: descriptor.connection})
       await relayStopped
@@ -384,7 +403,7 @@ export async function runAudioAttachment(context: TrialContext, credential?: str
     const prepared = model.prepare({instructions: 'Respond briefly to the input sound.', tools: []}, descriptor.defaults)
     const memory = new Memory(), request = retainRequest(prepared, {get: async ref => memory.get(ref), put: value => reference(memory.put(value))})
     await machine.admit(exportBundle(memory, memory.put(request)))
-    const bundle = conversation ? await buildFile(fileURLToPath(new URL('../../bundles/gemini-call/manifest.yaml', import.meta.url)), grants) : live ? buildComposition([
+    const bundle = conversation ? await buildFile(fileURLToPath(new URL(funded ? '../../bundles/cloud-call/manifest.yaml' : '../../bundles/gemini-call/manifest.yaml', import.meta.url)), grants) : live ? buildComposition([
       {path: 'voice.md', content: await readFile(new URL('../../bundles/audio-session/voice.md', import.meta.url), 'utf8')},
       {path: 'call.md', content: await readFile(new URL('../../bundles/audio-session/call.md', import.meta.url), 'utf8')},
       {path: 'dictation.md', content: await readFile(new URL('../../bundles/audio-session/dictation.md', import.meta.url), 'utf8')},
@@ -426,7 +445,7 @@ export default async function(input, tools, context) {
     const root = await machine.prepare(bundle, grants), id = await machine.invoke(root, live ? 'call' : 'duplex',
       live ? {milliseconds: duration ?? (loss ? 30000 : real ? 10000 : 3000), mode: dictation ? 'dictation' : 'conversation'} : {model: request},
       {calls: conversation ? 8192 : 80, steps: conversation ? 24576 : 160, concurrency: 6,
-        deadline: Math.min(context.deadline - 3000, Date.now() + (duration ?? 0) + 40000)})
+        deadline: Math.min(context.deadline - 3000, Date.now() + (duration ?? 0) + (funded ? 60000 : 40000))})
     let client: Promise<void> | undefined
     if (live) client = (async () => {
       const reader = machine.subscribe(id, {signal: context.signal}).getReader()
@@ -437,16 +456,32 @@ export default async function(input, tools, context) {
           if (item.done) throw new Error('Call ended before audio readiness')
           if (connected && real) {
             if (item.value.records.some(record => (record.content as any)?.type === 'session.ready')) {
-              await page.evaluate(offsets => {
+              await page.evaluate(({offsets, monitor}) => {
                 const fixture = (globalThis as any).fixtureAudio, start = fixture.audio.currentTime
                 fixture.source.start(start)
+                if (monitor) {
+                  const started = performance.now(), values = new Float32Array(fixture.analyser.fftSize)
+                  const witness = {sampleRate: fixture.audio.sampleRate, overflow: false, windows: [] as {at: number; rms: number}[],
+                    peaks: offsets.map((offset: number) => ({offset, at: 0, rms: 0, values: [] as number[]}))}
+                  fixture.decodedOutput = witness
+                  fixture.decodedTimer = setInterval(() => {
+                    if (witness.windows.length >= 19000) {witness.overflow = true; clearInterval(fixture.decodedTimer); return}
+                    fixture.analyser.getFloatTimeDomainData(values)
+                    const mean = values.reduce((sum: number, value: number) => sum + value, 0) / values.length
+                    const rms = Math.sqrt(values.reduce((sum: number, value: number) => sum + (value - mean) ** 2, 0) / values.length)
+                    const at = performance.now() - started
+                    witness.windows.push({at, rms})
+                    for (const peak of witness.peaks) if (at >= peak.offset && at < peak.offset + 60000 && rms > peak.rms)
+                      Object.assign(peak, {at, rms, values: Array.from(values)})
+                  }, 100)
+                }
                 // Predeclared independent stimuli, never a retry selected from
                 // an earlier model result or a connection failure.
                 for (const offset of offsets.filter(value => value > 0)) {
                   const source = fixture.audio.createBufferSource()
                   source.buffer = fixture.source.buffer; source.connect(fixture.gain); source.start(start + offset / 1000)
                 }
-              }, stimulusOffsetsMs)
+              }, {offsets: stimulusOffsetsMs, monitor: !!funded})
               return
             }
             continue

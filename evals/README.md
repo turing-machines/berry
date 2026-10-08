@@ -1,5 +1,38 @@
 # Evaluation harness
 
+## Account-funded voice
+
+`cloud-gemini-conversation` runs the unchanged `berry/cloud-call` bundle against
+an explicitly isolated Cloud fixture. The machine receives only that account's
+enrollment credential; provider and TURN issuer keys belong to the fixture.
+Model discovery, included relay issuance and usage settlement use the ordinary
+public Cloud contracts. One original operation is allowed, with no inference
+replay after a failure. A local USD threshold of zero verifies that account quota
+remains a separate funding route, not a fabricated zero-price provider tariff.
+
+Start the private Cloud repository's `node scripts/test.ts --gemini-call` with
+`BERRY_CLOUD_GEMINI_CALL_INPUT` naming its private relay configuration. The runner
+prints the nonsecret scenario input path and a separate private credential-file
+path. Supply only that file's credential through `BERRY_CLOUD_ENROLLMENT_KEY` to
+`node scripts/eval.ts run evals/scenarios/cloud-gemini-conversation.ts --input FILE
+--browser-directory /absolute/qualified-playwright-cache`.
+The explicit browser cache is mounted read-only in the isolated evaluator;
+the temporary profile does not inherit the operator's browser installation.
+Do not use the parent environment's complete model-key set. The explicit relay
+endpoints and expected candidate address are observations to verify; the machine
+obtains actual credentials from its admitted account. Retain the complete trial
+and fixture's original private SQL dump, including failures.
+
+`cloud-gemini-conversation-live` is a separate opt-in entrypoint for the fixture's
+`--gemini-call-live` mode. It sends one independently retained speech clip at
+predeclared offsets within a maximum thirty-minute use. The controlled entrypoint
+cannot enable live inference through its input. Inspect source, fixture policy
+and finite supplier allocation before running it; paid inference is never a
+routine test prerequisite. Cleanup, decoded browser output, retained original
+input, reported customer tokens and the unresolved supplier monetary reserve
+are separate evidence. A passing headless trial does not establish physical
+acoustics, an independent WAN route, production prices or invoice reconciliation.
+
 ## Account mail reliability
 
 `evals/scenarios/cloud-mail-agent.ts` uses the private Cloud repository's
