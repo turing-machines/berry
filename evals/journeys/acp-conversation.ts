@@ -4,8 +4,12 @@ import {allAgents} from '../../tests/fixtures/client-navigation.ts'
 
 export default async function run(session: DesktopSession) {
   const {page, expect} = session
-  await allAgents(page)
-  await page.getByRole('button', {name: 'Open Harness conversation', exact: true}).click()
+  const open = async () => {
+    await allAgents(page)
+    await page.getByRole('button', {name: 'Open Harness conversation', exact: true}).click()
+    await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable()
+  }
+  await open()
   const send = async (text: string, reply?: string) => {
     await page.getByRole('textbox', {name: 'Message', exact: true}).fill(text)
     await page.getByRole('button', {name: 'Send', exact: true}).click()
@@ -23,6 +27,7 @@ export default async function run(session: DesktopSession) {
   await expect(page.getByText('Permission: no', {exact: true})).toBeVisible({timeout: 30000})
   await page.getByRole('textbox', {name: 'Message', exact: true}).fill('Retained ACP draft')
   await page.reload()
+  await open()
   await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('Retained ACP draft')
   await send('Third', 'Reply 3: Third')
   await send('loss', 'The native turn could not be completed with confirmed continuity. See Activity for the original events. No prompt was retried.')
