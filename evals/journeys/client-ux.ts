@@ -141,13 +141,17 @@ export default async function run(session: DesktopSession) {
     const bookmarkReopenMs = performance.now() - restoringStarted
     await session.evidence.save('reading.png', await page.screenshot(), 'image/png')
     const retained = (await api.history(f.long, session.signal)).total
+    let settlement = 0
     const bottom = async () => {
       let stable = 0
-      await expect.poll(async () => {
+      const samples: {at: number; gap: number}[] = [], started = performance.now()
+      try {await expect.poll(async () => {
         const gap = await list.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop)
+        samples.push({at: performance.now() - started, gap})
         stable = Math.abs(gap) <= 3 ? stable + 1 : 0
         return stable
-      }).toBeGreaterThanOrEqual(3)
+      }, {timeout: 15000, intervals: [100]}).toBeGreaterThanOrEqual(3)}
+      finally {await session.evidence.json('scroll-settlement-' + ++settlement, samples)}
     }
     // Local input overrides a restored bookmark and catches up an older window.
     await composer.fill('Follow from saved history')
@@ -182,8 +186,20 @@ export default async function run(session: DesktopSession) {
     // Keep the pointer over the embedded document: moving it to the list gutter
     // would conceal a race between native scroll chaining and postMessage.
     const wheelStart = await list.evaluate(node => node.scrollTop)
+    await list.evaluate(node => {
+      const events: unknown[] = []
+      Object.assign(window, {diagramScrollEvents: events})
+      const save = (event: string, detail?: unknown) => {if (events.length < 64) events.push({at: performance.now(), event, top: node.scrollTop, end: node.scrollHeight - node.clientHeight, detail})}
+      node.addEventListener('scroll', () => save('scroll'))
+      node.addEventListener('wheel', () => save('wheel'), {capture: true})
+      node.addEventListener('berry:reading', event => save('reading', event instanceof CustomEvent ? event.detail : null))
+      window.addEventListener('message', event => {if (event.data?.status) save('message', {status: event.data.status, scrollY: event.data.scrollY})})
+      const bounds = node.getBoundingClientRect(), hit = document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2)
+      save('before-wheel', hit?.tagName)
+    })
     await list.hover(); await page.mouse.wheel(0, -300)
-    await expect(page.getByRole('button', {name: 'Latest messages', exact: true})).toBeVisible()
+    try {await expect(page.getByRole('button', {name: 'Latest messages', exact: true})).toBeVisible()}
+    finally {await session.evidence.json('diagram-wheel-trace', await page.evaluate(() => (window as unknown as {diagramScrollEvents: unknown[]}).diagramScrollEvents))}
     await session.evidence.json('diagram-wheel', {before: wheelStart, after: await list.evaluate(node => node.scrollTop)})
     const first = diagrams.nth(0), frame = first.frameLocator('iframe')
     await first.scrollIntoViewIfNeeded()
@@ -203,6 +219,10 @@ export default async function run(session: DesktopSession) {
     await bottom()
     // Asynchronous diagram sizing must not pull a following feed away from its end.
     await session.evidence.json('diagram-scroll', {gap: await list.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop)})
+    await diagrams.nth(3).frameLocator('iframe').getByRole('status').hover()
+    await page.mouse.wheel(0, -300)
+    await expect(jump).toBeVisible()
+    await session.evidence.json('ready-diagram-wheel', {gap: await list.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop)})
     await list.hover({position: {x: 5, y: 100}}); await page.mouse.wheel(0, -700)
     await first.scrollIntoViewIfNeeded()
     await first.getByRole('button', {name: 'Source', exact: true}).click()
