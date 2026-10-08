@@ -1,0 +1,28 @@
+import {record, immutable} from './protocol.ts'
+
+export type HarnessCandidateView = Readonly<{id: string; title: string; location: string; path: string; installed?: string; pending?: boolean}>
+export type HarnessSnapshot = Readonly<{contract: 'harnesses-v1'; scanning: boolean; candidates: readonly HarnessCandidateView[]; unavailable: readonly string[]; incomplete: boolean}>
+export type HarnessReview = Readonly<{candidate: string; title: string; location: string; path: string; workspace: string; review: string; installation: string; permissions: readonly string[]; application: 'next-host-open'}>
+
+export function readHarnesses(value: unknown): HarnessSnapshot {
+  const data = record(value, 'installed-agent discovery')
+  if (data.contract !== 'harnesses-v1' || typeof data.scanning !== 'boolean' || typeof data.incomplete !== 'boolean'
+    || !strings(data.unavailable, 32) || !Array.isArray(data.candidates) || data.candidates.length > 512)
+    throw new Error('Unsupported installed-agent discovery')
+  for (const candidate of data.candidates) {
+    const item = record(candidate, 'detected agent')
+    if (!['id', 'title', 'location', 'path'].every(key => text(item[key])) || item.installed !== undefined && !text(item.installed)
+      || item.pending !== undefined && typeof item.pending !== 'boolean') throw new Error('Invalid detected agent')
+  }
+  return immutable(data) as HarnessSnapshot
+}
+
+export function readHarnessReview(value: unknown): HarnessReview {
+  const data = record(value, 'detected-agent review')
+  if (data.application !== 'next-host-open' || !['candidate', 'title', 'location', 'path', 'workspace', 'review', 'installation'].every(key => text(data[key]))
+    || !strings(data.permissions, 16)) throw new Error('Unsupported installed-agent activation')
+  return immutable(data) as HarnessReview
+}
+
+function text(value: unknown): value is string {return typeof value === 'string' && value.length > 0 && value.length <= 4096}
+function strings(value: unknown, limit: number): value is readonly string[] {return Array.isArray(value) && value.length <= limit && value.every(text)}

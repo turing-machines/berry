@@ -1,0 +1,102 @@
+import {createHash} from 'node:crypto'
+import {readFileSync} from 'node:fs'
+import {realpath} from 'node:fs/promises'
+import {dirname} from 'node:path'
+import {fileURLToPath} from 'node:url'
+import {Component} from '../../machine/component.ts'
+import type {ComponentRecord} from '../../machine/components.ts'
+import type {ComponentContribution} from '../contracts.ts'
+import type {ComponentHost} from '../host.ts'
+import {ComputerComponent, hostComputerAccess, type HostEndpoint} from '../computer/contract.ts'
+import {LocalExecutableSource} from '../../adapters/discovery/locations.ts'
+import {address, immutable, type Json} from '../../machine/memory/value.ts'
+import {validateValue, type Schema} from '../../machine/control/tool-definition.ts'
+import {isObject} from '../../utils/object.ts'
+import {acpConfiguration, readACPConfiguration, type ACPConfiguration} from './configuration.ts'
+import {ACPResource, type ACPExecution} from './resource.ts'
+import {harnessProfiles, type HarnessProfile} from './profiles.ts'
+
+export type HarnessConfiguration = ACPConfiguration & Readonly<{location: Readonly<{kind: 'local'}> | HostEndpoint; bridge: string}>
+export const harnessConfiguration: Schema = {type: 'object', properties: {...acpConfiguration.properties,
+  location: {type: 'object', properties: {kind: {enum: ['local', 'wsl', 'windows']}, distribution: {type: 'string'}, principal: {type: 'string'}}, required: ['kind'], additionalProperties: false},
+  bridge: {type: 'string'},
+}, required: [...acpConfiguration.required!, 'location', 'bridge'], additionalProperties: false}
+
+export function bridgeIdentity(profile: HarnessProfile): string {
+  const lock = readFileSync(fileURLToPath(new URL('./bridges/package-lock.json', import.meta.url)))
+  return address({profile: profile.id, args: profile.args, bridge: profile.bridge ?? null,
+    dependencies: 'sha256:' + createHash('sha256').update(lock).digest('hex')})
+}
+function configuration(input: Json): HarnessConfiguration {
+  validateValue(input, harnessConfiguration)
+  const value = immutable(input) as HarnessConfiguration
+  const {location, bridge, ...acp} = value
+  readACPConfiguration(acp)
+  if (!isObject(location) || (location.kind !== 'local' && (!location.principal || typeof location.principal !== 'string'))
+    || location.kind === 'wsl' && !/^[a-zA-Z0-9._-]{1,128}$/.test(location.distribution)
+    || location.kind === 'local' && Object.keys(location).length !== 1
+    || location.kind === 'windows' && Object.keys(location).length !== 2)
+    throw new Error('Harness execution scope is invalid')
+  const profile = harnessProfiles.find(profile => profile.id === value.runtime.candidate.profile)
+  if (!profile || bridge !== bridgeIdentity(profile)) throw new Error('The selected harness bridge changed; review this installation before new work')
+  if (value.runtime.candidate.platform === 'win32' && /["%!^\r\n]/.test(value.runtime.candidate.path))
+    throw new Error('The native adapter cannot safely launch this Windows path')
+  return value
+}
+
+export class HarnessComponent extends Component<ComponentContribution> {
+  static readonly package = {id: 'harness', revision: '1', dependencies: ['computer'], capabilities: ['{id}.prompt'],
+    presentation: {name: 'Installed harness', description: 'Use an existing agent in its original host environment and native account.',
+      publisher: 'Berry', version: '1', family: 'harness'}, configuration: harnessConfiguration}
+  readonly #host: ComponentHost
+  readonly #computer: ComputerComponent
+  readonly #configuration: HarnessConfiguration
+  constructor(host: ComponentHost, installation: ComponentRecord, dependencies: ReadonlyMap<string, Component<ComponentContribution>>) {
+    super(installation.id, [...dependencies.values()])
+    const computer = dependencies.get('computer')
+    if (!(computer instanceof ComputerComponent) || !host.workspace || !host.state) throw new Error('Harness access requires a configured Computer, workspace and durable state')
+    this.#host = host; this.#computer = computer
+    this.#configuration = configuration(installation.selection?.configuration ?? {})
+  }
+  start(): ComponentContribution {
+    return {bind: async ({state}) => {
+      const config = this.#configuration, host = this.#host, signal = AbortSignal.timeout(20000)
+      const profile = harnessProfiles.find(profile => profile.id === config.runtime.candidate.profile)!
+      {
+        const computer = this.#computer.resource
+        if (!computer) throw new Error('The original Computer is unavailable')
+        const remote = hostComputerAccess(computer)
+        if ((config.location.kind !== 'local') !== !!remote) throw new Error('The selected Computer does not match the reviewed execution scope')
+        if (remote && address(remote.location) !== address(config.location)) throw new Error('The selected native execution location changed')
+        const localSource = new LocalExecutableSource(host.workspace!.root, host.environment, config.home)
+        const bridge = profile.bridge ? fileURLToPath(new URL(`./bridges/node_modules/${profile.bridge.package}/dist/index.js`, import.meta.url)) : undefined
+        const executable = remote ? remote.runtime : process.execPath
+        const entry = bridge ? remote ? await remote.hostFile(bridge, signal) : bridge : undefined
+        const execution: ACPExecution = {
+          identity: config.bridge,
+          home: (value, signal) => remote ? remote.physicalPath(value, signal) : realpath(value),
+          verify: async (configuration, signal) => {
+            const profiles = [profile.discovery]
+            const reviewed = remote ? await remote.inspectRuntime(configuration.runtime.candidate, profiles, config.cwd, signal)
+              : await localSource.review(configuration.runtime.candidate, profiles, signal)
+            if (reviewed.integrity !== configuration.runtime.integrity || bridgeIdentity(profile) !== config.bridge)
+              throw new Error('The selected harness or bridge changed; no native prompt was sent')
+          },
+          launch: async (configuration, cwd) => ({launch: {
+            command: entry ? executable : configuration.runtime.candidate.path,
+            args: entry ? [entry] : configuration.runtime.candidate.args, cwd, timeout: configuration.seconds * 1000,
+            bytes: 1048576, inputBytes: 1048576, inheritEnvironment: ['PATH', 'LANG', 'LC_ALL', 'SystemRoot', 'TEMP', 'TMP', 'PATHEXT', 'APPDATA', 'LOCALAPPDATA'],
+          }, environment: [{name: 'HOME', value: config.home}, {name: 'USERPROFILE', value: config.home},
+            ...(profile.bridge ? [{name: profile.bridge.executableVariable, value: config.runtime.candidate.path}] : []),
+            // Both native adapters may start Node children. Select this exact
+            // shipped runtime, retaining the host's ordinary system search path.
+            ...(remote ? [] : [{name: 'PATH', value: dirname(executable) + (process.platform === 'win32' ? ';' : ':') + (host.environment.PATH ?? host.environment.Path ?? '')}]),
+          ]}),
+        }
+        const {location: _location, bridge: _bridge, ...acp} = config
+        const resource = new ACPResource(this.id, computer, acp, config.cwd, state, execution)
+        return {value: {resources: [resource], bindings: [resource.binding]}, close: () => resource.close()}
+      }
+    }}
+  }
+}

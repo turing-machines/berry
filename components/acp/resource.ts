@@ -6,7 +6,8 @@ import type {Binding} from '../../machine/control/step.ts'
 import type {Tool, ToolResult} from '../../machine/control/tool.ts'
 import type {Port} from '../../machine/ports/port.ts'
 import type {ComponentState} from '../contracts.ts'
-import type {ProcessResource} from '../../machine/computer.ts'
+import type {ProcessResource, Launch} from '../../machine/computer.ts'
+import type {Environment} from '../../machine/secrets.ts'
 import type {CommandComputer} from '../computer/contract.ts'
 import {isObject, hasKeys} from '../../utils/object.ts'
 import {verifyACPRuntime, type ACPConfiguration} from './configuration.ts'
@@ -17,8 +18,18 @@ const cancelled: RequestPermissionResponse = {outcome: {outcome: 'cancelled'}}
 type Association = {implementation: string; native: string | null; pending: string | null}
 type ACPComputer = ProcessResource & CommandComputer & {directory(path: string): Promise<string>; readonly sandboxed: false}
 
+// A concrete runtime profile pins its bridge and resolves paths in its original
+// host scope. It supplies no execution owner, session store or retry policy.
+export type ACPExecution = Readonly<{
+  identity: string
+  home(path: string, signal: AbortSignal): Promise<string>
+  verify(configuration: ACPConfiguration, signal: AbortSignal): Promise<void>
+  launch(configuration: ACPConfiguration, cwd: string, signal: AbortSignal): Promise<Readonly<{launch: Launch; environment: Environment}>>
+}>
+
 function acceptsComputer(resource: ProcessResource): resource is ACPComputer {
-  return ['berry.process.environment', 'berry.durable-local-process', 'berry.workspace'].every(name => resource.interfaces.some(item => item.name === name && item.version === 1))
+  return ['berry.process.environment', 'berry.workspace'].every(name => resource.interfaces.some(item => item.name === name && item.version === 1))
+    && resource.interfaces.some(item => ['berry.durable-local-process', 'berry.durable-host-process'].includes(item.name) && item.version === 1)
     && 'own' in resource && typeof resource.own === 'function' && 'attach' in resource && typeof resource.attach === 'function'
     && 'directory' in resource && typeof resource.directory === 'function' && 'sandboxed' in resource && resource.sandboxed === false
     && 'durable' in resource && resource.durable === true && 'platform' in resource && typeof resource.platform === 'string'
@@ -35,15 +46,16 @@ export class ACPResource extends Resource {
   readonly #configuration: ACPConfiguration
   readonly #workspace: string
   readonly #state: ComponentState
+  readonly #execution: ACPExecution | undefined
   readonly #lifetime = new AbortController()
   readonly #uses = new Map<string, Promise<ToolResult>>()
   #cleanupFailed = false
-  constructor(component: string, computer: ProcessResource, configuration: ACPConfiguration, workspace: string, state: ComponentState) {
-    super(address({component, computer: computer.identity, configuration}))
+  constructor(component: string, computer: ProcessResource, configuration: ACPConfiguration, workspace: string, state: ComponentState, execution?: ACPExecution) {
+    super(address({component, computer: computer.identity, configuration, ...(execution ? {execution: execution.identity} : {})}))
     if (!acceptsComputer(computer) || computer.platform !== configuration.runtime.candidate.platform)
       throw new Error('ACP requires a durable local Computer in the reviewed host scope; this profile does not translate sandbox paths')
     this.component = component
-    this.#computer = computer; this.#configuration = immutable(configuration); this.#workspace = workspace; this.#state = state
+    this.#computer = computer; this.#configuration = immutable(configuration); this.#workspace = workspace; this.#state = state; this.#execution = execution
     this.version = address({implementation: 'acp-text-v1-sdk-1.7.0', resource: this.identity, computer: computer.version})
   }
   get binding(): Binding {
@@ -113,7 +125,8 @@ export class ACPResource extends Resource {
     try {
       signal.throwIfAborted()
       const cwd = await this.#computer.directory(config.cwd)
-      if (cwd !== config.cwd || await realpath(config.home) !== config.home) throw new Error('ACP directory changed')
+      const home = this.#execution ? await this.#execution.home(config.home, signal) : await realpath(config.home)
+      if (cwd !== config.cwd || home !== config.home) throw new Error('ACP directory changed')
       const observed = await this.#state.get('sessions', session)
       let association: Association
       if (previous) {
@@ -129,10 +142,12 @@ export class ACPResource extends Resource {
       // Claim before launch/load. A lost acknowledgement leaves the exact claim
       // unresolved; no different call may enter this native session after restart.
       let held = await this.#state.set('sessions', session, observed.version, association, signal)
-      await verifyACPRuntime(config, this.#workspace, signal)
-      const process = await this.#computer.own(call.id, {command: config.runtime.candidate.path,
+      if (this.#execution) await this.#execution.verify(config, signal)
+      else await verifyACPRuntime(config, this.#workspace, signal)
+      const selected = this.#execution ? await this.#execution.launch(config, cwd, signal) : {launch: {command: config.runtime.candidate.path,
         args: config.runtime.candidate.args, cwd, timeout: config.seconds * 1000, bytes: 1048576, inputBytes: 1048576,
-        inheritEnvironment: inherited}, [{name: 'HOME', value: config.home}, {name: 'USERPROFILE', value: config.home}], signal)
+        inheritEnvironment: inherited}, environment: [{name: 'HOME', value: config.home}, {name: 'USERPROFILE', value: config.home}]}
+      const process = await this.#computer.own(call.id, selected.launch, selected.environment, signal)
       transport = new ACPTransport(process, this.#lifetime.signal)
       const app = client({name: 'Berry'})
         .onNotification('session/update', async ({params}) => {

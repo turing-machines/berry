@@ -9,11 +9,13 @@ import type {Environment} from '../platform/contracts.ts'
 import {AgentUpdate} from './agent-update.tsx'
 import {AgentIcon, CollectionPage, CollectionSearch, CollectionEmpty, Details, StatusLabel, displayName} from './collection.tsx'
 import type {InterfaceOffer} from './surface.tsx'
+import {DiscoveredAgents} from './discovered-agents.tsx'
 
-export function Agents({api, environment, state, pendingAgents, offers, renderOffer, open, launch, remove, refresh, configure, initialAgent}: {
+export function Agents({api, environment, state, pendingAgents, offers, renderOffer, open, launch, remove, refresh, configure, initialAgent, apply}: {
   api: Api; environment: Environment; state: Snapshot; offers: readonly InterfaceOffer[]; renderOffer(offer: InterfaceOffer): ReactNode
   pendingAgents: readonly PendingAgent[]
   open(id: string): void; launch(id: string): void; remove(id: string): Promise<void>; refresh(): Promise<void>; configure(required?: readonly string[]): void; initialAgent?: string | undefined
+  apply?(id: string): Promise<void>
 }) {
   const {color} = useTheme(), {width} = useWindowDimensions()
   const [search, setSearch] = useState(''), [selected, setSelected] = useState<string | undefined>(initialAgent)
@@ -145,6 +147,7 @@ export function Agents({api, environment, state, pendingAgents, offers, renderOf
       description={search ? 'Try a different name or clear your search.' : 'No agents are configured on this machine.'}>
       {search && <Button label="Clear search" onPress={() => setSearch('')} />}
     </CollectionEmpty>}
+    <DiscoveredAgents api={api} state={state} search={search} refresh={refresh} {...(apply ? {apply} : {})} />
     {!!state.error && <View accessibilityRole="alert"><Text style={{color: color.danger}}>The agent could not be opened. Try again or review its setup.</Text><Details><Text selectable style={{color: color.secondary}}>{state.error}</Text></Details></View>}
   </CollectionPage>
 }

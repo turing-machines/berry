@@ -1,0 +1,53 @@
+import type {RuntimeProfile} from '../../adapters/discovery/executables.ts'
+
+// These describe integrations shipped in this exact distribution. They are not
+// a second inventory of installed agents, and scanning never executes them.
+export abstract class HarnessProfile {
+  abstract readonly id: string
+  abstract readonly title: string
+  abstract readonly commands: readonly string[]
+  abstract readonly bridge: Readonly<{package: string; version: string; executableVariable: string}> | undefined
+  readonly args: readonly string[] = []
+  get windowsCommands(): readonly string[] {return this.commands.map(command => command + '.exe')}
+  get discovery(): RuntimeProfile {
+    return {id: this.id, title: this.title, args: this.args, commands: {
+      linux: this.commands, darwin: this.commands,
+      win32: this.windowsCommands,
+    }}
+  }
+}
+
+export class CodexProfile extends HarnessProfile {
+  readonly id = 'codex'
+  readonly title = 'Codex'
+  readonly commands = ['codex']
+  readonly bridge = {package: '@agentclientprotocol/codex-acp', version: '2.1.1', executableVariable: 'CODEX_PATH'}
+  override get windowsCommands() {return ['codex.exe', 'codex.cmd']}
+}
+
+export class ClaudeCodeProfile extends HarnessProfile {
+  readonly id = 'claude'
+  readonly title = 'Claude Code'
+  readonly commands = ['claude']
+  readonly bridge = {package: '@agentclientprotocol/claude-agent-acp', version: '0.88.0', executableVariable: 'CLAUDE_CODE_EXECUTABLE'}
+}
+
+export class OpenCodeProfile extends HarnessProfile {
+  readonly id = 'opencode'
+  readonly title = 'OpenCode'
+  readonly commands = ['opencode']
+  readonly bridge = undefined
+  override readonly args = ['acp']
+}
+
+export class GeminiCLIProfile extends HarnessProfile {
+  readonly id = 'gemini'
+  readonly title = 'Gemini CLI'
+  readonly commands = ['gemini']
+  readonly bridge = undefined
+  override readonly args = ['--acp']
+}
+
+export const harnessProfiles: readonly HarnessProfile[] = Object.freeze([
+  new CodexProfile(), new ClaudeCodeProfile(), new OpenCodeProfile(), new GeminiCLIProfile(),
+])

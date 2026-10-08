@@ -91,10 +91,13 @@ function AuthorizedWorkspace({api, settings, account, target, disconnect, reconn
       if (current.current !== client) return
       await reconnect(hostedConnection(result, {origin: scope.origin, accountId: scope.accountId, machineId: id}))
     }}
-    {...(environment.local && api.sameHost ? {reopen: async () => {
-      const id = current.current?.snapshot().machineId
+    {...(environment.local && api.sameHost ? {reopen: async (destination?: Destination) => {
+      const observed = current.current?.snapshot(), id = observed?.machineId
       if (!id) throw new Error('The connected machine identity is unavailable')
-      await reconnect(await environment.local!.reopen(id))
+      if (destination && (destination.machineId !== id || destination.generation !== observed.generation)) throw new Error('The selected destination belongs to another machine')
+      const connection = await environment.local!.reopen(id)
+      if (destination) target.current = destination
+      await reconnect(connection)
     }} : {})} />
 }
 

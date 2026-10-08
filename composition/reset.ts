@@ -9,6 +9,7 @@ import {credentialImports} from '../machine/secrets.ts'
 import {isObject} from '../utils/object.ts'
 import {retainCloudAccount} from './cloud-account.ts'
 import {ProcessOwners} from '../components/computer/owner.ts'
+import {HostComputerResource} from '../components/computer/host-resource.ts'
 
 export type ResetState = Omit<StateWrite, 'version'>
 type Request = {machineId: string; generation: number; retained?: {generation: number; entries: ResetState[]; values: Json[]}}
@@ -109,6 +110,7 @@ export class Reset {
     if (existsSync(workspace) && (lstatSync(workspace).isSymbolicLink() || !lstatSync(workspace).isDirectory()))
       throw new Error('Reset workspace must be an owned directory')
     await ProcessOwners.erase(state + '.processes')
+    await HostComputerResource.erase(state + '.host-processes')
     if (existsSync(workspace)) {
       for (const name of readdirSync(workspace)) rmSync(join(workspace, name), { recursive: true, force: true })
     }

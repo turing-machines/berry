@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import {buildWindowsAudio} from '../components/audio/build.ts'
 import {buildWindowsWebRTC} from '../components/webrtc/build.ts'
 import {stageSourceNative} from '../components/webrtc/native-build/install.ts'
+import {buildHostRuntime} from '../components/computer/build-host.ts'
 
 const [platform = process.platform, arch = process.arch] = process.argv.slice(2)
 if (!['win32', 'darwin', 'linux'].includes(platform) || !['x64', 'arm64'].includes(arch)) throw new Error('Unsupported desktop target')
@@ -40,7 +41,8 @@ const host = join(stage, 'host')
 mkdirSync(host)
 const historicalBuilder = resolve('bundles/agent-builder-old')
 for (const path of ['machine', 'server', 'adapters', 'components', 'native', 'utils', 'bundles', 'composition', 'assemblies', 'package.json', 'package-lock.json']) {
-  cpSync(resolve(path), join(host, path), { recursive: true, filter: path => path !== historicalBuilder && !path.endsWith('.test.ts') })
+  cpSync(resolve(path), join(host, path), { recursive: true, filter: path => path !== historicalBuilder && !path.endsWith('.test.ts')
+    && path.split(/[\\/]/).at(-1) !== 'node_modules' && path !== resolve('components/computer/runtime') })
 }
 if (platform === 'win32') buildWindowsAudio(join(host, 'components/audio/wasapi.exe'))
 const npm = process.env.npm_execpath
@@ -49,6 +51,13 @@ mkdirSync(join(host, 'vendor'), {recursive: true})
 cpSync(resolve('vendor/berry-cloud-client-0.1.0.tgz'), join(host, 'vendor/berry-cloud-client-0.1.0.tgz'))
 if (!npm) throw new Error('Build the runtime through npm run desktop:runtime')
 run(process.execPath, [npm, 'ci', '--omit=dev', '--ignore-scripts', '--no-bin-links', '--no-audit', '--no-fund', `--os=${platform}`, `--cpu=${arch}`], host)
+// Protocol adapters are a reviewed build dependency. Discovery and ordinary
+// turns never install software or execute a package-manager fallback.
+run(process.execPath, [npm, 'ci', '--omit=dev', '--omit=optional', '--ignore-scripts', '--no-bin-links', '--no-audit', '--no-fund'], join(host, 'components/acp/bridges'))
+if (platform === 'win32' || platform === 'linux') {
+  const peer = platform === 'win32' ? 'linux' : 'win32'
+  await buildHostRuntime(peer, arch as 'x64' | 'arm64', join(host, `components/computer/runtime/${peer}-${arch}`), downloads)
+}
 if (['linux-x64', 'linux-arm64', 'win32-x64', 'darwin-x64', 'darwin-arm64'].includes(`${platform}-${arch}`)
   && !existsSync(join(host, `node_modules/@roamhq/wrtc-${platform}-${arch}`))) throw new Error('The target WebRTC prebuild is missing')
 const sourceNativeArchive = process.env.BERRY_WEBRTC_NATIVE_ARCHIVE

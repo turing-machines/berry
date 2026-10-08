@@ -44,7 +44,7 @@ export type Scenario = Readonly<{
   modelMode: 'controlled' | 'recorded' | 'live' | 'none'
   timeoutMs: number
   assessmentTimeoutMs?: number
-  resources?: readonly ('docker' | 'ssh')[]
+  resources?: readonly ('docker' | 'ssh' | 'native-harness')[]
   evidenceBytes: number
   run(context: TrialContext): Promise<void>
   graders: readonly Grader[]
@@ -55,9 +55,10 @@ export function scenario(value: Scenario): Scenario {
   if (!name.test(value.id) || !value.version || !value.description
     || !['contract', 'api', 'desktop'].includes(value.boundary)
     || !['controlled', 'recorded', 'live', 'none'].includes(value.modelMode)
-    || value.resources !== undefined && (!Array.isArray(value.resources) || value.boundary !== 'contract'
-      || value.modelMode === 'live' || value.resources.length !== 1 || !['docker', 'ssh'].includes(value.resources[0]!)
-      || value.resources[0] === 'ssh' && value.modelMode !== 'none')
+    || value.resources !== undefined && (!Array.isArray(value.resources) || value.resources.length !== 1
+      || (value.resources[0] === 'native-harness' ? value.boundary !== 'api' || value.modelMode !== 'live'
+        : value.boundary !== 'contract' || value.modelMode === 'live' || !['docker', 'ssh'].includes(value.resources[0]!)
+          || value.resources[0] === 'ssh' && value.modelMode !== 'none'))
     || !Number.isSafeInteger(value.timeoutMs) || value.timeoutMs <= 0 || value.timeoutMs > 86_400_000
     || value.assessmentTimeoutMs !== undefined && (!Number.isSafeInteger(value.assessmentTimeoutMs) || value.assessmentTimeoutMs < 1 || value.assessmentTimeoutMs > 600000)
     || !Number.isSafeInteger(value.evidenceBytes) || value.evidenceBytes <= 0

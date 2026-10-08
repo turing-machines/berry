@@ -1,4 +1,4 @@
-import type {State, StateCondition} from './history/state.ts'
+import type {State, StateCondition, StateWrite} from './history/state.ts'
 import {immutable} from './memory/value.ts'
 import {hasKeys, isObject} from '../utils/object.ts'
 
@@ -30,8 +30,11 @@ export class MachinePermissions {
   }
 
   async select(version: number, requested: readonly string[], signal?: AbortSignal, conditions: readonly StateCondition[] = []): Promise<PermissionSelection> {
-    const value = permissions(requested)
+    const value = (this.selectionWrite(version, requested).value as {permissions: readonly string[]}).permissions
     const held = await this.#state.set('machine.permissions', 'host', version, {permissions: value}, signal, conditions)
     return {version: held.version, permissions: value}
+  }
+  selectionWrite(version: number, requested: readonly string[]): StateWrite {
+    return immutable({namespace: 'machine.permissions', key: 'host', version, value: {permissions: permissions(requested)}})
   }
 }

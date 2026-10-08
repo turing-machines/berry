@@ -5,7 +5,7 @@ import {setTimeout} from 'node:timers/promises'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {createHash} from 'node:crypto'
-import {discoverRuntimes, inspectRuntime, type RuntimeProfile} from '../components/acp/discovery.ts'
+import {discoverRuntimes, inspectRuntime, type RuntimeProfile} from '../adapters/discovery/executables.ts'
 
 const profile: RuntimeProfile = {id: 'controlled', title: 'Controlled runtime', commands: {[process.platform]: ['controlled']}, args: ['acp']}
 async function fixture(t: TestContext) {

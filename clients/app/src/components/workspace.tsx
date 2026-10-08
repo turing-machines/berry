@@ -30,8 +30,9 @@ import {Details, displayName} from './collection.tsx'
 import {componentViewReference, offerReference, offerUnavailable, resolveComponentView, resolveOffer, type ComponentViewReference, type OfferReference} from '../presentation.ts'
 import {formats} from '../platform/site-support'
 import {componentCapabilities} from '../../../../machine/component-capabilities.ts'
+import type {Destination} from '../../../shared/destination.ts'
 
-export function Workspace({ client, api, environment, disconnect, reopen, presented, account, openHosted }: { account: AccountController; presented: number; client: Client; api: Api; environment: Environment; disconnect(): void; reopen?(): Promise<void>; openHosted?(id: string): Promise<void> }) {
+export function Workspace({ client, api, environment, disconnect, reopen, presented, account, openHosted }: { account: AccountController; presented: number; client: Client; api: Api; environment: Environment; disconnect(): void; reopen?(target?: Destination): Promise<void>; openHosted?(id: string): Promise<void> }) {
   const state = useSyncExternalStore(client.subscribe, client.snapshot)
   const dedicated = environment.presentation.dedicated
   const { color, mode, setMode, error: themeError } = useTheme()
@@ -172,6 +173,10 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
       : place === 'agents' ? <Agents api={api} environment={environment} state={state} pendingAgents={pendingAgents} initialAgent={managedAgent} offers={surfaces.value?.offers ?? []} renderOffer={offerButton}
         open={id => {void showInstance(client.select(id))}} launch={id => {void showInstance(client.launch(id))}}
         remove={id => client.removeAgent(id)} refresh={() => client.refreshAgents()}
+        {...(reopen ? {apply: async (id: string) => {
+          if (!state.machineId || state.generation === undefined) throw new Error('Machine identity is unavailable')
+          await reopen({kind: 'agent', id, machineId: state.machineId, generation: state.generation})
+        }} : {})}
         configure={configure} /> : place === 'surface' && (surface || selectedOffer) ? <WorkArea title={offer?.title ?? surfaces.value?.items.find(item=>item.surface===surface?.surface)?.title ?? 'Interface'}
       close={()=>{setSurface(undefined); setSelectedOffer(undefined); showResources('tools')}}>
       {selectedOffer ? surfaces.connected ? <OfferView api={api} offer={offer} identity={environment.identity} />

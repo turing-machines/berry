@@ -2,6 +2,8 @@
   module: ../components/secrets/component.ts#BerryVaultComponent
 - package: berry/local-computer@2
   module: ../components/computer/component.ts#LocalComputerComponent
+- package: berry/host-computer@1
+  module: ../components/computer/host-component.ts#HostComputerComponent
 - package: berry/docker-sandbox@1
   module: ../components/sandbox/component.ts#DockerSandboxComponent
 - package: berry/docker-services@1
@@ -14,6 +16,8 @@
     - ../components/mcp/profile.ts#MCPProfile
 - package: berry/acp@1
   module: ../components/acp/component.ts#ACPComponent
+- package: berry/harness@1
+  module: ../components/acp/harness.ts#HarnessComponent
 - package: berry/acp-conversation@1
   manifest: ../bundles/acp/manifest.yaml
 - package: berry/resend@3

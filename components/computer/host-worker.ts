@@ -1,0 +1,145 @@
+import {homedir} from 'node:os'
+import {realpath} from 'node:fs/promises'
+import {StringDecoder} from 'node:string_decoder'
+import {dirname, delimiter, win32, join} from 'node:path'
+import {execFile} from 'node:child_process'
+import {promisify} from 'node:util'
+import {LocalExecutableSource} from '../../adapters/discovery/locations.ts'
+import type {RuntimeCandidate, RuntimeProfile} from '../../adapters/discovery/executables.ts'
+import {Workspace} from '../../adapters/workspace/workspace.ts'
+import {SystemClock} from '../../adapters/clock/system.ts'
+import {isObject} from '../../utils/object.ts'
+import {LocalComputerResource} from './resource.ts'
+import {ProcessOwners} from './owner.ts'
+import type {Launch, ProcessHandle} from '../../machine/computer.ts'
+import type {Environment} from '../../machine/secrets.ts'
+import type {Json} from '../../machine/memory/value.ts'
+
+// This shipped helper runs in the selected OS/principal. Discovery is read-only;
+// after explicit configuration, actual work uses the ordinary durable Computer.
+const environment = Object.fromEntries(Object.entries(process.env).filter(([key, value]) => value !== undefined
+  && ['PATH', 'LANG', 'LC_ALL', 'SYSTEMROOT', 'TEMP', 'TMP', 'PATHEXT', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'PROGRAMFILES'].includes(key.toUpperCase()))) as Record<string, string>
+// WSL interoperability inherits a Linux PATH. Read only the native account's
+// registered search path through a fixed system command, without startup files.
+if (process.platform === 'win32') {
+  const root = process.env.SystemRoot ?? 'C:\\Windows'
+  const {stdout} = await promisify(execFile)(win32.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+    ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command',
+      "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); [Environment]::ExpandEnvironmentVariables([Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User'))"],
+    {timeout: 5000, maxBuffer: 65536, windowsHide: true})
+  for (const name of Object.keys(environment)) if (name.toUpperCase() === 'PATH') delete environment[name]
+  environment.PATH = stdout.trim()
+}
+environment.PATH = dirname(process.execPath) + delimiter + (environment.PATH ?? environment.Path ?? '')
+  + delimiter + join(homedir(), '.local', 'bin')
+const lifetime = new AbortController(), handles = new Map<string, ProcessHandle>()
+let computer: LocalComputerResource | undefined, configured: string | undefined, active = 0
+async function ownerDirectory(scope: Json | undefined): Promise<string> {
+  if (typeof scope !== 'string' || !/^[a-f0-9]{64}$/.test(scope)) throw new Error('An exact machine process scope is required')
+  const home = await realpath(homedir())
+  return process.platform === 'win32' ? join(home, 'AppData', 'Local', 'Berry', 'processes', scope)
+    : join(home, '.local', 'state', 'berry', 'processes', scope)
+}
+async function execute(input: Json): Promise<unknown> {
+  if (!isObject(input) || typeof input.action !== 'string') throw new Error('Invalid host request')
+  const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(35000)])
+  if (input.action === 'info') return {platform: process.platform, arch: process.arch, home: await realpath(homedir()),
+    principal: process.getuid?.().toString() ?? process.env.USERNAME ?? '', node: process.execPath}
+  if (input.action === 'scan' || input.action === 'review') {
+    if (typeof input.workspace !== 'string' || !Array.isArray(input.profiles)) throw new Error('Discovery requires an explicit workspace and profiles')
+    const source = new LocalExecutableSource(input.workspace, environment)
+    return input.action === 'scan' ? source.scan(input.profiles as unknown as RuntimeProfile[], signal)
+      : source.review(input.candidate as RuntimeCandidate, input.profiles as unknown as RuntimeProfile[], signal)
+  }
+  if (input.action === 'realpath') {
+    if (typeof input.path !== 'string') throw new Error('Path is required')
+    return realpath(input.path)
+  }
+  if (input.action === 'configure') {
+    const directory = input.scope === undefined ? input.directory : await ownerDirectory(input.scope)
+    if (typeof input.component !== 'string' || typeof directory !== 'string' || typeof input.workspace !== 'string') throw new Error('Invalid host process scope')
+    const identity = JSON.stringify([input.component, directory, input.workspace])
+    if (configured !== undefined && configured !== identity) throw new Error('A host connection cannot change its process scope')
+    computer ??= new LocalComputerResource(input.component, environment, new SystemClock(), undefined, undefined, directory, new Workspace(input.workspace))
+    configured = identity
+    return {version: computer.version, platform: computer.platform, directory}
+  }
+  if (input.action === 'erase') {
+    const directory = await ownerDirectory(input.scope)
+    if (input.directory !== directory) throw new Error('The original native process owner location changed')
+    await ProcessOwners.erase(directory)
+    return null
+  }
+  if (!computer) throw new Error('Process access is not configured')
+  if (input.action === 'directory') {
+    if (typeof input.path !== 'string') throw new Error('Directory is required')
+    return computer.directory(input.path)
+  }
+  if (typeof input.call !== 'string' || !input.call || input.call.length > 512) throw new Error('Original call identity is required')
+  const id = input.call
+  if (input.action === 'own' || input.action === 'attach') {
+    // Completed connections can be attached again through the durable owner;
+    // do not exhaust a host merely because eight earlier turns finished.
+    for (const [key, handle] of handles) if (key !== id && handle.finished) handles.delete(key)
+    if (handles.size >= 8 && !handles.has(id)) throw new Error('Host process connection capacity reached')
+    if (handles.has(id)) throw new Error('Original host call already has a connection; no launch was repeated')
+    const handle = input.action === 'attach' ? await computer.attach(id)
+      : await computer.own(id, input.launch as Launch, input.environment as Environment, signal)
+    handles.set(id, handle)
+    void handle.done.catch(() => {})
+    return {context: handle.context ?? null}
+  }
+  const handle = handles.get(id)
+  if (!handle) throw new Error('Original process connection is unavailable')
+  if (input.action === 'write') {
+    if (typeof input.chars !== 'string' || typeof input.end !== 'boolean') throw new Error('Invalid process input')
+    await handle.write(input.chars, input.end, signal); return null
+  }
+  if (input.action === 'discard') {await handle.discard(Number(input.after)); return null}
+  if (input.action === 'stop') {await handle.stop(); await handle.done; return {cleanupFailure: handle.cleanupFailure?.message ?? null}}
+  if (input.action === 'read' || input.action === 'observe') {
+    const observation = input.action === 'read' ? await handle.read(Number(input.after))
+      : await handle.observe(Number(input.after), Math.min(1000, Number(input.milliseconds)), signal)
+    return {observation, finished: handle.finished, cleanupFailure: handle.cleanupFailure?.message ?? null}
+  }
+  throw new Error('Unsupported host request')
+}
+const decoder = new StringDecoder('utf8')
+let buffer = '', output = Promise.resolve(), queued = 0, exiting = false
+function disconnect(code: number) {
+  if (exiting) return
+  exiting = true; lifetime.abort(); process.stdin.destroy()
+  // Transport loss is not process cleanup. Original native owners retain their
+  // finite deadlines and can only be attached/stopped by subsequent recovery.
+  setTimeout(() => process.exit(code), 1000)
+}
+function respond(value: unknown) {
+  const bytes = JSON.stringify(value) + '\n'
+  const size = Buffer.byteLength(bytes)
+  if (size > 4 * 1048576 || queued + size > 8 * 1048576) {disconnect(1); return}
+  queued += size
+  const timer = setTimeout(() => disconnect(1), 2000)
+  output = output.then(() => new Promise<void>((resolve, reject) => process.stdout.write(bytes, error => error ? reject(error) : resolve())))
+    .finally(() => {queued -= size; clearTimeout(timer)})
+  void output.catch(() => disconnect(1))
+}
+process.stdin.on('data', (chunk: Buffer) => {
+  buffer += decoder.write(chunk)
+  if (Buffer.byteLength(buffer) > 2 * 1048576) {disconnect(1); return}
+  for (;;) {
+    const end = buffer.indexOf('\n')
+    if (end < 0) break
+    const line = buffer.slice(0, end); buffer = buffer.slice(end + 1)
+    let frame: {id: number; value: Json}
+    try {
+      frame = JSON.parse(line) as typeof frame
+      if (!Number.isSafeInteger(frame.id) || active >= 32 || lifetime.signal.aborted) throw new Error('Host capacity refused')
+    } catch {disconnect(1); return}
+    active++
+    void execute(frame.value).then(value => respond({id: frame.id, value}), error => respond({id: frame.id,
+      error: error instanceof Error ? error.message : 'Host operation failed'})).finally(() => active--)
+  }
+})
+process.stdin.once('end', () => disconnect(0))
+process.stdin.once('error', () => disconnect(1))
+process.stdout.once('error', () => disconnect(1))

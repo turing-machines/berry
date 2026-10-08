@@ -14,7 +14,7 @@ const languageIndependent = ['composition/context.ts', 'composition/ui-host.ts',
   'composition/component-resource.ts']
 
 function files(directory: string): string[] {
-  return readdirSync(directory, { withFileTypes: true }).flatMap(entry => entry.isDirectory()
+  return readdirSync(directory, { withFileTypes: true }).filter(entry => entry.name !== 'node_modules').flatMap(entry => entry.isDirectory()
     ? files(`${directory}/${entry.name}`) : /\.tsx?$/.test(entry.name) && !entry.name.endsWith('.test.ts') ? [`${directory}/${entry.name}`] : [])
 }
 
@@ -55,7 +55,7 @@ function allowed(from: string, to: string): boolean {
     || to === 'utils/yaml.ts' && (from.startsWith('native/') || from.startsWith('composition/') || from === 'components/models/descriptions.ts')
     || to === 'utils/json-path.ts' && (from.startsWith('native/') || from === 'composition/execution-data.ts')
   if (from.startsWith('clients/app/')) {
-    if (['server/protocol.ts', 'server/presentation.ts', 'server/account.ts', 'server/observations.ts'].includes(to)) return true
+    if (['server/protocol.ts', 'server/presentation.ts', 'server/account.ts', 'server/observations.ts', 'server/harnesses.ts'].includes(to)) return true
     if (to.startsWith('clients/app/') || to.startsWith('clients/shared/')) return true
     if (['machine/machine.ts', 'machine/agents.ts', 'machine/services.ts', 'machine/components.ts', 'machine/component-capabilities.ts', 'machine/secrets.ts', 'machine/control/tool-definition.ts', 'machine/memory/value.ts', 'machine/memory/json.ts', 'machine/ports/content.ts', 'machine/ui/content.ts', 'machine/ui/input.ts', 'machine/ui/components.ts'].includes(to)) return true
     if (from === 'clients/app/src/platform/mcp-app.ts') return ['@modelcontextprotocol/ext-apps/app-bridge', '@modelcontextprotocol/client'].includes(to)

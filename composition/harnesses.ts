@@ -1,0 +1,174 @@
+import type {Machine} from '../machine/machine.ts'
+import type {ComponentManager} from '../machine/components.ts'
+import type {MachinePermissions} from '../machine/permissions.ts'
+import type {Clock} from '../machine/control/clock.ts'
+import type {HostChannel} from '../server/channel.ts'
+import type {HarnessSnapshot, HarnessReview} from '../server/harnesses.ts'
+import {address, immutable, type Json} from '../machine/memory/value.ts'
+import {reviewUpdate, requireUpdateReview} from '../machine/updates.ts'
+import {isObject, hasKeys} from '../utils/object.ts'
+import {agentId} from '../machine/agents.ts'
+import {packageBundle, readPackage} from '../machine/package.ts'
+import {importBundle, exportBundle} from '../machine/memory/bundle.ts'
+import {ExecutableSource} from '../adapters/discovery/locations.ts'
+import type {RuntimeCandidate} from '../adapters/discovery/executables.ts'
+import type {StateWrite} from '../machine/history/state.ts'
+import {executableSources, HostExecutableSource} from '../components/computer/host-location.ts'
+import {HostComputerComponent} from '../components/computer/host-component.ts'
+import {harnessProfiles, type HarnessProfile} from '../components/acp/profiles.ts'
+import {bridgeIdentity, HarnessComponent, type HarnessConfiguration} from '../components/acp/harness.ts'
+import {distribution} from './distribution.ts'
+import {buildFile} from './build.ts'
+
+const communication = ['read_call', 'send_call', 'cancel_call', 'request_user_input']
+type Observed = {source: ExecutableSource; runtime: RuntimeCandidate; profile: HarnessProfile; component: string; installation: string}
+type Sources = Awaited<ReturnType<typeof executableSources>>
+
+// Disposable host observations and review orchestration only. Components,
+// Permissions and Installations retain one atomic Add through existing State.
+// Opening a found item, subscribing or refreshing never runs the native agent.
+export class HarnessDiscovery implements HostChannel {
+  readonly name = 'harnesses'
+  readonly #machine: Machine
+  readonly #components: ComponentManager
+  readonly #authority: MachinePermissions
+  readonly #clock: Clock
+  readonly #sources: (signal: AbortSignal) => Promise<Sources>
+  readonly #lifetime = new AbortController()
+  #observed = new Map<string, Observed>()
+  #unavailable: readonly string[] = []
+  #incomplete = false
+  #scanning: Promise<void> | undefined
+  #checked = false
+  #observedAt = 0
+  constructor(machine: Machine, components: ComponentManager, authority: MachinePermissions, clock: Clock,
+    workspace: string, environment: Readonly<Record<string, string>>, sources?: (signal: AbortSignal) => Promise<Sources>) {
+    this.#machine = machine; this.#components = components; this.#authority = authority; this.#clock = clock
+    this.#sources = sources ?? (signal => executableSources(workspace, environment, signal))
+  }
+  #scan(): Promise<void> {
+    if (this.#scanning) return this.#scanning
+    this.#lifetime.signal.throwIfAborted()
+    const signal = AbortSignal.any([this.#lifetime.signal, AbortSignal.timeout(20000)])
+    const work = (async () => {
+      const {sources, unavailable} = await this.#sources(signal)
+      const next = new Map<string, Observed>(), failures = [...unavailable]
+      let incomplete = unavailable.length > 0
+      const results = await Promise.allSettled(sources.map(async source => {
+        const inventory = await source.scan(harnessProfiles.map(profile => profile.discovery), signal)
+        return {source, inventory}
+      }))
+      for (const [index, result] of results.entries()) {
+        const source = sources[index]!
+        if (result.status === 'rejected') {failures.push(source.location.label); incomplete = true; await source.close(); continue}
+        incomplete ||= result.value.inventory.incomplete
+        const physical = new Set<string>()
+        for (const runtime of result.value.inventory.candidates) {
+          if (next.size >= 512) {incomplete = true; break}
+          const profile = harnessProfiles.find(profile => profile.id === runtime.profile)!
+          const file = address([profile.id, runtime.resolved])
+          if (physical.has(file)) continue
+          physical.add(file)
+          const key = address([source.location.id, profile.id, runtime.path]).slice(7, 27)
+          const component = 'harness-' + profile.id + '-' + key
+          next.set(key, {source, runtime, profile, component, installation: component + '-agent'})
+        }
+        if (![...next.values()].some(item => item.source === source)) await source.close()
+      }
+      if (signal.aborted) {await Promise.allSettled(sources.map(source => source.close())); signal.throwIfAborted()}
+      const previous = new Set([...this.#observed.values()].map(item => item.source))
+      this.#observed = next; this.#unavailable = failures; this.#incomplete = incomplete; this.#checked = true
+      await Promise.allSettled([...previous].map(source => source.close()))
+    })()
+    this.#scanning = work
+    void work.catch(() => {this.#unavailable = ['Discovery did not complete']; this.#incomplete = true; this.#checked = true})
+      .finally(() => {this.#observedAt = this.#clock.now(); if (this.#scanning === work) this.#scanning = undefined})
+    return work
+  }
+  async read(signal: AbortSignal): Promise<HarnessSnapshot> {
+    signal.throwIfAborted()
+    if ((!this.#checked || this.#clock.now() - this.#observedAt >= 60000) && !this.#scanning) void this.#scan().catch(() => {})
+    return {contract: 'harnesses-v1', scanning: !!this.#scanning, incomplete: this.#incomplete, unavailable: this.#unavailable,
+      candidates: [...this.#observed].map(([id, item]) => {
+        const selected = this.#machine.selections.find(selection => selection.id === item.installation && selection.root)
+        return {id, title: item.profile.title, location: item.source.location.label, path: item.runtime.path,
+          ...(selected ? {installed: agentId(item.installation, 'conversation'), pending: !selected.preparation} : {})}
+      })}
+  }
+  async #review(id: string, signal: AbortSignal) {
+    const held = this.#observed.get(id)
+    if (!held) throw new Error('This detected agent is no longer available; refresh the list')
+    const machine = this.#machine, {source, runtime, profile, component, installation} = held
+    if (communication.some(id => !machine.targets.some(target => target.id === id)))
+      throw new Error('This machine distribution does not supply the communication capabilities needed by external agents')
+    const conditions = ['machine.components', 'machine.component-packages', 'machine.permissions', 'selected.installations']
+      .map(namespace => ({namespace, version: machine.state!.version(namespace)}))
+    const runtimeReview = await source.review(runtime, [profile.discovery], signal)
+    const previous = await this.#components.read(component), ceiling = await this.#authority.read()
+    const selected = machine.selections.find(item => item.id === installation)
+    if (selected?.root) throw new Error('This agent has already been added; open its existing entry')
+    const related: StateWrite[] = []
+    let computer: string
+    if (source instanceof HostExecutableSource) {
+      const configuration = {endpoint: source.endpoint, workspace: source.location.workspace}
+      computer = 'host-' + address(configuration).slice(7, 27)
+      const current = await this.#components.read(computer)
+      if (current.selection) {
+        if (!current.selection.enabled || current.selection.package.id !== HostComputerComponent.package.id
+          || current.selection.package.revision !== HostComputerComponent.package.revision
+          || address(current.selection.configuration) !== address(configuration)) throw new Error('The selected host environment needs review in component settings')
+      } else related.push(await this.#components.selectionWrite(computer, current.version, {package: HostComputerComponent.package.id,
+        revision: HostComputerComponent.package.revision, enabled: true, configuration}))
+    } else {
+      const computers = (await this.#components.list()).filter(item => item.selection?.enabled && item.selection.package.id === 'computer'
+        && !Object.keys(item.selection.dependencies).length)
+      if (computers.length !== 1) throw new Error('Select one available local Computer before adding a native agent')
+      computer = computers[0]!.id
+    }
+    const config: HarnessConfiguration = {runtime: runtimeReview, cwd: source.location.workspace, home: source.location.home, seconds: 300,
+      bridge: bridgeIdentity(profile), location: source instanceof HostExecutableSource ? source.endpoint : {kind: 'local'}}
+    const componentWrite = await this.#components.selectionWrite(component, previous.version, {package: HarnessComponent.package.id,
+      revision: HarnessComponent.package.revision, enabled: true, configuration: config, dependencies: {computer}})
+    const permissions = [component + '.prompt', ...communication]
+    const permissionWrite = this.#authority.selectionWrite(ceiling.version, [...new Set([...ceiling.permissions, ...permissions])])
+    const bytes = await buildFile(distribution.manifest('berry/acp-conversation@1')!, ['acp.prompt', ...communication], signal)
+    const {memory, root} = importBundle(bytes), packaged = readPackage(memory.get(root))
+    const bundle = packageBundle(exportBundle(memory, packaged.content.$ref), {name: 'berry/harness-' + profile.id, version: '1'},
+      {conversation: {title: profile.title, description: profile.title + ' on ' + source.location.label + '. Uses its existing native account and workspace.', entry: 'conversation'}})
+    const content = await machine.admit(bundle)
+    const request = {id: installation, version: selected?.version ?? 0, root: content, permissions,
+      connections: {'acp.prompt': component + '.prompt'}}
+    related.push(componentWrite, permissionWrite)
+    const evidence = {candidate: id, runtime: runtimeReview, configuration: config, related, request}
+    if (conditions.some(condition => machine.state!.version(condition.namespace) !== condition.version))
+      throw new Error('Machine setup changed during review; review this agent again')
+    const update = reviewUpdate({owner: 'component', machineId: machine.id, generation: machine.generation, activation: 'next-host-open', conditions}, request, evidence)
+    const view: HarnessReview = {candidate: id, title: profile.title, location: source.location.label, path: runtime.path,
+      workspace: config.cwd, review: update.review, installation, permissions, application: 'next-host-open'}
+    return {view, update, request, related}
+  }
+  async send(input: Json, signal: AbortSignal): Promise<Json> {
+    signal.throwIfAborted()
+    if (!isObject(input) || typeof input.action !== 'string') throw new Error('Choose a discovered agent before adding it')
+    if (input.action === 'refresh' && hasKeys(input, ['action'])) {await this.#scan(); return this.read(signal) as Promise<Json>}
+    if (!['review', 'add'].includes(input.action) || !hasKeys(input, ['action', 'candidate'], input.action === 'add' ? ['review'] : [])
+      || typeof input.candidate !== 'string' || input.action === 'add' && typeof input.review !== 'string') throw new Error('Invalid detected-agent request')
+    const prepared = await this.#review(input.candidate, signal)
+    if (input.action === 'review') return prepared.view as Json
+    requireUpdateReview(String(input.review), prepared.update)
+    signal.throwIfAborted()
+    const {request} = prepared
+    const selected = await this.#machine.selectInstallation(request.id, request.version, request.root, request.permissions, request.connections,
+      {conditions: prepared.update.update.conditions, related: prepared.related})
+    return immutable({installation: selected.id, agent: agentId(selected.id, 'conversation'), application: 'next-host-open'})
+  }
+  async *subscribe(signal: AbortSignal) {
+    while (!signal.aborted) {yield await this.read(signal); await this.#clock.wait(1000, signal)}
+  }
+  async close(): Promise<void> {
+    this.#lifetime.abort()
+    await this.#scanning?.catch(() => {})
+    await Promise.allSettled([...new Set([...this.#observed.values()].map(item => item.source))].map(source => source.close()))
+    this.#observed.clear()
+  }
+}

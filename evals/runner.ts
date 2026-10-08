@@ -1,7 +1,7 @@
 import {fork, spawnSync, execFileSync} from 'node:child_process'
 import {randomUUID} from 'node:crypto'
 import {mkdtemp, mkdir, readFile, writeFile, rm, realpath, stat} from 'node:fs/promises'
-import {tmpdir} from 'node:os'
+import {tmpdir, homedir} from 'node:os'
 import {pathToFileURL} from 'node:url'
 import {scenario as readScenario} from './scenario.ts'
 import {dirname, join, resolve, win32} from 'node:path'
@@ -44,7 +44,25 @@ export type RunOptions = Readonly<{
   browserDirectory?: string
   docker?: Readonly<{socket: string; device: number; inode: number}>
   ssh?: Readonly<Record<'identity' | 'knownHosts', Readonly<{path: string; device: number; inode: number}>>>
+  nativeHarness?: Readonly<{read: readonly string[]; write: readonly string[]; executable: string; device: number; inode: number}>
 }>
+
+// Native sign-in belongs to the selected harness. This explicit live resource
+// admits only its installation and account directory, never the whole home or
+// a Berry profile. The evaluator observes paths/metadata, not credential bytes.
+export async function prepareNativeHarness(input: Readonly<Record<string, unknown>>): Promise<NonNullable<RunOptions['nativeHarness']>> {
+  if (process.platform !== 'linux' || !['codex', 'claude'].includes(String(input.profile))
+    || input.nativeHome !== homedir() || typeof input.executable !== 'string' || resolve(input.executable) !== input.executable)
+    throw new Error('Native harness evaluation requires the current account and an exact selected Linux executable')
+  const executable = await realpath(input.executable), info = await stat(executable)
+  if (!info.isFile() || !(info.mode & 0o111)) throw new Error('The selected native harness is not executable')
+  const account = join(homedir(), input.profile === 'codex' ? '.codex' : '.claude')
+  if (await realpath(account) !== account || !(await stat(account)).isDirectory()) throw new Error('The native account directory is unavailable or aliased')
+  const read = [dirname(input.executable), dirname(executable)]
+  const config = join(homedir(), '.claude.json')
+  if (input.profile === 'claude' && await stat(config).catch(() => undefined)) read.push(config)
+  return {read, write: [account], executable, device: info.dev, inode: info.ino}
+}
 
 // Infrastructure evaluators receive one explicitly captured local daemon socket.
 // Live subjects never receive this host capability or Docker context directories.
@@ -86,6 +104,12 @@ export async function runTrial(source: Snapshot, directory: string, options: Omi
   const resources = reassess ? [] : definition.resources ?? []
   const docker = resources.includes('docker') ? options.docker : undefined
   const ssh = resources.includes('ssh') ? options.ssh : undefined
+  const nativeHarness = resources.includes('native-harness') ? options.nativeHarness : undefined
+  if (resources.includes('native-harness')) {
+    if (!nativeHarness || JSON.stringify(await prepareNativeHarness(input)) !== JSON.stringify(nativeHarness))
+      throw new Error('The selected native harness resource is missing or changed')
+    options = {...options, environment: {}}
+  }
   if (resources.includes('docker')) {
     if (!docker) throw new Error('The infrastructure scenario requires a prepared Docker resource')
     const info = await stat(docker.socket)
@@ -106,13 +130,14 @@ export async function runTrial(source: Snapshot, directory: string, options: Omi
   const dependencies = source.dependencies ?? await Promise.all(['', 'clients/app', 'clients/ui-kit'].map(name => realpath(join(source.directory, name, 'node_modules')).catch(() => undefined)))
   const sandbox = options.runtime || reassess ? undefined
     : isolation({read: [source.directory, ...dependencies.filter(path => path !== undefined), ...(docker ? [docker.socket] : []),
-      ...(ssh ? [ssh.identity.path, ssh.knownHosts.path] : []), ...(options.browserDirectory ? [options.browserDirectory] : [])], write: [directory]})
+      ...(ssh ? [ssh.identity.path, ssh.knownHosts.path] : []), ...nativeHarness?.read ?? [], ...(options.browserDirectory ? [options.browserDirectory] : [])], write: [directory, ...nativeHarness?.write ?? []]})
   if (options.requireIsolation && !sandbox && !options.runtime && !reassess) throw new Error('Required Linux evaluation isolation is unavailable')
   const manifest = {id, variant, scenario: module, source: {hash: source.hash, commit: source.commit, directory: source.directory},
     started: new Date(started).toISOString(), timeoutMs: hardMs, input, isolation: sandbox ? 'filesystem' : 'none', resources,
     ...(options.executionProfile ? {executionProfile: options.executionProfile} : {}),
     ...(docker ? {docker} : {}),
     ...(ssh ? {ssh} : {}),
+    ...(nativeHarness ? {nativeHarness} : {}),
     ...(options.browserDirectory ? {browserDirectory: options.browserDirectory} : {}),
     ...(options.runtime ? {desktop: options.runtime} : {}), node: process.version, platform: process.platform, architecture: process.arch, ...(reassess ? {reassess} : {})}
   await writeJson(join(directory, 'manifest.json'), redactor.value(manifest))
@@ -240,6 +265,7 @@ export async function runExperiment(options: RunOptions) {
     const definition = readScenario((await import(pathToFileURL(join(source.directory, sourcePath(source.directory, options.scenario))).href)).default)
     if (definition.resources?.includes('docker')) options = {...options, docker: options.docker ?? await prepareDocker()}
     if (definition.resources?.includes('ssh')) options = {...options, ssh: options.ssh ?? await prepareSSH(options.input ?? {})}
+    if (definition.resources?.includes('native-harness')) options = {...options, nativeHarness: await prepareNativeHarness(options.input ?? {})}
     const waitMs = options.waitResourceMs ?? 14400000
     if (!Number.isSafeInteger(waitMs) || waitMs < 0 || waitMs > 86400000) throw new Error('Invalid resource waiting allowance')
     const wait = waitMs ? AbortSignal.any([AbortSignal.timeout(waitMs), ...(options.signal ? [options.signal] : [])]) : undefined

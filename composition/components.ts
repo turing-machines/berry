@@ -34,6 +34,7 @@ import {importCredentials, credentialCandidates, type CredentialImport} from './
 import {ComponentAdministration} from './component-resource.ts'
 import {SecretAdministration} from './secret-resource.ts'
 import {MachineConfiguration} from './configuration.ts'
+import {HarnessDiscovery} from './harnesses.ts'
 import {ComponentModule, type ComponentConstructor} from '../components/module.ts'
 import {PackageComponent} from '../components/package.ts'
 import type {ComponentProfile} from '../components/profile.ts'
@@ -583,6 +584,10 @@ export class HostComponents implements MachineComponents {
   channels(machine: Machine): readonly HostChannel[] {
     const held = this.#attachments.get(machine)
     if (!held || this.#closing) throw new Error('Machine components are unavailable')
+    if (this.#options && !this.#options.sandbox && !this.#options.hostedAccount && !held.channels.some(channel => channel.name === 'harnesses')) {
+      const discovery = new HarnessDiscovery(machine, held.manager, held.authority, this.#clock, this.#workspace!.root, this.#context!.environment)
+      held.channels.push(discovery); held.owners.push(discovery)
+    }
     return [new MachineConfiguration(machine, held.manager, this.#clock), new ComponentAdministration(held.manager, machine, this.#clock, this.#profiles, held.authority, held.permissions, async (signal, refresh) => {
       signal.throwIfAborted()
       if (refresh !== undefined) await held.refreshResources(refresh, signal)

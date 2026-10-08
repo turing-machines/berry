@@ -38,7 +38,9 @@ export async function discoverRuntimes(profiles: readonly RuntimeProfile[], scop
   if (scope.platform !== process.platform) throw new Error('Discovery must run in the selected machine execution scope')
   const path = scope.platform === 'win32' ? win32 : posix
   const absolute = (value: string) => scope.platform === 'win32' ? /^[a-z]:[\\/]/i.test(value) : path.isAbsolute(value)
-  if (!absolute(scope.workspace)) throw new Error('Discovery requires an absolute local workspace boundary')
+  // An explicitly supplied workspace may be a WSL share. Search locations
+  // remain local drive paths; this does not enumerate network shares.
+  if (!path.isAbsolute(scope.workspace)) throw new Error('Discovery requires an absolute workspace boundary')
   if (profiles.length > 16 || new Set(profiles.map(profile => profile.id)).size !== profiles.length)
     throw new Error('Discovery requires at most 16 distinct supported profiles')
   for (const profile of profiles) {
@@ -75,7 +77,9 @@ export async function discoverRuntimes(profiles: readonly RuntimeProfile[], scop
         const entry = await lstat(location), resolved = await realpath(location)
         if (inside(workspace, resolved)) continue
         const file = await lstat(resolved, {bigint: true})
-        if (!file.isFile() || file.isSymbolicLink() || file.size === 0n || file.size > 268_435_456n) continue
+        // Current standalone Codex binaries exceed 256 MiB. Discovery reads
+        // metadata only; explicit review still streams a bounded 512 MiB file.
+        if (!file.isFile() || file.isSymbolicLink() || file.size === 0n || file.size > 536_870_912n) continue
         if (scope.platform !== 'win32' && !(file.mode & 0o111n)) continue
         const observation = {device: String(file.dev), inode: String(file.ino), bytes: String(file.size), modified: String(file.mtimeNs), changed: String(file.ctimeNs)}
         const value = {profile: profile.id, title: profile.title, platform: scope.platform, path: location, resolved,

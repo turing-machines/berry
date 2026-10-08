@@ -1,0 +1,138 @@
+import {test, type TestContext} from 'node:test'
+import assert from 'node:assert/strict'
+import {mkdtemp, mkdir, writeFile, readFile, rm} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {setTimeout as delay} from 'node:timers/promises'
+import {LocalExecutableSource} from '../adapters/discovery/locations.ts'
+import {HarnessDiscovery} from '../composition/harnesses.ts'
+import {HostComponents} from '../composition/components.ts'
+import {assemblyConfiguration, buildAssembly, openAssembly} from '../composition/assembly.ts'
+import {distribution} from '../composition/distribution.ts'
+import {ComponentManager} from '../machine/components.ts'
+import {MachinePermissions} from '../machine/permissions.ts'
+import {Agents} from '../machine/agents.ts'
+import {MemoryStore} from '../adapters/stores/memory.ts'
+import {SystemClock} from '../adapters/clock/system.ts'
+import {readHarnesses, readHarnessReview, type HarnessReview} from '../server/harnesses.ts'
+import {FaultStore} from './helpers.ts'
+import type {Store} from '../machine/history/store.ts'
+
+const linux = {skip: process.platform !== 'linux'}, clock = new SystemClock()
+const signal = () => AbortSignal.timeout(20000)
+async function fixture(t: TestContext, initial: Store = new MemoryStore()) {
+  const root = await mkdtemp(join(tmpdir(), 'berry-harness-')), workspace = join(root, 'workspace'), home = join(root, 'home'), bin = join(home, '.local', 'bin')
+  await mkdir(workspace); await mkdir(bin, {recursive: true})
+  const command = join(bin, 'opencode'), state = join(root, 'machine.sqlite')
+  await writeFile(command, '#!' + process.execPath + '\n' + await readFile(new URL('./fixtures/acp-peer.mjs', import.meta.url), 'utf8'), {mode: 0o700})
+  const declaration = join(root, 'assembly.yaml')
+  await writeFile(declaration, 'packages: [{package: berry/local-computer@2}]\ncapabilities: [read_call, send_call, cancel_call, request_user_input]\nentry: null\npermissions: []\nlimits: {calls: 256, steps: 2048, concurrency: 4, timeout: 60000}\n')
+  const bytes = await buildAssembly(declaration), configuration = assemblyConfiguration(bytes)
+  let store = initial
+  const open = async () => {
+    const host = await new HostComponents({workspace, state, environment: {PATH: bin}}, undefined, configuration).open()
+    const {machine, assembly} = await openAssembly(store, bytes, host, {}, async () => {throw new Error('No external network in this fixture')}, host.code)
+    const manager = new ComponentManager(machine.state!, distribution.types.map(type => type.package)), authority = new MachinePermissions(machine.state!)
+    const discovery = new HarnessDiscovery(machine, manager, authority, clock, workspace, {}, async () => ({
+      sources: [new LocalExecutableSource(workspace, {PATH: bin}, home)], unavailable: [],
+    }))
+    return {host, machine, assembly, manager, authority, discovery}
+  }
+  let owner = await open()
+  const close = async () => {await owner.discovery.close(); await owner.host.close(); await owner.machine.close()}
+  t.after(async () => {await close(); await rm(root, {recursive: true, force: true})})
+  const scan = async () => readHarnesses(await owner.discovery.send({action: 'refresh'}, signal()))
+  const review = async () => {
+    const candidate = (await scan()).candidates.find(item => item.title === 'OpenCode')!
+    assert.ok(candidate)
+    return readHarnessReview(await owner.discovery.send({action: 'review', candidate: candidate.id}, signal()))
+  }
+  return {root, command, home, get owner() {return owner}, scan, review,
+    add: (review: HarnessReview) => owner.discovery.send({action: 'add', candidate: review.candidate, review: review.review}, signal()),
+    reopen: async () => {await close(); store = new MemoryStore(await Array.fromAsync(store.read())); owner = await open()},
+    trace: async () => (await readFile(join(home, 'native.log'), 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).map(line => JSON.parse(line)),
+  }
+}
+
+test('discovery and review remain inert; Add atomically selects existing owners and reopen publishes an ordinary agent', linux, async t => {
+  const f = await fixture(t), first = await f.owner.discovery.read(signal())
+  assert.equal(first.scanning, true, 'The ordinary read initiates automatic discovery')
+  const review = await f.review()
+  assert.deepEqual(await f.trace(), [])
+  assert.equal(f.owner.machine.selections.length, 0)
+  const receipt = await f.add(review) as {agent: string}
+  const selected = f.owner.machine.selections.find(item => item.id === review.installation)!
+  const component = (await f.owner.manager.list()).find(item => item.selection?.package.id === 'harness')!
+  assert.ok(component)
+  assert.equal(component.version, selected.version)
+  assert.equal((await f.owner.authority.read()).version, selected.version, 'All three selections share one History acceptance')
+  assert.deepEqual(selected.connections, {'acp.prompt': component.id + '.prompt'})
+  assert.deepEqual(await f.trace(), [], 'Saving and listing never execute the discovered file')
+  assert.equal((await f.scan()).candidates.find(item => item.id === review.candidate)!.installed, receipt.agent)
+  await assert.rejects(f.add(review), /already been added/)
+  await f.reopen()
+  let agents = new Agents(f.owner.machine, {limits: f.owner.assembly.limits}, clock)
+  const agent = agents.list().find(item => item.id === receipt.agent)!
+  assert.equal(agent?.available, true, JSON.stringify(agents.pending()))
+  assert.equal(agent.title, 'OpenCode')
+  assert.deepEqual(await f.trace(), [])
+  const id = await agents.open(agent.id)
+  const run = () => {const promise = f.owner.machine.run(id); void promise.catch(() => {}); return promise}
+  let running = run()
+  const wait = async (count: number) => {
+    for (let i = 0; i < 1000; i++) {
+      const records = (await f.owner.machine.read(id, 0, 100)).records
+      if (records.filter(record => record.direction === 'output' && (record.content as {type?: string})?.type === 'response.completed').length === count
+        && f.owner.machine.inspect(id).waitingInput) return records
+      assert.equal(f.owner.machine.inspect(id).outcome, null)
+      await delay(10)
+    }
+    assert.fail('The normal agent did not complete its requested turn')
+  }
+  await f.owner.machine.send(id, {id: 'first-input', content: 'First'})
+  assert.match(JSON.stringify(await wait(1)), /Reply 1: First/)
+  await f.reopen(); await running.catch(() => {})
+  agents = new Agents(f.owner.machine, {limits: f.owner.assembly.limits}, clock)
+  assert.equal(await agents.open(agent.id), id)
+  running = run()
+  await f.owner.machine.send(id, {id: 'second-input', content: 'Second'})
+  assert.match(JSON.stringify(await wait(2)), /Reply 2: Second/)
+  const prompts = (await f.trace()).filter(item => item.type === 'prompt')
+  assert.deepEqual(prompts.map(item => item.text), ['First', 'Second'])
+  assert.equal(new Set(prompts.map(item => item.native)).size, 1)
+  await f.owner.machine.selectInstallation(selected.id, f.owner.machine.selections[0]!.version, null)
+  await f.reopen(); await running.catch(() => {})
+  assert.equal(new Agents(f.owner.machine, {limits: f.owner.assembly.limits}, clock).list().some(item => item.id === agent.id), false)
+  assert.ok((await f.scan()).candidates.some(item => !item.installed), 'Removal does not reinstall a found executable')
+  assert.equal((await f.trace()).filter(item => item.type === 'prompt').length, 2)
+})
+
+test('changed native bytes and changed host authority invalidate an Add without partial selection', linux, async t => {
+  const f = await fixture(t), review = await f.review()
+  const grants = await f.owner.authority.read()
+  await f.owner.authority.select(grants.version, ['read_call'])
+  await assert.rejects(f.add(review), /review|stale/)
+  assert.equal((await f.owner.manager.list()).some(item => item.selection?.package.id === 'harness'), false)
+  assert.deepEqual(f.owner.machine.selections, [])
+  const current = await f.review()
+  await writeFile(f.command, (await readFile(f.command, 'utf8')) + '\n// replaced\n')
+  await assert.rejects(f.add(current), /changed/)
+  assert.deepEqual(f.owner.machine.selections, [])
+  assert.deepEqual(await f.trace(), [])
+})
+
+test('failed atomic Add restores either every selection or none after an uncertain storage acknowledgement', linux, async t => {
+  for (const after of [false, true]) {
+    const store = new FaultStore(), f = await fixture(t, store), review = await f.review()
+    // Bundle bytes were admitted by review. The next revision is the one batch.
+    store.failAt = f.owner.machine.revision; store.after = after
+    await assert.rejects(f.add(review), /Injected/)
+    assert.deepEqual(await f.trace(), [])
+    store.failAt = Infinity
+    await f.reopen()
+    const harnesses = (await f.owner.manager.list()).filter(item => item.selection?.package.id === 'harness')
+    assert.equal(harnesses.length, after ? 1 : 0)
+    assert.equal(f.owner.machine.selections.filter(item => item.root).length, after ? 1 : 0)
+    assert.equal((await f.owner.authority.read()).permissions.some(item => item.includes('harness-')), after)
+  }
+})

@@ -7,10 +7,11 @@ It uses the existing `acp.prompt`, `read_call`, `send_call`, `cancel_call` and
 another installation needs an explicitly captured composition with its exact
 binding name, not an alias or a vendor branch in the shared client.
 
-This is a bounded text foundation. Discovery-to-Add UX, attachment transport,
-real OpenCode/Gemini qualification, Windows packaging and terminal presentation
-remain the existing H1/H2/H3 gates. Do not equate the controlled protocol witness
-with a qualified third-party runtime or a finished installation flow.
+This is a bounded text integration. `berry/harness@1` adds reviewed adoption of
+installed runtimes through the ordinary Agents screen. The native account remains
+owned by that runtime; Berry neither imports its login nor supplies ambient API
+keys. Attachment transport, real OpenCode/Gemini qualification and same-session
+terminal presentation remain separate H2/H3 gates.
 
 ## Ownership and explicit configuration
 
@@ -100,7 +101,7 @@ the integration witness uses four Tool slots. It creates no separate scheduler.
 
 ## Passive discovery
 
-`discovery.ts` performs bounded, passive observation in one host execution scope.
+`adapters/discovery/executables.ts` performs bounded, passive observation in one host execution scope.
 Its trusted caller supplies supported command names and explicit absolute search
 directories. It never executes candidates, reads credential files, searches
 recursively, imports a module, or downloads an adapter.
@@ -126,8 +127,11 @@ observations, not proof against same-tick or privileged replacement. The reviewe
 digest covers only bytes actually read; dependency qualification and revalidation
 at an eventual launch remain separate obligations.
 
-The detector is an internal first step of H1. It is not a default scanner or
-connected to an automatic installer yet.
+The authenticated host's `harnesses` channel observes local installations and,
+where available, Windows/WSL peers automatically. Its disposable observation is
+not another installation inventory. Opening the Agents view starts no candidate
+program. The bounded scan refreshes after 60 seconds while observed; partial
+failure retains candidates found in other scopes.
 `tests/runtime-discovery.test.ts` exercises Linux filesystem boundaries and a
 sentinel executable that must never run. It does not qualify Windows discovery,
 native authentication, ACP session behavior or reviewed adoption.
@@ -146,3 +150,54 @@ exact continuation, stale/permanent permission refusal, candidate replacement,
 State failure, loss, frame overflow, cancellation and competing turns. Those are
 controlled Linux contract observations, not a real provider, native harness,
 physical UI, native authentication or packaged Windows acceptance.
+
+## Installed harness adoption
+
+`HarnessProfile` describes one shipped integration: command names, ACP arguments
+and, where required, a pinned protocol bridge. `ExecutableSource` owns passive
+observation in one OS/account scope. Local and foreign sources share the same
+scanner and review contract. To add another supported runtime, extend its profile;
+do not add vendor branches to Agents, Conversation or machine admission.
+
+Codex uses `@agentclientprotocol/codex-acp@2.1.1`; Claude Code uses
+`@agentclientprotocol/claude-agent-acp@0.88.0`. The distribution build installs
+their locked dependency tree. Each receives the exact reviewed native executable;
+there is no runtime package installation or bundled-CLI fallback. OpenCode and
+Gemini profiles use their native ACP command. Only Codex's upstream Windows
+launcher supports `.cmd` in this slice; other Windows profiles require native
+`.exe` entrypoints. Unix version-manager directories are inspected with finite
+bounds, without loading shell startup files. Discovery is not an exhaustive disk
+search and does not qualify every installation layout.
+
+Review rehashes the selected entrypoint, captures its working/account scope and
+shows native access. Add combines the existing Components, MachinePermissions
+and Installations proposals in one State/History transaction. Until the next
+host opening, the ordinary installation remains pending. `Apply and open`
+explicitly reopens the machine and carries the selected agent destination into
+the shared Conversation. Removing that selection leaves native software, account,
+sessions and retained Berry conversations intact.
+
+For another OS scope, optional `berry/host-computer@1` supplies ProcessResource.
+Its shipped helper uses the same native LocalComputerResource/ProcessOwners.
+Transport loss never proves process termination. Native owners keep their finite
+deadline and can be attached/stopped without relaunching accepted work.
+
+Native process journals stay on the native private filesystem. The original
+scope address is durably retained under `<machine state>.host-processes` before
+any process launch; this contains no transcript, credential or process status.
+It survives component removal so Reset can ask the original ProcessOwners to
+validate completion and erase its evidence. A changed principal/location,
+unavailable host or unconfirmed process blocks erasure. WSL's default DrvFS
+permission translation cannot substitute for Linux private-directory semantics.
+See [Microsoft's filesystem contract](https://learn.microsoft.com/en-us/windows/wsl/file-permissions).
+
+`tests/harness-discovery.test.ts` checks inert discovery/review, atomic Add,
+changed-review refusal and ordinary continuation with an independent ACP peer.
+`tests/host-computer.test.ts` checks native transport loss and bounded capacity;
+`tests/host-cross-scope.test.ts` runs Windows-to-WSL ownership and reset refusal.
+`evals/scenarios/harness-native.ts` explicitly borrows only the selected runtime's
+native profile for two real text turns across an isolated Berry restart. Codex
+and Claude Max passed that Linux witness; earlier expired-login and obsolete-key
+failures remain recorded. `evals/scenarios/harness-discovery.ts` is the independent
+packaged Windows Add/open/continuation journey. These are narrow protocol and
+account witnesses, not broad native tool safety, task quality or billing audits.

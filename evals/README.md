@@ -30,6 +30,21 @@ acceptance records.
 
 ## Other platform witnesses
 
+`harness-native` explicitly borrows an observed Codex or Claude Code executable
+and its own native sign-in for two finite text turns across Berry reconstruction.
+Input names `profile`, `executable` and `nativeHome`. The API isolation resource
+mounts only the selected runtime locations and its native profile; it does not
+copy credential contents or expose the whole home. Host API credentials are
+omitted. Use `npm run eval -- run evals/scenarios/harness-native.ts --input FILE`.
+
+`harness-discovery` runs the actual packaged Windows Agents journey against
+explicitly selected WSL installations. Input contains `location` and `titles`
+(`Codex`, `Claude Code`). Run with a completed `--desktop` distribution; the
+ordinary Windows UI lease remains exclusive. The subject borrows the user's
+already authorized native account, while Berry profile, workspace, History and
+account peer are isolated. No API key is supplied. Earlier failed trials remain
+retained; no prompt is retried after uncertain native completion.
+
 `evals/scenarios/acp-conversation.ts` exercises the packaged Windows Conversation
 against an isolated Linux machine and an independently implemented ACP process.
 It checks native session continuity, an explicit one-operation rejection,

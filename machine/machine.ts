@@ -6,7 +6,7 @@ import type { Message } from './ports/port.ts'
 import type { Installations, InstallationChange, InstallationConnections } from './installations.ts'
 import type { BundleLimits } from './memory/bundle.ts'
 import { executionStatus, type ExecutionView } from './control/execution.ts'
-import type { State, StateCondition } from './history/state.ts'
+import type { State, StateCondition, StateWrite } from './history/state.ts'
 import { tokenUsage } from './models/usage.ts'
 import { isObject } from '../utils/object.ts'
 
@@ -87,7 +87,10 @@ export class Machine {
   retain(value: Json): Promise<string> {return this.#control.retain(value)}
   get selections() { return this.#installations?.selections ?? [] }
   get pendingInstallations() { return this.#installations?.pending ?? [] }
-  selectInstallation(id: string, version: number, root: string | null, permissions?: readonly string[]) { return this.#installed().select(id, version, root, [], permissions) }
+  selectInstallation(id: string, version: number, root: string | null, permissions?: readonly string[], connections?: InstallationConnections,
+    admission?: Readonly<{conditions: readonly StateCondition[]; related: readonly StateWrite[]}>) {
+    return this.#installed().select(id, version, root, admission?.conditions ?? [], permissions, connections, admission?.related ?? [])
+  }
   prepareRequestedInstallations(): Promise<void> {return this.#installed().prepareRequested()}
   reviewInstallation(change: InstallationChange) { return this.#installed().reviewUpdate(change) }
   updateInstallation(change: InstallationChange, review: string) { return this.#installed().applyUpdate(change, review) }

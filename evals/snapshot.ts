@@ -43,7 +43,7 @@ export async function snapshot(root: string, destination: string): Promise<Snaps
   // Runtime dependencies are shared read-only by convention; their lockfiles
   // are pinned above. Installing dependencies during trials is unsupported.
   const dependencies: string[] = []
-  for (const directory of ['', 'clients/app', 'clients/ui-kit']) {
+  for (const directory of ['', 'clients/app', 'clients/ui-kit', 'components/acp/bridges']) {
     const path = join(root, directory, 'node_modules')
     if (await lstat(path).catch(() => undefined)) {
       await mkdir(join(destination, directory), {recursive: true})

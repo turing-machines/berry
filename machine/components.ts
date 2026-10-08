@@ -1,4 +1,4 @@
-import type {State, StateValue, StateCondition} from './history/state.ts'
+import type {State, StateValue, StateCondition, StateWrite} from './history/state.ts'
 import {address, immutable, type Json} from './memory/value.ts'
 import {hasKeys, isObject, mergeConfiguration} from '../utils/object.ts'
 import {isReference, type Reference} from './memory/memory.ts'
@@ -218,12 +218,19 @@ export class ComponentManager implements UpdateOwner<ComponentChange, ComponentU
   }
 
   async select(id: string, version: number, request: ComponentRequest | null, signal?: AbortSignal, conditions: readonly StateCondition[] = []): Promise<ComponentRecord> {
+    const write = await this.selectionWrite(id, version, request)
+    return record(id, await this.#state.set(namespace, id, version, write.value, signal,
+      [{namespace: 'selected.installations', key: id, version: 0}, ...conditions]))
+  }
+
+  // The same validation can participate in an existing State batch alongside
+  // public package selection. It does not admit or activate a component itself.
+  async selectionWrite(id: string, version: number, request: ComponentRequest | null): Promise<StateWrite> {
     await this.open()
     if (!name(id)) throw new Error('Invalid component installation identity')
     if ((await this.#state.get('selected.installations', id)).version) throw new Error('Package instance identity belongs to a behavioral installation: ' + id)
     const value = this.#selection(id, request)
-    return record(id, await this.#state.set(namespace, id, version, value as Json, signal,
-      [{namespace: 'selected.installations', key: id, version: 0}, ...conditions]))
+    return immutable({namespace, key: id, version, value: value as Json})
   }
 
   async reviewUpdate(request: ComponentChange): Promise<ComponentUpdate> {

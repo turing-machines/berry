@@ -1,7 +1,7 @@
 import { compare } from '../utils/string.ts'
 import { hasKeys, isObject } from '../utils/object.ts'
 import { History, type Transaction } from './history/history.ts'
-import { State, stateChange, type StateCondition } from './history/state.ts'
+import { State, stateChange, type StateCondition, type StateWrite } from './history/state.ts'
 import {reviewUpdate, requireUpdateReview, type UpdateReview, type UpdateOwner} from './updates.ts'
 import { address, immutable, type Json } from './memory/value.ts'
 import { reference, isReference, type Memory, type Reference } from './memory/memory.ts'
@@ -428,23 +428,28 @@ export class Installations implements UpdateOwner<InstallationChange, Installati
     return this.select(held.id, held.version, held.root, current.update.conditions, held.permissions, held.connections)
   }
 
-  select(id: string, version: number, root: string | null, conditions: readonly StateCondition[] = [], permissions?: readonly string[], connections?: InstallationConnections): Promise<InstallationSelection> {
-    const checked = immutable(conditions), grants = permissions === undefined ? undefined : requestedPermissions(permissions), selected = readInstallationConnections(connections)
-    return this.#history.transaction(transaction => this.#select(transaction, id, version, root, checked, grants, selected))
+  select(id: string, version: number, root: string | null, conditions: readonly StateCondition[] = [], permissions?: readonly string[], connections?: InstallationConnections, related: readonly StateWrite[] = []): Promise<InstallationSelection> {
+    const checked = immutable(conditions), grants = permissions === undefined ? undefined : requestedPermissions(permissions), selected = readInstallationConnections(connections), writes = immutable(related)
+    return this.#history.transaction(transaction => this.#select(transaction, id, version, root, checked, grants, selected, writes))
   }
 
-  async #select(transaction: Transaction, id: string, version: number, root: string | null, checked: readonly StateCondition[], permissions?: readonly string[], connections?: InstallationConnections): Promise<InstallationSelection> {
+  async #select(transaction: Transaction, id: string, version: number, root: string | null, checked: readonly StateCondition[], permissions?: readonly string[], connections?: InstallationConnections, related: readonly StateWrite[] = []): Promise<InstallationSelection> {
       const target = await this.#target(id, root, permissions, connections)
       this.#state.assertConditions(transaction, checked)
       const current = this.#selections.get(id)
-      if (current?.version === version && current.root === target.root && current.preparation === target.preparation
+      if (!related.length && current?.version === version && current.root === target.root && current.preparation === target.preparation
         && address(current.permissions ?? null) === address(target.permissions ?? null)
         && address(current.connections ?? null) === address(target.connections ?? null)) return current
       const value = target.root === null ? null : {content: reference(target.root),
         ...(target.preparation === undefined ? {} : {preparation: reference(target.preparation)}),
         ...(target.permissions === undefined ? {} : {permissions: target.permissions}),
         ...(target.connections ? {connections: target.connections} : {})}
-      const selected = await this.#state.commit(transaction, 'selected.installations', id, version, value, [], undefined, checked)
+      // Composition may coordinate already validated owner proposals in this
+      // same acceptance. No intermediate component/grant/public-agent state is
+      // exposed, and an uncertain acknowledgement cannot replay acquisition.
+      const selected = related.length ? (await this.#state.commitBatch(transaction,
+        [...related, {namespace: 'selected.installations', key: id, version, value}])).at(-1)!
+        : await this.#state.commit(transaction, 'selected.installations', id, version, value, [], undefined, checked)
       const result = immutable({id, version: selected.version, ...target})
       this.#selections.set(id, result)
       this.#selected = undefined

@@ -12,7 +12,7 @@ import {HostComponents} from '../../composition/components.ts'
 import {assemblyConfiguration, buildAssembly, openAssembly} from '../../composition/assembly.ts'
 import {Host} from '../../composition/host.ts'
 import {SystemClock} from '../../adapters/clock/system.ts'
-import {discoverRuntimes, inspectRuntime} from '../../components/acp/discovery.ts'
+import {discoverRuntimes, inspectRuntime} from '../../adapters/discovery/executables.ts'
 
 export default scenario({id: 'acp-conversation', version: '1', boundary: 'desktop', modelMode: 'controlled', timeoutMs: 300000,
   evidenceBytes: 134217728,
