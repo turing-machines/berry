@@ -18,6 +18,9 @@ path. Supply only that file's credential through `BERRY_CLOUD_ENROLLMENT_KEY` to
 --browser-directory /absolute/qualified-playwright-cache`.
 The explicit browser cache is mounted read-only in the isolated evaluator;
 the temporary profile does not inherit the operator's browser installation.
+For a release witness, set `TMPDIR` to a private persistent directory outside
+`node_modules` before starting the runner. Node refuses TypeScript execution
+inside `node_modules`, and ordinary `/tmp` evidence may disappear on host restart.
 Do not use the parent environment's complete model-key set. The explicit relay
 endpoints and expected candidate address are observations to verify; the machine
 obtains actual credentials from its admitted account. Retain the complete trial
