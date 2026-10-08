@@ -4,10 +4,26 @@ import {Api} from '../clients/shared/api.ts'
 import {readMachineInfo, readInstallations, readExecutionStatus, readPage, readObservation} from '../server/protocol.ts'
 import {readAccount} from '../server/account.ts'
 import {readServices, servicePresentation, readInterfaceOffers, readBrowserEvent} from '../server/presentation.ts'
-import {readComponents, readUI, readResolvedSurface} from '../server/observations.ts'
+import {readComponents, readUI, readResolvedSurface, readMachineLimits} from '../server/observations.ts'
 
 const agent = {id: 'agent', name: 'agent', target: 'routine', description: 'Public finite action', available: true, conversation: false}
 const info = {machineId: 'machine', generation: 0, resettable: true, agents: [agent]}
+
+test('limits observations preserve selected and applied values and refuse malformed review versions', () => {
+  const applied = {calls: 1024, steps: 3072, concurrency: 2, timeout: 60000}
+  const limits = {version: 7, selected: {...applied, concurrency: 6}, applied, reopenRequired: true}
+  const observed = readMachineLimits({limits})!
+  limits.selected.concurrency = 8
+  assert.equal(observed.selected.concurrency, 6)
+  assert.equal(observed.applied.concurrency, 2)
+  assert.equal(observed.reopenRequired, true)
+  assert.equal(readMachineLimits({limits: null}), null)
+  assert.equal(readMachineLimits({configuration: {packages: []}}), null, 'Older hosts have no editable limits')
+  for (const value of [{...limits, version: 0}, {...limits, version: 1.5}, {...limits, reopenRequired: 'yes'},
+    {...limits, selected: {...applied, concurrency: 0}}, {...limits, applied: {...applied, timeout: -1}},
+    {...limits, selected: {...applied, calls: -1}}, {...limits, applied: {}}])
+    assert.throws(() => readMachineLimits({limits: value}), /machine limits/)
+})
 
 test('pending installation declarations carry a version without claiming an executable agent', () => {
   const pending = [{id: 'chosen', version: 7, reason: 'Connection is unavailable', agents: [

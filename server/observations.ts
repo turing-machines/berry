@@ -6,6 +6,7 @@ import type {SecretsSnapshot} from '../machine/secrets.ts'
 import {readSurface, type SurfaceReference} from '../machine/ui/content.ts'
 import type {InputRequest, InputAnswer} from '../machine/ui/input.ts'
 import type {CorpusView, CorpusPage, RetrievalResult} from '../machine/retrieval.ts'
+import type {ChildLimits} from '../machine/control/limits.ts'
 
 export type {CorpusView, CorpusPage, RetrievalResult}
 
@@ -25,6 +26,20 @@ function list(value: unknown, label: string): Record<string, unknown>[] {
 }
 function strings(value: unknown): boolean {return Array.isArray(value) && value.every(text)}
 function fields(item: Record<string, unknown>, names: readonly string[]) {return names.every(name => text(item[name]))}
+
+export type MachineLimitsView = {version: number; selected: ChildLimits; applied: ChildLimits; reopenRequired: boolean}
+
+export function readMachineLimits(value: unknown): MachineLimitsView | null {
+  const item = record(value, 'configuration')
+  if (item.limits === undefined || item.limits === null) return null
+  const limits = record(item.limits, 'machine limits')
+  ensure(integer(limits.version) && Number(limits.version) > 0 && typeof limits.reopenRequired === 'boolean', 'machine limits')
+  for (const name of ['selected', 'applied']) {
+    const values = record(limits[name], 'machine limits')
+    ensure(['calls', 'steps', 'concurrency', 'timeout'].every(key => integer(values[key]) && Number(values[key]) >= (key === 'calls' ? 0 : 1)), 'machine limits')
+  }
+  return immutable(limits) as MachineLimitsView
+}
 
 export function readCorpus(value: unknown): CorpusView {
   const item = record(value, 'corpus')

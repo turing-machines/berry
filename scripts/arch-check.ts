@@ -22,7 +22,7 @@ function allowed(from: string, to: string): boolean {
   // The two concrete WebRTC owners share the same finite candidate snapshot rule.
   if (to === 'utils/webrtc.ts') return ['components/webrtc/worker.ts', 'clients/shared/browser-audio.ts'].includes(from)
   if (['server/protocol.ts', 'server/presentation.ts', 'server/observations.ts', 'server/account.ts'].includes(from)) return to.startsWith('server/')
-    || ['machine/memory/json.ts', 'machine/control/call.ts', 'machine/control/execution.ts', 'machine/installations.ts', 'machine/package.ts',
+    || ['machine/memory/json.ts', 'machine/control/call.ts', 'machine/control/execution.ts', 'machine/control/limits.ts', 'machine/installations.ts', 'machine/package.ts',
       'machine/ports/port.ts', 'machine/updates.ts', 'machine/ui/components.ts', 'machine/ui/content.ts', 'machine/services.ts',
       'machine/components.ts', 'machine/secrets.ts', 'machine/ui/input.ts', 'machine/retrieval.ts'].includes(to) || from === 'server/account.ts' && ['@berry/cloud-client/mailboxes', '@berry/cloud-client/machines'].includes(to)
   if (from.startsWith('clients/app/') && to === 'machine/secret-names.ts') return true

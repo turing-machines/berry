@@ -7,7 +7,7 @@ import {componentCapabilities} from '../../../../machine/component-capabilities.
 import type {InstalledComponentView} from '../../../../machine/ui/components.ts'
 import type {Json} from '../../../../machine/memory/value.ts'
 import {useResource} from '../resource.ts'
-import {readComponents, readSecrets} from '../../../../server/observations.ts'
+import {readComponents, readSecrets, readMachineLimits, type MachineLimitsView} from '../../../../server/observations.ts'
 import {immutable} from '../../../../server/protocol.ts'
 import {useTheme} from '../theme.tsx'
 import {Button, type IconName} from './button.tsx'
@@ -20,7 +20,10 @@ import {ConfigurationForm} from './configuration-form.tsx'
 
 export function ComponentSettings({api, apply, onNavigate, initialComponent}: {api: Api; apply?(): Promise<void>; onNavigate(): void; initialComponent?: string | undefined}) {
   const {color} = useTheme(), snapshot = useResource(api, 'components', true, readComponents)
-  const [page, setPage] = useState<'installed' | 'add' | 'access'>('installed'), [selected, setSelected] = useState<string | undefined>(initialComponent)
+  const configuration = useResource(api, 'configuration', true, readMachineLimits)
+  const [limitsReceipt, setLimitsReceipt] = useState<MachineLimitsView>()
+  const limits = limitsReceipt && (!configuration.value || limitsReceipt.version > configuration.value.version) ? limitsReceipt : configuration.value
+  const [page, setPage] = useState<'installed' | 'add' | 'access' | 'limits'>('installed'), [selected, setSelected] = useState<string | undefined>(initialComponent)
   const [search, setSearch] = useState(''), [filter, setFilter] = useState<'All' | 'Needs attention' | 'Disabled'>('All')
   const [error, setError] = useState(''), [busy, setBusy] = useState(false)
   // Keep acknowledged selections across navigation until subscription versions
@@ -33,6 +36,8 @@ export function ComponentSettings({api, apply, onNavigate, initialComponent}: {a
   const observation = (record: ComponentRecord) => data?.activation.bindings.find(item => item.id === record.id)
   const pending = records.some(record => observation(record) ? observation(record)!.appliedVersion !== record.version : !!record.selection)
     || !!data && data.permissions.selected.version !== data.permissions.applied.version
+    || limits?.reopenRequired === true
+  const activationFailed = installed.some(record => record.selection!.enabled && ['failed', 'unavailable'].includes(observation(record)?.status ?? ''))
   const filtered = installed.filter(record => {
     const pkg = record.selection!.package, status = componentStatus(record, observation(record))
     return (filter === 'All' || (filter === 'Disabled' ? !record.selection!.enabled : status.tone === 'danger'))
@@ -40,7 +45,7 @@ export function ComponentSettings({api, apply, onNavigate, initialComponent}: {a
         .some(value => value?.toLowerCase().includes(search.trim().toLowerCase()))
   }).sort((a, b) => (a.selection!.package.presentation?.name ?? a.id).localeCompare(b.selection!.package.presentation?.name ?? b.id))
   const record = records.find(item => item.id === selected)
-  const navigate = (page: 'installed' | 'add' | 'access', id?: string) => {setSelected(id); setPage(page); onNavigate()}
+  const navigate = (page: 'installed' | 'add' | 'access' | 'limits', id?: string) => {setSelected(id); setPage(page); onNavigate()}
   const back = () => navigate('installed')
   return <View style={{gap: 20}}>
     {pending && <View testID="component-changes-pending" style={{padding: 16, borderRadius: 14, backgroundColor: color.accentSoft, gap: 8}}>
@@ -49,6 +54,13 @@ export function ComponentSettings({api, apply, onNavigate, initialComponent}: {a
         ? 'Apply saved changes to restart this machine. Active connections will be interrupted; your history and saved work are kept.'
         : 'Saved changes will take effect when this machine is reopened. Your history and saved work are kept.'}</Text>
       {apply && <View style={{alignItems: 'flex-start'}}><Button label="Apply component changes" icon="refresh-outline" primary disabled={busy || !snapshot.connected} onPress={() => {
+        setBusy(true); setError(''); void apply().catch(error => setError(error instanceof Error ? error.message : 'Reopening could not be confirmed')).finally(() => setBusy(false))
+      }} /></View>}
+    </View>}
+    {!pending && activationFailed && <View testID="component-activation-retry" style={{padding: 16, borderRadius: 14, backgroundColor: color.notice, gap: 8}}>
+      <Text style={{color: color.ink, fontWeight: '600'}}>Some connections could not start</Text>
+      <Text style={{color: color.secondary, lineHeight: 20}}>Check the affected components below. Once their account or service is available, reopen this machine to try starting them again. Active connections will be interrupted; your history and saved work are kept.</Text>
+      {apply && <View style={{alignItems: 'flex-start'}}><Button label="Retry component activation" icon="refresh-outline" disabled={busy || !snapshot.connected} onPress={() => {
         setBusy(true); setError(''); void apply().catch(error => setError(error instanceof Error ? error.message : 'Reopening could not be confirmed')).finally(() => setBusy(false))
       }} /></View>}
     </View>}
@@ -62,6 +74,7 @@ export function ComponentSettings({api, apply, onNavigate, initialComponent}: {a
         <View style={{alignItems: 'flex-start'}}><Button label="Back to components" icon="arrow-back-outline" onPress={back} /></View>
         {page === 'add' && data && <ComponentCatalog api={api} snapshot={{...data, selections: records}} connected={snapshot.connected} onNavigate={onNavigate} acknowledge={acknowledge} installed={id => navigate('installed', id)} />}
         {page === 'access' && data && <ComponentPermissions api={api} snapshot={data} connected={snapshot.connected} />}
+        {page === 'limits' && <MachineLimits api={api} limits={limits ?? null} connected={configuration.connected} error={configuration.error} acknowledge={setLimitsReceipt} />}
       </> : <>
         <View style={{flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 14}}>
           <View style={{gap: 6, flex: 1, minWidth: 200}}>
@@ -94,9 +107,39 @@ export function ComponentSettings({api, apply, onNavigate, initialComponent}: {a
         <View style={{gap: 10, paddingTop: 12, borderTopColor: color.border, borderTopWidth: 1}}>
           <Text style={{color: color.secondary, fontSize: 12, fontWeight: '600'}}>MANAGE</Text>
           <NavigationRow title="Agent access" description="Choose which tools agents can use." icon="shield-checkmark-outline" onPress={() => navigate('access')} />
+          <NavigationRow title="Execution limits" description="Review the work and time allowed for each task." icon="options-outline" onPress={() => navigate('limits')} />
         </View>
       </>}
   </View>
+}
+
+function MachineLimits({api, limits, connected, error: observationError, acknowledge}: {api: Api; limits: MachineLimitsView | null; connected: boolean; error: string; acknowledge(value: MachineLimitsView): void}) {
+  const {color} = useTheme(), [draft, setDraft] = useState<{version: number; value: Json}>(), [busy, setBusy] = useState(false), [error, setError] = useState('')
+  if (!limits) return <Text style={{color: color.secondary}}>{observationError || (connected ? 'This host does not expose editable execution limits.' : 'Loading execution limits…')}</Text>
+  return <Section title="Execution limits" description="These limits bound each new task. Increasing them permits more work and can increase resource use and model costs. Saved changes take effect after reopening this machine; existing tasks keep their original limits.">
+    <Text style={{color: color.secondary}}>Currently applied: {limits.applied.calls} calls · {limits.applied.steps} steps · {limits.applied.concurrency} concurrent calls · {limits.applied.timeout} ms</Text>
+    <ConfigurationForm label="Execution limits" disabled={busy || !connected} value={draft?.value ?? limits.selected} onChange={value => setDraft({version: draft?.version ?? limits.version, value})}
+      schema={{type: 'object', additionalProperties: false, required: ['calls', 'steps', 'concurrency', 'timeout'], properties: {
+        calls: {type: 'integer', minimum: 0, description: 'Maximum calls admitted by one task.'},
+        steps: {type: 'integer', minimum: 1, description: 'Maximum execution steps in one task.'},
+        concurrency: {type: 'integer', minimum: 1, description: 'Maximum simultaneous calls. Live audio needs capacity for capture, the model session and its control commands.'},
+        timeout: {type: 'integer', minimum: 1, description: 'Task duration in milliseconds.'},
+      }}} />
+    {draft && draft.version !== limits.version && <Text accessibilityRole="alert" style={{color: color.danger}}>The saved configuration changed. Discard this draft and review the current values.</Text>}
+    <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>
+      <Button label="Save execution limits" primary disabled={busy || !connected || !draft || draft.version !== limits.version} onPress={() => {
+        if (!draft) return
+        setBusy(true); setError('')
+        void api.resource('configuration', AbortSignal.timeout(30000), {action: 'limits', version: draft.version, limits: draft.value}).then(value => {
+          const saved = readMachineLimits(value)
+          if (!saved) throw new Error('Saved limits could not be confirmed. Review the current configuration before trying again.')
+          acknowledge(saved); setDraft(undefined)
+        }).catch(error => setError(error instanceof Error ? error.message : 'Saved limits are unconfirmed. Review the current configuration before trying again.')).finally(() => setBusy(false))
+      }} />
+      {draft && <Button label="Discard limit changes" disabled={busy} onPress={() => {setDraft(undefined); setError('')}} />}
+    </View>
+    {!!error && <Text accessibilityRole="alert" style={{color: color.danger}}>{error}</Text>}
+  </Section>
 }
 
 type Status = {label: string; tone: 'neutral' | 'accent' | 'danger'; icon: IconName}
