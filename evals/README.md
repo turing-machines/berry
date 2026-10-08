@@ -30,6 +30,15 @@ acceptance records.
 
 ## Other platform witnesses
 
+`evals/scenarios/acp-conversation.ts` exercises the packaged Windows Conversation
+against an isolated Linux machine and an independently implemented ACP process.
+It checks native session continuity, an explicit one-operation rejection,
+renderer/draft restoration, retained original loss and refusal to dispatch another
+prompt after uncertainty. Run with a completed `--desktop` distribution and
+`--resource eval-laptop`; it imports no provider credential. This is a controlled
+protocol/product witness, not real-harness, native Windows ACP execution or model
+quality acceptance. Original native observations and full History are retained.
+
 `cloud-gateway-egress` version 2 qualifies one explicit HTTPS account/device endpoint
 from two ordinary isolated gVisor machines. Run the private Cloud's
 `node scripts/test.ts --host-egress` with `BERRY_CLOUD_HOST_INPUT` containing the
