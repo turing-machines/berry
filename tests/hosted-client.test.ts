@@ -9,6 +9,28 @@ const scope = {origin: 'https://cloud.example.test', accountId: randomUUID(), ma
 const access = (expiresAt = Date.now() + 299_000, token = 'bha1.controlled.opening') => ({contract: 'berry-hosted-connection-v1', ...scope, token, expiresAt})
 const signal = () => AbortSignal.timeout(10_000)
 
+test('application entry carries only the original one-use code and never replays a lost exchange', async () => {
+  const proof = {contract: 'berry-hosted-signin-v1', ...scope, status: 'authorized', state: 's'.repeat(43), code: 'a'.repeat(32)}
+  for (const mode of ['ready', 'authorized', 'foreign', 'lost']) {
+    const calls: {path: string; body: unknown}[] = []
+    const api = new Api(hostedConnection(access(), scope), async (url, init) => {
+      assert.equal(init?.credentials, 'omit')
+      assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer bha1.controlled.opening')
+      const path = new URL(String(url)).pathname.split(scope.machineId)[1]!
+      calls.push({path, body: JSON.parse(String(init?.body))})
+      if (path === '/account-signin') return Response.json({...proof,
+        ...(mode === 'ready' ? {status: 'ready'} : {}), ...(mode === 'foreign' ? {accountId: randomUUID()} : {})})
+      if (mode === 'lost') throw new TypeError('Exchange response lost')
+      return Response.json({phase: 'connected'})
+    })
+    if (mode === 'lost' || mode === 'foreign') await assert.rejects(api.authorizeHosted(signal()))
+    else await api.authorizeHosted(signal())
+    assert.deepEqual(calls[0], {path: '/account-signin', body: {}})
+    assert.equal(calls.length, mode === 'ready' || mode === 'foreign' ? 1 : 2)
+    if (calls[1]) assert.deepEqual(calls[1], {path: '/resources/account', body: {action: 'complete-signin', state: proof.state, code: proof.code}})
+  }
+})
+
 test('hosted connections admit only the original mount and bounded credential profile', () => {
   const original = hostedConnection(access(), scope)
   assert.deepEqual(connection(original), original)

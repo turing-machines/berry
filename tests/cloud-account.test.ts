@@ -1,8 +1,12 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
-import {randomUUID} from 'node:crypto'
-import {mkdtemp, readFile, rm} from 'node:fs/promises'
+import {createHash, randomUUID} from 'node:crypto'
+import {mkdtemp, readFile, writeFile, mkdir, rm} from 'node:fs/promises'
+import {spawn} from 'node:child_process'
+import {once} from 'node:events'
+import {fileURLToPath} from 'node:url'
+import {setTimeout as delay} from 'node:timers/promises'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {CloudAccount, openCloudAccount, retainCloudAccount} from '../composition/cloud-account.ts'
@@ -26,6 +30,8 @@ import {CloudClassification} from '../adapters/models/cloud-classification.ts'
 import {CloudGeneration} from '../adapters/models/cloud.ts'
 import {CloudGeminiLiveResource} from '../components/gemini-live/cloud.ts'
 import {classificationProfile, classificationInput} from './fixtures/cloud-classification.ts'
+import {hostedDeclaration} from '../composition/hosted-assembly.ts'
+import {buildAssembly} from '../composition/assembly.ts'
 
 test('Cloud discovery admits classification through the existing model provider and preserves it for recovery', async t => {
   const f = await fixture(t)
@@ -107,6 +113,7 @@ async function fixture(t: {after(fn: () => Promise<void>): void}, hosted = false
     login: null as URL | null, proposals: [] as unknown[], errors: [] as unknown[], logouts: 0, usedCodes: new Set<string>(),
     models: [profile] as ModelProfile[], discoveries: 0, discoveryAccount: '', profileName: 'Fixture person', forms: [] as unknown[], purchases: [] as {id: string; priceId: string}[],
     sessionExpiresAt: new Date(Date.now() + 86400000).toISOString(), sessionChecks: 0, unavailable: '',
+    proof: undefined as {state: string; challenge: string} | undefined, exchanges: 0, externalCustody: '',
     signin: undefined as (() => Promise<void>) | undefined,
     request: undefined as ((path: string) => Promise<void>) | undefined,
     logout: undefined as (() => Promise<void>) | undefined}
@@ -126,6 +133,18 @@ async function fixture(t: {after(fn: () => Promise<void>): void}, hosted = false
     if (['/api/auth/sign-up/email', '/api/auth/send-verification-email', '/api/auth/request-password-reset'].includes(url.pathname)) {
       state.forms.push(input); reply({success: true}); return
     }
+    if (url.pathname === '/api/auth/electron/token') {
+      state.exchanges++
+      assert.equal(auth, undefined); assert.equal(req.headers.cookie, undefined)
+      assert.equal(input.state, state.proof?.state)
+      assert.equal(createHash('sha256').update(input.code_verifier).digest('base64url'), state.proof?.challenge)
+      if (state.usedCodes.has(input.token)) {reply({}, 404); return}
+      state.usedCodes.add(input.token)
+      state.active = 'fixture-session-' + randomUUID(); state.expires = false
+      if (state.drop === 'exchange') {state.drop = ''; res.destroy(); return}
+      res.setHeader('set-auth-token', state.active)
+      reply({token: 'unsigned-body-token', user: {id: state.subject, email: 'fixture@example.invalid', emailVerified: true}}); return
+    }
     if (url.pathname === '/api/auth/sign-in/email') {
       await state.signin?.()
       assert.equal(input.email, 'fixture@example.invalid')
@@ -141,6 +160,11 @@ async function fixture(t: {after(fn: () => Promise<void>): void}, hosted = false
       reply({success: true}); return
     }
     if (url.pathname === '/api/device') {reply(auth === state.machineKey && !state.expires && state.active && !state.enrollment?.revokedAt ? state.enrollment : {}, auth === state.machineKey && !state.expires && state.active && !state.enrollment?.revokedAt ? 200 : 401); return}
+    if (url.pathname === '/api/device/mailboxes') {
+      if (auth !== state.machineKey || !state.active || state.expires) {reply({}, 401); return}
+      reply({contract: 'berry-cloud-mail-v1', enrollmentId: state.enrollment!.id, accountId: state.accountId,
+        delivery: 'not-connected', mailboxes: [], profiles: []}); return
+    }
     if (url.pathname === '/api/device/models') {
       state.discoveries++
       if (auth !== state.machineKey || !state.active || state.expires) {reply({}, 401); return}
@@ -192,7 +216,9 @@ async function fixture(t: {after(fn: () => Promise<void>): void}, hosted = false
       reply(state.enrollment?.id === url.pathname.split('/').at(-1) ? state.enrollment : {}, state.enrollment?.id === url.pathname.split('/').at(-1) ? 200 : 404); return
     }
     if (url.pathname === '/api/enrollments' || url.pathname.endsWith('/rotate')) {
-      const held = JSON.parse((await store.read('BERRY_CLOUD'))!.value)
+      const custody = state.externalCustody ? new SecretVault('vault', state.externalCustody) : store
+      let held
+      try {held = JSON.parse((await custody.read('BERRY_CLOUD'))!.value)} finally {if (custody !== store) custody.close()}
       assert.equal(held.pending.secret, input.secret, 'Custody precedes every enrollment mutation')
       assert.equal(held.pending.expiresAt, input.expiresAt)
       assert.equal(held.pending.expectedRevision, input.expectedRevision ?? null)
@@ -232,6 +258,129 @@ async function fixture(t: {after(fn: () => Promise<void>): void}, hosted = false
   t.after(async () => {await component.close(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); store.close(); await machine.close(); await rm(directory, {recursive: true, force: true})})
   return {read, send, login, reopen, state, mail, hosting, store, secrets, history, host, record, machine, channel: () => component}
 }
+
+test('hosted entry retains the machine proof privately and exchanges one code into ordinary custody', async t => {
+  const f = await fixture(t, true)
+  const prepared = await f.channel().send({action: 'prepare-signin'}, signal()) as Record<string, string>
+  assert.equal(prepared.status, 'prepared'); assert.equal(prepared.machineId, f.state.machineId)
+  assert.equal(prepared.accountId, f.state.accountId); assert.equal(prepared.origin, f.record.origin)
+  assert.match(prepared.challenge!, /^[A-Za-z0-9_-]{43}$/)
+  assert.equal(prepared.verifier, undefined); assert.equal(await f.store.read('BERRY_CLOUD'), null)
+  const observation = JSON.stringify(await f.read())
+  assert.ok(!observation.includes(prepared.state!)); assert.ok(!observation.includes(prepared.challenge!))
+  f.state.proof = {state: prepared.state!, challenge: prepared.challenge!}
+  await assert.rejects(f.send({action: 'complete-signin', state: 'wrong', code: 'a'.repeat(32)}), /fresh application/)
+  assert.equal(f.state.exchanges, 0)
+  const complete = await f.send({action: 'complete-signin', state: prepared.state!, code: 'a'.repeat(32)})
+  assert.ok(complete.access); assert.equal(complete.phase, 'connected')
+  assert.equal(f.state.enrollment?.machineId, f.record.hosted!.machineId)
+  assert.ok((await f.store.read('BERRY_CLOUD'))!.value.includes(f.state.active))
+  assert.ok(!JSON.stringify(complete).includes(f.state.active))
+  await assert.rejects(f.send({action: 'complete-signin', state: prepared.state!, code: 'a'.repeat(32)}), /fresh application/)
+  assert.equal(f.state.exchanges, 1)
+  const ready = await f.channel().send({action: 'prepare-signin'}, signal()) as Record<string, string>
+  assert.equal(ready.status, 'ready'); assert.equal(ready.subject, f.state.subject)
+  assert.equal(ready.challenge, undefined); assert.equal(f.state.exchanges, 1)
+  const local = await fixture(t)
+  await assert.rejects(local.send({action: 'prepare-signin'}), /original host account projection/)
+  assert.equal(local.state.requests.length, 0)
+})
+
+test('hosted sign-in loss, replacement and restart cannot repeat an uncertain exchange', async t => {
+  const f = await fixture(t, true)
+  await assert.rejects(f.send({action: 'prepare-signin', challenge: 'attacker'}), /no supplied proof/)
+  const prepare = async () => {
+    const v = await f.channel().send({action: 'prepare-signin'}, signal()) as Record<string, string>
+    f.state.proof = {state: v.state!, challenge: v.challenge!}
+    return {action: 'complete-signin', state: v.state!, code: 'b'.repeat(32)}
+  }
+  const old = await prepare(), current = await prepare()
+  await assert.rejects(f.send(old), /fresh application/)
+  f.state.drop = 'exchange'
+  await assert.rejects(f.send(current))
+  assert.equal(f.state.exchanges, 1); assert.equal(await f.store.read('BERRY_CLOUD'), null)
+  await assert.rejects(f.send(current), /fresh application/)
+  const beforeRestart = await prepare()
+  await f.reopen()
+  await assert.rejects(f.send(beforeRestart), /fresh application/)
+  assert.equal(f.state.exchanges, 1); assert.deepEqual(f.state.errors, [])
+})
+
+test('the ordinary hosted process completes configured Home after sign-in without changing its ceiling or identity', {timeout: 90000}, async t => {
+  const f = await fixture(t, true), root = await mkdtemp(join(tmpdir(), 'berry-hosted-entry-'))
+  const state = join(root, 'machine.sqlite'), workspace = join(root, 'workspace'), bundle = join(root, 'hosted.bundle')
+  const models: ModelProfile[] = [
+    {...profile, profile: 'berry-cloud-chat-request-v1', outputTokens: 16384, contextTokens: 128000, revision: 'sha256:' + 'a'.repeat(64)},
+    {...profile, profile: 'berry-cloud-chat-stream-v1', outputTokens: 16384, contextTokens: 128000, revision: 'sha256:' + 'b'.repeat(64)}, classificationProfile]
+  f.state.models = models; f.state.externalCustody = state + '.secrets'
+  await mkdir(workspace)
+  await writeFile(join(root, 'hosted.yaml'), hostedDeclaration(await readFile(new URL('../assemblies/assistant.yaml', import.meta.url), 'utf8'), models))
+  await writeFile(bundle, await buildAssembly(join(root, 'hosted.yaml')))
+  await writeFile(join(root, 'account.json'), JSON.stringify(f.record.hosted))
+  const token = 'isolated-hosted-administration-' + randomUUID()
+  const children: {close(): Promise<void>}[] = []
+  t.after(async () => {for (const child of children.reverse()) await child.close(); await rm(root, {recursive: true, force: true})})
+  const launch = () => {
+    const child = spawn(process.execPath, [fileURLToPath(new URL('../composition/serve.ts', import.meta.url)), state, '--bundle', bundle], {cwd: workspace,
+      env: {PATH: process.env.PATH, HOME: root, USERPROFILE: root, TEMP: root, TMP: root,
+        ...Object.fromEntries(['SystemRoot', 'PATHEXT'].flatMap(name => process.env[name] ? [[name, process.env[name]!]] : [])),
+        BERRY_SERVER_TOKEN: token, BERRY_SERVER_PORT: '0', BERRY_HOSTED_ACCOUNT: join(root, 'account.json')},
+      stdio: ['ignore', 'pipe', 'pipe']})
+    let output = '', errors = ''
+    child.stdout.on('data', b => {output += b}); child.stderr.on('data', b => {errors += b})
+    const exit = once(child, 'exit')
+    const opened = async (count: number) => {
+      const until = Date.now() + 40000
+      while (Date.now() < until) {
+        const lines = output.trim().split('\n').filter(Boolean).map(line => JSON.parse(line))
+        if (lines.length >= count) return lines[count - 1] as {url: string; machineId: string; executionId?: string}
+        if (child.exitCode !== null || child.signalCode !== null) throw new Error('Hosted process exited: ' + errors)
+        await delay(20)
+      }
+      throw new Error('Hosted opening timed out: ' + errors)
+    }
+    const running = {opened, async close() {if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM'); await exit}}
+    children.push(running); return running
+  }
+  const first = launch()
+  const initial = await first.opened(1), api = new Api({url: initial.url, token}, fetch)
+  assert.equal(initial.executionId, undefined)
+  const prepared = await api.resource('account', signal(), {action: 'prepare-signin'}) as Record<string, string>
+  f.state.proof = {state: prepared.state!, challenge: prepared.challenge!}
+  // A host may close its startup transport after retaining sign-in. Observe the
+  // original process opening; never repeat the accepted code on response loss.
+  await api.resource('account', signal(), {action: 'complete-signin', state: prepared.state!, code: 'c'.repeat(32)}).catch(() => {})
+  const ready = await first.opened(2), opened = new Api({url: ready.url, token}, fetch)
+  assert.equal(ready.machineId, initial.machineId)
+  const info = await opened.info(signal())
+  assert.ok(ready.executionId, 'The shared Assistant must supply editable Home: ' + JSON.stringify(info))
+  assert.equal(info.machineId, initial.machineId); assert.equal(f.state.exchanges, 1); assert.equal(f.state.grants, 1)
+  const connected = readAccount(await opened.resource('account', signal()))
+  assert.ok(connected.access); assert.equal(connected.models?.reopenRequired, false)
+  const retained = ready.executionId
+  await first.close()
+  const second = launch()
+  const restored = await second.opened(1)
+  assert.equal(restored.machineId, initial.machineId); assert.equal(restored.executionId, retained)
+  assert.equal(f.state.exchanges, 1); assert.equal(f.state.grants, 1)
+  assert.ok(!f.state.requests.some(r => r.path === '/api/device/chat'), 'Opening Home must not submit inference')
+  assert.deepEqual(f.state.errors, [])
+})
+
+test('first model discovery cannot activate the hosted setup outside its saved permission ceiling', async t => {
+  const f = await fixture(t, true)
+  let available = 0
+  Object.assign(f.host, {modelsAvailable: () => {available++}})
+  const original = await f.host.permissions.read()
+  await f.login()
+  assert.equal(available, 0); assert.deepEqual(await f.host.permissions.read(), original)
+  const current = await f.channel().read(signal())
+  assert.equal(current.models.selectionRequired, true)
+  await f.send({action: 'apply-models', review: current.models.review!})
+  await f.send({action: 'models'})
+  assert.equal(available, 1)
+  assert.ok((await f.host.permissions.read()).permissions.includes('existing-local-capability'))
+})
 
 test('hosted affinity grants no session and enrolls the original directory machine through ordinary custody', async t => {
   const f = await fixture(t, true), initial = await f.read()

@@ -39,9 +39,10 @@ See the [selection research](../docs/CLIENT_UX_ARCHITECTURE.md#cloud-server-sele
 `composition/cloud-account.ts` owns the machine's account connection and its
 `account` HTTP channel. `clients/app/src/components/cloud-account.tsx` is the
 shared screen; platform payment modules contain only payment presentation.
-Desktop runs the local machine; web and mobile builds use the same account
-screen on their connected machine. Independent web/mobile login before connecting
-to a machine is not delivered by this transport. The machine runtime and already
+Desktop runs the local machine. Browser entry observes its own HttpOnly Cloud
+session and then connects to the account destination through the existing hosted
+edge. Native mobile custody remains a separate transport gate. See
+[Clients](../docs/CLIENTS.md#browser-account-entry-2026-10-09). The machine runtime and already
 admitted background operations remain independent of client login; signing out
 does not erase or stop them. The client entry requirement supersedes the earlier
 optional-account UI policy.

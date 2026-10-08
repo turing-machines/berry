@@ -29,33 +29,52 @@ try {
   const account = accountBytes ? readHostedAccount(JSON.parse(accountBytes.toString('utf8'))) : undefined
   const bytes = bundlePath ? readFileSync(bundlePath)
     : await buildAssembly(declaration ?? fileURLToPath(new URL('../assemblies/assistant.yaml', import.meta.url)))
-  installed = await new HostComponents({ workspace: workspace ?? process.cwd(), state, ...hostConfiguration(process.env),
-    ...(account ? {hostedAccount: account} : {}),
-    credentialEnvironment: credentialEnvironment(process.env),
-    environment: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8',
-      ...Object.fromEntries(['SystemRoot', 'TEMP', 'TMP', 'PATHEXT'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : [])) } }, undefined, assemblyConfiguration(bytes)).open()
-  const { machine, assembly } = await openAssembly(state, bytes, installed, {}, fetch, installed.code, undefined, installed.files, process.env.BERRY_BUDGET_USD)
-  let executionId: string | undefined
+  let stopping = false
+  const stop = () => {stopping = true; void host?.close()}
+  process.once('SIGINT', stop); process.once('SIGTERM', stop)
   try {
-    executionId = (await startAssembly(machine, assembly, Date.now()))
-    host = new Host(machine, { entry: assembly.entry, limits: assembly.limits, token, bind,
-      entrySelection: assembly.entrySelection, startup: assembly.startup,
-      ...(process.env.BERRY_CLIENT_ORIGIN === undefined ? {} : { clientOrigin: process.env.BERRY_CLIENT_ORIGIN }),
-      ...(executionId === undefined ? {} : { executionId }) }, new SystemClock(), [...installed.channels(machine), usageResource(assembly.usage)])
-  } catch (error) {
-    await machine.close()
-    throw error
-  }
-  const stop = () => { void host!.close() }
-  process.once('SIGINT', stop)
-  process.once('SIGTERM', stop)
-  try {
-    const url = await host.listen(port)
-    console.log(JSON.stringify({ url, machineId: machine.id, ...(executionId === undefined ? {} : { executionId }) }))
-    await host.closed
+    let reopen: boolean
+    do {
+      reopen = false
+      let current: Awaited<ReturnType<typeof openAssembly>> | undefined
+      const modelsAvailable = () => {
+        // Finish only an unstarted, already-authorized initial configuration.
+        // Existing executions, retained ceilings and component choices are never
+        // changed by catalog discovery or by opening another browser window.
+        if (!current || !host || stopping || reopen || current.machine.executions.length) return
+        reopen = true
+        const original = host
+        setImmediate(() => {if (!stopping && host === original) void original.close()})
+      }
+      installed = await new HostComponents({ workspace: workspace ?? process.cwd(), state, ...hostConfiguration(process.env),
+        ...(account ? {hostedAccount: account, accountModelsAvailable: modelsAvailable} : {}),
+        credentialEnvironment: credentialEnvironment(process.env),
+        environment: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8',
+          ...Object.fromEntries(['SystemRoot', 'TEMP', 'TMP', 'PATHEXT'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : [])) } }, undefined, assemblyConfiguration(bytes)).open()
+      current = await openAssembly(state, bytes, installed, {}, fetch, installed.code, undefined, installed.files, process.env.BERRY_BUDGET_USD)
+      const {machine, assembly} = current
+      let executionId: string | undefined
+      try {
+        executionId = await startAssembly(machine, assembly, Date.now())
+        host = new Host(machine, { entry: assembly.entry, limits: assembly.limits, token, bind,
+          entrySelection: assembly.entrySelection, startup: assembly.startup,
+          ...(process.env.BERRY_CLIENT_ORIGIN === undefined ? {} : { clientOrigin: process.env.BERRY_CLIENT_ORIGIN }),
+          ...(executionId === undefined ? {} : { executionId }) }, new SystemClock(), [...installed.channels(machine), usageResource(assembly.usage)])
+      } catch (error) {await machine.close(); throw error}
+      try {
+        if (stopping) await host.close()
+        else {
+          const url = await host.listen(port)
+          console.log(JSON.stringify({ url, machineId: machine.id, ...(executionId === undefined ? {} : { executionId }) }))
+        }
+        await host.closed
+      } finally {
+        try {await host.close()} finally {await installed.close()}
+        host = undefined; installed = undefined; current = undefined
+      }
+    } while (reopen && !stopping)
   } finally {
-    process.removeListener('SIGINT', stop)
-    process.removeListener('SIGTERM', stop)
+    process.removeListener('SIGINT', stop); process.removeListener('SIGTERM', stop)
   }
 } catch (error) {
   console.error(error instanceof Error ? error.message : 'Host failed')

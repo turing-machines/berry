@@ -1,4 +1,4 @@
-import {randomBytes, randomUUID} from 'node:crypto'
+import {createHash, randomBytes, randomUUID} from 'node:crypto'
 import {GatewayClient, readModelProfile, type ModelProfile} from '@berry/cloud-client/gateway'
 import {readMachine, readMachinePage, readHosting, readHostedMachine, readHostedAccount, readHostedConnection} from '@berry/cloud-client/machines'
 import type {HostedAccount, HostedMachine, HostingOffer, Machine as CloudMachine} from '@berry/cloud-client/machines'
@@ -68,6 +68,7 @@ export async function retainCloudAccount(state: State): Promise<readonly Omit<St
 
 export type CloudAccountHost = Readonly<{clock: Clock; machineId: string; state: ComponentState; content?: ComponentContent;
   credentials: ManagedCredentials; stores(): Promise<SecretsSnapshot>; permissions?: MachinePermissions; namespace?: string;
+  modelsAvailable?(): void;
   server?: {read(): Promise<{version: number; origin: string}>; select(origin: string, version: number, signal: AbortSignal): Promise<void>}}>
 export type CloudAccountConfiguration = Readonly<{id: string; origin: string; secret: string; hosted?: HostedAccount}>
 const cloudServers = [{label: 'Berry Cloud', origin: 'https://billing.stage.strawberry.ai'},
@@ -82,7 +83,7 @@ function accountOrigin(value: unknown): string {
 }
 
 export async function openCloudAccount(machine: Machine, secrets: Secrets, manager: ComponentManager, clock: Clock,
-  permissions = new MachinePermissions(machine.state!), projection?: HostedAccount): Promise<CloudAccount> {
+  permissions = new MachinePermissions(machine.state!), projection?: HostedAccount, modelsAvailable?: () => void): Promise<CloudAccount> {
   const state = machine.state!, namespace = 'machine.cloud-account'
   let selected = await state.get(namespace, 'configuration')
   const retained = await state.get(namespace, 'hosted')
@@ -115,7 +116,8 @@ export async function openCloudAccount(machine: Machine, secrets: Secrets, manag
     || typeof config.id !== 'string' || typeof config.origin !== 'string' || typeof config.secret !== 'string' || typeof config.namespace !== 'string') throw new Error('Invalid retained account configuration')
   if (hosted && (config.origin !== hosted.origin || config.namespace !== namespace || config.predecessor !== null)) throw new Error('Hosted account configuration differs from its retained projection')
   const scope = config.namespace
-  const account = new CloudAccount({clock, machineId: machine.id, permissions, namespace: scope, credentials: secrets.manage('Berry Account', [{name: config.secret, destination: `cloud:${config.id}`}]),
+  const account = new CloudAccount({clock, machineId: machine.id, permissions, namespace: scope,
+    ...(modelsAvailable ? {modelsAvailable} : {}), credentials: secrets.manage('Berry Account', [{name: config.secret, destination: `cloud:${config.id}`}]),
     server: {
       async read() {
         const current = await state.get(namespace, 'configuration')
@@ -215,6 +217,7 @@ export class CloudAccount implements HostChannel, ModelProvider {
   #checking: Promise<void> | undefined
   #checkAfter = 0
   #accessEpoch = 0
+  #signIn: {state: string; verifier: string; until: number; observed: ManagedCredential | null; selected: CredentialStoreSelection} | undefined
   constructor(host: CloudAccountHost, config: CloudAccountConfiguration) {
     this.id = config.id
     if (!isObject(config) || !hasKeys(config, ['id', 'origin', 'secret'], ['hosted']) || typeof config.origin !== 'string' || typeof config.secret !== 'string'
@@ -321,6 +324,10 @@ export class CloudAccount implements HostChannel, ModelProvider {
       enrollmentId: identity.enrollmentId, observedAt: observed.observedAt, profiles: [...profiles.values()], active: observed.models.map(profile => profile.revision)})
     this.#message = observed.models.length ? 'Cloud models saved. Reopen the machine to apply changed model availability; existing work keeps its original connections.'
       : 'No Cloud models are currently available for this account. Existing model requests retain their original recovery access.'
+    // An initial host may now finish its previously configured setup. Discovery
+    // never grants use: every offered connection must already be in its ceiling.
+    if (this.#host.modelsAvailable && !this.#inventory.models.length && observed.models.length
+      && (await this.#modelReview(identity))?.required === false) this.#host.modelsAvailable()
   }
   async #modelReview(identity: Identity) {
     if (!this.#host.permissions || !this.#host.namespace) return undefined
@@ -610,6 +617,53 @@ export class CloudAccount implements HostChannel, ModelProvider {
       throw error
     } finally {if (this.#checking === checking) this.#checking = undefined; this.#checkAfter = this.#host.clock.now() + 10000}
   }
+  async #credentialSelection(observed: ManagedCredential | null): Promise<CredentialStoreSelection> {
+    if (observed) return {...observed.reference, revision: observed.revision}
+    const stores = (await this.#host.stores()).stores.filter(store => store.available && store.writable)
+    const store = stores.find(store => store.id === 'vault') ?? (stores.length === 1 ? stores[0] : undefined)
+    if (!store) throw new ConnectionRefusal('Set up a writable credential store in Settings → Secrets before signing in')
+    return {store: store.id, identity: store.identity, revision: store.revision}
+  }
+  async #hostedSignIn(input: Record<string, Json>, signal: AbortSignal): Promise<Json> {
+    if (!this.#hosted) throw new ConnectionRefusal('Hosted sign-in requires the original host account projection')
+    if (input.action === 'prepare-signin') {
+      if (!hasKeys(input, ['action'])) throw new ConnectionRefusal('Sign-in preparation accepts no supplied proof key')
+      this.#signIn = undefined
+      const held = await this.#load()
+      if (held?.value.disconnecting) throw new ConnectionRefusal('Finish the original sign-out before opening again')
+      if (held?.value.session) {
+        try {
+          await this.#checkSession(held, true)
+          if (this.#access) {
+            await this.#resume()
+            signal.throwIfAborted()
+            return {...this.#hosted, contract: 'berry-hosted-signin-v1', status: 'ready', subject: (await this.#identity()).value.subject}
+          }
+        } catch (error) {if (!(error instanceof CloudFailure) || error.status !== 401) throw error}
+      }
+      const selected = await this.#credentialSelection(held?.observed ?? null)
+      signal.throwIfAborted()
+      const state = randomBytes(32).toString('base64url'), verifier = randomBytes(32).toString('base64url')
+      this.#signIn = {state, verifier, until: this.#host.clock.now() + 120000, observed: held?.observed ?? null, selected}
+      return {...this.#hosted, contract: 'berry-hosted-signin-v1', status: 'prepared', state, challenge: createHash('sha256').update(verifier).digest('base64url')}
+    }
+    const pending = this.#signIn
+    if (!hasKeys(input, ['action', 'state', 'code']) || typeof input.code !== 'string' || !/^[A-Za-z0-9]{32}$/.test(input.code)
+      || !pending || input.state !== pending.state || this.#host.clock.now() >= pending.until) throw new ConnectionRefusal('Start a fresh application sign-in')
+    // One exchange only, even after an uncertain response or custody failure.
+    // The verifier never enters a public observation, client or durable intent.
+    this.#signIn = undefined
+    const response = await fetch(this.#origin + '/api/auth/electron/token', {method: 'POST', redirect: 'error',
+      signal: AbortSignal.any([signal, this.#stop.signal, AbortSignal.timeout(15000)]), headers: {'content-type': 'application/json'},
+      body: JSON.stringify({token: input.code, state: pending.state, code_verifier: pending.verifier})})
+    const token = response.headers.get('set-auth-token'), result = await responseBody(response, 65536)
+    if (!response.ok || !token || !/^[^\s]{1,4096}$/.test(token) || !isObject(result) || !isObject(result.user)
+      || typeof result.user.id !== 'string' || typeof result.user.email !== 'string' || result.user.emailVerified !== true)
+      throw new ConnectionRefusal('Application sign-in was not confirmed. Start a fresh attempt; the previous code cannot be reused.')
+    await this.#accept({token, subject: result.user.id, email: result.user.email}, pending.observed, pending.selected)
+    if (this.#phase === 'connected') await this.#refreshModels()
+    return this.read(signal)
+  }
   async #authenticate(input: Record<string, Json>) {
     const action = input.action
     const paths: Record<string, string> = {signin: 'sign-in/email', signup: 'sign-up/email', verify: 'send-verification-email', reset: 'request-password-reset'}
@@ -634,13 +688,7 @@ export class CloudAccount implements HostChannel, ModelProvider {
     }
     let selected: CredentialStoreSelection | undefined
     if (action === 'signin') {
-      if (held) selected = {...held.observed.reference, revision: held.observed.revision}
-      else {
-        const stores = (await this.#host.stores()).stores.filter(store => store.available && store.writable)
-        const store = stores.find(store => store.id === 'vault') ?? (stores.length === 1 ? stores[0] : undefined)
-        if (!store) throw new ConnectionRefusal('Set up a writable credential store in Settings → Secrets before signing in')
-        selected = {store: store.id, identity: store.identity, revision: store.revision}
-      }
+      selected = await this.#credentialSelection(held?.observed ?? null)
     }
     const response = await fetch(this.#origin + '/api/auth/' + path, {method: 'POST', redirect: 'error',
       headers: {origin: this.#origin, 'content-type': 'application/json'}, body: JSON.stringify(fields),
@@ -851,6 +899,7 @@ export class CloudAccount implements HostChannel, ModelProvider {
     // is rechecked before dispatch and publication, including concurrent logout.
     if (input.action === 'machine-access') return this.#machineAccess(input, signal)
     if (this.#busy) throw new ConnectionRefusal('Wait for the current account action')
+    if (input.action === 'disconnect') this.#signIn = undefined
     if (input.action === 'select-server') {
       if (!hasKeys(input, ['action', 'origin', 'version']) || typeof input.origin !== 'string' || !Number.isSafeInteger(input.version)
         || !this.#host.server) throw new ConnectionRefusal('Select a server from the current account screen')
@@ -866,6 +915,10 @@ export class CloudAccount implements HostChannel, ModelProvider {
       return this.read(signal)
     }
     await this.#assertServer()
+    if (input.action === 'prepare-signin' || input.action === 'complete-signin') {
+      this.#busy = true
+      try {return await this.#hostedSignIn(input, signal)} finally {this.#busy = false}
+    }
     if (input.action === 'apply-models') {
       this.#busy = true
       try {await this.#applyModels(input, signal); return {applied: input.review!}}
@@ -925,5 +978,5 @@ export class CloudAccount implements HostChannel, ModelProvider {
     const selected = await this.#host.server?.read()
     if (selected && selected.origin !== this.#origin) throw new ConnectionRefusal('Reopen the machine to use its selected Cloud server. The previous connection has not been redirected.')
   }
-  async close() {this.#stop.abort()}
+  async close() {this.#signIn = undefined; this.#stop.abort()}
 }

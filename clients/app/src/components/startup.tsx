@@ -6,8 +6,8 @@ import { Button } from './button.tsx'
 import icon from '../../assets/icon.png'
 
 const phases: Readonly<Record<string, string>> = {
-  connecting: 'Connecting to your machine',
-  launching: 'Starting the backend',
+  connecting: 'Connecting',
+  launching: 'Getting ready',
   components: 'Preparing your tools',
   assembly: 'Preparing your agents',
   history: 'Opening your saved history',
@@ -28,23 +28,25 @@ export function Startup({ state, error, retry, remote }: {
   }, [error])
   useEffect(() => setDetails(false), [error])
   const elapsed = Math.max(0, Math.floor((now - (state?.startedAt ?? now)) / 1000))
-  const label = state?.status === 'Running' ? 'Opening Home' : phases[state?.phase ?? 'connecting'] ?? 'Starting your machine'
+  const label = state?.status === 'Running' ? 'Opening Home' : phases[state?.phase ?? 'connecting'] ?? 'Getting ready'
   return <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32 }}>
     <View style={{ width: '100%', maxWidth: 420, alignItems: 'center', gap: 24 }}>
       <Image source={icon} accessibilityLabel="Berry" style={{ width: 88, height: 88, borderRadius: 22 }} />
       <View style={{ gap: 10, alignItems: 'center' }}>
         <Text accessibilityRole="header" style={{ color: color.ink, fontSize: 28, fontWeight: '600', textAlign: 'center', letterSpacing: -0.6 }}>
-          {error ? 'Your machine couldn’t start' : 'Opening Berry'}
+          {error ? 'Berry couldn’t open' : 'Opening Berry'}
         </Text>
         <Text style={{ color: color.secondary, fontSize: 15, lineHeight: 22, textAlign: 'center' }}>
-          {error ? 'Try again to return to your agents.' : 'Getting your machine ready, right where you left it.'}
+          {error ? 'Try again in a moment.' : 'Getting things ready, right where you left them.'}
         </Text>
       </View>
       {error ? <View style={{ width: '100%', gap: 10 }}>
         <Button label="Try again" primary onPress={retry} />
         <Button label={details ? 'Hide details' : 'Show details'} onPress={() => setDetails(!details)} />
-        {details && <Text selectable accessibilityRole="alert" style={{ color: color.secondary, fontSize: 13, lineHeight: 20, padding: 16, backgroundColor: color.surface, borderRadius: 12 }}>{error}</Text>}
-        <Button label="Connect to a remote machine" onPress={remote} />
+        {details && <>
+          <Text selectable accessibilityRole="alert" style={{ color: color.secondary, fontSize: 13, lineHeight: 20, padding: 16, backgroundColor: color.surface, borderRadius: 12 }}>{error}</Text>
+          <Button label="Connection settings" onPress={remote} />
+        </>}
       </View> : <View style={{ alignItems: 'center', gap: 14, minHeight: 88 }}>
         <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
           <ActivityIndicator size="small" color={color.accent} />

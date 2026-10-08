@@ -6,7 +6,7 @@ import {Button} from './button.tsx'
 import {Dialog} from '../platform/dialog'
 
 /** The same secondary settings surface on web, desktop and native clients. */
-export function AccountSettings({account, apply, connect, children}: {account: AccountController; apply?: (() => Promise<void>) | undefined; connect?: (() => void) | undefined; children: ReactNode}) {
+export function AccountSettings({account, apply, connect, advanced, children}: {account: AccountController; apply?: (() => Promise<void>) | undefined; connect?: (() => void) | undefined; advanced?: ReactNode; children: ReactNode}) {
   const [open, setOpen] = useState(false)
   const {color} = useTheme()
   return <View style={{flex: 1}}>
@@ -17,6 +17,7 @@ export function AccountSettings({account, apply, connect, children}: {account: A
     {open && <Dialog title="Developer settings" close={() => setOpen(false)}>
       <Text style={{color: color.secondary, lineHeight: 21}}>Connection settings for development and testing.</Text>
       <CloudServer account={account} apply={apply} />
+      {advanced}
       {connect && <Button label="Connect to a machine" onPress={() => {setOpen(false); connect()}} />}
     </Dialog>}
   </View>

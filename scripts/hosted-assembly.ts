@@ -1,0 +1,17 @@
+import {readFile, writeFile, mkdtemp, rm} from 'node:fs/promises'
+import {join} from 'node:path'
+import {tmpdir} from 'node:os'
+import {hostedDeclaration} from '../composition/hosted-assembly.ts'
+import {buildAssembly} from '../composition/assembly.ts'
+
+const [profiles, output, ...extra] = process.argv.slice(2)
+if (!profiles || !output || extra.length) throw new Error('Usage: node scripts/hosted-assembly.ts <public-profiles.json> <new-output.bundle>')
+const bytes = await readFile(profiles)
+if (bytes.length > 524288) throw new Error('Hosted model profiles exceed 512 KiB')
+const declaration = hostedDeclaration(await readFile(new URL('../assemblies/assistant.yaml', import.meta.url), 'utf8'), JSON.parse(bytes.toString('utf8')))
+const root = await mkdtemp(join(tmpdir(), 'berry-hosted-assembly-'))
+try {
+  const path = join(root, 'hosted.yaml')
+  await writeFile(path, declaration)
+  await writeFile(output, await buildAssembly(path), {flag: 'wx'})
+} finally {await rm(root, {recursive: true, force: true})}

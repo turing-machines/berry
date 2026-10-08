@@ -20,51 +20,21 @@ import type { SurfaceReference } from '../../../../machine/ui/content.ts'
 import {ComponentSettings, ComponentViewPane} from './component-settings.tsx'
 import {SecretSettings} from './secret-settings.tsx'
 import {CloudAccount} from './cloud-account.tsx'
-import {AccountMachines} from './account-machines.tsx'
 import {ApplicationShell, AppearanceSettings} from './application-shell.tsx'
 import type {AccountController} from '../account.ts'
 import {Agents} from './agents.tsx'
 import {Resources, instanceStatus} from './resources.tsx'
 import {useTaskbarPosition, type OpenView} from './navigation.tsx'
 import {Home} from './home.tsx'
-import {CollectionPage, Details, displayName} from './collection.tsx'
+import {Details, displayName} from './collection.tsx'
 import {componentViewReference, offerReference, offerUnavailable, resolveComponentView, resolveOffer, type ComponentViewReference, type OfferReference} from '../presentation.ts'
 import {formats} from '../platform/site-support'
 import {componentCapabilities} from '../../../../machine/component-capabilities.ts'
 import type {Destination} from '../../../shared/destination.ts'
 
-type WorkspaceProps = {account: AccountController; environment: Environment; disconnect(): void; openHosted?(id: string): Promise<void>} &
-  ({client: Client; api: Api; presented: number; reopen?(target?: Destination): Promise<void>} | {client?: undefined})
-
-/** The application opens at Home, with or without a selected machine. Account
- * admission does not fabricate machine state or allocate a hosted process. */
-export function Workspace(props: WorkspaceProps) {
-  return props.client ? <MachineWorkspace {...props} /> : <UnconnectedWorkspace {...props} />
-}
-
-function UnconnectedWorkspace({account, environment, disconnect, openHosted}: WorkspaceProps) {
-  const [place, setPlace] = useState<'home' | 'agents' | 'resources' | 'settings' | 'account'>('home')
-  const taskbar = useTaskbarPosition(environment.storage)
-  useEffect(() => {
-    environment.presentation.title?.(place === 'home' ? '' : place === 'resources' ? 'History' : displayName({name: place}))
-    if (place === 'home') return
-    const back = BackHandler.addEventListener('hardwareBackPress', () => {setPlace('home'); return true})
-    return () => back.remove()
-  }, [environment, place])
-  return <ApplicationShell account={account} position={taskbar.position} place={place} items={[]} navigate={setPlace}
-    openAccount={() => setPlace('account')} settings={() => setPlace('settings')}>
-    {place === 'account' ? <CloudAccount account={account} environment={environment} connect={disconnect} {...(openHosted ? {openHosted} : {})} />
-      : place === 'settings' ? <CollectionPage title="Settings" description="Make Berry feel at home."><AppearanceSettings taskbar={taskbar} /></CollectionPage>
-        : <CollectionPage title={place === 'home' ? 'Home' : place === 'agents' ? 'Agents' : 'History'}
-          description={place === 'home' ? 'Choose a machine to open your conversation.'
-            : place === 'agents' ? 'Connect a machine to use its installed agents.' : 'Connect a machine to view its retained conversations and work.'}>
-          <AccountMachines account={account} identity={environment.identity} {...(openHosted ? {openHosted} : {})} expanded />
-          <Button label="Connect to a machine" icon="link-outline" onPress={disconnect} />
-        </CollectionPage>}
-  </ApplicationShell>
-}
-
-function MachineWorkspace({ client, api, environment, disconnect, reopen, presented, account, openHosted }: { account: AccountController; presented: number; client: Client; api: Api; environment: Environment; disconnect(): void; reopen?(target?: Destination): Promise<void>; openHosted?(id: string): Promise<void> }) {
+/** One workspace for every client and every machine location. Entry resolves a
+ * real connection before mounting Home, agents or retained work. */
+export function Workspace({ client, api, environment, disconnect, reopen, presented, account, openHosted }: { account: AccountController; presented: number; client: Client; api: Api; environment: Environment; disconnect(): void; reopen?(target?: Destination): Promise<void>; openHosted?(id: string): Promise<void> }) {
   const state = useSyncExternalStore(client.subscribe, client.snapshot)
   const dedicated = environment.presentation.dedicated
   const { color } = useTheme()

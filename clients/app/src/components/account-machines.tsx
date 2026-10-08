@@ -1,26 +1,19 @@
-import {useEffect, useRef, useState} from 'react'
+import {useState} from 'react'
 import {Text, View} from 'react-native'
 import type {AccountController} from '../account.ts'
 import {useTheme} from '../theme.tsx'
 import {Button} from './button.tsx'
 
-export function AccountMachines({account, identity, openHosted, expanded = false}: {account: AccountController; identity(): string; openHosted?(id: string): Promise<void>; expanded?: boolean}) {
+export function AccountMachines({account, identity, openHosted}: {account: AccountController; identity(): string; openHosted?(id: string): Promise<void>}) {
   const {color} = useTheme(), {value, act, disabled} = account
-  const [open, setOpen] = useState(expanded), hosting = value?.hosting, data = hosting?.data
-  const requested = useRef<string | undefined>(undefined)
-  useEffect(() => {
-    const scope = value?.accountId && `${value.origin}/${value.accountId}`
-    if (!expanded || disabled || !scope || requested.current === scope) return
-    requested.current = scope; void act({action: 'machines-refresh'})
-  }, [expanded, disabled, value?.origin, value?.accountId, act])
+  const [open, setOpen] = useState(false), hosting = value?.hosting, data = hosting?.data
   const [opening, setOpening] = useState(false), [error, setError] = useState('')
   const selected = data?.selected, observed = selected?.hosting.observed
   return <View style={{gap: 12}}>
     <Text accessibilityRole="header" style={{color: color.ink, fontSize: 20, fontWeight: '600'}}>Machines</Text>
-    <Text style={{color: color.secondary}}>Local and hosted machines share your account's token allowance, including on Free.</Text>
-    {!expanded && <Button label={open ? 'Hide machines' : 'Manage machines'} disabled={disabled} onPress={() => {
+    <Button label={open ? 'Hide machines' : 'Manage machines'} disabled={disabled} onPress={() => {
       setOpen(!open); if (!open) void act({action: 'machines-refresh'})
-    }} />}
+    }} />
     <View style={{gap: 12, display: open ? 'flex' : 'none'}}>
     <Button label="Refresh machines" disabled={disabled} onPress={() => {void act({action: 'machines-refresh'})}} />
     {!!hosting?.message && <Text accessibilityLiveRegion="polite" style={{color: color.secondary}}>{hosting.message}</Text>}

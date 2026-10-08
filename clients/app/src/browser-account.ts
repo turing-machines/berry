@@ -196,6 +196,24 @@ export class BrowserAccount {
       await this.#http(`/api/billing/checkouts/${input.id}/cancel`, 'POST', {}); await this.#refresh(); return
     }
     if (action === 'machines-refresh') {await this.#machines(input); return}
+    if (action === 'application-select') {
+      if (!uuid(input.id)) throw new Error('Select an owned hosted machine')
+      const selected = readMachine(await this.#http('/api/application', 'POST', {machineId: input.id}), this.#value.value.accountId)
+      if (selected.id !== input.id) throw new Error('Application destination changed')
+      return selected
+    }
+    if (action === 'open' || action === 'open-status') {
+      const accountId = this.#value.value.accountId
+      if (!uuid(accountId)) throw new Error('Refresh the original account first')
+      const id = action === 'open'
+        ? readMachine(await this.#http('/api/application', 'POST', {}), accountId).id : input.id
+      if (!uuid(id)) throw new Error('Observe the original application destination')
+      const detail = readHostedMachine(await this.#http(`/api/hosted-machines/${id}`), accountId, id)
+      if (detail.desired !== 'running' || detail.refusal === 'restart_exhausted') return {status: 'unavailable'}
+      if (detail.hosting.observed?.phase !== 'running') return {status: 'starting', machineId: id}
+      return {status: 'ready', connection: readHostedConnection(await this.#http(`/api/hosted-machines/${id}/access`, 'POST', {}),
+        {origin: this.#origin, accountId, machineId: id})}
+    }
     if (action === 'machine-access') {
       if (!uuid(input.id)) throw new Error('Select an owned hosted machine')
       return readHostedConnection(await this.#http(`/api/hosted-machines/${input.id}/access`, 'POST', {}),

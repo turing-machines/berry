@@ -15,9 +15,8 @@ import {BrowserAccountView} from './src/components/browser-account.tsx'
 import {useAccount, type AccountController} from './src/account.ts'
 import type {Destination} from '../shared/destination.ts'
 
-function AuthorizedWorkspace({api, settings, account, target, disconnect, reconnect}: {api: Api; settings: Connection;
-  account: AccountController; target: {current: Destination | undefined}; disconnect(): void; reconnect(settings: Connection, destination?: Destination): Promise<void>}) {
-  const {color} = useTheme()
+function AuthorizedWorkspace({api, settings, account, presentationAccount, target, disconnect, reconnect}: {api: Api; settings: Connection;
+  account: AccountController; presentationAccount?: AccountController | undefined; target: {current: Destination | undefined}; disconnect(): void; reconnect(settings: Connection, destination?: Destination): Promise<void>}) {
   const [client, setClient] = useState<Client>()
   const [error, setError] = useState(''), [attempt, setAttempt] = useState(0), [presented, setPresented] = useState(0)
   const current = useRef<Client | undefined>(undefined)
@@ -78,16 +77,14 @@ function AuthorizedWorkspace({api, settings, account, target, disconnect, reconn
     })().catch(error => {if (!controller.signal.aborted) setError(error instanceof Error ? error.message : 'Your machine could not be opened')})
     return () => {controller.abort(); clearTimeout(renewal); next?.close(); current.current = undefined}
   }, [api, settings, target, attempt])
-  if (!client) return <View style={{flex: 1, justifyContent: 'center', alignItems: 'center', padding: 28, gap: 18}}>
-    <Text style={{color: color.ink}}>{error || 'Opening your machine…'}</Text>
-    {!!error && <Button label="Try again" onPress={() => setAttempt(value => value + 1)} />}
-    {!!error && <Button label="Connect to another machine" onPress={disconnect} />}
-  </View>
-  return <Workspace client={client} api={api} account={account} environment={environment} presented={presented} disconnect={disconnect}
+  if (!client) return <Startup error={error} retry={() => setAttempt(value => value + 1)} remote={disconnect} />
+  const shownAccount = presentationAccount ?? account
+  return <Workspace client={client} api={api} account={shownAccount} environment={environment} presented={presented} disconnect={disconnect}
     openHosted={async id => {
-      const scope = account.value
+      const scope = shownAccount.value
       if (!scope?.accountId) throw new Error('Sign in before opening a hosted machine')
-      const result = await account.act({action: 'machine-access', id})
+      if (shownAccount.scope === 'browser') await shownAccount.act({action: 'application-select', id})
+      const result = await shownAccount.act({action: 'machine-access', id})
       if (current.current !== client) return
       await reconnect(hostedConnection(result, {origin: scope.origin, accountId: scope.accountId, machineId: id}))
     }}
@@ -100,13 +97,25 @@ function AuthorizedWorkspace({api, settings, account, target, disconnect, reconn
     }} : {})} />
 }
 
-function AccountClient({api, settings, opening, disconnect, reconnect}: {api: Api; settings: Connection; opening?: Destination | undefined;
+function AccountClient({api, settings, browserAccount, opening, disconnect, reconnect}: {api: Api; settings: Connection; browserAccount?: AccountController | undefined; opening?: Destination | undefined;
   disconnect(): void; reconnect(settings: Connection, destination?: Destination): Promise<void>}) {
   const account = useAccount(api, true), target = useRef(opening ?? environment.presentation.initial)
+  const [entryError, setEntryError] = useState(''), [attempt, setAttempt] = useState(0)
+  const entry = useRef<number | undefined>(undefined)
+  const lifetime = useRef(new AbortController())
+  useEffect(() => {const controller = new AbortController(); lifetime.current = controller; return () => controller.abort()}, [api])
+  useEffect(() => {
+    if (!browserAccount?.authenticated || !settings.hosted || account.authenticated || !account.value || account.disabled || entry.current === attempt) return
+    entry.current = attempt; setEntryError('')
+    const signal = AbortSignal.any([lifetime.current.signal, AbortSignal.timeout(45000)])
+    void api.authorizeHosted(signal).then(() => {signal.throwIfAborted(); return account.act({action: 'session'})})
+      .catch(() => {if (!lifetime.current.signal.aborted) setEntryError('Application sign-in could not be completed. Try again to check the original connection.')})
+  }, [api, settings, browserAccount?.authenticated, account.authenticated, account.value, account.disabled, account.act, attempt])
   useEffect(() => environment.presentation.onDestination(value => {target.current = value}), [])
   useEffect(() => environment.onResume(() => {void account.act({action: 'session'})}), [account.act])
   useEffect(() => {if (!account.authenticated) environment.presentation.title?.('Sign in to Berry')}, [account.authenticated])
-  return account.authenticated ? <AuthorizedWorkspace api={api} settings={settings} account={account} target={target} disconnect={disconnect} reconnect={reconnect} />
+  return account.authenticated ? <AuthorizedWorkspace api={api} settings={settings} account={account} presentationAccount={browserAccount} target={target} disconnect={disconnect} reconnect={reconnect} />
+    : browserAccount ? <Startup error={entryError || account.error} retry={() => setAttempt(value => value + 1)} remote={disconnect} />
     : <AccountGate account={account} disconnect={disconnect} apply={environment.local && api.sameHost ? async () => {
       const id = account.value?.machineId
       if (!id) throw new Error('The connected machine identity is unavailable')
@@ -165,10 +174,12 @@ function ClientView() {
   }
   return <SafeAreaView style={{ flex: 1, backgroundColor: color.ground }}>
     {!ready || starting || localFailure && !remote ? <Startup state={startup} error={localFailure ? error : undefined}
-      retry={() => { void startLocal() }} remote={() => { setRemote(true); setLocalFailure(false); setError('') }} /> : endpoint
+      retry={() => { void startLocal() }} remote={() => { setRemote(true); setLocalFailure(false); setError('') }} />
+      : environment.browserAccount && (!endpoint || endpoint.settings.hosted) && !manual && !environment.presentation.error
+      ? <BrowserAccountView environment={environment} connection={endpoint?.settings} destination={target} forget={disconnect} connect={() => setManual(true)} open={connect}
+          render={browserAccount => endpoint ? <AccountClient key={endpoint.id} api={endpoint.api} settings={endpoint.settings} browserAccount={browserAccount}
+            opening={endpoint.destination} disconnect={disconnect} reconnect={connect} /> : null} /> : endpoint
       ? <AccountClient key={endpoint.id} api={endpoint.api} settings={endpoint.settings} opening={endpoint.destination} disconnect={disconnect} reconnect={connect} />
-      : environment.browserAccount && !manual && !target && !environment.presentation.error
-      ? <BrowserAccountView environment={environment} connect={() => setManual(true)} open={connect} />
       : <View style={{ width: '100%', maxWidth: 420, alignSelf: 'center', padding: 28, gap: 18, marginVertical: 'auto' }}>
         <Text style={{ fontSize: 32, fontWeight: '600', color: color.ink }}>Berry</Text><Text style={{ color: color.secondary, fontSize: 15 }}>{remote ? 'Connect to your language machine.' : 'Start your language machine on this computer.'}</Text>
         {remote ? <><Text style={{ color: color.muted, fontSize: 12 }}>Machine address</Text><TextInput accessibilityLabel="Machine address" autoCapitalize="none" autoCorrect={false} value={connection.url}

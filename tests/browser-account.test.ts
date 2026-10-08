@@ -2,12 +2,14 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {BrowserAccount} from '../clients/app/src/browser-account.ts'
+import type {HostedMachine, Machine} from '@berry/cloud-client/machines'
 
 const cloud = 'https://account.example.test', web = 'https://app.example.test'
 function fixture() {
   const stored = new Map<string, string>(), requests: {path: string; method: string; data: unknown; session: string | null}[] = []
   const id = randomUUID(), sessionId = randomUUID(), secret = 'must-never-be-stored-or-published', price = 'price_fixture'
   let signedIn = false, lost = false, changed = false, lostSignout = false
+  let machines: readonly Machine[] = [], detail: HostedMachine | undefined
   const storage = {read: async (key: string) => stored.get(key) ?? null, write: async (key: string, value: string) => {stored.set(key, value)}}
   const request = (async (url, init) => {
     const path = new URL(String(url)).pathname, method = init?.method ?? 'GET', headers = new Headers(init?.headers)
@@ -27,14 +29,41 @@ function fixture() {
     if (path === '/api/billing') return Response.json({purchases: [], mode: 'test', embedded: true})
     if (path === '/api/billing/checkouts') {if (lost) throw new TypeError('unknown effect'); return Response.json({id: data.id})}
     if (path === '/api/hosting') return Response.json({profile: null})
-    if (path === '/api/machines') return Response.json([])
+    if (path === '/api/machines') return Response.json(machines)
+    if (path === '/api/application') return detail ? Response.json(detail, {status: 202}) : Response.json({}, {status: 409})
+    if (detail && path === `/api/hosted-machines/${detail.id}`) return Response.json(detail)
+    if (detail && path === `/api/hosted-machines/${detail.id}/access`) return Response.json({contract: 'berry-hosted-connection-v1', origin: cloud,
+      accountId: id, machineId: detail.id, token: 'bha1.isolated-transport-ticket', expiresAt: Date.now() + 300000})
     if (path === '/api/auth/update-user') return Response.json({success: true})
     throw new Error('Unexpected route: ' + path)
   }) as typeof fetch
   const account = new BrowserAccount(cloud, web, storage, request)
-  return {account, storage, stored, requests, id, secret, price, request, setLost: () => {lost = true}, setChanged: () => {changed = true}, setLostSignout: (value: boolean) => {lostSignout = value}}
+  return {account, storage, stored, requests, id, secret, price, request,
+    setMachines: (value: readonly Machine[], selected?: HostedMachine) => {machines = value; detail = selected},
+    setLost: () => {lost = true}, setChanged: () => {changed = true}, setLostSignout: (value: boolean) => {lostSignout = value}}
 }
 const signin = (account: BrowserAccount) => account.act({action: 'signin', email: 'person@example.test', password: 'isolated-password'})
+
+test('application entry follows the server destination and polls only the accepted machine without another provisioning request', async t => {
+  const f = fixture(); t.after(() => f.account.close()); await signin(f.account)
+  const machine: HostedMachine = {id: randomUUID(), accountId: f.id, kind: 'hosted', region: 'us-test', desired: 'running', revision: '1', epoch: '1', refusal: null,
+    hosting: {profileRevision: null, storageMiB: 1024, resources: {memoryMiB: 512, cpuMillis: 100, cpuLimitMillis: 1000}, observed: null}}
+  f.setMachines([], machine)
+  assert.deepEqual(await f.account.act({action: 'open'}), {status: 'starting', machineId: machine.id})
+  assert.deepEqual(await f.account.act({action: 'open-status', id: machine.id}), {status: 'starting', machineId: machine.id})
+  f.setMachines([], {...machine, hosting: {...machine.hosting, observed: {phase: 'running', expiresAt: new Date(Date.now() + 60000).toISOString()}}})
+  const result = await f.account.act({action: 'open-status', id: machine.id}) as {status: string; connection: {accountId: string; machineId: string}}
+  assert.equal(result.status, 'ready'); assert.equal(result.connection.accountId, f.id); assert.equal(result.connection.machineId, machine.id)
+  assert.equal(f.requests.filter(r => r.path === '/api/application').length, 1)
+  assert.equal(f.requests.filter(r => r.path === '/api/machines').length, 0, 'The client must not independently choose from the directory')
+  assert.ok(!JSON.stringify({stored: [...f.stored], state: f.account.snapshot()}).includes('isolated-transport-ticket'))
+  f.setMachines([], {...machine, accountId: randomUUID()})
+  assert.equal(await f.account.act({action: 'open-status', id: machine.id}), undefined)
+  assert.equal(f.requests.filter(r => r.path.endsWith('/access')).length, 1)
+  f.setMachines([], machine); f.setChanged()
+  assert.equal(await f.account.act({action: 'open-status', id: machine.id}), undefined)
+  assert.equal(f.account.snapshot().authenticated, false)
+})
 
 test('browser uses cookie custody and existing account data without creating a machine', async t => {
   const f = fixture(); t.after(() => f.account.close())

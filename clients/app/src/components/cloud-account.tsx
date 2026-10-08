@@ -23,7 +23,7 @@ export function CloudAccount({account, environment, apply, openHosted, connect}:
   apply?(): Promise<void>; secrets?(): void; openHosted?(id: string): Promise<void>; connect?(): void}) {
   const {color} = useTheme(), {value, act, disabled} = account
   const connected = value?.phase === 'connected'
-  const [name, setName] = useState(''), [error, setError] = useState(''), [payment, setPayment] = useState<PaymentDetails>()
+  const [name, setName] = useState(value?.profile?.name ?? ''), [error, setError] = useState(''), [payment, setPayment] = useState<PaymentDetails>()
   const alive = useRef(true)
   useEffect(() => {alive.current = true; return () => {alive.current = false}}, [])
   useEffect(() => {if (value?.profile) setName(value.profile.name)}, [value?.profile?.name])
@@ -34,7 +34,8 @@ export function CloudAccount({account, environment, apply, openHosted, connect}:
       autoComplete="name" editable={!disabled} maxLength={128}
       style={{padding: 12, borderWidth: 1, borderColor: color.border, borderRadius: 10, color: color.ink, backgroundColor: color.surface}} />
   </View>
-  return <AccountSettings account={account} apply={apply} connect={connect}><ScrollView style={{flex: 1}} keyboardShouldPersistTaps="handled" contentContainerStyle={{padding: 24, paddingTop: 56, alignItems: 'center'}}>
+  return <AccountSettings account={account} apply={apply} connect={connect}
+    advanced={connected ? <AccountMachines account={account} identity={environment.identity} {...(openHosted ? {openHosted} : {})} /> : undefined}><ScrollView style={{flex: 1}} keyboardShouldPersistTaps="handled" contentContainerStyle={{padding: 24, paddingTop: 56, alignItems: 'center'}}>
     <View style={{gap: 20, maxWidth: 680, width: '100%'}}>
     <Text accessibilityRole="header" style={{color: color.ink, fontSize: 24, fontWeight: '600'}}>Berry Account</Text>
     <Text style={{color: color.secondary}}>Your profile, plan and usage, in one place.</Text>
@@ -51,7 +52,6 @@ export function CloudAccount({account, environment, apply, openHosted, connect}:
         {field('Profile name', name, setName)}
         <Button label="Save profile" disabled={disabled || name === value.profile?.name} onPress={() => {void act({action: 'profile', name})}} />
         {account.scope === 'machine' && <AccountMail account={account} identity={environment.identity} />}
-      <AccountMachines account={account} identity={environment.identity} {...(openHosted ? {openHosted} : {})} />
         <Text accessibilityRole="header" style={{color: color.ink, fontSize: 20, fontWeight: '600'}}>Usage</Text>
         {!value.quotas?.length && <Text style={{color: color.secondary}}>No active allowance yet. Refresh or check your plan below.</Text>}
         {value.quotas?.map((item, index) => <Text key={index} style={{color: color.ink}}>{BigInt(item.available).toLocaleString()} {item.unit} available · {BigInt(item.charged).toLocaleString()} used · {BigInt(item.reserved).toLocaleString()} reserved</Text>)}

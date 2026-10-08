@@ -3,7 +3,7 @@
 FROM node:24.21.0-bookworm@sha256:3d27e5c11e5786e309ec3e03f93ae536eb36e6e5eb3714d5eb3300a36157add0 AS build
 WORKDIR /opt/berry
 COPY package.json package-lock.json ./
-COPY cloud/client/ ./cloud/client/
+COPY vendor/berry-cloud-client-0.1.0.tgz ./vendor/berry-cloud-client-0.1.0.tgz
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 RUN npm_config_jobs=2 MAKEFLAGS=-j2 npm rebuild node-pty --foreground-scripts
 COPY machine/ ./machine/

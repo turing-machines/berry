@@ -56,6 +56,22 @@ export class Api {
 
   get connection(): Connection {return this.#settings}
 
+  /** The edge obtains the proof key from the admitted original machine. The
+   * client carries only a single-use code; the machine exchanges it into Secrets. */
+  async authorizeHosted(signal: AbortSignal): Promise<void> {
+    const scope = this.#settings.hosted
+    if (!scope) throw new Error('Hosted entry requires its original connection')
+    const value = await this.#json('/account-signin', signal, {})
+    if (!value || typeof value !== 'object' || !('contract' in value) || value.contract !== 'berry-hosted-signin-v1'
+      || !('origin' in value) || value.origin !== new URL(this.url).origin
+      || !('accountId' in value) || value.accountId !== scope.accountId || !('machineId' in value) || value.machineId !== scope.machineId
+      || !('status' in value)) throw new Error('Application sign-in belongs to another connection')
+    if (value.status === 'ready') return
+    if (value.status !== 'authorized' || !('state' in value) || typeof value.state !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(value.state)
+      || !('code' in value) || typeof value.code !== 'string' || !/^[A-Za-z0-9]{32}$/.test(value.code)) throw new Error('Application sign-in was not confirmed')
+    await this.#json('/resources/account', signal, {action: 'complete-signin', state: value.state, code: value.code})
+  }
+
   /** The hosted machine issues access from its own saved human session. The
    * client keeps only this bounded transport credential, never a refresh key. */
   async renewHosted(signal: AbortSignal): Promise<Connection> {
