@@ -17,8 +17,13 @@ between Docker image stores.
 
 The process is the ordinary `node composition/serve.ts`; there is no hosted
 machine implementation or second execution lifecycle. The default declaration
-is the finite, model-free `assemblies/machine.yaml`. An operator can supply another
-already reviewed declaration through the existing positional arguments.
+is `assemblies/hosted.yaml`: an empty Home with the ordinary Vault installation
+for account custody. No agent starts and no model request is admitted by this
+declaration. Model selection, installed behavior and permissions retain their
+existing explicit machine owners. The model-free `assemblies/machine.yaml`
+remains available to operator-selected finite fixtures through the existing
+positional arguments. This hosted base does not qualify a complete Assistant
+or every optional package on the confined host.
 
 The host provisions one bounded persistent filesystem at `/data`, owned by
 UID/GID 1000, with `state`, `workspace` and `home` directories. SQLite History and

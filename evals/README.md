@@ -64,13 +64,20 @@ assembly, local enrollment and supplier output remain controlled. This is neithe
 public deployment, signup/recovery UX, a production Assistant profile, live
 inference, general Internet egress nor packaged client or density acceptance.
 
-`cloud-host-relay` version 3 composes the private Cloud relay, local authenticated
+`cloud-host-relay` version 4 composes the private Cloud relay, authenticated
 edge, two ordinary gVisor machines and actual isolated Fleet/session rows. In a frozen Cloud copy,
 run `node scripts/test.ts --host-relay` with `BERRY_CLOUD_HOST_INPUT` naming the
 reviewed SSH paths, private machine image, public volume helper and an unused
 private `subnet` such as `10.239.62.0/24`. Pass its emitted `input.json` to
 `npm run eval -- run evals/scenarios/cloud-host-relay.ts --input /path/to/input.json
 --resource eval-laptop`. No remote effect starts before that scenario's one POST.
+The image must provide fresh writable custody through the ordinary hosted base.
+Optional `publicIngress: {origin, port, configurationSha256}` selects a separately
+installed public HTTPS route and one finite fixture-owned SSH forward. The grader
+then also requires explicit CORS/refusals, stripped private context, propagated
+cancellation and one original POST despite an unread acknowledgement. See the
+private Cloud's `docs/HOSTING.md` for the deployment boundary; this option does
+not certify permanent edge operation or complete hosted account initialization.
 The bounded fixture retains its private database and remote roots; the grader
 requires cross-account refusal, continued SSE, actual session revocation,
 control-loss fencing, retained original History and independent physical cleanup.

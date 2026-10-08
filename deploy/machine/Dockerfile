@@ -27,4 +27,4 @@ ENV NODE_ENV=production HOME=/data/home BERRY_SERVER_PORT=8080
 USER 1000:1000
 STOPSIGNAL SIGTERM
 ENTRYPOINT ["node", "composition/serve.ts"]
-CMD ["/data/state/machine.sqlite", "assemblies/machine.yaml", "/data/workspace"]
+CMD ["/data/state/machine.sqlite", "assemblies/hosted.yaml", "/data/workspace"]
