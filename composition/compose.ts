@@ -23,13 +23,15 @@ type Options = Readonly<{
   clock?: Clock
 }>
 
-export async function compose(storage: string | Store, bindings: readonly Binding[] | ((machine: Machine) => readonly Binding[] | Promise<readonly Binding[]>), capacity: number, options: Options = {}): Promise<Machine> {
+export async function compose(storage: string | Store, bindings: readonly Binding[] | ((machine: Machine) => readonly Binding[] | Promise<readonly Binding[]>),
+  capacity: number | ((history: History, state: State) => number | Promise<number>), options: Options = {}): Promise<Machine> {
   const { bundle } = options
   const assemble = async (history: History): Promise<Machine> => {
     const resources = new Bindings(typeof bindings === 'function' ? [] : bindings)
     const state = new State(history)
     const installations = await Installations.open(history, resources, state)
-    const machine = new Machine(await Control.open(history, resources, options.clock ?? new SystemClock(), capacity), installations, state)
+    const slots = typeof capacity === 'function' ? await capacity(history, state) : capacity
+    const machine = new Machine(await Control.open(history, resources, options.clock ?? new SystemClock(), slots), installations, state)
     if (typeof bindings === 'function') resources.prepare(await bindings(machine))()
     // Installed documentation is ordinary retained content. Admit its complete
     // closure before load can record a value containing references to it.

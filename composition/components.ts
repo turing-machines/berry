@@ -421,7 +421,8 @@ export class HostComponents implements MachineComponents {
         return [supplied?.value.refreshResources, supplied?.attached?.value.refreshResources,
           packaged ? packageScope.get(packaged).refreshResources : undefined].filter((value): value is NonNullable<ComponentContribution['refreshResources']> => !!value)
       }
-      const held: Attachment = {secrets, manager, authority, permissions, scope, retainedBindings: new Map(), channels: [], views: [], owners: [...modules, secrets, scope, ...attachments], providers: contributions.flatMap(({value}) => value.providers ?? []),
+      const held: Attachment = {secrets, manager, authority, permissions, scope, retainedBindings: new Map(),
+        channels: [new MachineConfiguration(machine, manager, this.#clock, configuration.limits)], views: [], owners: [...modules, secrets, scope, ...attachments], providers: contributions.flatMap(({value}) => value.providers ?? []),
         unavailable: [], environment: new Map(contributions.flatMap(({value}) => Object.entries(value.environment ?? {}))),
         models: () => Object.freeze([...contributions.flatMap(item => item.models), ...[...packages]
           .filter(([id]) => observations.find(item => item.id === id)?.status === 'ready')
@@ -603,7 +604,7 @@ export class HostComponents implements MachineComponents {
       const discovery = new HarnessDiscovery(machine, held.manager, held.authority, this.#clock, this.#workspace!.root, this.#context!.environment)
       held.channels.push(discovery); held.owners.push(discovery)
     }
-    return [new MachineConfiguration(machine, held.manager, this.#clock), new ComponentAdministration(held.manager, machine, this.#clock, this.#profiles, held.authority, held.permissions, async (signal, refresh) => {
+    return [new ComponentAdministration(held.manager, machine, this.#clock, this.#profiles, held.authority, held.permissions, async (signal, refresh) => {
       signal.throwIfAborted()
       if (refresh !== undefined) await held.refreshResources(refresh, signal)
       return {bindings: held.observations(), views: held.views, services: held.services ? await held.services.list() : []}

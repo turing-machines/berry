@@ -2,9 +2,10 @@ import type {Machine} from '../machine/machine.ts'
 import type {ComponentManager} from '../machine/components.ts'
 import type {Clock} from '../machine/control/clock.ts'
 import type {HostChannel} from '../server/channel.ts'
-import {isReference} from '../machine/memory/memory.ts'
+import {isReference, reference} from '../machine/memory/memory.ts'
 import {isObject, hasKeys} from '../utils/object.ts'
-import type {Json} from '../machine/memory/value.ts'
+import {address, immutable, type Json} from '../machine/memory/value.ts'
+import {validateLimits, type ChildLimits} from '../machine/control/limits.ts'
 import {distribution, readPackageRequests} from './distribution.ts'
 import {assemblyConfiguration} from './assembly.ts'
 import {buildFile} from './build.ts'
@@ -17,13 +18,16 @@ export class MachineConfiguration implements HostChannel {
   readonly #machine: Machine
   readonly #components: ComponentManager
   readonly #clock: Clock
-  constructor(machine: Machine, components: ComponentManager, clock: Clock) {
+  readonly #appliedLimits: ChildLimits | undefined
+  constructor(machine: Machine, components: ComponentManager, clock: Clock, appliedLimits?: ChildLimits) {
     this.#machine = machine; this.#components = components; this.#clock = clock
+    this.#appliedLimits = appliedLimits && immutable(appliedLimits)
   }
   async read(signal: AbortSignal): Promise<Json> {
     signal.throwIfAborted()
     const source = await this.#machine.state!.get('machine.configuration', 'source')
-    const initial = isReference(source.value) ? assemblyConfiguration(await this.#machine.export(source.value.$ref)).packages : []
+    const retained = isReference(source.value) ? assemblyConfiguration(await this.#machine.export(source.value.$ref)) : undefined
+    const initial = retained?.packages ?? []
     const packages: Json[] = [], versions: Record<string, number> = Object.create(null)
     for (const record of await this.#components.list()) {
       versions[record.id] = record.version
@@ -52,10 +56,31 @@ export class MachineConfiguration implements HostChannel {
     }
     const declaration = isReference(source.value) ? await this.#machine.value(source.value.$ref) : undefined
     return {configuration: {packages, ...(isObject(declaration) && declaration.entry !== null ? {entry: declaration.entry!} : {})}, versions,
-      application: 'next-host-open', bundles: distribution.bundles}
+      application: 'next-host-open', bundles: distribution.bundles,
+      limits: retained?.limits && this.#appliedLimits ? {version: source.version, selected: retained.limits, applied: this.#appliedLimits,
+        reopenRequired: address(retained.limits) !== address(this.#appliedLimits)} : null}
   }
   async send(input: Json, signal: AbortSignal): Promise<Json> {
     signal.throwIfAborted()
+    if (isObject(input) && input.action === 'limits') {
+      if (!hasKeys(input, ['action', 'version', 'limits']) || !Number.isSafeInteger(input.version) || Number(input.version) < 1
+        || !isObject(input.limits) || !hasKeys(input.limits, ['calls', 'steps', 'concurrency', 'timeout']))
+        throw new Error('Review the current configuration version and complete machine limits')
+      const limits = immutable(input.limits) as ChildLimits
+      validateLimits({calls: limits.calls, steps: limits.steps, concurrency: limits.concurrency, deadline: limits.timeout}, 0)
+      const source = await this.#machine.state!.get('machine.configuration', 'source')
+      if (source.version !== input.version) throw new Error('Machine configuration version conflict')
+      if (!this.#appliedLimits || !isReference(source.value)) throw new Error('Machine limits require a retained assembly configuration')
+      assemblyConfiguration(await this.#machine.export(source.value.$ref))
+      const declaration = await this.#machine.value(source.value.$ref)
+      if (!isObject(declaration)) throw new Error('Invalid retained machine configuration source')
+      signal.throwIfAborted()
+      // Keep the complete original declaration and its content references. The
+      // versioned source is the only selection; active owners keep their limits.
+      const root = await this.#machine.retain({...declaration, limits})
+      await this.#machine.state!.set('machine.configuration', 'source', source.version, reference(root), signal)
+      return this.read(signal)
+    }
     if (isObject(input) && input.action === 'capture') {
       if (!hasKeys(input, ['action', 'package']) || typeof input.package !== 'string') throw new Error('Capture requires one published package selector')
       const manifest = distribution.manifest(input.package)

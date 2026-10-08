@@ -10,10 +10,11 @@ import type {ComponentType} from '../components/host.ts'
 import type {ComponentProfile} from '../components/profile.ts'
 import {immutable, type Json} from '../machine/memory/value.ts'
 import type {Reference} from '../machine/memory/memory.ts'
+import type {ChildLimits} from '../machine/control/limits.ts'
 
 export type PackageRequest = Readonly<{package: string; id?: string; config?: Json;
   enabled?: boolean; dependencies?: Readonly<Record<string, string>>; trusted?: boolean}>
-export type HostConfiguration = Readonly<{packages: readonly (PackageRequest & Readonly<{content?: Reference}>)[]; capabilities?: readonly string[]}>
+export type HostConfiguration = Readonly<{packages: readonly (PackageRequest & Readonly<{content?: Reference}>)[]; capabilities?: readonly string[]; limits?: ChildLimits}>
 type Published = Readonly<{package: string; module?: string; manifest?: string; profiles?: readonly string[]}>
 
 // Platform conditions belong to authoring configuration and are resolved once.

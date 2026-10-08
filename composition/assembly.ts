@@ -159,7 +159,7 @@ function readModelPolicy(value: unknown, retained = false): NonNullable<Declarat
 // These names select contributions; they do not grant execution authority.
 export function assemblyConfiguration(bytes: Uint8Array): HostConfiguration {
   const {data} = readAssembly(bytes)
-  return {capabilities: data.capabilities, packages: data.packages}
+  return {capabilities: data.capabilities, packages: data.packages, limits: data.limits}
 }
 
 function applicationEntry(data: AssemblyDefinition): Assembly['entrySelection'] {
@@ -297,7 +297,20 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
   const release = (machine: Machine) => 'bind' in installed ? installed.release?.(machine) : undefined
   const open = async (storage: string | Store) => {
     let owner: Machine | undefined
-    try {return await compose(storage, machine => {owner = machine; return bind(machine)}, data.limits.concurrency, options)}
+    try {return await compose(storage, machine => {owner = machine; return bind(machine)}, async (history, state) => {
+      // Select the retained declaration before constructing Control. Loading it
+      // only in bind would already have admitted a newer distribution's capacity.
+      if (managed) {
+        const source = await state.get('machine.configuration', 'source')
+        if (source.version) {
+          if (!isReference(source.value)) throw new Error('Invalid retained machine configuration source')
+          bytes = await history.export(source.value.$ref)
+          content = readAssembly(bytes)
+          data = content.data
+        }
+      }
+      return data.limits.concurrency
+    }, options)}
     catch (error) {
       if (owner) try {await release(owner)} catch (cleanup) {throw new AggregateError([error, cleanup], 'Assembly binding and cleanup failed')}
       throw error
