@@ -1,165 +1,134 @@
-name: Berry builds
+name: Berry desktop
 on:
   push:
     branches: [main]
-    paths: [berry/**, '!berry/cloud', '!berry/cloud/**', .github/workflows/desktop.yml]
+    paths-ignore: [berry/**, docs/**]
   pull_request:
-    paths: [berry/**, '!berry/cloud', '!berry/cloud/**', .github/workflows/desktop.yml]
+    paths-ignore: [berry/**, docs/**]
   workflow_dispatch:
 permissions:
   contents: read
-  actions: read
 concurrency:
-  group: berry-build-${{ github.ref }}
+  group: berry-desktop-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  plan:
-    runs-on: ubuntu-latest
-    outputs:
-      runtime: ${{ steps.plan.outputs.runtime }}
-      glass: ${{ steps.plan.outputs.glass }}
-      runtime-id: ${{ steps.plan.outputs.runtime-id }}
-      glass-id: ${{ steps.plan.outputs.glass-id }}
-      native: ${{ steps.plan.outputs.native }}
-      matrix: ${{ steps.plan.outputs.matrix }}
-    steps:
-      - uses: actions/checkout@v7
-        with: { persist-credentials: false }
-      - uses: actions/setup-node@v7
-        with: { node-version: 24.13.1 }
-      - run: npm --prefix berry ci --ignore-scripts --no-audit --no-fund
-      - id: plan
-        # The common JSON parser is also used by build tooling.
-        name: Plan exact build inputs
-        run: node berry/scripts/ci-plan.ts
-        env: { GH_TOKEN: '${{ github.token }}' }
   verify:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    defaults:
-      run: { working-directory: berry }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v7
-        with: { persist-credentials: false }
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24.13.1
-          cache: npm
-          cache-dependency-path: berry/package-lock.json
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-      # node-pty ships no Linux prebuild and its install script is skipped above: the shared terminal's PTY is built here.
-      - run: npm rebuild node-pty
-      - run: npm --prefix clients/app ci --ignore-scripts --no-audit --no-fund
-      - name: Prepare Linux isolation for the real host adapter tests
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {persist-credentials: false}
+      - name: Read the selected public Cloud client revision
+        id: cloud
+        shell: bash
         run: |
+          revision=$(git rev-parse HEAD:cloud)
+          [[ "$revision" =~ ^[a-f0-9]{40}$ ]]
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: turing-machines/berry-cloud
+          ref: ${{ steps.cloud.outputs.revision }}
+          token: ${{ secrets.CLOUD_DISPATCH_TOKEN }}
+          persist-credentials: false
+          path: cloud
+          sparse-checkout: client
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24.21.0
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            clients/app/package-lock.json
+            clients/ui-kit/package-lock.json
+      - name: Install locked inputs and controlled host dependencies
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm rebuild node-pty
+          npm --prefix clients/app ci --ignore-scripts --no-audit --no-fund
+          npm --prefix clients/ui-kit ci --ignore-scripts --no-audit --no-fund
+          node node_modules/playwright-core/cli.js install --with-deps chromium
           sudo apt-get update -qq
           sudo apt-get install -y bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: npm run check
-  # The shared packages and the native builds stand beside the witnesses: an artifact is named by the hash of its
-  # inputs, and the run that reuses it verifies those same inputs, so waiting on verify only made every run seven
-  # minutes longer (17 min on 2026-09-23).
-  shared:
-    needs: [plan]
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    outputs:
-      runtime-id: ${{ steps.runtime.outputs.artifact-id || needs.plan.outputs.runtime-id }}
-      glass-id: ${{ steps.glass.outputs.artifact-id || needs.plan.outputs.glass-id }}
-    defaults:
-      run: { working-directory: berry }
+  windows:
+    needs: [verify]
+    runs-on: windows-2025
+    timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v7
-        with: { persist-credentials: false }
-      - uses: actions/setup-node@v7
+      # Native preparation hashes source bytes; checkout must not rewrite them.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {persist-credentials: false}
+      - name: Read the selected public Cloud client revision
+        id: cloud
+        shell: bash
+        run: |
+          revision=$(git rev-parse HEAD:cloud)
+          [[ "$revision" =~ ^[a-f0-9]{40}$ ]]
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          node-version: 24.13.1
+          repository: turing-machines/berry-cloud
+          ref: ${{ steps.cloud.outputs.revision }}
+          token: ${{ secrets.CLOUD_DISPATCH_TOKEN }}
+          persist-credentials: false
+          path: cloud
+          sparse-checkout: client
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 24.21.0
           cache: npm
           cache-dependency-path: |
-            berry/package-lock.json
-            berry/clients/app/package-lock.json
-      - if: needs.plan.outputs.runtime-id == '' || needs.plan.outputs.glass-id == ''
-        run: npm ci --ignore-scripts --no-audit --no-fund
-      - if: needs.plan.outputs.runtime-id == ''
-        run: |
-          npm run build
-          tar -czf runtime.tgz package.json package-lock.json dist
-      - id: runtime
-        if: needs.plan.outputs.runtime-id == ''
-        uses: actions/upload-artifact@v7
-        with:
-          name: berry-runtime-${{ needs.plan.outputs.runtime }}
-          path: berry/runtime.tgz
-          retention-days: 90
-          compression-level: 0
-      - if: needs.plan.outputs.glass-id == ''
-        run: |
-          npm --prefix clients/app ci --ignore-scripts --no-audit --no-fund
-          cd clients/app
-          npx expo export -p web --output-dir ../../web-export
-          cd ../..
-          npx --no-install playwright install --with-deps chromium
-          BERRY_GLASS_EXPORT=web-export LOG=off node --test tests/glass-files.integration.ts tests/glass-reset.integration.ts tests/glass-updates.integration.ts tests/glass-sessions.integration.ts tests/glass-cards.integration.ts tests/glass-diagrams.integration.ts tests/glass-outbox.integration.ts
-          tar -czf glass.tgz -C web-export .
-      - id: glass
-        if: needs.plan.outputs.glass-id == ''
-        uses: actions/upload-artifact@v7
-        with:
-          name: berry-glass-${{ needs.plan.outputs.glass }}
-          path: berry/glass.tgz
-          retention-days: 90
-          compression-level: 0
-  native:
-    needs: [plan, shared]
-    if: needs.plan.outputs.native == 'true'
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: berry
+            package-lock.json
+            clients/app/package-lock.json
+            clients/ui-kit/package-lock.json
+            clients/desktop/package-lock.json
+      - name: Install locked build inputs
         shell: bash
-    steps:
-      - uses: actions/checkout@v7
-        with: { persist-credentials: false }
-      - uses: actions/setup-node@v7
-        with: { node-version: 24.13.1 }
-      - name: Restore the exact shared packages
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUNTIME_ID: ${{ needs.shared.outputs.runtime-id }}
-          GLASS_ID: ${{ needs.shared.outputs.glass-id }}
         run: |
-          mkdir -p .ci/runtime clients/desktop/renderer
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$RUNTIME_ID/zip" > .ci/runtime.zip
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$GLASS_ID/zip" > .ci/glass.zip
-          python -m zipfile -e .ci/runtime.zip .ci
-          python -m zipfile -e .ci/glass.zip .ci
-          tar -xzf .ci/runtime.tgz -C .ci/runtime
-          tar -xzf .ci/glass.tgz -C clients/desktop/renderer
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: npm --prefix clients/desktop ci --no-audit --no-fund
-      - run: BERRY_RUNTIME_PACKAGE="$PWD/.ci/runtime" npm --prefix clients/desktop run runtime -- ${{ matrix.platform }} ${{ matrix.arch }}
-      - run: node scripts/desktop-test.ts
-      - run: npm exec -- electron-builder --${{ matrix.target }} --${{ matrix.arch }} --publish never
-        working-directory: berry/clients/desktop
-      - name: Inspect the packaged runtime against preserved machine state
-        if: matrix.platform != 'darwin'
-        env:
-          BERRY_VERIFY_DESKTOP_UPDATE: '1'
-          LOG: 'off'
-        run: node --test tests/desktop-candidate.integration.ts
-      - uses: actions/upload-artifact@v7
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm --prefix clients/app ci --ignore-scripts --no-audit --no-fund
+          npm --prefix clients/ui-kit ci --ignore-scripts --no-audit --no-fund
+          npm --prefix clients/desktop ci --no-audit --no-fund
+      - name: Build the current machine and shared client
+        run: npm run desktop:build -- win32 x64
+      - name: Exercise the exact package with an isolated account and machine
+        shell: bash
+        run: |
+          node scripts/eval.ts run desktop-smoke \
+            --desktop clients/desktop/release/win-unpacked \
+            --windows-node clients/desktop/release/win-unpacked/resources/runtime/node/node.exe \
+            --resource windows-ui
+      - name: Archive the complete manifest-pinned package
+        shell: pwsh
+        run: |
+          tar -a -cf berry-windows-x64.zip -C clients/desktop/release/win-unpacked .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $manifest = Get-FileHash clients/desktop/release/win-unpacked/.berry-desktop-files.json -Algorithm SHA256
+          $archive = Get-FileHash berry-windows-x64.zip -Algorithm SHA256
+          @{
+            machine = (git rev-parse HEAD)
+            cloud = '${{ steps.cloud.outputs.revision }}'
+            platform = 'win32'
+            arch = 'x64'
+            manifest = $manifest.Hash.ToLowerInvariant()
+            archive = $archive.Hash.ToLowerInvariant()
+          } | ConvertTo-Json | Set-Content desktop-release.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
         with:
-          name: berry-desktop-${{ matrix.key }}-${{ matrix.hash }}
+          name: windows-evidence-${{ github.sha }}
+          path: ${{ runner.temp }}/berry-eval-*/trials/
+          if-no-files-found: warn
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: berry-windows-x64-${{ github.sha }}
           path: |
-            berry/clients/desktop/release/*.exe
-            berry/clients/desktop/release/*.dmg
-            berry/clients/desktop/release/*.zip
-            berry/clients/desktop/release/*.AppImage
-            berry/clients/desktop/release/*.deb
+            berry-windows-x64.zip
+            desktop-release.json
           if-no-files-found: error
-          retention-days: 90
           compression-level: 0
+          retention-days: 14
