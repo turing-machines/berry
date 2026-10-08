@@ -167,14 +167,15 @@ backend with Node. Targets also include `darwin arm64` and `linux x64` on their
 build hosts. `npm run desktop` builds and deploys Windows to `C:\Berry` from
 Windows or WSL. Add `-- --replace` only to remove all existing destination contents.
 
-`.github/workflows/desktop.yml` checks the current root platform on Linux, then
-builds Windows x64 with the root's exact `cloud` gitlink and lockfiles. The Windows
+`.github/workflows/desktop.yml` independently checks the current root platform on
+Linux and builds Windows x64 with the root's exact `cloud` gitlink and lockfiles. The Windows
 job runs the existing isolated `desktop-smoke` journey against that package before
 uploading its complete ZIP, manifest digest and both source revisions. It uses no
 user profile or paid provider. The `CLOUD_DISPATCH_TOKEN` repository secret must
 allow reading `turing-machines/berry-cloud`; only its public client package is
 checked out. Forks without that credential cannot qualify a distribution.
-Artifacts remain private CI outputs, unsigned and without an installer; successful
+Both jobs must pass to qualify the revision. Artifacts remain private CI outputs,
+unsigned and without an installer; successful
 packaging does not qualify live models, voice, other OSes or a commercial release.
 
 The desktop starts the local machine, stores its provider key using OS encryption,
