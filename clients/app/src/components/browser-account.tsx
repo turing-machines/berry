@@ -29,7 +29,7 @@ export function BrowserAccountView({environment, connect, open}: {environment: E
     const account = owner.current, result = await account?.act(input)
     return owner.current === account ? result : undefined
   }, [])
-  const account: AccountController = {value: state?.value, scope: 'browser', connected: state?.connected ?? false, error: state?.error ?? '',
+  const account: AccountController = {value: state?.value, scope: 'browser', canSelectServer: owner.current?.canSelectServer() ?? false, connected: state?.connected ?? false, error: state?.error ?? '',
     working: state?.working ?? false, signingOut: state?.signingOut ?? false, authenticated: state?.authenticated ?? false,
     disabled: !state || state.working, act}
   return account.authenticated && !recovery ? <CloudAccount account={account} environment={environment} connect={connect} openHosted={async id => {

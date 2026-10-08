@@ -29,7 +29,7 @@ export function CloudServer({account, apply}: {account: AccountController; apply
   useEffect(() => {if (server) setOrigin(server.origin)}, [server?.origin])
   if (!server) return <Text style={{color: color.secondary}}>Waiting for connection settings…</Text>
   const selected = server.choices.find(choice => choice.origin === server.origin)
-  const signedOut = account.value?.phase === 'signed-out', disabled = account.disabled || reopening
+  const signedOut = account.canSelectServer ?? account.value?.phase === 'signed-out', disabled = account.disabled || reopening
   const reopen = async () => {
     if (!apply) return
     setReopening(true); setError('')

@@ -39,6 +39,7 @@ export class BrowserAccount {
     this.#storage = storage; this.#request = request
     this.#value = {value: this.#empty('saved'), connected: false, authenticated: false, working: false, signingOut: false, error: ''}
   }
+  canSelectServer = (): boolean => !this.#session && !this.#value.authenticated && !this.#value.signingOut
   snapshot = (): BrowserAccountSnapshot => this.#value
   subscribe = (listener: () => void): (() => void) => {this.#listeners.add(listener); return () => this.#listeners.delete(listener)}
   close(): void {this.#stop.abort(); this.#listeners.clear(); this.#session = undefined}
@@ -124,7 +125,7 @@ export class BrowserAccount {
     const action = input.action
     if (['session', 'refresh', 'resume'].includes(String(action))) {await this.#refresh(); return}
     if (action === 'select-server') {
-      if (this.#value.value.phase !== 'signed-out' || input.version !== this.#version) throw new Error('Sign out before changing servers')
+      if (!this.canSelectServer() || input.version !== this.#version) throw new Error('Sign out before changing servers')
       const selected = origin(input.origin)
       await this.#storage.write('cloud-browser/server', selected)
       this.#origin = selected; this.#version++; this.#session = undefined

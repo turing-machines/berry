@@ -129,3 +129,21 @@ test('password recovery never retains token or password, grants no machine and s
   await f.account.act({action: 'refresh'})
   assert.equal(f.requests.filter(r => r.path === '/api/auth/reset-password').length, 1)
 })
+
+
+test('an unavailable developer origin can be corrected without forgetting a known session or retrying an effect', async t => {
+  const f = fixture(), absent = 'https://offline.example.test'
+  const account = new BrowserAccount(cloud, web, f.storage, (async (url, input) => {
+    if (new URL(String(url)).origin === absent) throw new TypeError('offline')
+    return f.request(url, input)
+  }) as typeof fetch)
+  t.after(() => {account.close(); f.account.close()})
+  await account.act({action: 'session'})
+  await account.act({action: 'select-server', origin: absent, version: 0})
+  assert.equal(account.snapshot().value.phase, 'unavailable'); assert.equal(account.canSelectServer(), true)
+  await account.act({action: 'select-server', origin: cloud, version: 1})
+  assert.equal(account.snapshot().value.phase, 'signed-out')
+  await signin(account); assert.equal(account.canSelectServer(), false)
+  await account.act({action: 'select-server', origin: absent, version: 2})
+  assert.equal(account.snapshot().value.origin, cloud)
+})

@@ -43,4 +43,4 @@ export function useAccount(api: Api, enabled: boolean) {
     authenticated: enabled && !signingOut && !!value?.access && value.access.until > Date.now(),
     disabled: working || !observation.connected || !!value?.busy}
 }
-export type AccountController = Omit<ReturnType<typeof useAccount>, 'scope'> & {scope: 'machine' | 'browser'}
+export type AccountController = Omit<ReturnType<typeof useAccount>, 'scope'> & {scope: 'machine' | 'browser'; canSelectServer?: boolean}
