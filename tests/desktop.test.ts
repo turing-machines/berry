@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { deployDesktop, writeDesktopManifest } from '../scripts/desktop-deploy.ts'
 import { EventEmitter } from 'node:events'
+import {requireCompleteDeployment} from '../clients/desktop/deployment.ts'
 
 test('desktop deployment retires only manifest-owned files and rejects escaping paths before copying', t => {
   const directory = mkdtempSync(join(tmpdir(), 'berry-desktop-test-'))
@@ -81,6 +82,60 @@ test('desktop deployment reads only manifests for unchanged artifacts and copies
   assert.equal(readFileSync(join(target, 'resources/app.asar'), 'utf8'), 'application')
   writeFileSync(join(source, 'resources/app.asar'), 'next application')
   assert.equal(deployDesktop(source, target), 1, 'Retry applies the build after a preflight failure')
+})
+
+test('interrupted deployment cannot launch or hide touched files behind an older successful receipt', t => {
+  const root = mkdtempSync(join(tmpdir(), 'berry-desktop-interrupted-'))
+  t.after(() => rmSync(root, {recursive: true, force: true}))
+  const target = join(root, 'installed'), original = join(root, 'original'), candidate = join(root, 'candidate')
+  for (const [source, version] of [[original, 'original'], [candidate, 'candidate']]) {
+    mkdirSync(join(source!, 'resources'), {recursive: true})
+    writeFileSync(join(source!, 'Berry.exe'), version!)
+    writeFileSync(join(source!, 'resources/app.asar'), version!)
+  }
+  writeFileSync(join(candidate, 'new.dll'), 'candidate-only')
+  writeDesktopManifest(original); writeDesktopManifest(candidate)
+  deployDesktop(original, target)
+  writeFileSync(join(target, 'user-file'), 'retained')
+  const receipt = readFileSync(join(target, '.berry-desktop-files.json'))
+  const rename = fs.renameSync
+  t.mock.method(fs, 'renameSync', (from: fs.PathLike, to: fs.PathLike) => {
+    if (to === join(target, 'resources/app.asar')) throw new Error('Controlled interruption')
+    return rename(from, to)
+  })
+  syncBuiltinESMExports()
+  try {assert.throws(() => deployDesktop(candidate, target), /Controlled interruption/)}
+  finally {t.mock.restoreAll(); syncBuiltinESMExports()}
+  assert.equal(readFileSync(join(target, 'Berry.exe'), 'utf8'), 'candidate')
+  assert.equal(existsSync(join(target, 'new.dll')), true)
+  assert.deepEqual(readFileSync(join(target, '.berry-desktop-files.json')), receipt)
+  assert.throws(() => requireCompleteDeployment(target), /interrupted/)
+  assert.equal(deployDesktop(original, target), 2)
+  assert.doesNotThrow(() => requireCompleteDeployment(target))
+  assert.equal(readFileSync(join(target, 'Berry.exe'), 'utf8'), 'original')
+  assert.equal(readFileSync(join(target, 'resources/app.asar'), 'utf8'), 'original')
+  assert.equal(readFileSync(join(target, 'user-file'), 'utf8'), 'retained')
+  assert.equal(existsSync(join(target, 'new.dll')), false)
+  assert.equal(existsSync(join(target, '.berry-desktop-transfer.tmp')), false)
+})
+
+test('copied bytes must match the candidate before a successful installation receipt is published', t => {
+  const root = mkdtempSync(join(tmpdir(), 'berry-desktop-copy-check-'))
+  t.after(() => rmSync(root, {recursive: true, force: true}))
+  const source = join(root, 'source'), target = join(root, 'installed')
+  mkdirSync(join(source, 'resources'), {recursive: true})
+  writeFileSync(join(source, 'Berry.exe'), 'verified executable')
+  writeFileSync(join(source, 'resources/app.asar'), 'verified application')
+  writeDesktopManifest(source)
+  const copy = fs.copyFileSync
+  t.mock.method(fs, 'copyFileSync', (from: fs.PathLike, to: fs.PathLike, mode?: number) => {copy(from, to, mode); writeFileSync(to, 'corrupted copy')})
+  syncBuiltinESMExports()
+  try {assert.throws(() => deployDesktop(source, target), /copied hash mismatch/)}
+  finally {t.mock.restoreAll(); syncBuiltinESMExports()}
+  assert.equal(existsSync(join(target, '.berry-desktop-files.json')), false)
+  assert.throws(() => requireCompleteDeployment(target), /interrupted/)
+  deployDesktop(source, target)
+  assert.doesNotThrow(() => requireCompleteDeployment(target))
 })
 
 test('resident window close hides the UI; explicit quit waits for machine shutdown', async () => {

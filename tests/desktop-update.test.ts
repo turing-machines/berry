@@ -1,0 +1,56 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {mkdtempSync, mkdirSync, cpSync, readFileSync, writeFileSync, rmSync, existsSync} from 'node:fs'
+import {join} from 'node:path'
+import {tmpdir} from 'node:os'
+import {spawnSync} from 'node:child_process'
+import {compose} from '../composition/compose.ts'
+import {writeDesktopManifest} from '../scripts/desktop-deploy.ts'
+import {address} from '../machine/memory/value.ts'
+
+test('desktop update executes the staged reader, refuses a live or incompatible history, and retains data', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'berry-desktop-update-')), source = join(root, 'source'), target = join(root, 'installed')
+  t.after(() => rmSync(root, {recursive: true, force: true}))
+  const host = join(source, 'resources/runtime/host'), state = join(root, 'machine.sqlite')
+  mkdirSync(join(host, 'composition'), {recursive: true})
+  for (const folder of ['machine', 'utils', 'adapters/stores', 'adapters/clock']) cpSync(folder, join(host, folder), {recursive: true})
+  cpSync('composition/runtime-compatibility.ts', join(host, 'composition/runtime-compatibility.ts'))
+  writeFileSync(join(source, 'package.json'), '{"type":"module"}')
+  writeFileSync(join(source, 'Berry.exe'), 'Controlled distribution executable')
+  writeFileSync(join(source, 'resources/app.asar'), 'Controlled client application')
+  writeDesktopManifest(source)
+  const machine = await compose(state, [], 1)
+  await machine.state!.set('user', 'document', 0, {text: 'Original account work'})
+  const id = machine.id, revision = machine.revision
+  const run = (head?: string) => spawnSync(process.execPath, ['scripts/desktop-update.ts', source, target, state, ...(head ? [head] : [])], {encoding: 'utf8', timeout: 20000})
+  try {
+    const live = run()
+    assert.notEqual(live.status, 0)
+    assert.match(live.stderr, /locked/)
+    assert.equal(existsSync(target), false)
+  } finally {await machine.close()}
+  const before = readFileSync(state)
+  const stale = run(address('different final head'))
+  assert.notEqual(stale.status, 0); assert.match(stale.stderr, /machine changed/)
+  assert.equal(existsSync(target), false)
+  const fresh = join(root, 'fresh'), absent = join(root, 'not-created.sqlite')
+  const installed = spawnSync(process.execPath, ['scripts/desktop-update.ts', source, fresh, absent], {encoding: 'utf8', timeout: 20000})
+  assert.equal(installed.status, 0, installed.stderr)
+  assert.equal(JSON.parse(installed.stdout).compatibility, null)
+  assert.equal(existsSync(absent), false, 'Fresh installation creates no machine or compatibility claim')
+  const accepted = run()
+  assert.equal(accepted.status, 0, accepted.stderr)
+  const receipt = JSON.parse(accepted.stdout)
+  assert.equal(receipt.compatibility.update.machineId, id)
+  assert.equal(receipt.compatibility.revision, revision)
+  assert.equal(receipt.candidate, receipt.compatibility.candidate)
+  assert.deepEqual(readFileSync(state), before)
+  const previous = readFileSync(join(target, '.berry-desktop-files.json'))
+  writeFileSync(join(host, 'composition/runtime-compatibility.ts'), 'throw new Error("This staged reader refuses the retained representation")\n')
+  writeDesktopManifest(source)
+  const refused = run()
+  assert.notEqual(refused.status, 0)
+  assert.match(refused.stderr, /This staged reader refuses/)
+  assert.deepEqual(readFileSync(join(target, '.berry-desktop-files.json')), previous)
+  assert.deepEqual(readFileSync(state), before)
+})

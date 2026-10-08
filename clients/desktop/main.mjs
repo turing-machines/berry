@@ -1,4 +1,5 @@
 import {credentialEnvironment} from './generated/credentials.mjs'
+import {requireCompleteDeployment} from './generated/deployment.mjs'
 import {app, BrowserWindow, dialog, Menu, Tray, nativeImage, ipcMain, safeStorage, powerMonitor, shell, screen, Notification} from 'electron'
 import {join} from 'node:path'
 import {readFile, writeFile, mkdir, rm} from 'node:fs/promises'
@@ -41,6 +42,7 @@ else {
   })
   app.on('window-all-closed', () => {if (!resident) app.quit()})
   app.whenReady().then(async () => {
+    if (app.isPackaged) requireCompleteDeployment(join(process.resourcesPath, '..'))
     const clientPort = app.commandLine.getSwitchValue('client-port')
     if (clientPort && (!/^\d+$/.test(clientPort) || Number(clientPort) > 65535)) throw new Error('Invalid client port')
     assets = await serveAssets(join(app.getAppPath(), 'renderer'), clientPort ? Number(clientPort) : 17891)

@@ -31,6 +31,7 @@ test('candidate runtime replays retained data read-only and refuses stale heads 
   const bytes = readFileSync(path), names = readdirSync(directory)
   const reader = await RuntimeCompatibility.open(path)
   try {
+    await assert.rejects(compose(path, [], 1), /locked/, 'The candidate retains its read transaction until installation releases it')
     const receipt = reader.inspect(candidate)
     assert.equal(receipt.update.machineId, id)
     assert.equal(receipt.update.generation, generation)

@@ -17,6 +17,7 @@ run([npm, 'run', 'client:build'])
 run([npm, 'run', 'desktop:runtime', '--', platform, arch])
 mkdirSync('clients/desktop/generated', {recursive: true})
 writeFileSync('clients/desktop/generated/credentials.mjs', stripTypeScriptTypes(readFileSync('composition/credential-environment.ts', 'utf8')))
+writeFileSync('clients/desktop/generated/deployment.mjs', stripTypeScriptTypes(readFileSync('clients/desktop/deployment.ts', 'utf8')))
 for (const name of ['destination', 'connection']) writeFileSync(`clients/desktop/generated/${name}.mjs`,
   stripTypeScriptTypes(readFileSync(`clients/shared/${name}.ts`, 'utf8')).replaceAll("'@berry/cloud-client/machines'", "'./cloud-machines.mjs'"))
 writeFileSync('clients/desktop/generated/cloud-machines.mjs', readFileSync('cloud/client/machines.js', 'utf8'))
