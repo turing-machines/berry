@@ -9,7 +9,8 @@ const result = (id, value) => send({id, result: value})
 const update = text => send({method: 'session/update', params: {sessionId: native,
   update: {sessionUpdate: 'agent_message_chunk', content: {type: 'text', text}}}})
 let native, prompt
-log({type: 'process', sentinel: process.env.ACP_TEST_SECRET !== undefined, injected: process.env.NODE_OPTIONS !== undefined})
+log({type: 'process', sentinel: process.env.ACP_TEST_SECRET !== undefined, injected: process.env.NODE_OPTIONS !== undefined,
+  providerKey: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'OPENAI_API_KEY'].some(name => process.env[name] !== undefined)})
 for await (const line of createInterface({input: process.stdin})) {
   const message = JSON.parse(line)
   if (message.method === 'initialize') result(message.id, {protocolVersion: 1,

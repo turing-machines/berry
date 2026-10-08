@@ -30,7 +30,8 @@ async function fixture(t: TestContext, initial: Store = new MemoryStore()) {
   const bytes = await buildAssembly(declaration), configuration = assemblyConfiguration(bytes)
   let store = initial
   const open = async () => {
-    const host = await new HostComponents({workspace, state, environment: {PATH: bin}}, undefined, configuration).open()
+    const host = await new HostComponents({workspace, state, environment: {PATH: bin,
+      ANTHROPIC_API_KEY: 'obsolete-key-must-not-override-native-login', OPENAI_API_KEY: 'unrelated-host-key'}}, undefined, configuration).open()
     const {machine, assembly} = await openAssembly(store, bytes, host, {}, async () => {throw new Error('No external network in this fixture')}, host.code)
     const manager = new ComponentManager(machine.state!, distribution.types.map(type => type.package)), authority = new MachinePermissions(machine.state!)
     const discovery = new HarnessDiscovery(machine, manager, authority, clock, workspace, {}, async () => ({
@@ -100,6 +101,8 @@ test('discovery and review remain inert; Add atomically selects existing owners 
   const prompts = (await f.trace()).filter(item => item.type === 'prompt')
   assert.deepEqual(prompts.map(item => item.text), ['First', 'Second'])
   assert.equal(new Set(prompts.map(item => item.native)).size, 1)
+  assert.ok((await f.trace()).filter(item => item.type === 'process').every(item => item.providerKey === false),
+    'Host provider credentials must not override the borrowed native account')
   await f.owner.machine.selectInstallation(selected.id, f.owner.machine.selections[0]!.version, null)
   await f.reopen(); await running.catch(() => {})
   assert.equal(new Agents(f.owner.machine, {limits: f.owner.assembly.limits}, clock).list().some(item => item.id === agent.id), false)

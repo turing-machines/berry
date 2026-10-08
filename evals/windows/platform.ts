@@ -22,7 +22,7 @@ export async function prepareDesktop(source: string, directory: string, node: st
   // Windows cannot traverse a worktree's WSL dependency symlink.
   const appPackage = join(await realpath(dependencies), 'berry-evaluation-anchor.cjs')
   const result = execFileSync(hostPath(node), [windowsPath(resolve(source, 'evals/windows/prepare.mjs')),
-    windowsPath(directory), windowsPath(appPackage)], {encoding: 'utf8', timeout: 300000, maxBuffer: 1048576})
+    windowsPath(directory), windowsPath(appPackage)], {encoding: 'utf8', timeout: 900000, maxBuffer: 1048576})
   const runtime = JSON.parse(result.trim()) as DesktopRuntime
   if (!/^[a-f0-9]{64}$/.test(runtime.identity)) throw new Error('Invalid desktop identity')
   // This is a deployment receipt; the isolated cache is read-only during trials.
