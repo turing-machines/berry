@@ -70,9 +70,13 @@ mounts only the selected runtime locations and its native profile; it does not
 copy credential contents or expose the whole home. Host API credentials are
 omitted. Use `npm run eval -- run evals/scenarios/harness-native.ts --input FILE`.
 
-`harness-discovery` runs the actual packaged Windows Agents journey against
-explicitly selected WSL installations. Input contains `location` and `titles`
-(`Codex`, `Claude Code`). Run with a completed `--desktop` distribution; the
+`harness-discovery` version 2 runs the actual packaged Windows Agents journey
+against explicitly selected WSL installations. Input contains `location`,
+`titles` (`Codex`, `Claude Code`), `previous` (a completed predecessor distribution)
+and `previousIdentity` (its manifest SHA-256). It prepares Home and Builder on
+that predecessor without inference, reproduces their loss after adding the first
+harness, then checks exact restoration on the candidate and direct Add and open
+for the second harness. Run with a completed `--desktop` distribution; the
 ordinary Windows UI lease remains exclusive. The subject borrows the user's
 already authorized native account, while Berry profile, workspace, History and
 account peer are isolated. No API key is supplied. Earlier failed trials remain
