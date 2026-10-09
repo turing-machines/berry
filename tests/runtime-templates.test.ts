@@ -11,6 +11,7 @@ import {buildComposition} from '../native/build.ts'
 import {compositionLoader} from '../composition/native.ts'
 import {compose} from '../composition/compose.ts'
 import {contextTool} from '../composition/context.ts'
+import {machineTool} from '../composition/machine-description.ts'
 import {instanceTools} from '../composition/instance.ts'
 import {models} from '../composition/models.ts'
 import {JavaScript} from '../adapters/code/javascript.ts'
@@ -31,18 +32,21 @@ const system = (body: any) => body.messages.find((message: any) => message.role 
 
 async function fixture(t: TestContext, respond: (body: any, signal: AbortSignal) => Response | Promise<Response> = () => answer()) {
   const directory = mkdtempSync(join(tmpdir(), 'berry-runtime-templates-')), runtime = new JavaScript(), requests: any[] = []
-  const grants = ['openrouter-deepseek-v4.1-flash', 'openrouter-jev', 'get_context', 'get_instance_state', 'set_instance_state']
+  const grants = ['openrouter-deepseek-v4.1-flash', 'openrouter-jev', 'get_context', 'get_machine', 'get_instance_state', 'set_instance_state']
+  const environment = new Map([['host.platform', 'linux']])
   const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], {openrouter: 'fixture'}, async (_url, init) => {
     const body = JSON.parse(String(init?.body)); requests.push(body)
     return respond(body, init!.signal!)
   })
   const open = (file = 'history.sqlite', bundle?: Uint8Array) => compose(join(directory, file), machine => [...catalog.bindings,
+    machineTool(machine, {host: {platform: 'linux', architecture: 'x64', mode: 'local'}, environment,
+      components: async () => [], observations: () => [], harnesses: async () => undefined, now: () => Date.now()}),
     contextTool({atCall: id => machine.queries.atCall(id), value: ref => machine.value(ref), describeState: view => machine.describeState(view)}), ...instanceTools(machine)], 4,
     {load: compositionLoader(catalog, grants, runtime, new Map([['fixture.literal', '{{ $.parent.input.secret }}']])),
       ...(bundle ? {bundle} : {})})
   let machine = await open()
   t.after(async () => {await machine.close(); await runtime.close(); rmSync(directory, {recursive: true, force: true})})
-  return {get machine() {return machine}, requests, grants,
+  return {get machine() {return machine}, requests, grants, environment,
     async prepare(sources: Source[], entry: string, permissions = grants) {
       return machine.prepare(buildComposition(sources, entry, [], ['set_instance_state']), permissions)
     },
@@ -63,6 +67,40 @@ test('runtime paths are singular, selective and single-pass across environment, 
   for (const path of ['$.output', '$.secret', '$.parent.state.secret', '$.input.*', '$.calls', '$.state', '$.input[?@.x]'])
     assert.throws(() => new InstructionTemplate('{{ ' + path + ' }}'))
   assert.throws(() => template.render(template.bind(new Map([['example', 'x']])), {}, []), /unavailable/)
+})
+
+test('machine templates share one snapshot, refresh new decisions and retain accepted retries', async t => {
+  let count = 0
+  const f = await fixture(t, () => {
+    count++
+    if (count === 1) {
+      f.environment.set('host.platform', 'darwin')
+      return Response.json({error: {message: 'busy'}}, {status: 503, headers: {'retry-after': '0'}})
+    }
+    if (count === 2) return invoke('set_instance_state', {key: 'note', version: 0, value: 'continue'})
+    return answer()
+  })
+  const source = model('main', 'PLATFORM={{ $.machine.environments.execution.platform }}\nALL={{ $.machine.environments }}', 'tools:\n  - set_instance_state\n')
+  const template = new InstructionTemplate(source.content)
+  assert.deepEqual(template.dependencies, ['get_machine'])
+  assert.equal(template.reads.length, 1)
+  assert.equal(template.dynamic, true)
+  await assert.rejects(f.prepare([source], 'main', f.grants.filter(id => id !== 'get_machine')), /granted/)
+  const root = await f.prepare([source], 'main'), {id, outcome} = await f.run(root, 'main', {})
+  assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
+  assert.equal(f.requests.length, 3)
+  assert.deepEqual(f.requests[0], f.requests[1], 'A changed supplier cannot change an accepted retry')
+  assert.match(system(f.requests[0]), /PLATFORM=linux/)
+  assert.match(system(f.requests[2]), /PLATFORM=darwin/)
+  assert.equal(f.machine.inspect(id).calls.filter(call => call.target?.id === 'get_machine').length, 2)
+  assert.ok(!f.requests[0].tools.some((tool: any) => tool.function.name === 'get_machine'))
+  const original = JSON.stringify(f.machine.inspect(id).outcome)
+  await f.reopen()
+  assert.equal(JSON.stringify(f.machine.inspect(id).outcome), original)
+  assert.equal((await f.machine.run(id)).status, 'completed')
+  assert.equal(f.requests.length, 3, 'Completed restoration performs no new observation or inference')
+  const literal = new InstructionTemplate('{{ $.machine.resources }}')
+  assert.equal(literal.render(literal.bind(new Map()), {}, [{values: {'$.machine.resources': '{{ $.input.secret }}'}}]), '{{ $.input.secret }}')
 })
 
 test('concurrent children read exact caller inputs and completed outputs without copying them into arguments', async t => {

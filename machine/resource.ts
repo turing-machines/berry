@@ -8,6 +8,9 @@ export type ResourceInterface = Readonly<{name: string; version: number}>
 // Observation only: this description grants no access and is not a second
 // inventory. Suppliers and their family contracts own the actual resources.
 export type ResourceDescription = Readonly<{component: string; id: string; identity: string; interfaces: readonly ResourceInterface[]}>
+// Supplier-owned observation of its scope, not a promise about all hardware or
+// remote objects. A failed scan must not turn an empty cache into known absence.
+export type ResourceObservation = Readonly<{at: number | null; complete: boolean; scope: string; status: 'unobserved' | 'observed' | 'failed'}>
 
 export abstract class Resource {
   readonly #identity: string

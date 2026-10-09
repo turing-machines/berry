@@ -6,7 +6,7 @@ import {validateDefinition, validateSchema, validateValue, type Schema} from './
 import {readPackageMetadata} from './package.ts'
 import type {PermissionSelection} from './permissions.ts'
 import type {InstalledComponentView} from './ui/components.ts'
-import type {ResourceDescription} from './resource.ts'
+import type {ResourceDescription, ResourceObservation} from './resource.ts'
 import type {DeviceDescription} from './device.ts'
 import type {ModelResourceDescription} from './models/resource.ts'
 import {componentCapabilities} from './component-capabilities.ts'
@@ -64,7 +64,7 @@ export type ComponentReview = ComponentUpdate & Readonly<{
 export type ComponentObservation = {id: string; revision: string | null; appliedVersion: number;
   status: 'pending' | 'ready' | 'failed' | 'unavailable'; reason?: string;
   capabilities?: readonly string[]; providers?: readonly string[]; resources?: readonly (ResourceDescription | DeviceDescription | ModelResourceDescription)[];
-  resourceError?: string; refreshableResources?: boolean}
+  resourceError?: string; refreshableResources?: boolean; resourceObservations?: readonly ResourceObservation[]}
 export type ComponentActivation = Readonly<{bindings: readonly ComponentObservation[]; views: readonly InstalledComponentView[]; services: readonly Json[]}>
 export type ComponentSnapshot = Readonly<{contract: 'components-v1'; packages: readonly ComponentPackage[]; selections: readonly ComponentRecord[];
   permissions: Readonly<{selected: PermissionSelection; applied: PermissionSelection}>;

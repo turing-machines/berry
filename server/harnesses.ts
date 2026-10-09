@@ -1,12 +1,14 @@
 import {record, immutable} from './protocol.ts'
 
 export type HarnessCandidateView = Readonly<{id: string; title: string; location: string; path: string; installed?: string; pending?: boolean; changed?: boolean}>
-export type HarnessSnapshot = Readonly<{contract: 'harnesses-v1'; scanning: boolean; candidates: readonly HarnessCandidateView[]; unavailable: readonly string[]; incomplete: boolean}>
+export type HarnessSnapshot = Readonly<{contract: 'harnesses-v1'; observedAt: number | null; attemptedAt: number | null; scanning: boolean; candidates: readonly HarnessCandidateView[]; unavailable: readonly string[]; incomplete: boolean}>
 export type HarnessReview = Readonly<{candidate: string; title: string; location: string; path: string; workspace: string; review: string; installation: string; permissions: readonly string[]; application: 'next-host-open'; operation?: 'add' | 'update'}>
 
 export function readHarnesses(value: unknown): HarnessSnapshot {
   const data = record(value, 'installed-agent discovery')
   if (data.contract !== 'harnesses-v1' || typeof data.scanning !== 'boolean' || typeof data.incomplete !== 'boolean'
+    || data.observedAt !== null && (!Number.isSafeInteger(data.observedAt) || (data.observedAt as number) < 0)
+    || data.attemptedAt !== null && (!Number.isSafeInteger(data.attemptedAt) || (data.attemptedAt as number) < 0)
     || !strings(data.unavailable, 32) || !Array.isArray(data.candidates) || data.candidates.length > 512)
     throw new Error('Unsupported installed-agent discovery')
   for (const candidate of data.candidates) {

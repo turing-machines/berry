@@ -1,6 +1,6 @@
 import type {Binding} from '../machine/control/step.ts'
 import {Bindings} from '../machine/control/bindings.ts'
-import {Resource, type ResourceDescription} from '../machine/resource.ts'
+import {Resource, type ResourceDescription, type ResourceObservation} from '../machine/resource.ts'
 import {RealtimeAudioResource} from '../machine/realtime-audio.ts'
 import {RealtimeAudioChannel, audioAttachments} from './realtime-audio.ts'
 import type {AudioAttachments} from '../machine/audio-attachment.ts'
@@ -31,6 +31,7 @@ import {Notifications} from './notifications.ts'
 import {instanceTools} from './instance.ts'
 import {stateTools} from '../machine/state.ts'
 import {contextTool} from './context.ts'
+import {machineTool} from './machine-description.ts'
 import {migrateComponentSelections} from './component-migrations.ts'
 import {importCredentials, credentialCandidates, type CredentialImport} from './credential-import.ts'
 import {ComponentAdministration} from './component-resource.ts'
@@ -69,7 +70,8 @@ export type ComponentRegistration = Readonly<{targets: readonly string[]; compon
 const uiNames = ['show_ui', 'unpublish_ui', 'update_ui', 'send_instance_input', 'ui_action', 'request_user_input', 'submit_user_input', 'request_user_interaction', 'submit_user_interaction', 'request_user_terminal']
 const instanceNames = ['get_instance_context', 'get_instance_state', 'set_instance_state']
 const hostingNames = ['serve', 'start_service', 'replace_service', 'connect_service', 'write_service', 'inspect_services', 'stop_service', 'create_schedule', 'inspect_schedules', 'pause_schedule', 'authorize_schedule']
-const internalNames = [...uiNames, ...instanceNames, ...hostingNames, ...communicationNames, 'notify', 'get_state', 'set_state', 'get_context', 'list_secrets', 'word-count', 'text-report']
+const internalNames = [...uiNames, ...instanceNames, ...hostingNames, ...communicationNames, 'notify', 'get_state', 'set_state', 'get_context', 'get_machine', 'list_secrets', 'word-count', 'text-report']
+const suppliedObservation: ResourceObservation = Object.freeze({at: null, complete: true, scope: 'supplied objects only; external inventory is not observed', status: 'observed'})
 
 function physicalPath(path: string): string {
   return existsSync(path) ? realpathSync(path) : resolve(physicalPath(dirname(path)), basename(path))
@@ -113,6 +115,7 @@ class BorrowedChannel implements HostChannel {
 
 type Attachment = {
   retainedBindings: Map<string, Binding>
+  harnesses?: HarnessDiscovery
   audio?: AudioAttachments
   secrets: Secrets; manager: ComponentManager; channels: HostChannel[]; owners: {close(): Promise<void>}[];
   authority: MachinePermissions; permissions: PermissionSelection;
@@ -341,6 +344,7 @@ export class HostComponents implements MachineComponents {
             ...(suppliedSecrets ? {secrets: suppliedSecrets} : {}),
             ...(suppliedRefresh ? {refreshResources: suppliedRefresh.bind(supplied)} : {}),
             get resources() {return supplied.resources ?? []},
+            get resourceObservation() {return supplied.resourceObservation ?? suppliedObservation},
           })
           const attached: ComponentInstance<BoundComponent> | undefined = bound ? {value: Object.freeze({
             bindings: Object.freeze(new Bindings(bound.bindings).implementations),
@@ -348,6 +352,7 @@ export class HostComponents implements MachineComponents {
             ...(boundScope ? {scope: boundScope.bind(bound)} : {}),
             ...(boundRefresh ? {refreshResources: boundRefresh.bind(bound)} : {}),
             get resources() {return bound.resources ?? []},
+            get resourceObservation() {return bound.resourceObservation ?? suppliedObservation},
           }), ...(release ? {close: release} : {})} : undefined
           const declared = [...value.bindings ?? [], ...attached?.value.bindings ?? []]
           if (declared.some(binding => !registration.targets.includes(binding.id))) throw new Error('Undeclared component contribution: ' + registration.component.id)
@@ -424,6 +429,11 @@ export class HostComponents implements MachineComponents {
         return [supplied?.value.refreshResources, supplied?.attached?.value.refreshResources,
           packaged ? packageScope.get(packaged).refreshResources : undefined].filter((value): value is NonNullable<ComponentContribution['refreshResources']> => !!value)
       }
+      const resourceObservations = (id: string): readonly ResourceObservation[] => {
+        const supplied = contributions.find(item => item.registration.component.id === id)
+        return [supplied?.value.resourceObservation, supplied?.attached?.value.resourceObservation]
+          .filter((value): value is ResourceObservation => !!value)
+      }
       const held: Attachment = {secrets, manager, authority, permissions, scope, retainedBindings: new Map(),
         channels: [new MachineConfiguration(machine, manager, this.#clock, configuration.limits)], views: [], owners: [...modules, secrets, scope, ...attachments], providers: contributions.flatMap(({value}) => value.providers ?? []),
         unavailable: [], environment: new Map(contributions.flatMap(({value}) => Object.entries(value.environment ?? {}))),
@@ -440,6 +450,7 @@ export class HostComponents implements MachineComponents {
           try {
             const resources = suppliedResources(observation.id)
             return {...observation, resources: describeResources(observation.id, resources), refreshableResources: !!resourceObservers(observation.id).length,
+              resourceObservations: resourceObservations(observation.id),
               providers: [...new Set([...observation.providers ?? [], ...resources.filter(isModelOperationResource).map(resource => resource.component)])]}
           } catch (error) {
             return {...observation, resourceError: error instanceof Error ? error.message : 'Supplied resources could not be described'}
@@ -455,6 +466,9 @@ export class HostComponents implements MachineComponents {
       add([{id: 'word-count', version: '1', tool: new WordCount()}, {id: 'text-report', version: '1', definition: reportDefinition, step: report}])
       add(stateTools(machine.state!, 'user'))
       add([contextTool({atCall: machine.queries.atCall.bind(machine.queries), value: machine.value.bind(machine), describeState: machine.describeState.bind(machine)})])
+      add([machineTool(machine, {host: {platform: process.platform, architecture: process.arch, mode: this.#options?.hostedAccount ? 'hosted' : 'local'},
+        environment: held.environment, components: () => manager.list(), observations: held.observations,
+        harnesses: signal => held.harnesses?.snapshot(signal) ?? Promise.resolve(undefined), now: () => this.#clock.now()})])
       add([{id: 'list_secrets', version: secrets.version, tool: secrets.tool}])
       const ui = new UIHost(machine, this.#clock, this.#renderers)
       held.owners.push(ui)
@@ -605,6 +619,7 @@ export class HostComponents implements MachineComponents {
     if (!held || this.#closing) throw new Error('Machine components are unavailable')
     if (this.#options && !this.#options.sandbox && !this.#options.hostedAccount && !held.channels.some(channel => channel.name === 'harnesses')) {
       const discovery = new HarnessDiscovery(machine, held.manager, held.authority, this.#clock, this.#workspace!.root, this.#context!.environment)
+      held.harnesses = discovery
       held.channels.push(discovery); held.owners.push(discovery)
     }
     return [new ComponentAdministration(held.manager, machine, this.#clock, this.#profiles, held.authority, held.permissions, async (signal, refresh) => {

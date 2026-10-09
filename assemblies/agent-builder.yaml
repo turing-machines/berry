@@ -51,6 +51,7 @@ permissions:
   - browser_network_requests
   - browser_network_request
   - get_context
+  - get_machine
   - openrouter-deepseek-v4.1-flash
   - openrouter-deepseek-v4.1-flash-stream
   - openrouter-jev
@@ -124,6 +125,7 @@ capabilities:
   - browser_network_requests
   - browser_network_request
   - get_context
+  - get_machine
   - word-count
   - build_agent
   - import_package

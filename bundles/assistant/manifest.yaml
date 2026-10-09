@@ -16,9 +16,6 @@ imports:
   - name: poll_mail
     manifest: ../mail/manifest.yaml
     export: mail.receive
-  - name: environment
-    manifest: ../environment/manifest.yaml
-    export: environment
   - name: gen_ui
     manifest: ../ui/manifest.yaml
     export: gen_ui

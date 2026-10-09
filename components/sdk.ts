@@ -36,7 +36,7 @@ export {Device, DeviceDiscoveryTool, deviceReferenceSchema} from '../machine/dev
 export type {DeviceReference, DeviceEnvironment, DeviceObservation, DeviceDescription, DeviceInventory, DeviceDiscovery} from '../machine/device.ts'
 export {AudioCaptureTool, AudioRecordingTool, captureFormat, audioCaptureInterface, audioRecordingInterface} from '../machine/audio.ts'
 export type {AudioCapture, AudioCaptureRequest, AudioCaptureResult, AudioSegment, AudioPacket, AudioRecording, AudioRecordingResult, AudioRecordingSegment} from '../machine/audio.ts'
-export type {ResourceInterface, ResourceDescription} from '../machine/resource.ts'
+export type {ResourceInterface, ResourceDescription, ResourceObservation} from '../machine/resource.ts'
 export {ModelResource, GenerationResource, ClassificationResource, TranscriptionResource, SessionResource, EmbeddingResource} from '../machine/models/resource.ts'
 export type {ModelAccess, ModelOperationResource, ModelResourceDescription} from '../machine/models/resource.ts'
 export type {HostedServiceDriver} from '../machine/service-driver.ts'

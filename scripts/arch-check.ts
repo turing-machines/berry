@@ -53,7 +53,7 @@ function allowed(from: string, to: string): boolean {
     || from === 'utils/json-path.ts' && to === 'jsonpath-rfc9535/parser'
   if (to.startsWith('utils/')) return ['utils/object.ts', 'utils/string.ts', 'utils/template.ts', 'utils/media-type.ts', 'utils/base64.ts', 'utils/error.ts'].includes(to)
     || to === 'utils/yaml.ts' && (from.startsWith('native/') || from.startsWith('composition/') || from === 'components/models/descriptions.ts' || from === 'components/gemini-media/provider.mjs')
-    || to === 'utils/json-path.ts' && (from.startsWith('native/') || from === 'composition/execution-data.ts')
+    || to === 'utils/json-path.ts' && (from.startsWith('native/') || ['composition/execution-data.ts', 'composition/machine-description.ts'].includes(from))
   if (from.startsWith('clients/app/')) {
     // Read-only Port output profiles; neither exposes runtime owners or ACP.
     if (['machine/ports/report.ts', 'machine/ports/commands.ts', 'machine/ports/settings.ts'].includes(to)) return true

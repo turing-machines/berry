@@ -3,6 +3,7 @@ import {DeviceDiscoveryTool, type DeviceDiscovery, type DeviceInventory, type De
 import {AudioCaptureTool, AudioRecordingTool} from '../../machine/audio.ts'
 import type {Binding} from '../../machine/control/step.ts'
 import type {ComponentContribution} from '../contracts.ts'
+import type {ResourceObservation} from '../../machine/resource.ts'
 import {address, immutable} from '../../machine/memory/value.ts'
 import {isObject} from '../../utils/object.ts'
 import {NativeAudioDevice} from './device.ts'
@@ -27,6 +28,8 @@ export class NativeAudioComponent extends Component<ComponentContribution> imple
   readonly #lifetime = new AbortController()
   #scope: string | undefined
   #discovering: Promise<DeviceInventory> | undefined
+  #observation: ResourceObservation = {at: null, complete: false, scope: 'configured native audio input endpoints', status: 'unobserved'}
+  #refresh: ReturnType<typeof setInterval> | undefined
   #bindings: readonly Binding[] = []
   constructor(id: string, configuration: AudioConfiguration, helper: AudioHelper) {
     super(id)
@@ -57,8 +60,13 @@ export class NativeAudioComponent extends Component<ComponentContribution> imple
     // An unavailable endpoint does not remove this component's callable contract.
     // Explicit discovery can observe recovery without reopening the machine.
     await this.discover(this.#lifetime.signal).catch(() => {})
+    this.#lifetime.signal.throwIfAborted()
+    // The supplier owns both explicit and periodic observation. The same
+    // single-flight scan never opens capture or manufactures device continuity.
+    this.#refresh = setInterval(() => {void this.discover(this.#lifetime.signal).catch(() => {})}, 60000).unref()
     const owner = this
     return {bindings: this.#bindings, get resources() {return owner.devices},
+      get resourceObservation() {return owner.#observation},
       refreshResources: async signal => {await owner.discover(signal)}}
   }
   async discover(signal: AbortSignal): Promise<DeviceInventory> {
@@ -98,9 +106,11 @@ export class NativeAudioComponent extends Component<ComponentContribution> imple
         else this.#devices.set(source.endpoint, new NativeAudioDevice(this.id, this.#scope!, source.endpoint,
           {kind: 'host', identity: this.#helper.scope, description: this.#helper.description}, observation, this.#helper, this.#configuration.maxSamples, this.#configuration.recording))
       }
+      this.#observation = immutable({at, complete: value.complete, scope: 'configured native audio input endpoints', status: 'observed'})
       return immutable({component: this.id, at, complete: value.complete, refresh: 'explicit', devices: this.devices.map(device => device.description),
         detail: 'Scoped logical input endpoints; no capture was opened. Refresh explicitly before relying on availability; acquisition revalidates the selected endpoint.'})
     } catch (error) {
+      this.#observation = immutable({at: Date.now(), complete: false, scope: 'configured native audio input endpoints', status: 'failed'})
       if (!this.#lifetime.signal.aborted) for (const device of this.#devices.values()) if (!device.withdrawn)
         device.recordObservation({...device.observation, at: Date.now(), presence: 'unknown', permission: 'unknown', detail: 'Discovery failed; previous presence is no longer current'})
       throw error
@@ -108,6 +118,7 @@ export class NativeAudioComponent extends Component<ComponentContribution> imple
   }
   override async close(): Promise<void> {
     this.#lifetime.abort()
+    clearInterval(this.#refresh)
     await Promise.all([...this.#devices.values()].map(device => device.close()))
     await this.#helper.close()
     await this.#discovering?.catch(() => {})

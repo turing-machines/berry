@@ -247,17 +247,26 @@ test('the personal assistant continues after SIGKILL with retained context, medi
       assert.equal(body.stream, true)
       const count = requests.length
       assert.ok(count <= 3, 'No repeated inference')
+      assert.match(body.messages[0].content, /machine-description-v2/, 'The authored assistant receives the recorded machine summary')
+      assert.doesNotMatch(body.messages[0].content, /"rowBytesLimit"|"projectionComplete"/, 'The full machine catalog is not inserted into the assistant prompt')
+      if (count === 1) t.diagnostic('Assistant instruction bytes including the compact machine summary: ' + Buffer.byteLength(body.messages[0].content))
       let delta: object, reason = 'stop'
       if (count === 1) delta = { role: 'assistant', content: 'I will remember Project Cedar.' }
       else if (count === 2) {
-        assert.equal(body.messages.some((message: any) => message.role === 'assistant' && message.content.includes('Project Cedar')), true)
+        const exchange = body.messages.filter((message: any) => message.role === 'user' && typeof message.content === 'string')
+          .map((message: any) => {try {return JSON.parse(message.content)} catch {return null}})
+          .find((value: any) => value?.type === 'recorded_exchange')
+        assert.equal(exchange?.response.text, 'I will remember Project Cedar.', 'Changed runtime instructions retain the complete public earlier answer')
         assert.equal(body.messages.at(-2).content[1].image_url.url, 'data:image/png;base64,YWJj')
         delta = { role: 'assistant', content: 'Reading the note.', tool_calls: [{ index: 0, id: 'read-note', type: 'function',
           function: { name: 'read_text_file', arguments: JSON.stringify({ path: 'note.txt' }) } }] }
         reason = 'tool_calls'
       } else {
-        assert.equal(body.messages.at(-2).role, 'tool')
-        assert.match(body.messages.at(-2).content, /Project evidence: blue/)
+        const exchange = JSON.parse(body.messages.at(-2).content)
+        assert.equal(exchange.type, 'recorded_exchange')
+        assert.equal(exchange.response.calls[0].name, 'read_text_file')
+        assert.equal(exchange.results[0].outcome.status, 'completed')
+        assert.match(JSON.stringify(exchange.results[0].outcome.content), /Project evidence: blue/)
         delta = { role: 'assistant', content: 'Project Cedar uses blue; the note confirms it.' }
       }
       response.setHeader('content-type', 'text/event-stream')
@@ -277,10 +286,17 @@ test('the personal assistant continues after SIGKILL with retained context, medi
   const endpoint = `http://127.0.0.1:${(model.address() as { port: number }).port}`
   const args = ['tests/fixtures/assistant-process.ts', w.state, project, endpoint]
   const first = await launch(t, args), id = first.executionId!, encoded = encodeURIComponent(id)
+  const observe = async (owner: typeof first, until: (page: any) => boolean, after = 0) => owner.observe(id, until, after).catch(async error => {
+    const view = await owner.request(`/executions/${encoded}`)
+    throw new Error(JSON.stringify({error: String(error), requests: requests.length, failures: failures.map(String),
+      outcome: view.outcome, waitingInput: view.waitingInput,
+      calls: view.calls.slice(-6).map((call: any) => ({name: call.target?.id, status: call.outcome?.status,
+        ...(call.outcome?.status === 'failed' ? {content: call.outcome.content} : {})}))}), {cause: error})
+  })
   assert.equal(requests.length, 0)
   await first.request(`/ports/${encoded}/messages`, { messages: [{ id: 'first', content: 'Remember Project Cedar.' }] })
   const completed = (page: any) => page.records.some((record: any) => record.content?.type === 'response.completed')
-  const initial = await first.observe(id, completed)
+  const initial = await observe(first, completed)
   assert.equal(initial.outcome, null)
   assert.equal(requests.length, 1)
   const initialView = await first.request(`/executions/${encoded}`)
@@ -294,7 +310,7 @@ test('the personal assistant continues after SIGKILL with retained context, medi
   ] } }] }
   const accepted = await second.request(`/ports/${encoded}/messages`, input)
   assert.deepEqual(await second.request(`/ports/${encoded}/messages`, input), accepted)
-  const final = await second.observe(id, page => page.records.some((record: any) =>
+  const final = await observe(second, page => page.records.some((record: any) =>
     record.content?.response?.content === 'Project Cedar uses blue; the note confirms it.'), initial.cursor)
   const answer = final.records.find((record: any) => record.content?.response?.content === 'Project Cedar uses blue; the note confirms it.')
   assert.equal(answer.content.response.content, 'Project Cedar uses blue; the note confirms it.')
@@ -306,6 +322,7 @@ test('the personal assistant continues after SIGKILL with retained context, medi
   assert.equal(view.outcome, null)
   assert.deepEqual(view.limits, initialView.limits)
   assert.equal(view.calls.filter((call: any) => call.target.id === 'read_text_file').length, 1)
+  assert.equal(view.calls.filter((call: any) => call.target.id === 'get_machine').length, 3, 'One recorded overview precedes each new model decision')
   assert.equal(requests.length, 3)
   assert.deepEqual(failures, [])
   await second.request(`/executions/${encoded}/cancel`, {})
@@ -314,5 +331,5 @@ test('the personal assistant continues after SIGKILL with retained context, medi
   const events = w.recorded()
   assert.equal(events.filter(event => event.type === 'execution.started').length, 1)
   assert.equal(events.filter(event => event.type === 'execution.stepped' && event.consumeMessages?.includes('follow-up')).length, 1)
-  assert.equal(events.filter(event => event.type === 'call.dispatched').length, 4)
+  assert.equal(events.filter(event => event.type === 'call.dispatched').length, 7)
 })

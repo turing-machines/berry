@@ -180,6 +180,35 @@ test('incomplete discovery cannot delete a device, while observed removal invali
   assert.equal(race.status, 'refused'); assert.equal(race.stop, 'not-started')
 })
 
+test('supplier metadata retains failed initial discovery and periodic refresh updates the same inventory', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-device-observation-')), state = join(directory, 'state.json')
+  t.after(() => rm(directory, {recursive: true, force: true}))
+  await writeFile(state, JSON.stringify({sources: [{endpoint: ''}]}))
+  t.mock.timers.enable({apis: ['setInterval']})
+  const owner = new NativeAudioComponent('audio', configuration, new AudioHelper({command: process.execPath,
+    args: [fixture, 'complete', 'controlled-host'], files: [fixture], platform: process.platform, description: 'Controlled helper', sharing: 'shared'},
+    {...environment, BERRY_AUDIO_FIXTURE_STATE: state}))
+  t.after(() => owner.close())
+  const supplied = await owner.start(), failed = supplied.resourceObservation!
+  assert.deepEqual(supplied.resources, [])
+  assert.equal(failed.status, 'failed')
+  assert.equal(failed.complete, false)
+  await writeFile(state, '{}')
+  t.mock.timers.tick(60000)
+  await owner.discover(call().signal)
+  assert.equal(supplied.resources!.length, 2)
+  assert.equal(supplied.resourceObservation!.complete, true)
+  assert.equal(failed.complete, false, 'A successful scan never rewrites the failed observation')
+  await writeFile(state, JSON.stringify({sources: [], complete: false}))
+  t.mock.timers.tick(60000)
+  await owner.discover(call().signal)
+  assert.equal(supplied.resources!.length, 2)
+  assert.equal(supplied.resourceObservation!.complete, false)
+  await owner.close()
+  t.mock.timers.tick(60000)
+  assert.equal(supplied.resources!.length, 0, 'Shutdown cancels periodic discovery')
+})
+
 test('malformed inventories and lost or oversized capture replies never create replacement work', async t => {
   for (const mode of ['lost', 'overflow', 'bad-source', 'not-started-with-samples', 'drained-without-stop']) {
     const owner = await native(mode); t.after(() => owner.close())

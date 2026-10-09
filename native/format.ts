@@ -10,19 +10,19 @@ import {instructionTemplateContract} from './template.ts'
 // Field inventories are the same ones used by admission. The receiving native
 // implementation captures this text in the ordinary preparation environment.
 export function nativeFormat(): string {
-  return format(true, true, true, true, true)
+  return format(true, true, true, true, true, true)
 }
 
 // Additive session, code-conversation and funding requirements leave predecessor
 // contracts supported. Recognize complete predecessor text, never old fragments.
 // Other changes to this generated contract still require explicit validation.
 export function supportsNativeFormat(value: string): boolean {
-  return value === nativeFormat() || value === format(true, true, true, true) || value === format(true, true, true, false)
+  return value === nativeFormat() || value === format(true, true, true, true, true) || value === format(true, true, true, true) || value === format(true, true, true, false)
     || value === format(true, true, false, false)
     || value === format(true, false, false, false) || value === format(false, false, false, false)
 }
 
-function format(sessions: boolean, live: boolean, codeConversation: boolean, funding: boolean, catalog = false): string {
+function format(sessions: boolean, live: boolean, codeConversation: boolean, funding: boolean, catalog = false, machine = false): string {
   return `Berry native source contract
 
 Source: Markdown with strict YAML 1.2 between opening and closing --- lines,
@@ -148,7 +148,7 @@ loading never invokes a routine or widens permissions. env.* placeholders are
 rendered at preparation, separately from compiler references. Editing a source
 does not alter accepted preparations.
 
-${instructionTemplateContract}
+${instructionTemplateContract(machine)}
 
 Code execution
 Export default function(input, tools, context), optionally async. Return the actual

@@ -61,9 +61,16 @@ async function fixture(t: TestContext, initial: Store = new MemoryStore()) {
 }
 
 test('discovery and review remain inert; Add atomically selects existing owners and reopen publishes an ordinary agent', linux, async t => {
-  const f = await fixture(t), first = await f.owner.discovery.read(signal())
+  const f = await fixture(t), cached = await f.owner.discovery.snapshot(signal())
+  assert.equal(cached.observedAt, null)
+  assert.equal(cached.incomplete, true)
+  assert.equal(cached.scanning, false, 'Prompt reads must not initiate discovery')
+  const first = await f.owner.discovery.read(signal())
   assert.equal(first.scanning, true, 'The ordinary read initiates automatic discovery')
   const review = await f.review()
+  const observed = await f.owner.discovery.snapshot(signal())
+  assert.ok(observed.observedAt! > 0)
+  assert.equal(observed.scanning, false)
   assert.deepEqual(await f.trace(), [])
   assert.equal(f.owner.machine.selections.length, 0)
   const receipt = await f.add(review) as {agent: string}
@@ -113,6 +120,28 @@ test('discovery and review remain inert; Add atomically selects existing owners 
   assert.equal(new Agents(f.owner.machine, {limits: f.owner.assembly.limits}, clock).list().some(item => item.id === agent.id), false)
   assert.ok((await f.scan()).candidates.some(item => !item.installed), 'Removal does not reinstall a found executable')
   assert.equal((await f.trace()).filter(item => item.type === 'prompt').length, 2)
+})
+
+test('a failed refresh preserves the age of retained harness observations', linux, async t => {
+  const f = await fixture(t)
+  let at = 100, fail = false
+  const discovery = new HarnessDiscovery(f.owner.machine, f.owner.manager, f.owner.authority, {now: () => at, wait: clock.wait.bind(clock)},
+    join(f.root, 'workspace'), {}, async () => {
+      if (fail) throw new Error('Controlled discovery loss')
+      return {sources: [new LocalExecutableSource(join(f.root, 'workspace'), {PATH: join(f.home, '.local', 'bin')}, f.home)], unavailable: []}
+    })
+  t.after(() => discovery.close())
+  await discovery.send({action: 'refresh'}, signal())
+  const first = await discovery.snapshot(signal())
+  assert.equal(first.observedAt, 100)
+  assert.ok(first.candidates.length > 0)
+  at = 200; fail = true
+  await assert.rejects(discovery.send({action: 'refresh'}, signal()), /Controlled discovery loss/)
+  const stale = readHarnesses(await discovery.snapshot(signal()))
+  assert.equal(stale.observedAt, 100)
+  assert.equal(stale.attemptedAt, 200)
+  assert.equal(stale.incomplete, true)
+  assert.deepEqual(stale.candidates, first.candidates, 'Loss does not delete cached observations or make them newly observed')
 })
 
 test('changed native bytes and changed host authority invalidate an Add without partial selection', linux, async t => {

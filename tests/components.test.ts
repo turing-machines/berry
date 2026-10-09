@@ -37,7 +37,7 @@ test('component observations derive current resources without persisting an inve
   const directory = await mkdtemp(join(tmpdir(), 'berry-resource-observation-'))
   t.after(() => rm(directory, {recursive: true, force: true}))
   const declaration = join(directory, 'assembly.yaml')
-  await writeFile(declaration, stringify({capabilities: ['word-count'], packages: [{package: 'dynamic@1'}], entry: null, permissions: [],
+  await writeFile(declaration, stringify({capabilities: ['word-count', 'get_machine'], packages: [{package: 'dynamic@1'}], entry: null, permissions: ['get_machine'],
     limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}))
   const bytes = await buildAssembly(declaration)
   let current: Resource[] = []
@@ -53,6 +53,11 @@ test('component observations derive current resources without persisting an inve
   current = [new SuppliedResource('dynamic', 'connection', 'first-session', [{name: 'example.read', version: 1}, {name: 'example.read', version: 2}])]
   const connected = await read(), observed = connected.activation.bindings.find(item => item.id === 'dynamic')!
   assert.deepEqual(observed.resources, [{component: 'dynamic', id: 'connection', identity: 'first-session', interfaces: current[0]!.interfaces}])
+  const root = await machine.prepare(buildComposition([{path: 'inspect.md', content: '---\nname: inspect\ndescription: Inspect supplied resources\nlanguage: javascript\ntools: [get_machine]\n---\nexport default (_, tools) => tools.get_machine({select:["$.machine.resources.other"]})'}], 'inspect', [], ['get_machine']), ['get_machine'])
+  const id = await machine.invoke(root, 'inspect', {}, {calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 10000})
+  const projected = await machine.run(id)
+  assert.equal(projected.status, 'completed', JSON.stringify(projected))
+  assert.equal((projected.content as any).values['$.machine.resources.other'].items[0].identity, 'first-session', 'Ordinary readers and management share the supplying owner')
   assert.ok(!machine.targets.some(target => target.id === 'connection'), 'Observing a supplied object never creates a callable binding')
   current = []
   assert.deepEqual((await read()).activation.bindings.find(item => item.id === 'dynamic')!.resources, [])

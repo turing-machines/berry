@@ -40,10 +40,11 @@ export class HarnessDiscovery implements HostChannel {
   readonly #lifetime = new AbortController()
   #observed = new Map<string, Observed>()
   #unavailable: readonly string[] = []
-  #incomplete = false
+  #incomplete = true
+  #polling: Promise<void> | undefined
   #scanning: Promise<void> | undefined
-  #checked = false
-  #observedAt = 0
+  #observedAt: number | null = null
+  #attemptedAt: number | null = null
   constructor(machine: Machine, components: ComponentManager, authority: MachinePermissions, clock: Clock,
     workspace: string, environment: Readonly<Record<string, string>>, sources?: (signal: AbortSignal) => Promise<Sources>) {
     this.#machine = machine; this.#components = components; this.#authority = authority; this.#clock = clock
@@ -80,18 +81,23 @@ export class HarnessDiscovery implements HostChannel {
       }
       if (signal.aborted) {await Promise.allSettled(sources.map(source => source.close())); signal.throwIfAborted()}
       const previous = new Set([...this.#observed.values()].map(item => item.source))
-      this.#observed = next; this.#unavailable = failures; this.#incomplete = incomplete; this.#checked = true
+      this.#observed = next; this.#unavailable = failures; this.#incomplete = incomplete; this.#observedAt = this.#clock.now()
       await Promise.allSettled([...previous].map(source => source.close()))
-    })()
+    })().catch(error => {this.#unavailable = ['Discovery did not complete']; this.#incomplete = true; throw error})
+      .finally(() => {this.#attemptedAt = this.#clock.now(); if (this.#scanning === work) this.#scanning = undefined})
     this.#scanning = work
-    void work.catch(() => {this.#unavailable = ['Discovery did not complete']; this.#incomplete = true; this.#checked = true})
-      .finally(() => {this.#observedAt = this.#clock.now(); if (this.#scanning === work) this.#scanning = undefined})
     return work
   }
   async read(signal: AbortSignal): Promise<HarnessSnapshot> {
     signal.throwIfAborted()
-    if ((!this.#checked || this.#clock.now() - this.#observedAt >= 60000) && !this.#scanning) void this.#scan().catch(() => {})
-    return {contract: 'harnesses-v1', scanning: !!this.#scanning, incomplete: this.#incomplete, unavailable: this.#unavailable,
+    if ((this.#attemptedAt === null || this.#clock.now() - this.#attemptedAt >= 60000) && !this.#scanning) void this.#scan().catch(() => {})
+    return this.snapshot(signal)
+  }
+  // Cached observation is safe in a recorded prompt reader. Refresh belongs to
+  // this channel's lifetime and explicit management, never to template rendering.
+  async snapshot(signal: AbortSignal): Promise<HarnessSnapshot> {
+    signal.throwIfAborted()
+    return {contract: 'harnesses-v1', observedAt: this.#observedAt, attemptedAt: this.#attemptedAt, scanning: !!this.#scanning, incomplete: this.#incomplete, unavailable: this.#unavailable,
       candidates: await Promise.all([...this.#observed].map(async ([id, item]) => {
         const selected = this.#machine.selections.find(selection => selection.id === item.installation && selection.root)
         const saved = selected ? (await this.#components.read(item.component)).selection?.configuration as HarnessConfiguration | undefined : undefined
@@ -101,6 +107,14 @@ export class HarnessDiscovery implements HostChannel {
             changed: !!saved && (saved.runtime.candidate.id !== item.runtime.id || saved.bridge !== bridgeIdentity(item.profile)
               || packaged?.name === 'berry/harness-' + item.profile.id && ['1','2','3'].includes(packaged.version))} : {})}
       }))}
+  }
+  async open(): Promise<void> {
+    this.#polling ??= (async () => {
+      while (!this.#lifetime.signal.aborted) {
+        await this.#scan().catch(() => {})
+        await this.#clock.wait(60000, this.#lifetime.signal)
+      }
+    })().catch(() => {})
   }
   async #review(id: string, signal: AbortSignal, operation: 'add' | 'update' = 'add') {
     const held = this.#observed.get(id)
@@ -212,6 +226,7 @@ export class HarnessDiscovery implements HostChannel {
   }
   async close(): Promise<void> {
     this.#lifetime.abort()
+    await this.#polling
     await this.#scanning?.catch(() => {})
     await Promise.allSettled([...new Set([...this.#observed.values()].map(item => item.source))].map(source => source.close()))
     this.#observed.clear()

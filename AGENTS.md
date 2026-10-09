@@ -1,5 +1,50 @@
 # AGENTS.md
 
+Machine vocabulary and prompt correction (2026-10-09): Assistant, Agent Builder
+and Video Studio are agents, not applications. Application means classical
+software without an agentic component; a UI does not change that classification.
+The resource description uses `software.agents` for individual public declarations,
+with existing installation provenance; packages and libraries are not agents.
+The assistant uses `$.machine.summary`, a compact orientation capped at 4 KiB,
+and reads detailed sections only as needed. Do not inject the entire model/Tool
+catalog, internal routines, hashes or repeated Tool schemas into its prompt.
+See Templates for the version-2 reader contract. Earlier deployment evidence
+below describes its original artifact, not qualification of this correction.
+The correction candidate `7c92073043df2a90edd40374a7d6acd4ffb84b3d5cfcccf0c09a906206f40f56`
+passed isolated Windows reader and desktop checks; its summary measured 1,531
+bytes. Delivery timed out after ten minutes waiting for another live Windows UI
+evaluation's lease, before any user-machine mutation. The installed predecessor
+remains `b892d009d3fe0062b56aa23f9c7fa06a63b6f5b3b941b48f897a43779e562d02`.
+See `artifacts/machine-summary-2026-10-09/verified.json`; later delivery must retain
+the corrected reader and assistant prompt, and must not replace intervening work.
+
+Machine description follow-up (2026-10-09): `get_machine` projects existing
+owners for Native's `$.machine` templates; see Templates and Capability
+composition section 34. Metadata grants no operations; existing preparations
+and saved ceilings remain exact. Native audio and harness discovery own their
+bounded refresh, without another inventory. The first distribution
+`bf87fa31ee8cd57ee9cd3207d021d4df199dbb46b79fd64e2385aed47bc004f0`
+passed isolated feature/UI tests but failed live read-only preservation: a
+concurrent A2UI guide edit changed `show_ui` and made two old agents unavailable.
+State/configuration were preserved. The corrected isolated source restores the
+exact predecessor catalog guidance (also restored in main); its Windows witness
+checks the full old `show_ui` Target. The predecessor distribution is restored
+and all 178 original Targets, 28 models, settings and Usage match. The old
+Assistant execution had become terminal on the unavailable binding. Its error
+remains in History; ordinary Control continuation restored the same instance's
+retained program and permissions to waiting input, with zero calls or new Usage.
+The corrected artifact passed its isolated Windows UI journey. A concurrent
+Video Studio delivery installed `b892d009d3fe0062b56aa23f9c7fa06a63b6f5b3b941b48f897a43779e562d02`,
+including all fifteen qualified feature files byte-for-byte. Its exact cached
+runtime also passed both isolated machine-reader consumers and the predecessor
+UI Target check. All three retained conversations accept input with their old
+Targets and permissions; the separate Video Studio selection/ceiling changes
+were preserved. The older-artifact delivery guard correctly refused replacement.
+The feature's final root check had 1,772 passes, nine skips and six SIGSEGV file
+failures; both typechecks and the 493-file architecture check passed. See
+`artifacts/machine-description-2026-10-09/verified.json`; do not treat the first
+candidate as accepted or overwrite these records with an inferred success.
+
 Attachment input correction (2026-10-09): the shared composer accepts up to
 100 MiB total per message, including successive picks. Large files and videos
 use the existing authenticated Content file transfer; drafts and Port messages

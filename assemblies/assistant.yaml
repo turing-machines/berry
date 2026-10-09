@@ -60,6 +60,7 @@ permissions:
   - inspect_schedules
   - pause_schedule
   - get_context
+  - get_machine
   - get_state
   - set_state
   - openrouter-deepseek-v4.1-flash
@@ -160,6 +161,7 @@ capabilities:
   - inspect_schedules
   - pause_schedule
   - get_context
+  - get_machine
   - get_state
   - set_state
   - import_directory

@@ -34,6 +34,14 @@ has an explicit read-only refresh action. An empty cached list alone proves no
 complete scan; discovery receipts state completeness. Initial discovery is best
 effort, so a later explicit refresh can observe recovery.
 
+The same supplier also refreshes every 60 seconds while active. Its existing
+single-flight scan coalesces explicit and periodic requests. Shutdown cancels the
+timer and joins any original scan. `resourceObservation` retains scope, time,
+completeness and failed/unobserved status for management and prompt readers;
+those readers do not initiate discovery. Failed initial enumeration remains
+incomplete even with no supplied devices. This is polling, not an OS hotplug
+watch, and discovery still neither opens capture nor grants device use.
+
 Pass the exact returned reference into the separately granted capture operation:
 
 ```json
