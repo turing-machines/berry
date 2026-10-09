@@ -31,8 +31,9 @@ import {packageBundle} from '../../machine/package.ts'
 import {Agents} from '../../machine/agents.ts'
 import {address} from '../../machine/memory/value.ts'
 import {Api} from '../../clients/shared/api.ts'
+import {inspectConversationFeed} from '../journeys/conversation-feed.ts'
 
-export default scenario({id: 'acp-client-projection', version: '10', boundary: 'contract', modelMode: 'controlled', timeoutMs: 300000,
+export default scenario({id: 'acp-client-projection', version: '11', boundary: 'contract', modelMode: 'controlled', timeoutMs: 300000,
   evidenceBytes: 33554432,
   description: 'The shipped ACP composition and actual shared browser client project an independent protocol peer through normal account admission, streaming, reports, commands, loss and inert reload.',
   async run(context) {
@@ -285,6 +286,17 @@ export default scenario({id: 'acp-client-projection', version: '10', boundary: '
     await permission.getByRole('button',{name:'Send answers',exact:true}).click()
     await page.getByText('Permission: no',{exact:true}).waitFor()
     assert.deepEqual((await trace()).filter(item=>item.type==='permission').at(-1).outcome,{outcome:'selected',optionId:'no'})
+    await input.fill('permission');await page.getByRole('button',{name:'Send',exact:true}).click()
+    const reject=page.getByRole('button',{name:'Reject once: Do not write',exact:true,disabled:false})
+    await reject.waitFor()
+    const request=reject.locator('..').locator('..')
+    assert.ok(!(await request.innerText()).includes('"toolCallId"'), 'Operation JSON must start collapsed')
+    await request.getByRole('button',{name:'Details',exact:true}).click()
+    assert.ok((await request.innerText()).includes('"toolCallId"'), 'Complete original operation remains reviewable')
+    await request.getByRole('button',{name:'Details',exact:true}).click()
+    await reject.click()
+    await request.getByRole('button',{name:'Send answer',exact:true}).click()
+    await page.getByText('Permission: no',{exact:true}).last().waitFor()
     await input.fill('loss'); await page.getByRole('button', {name: 'Send', exact: true}).click()
     await page.getByText('Partial before loss', {exact: true}).waitFor()
     await page.getByText('The native turn could not be completed with confirmed continuity.', {exact: false}).waitFor()
@@ -298,19 +310,25 @@ export default scenario({id: 'acp-client-projection', version: '10', boundary: '
     await page.getByText('Partial before loss', {exact: true}).waitFor()
     assert.equal(await input.inputValue(), 'Keep the interrupted-session draft')
     assert.equal(await page.getByRole('button', {name: 'Send', exact: true}).isDisabled(), true)
-    assert.deepEqual((await trace()).filter(event => event.type === 'prompt').map(event => event.text), ['Attachment check', 'rich', 'form', 'link', 'file-edit', 'terminal-tail', 'berry-tool', 'berry-ui', 'Submitted from the native form', 'permission-large', 'loss'])
+    assert.deepEqual((await trace()).filter(event => event.type === 'prompt').map(event => event.text), ['Attachment check', 'rich', 'form', 'link', 'file-edit', 'terminal-tail', 'berry-tool', 'berry-ui', 'Submitted from the native form', 'permission-large', 'permission', 'loss'])
+    let history=await api.history(executionId,context.signal,{after:0})
+    const records=[...history.records],end=history.end
+    while(history.more){history=await api.history(executionId,context.signal,{after:history.cursor,before:end});records.push(...history.records)}
+    assert.equal(records.length,end)
+    await context.evidence.json('conversation-feed',await inspectConversationFeed(page,records))
     assert.equal(errors.length, 0)
     assert.equal((await trace()).filter(event=>event.type==='terminal-login').length,1,'History reload cannot repeat login')
     await context.evidence.json('result', {largePermission:true,catalogUI:true,hostOperations:true,nativeLogin:true,settings: true, attachments: true, interactions:true, formDraft:true, formConflict:true, linkConsent:true, streaming: true, reports: true, commandsEditOnly: true, draft: true, inertReload: true, partialLoss: true, narrow: true})
   },
-  graders: [{id: 'shared-conversation', version: '6', required: true, async assess(evidence) {
+  graders: [{id: 'shared-conversation', version: '7', required: true, async assess(evidence) {
+    const feed=await evidence.json<{answers:unknown[];windows:number}>('conversation-feed')
     const result = await evidence.json<Record<string, boolean>>('result'), errors = await evidence.json<string[]>('page-errors')
     const trace = await evidence.json<{type: string; text?: string; settings?: {currentValue: unknown}[]}[]>('native-trace')
     return {status: ['largePermission','catalogUI','hostOperations','nativeLogin','settings', 'attachments', 'interactions','formDraft','formConflict','linkConsent','streaming', 'reports', 'commandsEditOnly', 'draft', 'inertReload', 'partialLoss', 'narrow'].every(key => result[key])
-      && errors.length === 0 && JSON.stringify(trace.filter(event => event.type === 'prompt').map(event => event.text)) === '["Attachment check","rich","form","link","file-edit","terminal-tail","berry-tool","berry-ui","Submitted from the native form","permission-large","loss"]'
-      && trace.filter(event => event.type === 'configure').length === 25
+      && feed.answers.length===6 && feed.windows>0 && errors.length === 0 && JSON.stringify(trace.filter(event => event.type === 'prompt').map(event => event.text)) === '["Attachment check","rich","form","link","file-edit","terminal-tail","berry-tool","berry-ui","Submitted from the native form","permission-large","permission","loss"]'
+      && trace.filter(event => event.type === 'configure').length === 27
       && trace.filter(event => event.type === 'prompt').every(event => JSON.stringify(event.settings?.map(option => option.currentValue)) === '["careful",true]') ? 'pass' : 'fail',
     explanation: 'Actual ACP resource, shipped composition and shared web client against an independent line-protocol peer. No real model, installed CLI, packaged Windows or native mobile qualification.',
-    evidence: ['result', 'page-errors', 'native-trace', 'history.bundle', 'settings.png', 'streaming.png', 'narrow.png', 'narrow-settings.png', 'form.png','form-conflict.png','catalog-ui.png','client.png']}
+    evidence: ['result', 'page-errors', 'native-trace', 'history.bundle', 'settings.png', 'streaming.png', 'narrow.png', 'narrow-settings.png', 'form.png','form-conflict.png','catalog-ui.png','client.png','conversation-feed']}
   }}],
 })

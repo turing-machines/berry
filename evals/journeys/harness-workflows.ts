@@ -6,6 +6,7 @@ import {setTimeout as delay} from 'node:timers/promises'
 import type {DesktopSession} from '../windows/session.ts'
 import {allAgents} from '../../tests/fixtures/client-navigation.ts'
 import {readHarnesses} from '../../server/harnesses.ts'
+import {inspectConversationFeed} from './conversation-feed.ts'
 
 export default async function run(session: DesktopSession, input: {title: string; location: string; executable: string; catalog?: string}) {
   assert.ok(['Codex', 'Claude Code'].includes(input.title) && typeof input.location === 'string' && typeof input.executable === 'string')
@@ -65,11 +66,11 @@ export default async function run(session: DesktopSession, input: {title: string
     const extended=session.page.getByTestId('interaction-request').filter({has:choices})
     const detailed=await extended.count()>0
     const form = detailed ? extended : choices.first().locator('..').locator('..')
-    if(detailed){
-      const details=form.getByRole('button',{name:'Details',exact:true})
+    const details=form.getByRole('button',{name:'Details',exact:true})
+    if(await details.count()){
       if(await details.getAttribute('aria-expanded')!=='true')await details.click()
     }
-    const question = detailed ? await form.innerText() : await form.getByText(/^Native harness permission \(one operation only\):/).innerText()
+    const question = await form.innerText()
     assert.ok(question.includes(scope) || uiPhase && question.includes('load') && catalogAddresses.some(address=>question.includes(address)),
       'An unexpected native operation must not be automatically authorized')
     await session.evidence.json('permission-' + permissionCount, {question})
@@ -166,6 +167,8 @@ export default async function run(session: DesktopSession, input: {title: string
   const form = session.page.frameLocator('iframe[title=' + JSON.stringify(scope) + ']')
   await session.expect(form.getByLabel('Note',{exact:true})).toBeEditable()
   await session.page.reload()
+  await allAgents(session.page)
+  await session.page.getByRole('button', {name: `Open ${input.title}`, exact: true}).click()
   // The main shell opens Home on reload. Return through the ordinary catalog;
   // reopening a retained instance must not republish its interface or prompt.
   await allAgents(session.page)
@@ -217,6 +220,9 @@ export default async function run(session: DesktopSession, input: {title: string
     callsBeforeContinuation, 'The original execution retains its own native calls')
   await session.evidence.json('cancel-continuation', {instance: await current(), continuedText, callsBeforeContinuation})
   const account = await session.api.resource('account', session.signal) as {phase: string}
+  await session.page.reload()
+  await session.page.getByRole('textbox', {name: 'Message', exact: true}).waitFor()
+  await session.evidence.json('conversation-feed', await inspectConversationFeed(session.page, await session.historyRecords(instance)))
   await session.evidence.json('result', {fileWork: true, continued: true, attachmentChecked: true, attachmentAccepted, cancelled: true, lateEffectAbsent: true, uncertainContinuationRefused: true, accountRetained: account.phase === 'connected'})
   await session.evidence.save('after.png', await session.page.screenshot(), 'image/png')
 }

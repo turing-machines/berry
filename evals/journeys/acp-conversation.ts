@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import type {DesktopSession} from '../windows/session.ts'
 import {allAgents} from '../../tests/fixtures/client-navigation.ts'
+import {inspectConversationFeed} from './conversation-feed.ts'
 
 export default async function run(session: DesktopSession) {
   const {page, expect} = session
@@ -83,6 +84,11 @@ export default async function run(session: DesktopSession) {
   await session.evidence.json('result', {sameInstance: instances[0]!.id === instance.id, restoredDraft: true, blocked: true, form:true, catalogUI:true, a2ui:true, largePermission:true})
   await session.evidence.json('conversation', await session.api.history(instance.id, session.signal))
   await session.evidence.save('after.png', await page.screenshot(), 'image/png')
+  await page.reload()
+  await open()
+  await session.evidence.json('conversation-feed', await inspectConversationFeed(page, await session.historyRecords(instance.id)))
+  const latest=page.getByRole('button',{name:'Latest messages',exact:true})
+  if(await latest.count())await latest.click()
   await page.getByRole('button', {name: 'Continue in a new conversation', exact: true}).click()
   await send('Fresh task', 'Reply 1: Fresh task')
   const fresh = (await session.api.instances(session.signal)).filter(item => item.name === 'conversation')

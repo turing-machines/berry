@@ -6,7 +6,7 @@ import type {Api} from '../../../shared/api.ts'
 import {metrics, useTheme} from '../theme.tsx'
 import {setStringAsync} from '../platform/clipboard.ts'
 import {readingAnchor, readingLayout, readingEnd, useReadingGesture} from '../platform/reading'
-import {readContent} from '../../../../machine/ports/content.ts'
+import {messageContent} from '../message-content.ts'
 import {Composer} from './composer.tsx'
 import {Message} from './message.tsx'
 import {Progress} from './progress.tsx'
@@ -39,17 +39,15 @@ const day = (at: number) => new Date(at).toLocaleDateString(undefined, {year: 'n
 function MessageActions({message}: {message: MessageView}) {
   const {color} = useTheme(), [result, setResult] = useState('')
   if (message.role === 'progress' || message.role === 'activity') return null
+  const {text} = messageContent(message.content, message.role === 'user')
   const copy = async () => {
     try {
-      const parts = readContent(message.content)?.parts
-      const text = parts ? parts.flatMap(part => 'text' in part ? [part.text] : []).join('\n')
-        : typeof message.content === 'string' ? message.content : JSON.stringify(message.content, null, 2)
       setResult(await setStringAsync(text) ? 'Copied' : 'Select the message to copy it.')
     } catch {setResult('Could not copy. Select the message to copy it.')}
   }
   return <View style={{flexDirection: 'row', justifyContent: message.role === 'user' ? 'flex-end' : 'flex-start', alignItems: 'center', gap: 3}}>
     <Text style={{fontSize: 11, color: color.muted}}>{new Date(message.at).toLocaleTimeString(undefined, {hour: '2-digit', minute: '2-digit'})}</Text>
-    <Button label="Copy message" compact icon="copy-outline" onPress={() => {void copy()}} />
+    {!!text && <Button label="Copy message" compact icon="copy-outline" onPress={() => {void copy()}} />}
     {!!result && <Text accessibilityLiveRegion="polite" style={{fontSize: 11, color: color.secondary}}>{result}</Text>}
   </View>
 }
