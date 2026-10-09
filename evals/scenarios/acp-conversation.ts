@@ -72,7 +72,7 @@ export default scenario({id: 'acp-conversation', version: '9', boundary: 'deskto
       const trace = (await readFile(join(home, 'native.log'), 'utf8')).trim().split('\n').map(line => JSON.parse(line))
       await context.evidence.json('native-trace', trace)
     })
-    await desktop.run('evals/journeys/acp-conversation.ts', {}, {url: await host.listen(), token})
+    await desktop.run('evals/journeys/acp-conversation.ts', {}, {url: await host.listen(), token, sameHost:true})
   },
   graders: [trajectoryGrader('desktop/history.bundle'), {id: 'native-continuity', version: '4', required: true, async assess(evidence) {
     const result = await evidence.json<{sameInstance: boolean; restoredDraft: boolean; blocked: boolean; form: boolean; catalogUI: boolean}>('desktop/result')
