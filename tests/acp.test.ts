@@ -473,6 +473,22 @@ test('explicit configuration survives process-local native settings; changed dec
   assert.equal((await f.trace()).filter(item => item.type === 'prompt').length, 1)
 })
 
+test('text attachments preserve Unicode and use ACP text resources; invalid encodings cannot become a partial prompt', () => {
+  const text = '\ufeffBerry café 🍓\r\nSecond line\r\n', raw = Buffer.from(text).toString('base64')
+  const capabilities = {promptCapabilities: {embeddedContext: true}}
+  for (const mediaType of ['text/plain', 'text/markdown; charset=UTF-8', 'application/json', 'application/example+json', 'application/xml']) {
+    const result = sessionPrompt({parts: [{mediaType, raw, filename:'note.txt'}]}, capabilities)[0]!
+    assert.equal(result.type, 'resource')
+    if (result.type !== 'resource') throw new Error('Missing embedded resource')
+    assert.equal('text' in result.resource ? result.resource.text : undefined, text)
+    assert.equal('blob' in result.resource, false)
+    assert.equal(result.resource.mimeType, mediaType)
+  }
+  for (const part of [{mediaType:'text/plain',raw:'/w=='}, {mediaType:'text/plain; charset=iso-8859-1',raw},
+    {mediaType:'text/plain; charset=us-ascii',raw}])
+    assert.throws(() => sessionPrompt({parts:[{text:'Never send without the attachment'},part]},capabilities), /Nothing was sent/)
+})
+
 test('session content validates exact envelopes, MIME, HTTPS references and finite aggregate input before dispatch', () => {
   for (const content of ['', {parts: []}, {parts: [{mediaType: 'image/png', raw: 'not canonical'}]},
     {parts: [{mediaType: 'text/plain', url: 'file:///private'}]}, {parts: [{mediaType: 'text/plain', url: 'https://user:secret@example.test'}]},

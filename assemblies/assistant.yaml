@@ -140,6 +140,9 @@ capabilities:
   - ui_action
   - submit_user_input
   - request_user_input
+  - submit_user_interaction
+  - request_user_interaction
+  - request_user_terminal
   - show_ui
   - unpublish_ui
   - get_instance_context

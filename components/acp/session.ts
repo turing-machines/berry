@@ -68,14 +68,28 @@ export function sessionPrompt(content: Json, capabilities: AgentCapabilities): C
   return promptParts(content).map(part => {
     if ('text' in part) return {type: 'text', text: part.text}
     if ('url' in part) return {type: 'resource_link', uri: part.url, name: part.filename ?? 'Attachment', mimeType: part.mediaType}
-    const kind = new MediaType(part.mediaType).type
+    const media = new MediaType(part.mediaType), kind = media.type
     if (kind === 'image' || kind === 'audio') {
       if (!capabilities.promptCapabilities?.[kind]) throw new Error(`This agent does not accept ${kind} attachments. Nothing was sent.`)
       return {type: kind, data: part.raw, mimeType: part.mediaType}
     }
     if (!capabilities.promptCapabilities?.embeddedContext) throw new Error('This agent does not accept embedded files. Nothing was sent.')
-    return {type: 'resource', resource: {uri: 'urn:berry:attachment:' + address({mediaType: part.mediaType, raw: part.raw}).slice(7),
-      mimeType: part.mediaType, blob: part.raw}}
+    const resource = {uri: 'urn:berry:attachment:' + address({mediaType: part.mediaType, raw: part.raw}).slice(7), mimeType: part.mediaType}
+    // ACP distinguishes text resources from opaque bytes. Preserve the exact
+    // admitted Unicode, including BOM/CRLF; never substitute invalid sequences.
+    if (kind === 'text' || media.subtype === 'json' || media.subtype.endsWith('+json')
+      || media.subtype === 'xml' || media.subtype.endsWith('+xml') || media.essence === 'application/yaml') {
+      const charset = media.parameters.charset?.toLowerCase()
+      if (charset && !['utf-8', 'utf8', 'us-ascii'].includes(charset))
+        throw new Error('Text attachments require UTF-8 or US-ASCII encoding. Nothing was sent.')
+      const bytes = Buffer.from(part.raw, 'base64')
+      if (charset === 'us-ascii' && bytes.some(byte => byte > 127)) throw new Error('The attachment is not valid US-ASCII. Nothing was sent.')
+      let text: string
+      try {text = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(bytes)}
+      catch {throw new Error('The attachment is not valid UTF-8 text. Nothing was sent.')}
+      return {type: 'resource', resource: {...resource, text}}
+    }
+    return {type: 'resource', resource: {...resource, blob: part.raw}}
   })
 }
 

@@ -4,6 +4,7 @@ import {mkdtemp, mkdir, writeFile, readFile, rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
+import {parse} from 'yaml'
 import {LocalExecutableSource} from '../adapters/discovery/locations.ts'
 import {HarnessDiscovery} from '../composition/harnesses.ts'
 import {HostComponents} from '../composition/components.ts'
@@ -26,7 +27,8 @@ async function fixture(t: TestContext, initial: Store = new MemoryStore()) {
   const command = join(bin, 'opencode'), state = join(root, 'machine.sqlite')
   await writeFile(command, '#!' + process.execPath + '\n' + await readFile(new URL('./fixtures/acp-peer.mjs', import.meta.url), 'utf8'), {mode: 0o700})
   const declaration = join(root, 'assembly.yaml')
-  await writeFile(declaration, 'packages: [{package: berry/local-computer@2}]\ncapabilities: [read_call, send_call, cancel_call, request_user_input, request_user_interaction, request_user_terminal, unpublish_ui]\nentry: null\npermissions: []\nlimits: {calls: 256, steps: 2048, concurrency: 4, timeout: 60000}\n')
+  const desktop = parse(await readFile(new URL('../assemblies/assistant.yaml', import.meta.url), 'utf8')) as {capabilities: string[]}
+  await writeFile(declaration, 'packages: [{package: berry/local-computer@2}]\ncapabilities: ' + JSON.stringify(desktop.capabilities) + '\nentry: null\npermissions: []\nlimits: {calls: 256, steps: 2048, concurrency: 4, timeout: 60000}\n')
   const bytes = await buildAssembly(declaration), configuration = assemblyConfiguration(bytes)
   let store = initial
   const open = async () => {
