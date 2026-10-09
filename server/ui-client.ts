@@ -47,6 +47,10 @@ export const uiClient = uiContext + `;(() => {
     parent.postMessage({protocol: 'berry.ui/1', command}, '*', [channel.port2]);
   });
   window.berryUI = Object.freeze({
+    fileURL: (interactionId, root) => {
+      if (!/^ui:[a-f0-9]{64}$/.test(interactionId) || !/^sha256:[a-f0-9]{64}$/.test(root)) throw Error('Invalid UI output file');
+      return new URL('files/' + encodeURIComponent(interactionId) + '/' + encodeURIComponent(root), location.href).href;
+    },
     readDraft: name => send({operation: 'read_draft', name}),
     writeDraft: (name, version, value) => send({operation: 'write_draft', name, version, value}),
     interactions: (after = '') => send({operation: 'interactions', after}),

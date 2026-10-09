@@ -10,12 +10,15 @@ import {isObject} from '../utils/object.ts'
 import {retainCloudAccount} from './cloud-account.ts'
 import {ProcessOwners} from '../components/computer/owner.ts'
 import {HostComputerResource} from '../components/computer/host-resource.ts'
+import {Installations} from '../machine/installations.ts'
+import {Bindings} from '../machine/control/bindings.ts'
 
 export type ResetState = Omit<StateWrite, 'version'>
+type RetainedSetup = Readonly<{entries: readonly ResetState[]; values?: readonly Json[]}>
 type Request = {machineId: string; generation: number; retained?: {generation: number; entries: ResetState[]; values: Json[]}}
 
 /** Reset activity and workspace data without undoing the person's machine setup. */
-export async function retainMachineSetup(state: State): Promise<readonly ResetState[]> {
+export async function retainMachineSetup(state: State, history: History): Promise<RetainedSetup> {
   const entries = new Map((await retainCloudAccount(state)).map(entry => [encode([entry.namespace, entry.key]), entry]))
   for (const namespace of ['machine.components', 'machine.component-packages', 'machine.permissions',
     'machine.secrets', 'machine.secret-references', credentialImports]) {
@@ -42,20 +45,23 @@ export async function retainMachineSetup(state: State): Promise<readonly ResetSt
     entries.set(encode(['machine.configuration', 'source']), {namespace: 'machine.configuration', key: 'source', value: source.value})
     // Retain the source's migration boundary too. Without it, an already
     // reviewed technical entry could be mistaken for a pre-contract agent
-    // after reset. Selected/accepted behavioral installations remain erased.
+    // after reset. Current package selections are retained by Installations.
     const migration = await state.get('machine.migrations', 'agent-manifests')
     if (migration.version) entries.set(encode(['machine.migrations', 'agent-manifests']),
       {namespace: 'machine.migrations', key: 'agent-manifests', value: migration.value})
   }
-  return [...entries.values()]
+  // Read the same configuration owner used at ordinary opening, without binding
+  // implementations or starting agents. No reset-only agent list is introduced.
+  const installations = await (await Installations.open(history, new Bindings([]), state)).retainConfiguration()
+  return {entries: [...entries.values(), ...installations.entries], values: installations.values}
 }
 
 // Only a dedicated desktop machine directory is owned here. A server's arbitrary
 // project workspace is never implicitly granted to this destructive operation.
 export class Reset {
   readonly #directory: string
-  readonly #retain: (state: State) => Promise<readonly ResetState[]>
-  constructor(directory: string, retain: (state: State) => Promise<readonly ResetState[]> = async () => []) {
+  readonly #retain: (state: State, history: History) => Promise<RetainedSetup>
+  constructor(directory: string, retain: (state: State, history: History) => Promise<RetainedSetup> = async () => ({entries: []})) {
     this.#directory = directory; this.#retain = retain
   }
   get pending(): boolean { return existsSync(join(this.#directory, 'reset-pending.json')) }
@@ -81,13 +87,14 @@ export class Reset {
       if (history.generation === request.generation) {
         if (request.retained && request.retained.generation !== history.revision) throw new Error('History changed after reset preparation')
         if (!request.retained) {
-          const entries = [...await this.#retain(new State(history))], values = new Map<string, Json>()
+          const retained = await this.#retain(new State(history), history), entries = [...retained.entries], values = new Map<string, Json>()
           const visit = async (ref: string) => {
             if (values.has(ref)) return
             const value = await history.value(ref); values.set(ref, value)
             for (const child of references(value)) await visit(child)
           }
           for (const entry of entries) for (const ref of references(entry.value)) await visit(ref)
+          for (const value of retained.values ?? []) await visit(address(value))
           request.retained = {generation: history.revision, entries, values: [...values.values()]}
           writeFileSync(file + '.tmp', JSON.stringify(request), {mode: 0o600, flush: true})
           renameSync(file + '.tmp', file)

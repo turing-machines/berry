@@ -8,6 +8,8 @@ import { validateBase64 } from '../../utils/base64.ts'
 export type Part = Readonly<{ text: string }>
   | Readonly<{ mediaType: string; raw: string; filename?: string }>
   | Readonly<{ mediaType: string; url: string; filename?: string }>
+  | RetainedPart
+export type RetainedPart = Readonly<{mediaType: string; file: Readonly<{$ref: string}>; bytes: number; filename: string}>
 export type Content = Readonly<{ parts: readonly Part[] }>
 
 export function readContent(value: Json | undefined): Content | undefined {
@@ -20,6 +22,14 @@ export function readContent(value: Json | undefined): Content | undefined {
     if (!isObject(part)) throw new Error(`Invalid content part at ${path}: expected {text} or {mediaType, raw|url, filename?}`)
     if ('text' in part) {
       if (!hasKeys(part, ['text']) || typeof part.text !== 'string') throw new Error(`Invalid text part at ${path}: expected only {text: string}`)
+      continue
+    }
+    if ('file' in part) {
+      if (!hasKeys(part, ['mediaType', 'file', 'bytes', 'filename']) || !isObject(part.file)
+        || !hasKeys(part.file, ['$ref']) || typeof part.file.$ref !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(part.file.$ref)
+        || !Number.isSafeInteger(part.bytes) || (part.bytes as number) < 0
+        || typeof part.filename !== 'string' || !part.filename.trim()) throw new Error(`Invalid retained file part at ${path}`)
+      new MediaType(part.mediaType, `${path}.mediaType`)
       continue
     }
     if (Object.keys(part).some(key => !['mediaType', 'raw', 'url', 'filename'].includes(key))

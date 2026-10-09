@@ -1,5 +1,46 @@
 # AGENTS.md
 
+Attachment input correction (2026-10-09): the shared composer accepts up to
+100 MiB total per message, including successive picks. Large files and videos
+use the existing authenticated Content file transfer; drafts and Port messages
+retain only explicit file references. Small inline media keeps its earlier
+provider path. A retained file descriptor is not a model observation: readers
+and media operations still require ordinary granted Tools. Do not inflate the
+JSON/Port allowance, put video base64 in client preferences, add a blob registry,
+or replay an uncertain upload. The isolated Windows 100 MiB MP4 journey passed
+draft reload, sending, playback, digest-equal export and cumulative-limit refusal.
+Artifact `8510be39ab8ca2b0b8746247bda0b643a0410851902963910702576954d5d04a`
+was delivered to `C:\Berry`, preserving machine configuration, instances and
+Usage. See `artifacts/attachments-100mib/verified.json`, Clients and Media.
+The direct-machine witness does not qualify the separately owned Cloud relay's
+8 MiB profile. The full check had 1,784 passes, two failures and seven skips;
+the affected files passed separately. Do not describe that run as fully green.
+
+Instance interface restoration (2026-10-09): declared graphical offers belong to
+the exact instance and are available before its first message. Existing Views
+retains dock visibility and exact offer/service choice; Surfaces retains current
+documents and drafts, while instance State owns application data. No agent-name
+branches or new UI registry. `access.files: output` explicitly delegates only
+retained file references returned by a completed action to its current mount;
+file reads cannot dispatch/retry work. Video Studio uses this contract with a
+packaged default view and finite State reader, without a new viewer service.
+Read UI Presentation for the authority, refresh allowance and persistence bounds.
+The qualified artifact `e32943cccf4b1c59e1b667c6faaf0daf2e4102fe99dfd9217ab8065bf93e4b60`
+was delivered to `C:\Berry`; see `artifacts/instance-interface/verified.json`.
+Later deliveries must retain these shared client/backend changes. Existing
+instances keep their original declarations; updating a selected package does not
+rewrite them. The new Video Studio instance uses its newly selected preparation.
+
+Reset configuration correction (2026-10-09): the user requires the current machine
+configuration as SSOT, including selected behavioral packages. Reset retains
+Installations selections, removal tombstones, pending permissions/connections,
+exact selected preparations and their captured implementation inputs through the
+existing Reset intent and State/History owners. It erases executions, project data
+and unselected preparations. Initial assembly defaults cannot replace selections
+or resurrect removed agents. Catalog presence alone does not prove reset acceptance:
+test the configured agent's availability and editable fresh conversation in the
+packaged client. See docs/RESET.md; do not add a Video Studio reset exception.
+
 Resource scheduling correction (2026-10-08): the user removed the two-core
 limit and blanket serialization of independent work when WSL has capacity.
 Inspect the current CPU allocation, available memory and load; use the existing
@@ -364,11 +405,36 @@ The same Gemini use owns at most eight asynchronous retention segments plus its
 current chunk, with a ten-second admission deadline including queue wait;
 capture never awaits storage. The first long controlled trial
 failed on an original source gap and remains retained. Short real-provider and
-controlled continuation witnesses passed; full-duration and physical acceptance
-are separate gates recorded in Capability composition section 28. The optional
+controlled continuation witnesses passed. The repeated real duration witness
+retained all 180,000 contiguous input packets and three replies across its full
+30-minute allowance, with joined cleanup and covered unknown cost. It observed
+no GoAway, so real-provider replacement remains unobserved. The packaged Windows
+Voice Call journey passed synthetic Start/Connect/reply/End. Physical acceptance
+is recorded separately in Capability composition section 28. The optional
 `bundles/gemini-call` keeps prompt/settings/tools in frontmatter and changes no
 default installation or saved permission ceiling. Read its README, Model Catalog
 and Streams before extending this profile.
+
+Physical playout correction (2026-10-07): the participant reported clicks on the
+first physical Gemini call. WebRTC revision 7 uses monotonic output deadlines and
+bounded transport credits; AudioAttachment no longer has a second pacing timer.
+A queued renderer rechecks generation after readiness, and local queue release
+is not remote hearing. The independent Windows waveform witness detected an
+8-second tone stretched to 12.31 seconds before correction. The participant
+confirmed clean sound after correction, but that call separately failed because
+provider speech overflowed the five-second ring. Gemini revision 6 changes only
+`conversation` to the already admitted complete-response allowance: 1,048,576
+PCM16 samples (2 MiB); all four predecessor descriptors remain exact. Larger
+capacity does not defer playback or relax the native 80 ms lead, response, budget,
+lifetime or overflow limits. An immediate eight-second burst passed waveform
+grading; a longer real-Gemini Windows call reached 291,840 queued samples and
+completed with covered unknown cost. Preserve the failed original trials and
+separate acoustic, session-completion, duration and WAN observations. See the
+physical playout record in Capability composition section 28. The corrected
+artifact was delivered to `C:\Berry`; read-only runtime inspection and hashes
+preserved the machine database and sealed custody through the differential copy.
+The combined check results passed 1,491 tests with five skips after isolated
+evaluator setup repairs; the original failed full run remains recorded.
 
 Finite agent launch (2026-10-07): a public finite agent whose exact prepared
 input contract accepts an empty invocation exposes Start through the existing
@@ -380,7 +446,112 @@ action. Normal credential intake now includes the component-declared Gemini
 environment names; this does not bypass custody, repeat imports or alter reset's
 omission of environment credentials. Read Clients and the Gemini call README.
 
+Staging TURN follow-up (2026-10-07): the user explicitly authorized SSH deployment
+on the existing staging host, superseding the earlier local-only relay selection.
+`deploy/turn/README.md` owns the separate relay's deployment, custody and CI handoff;
+legacy infrastructure keeps its existing owners. WebRTC revision 8 shares bounded
+candidate gathering between native and browser owners. After seven seconds, a
+nonempty observed candidate set may be published once while other interfaces are
+pending; `offeredIce` retains that distinction. Empty sets and cancellation refuse.
+No later candidate delivery, reconnection or Target alias follows. Read Streams
+and the staging acceptance record in Capability composition before extending it.
+The external evaluator requires actual nominated public relay candidates; its
+negative credential check must first observe a valid native offer and browser
+answer creation. A STUN listener or TLS handshake alone does not qualify media.
+
+Native TURN issuance follow-up (2026-10-07): WebRTC revision 9 accepts an explicit
+native `iceServers[].issuer` reference, mutually exclusive with username/password
+settings. Secrets authorizes `webrtc-issuer:<installation>` independently of
+`webrtc:<installation>` passwords and `webrtc-client:<installation>` issuance.
+The Resource derives fresh bounded credentials before each native opening;
+there is no saved expiring password, renewal manager or reopened use. Its new
+implementation Target requires ordinary component review. The external duration
+witness retains the actual transport-selected candidate pair, its original state
+and periodic RTP counters; a transient ICE-check state is not a new route.
+Staging health checks use existing systemd ownership and publish bounded status,
+without selecting an external alert recipient. The pinned native library's TLS
+trust store remains separate from Node and needs a qualified Linux/Windows source
+rebuild; see `components/webrtc/native-windows.md` and the staging runbook.
+
+Transient browser ICE follow-up (2026-10-07): BrowserAudio retains its original
+peer for at most five seconds after `disconnected`, with visible interruption
+and a monotonic deadline that repeated events cannot extend. Recovery preserves
+mute and never repeats capture, signaling or the composition's connected command.
+Terminal states, expiry and explicit exits still release; no late event revives
+the use. Read Streams for the boundary. The real thirty-minute staging Gemini
+trial completed provider work but failed strict WAN stability on two disconnected
+observations; preserve that result. The separate actual-client duration witness
+retains a bounded event trace to grade same-peer recovery, not gap-free sound.
+The final client-duration attempt ended around twelve minutes on the active VPN
+route; thirty-minute WAN acceptance remains open. The corrected Windows artifact
+was rebased on the concurrent resource-access delivery, passed 1,517 tests and
+isolated packaged audio, and was delivered with user state unchanged. Read the
+Native TURN issuance record in Capability composition and `deploy/turn/README.md`
+for exact artifacts and remaining release gates before repeating network trials.
+
+Linux native TURN TLS candidate (2026-10-07): `components/webrtc/native-build`
+pins the source build and reviewed Mozilla roots without relaxing TLS or hostname
+verification. Its exact Linux candidate passed public TLS and trust refusals,
+actual client TLS/UDP/TCP, local relay loss and controlled Gemini attachment.
+The recipe, original failing prebuild and sealed witnesses are recorded in
+Capability composition's Linux native TLS candidate section. It remains an
+isolated artifact, not an admitted runtime replacement. Preserve exact candidate
+identity in evaluation; never hot-replace the shared dependency or alias its
+predecessor Target. Windows source/loader/packaged qualification and ordinary
+rollout remain open. The user confirmed only the current network route is
+available; no independent thirty-minute WAN acceptance or VPN change is implied.
+
+Windows native TURN TLS candidate (2026-10-07): the separate source build now
+passes native public TLS/trust refusals, packaged TLS/UDP/TCP media and independently
+decoded local/TLS streaming playout. Its exact hash, private SDK/compiler recipe,
+MSVC-layout patch, original failing prebuild control and sealed evidence are in
+the Windows candidate record in Capability composition and
+`components/webrtc/native-build/README.md`. Both candidate receipts still say
+`acceptedForRuntime: false`; the ordinary native identities and user's installed
+application were not changed. Stage reviewed bytes under a distinct native
+identity and ordinary component review; never send this artifact through the old
+PE-backport function, alias predecessor Targets or relax certificate verification.
+The active VPN remains the only available route. CI/alert wiring and ordinary
+artifact/custody rollout remain separate release gates in `deploy/turn/README.md`.
+The new Linux-candidate actual-client thirty-minute TLS witness passed the
+same-peer recovery/lifecycle grade on that route, but retained 27 disconnected
+intervals (longest 3,630.7 ms). Preserve those observations; this is neither
+gap-free sound nor an independent-route or Windows-duration acceptance.
+The subsequent desktop transport review distinguishes Electron's embedded client
+engine from the current Node-side addon. Gemini uses WSS/PCM; a local PCM bridge
+to existing AudioIO is a proposal, not delivered behavior. See Capability
+composition's desktop engine review before treating this native build as a
+requirement for every machine or moving model/session ownership into the client.
+
 ## Persistent language rule
+
+Resource placement follow-up (2026-10-07): consumer location, backing-subject
+placement, transport, lifecycle ownership and permission remain independent.
+Read Resources' consumer/access contract and Capability composition section 31.
+Model-server and TEI access retains the complete configured gateway mount; root
+URLs preserve their earlier identities. Docker selects its context endpoint once
+per live owner and carries it into attached CLI processes and sandbox workers.
+Container State receipts retain that route; changed or missing predecessor
+routes refuse before object adoption or cleanup. Never reconstruct earlier route
+evidence from today's context or add local/cloud Resource subclasses.
+The common check passed 1,514 tests with five skips. The isolated Windows smoke
+passed after updating its controlled account setup and Agents navigation; the
+manifest-pinned distribution was delivered differentially to `C:\Berry`.
+Read-only restart inspection retained machine identity, generation, History
+revision, both agent selections, three instances and credential custody.
+
+Finite embeddings follow-up (2026-10-07): EmbeddingResource is a finite model
+specialization; Component and ModelResource roots remain unchanged. The optional
+`berry/tei@1` component borrows a configured Hugging Face TEI endpoint through the
+official OpenAI SDK with explicit float output, zero retries and selected custody.
+Model declarations belong to saved installation configuration. A required vector
+space is distinct from endpoint/account identity; matching dimensions do not
+permit reuse of an incompatible index. Preserve raw observations and uncertain
+dispatches through existing ModelCatalog, Control, History and Usage. `/info`
+preflight does not attest hidden pipeline settings or atomically pin the next
+request. Read components/tei/README.md, Model Catalog's finite embeddings contract
+and Capability composition section 30 before extending this profile. Controlled
+evidence does not qualify a live model, persistent index or production deployment.
 
 Mandatory client sign-in (2026-10-06): the user explicitly superseded optional
 account navigation. Before a verified human session, the shared client shows only
@@ -2668,6 +2839,23 @@ this rule on 2026-09-24.
 
 ## Architecture practice
 
+Media ownership correction (2026-10-09): Video Studio consumes independently
+installed implementations through the existing preparation `connections` map.
+`components/gemini-media` owns SDK requests and original provider jobs in scoped
+State, with shared ModelCredential/Secrets and Usage; it requires no Computer,
+workspace, FFmpeg or viewer. `components/ffmpeg` borrows the selected Computer
+ProcessResource and explicitly qualified host Workspace; it needs no provider
+credential. The separate acquired Video Studio review package borrows Content
+and contributes only a Services driver. Story, timeline, async continuation and
+revision policy stay in native routines/instance State. These are ordinary
+Component implementations, not new platform entities or a new media registry,
+scheduler, grant store or ModelCatalog. Current source no longer builds the
+combined package. Preserve the user's exact previously acquired bytes, accepted
+Targets and preparations; do not alias them to these new Tool names or infer
+permission/secret-reference migration. The code-only predecessor fixture pins
+the actual delivered package. Read Capability composition section 33 and both
+component READMEs for evidence and locality/quality limits.
+
 User decision (2026-09-25): do not reinvent existing mechanisms. Provider
 adapters must use vendor-maintained libraries when available rather than hand-written
 HTTP clients or reimplementations of their protocols. Keep those SDKs inside
@@ -3120,3 +3308,70 @@ advanced-action instructions live in `bundles/ui/` and are read through explicit
 references only when needed. Do not turn a request for UI examples into a
 protocol/source-code reference manual. Reproduce the user's actual short phrase
 when validating routing; a more constrained notes request does not cover it.
+
+Cloud-first Live direction (2026-10-07): the user prioritized account-funded
+Gemini for ordinary users; BYOK expansion and the proposed local desktop PCM
+optimization are deferred. Local and hosted machine placement remain independent
+of funding. Read Capability composition's Cloud-first Live integration record
+and the Cloud-owned GATEWAY contract. The backend work is isolated in
+`/home/costa-al/berry-cloud-live` (`work/gemini-live`); `cloud/` remains the pinned
+reference. Reuse Gateway, Ledger and ProviderJournal for live admission, and
+SessionResource, Native/Control, AudioAttachment and existing client ownership
+for machine execution. No second call balance, session registry or agent type.
+Do not claim Cloud-funded voice from prior direct-key audio witnesses. The user
+approved confirmed-token customer charging and Berry coverage of the
+unreported remainder within a separately configured finite budget. The Cloud
+implementation passed 345 controlled tests, retaining supplier uncertainty and
+preventing later customer recharging. No paid policy or actual Gemini Cloud
+supplier is activated; machine binding, relay provisioning and full acceptance
+remain outstanding.
+
+Managed Gemini follow-up (2026-10-08–09): the Cloud SDK supplier, machine binding,
+account-quota Usage projection, managed TURN and optional `berry/cloud-call@1`
+composition now have controlled and short actual-provider evidence. Read the
+managed Gemini record in Capability composition, Model Catalog and Cloud-owned
+GATEWAY/QUOTAS/TURN/HOSTING contracts before extending them. Customer admission
+uses original remaining funding capped by policy; the last confirmed excess and
+unknown tail belong to Berry under a separate finite supplier reserve. A token
+charge is not a provider invoice. Live aggregate counters are prompt+response;
+auxiliary thoughts/tool counts stay original and are not added again for Cloud
+billing. Unexpected loss never reopens a provider. Process exit, remote stop and
+financial settlement remain separate evidence. Native's added funding selector
+supports only exact complete predecessor guidance. `vendor/` pins the public
+Cloud client; `cloud/` remains a read-only reference. Explicit source-native
+distribution selection uses reviewed hashes and never replaces shared dependencies.
+Google Billing Export is not configured, so unknown supplier holds stay held and
+cannot be recycled by age or customer coverage. Production catalog activation,
+supplier reconciliation and complete long Cloud/WAN acceptance remain distinct
+release gates; earlier direct-key acoustic checks cannot certify them.
+
+Managed Gemini release verification (2026-10-09): a complete last response now
+drains through the existing AudioAttachment after normal Cloud quota/duration/
+response-limit termination. Input stops immediately; End and loss still cut,
+and financial inspection proceeds independently. Twelve composed Cloud checks,
+395 backend checks and the isolated rebuilt Windows native/client witness pass.
+Current full root checks remain non-green: separate Node 24.21.0 processes
+SIGSEGV at both eight and four workers, while the affected files pass separately.
+Cause is not established; do not convert selective reruns into complete acceptance.
+Read the managed record and sealed local handoff under
+`node_modules/.cache/berry-audio-acceptance/cloud-commercial-2026-10-09`.
+The rebuilt Windows artifact is not delivered. Billing setup, production catalog/
+CI rollout, full Cloud/WAN acceptance and the root runtime crash remain open.
+
+Recall follow-up (2026-10-07): `berry/retained-index@2` supplies bounded corpus
+access through RetrievalResource; independent EmbeddingResource calls remain
+ordinary Control/Usage work. Existing State selects one retained snapshot;
+Content holds original passages and vectors. Explicit publication compositions
+copy notes, complete files or selected original strings into that corpus's read
+scope. They do not crawl History or preserve external ACLs on copied text.
+Index only missing vectors; unchanged exact text and space incur no inference.
+V1 data has a strict reader and migrates only on an explicit v2 mutation, without
+old Target aliases. Preparation connections map authored names to actual captured
+Targets and grants across imports; empty maps preserve predecessor bytes. The
+component view follows its declared opaque HostChannel and retains the original
+invocation request before dispatch; reopening is inert and lost acknowledgement
+resolves that same request. Read docs/RECALL.md and Capability composition §32.
+Real pinned Qwen/TEI bilingual evidence and the packaged Windows corpus journey
+passed; the latter uses controlled vectors. The qualified artifact was delivered
+with existing agents, setup and custody unchanged. Optional Recall Assistant has
+compilation/preparation evidence, not broad conversation-quality qualification.

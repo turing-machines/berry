@@ -101,6 +101,18 @@ configuration and cleanup. Family bases own real shared behavior or operations:
   Content retains original passages/vectors and State selects one corpus snapshot.
   Independent Recall/indexing libraries call embedding suppliers through Control;
   the index itself performs no inference. See [Recall](../docs/RECALL.md).
+- `gemini-media/`: optional finite image/video/music Tools through the official
+  Google SDK. Existing component-scoped State retains original provider jobs and
+  Usage meters dispatch. It needs no Computer, FFmpeg, workspace or Video Studio.
+- `ffmpeg/`: optional finite processing Tools through the selected Computer's
+  ProcessResource and its explicitly qualified local Workspace. It needs no
+  cloud credential or video agent. Scene choice and revision policy remain with
+  consuming routines; no render supervisor or new Resource family is introduced.
+
+Video Studio's separate acquired playback component belongs to its solution
+bundle. It borrows Content and contributes a driver to existing Services. The
+agent selects the three independent implementations through ordinary preparation
+`connections`; these are not another registry or aliases for accepted Targets.
 
 MCP is one possible internal protocol, not the base class of every component.
 Shared codecs/HTTP libraries are not additional fake installed components.

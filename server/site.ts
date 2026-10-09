@@ -2,14 +2,17 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import type { Json } from '../machine/memory/value.ts'
 import { HTTPError, body, object } from './request.ts'
+import {serveFile} from './files.ts'
 
 export type SiteContent = Readonly<{
-  files: readonly Readonly<{ path: string; mimeType: string; bytes: Uint8Array }>[]
+  files: readonly (Readonly<{path: string; mimeType: string; bytes: Uint8Array}>
+    | Readonly<{path: string; file: {root: string; get(root: string): Promise<Json>}}>)[]
   index: string
   call(name: string, input: Json | undefined, requestId: string): Promise<Json>
   inspect(id: string): Json | Promise<Json>
   policy?: 'embedded' | 'mcp-sandbox'
   clientScript?: string
+  file?(path: string, signal: AbortSignal): Promise<{root: string; get(root: string): Promise<Json>} | undefined>
   resource?: Readonly<{read(): Promise<Json>; send(input: Json | undefined): Promise<Json>}>
 }>
 
@@ -55,7 +58,10 @@ export class Site {
   }
 
   async #handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
-    const timer = setTimeout(() => response.destroy(), 15000)
+    const lifetime = new AbortController()
+    const closed = () => lifetime.abort()
+    response.once('close', closed)
+    const timer = setTimeout(() => {lifetime.abort(); response.destroy()}, 15000)
     response.setHeader('cache-control', 'no-store')
     response.setHeader('x-content-type-options', 'nosniff')
     response.setHeader('referrer-policy', 'no-referrer')
@@ -119,13 +125,21 @@ export class Site {
         } finally { this.#pending-- }
       } else if (request.method === 'GET' || request.method === 'HEAD') {
         const selected = this.#files.get(path === '/' ? this.#content.index : path)
-        if (!selected) throw new HTTPError(404, 'File not found')
-        response.writeHead(200, { 'content-type': selected.mimeType, 'content-length': selected.bytes.byteLength })
-        response.end(request.method === 'HEAD' ? undefined : selected.bytes)
+        if (!selected) {
+          const file = await this.#content.file?.(path, lifetime.signal)
+          if (!file) throw new HTTPError(404, 'File not found')
+          await serveFile(file.get, file.root, request, response, lifetime.signal, () => {})
+          return
+        }
+        if ('file' in selected) await serveFile(selected.file.get, selected.file.root, request, response, lifetime.signal, () => {}, 'inline')
+        else {
+          response.writeHead(200, { 'content-type': selected.mimeType, 'content-length': selected.bytes.byteLength })
+          response.end(request.method === 'HEAD' ? undefined : selected.bytes)
+        }
       } else throw new HTTPError(405, 'Method not allowed')
     } catch (error) {
       if (response.headersSent || response.destroyed) response.destroy()
       else json({ error: error instanceof Error ? error.message : 'Site operation was rejected' }, error instanceof HTTPError ? error.status : 409)
-    } finally { clearTimeout(timer) }
+    } finally { clearTimeout(timer); response.removeListener('close', closed) }
   }
 }

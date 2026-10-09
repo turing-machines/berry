@@ -11,7 +11,7 @@ export class UIRefusal extends Error {}
 
 // One allowance contract for retained bindings and author-facing schemas.
 export const actionUsesSchema = {type:'integer',minimum:1,maximum:128} as const
-export type UIAccess = Readonly<{state?: 'instance'; input?: 'instance'; publication?: 'document'}>
+export type UIAccess = Readonly<{state?: 'instance'; input?: 'instance'; publication?: 'document'; files?: 'output'}>
 export type UIAction = Readonly<{
   name: string; root: Reference; target: string; permissions: readonly string[]; definition: ToolDefinition
   limits: Omit<Limits, 'deadline'> & {timeout: number}; uses: number; access?: UIAccess
@@ -53,10 +53,11 @@ function validatePublication(value: unknown): asserts value is Publication {
       || !Number.isSafeInteger(action.uses) || action.uses < actionUsesSchema.minimum || action.uses > actionUsesSchema.maximum
       || !isObject(action.limits) || !hasKeys(action.limits, ['calls', 'steps', 'concurrency', 'timeout'])) throw new Error('Invalid UI action binding')
     if (action.access !== undefined && (!isObject(action.access) || !Object.keys(action.access).length
-      || !hasKeys(action.access, [...(action.access.state === undefined ? [] : ['state']), ...(action.access.publication === undefined ? [] : ['publication']), ...(action.access.input === undefined ? [] : ['input'])])
+      || !hasKeys(action.access, [...(action.access.state === undefined ? [] : ['state']), ...(action.access.publication === undefined ? [] : ['publication']), ...(action.access.input === undefined ? [] : ['input']), ...(action.access.files === undefined ? [] : ['files'])])
       || action.access.state !== undefined && action.access.state !== 'instance'
       || action.access.input !== undefined && action.access.input !== 'instance'
       || action.access.publication !== undefined && action.access.publication !== 'document'
+      || action.access.files !== undefined && action.access.files !== 'output'
       || (action.access.state || action.access.input) && !value.instanceId)) throw new Error('Invalid UI action access')
     validateDefinition(action.definition)
     validateLimits({...action.limits, deadline: action.limits.timeout}, 0)

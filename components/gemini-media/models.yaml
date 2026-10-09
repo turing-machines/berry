@@ -1,0 +1,13 @@
+# Exact optional media profiles; prices are dated observations, not invoices.
+source: https://ai.google.dev/gemini-api/docs/pricing
+observed_at: "2026-10-09"
+models:
+  image:
+    id: gemini-3.1-flash-image
+    rates: {input: "0.0000005", text: "0.000003", image: "0.00006"}
+  clip:
+    id: veo-3.1-fast-generate-preview
+    rates: {seconds: "0.10"}
+  music:
+    id: lyria-3.5
+    rates: {songs: "0.08"}

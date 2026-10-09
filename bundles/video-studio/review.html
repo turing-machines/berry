@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Video Studio review</title>
+<style>
+:root{color-scheme:light dark;font:15px/1.5333 system-ui,sans-serif;color:var(--berry-foreground,CanvasText);background:var(--berry-background,Canvas)}
+*{box-sizing:border-box;scrollbar-width:thin;scrollbar-color:var(--berry-scrollbar-thumb,auto) var(--berry-scrollbar-track,transparent)}
+body{margin:0}main{max-width:1100px;margin:auto;padding:20px}header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:20px}h1{font-size:22px;font-weight:600;line-height:1.3;margin:6px 0;overflow-wrap:anywhere}p{margin:6px 0;color:var(--berry-muted-foreground,GrayText)}
+video,img{display:block;width:100%;max-height:65vh;object-fit:contain;background:var(--berry-muted,Canvas);border:1px solid var(--berry-border,ButtonBorder);border-radius:18px}audio{width:100%}[hidden]{display:none!important}
+select,button{font:inherit;color:inherit;background:var(--berry-card,Canvas);border:1px solid var(--berry-border,ButtonBorder);border-radius:12px;padding:8px 12px;min-height:40px}button{cursor:pointer;text-align:left}button:hover,select:hover{background:var(--berry-muted,ButtonFace)}button[aria-pressed=true]{border-color:var(--berry-primary,Highlight);color:var(--berry-primary,Highlight)}:is(button,select,a,summary):focus-visible{outline:2px solid var(--berry-primary,Highlight);outline-offset:3px}button:disabled,select:disabled{opacity:.5}
+nav{display:flex;gap:12px;overflow-x:auto;padding:6px 0 12px}nav button{min-width:140px;max-width:230px;flex-shrink:0;font-size:13px}h2{font-size:15px;font-weight:600;margin:20px 0 6px}#selected{margin-top:12px}#error{color:var(--berry-destructive,red)}details{margin-top:20px;border-top:1px solid var(--berry-border,ButtonBorder);padding-top:12px}summary{cursor:pointer}#observations{white-space:pre-wrap}a{color:var(--berry-primary,LinkText);text-underline-offset:3px}footer{margin-top:20px;font-size:13px}@media(max-width:600px){main{padding:12px}h1{font-size:20px}video{max-height:50vh}}
+</style></head><body><main>
+<header><h1 id="title">Video Studio</h1><button id="refresh">Refresh</button></header>
+<p id="status" role="status">Loading saved project…</p><p id="error" role="alert"></p><button id="retry" hidden>Retry pending read</button>
+<section id="media" hidden><label>Version <select id="versions" aria-label="Film version"></select></label>
+<video id="player" controls playsinline preload="metadata" hidden></video><audio id="audio" controls preload="metadata" hidden></audio><img id="image" alt="Selected retained project image" hidden>
+<div id="selected" aria-live="polite"></div><h2>Scenes and source media</h2><nav id="shots" aria-label="Source scenes"></nav>
+<details id="review"><summary>Visual review</summary><p id="verdict"></p><p id="observations"></p></details><p><a id="download" download>Download selected media</a></p></section>
+<footer><p>Describe your film and discuss changes in the Berry conversation. This view plays saved media.</p></footer>
+</main><script src="api/client.js"></script><script>
+const $=id=>document.getElementById(id),player=$('player'),audio=$('audio'),image=$('image'),versions=$('versions');
+let media=[],selected,draft,busy=false,writes=Promise.resolve(),lastSaved='',saveTimer,restoring=false,draftFailed=false;
+function failure(error){$('error').textContent=error.message||String(error)}
+function snapshot(){const playing=selected?.format==='audio'?audio:player;return {selected:selected?.key||null,seconds:selected?.format==='image'?0:playing.currentTime||0,review:$('review').open}}
+function save(){
+  if(!draft||restoring||draftFailed)return;
+  const value=snapshot(),encoded=JSON.stringify(value);
+  if(encoded===lastSaved)return;
+  lastSaved=encoded;
+  writes=writes.then(async()=>{if(!draftFailed)draft=await berryUI.writeDraft('playback',draft.version,value)}).catch(error=>{draftFailed=true;failure(error)});
+}
+function choose(item,seconds=0){
+  restoring=true;selected=item;player.pause();audio.pause();player.removeAttribute('src');audio.removeAttribute('src');image.removeAttribute('src');
+  player.hidden=item.format!=='video';audio.hidden=item.format!=='audio';image.hidden=item.format!=='image';
+  const element=item.format==='image'?image:item.format==='audio'?audio:player;
+  element.onloadedmetadata=()=>{if(selected!==item)return;if(Number.isFinite(seconds)&&seconds>0)element.currentTime=Math.min(seconds,element.duration||0);restoring=false;save()};
+  element.onload=()=>{if(selected===item){restoring=false;save()}};
+  element.src=item.url;versions.value=item.type==='edit'?item.key:'';
+  $('selected').textContent=item.title+(item.seconds?' · '+item.seconds+' s':'');$('download').href=item.url;
+  document.querySelectorAll('nav button').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.key===item.key)));
+}
+function render(project,interactionId){
+  media=[];const add=(file,title,seconds,type,format='video')=>{if(file?.$ref)media.push({key:type+':'+title+':'+file.$ref,title,seconds,type,format,url:berryUI.fileURL(interactionId,file.$ref)})};
+  (project?.edits||[]).forEach((edit,i)=>add(edit.file,'Edit '+(i+1),edit.seconds,'edit'));
+  (project?.shots||[]).forEach((shot,i)=>add(shot.file,'Scene '+(i+1)+' · '+(shot.caption||''),shot.seconds,'shot'));
+  add(project?.music,'Soundtrack',null,'source','audio');add(project?.character,'Visual reference',null,'source','image');
+  Object.entries(project?.frames||{}).forEach(([i,file])=>add(file,'Scene '+(Number(i)+1)+' · source image',null,'source','image'));
+  add(project?.revisionFrame,'Revision source image',null,'source','image');
+  $('title').textContent=project?.plan?.title||'Video Studio';$('media').hidden=!media.length;
+  const unknown=(project?.generations||[]).filter(item=>(item.result||item.outcome?.content)?.billingUnknown).length;
+  $('status').textContent=!project?'No project yet. Describe the film you want in the conversation.':(!(project.edits||[]).length?'Partial project · no completed film yet. ':'')+(unknown?'Some retained media have unconfirmed charges. ':'')+(project.pending?'An original generation needs inspection.':'');
+  versions.replaceChildren();$('shots').replaceChildren();const placeholder=new Option('Choose film version','');placeholder.disabled=true;versions.add(placeholder);
+  const edits=media.filter(item=>item.type==='edit');for(const item of edits)versions.add(new Option(item.title+' · '+item.seconds+' s',item.key));versions.disabled=!edits.length;
+  for(const item of media.filter(item=>item.type!=='edit')){const button=document.createElement('button');button.textContent=item.title;button.dataset.key=item.key;button.onclick=()=>{choose(item);save()};$('shots').append(button)}
+  const review=project?.reviews?.at(-1);$('verdict').textContent=review?.verdict==='revise'?'Further correction requested':'Recorded review';$('observations').textContent=review?.observations||'No visual review recorded.';
+  const saved=draft?.value,retained=media.find(item=>item.key===saved?.selected),initial=retained||edits.at(-1)||media[0];
+  if(initial)choose(initial,retained?saved.seconds:0);else {selected=undefined;player.pause();audio.pause()}
+  $('review').open=!!saved?.review;
+}
+versions.onchange=()=>{const item=media.find(item=>item.key===versions.value);if(item){choose(item);save()}};
+$('review').ontoggle=save;
+for(const element of [player,audio]){element.addEventListener('pause',save);element.addEventListener('seeked',save);element.addEventListener('timeupdate',()=>{if(!saveTimer)saveTimer=setTimeout(()=>{saveTimer=undefined;save()},500)})}
+async function load(retry=false){
+  if(busy)return;busy=true;$('refresh').disabled=true;$('retry').hidden=true;$('error').textContent='';
+  try{
+    await writes;draft=await berryUI.readDraft('playback');draftFailed=false;
+    let pending=(await berryUI.pending())[0];
+    let refreshRecovered=!!pending&&!retry;
+    if(pending&&!pending.receipt&&!retry){$('retry').hidden=false;throw Error('A previous read is unconfirmed. Inspect it with Retry pending read.')}
+    if(pending&&retry)await berryUI.retry(pending.requestId);else if(!pending){pending={requestId:crypto.randomUUID()};await berryUI.submit('load',{},pending.requestId)}
+    const deadline=Date.now()+35000;
+    for(;;){
+      const result=await berryUI.inspect(pending.requestId);
+      if(result.refused||result.outcome){
+        await berryUI.acknowledge(pending.requestId);
+        if(result.refused||result.outcome.status!=='completed')throw Error(result.refused||JSON.stringify(result.outcome.content));
+        if(refreshRecovered){refreshRecovered=false;pending={requestId:crypto.randomUUID()};await berryUI.submit('load',{},pending.requestId);continue}
+        render(result.outcome.content.value,result.interactionId);return;
+      }
+      if(Date.now()>deadline){$('retry').hidden=false;throw Error('Project read is still pending. No new read was started.')}
+      await new Promise(resolve=>setTimeout(resolve,100));
+    }
+  }catch(error){failure(error)}finally{busy=false;$('refresh').disabled=false}
+}
+$('refresh').onclick=()=>load();$('retry').onclick=()=>load(true);void load();
+</script></body></html>

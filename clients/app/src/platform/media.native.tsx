@@ -2,7 +2,7 @@ import { Pressable, Text, View } from 'react-native'
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio'
 import { useVideoPlayer, VideoView } from 'expo-video'
 import { MediaType } from '../../../../utils/media-type.ts'
-import type { Part } from '../../../../machine/ports/content.ts'
+import type {MediaSource} from './contracts.ts'
 import { useTheme } from '../theme.tsx'
 
 function Video({ uri, thumbnail }: { uri: string; thumbnail: boolean }) {
@@ -17,7 +17,7 @@ function Audio({ uri }: { uri: string }) {
     <Text style={{ color: color.ink }}>{status.playing ? 'Pause' : 'Play'} · {Math.floor(status.currentTime)} / {Math.floor(status.duration)} s</Text>
   </Pressable>
 }
-export function Media({ part, thumbnail = false }: { part: Exclude<Part, { text: string }>; thumbnail?: boolean }) {
+export function Media({ part, thumbnail = false }: { part: MediaSource['part']; thumbnail?: boolean }) {
   const mime = new MediaType(part.mediaType)
   const uri = 'raw' in part ? mime.dataURL(part.raw) : part.url
   const { color } = useTheme()

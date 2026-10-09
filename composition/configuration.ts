@@ -9,6 +9,7 @@ import {validateLimits, type ChildLimits} from '../machine/control/limits.ts'
 import {distribution, readPackageRequests} from './distribution.ts'
 import {assemblyConfiguration} from './assembly.ts'
 import {buildFile} from './build.ts'
+import {readInstallationConnections} from '../machine/installations.ts'
 
 // Configuration is a projection of the existing authoritative selections. It
 // never mirrors them into a second file or creates another installation journal.
@@ -46,7 +47,9 @@ export class MachineConfiguration implements HostChannel {
       // Retained roots pin exact application bytes, including locally built
       // applications without a published package name or release label.
       packages.push({id: selected.id, package: selected.root,
-        ...(selected.preparation ? {preparation: selected.preparation} : {})})
+        ...(selected.preparation ? {preparation: selected.preparation} : {}),
+        ...(selected.permissions === undefined ? {} : {permissions: selected.permissions}),
+        ...(selected.connections === undefined ? {} : {connections: selected.connections})})
     }
     for (const request of initial) {
       if (!request.content && !distribution.manifest(request.package) && !/^[./]/.test(request.package)) continue
@@ -100,11 +103,14 @@ export class MachineConfiguration implements HostChannel {
       if (current.version) await this.#components.select(id, version, null, signal)
       else await this.#machine.selectInstallation(id, version, null)
     } else if (isObject(input.selection) && typeof input.selection.package === 'string' && input.selection.package.startsWith('sha256:')) {
-      if (!hasKeys(input.selection, ['package'], ['preparation'])) throw new Error('Retained content selects package and optional exact preparation')
+      if (!hasKeys(input.selection, ['package'], ['preparation', 'permissions', 'connections'])) throw new Error('Retained content selects package and an exact preparation or pending permissions and connections')
       const root = input.selection.package, preparation = input.selection.preparation
+      if (preparation !== undefined && (input.selection.permissions !== undefined || input.selection.connections !== undefined))
+        throw new Error('An exact preparation already contains its permissions and connections')
       if (preparation !== undefined && (typeof preparation !== 'string' || !this.#machine.installations.some(item => item.root === preparation
         && (item.installation.package?.$ref ?? item.installation.composition.$ref) === root))) throw new Error('Preparation does not belong to the selected content')
-      await this.#machine.selectInstallation(id, version, preparation as string | undefined ?? root)
+      await this.#machine.selectInstallation(id, version, preparation as string | undefined ?? root,
+        input.selection.permissions as readonly string[] | undefined, readInstallationConnections(input.selection.connections))
     } else {
       const request = readPackageRequests([input.selection])[0]!
       if (request.id !== undefined && request.id !== id) throw new Error('Selection cannot change its instance identity')

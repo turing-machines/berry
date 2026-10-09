@@ -1,11 +1,13 @@
-import type {Tool, ToolResult} from './control/tool.ts'
+import type {Tool, ToolResult, ToolMetering} from './control/tool.ts'
+import type {Binding} from './control/step.ts'
 import {State} from './history/state.ts'
-import {address, type Json} from './memory/value.ts'
+import {address, immutable, type Json} from './memory/value.ts'
 import type {ModelAccounting} from './models/accounting.ts'
 import type {ModelDescriptor} from './models/descriptor.ts'
 import type {ResponseScope} from './models/session.ts'
-import {addUSD, subtractUSD, atLeastUSD, modelCost, sessionReserve, type Cost} from './models/cost.ts'
-import {isObject} from '../utils/object.ts'
+import {modelCost, sessionReserve, type Cost} from './models/cost.ts'
+import {addUSD, subtractUSD, atLeastUSD, multiplyUSD} from './money.ts'
+import {hasKeys, isObject} from '../utils/object.ts'
 
 const namespace = 'model-usage'
 type Totals = {usd: string; completed: number; unpriced: number; outstanding: number; since: number;
@@ -16,8 +18,12 @@ type Receipt = {connection: string; descriptor: string; threshold: string | null
   funding?: 'account-quota';
   reservation?: {usd: string; valid: boolean};
   observations?: readonly Readonly<{id: string; evidence: Json; cost: Cost; provisional_usd?: string}>[]}
+type ToolReceipt = {kind: 'tool'; connection: string; descriptor: string; tariff: ToolMetering['descriptor'];
+  estimate: Readonly<Record<string, string>>; reservation: {usd: string}; threshold: string | null;
+  cost: {usd: string | null; reason?: string; quantities?: Readonly<Record<string, string>>} | null;
+  result?: ToolResult; evidence?: Json}
 
-// One accounting owner for all configured model operations. State owns durable
+// One accounting owner for configured model and metered Tool operations. State owns durable
 // storage; the ordinary Tool outcome remains the complete provider evidence.
 export class Usage implements ModelAccounting {
   readonly #state: State
@@ -43,8 +49,90 @@ export class Usage implements ModelAccounting {
         basis: 'catalog_estimate', currency: 'USD',
         stopped: !this.#allowed(totals.value),
         stopped_scope: 'local-monetary-dispatch',
-        scope: 'Model dispatches recorded since the accounting revision in this machine generation. Earlier history is not included.',
+        scope: 'Model and explicitly metered Tool dispatches recorded since the accounting revision in this machine generation. Earlier history and unmediated external spending are not included.',
         policy: 'The USD threshold stops locally rated monetary dispatches after its estimated limit or uncovered unknown charge. Explicit account-quota models retain separate external accounting, never zero cost; their supplying account admits and settles quota. Conservative sessions hold catalog capacity reservations and retain provisional amounts separately. Loss remains unknown. In-flight work may exceed the threshold. This is not an invoice or a hard spending cap.'}
+    })
+  }
+
+  // Called once when installing a concrete Tool implementation. Unmetered
+  // bindings remain exact; changing a declared tariff changes this Target.
+  bindTool(binding: Binding): Binding {
+    if (!('tool' in binding) || !binding.tool.metering) return binding
+    const {metering, ...operation} = binding.tool
+    const tariff = immutable(metering.descriptor)
+    if (!hasKeys(tariff, ['currency', 'source', 'observed_at', 'rates']) || tariff.currency !== 'USD'
+      || typeof tariff.source !== 'string' || !tariff.source || tariff.source.length > 2048
+      || typeof tariff.observed_at !== 'string' || !tariff.observed_at || tariff.observed_at.length > 128
+      || !isObject(tariff.rates) || !Object.keys(tariff.rates).length || Object.keys(tariff.rates).length > 32
+      || Object.keys(tariff.rates).some(unit => !/^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$/.test(unit))) throw new Error('Invalid Tool tariff')
+    for (const amount of Object.values(tariff.rates)) addUSD(amount, '0')
+    const version = address({implementation: binding.version, metering: tariff}), descriptor = address({connection: binding.id, version})
+    const estimate = metering.estimate.bind(metering), measure = metering.measure.bind(metering)
+    const execute = binding.tool.execute.bind(binding.tool), recover = binding.tool.recover?.bind(binding.tool)
+    const price = (quantities: Readonly<Record<string, string>>, rates = tariff.rates) => {
+      if (!isObject(quantities) || Object.keys(quantities).length !== Object.keys(rates).length
+        || Object.keys(quantities).some(unit => !Object.hasOwn(rates, unit))) throw new Error('Tool usage requires every declared unit exactly once')
+      return Object.entries(rates).reduce((usd, [unit, amount]) => addUSD(usd, multiplyUSD(amount, quantities[unit]!)), '0')
+    }
+    const settle = (id: string, result: ToolResult) => this.#serial(async () => {
+      const held = await this.#state.get(namespace, address(id)), receipt = held.value as ToolReceipt
+      if (!receipt || receipt.kind !== 'tool' || receipt.descriptor !== descriptor) throw new Error('Tool result has no matching original dispatch receipt')
+      if (receipt.cost !== null) return
+      let observation: ReturnType<ToolMetering['measure']>, cost: ToolReceipt['cost']
+      try {
+        observation = measure(result)
+        cost = observation ? {usd: price(observation.quantities, receipt.tariff.rates), quantities: immutable(observation.quantities)}
+          : {usd: null, reason: 'The integration supplied no complete usage receipt'}
+        if (observation) observation = immutable(observation)
+      } catch {cost = {usd: null, reason: 'The integration supplied invalid or incomplete usage evidence'}; observation = undefined}
+      const totals = await this.#totals()
+      await this.#state.setBatch([
+        {namespace, key: 'total', version: totals.version, value: {...totals.value,
+          usd: addUSD(totals.value.usd, cost.usd ?? '0'), outstanding: totals.value.outstanding - 1, completed: totals.value.completed + 1,
+          reserved_usd: subtractUSD(totals.value.reserved_usd ?? '0', receipt.reservation.usd),
+          unpriced: totals.value.unpriced + (cost.usd === null ? 1 : 0)}},
+        {namespace, key: address(id), version: held.version, value: {...receipt, cost, result,
+          ...(observation ? {evidence: observation.evidence} : {})}},
+      ])
+      this.#active.delete(id)
+    })
+    const tool: Tool = {...operation, definition: binding.tool.definition, execute: async (args, call) => {
+      const quantities = immutable(estimate(args)), reserve = price(quantities)
+      const receipt: ToolReceipt = {kind: 'tool', connection: binding.id, descriptor, tariff, estimate: quantities,
+        reservation: {usd: reserve}, threshold: this.#budget, cost: null}
+      const refused = await this.#admit(call, receipt, reserve)
+      if (refused) return refused
+      try {
+        const result = await execute(args, call)
+        await settle(call.id, result)
+        return result
+      } finally {this.#active.delete(call.id)}
+    }, recover: async (args, call) => {
+      const receipt = (await this.#state.get(namespace, address(call.id))).value as ToolReceipt | null
+      if (!receipt || receipt.kind !== 'tool' || receipt.descriptor !== descriptor) return undefined
+      if (receipt.result) return receipt.result
+      const result = await recover?.(args, call)
+      if (result !== undefined) await settle(call.id, result)
+      return result
+    }}
+    return {...binding, version, tool}
+  }
+
+  #admit(call: Parameters<Tool['execute']>[1], receipt: Json, reserve?: string, funded = false): Promise<ToolResult | undefined> {
+    return this.#serial(async () => {
+      call.signal.throwIfAborted()
+      if ((await this.#state.get(namespace, address(call.id))).version) return this.#refusal('This call already has a dispatch receipt; it must not be dispatched again')
+      const totals = await this.#totals(), exposure = addUSD(this.#estimate(totals.value), reserve ?? '0')
+      if (!funded && (!this.#allowed(totals.value) || this.#budget !== null && !atLeastUSD(this.#budget, exposure)))
+        return this.#refusal(`Dispatch stopped before effects: estimated exposure including this reservation USD ${exposure}, threshold USD ${this.#budget}, unknown charges ${this.#unknown(totals.value)}, uncovered ${this.#uncovered(totals.value)}. Inspect original usage receipts and the host budget before admitting new work.`)
+      await this.#state.setBatch([
+        {namespace, key: 'total', version: totals.version, value: {...totals.value, outstanding: totals.value.outstanding + 1,
+          ...(funded ? {account_quota_outstanding: (totals.value.account_quota_outstanding ?? 0) + 1} : {}),
+          ...(reserve !== undefined ? {reserved_usd: addUSD(totals.value.reserved_usd ?? '0', reserve)} : {})}},
+        {namespace, key: address(call.id), version: 0, value: receipt},
+      ], call.signal)
+      this.#active.set(call.id, {uncertain: false, ...(funded ? {funding: 'account-quota' as const} : {})})
+      return undefined
     })
   }
 
@@ -58,30 +146,13 @@ export class Usage implements ModelAccounting {
       throw new Error('Account quota funding cannot replace a local tariff or conservative monetary reservation')
     }
     return {...operation, execute: async (args, call) => {
-      const refused = await this.#serial(async () => {
-        call.signal.throwIfAborted()
-        const held = await this.#state.get(namespace, address(call.id))
-        if (held.version) return this.#refusal('This call already has a dispatch receipt; it must not be dispatched again')
-        const totals = await this.#totals()
-        const unknown = this.#unknown(totals.value)
-        const reserve = sessionReserve(descriptor)
-        if (descriptor.operation === 'generation' && descriptor.interaction === 'session' && descriptor.session.budget && reserve === undefined)
-          return this.#refusal('This session requires supported original catalog tariffs and capacities for conservative budget admission')
-        const estimated = addUSD(this.#estimate(totals.value), reserve ?? '0')
-        if (!funded && (!this.#allowed(totals.value) || this.#budget !== null && !atLeastUSD(this.#budget, estimated)))
-          return this.#refusal(`Model dispatch stopped before input: reported estimate USD ${totals.value.usd}, budget exposure including this reservation USD ${estimated}, threshold USD ${this.#budget}, unknown charges ${unknown}, uncovered ${this.#uncovered(totals.value)}. Inspect the original usage receipts and host budget before admitting new work.`)
-        await this.#state.setBatch([
-          {namespace, key: 'total', version: totals.version, value: {...totals.value, outstanding: totals.value.outstanding + 1,
-            ...(funded ? {account_quota_outstanding: (totals.value.account_quota_outstanding ?? 0) + 1} : {}),
-            ...(reserve !== undefined ? {reserved_usd: addUSD(totals.value.reserved_usd ?? '0', reserve)} : {})}},
-          {namespace, key: address(call.id), version: 0, value: {connection: descriptor.connection, descriptor: address(descriptor),
-            pricing: {rates: descriptor.pricing, source: descriptor.source, observed_at: descriptor.observed_at}, threshold: this.#budget, cost: null,
-            ...(funded ? {funding: 'account-quota'} : {}),
-            ...(scope ? {response: scope} : {}), ...(reserve !== undefined ? {reservation: {usd: reserve, valid: true}} : {})}},
-        ], call.signal)
-        this.#active.set(call.id, {uncertain: false, ...(funded ? {funding: 'account-quota' as const} : {})})
-        return undefined
-      })
+      const reserve = sessionReserve(descriptor)
+      if (descriptor.operation === 'generation' && descriptor.interaction === 'session' && descriptor.session.budget && reserve === undefined)
+        return this.#refusal('This session requires supported original catalog tariffs and capacities for conservative budget admission')
+      const refused = await this.#admit(call, {connection: descriptor.connection, descriptor: address(descriptor),
+        pricing: {rates: descriptor.pricing, source: descriptor.source, observed_at: descriptor.observed_at}, threshold: this.#budget, cost: null,
+        ...(funded ? {funding: 'account-quota'} : {}),
+        ...(scope ? {response: scope} : {}), ...(reserve !== undefined ? {reservation: {usd: reserve, valid: true}} : {})}, reserve, funded)
       if (refused) return refused
       try {
         const result = await execute(args, call)

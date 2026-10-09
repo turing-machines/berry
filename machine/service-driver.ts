@@ -2,6 +2,7 @@ import type {ServiceDriver, ServiceIO} from './services.ts'
 import type {Recipient} from './endpoint.ts'
 import type {ToolDefinition, Schema} from './control/tool-definition.ts'
 import type {Json} from './memory/value.ts'
+import type {Tool} from './control/tool.ts'
 
 export interface ServiceConnectionAccess {
   authorize(recipient: Recipient, callId: string, grants?: readonly string[]): Promise<void>
@@ -13,8 +14,12 @@ export interface ServiceConnectionAccess {
 export interface HostedServiceDriver extends ServiceDriver {
   readonly definition?: ToolDefinition
   readonly restoreDefault?: boolean
+  // Explicitly supplied original implementations, never aliases to this driver.
+  // Hosting may reconstruct an accepted exact Target; Services restores its
+  // original version. They are not advertised as current named Tools.
+  readonly predecessors?: readonly HostedServiceDriver[]
   connect?(connections: ServiceConnectionAccess): void
-  prepare?(input: Json, call: {id: string; signal: AbortSignal}): Promise<Json>
+  prepare?(input: Json, call: Parameters<Tool['execute']>[1]): Promise<Json>
   observe?(record: Json | undefined): Json | undefined
   // An exact grant variant shares the supplier's actual resource. It owns no
   // second service journal and cannot replace the selected driver by name.

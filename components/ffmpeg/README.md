@@ -1,0 +1,40 @@
+# FFmpeg
+
+An optional Component, selected as `berry/ffmpeg@1`, supplying `<id>.probe` and
+`<id>.render`. Any agent can bind its own authored dependency names to these
+Tools using the existing preparation `connections` map.
+
+Select the existing `computer` dependency and explicit `ffmpeg`/`ffprobe` paths.
+The current profile requires Computer in the same host Workspace and refuses a
+sandbox or remote path mismatch. It does not claim a portable filesystem merely
+because it uses ProcessResource. No provider credential or Video Studio is needed.
+The distribution advertises the package without installing or downloading binaries.
+
+The executable hashes, configured process/output allowances, supplied Computer,
+workspace and implementation enter exact binding identity. Each launch rechecks
+its binary. Computer owns process execution/termination; Control owns scheduling;
+Content owns retained inputs and outputs. This component adds no renderer service,
+artifact registry, file store or process supervisor.
+
+`probe` inspects an explicitly admitted file. `render` implements the existing
+finite 720p/24fps edit profile: ordered shots, captions supplied by the caller,
+an explicit original soundtrack and optional deliberate looping. It returns the
+retained MP4, FFprobe observations and contact sheet with exact sampling times.
+Scene selection, film duration, revision policy and quality judgement belong to
+the consuming agent. Libx264, AAC and libass are executable prerequisites.
+
+Limits are per use: 256 MiB per input, configured retained output allowance and
+process timeout. A process cancellation is not successful rendering. Failed
+cleanup remains an error; partial workspace files are not published as a complete
+retained result. This profile is not GPU qualification or artistic acceptance.
+
+The synthetic witness uses no API key:
+
+```sh
+VIDEO_DURATION_SECONDS=13 VIDEO_FFMPEG=/absolute/ffmpeg VIDEO_FFPROBE=/absolute/ffprobe \
+  node scripts/video-studio-run.ts render
+```
+
+It acquires no video-generation or viewer component, performs actual native
+processing through the selected Computer, retains/exports the result and reopens
+the machine to check the original outcome and zero inference usage.

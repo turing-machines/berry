@@ -1,8 +1,8 @@
 import type { Connection } from '../../../shared/api.ts'
 import type {Environment, Startup} from './contracts.ts'
 import {destination, destinationURL, parseDestination, type Destination, type PresentationResult} from '../../../shared/destination.ts'
-import type { Part } from '../../../../machine/ports/content.ts'
 import { MediaType } from '../../../../utils/media-type.ts'
+import {attachmentLimit, attachmentLimitMessage} from '../attachment.ts'
 
 declare global {
   interface Window { berry?: { connection(): Promise<Connection | null>; reopen(machineId: string): Promise<Connection>
@@ -20,7 +20,6 @@ declare global {
     browser: { present(bounds: { x: number; y: number; width: number; height: number } | null): Promise<void> } } }
 }
 
-const MAXIMUM = 3 * 1024 * 1024
 let viewId = window.berry?.view.id ?? sessionStorage.getItem('berry:view') ?? crypto.randomUUID()
 if (!window.berry) sessionStorage.setItem('berry:view', viewId)
 let initial: Destination | undefined, initialError: string | undefined
@@ -125,12 +124,31 @@ export const environment: Environment = {
     if (connection) sessionStorage.setItem('berry:connection', JSON.stringify(connection))
     else sessionStorage.removeItem('berry:connection')
   },
-  download: async part => {
+  media: async (part, api, signal) => {
+    if (part.bytes > attachmentLimit) throw new Error('Attachment exceeds the 100 MiB client download limit')
+    const chunks: Uint8Array<ArrayBuffer>[] = []
+    let length = 0
+    for await (const bytes of api.file(part.file.$ref, signal)) {
+      length += bytes.length
+      if (length > part.bytes) throw new Error('Retained attachment exceeds its declared size')
+      chunks.push(new Uint8Array(bytes))
+    }
+    signal.throwIfAborted()
+    const blob = new Blob(chunks, {type: part.mediaType})
+    if (blob.size !== part.bytes) throw new Error('Retained attachment size does not match its reference')
+    const url = URL.createObjectURL(blob)
+    return {part: {url, mediaType: part.mediaType, filename: part.filename}, release: () => URL.revokeObjectURL(url)}
+  },
+  download: async (part, api) => {
+    const source = 'file' in part ? await environment.media(part, api, AbortSignal.timeout(300000)) : undefined
+    const resolved = source?.part ?? part
+    if ('file' in resolved) throw new Error('Attachment is unavailable')
     const link = document.createElement('a')
-    link.href = 'raw' in part ? new MediaType(part.mediaType).dataURL(part.raw) : part.url
+    link.href = 'raw' in resolved ? new MediaType(resolved.mediaType).dataURL(resolved.raw) : resolved.url
     link.download = part.filename ?? 'attachment'
     link.rel = 'noreferrer'
     document.body.appendChild(link); link.click(); link.remove()
+    if (source) setTimeout(() => source.release(), 60000)
   },
   pickBundle: maximum => new Promise((resolve, reject) => {
     const input = document.createElement('input')
@@ -146,25 +164,15 @@ export const environment: Environment = {
     }
     input.click()
   }),
-  pick: () => new Promise((resolve, reject) => {
+  pick: maximum => new Promise((resolve, reject) => {
     const input = document.createElement('input')
     input.type = 'file'; input.multiple = true
     input.oncancel = () => resolve([])
     input.onchange = () => {
       void (async () => {
         const files = [...input.files ?? []]
-        if (files.reduce((size, file) => size + file.size, 0) > MAXIMUM) throw new Error('Choose attachments totaling less than 3 MiB')
-        const parts: Part[] = []
-        for (const file of files) {
-          const raw = await new Promise<string>((done, fail) => {
-            const reader = new FileReader()
-            reader.onerror = () => fail(new Error('Could not read the selected file'))
-            reader.onload = () => done(String(reader.result).split(',')[1]!)
-            reader.readAsDataURL(file)
-          })
-          parts.push({ mediaType: file.type.toLowerCase() || 'application/octet-stream', raw, filename: file.name })
-        }
-        resolve(parts)
+        if (files.reduce((size, file) => size + file.size, 0) > maximum) throw new Error(attachmentLimitMessage)
+        resolve(files.map(file => ({file, filename: file.name})))
       })().catch(reject)
     }
     input.click()

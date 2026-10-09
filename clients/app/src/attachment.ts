@@ -2,6 +2,24 @@ import {MediaType} from '../../../utils/media-type.ts'
 import type {Part} from '../../../machine/ports/content.ts'
 
 type FilePart = Exclude<Part, {text: string}>
+export const attachmentLimit = 100 * 1024 * 1024
+export const attachmentLimitMessage = 'Attachments can total up to 100 MiB per message. Remove a file or choose smaller files.'
+// Preserve native small-media delivery within the existing JSON/draft allowance.
+export const inlineAttachmentLimit = 3 * 1024 * 1024
+export const attachmentBytes = (part: Part): number => 'file' in part ? part.bytes : 'raw' in part
+  ? Math.max(0, Math.floor(part.raw.length * 3 / 4) - (part.raw.endsWith('==') ? 2 : part.raw.endsWith('=') ? 1 : 0)) : 0
+export function attachmentAllowance(parts: readonly Part[], additional = 0): number {
+  const remaining = attachmentLimit - parts.reduce((size, part) => size + attachmentBytes(part), additional)
+  if (remaining < 0) throw new Error(attachmentLimitMessage)
+  return remaining
+}
+
+export async function inlineAttachment(file: Blob, filename: string): Promise<Part> {
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  let binary = ''
+  for (let offset = 0; offset < bytes.length; offset += 8192) binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192))
+  return {mediaType: file.type || 'application/octet-stream', filename, raw: btoa(binary)}
+}
 const kinds = {
   pdf: {label: 'PDF', icon: 'document-text-outline'},
   document: {label: 'Document', icon: 'document-text-outline'},
@@ -40,7 +58,7 @@ export function attachmentInfo(part: FilePart) {
     : /zip|compressed|x-tar/.test(mime.essence) ? 'archive'
     : /json|xml|javascript/.test(mime.essence) ? 'code'
     : mime.type === 'text' ? 'text' : 'file'
-  const size = 'raw' in part ? Math.max(0, Math.floor(part.raw.length * 3 / 4) - (part.raw.endsWith('==') ? 2 : part.raw.endsWith('=') ? 1 : 0)) : undefined
+  const size = 'url' in part ? undefined : attachmentBytes(part)
   const formatted = size === undefined ? undefined : size < 1024 ? `${size} B`
     : size < 1024 * 1024 ? `${Math.round(size / 1024)} KB` : `${(size / (1024 * 1024)).toFixed(1).replace(/\.0$/, '')} MB`
   const type = extension && (kind === 'file' || extensions[extension] === kind) ? extension.toUpperCase() : kinds[kind].label

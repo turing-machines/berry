@@ -114,7 +114,7 @@ test('reset resumes interrupted account retention without signing out, redirecti
   // Credential bytes remain in their original custody; the intent contains only State.
   writeFileSync(join(directory, 'custody'), 'private-session-and-key')
   await history.close()
-  const reset = new Reset(directory, retainCloudAccount)
+  const reset = new Reset(directory, async state => ({entries: await retainCloudAccount(state)}))
   reset.request('account-reset', 0)
   const commit = State.prototype.commitBatch
   const fault = t.mock.method(State.prototype, 'commitBatch', async function (this: State, ...args: Parameters<State['commitBatch']>) {
@@ -159,7 +159,7 @@ test('reset refuses unsupported account custody before erasure and preserves a c
   const selection = await state.set('machine.components', 'remote', 0, {package: {id: 'custom-store'}})
   await state.set('component:account', 'identity', 0, {id: 'retained-connection'})
   await history.close()
-  const reset = new Reset(directory, retainCloudAccount); reset.request('custody-reset', 0)
+  const reset = new Reset(directory, async state => ({entries: await retainCloudAccount(state)})); reset.request('custody-reset', 0)
   await assert.rejects(reset.complete(), /reset retention is not supported/)
   const original = await History.open(new FileStore(file), () => '')
   assert.equal(original.generation, 0)

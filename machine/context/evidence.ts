@@ -2,10 +2,10 @@ import { address, type Json } from '../memory/value.ts'
 import { readContent, type Part } from '../ports/content.ts'
 import { validateBase64 } from '../../utils/base64.ts'
 
-function mediaEvidence(part: Exclude<Part, {text: string}>): string {
+export function mediaEvidence(part: Exclude<Part, {text: string}>): string {
   return JSON.stringify({recorded_media: {identity: address(part), mediaType: part.mediaType,
     ...(part.filename ? {filename: part.filename} : {}),
-    ...('raw' in part ? {bytes: part.raw.length * 3 / 4 - (part.raw.endsWith('==') ? 2 : part.raw.endsWith('=') ? 1 : 0)} : {url: part.url})},
+    ...('file' in part ? {file: part.file, bytes: part.bytes} : 'raw' in part ? {bytes: part.raw.length * 3 / 4 - (part.raw.endsWith('==') ? 2 : part.raw.endsWith('=') ? 1 : 0)} : {url: part.url})},
   notice: 'Original media is retained in the execution history. This descriptor is not a recognition result. Identity, MIME type, size and filename describe the retained artifact; they do not establish what its pixels, audio or document contents show. Obtain an actual supported media observation before making a claim about those contents.'})
 }
 

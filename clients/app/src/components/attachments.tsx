@@ -1,18 +1,19 @@
 import { memo, useEffect, useState } from 'react'
-import { Image, Modal, Pressable, ScrollView, Text, View } from 'react-native'
+import {ActivityIndicator, Image, Modal, Pressable, ScrollView, Text, View } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { MediaType } from '../../../../utils/media-type.ts'
 import type { Part } from '../../../../machine/ports/content.ts'
-import type { Environment } from '../platform/contracts.ts'
+import type {Environment, MediaSource} from '../platform/contracts.ts'
+import type {Api} from '../../../shared/api.ts'
 import { Media } from '../platform/media'
 import { useTheme } from '../theme.tsx'
 import { Button } from './button.tsx'
 import {attachmentInfo} from '../attachment.ts'
 
 export type MediaPart = Exclude<Part, { text: string }>
-export const mediaUri = (part: MediaPart): string => 'raw' in part ? new MediaType(part.mediaType).dataURL(part.raw) : part.url
+export const mediaUri = (part: MediaSource['part']): string => 'raw' in part ? new MediaType(part.mediaType).dataURL(part.raw) : part.url
 const name = (part: MediaPart) => attachmentInfo(part).name
-const visual = (part: MediaPart) => ['image', 'video'].includes(new MediaType(part.mediaType).type)
+const visual = (part: MediaPart) => !('file' in part) && ['image', 'video'].includes(new MediaType(part.mediaType).type)
 const bytes = (part: MediaPart) => attachmentInfo(part).details
 
 function FileIcon({part, compact = false}: {part: MediaPart; compact?: boolean}) {
@@ -25,13 +26,14 @@ function FileIcon({part, compact = false}: {part: MediaPart; compact?: boolean})
 }
 
 function Thumbnail({ part, onAspect }: { part: MediaPart; onAspect?: (aspect: number) => void }) {
-  const uri = mediaUri(part)
+  const uri = 'file' in part ? undefined : mediaUri(part)
   useEffect(() => {
-    if (!onAspect || new MediaType(part.mediaType).type !== 'image') return
+    if (!uri || !onAspect || new MediaType(part.mediaType).type !== 'image') return
     let live = true
     Image.getSize(uri, (width, height) => { if (live && width && height) onAspect(width / height) }, () => {})
     return () => { live = false }
   }, [uri, part.mediaType, onAspect])
+  if ('file' in part) return <FileIcon part={part} />
   return new MediaType(part.mediaType).type === 'image'
     ? <Image accessibilityLabel={name(part)} source={{ uri }} resizeMode="cover" style={{ width: '100%', height: '100%' }} />
     : <Media part={part} thumbnail />
@@ -73,7 +75,7 @@ export function Gallery({ parts, onOpen }: { parts: readonly MediaPart[]; onOpen
         </Pressable>
       })}
     </View>}
-    {parts.map((part, index) => visual(part) ? null : new MediaType(part.mediaType).type === 'audio'
+    {parts.map((part, index) => visual(part) ? null : !('file' in part) && new MediaType(part.mediaType).type === 'audio'
       ? <View key={index} style={{ padding: 8, backgroundColor: color.fill, borderRadius: 14 }}><Media part={part} /><Text numberOfLines={1} style={{ fontSize: 11, color: color.muted }}>{name(part)}</Text></View>
       : <Pressable key={index} accessibilityRole="button" accessibilityLabel={`Open ${name(part)}`} onPress={() => onOpen(index)}
         accessibilityHint="Open file preview" testID="file-attachment"
@@ -86,8 +88,32 @@ export function Gallery({ parts, onOpen }: { parts: readonly MediaPart[]; onOpen
   </View>
 }
 
-export function AttachmentViewer({ parts, index, onIndex, close, dock, onDock, environment }: {
-  parts: readonly MediaPart[]; index: number; onIndex(index: number): void; close(): void; dock: boolean; onDock(): void; environment: Environment
+function AttachmentPreview({part, api, environment}: {part: MediaPart; api: Api; environment: Environment}) {
+  const {color} = useTheme()
+  const [resolved, setResolved] = useState<{original: MediaPart; source: MediaSource} | undefined>()
+  const [error, setError] = useState('')
+  useEffect(() => {
+    if (!('file' in part)) return
+    const controller = new AbortController()
+    let source: MediaSource | undefined
+    setError('')
+    void environment.media(part, api, AbortSignal.any([controller.signal, AbortSignal.timeout(300000)])).then(value => {
+      source = value
+      if (controller.signal.aborted) value.release()
+      else setResolved({original: part, source: value})
+    }).catch(error => {if (!controller.signal.aborted) setError(error instanceof Error ? error.message : 'Preview could not be loaded')})
+    return () => {controller.abort(); source?.release()}
+  }, [part, api, environment])
+  if (error) return <Text style={{color: color.danger}}>{error}</Text>
+  const shown = 'file' in part ? resolved?.original === part ? resolved.source.part : undefined : part
+  if (!shown) return <ActivityIndicator accessibilityLabel="Loading attachment" color={color.secondary} />
+  return new MediaType(shown.mediaType).type === 'image'
+    ? <Image accessibilityLabel={name(part)} source={{uri: mediaUri(shown)}} resizeMode="contain" style={{width: '100%', height: '100%'}} />
+    : <Media part={shown} />
+}
+
+export function AttachmentViewer({ parts, index, onIndex, close, dock, onDock, environment, api }: {
+  parts: readonly MediaPart[]; index: number; onIndex(index: number): void; close(): void; dock: boolean; onDock(): void; environment: Environment; api: Api
 }) {
   const { color } = useTheme()
   const [error, setError] = useState('')
@@ -96,12 +122,12 @@ export function AttachmentViewer({ parts, index, onIndex, close, dock, onDock, e
     <View style={{ minHeight: 60, padding: 10, gap: 8, flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderColor: color.border }}>
       <FileIcon part={part} compact />
       <View style={{ flex: 1, minWidth: 0 }}><Text numberOfLines={1} ellipsizeMode="middle" style={{ color: color.ink, fontSize: 14, fontWeight: '600' }}>{name(part)}</Text><Text style={{ color: color.secondary, fontSize: 12 }}>{bytes(part)}</Text></View>
-      <Button label="Download file" icon="download-outline" compact onPress={() => { setError(''); void environment.download(part).catch(() => setError('The file could not be downloaded')) }} />
+      <Button label="Download file" icon="download-outline" compact onPress={() => { setError(''); void environment.download(part, api).catch(() => setError('The file could not be downloaded')) }} />
       <Button label={dock ? 'Expand viewer' : 'Open in side dock'} icon={dock ? 'expand-outline' : 'albums-outline'} compact onPress={onDock} />
       <Button label="Close viewer" icon="close" compact onPress={close} />
     </View>
     <View style={{ flex: 1, minHeight: 0, padding: 12, justifyContent: 'center', alignItems: 'center' }}>
-      {new MediaType(part.mediaType).type === 'image' ? <Image accessibilityLabel={name(part)} source={{ uri: mediaUri(part) }} resizeMode="contain" style={{ width: '100%', height: '100%' }} /> : <Media key={index} part={part} />}
+      <AttachmentPreview key={index} part={part} api={api} environment={environment} />
     </View>
     {!!error && <Text accessibilityRole="alert" style={{ color: color.danger, padding: 12 }}>{error}</Text>}
     {parts.length > 1 && <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', padding: 10, gap: 14 }}>

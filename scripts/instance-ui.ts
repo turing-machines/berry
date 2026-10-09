@@ -7,10 +7,25 @@ import { spawn, spawnSync } from 'node:child_process'
 import { instanceUIFixture } from '../tests/fixtures/instance-ui.ts'
 import { Host } from '../composition/host.ts'
 import {buildComposition} from '../native/build.ts'
+import {CloudAccount} from '../composition/cloud-account.ts'
+import {ComponentAccess} from '../composition/component-access.ts'
+import {SecretVault} from '../components/secrets/vault.ts'
+import {Secrets} from '../machine/secrets.ts'
+import {accountService} from '../evals/fixtures/account-service.ts'
 
 const directory = mkdtempSync(join(tmpdir(), 'berry-instance-ui-'))
 console.log(`Instance UI witness: ${directory}`)
 const f = await instanceUIFixture()
+const peer = await accountService()
+Object.assign(peer.state, {registered: true, verified: true, password: 'controlled-interface-password', name: 'Interface evaluator'})
+const vault = new SecretVault('vault', join(directory, 'vault')), secrets = new Secrets(f.machine.state!, vault.storeIdentity)
+secrets.admit('vault', 'Isolated interface vault', vault)
+const access = new ComponentAccess(f.machine, f.clock, 'interface-account')
+const account = new CloudAccount({clock: f.clock, machineId: f.machine.id, state: access.state, content: access.content,
+  stores: () => secrets.snapshot(), credentials: secrets.manage('Interface account', [{name: 'INTERFACE_ACCOUNT', destination: 'cloud:interface-account'}])},
+{id: 'interface-account', origin: peer.origin, secret: 'INTERFACE_ACCOUNT'})
+await account.start()
+await account.send({action: 'signin', email: peer.email, password: peer.state.password}, AbortSignal.timeout(10000))
 const launcher=await f.machine.prepare(buildComposition([{path:'launch.md',content:`---
 name: launch
 description: Launch an application through the ordinary development Tool.
@@ -26,7 +41,7 @@ language: javascript
 ---
 export default async function () { return null }`}], 'board', [], [], [], [
   {uri:'file:///board.html',mimeType:'text/html',blob:Buffer.from('<!doctype html><html><body><h1>Graphical workspace</h1></body></html>').toString('base64')},
-], [{name:'board',title:'Board',fallback:'Graphical workspace',format:'html',entry:'board',index:'file:///board.html',actions:[]}]), [])
+], ['board','alternative'].map(name => ({name,title:name==='board'?'Board':'Alternative board',fallback:'Graphical workspace',format:'html',entry:'board',index:'file:///board.html',actions:[]}))), [])
 const {serveAssets} = await import(new URL('../clients/desktop/assets.mjs', import.meta.url).href)
 const sites = await f.machine.prepare(buildComposition([], null, [], [], [], [
   {uri:'file:///site.html', mimeType:'text/html', blob:Buffer.from('<!doctype html><html><body><h1>Attached service interface</h1></body></html>').toString('base64')},
@@ -56,7 +71,7 @@ const token = randomBytes(32).toString('hex')
 // the configured primary entry's one-chat client policy.
 const entry = f.machine.installations.find(item => item.root === f.root)!.installation.exports.find(item => item.name === 'save')!
 const host = new Host(f.machine, {token, entry, clientOrigin: client,
-  limits: {calls: 32, steps: 96, concurrency: 2, timeout: 180000}}, f.clock, [f.ui.resource, f.hosting.resource])
+  limits: {calls: 32, steps: 96, concurrency: 2, timeout: 180000}}, f.clock, [f.ui.resource, f.hosting.resource, account])
 try {
   const machine = await host.listen(), config = join(directory, 'configuration.json')
   const translate = (path:string) => {
@@ -73,10 +88,10 @@ try {
   const status = await new Promise<number | null>((resolve, reject) => {child.once('error', reject); child.once('exit', resolve)})
   assert.equal(status, 0)
   const publications = await f.ui.surfaces.list()
-  assert.equal(publications.length, 5)
+  assert.equal(publications.length, 6)
   assert.equal(new Set(publications.filter(item=>item.instanceId).map(item => item.instanceId)).size, 4)
   assert.deepEqual(await Promise.all(publications.slice(0,2).map(async p => (await f.machine.state!.get('user', `notes:${p.instanceId}`)).value)),
     [['graphics A'], ['conversation B']])
   assert.equal(f.requests.length, 6, 'Two explicit chat messages and one explicit service start generate; opening interfaces performs no inference')
   console.log('PASS: one instance presentation path for launcher, external invocation and start_agent; exact attachment, no rendering inference')
-} finally {await host.close(); await f.close(); await assets?.close()}
+} finally {await host.close(); await f.close(); await assets?.close(); await account.close(); vault.close(); await peer.close()}

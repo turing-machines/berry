@@ -9,6 +9,7 @@ import {Details} from './collection.tsx'
 import {SessionSettings} from './conversation-settings.tsx'
 import {modality} from '../../../../machine/ports/content.ts'
 import {MediaType} from '../../../../utils/media-type.ts'
+import {attachmentAllowance, attachmentBytes, inlineAttachment, inlineAttachmentLimit} from '../attachment.ts'
 
 export function Composer({ conversation, state, environment, onHeight }: {
   conversation: Conversation; state: Snapshot; environment: Environment; onHeight(height: number): void
@@ -16,6 +17,7 @@ export function Composer({ conversation, state, environment, onHeight }: {
   const { color } = useTheme()
   const [picking, setPicking] = useState(false)
   const [error, setError] = useState('')
+  const [transfer, setTransfer] = useState('')
   const pickingRef = useRef(false)
   const input = useRef<TextInput>(null)
   const busy = state.execution?.status === 'running'
@@ -25,6 +27,7 @@ export function Composer({ conversation, state, environment, onHeight }: {
   const commands = editable && !conversation.hasNewer && prefix !== undefined
     ? (state.commands ?? []).filter(command => command.name.toLowerCase().startsWith(prefix.toLowerCase())).slice(0, 8) : []
   const unsupported = state.settings?.revision && state.draft.attachments.some(part => {
+    if ('file' in part) return false
     const kind = modality(part)
     if ('raw' in part && kind !== 'image' && kind !== 'audio' && new MediaType(part.mediaType).textual
       && state.settings!.attachments.includes('text-file')) return false
@@ -38,14 +41,24 @@ export function Composer({ conversation, state, environment, onHeight }: {
     const executionId = conversation.snapshot().executionId
     const agentId = conversation.snapshot().agentId
     try {
-      const picked = await environment.pick()
-      const current = conversation.snapshot()
-      if (current.status === 'closed' || current.executionId !== executionId || current.agentId !== agentId) return
-      const attachments = [...current.draft.attachments, ...picked]
-      if (attachments.reduce((n, part) => n + ('raw' in part ? part.raw.length * 0.75 : 0), 0) > 3 * 1024 * 1024) throw new Error('Attachments must total less than 3 MiB')
-      await conversation.edit({ ...current.draft, attachments })
+      const picked = await environment.pick(attachmentAllowance(conversation.snapshot().draft.attachments))
+      try {
+        let inline = conversation.snapshot().draft.attachments.reduce((size, part) => size + ('raw' in part ? attachmentBytes(part) : 0), 0)
+        for (const {file, filename} of picked) {
+          const before = conversation.snapshot()
+          if (before.status === 'closed' || before.executionId !== executionId || before.agentId !== agentId) return
+          attachmentAllowance(before.draft.attachments, file.size)
+          const small = file.size + inline <= inlineAttachmentLimit && !file.type.startsWith('video/')
+          setTransfer(`${small ? 'Reading' : 'Uploading'} ${filename}…`)
+          const part = small ? await inlineAttachment(file, filename) : await conversation.retainAttachment(file, filename)
+          if (small) inline += file.size
+          const current = conversation.snapshot()
+          if (current.status === 'closed' || current.executionId !== executionId || current.agentId !== agentId) return
+          await conversation.edit({...current.draft, attachments: [...current.draft.attachments, part]})
+        }
+      } finally {for (const file of picked) file.release?.()}
     } catch (error) { setError(error instanceof Error ? error.message : 'Could not attach files') }
-    finally { pickingRef.current = false; setPicking(false) }
+    finally { pickingRef.current = false; setPicking(false); setTransfer('') }
   }
   return <View onLayout={event => onHeight(event.nativeEvent.layout.height)} style={{ position: 'absolute', bottom: 0, left: 0, right: 0, alignItems: 'center', paddingHorizontal: 16, paddingBottom: 14, pointerEvents: 'box-none' }}>
     <View style={{ width: '100%', maxWidth: 760, backgroundColor: color.surface, borderWidth: 1, borderColor: color.border, borderRadius: 18,
@@ -74,7 +87,8 @@ export function Composer({ conversation, state, environment, onHeight }: {
         {busy && <Button label="Stop response" icon="stop" compact onPress={() => { void conversation.cancel() }} />}
         {(!busy || !!state.draft.text.trim() || !!state.draft.attachments.length) && <Button label="Send" icon="arrow-up" compact primary disabled={!canSend} onPress={() => { void conversation.send() }} />}
       </View>
-      {!!state.draft.attachments.length && <Text style={{ color: color.muted, fontSize: 13, paddingHorizontal: 8 }}>Up to 3 MiB of attachments. Model support depends on your machine.</Text>}
+      {!!transfer && <Text accessibilityLiveRegion="polite" style={{color: color.muted, fontSize: 13, paddingHorizontal: 8}}>{transfer}</Text>}
+      {!!state.draft.attachments.length && <Text style={{ color: color.muted, fontSize: 13, paddingHorizontal: 8 }}>Up to 100 MiB of attachments per message. Large files and videos are saved for agent tools.</Text>}
       {!!unsupported && <Text accessibilityRole="alert" style={{color: color.danger, fontSize: 13, paddingHorizontal: 8}}>This agent does not accept one of these attachment types. Remove it before sending.</Text>}
       {!!agent?.reason && <View style={{paddingHorizontal: 8, gap: 2}}>
         <Text style={{color: color.secondary, fontSize: 13}}>{!agent.available

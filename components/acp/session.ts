@@ -1,6 +1,7 @@
 import type {AgentCapabilities, ContentBlock, SessionConfigOption, SessionModeState} from '@agentclientprotocol/sdk'
 import {address, type Json} from '../../machine/memory/value.ts'
 import {readContent, type Part} from '../../machine/ports/content.ts'
+import {mediaEvidence} from '../../machine/context/evidence.ts'
 import {readConversationSettings, type ConversationSettings, type ConversationSetting} from '../../machine/ports/settings.ts'
 import {hasKeys, isObject} from '../../utils/object.ts'
 import {MediaType} from '../../utils/media-type.ts'
@@ -55,6 +56,7 @@ function promptParts(content: Json): readonly Part[] {
       nonempty = true
       if (part.filename && part.filename.length > 1024) throw new Error('ACP attachment name exceeds its allowance')
       if ('raw' in part) bytes += Buffer.byteLength(part.raw, 'base64')
+      else if ('file' in part) text += Buffer.byteLength(mediaEvidence(part))
       else if (part.url.length > 8192) throw new Error('ACP attachment link exceeds its allowance')
     }
   }
@@ -67,6 +69,7 @@ function promptParts(content: Json): readonly Part[] {
 export function sessionPrompt(content: Json, capabilities: AgentCapabilities, embeddedBlob = true): ContentBlock[] {
   return promptParts(content).map(part => {
     if ('text' in part) return {type: 'text', text: part.text}
+    if ('file' in part) return {type: 'text', text: mediaEvidence(part)}
     if ('url' in part) return {type: 'resource_link', uri: part.url, name: part.filename ?? 'Attachment', mimeType: part.mediaType}
     const media = new MediaType(part.mediaType), kind = media.type
     if (kind === 'image' || kind === 'audio') {

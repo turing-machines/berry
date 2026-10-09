@@ -92,19 +92,24 @@ export class Api {
     try {return await pending} finally {if (this.#renewing === pending) this.#renewing = undefined}
   }
 
-  async #request(path: string, signal: AbortSignal, body?: Json, bundle?: Uint8Array): Promise<Response> {
+  async #request(path: string, signal: AbortSignal, body?: Json, bundle?: Uint8Array, headers: Readonly<Record<string, string>> = {}): Promise<Response> {
+    const text = bundle === undefined ? body === undefined ? undefined : JSON.stringify(body) : new TextDecoder('utf-8', {fatal: true}).decode(bundle)
+    if (bundle === undefined && text && new TextEncoder().encode(text).length > 8_388_608) throw new Error('Message exceeds the machine request limit')
+    return this.#response(path, signal, {method: text === undefined ? 'GET' : 'POST',
+      headers: {...headers, ...(text === undefined ? {} : {'content-type': 'application/json'})},
+      ...(text === undefined ? {} : {body: text})})
+  }
+
+  async #response(path: string, signal: AbortSignal, input: {method: string; headers: Readonly<Record<string, string>>; body?: BodyInit}): Promise<Response> {
     signal.throwIfAborted()
     if (this.#settings.hosted && (performance.now() >= this.#deadline || Date.now() >= this.#settings.hosted.expiresAt)) {
       throw new ApiError(401, 'Hosted access expired. Reopen this machine from your account; inspect pending work before submitting it again.')
     }
-    const text = bundle === undefined ? body === undefined ? undefined : JSON.stringify(body) : new TextDecoder('utf-8', {fatal: true}).decode(bundle)
-    if (bundle === undefined && text && new TextEncoder().encode(text).length > 8_388_608) throw new Error('Message exceeds the machine request limit')
-    const method = text === undefined ? 'GET' : 'POST'
+    const method = input.method
     let response: Response
     try { response = await this.#fetch(this.url + path, {
-      method: text === undefined ? 'GET' : 'POST', signal, credentials: 'omit', redirect: 'error',
-      headers: { authorization: `Bearer ${this.#settings.token}`, ...(text === undefined ? {} : { 'content-type': 'application/json' }) },
-      ...(text === undefined ? {} : { body: text }),
+      ...input, signal, credentials: 'omit', redirect: 'error',
+      headers: { ...input.headers, authorization: `Bearer ${this.#settings.token}` },
     }) } catch (error) {
       signal.throwIfAborted()
       throw new TransportError(method, path, error)
@@ -186,7 +191,47 @@ export class Api {
   async *export(root: string | undefined, signal: AbortSignal, allowance?: {bytes: number; values: number}): AsyncGenerator<Uint8Array> {
     const query = allowance ? `?bytes=${allowance.bytes}&values=${allowance.values}` : ''
     const response = await this.#request(`/bundles${root === undefined ? '' : `/${encodeURIComponent(root)}`}${query}`, signal)
-    if (!response.body) throw new Error('Bundle stream is unavailable')
+    yield* this.#bytes(response)
+  }
+
+  async *file(root: string, signal: AbortSignal, range?: Readonly<{offset: number; length: number}>): AsyncGenerator<Uint8Array> {
+    if (!/^sha256:[a-f0-9]{64}$/.test(root)) throw new Error('Invalid retained file reference')
+    if (range && (!Number.isSafeInteger(range.offset) || !Number.isSafeInteger(range.length) || range.offset < 0 || range.length < 1
+      || !Number.isSafeInteger(range.offset + range.length))) throw new Error('Invalid retained file range')
+    const response = await this.#request(`/files/${encodeURIComponent(root)}`, signal, undefined, undefined,
+      range ? {range: `bytes=${range.offset}-${range.offset + range.length - 1}`} : {})
+    if (response.headers.get('etag') !== `"${root}"` || response.status !== (range ? 206 : 200)
+      || range && !response.headers.get('content-range')?.startsWith(`bytes ${range.offset}-${range.offset + range.length - 1}/`)) {
+      await response.body?.cancel()
+      throw new Error('Retained file response does not match the requested identity and range')
+    }
+    const size = response.headers.get('content-length')
+    if (size === null || !/^\d+$/.test(size) || !Number.isSafeInteger(Number(size)) || range && Number(size) !== range.length) {
+      await response.body?.cancel()
+      throw new Error('Invalid retained file response length')
+    }
+    let received = 0
+    for await (const bytes of this.#bytes(response)) {
+      received += bytes.length
+      if (received > Number(size)) throw new Error('Retained file response exceeded its length')
+      yield bytes
+    }
+    if (received !== Number(size)) throw new Error('Retained file response ended before its declared length')
+  }
+
+  async retainFile(file: Blob, filename: string, signal: AbortSignal): Promise<Readonly<{file: {$ref: string}; bytes: number; sha256: string; mediaType: string; filename: string}>> {
+    const mediaType = file.type || 'application/octet-stream'
+    const response = await this.#response('/files', signal, {method: 'POST', body: file,
+      headers: {'content-type': mediaType, 'x-berry-filename': encodeURIComponent(filename)}})
+    const value = await response.json()
+    if (!value || typeof value !== 'object' || !value.file || typeof value.file.$ref !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(value.file.$ref)
+      || value.bytes !== file.size || value.filename !== filename || value.mediaType !== mediaType
+      || typeof value.sha256 !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(value.sha256)) throw new Error('Invalid retained file upload receipt')
+    return value
+  }
+
+  async *#bytes(response: Response): AsyncGenerator<Uint8Array> {
+    if (!response.body) throw new Error('Response stream is unavailable')
     const reader = response.body.getReader()
     try {
       for (;;) {

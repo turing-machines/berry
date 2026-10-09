@@ -23,12 +23,18 @@ async function fixture(t: TestContext) {
     step: ({input, calls, results}) => !calls.length
       ? {state: null, consume: [], calls: [input as {target: string; args: Json}]}
       : {state: null, consume: results.map(item => item.id), calls: [], result: results[0]!.outcome}}
+  const narrow: Binding = {id: 'narrow', version: '1', definition: {name: 'narrow', description: 'Narrow authority before requesting work'},
+    step: ({input}) => {
+      const value = input as {request: Json; permissions: string[]}
+      return {state: null, consume: [], calls: [], result: {status: 'completed', content: null},
+        next: {target: 'caller', args: value.request, permissions: value.permissions}}
+    }}
   const open = () => compose(store, machine => {
     // The host deliberately has broader grants than a limited caller. They
     // cannot stand in for that caller's authority to schedule another agent.
     hosting = new Hosting(machine, clock, [new HttpServiceDriver(machine, clock)], ['audit_effect', 'create_schedule', 'authorize_schedule'])
-    return [caller,
-      {id: 'narrow', version: '1', definition: {name: 'narrow', description: 'Narrow before delegation'},
+    return [caller, narrow,
+      {id: 'fixed-narrow', version: '1', definition: {name: 'narrow', description: 'Narrow before delegation'},
         step: ({input}) => ({state: null, consume: [], calls: [], result: {status: 'completed', content: null},
           next: {target: 'caller', args: input ?? null, permissions: ['create_schedule', 'route', 'host_route']}})},
       {id: 'advance', version: '1', definition: {name: 'advance', description: 'Delegate before narrowing'},
@@ -55,8 +61,11 @@ async function fixture(t: TestContext) {
   const root = await machine.prepare(buildComposition([{path: 'work.md', content: '---\nname: work\ndescription: Perform an admitted effect\nlanguage: javascript\ntools: [audit_effect]\n---\nexport default (input, tools) => tools.audit_effect(input)'}], 'work', [], ['audit_effect']), ['audit_effect'])
   const configuration = {name: 'Authorized work', root, entry: 'work', start: 1000, interval: 1000, until: 10000, maxRuns: 2, missed: 'latest',
     limits: {calls: 2, steps: 8, concurrency: 1, timeout: 5000}}
-  const call = async (target: string, args: Json, permissions: readonly string[], entry = 'caller') => {
-    const id = await machine.start(entry, {target, args}, permissions, {calls: 4, steps: 8, concurrency: 1, deadline: clock.now() + 10000})
+  const call = async (target: string, args: Json, permissions: readonly string[], entry: string | string[] = 'caller') => {
+    const narrowed = Array.isArray(entry) ? entry : undefined
+    const id = await machine.start(narrowed ? 'narrow' : entry as string,
+      narrowed ? {request: {target, args}, permissions: narrowed} : {target, args},
+      narrowed ? [...permissions, 'caller'] : permissions, {calls: 4, steps: 8, concurrency: 1, deadline: clock.now() + 10000})
     return {id, outcome: await machine.run(id)}
   }
   return {clock, root, configuration, call, get machine() {return machine}, get hosting() {return hosting}, get effects() {return effects},
@@ -67,18 +76,18 @@ async function fixture(t: TestContext) {
 test('transfer removes direct, scheduled and recipient delegation authority at the same admitted position', async t => {
   const f = await fixture(t)
   const permissions = ['caller', 'audit_effect', 'create_schedule', 'route', 'host_route']
-  const direct = await f.call('audit_effect', {}, permissions, 'narrow')
+  const direct = await f.call('audit_effect', {}, permissions, 'fixed-narrow')
   assert.equal(direct.outcome.status, 'failed')
   const recipient = {root: f.root, entry: 'work', limits: f.configuration.limits}
-  const scheduled = await f.call('create_schedule', f.configuration, permissions, 'narrow')
+  const scheduled = await f.call('create_schedule', f.configuration, permissions, 'fixed-narrow')
   await t.test('scheduled authority', () => {
     assert.match(JSON.stringify(scheduled.outcome), /Recipient exceeds caller resource grants: audit_effect/)
   })
   await t.test('recipient authority', async () => {
-    const routed = await f.call('route', recipient, permissions, 'narrow')
+    const routed = await f.call('route', recipient, permissions, 'fixed-narrow')
     assert.match(JSON.stringify(routed.outcome), /Recipient exceeds caller resource grants: audit_effect/)
   })
-  const host = await f.call('host_route', recipient, permissions, 'narrow')
+  const host = await f.call('host_route', recipient, permissions, 'fixed-narrow')
   assert.equal(host.outcome.status, 'completed', 'Explicit host delegation remains a separate policy')
   await f.reopen()
   assert.deepEqual(f.machine.inspect(scheduled.id).outcome, scheduled.outcome)
@@ -122,6 +131,22 @@ test('a schedule cannot acquire a recipient grant absent from its caller even wh
   const work = f.machine.executions.find(item => item.requestId?.startsWith('schedule:'))!
   assert.equal((await f.machine.run(work.id)).status, 'completed')
   assert.equal(f.effects, 1)
+})
+
+test('transfer narrowing applies equally to direct work and scheduled delegation across restart', async t => {
+  const f = await fixture(t)
+  const permissions = ['audit_effect', 'create_schedule']
+  assert.equal((await f.call('audit_effect', {}, permissions, ['create_schedule'])).outcome.status, 'failed')
+  const refused = await f.call('create_schedule', f.configuration, permissions, ['create_schedule'])
+  assert.match(JSON.stringify(refused.outcome), /Recipient exceeds caller resource grants: audit_effect/)
+  const original = f.machine.inspect(refused.id)
+  assert.ok(original.permissions.includes('audit_effect'))
+  assert.deepEqual(original.position?.permissions, ['create_schedule'])
+  await f.reopen()
+  await f.hosting.schedules.tick()
+  assert.equal(f.effects, 0)
+  assert.deepEqual((await f.hosting.schedules.read() as {items: Json[]}).items, [])
+  assert.deepEqual(f.machine.inspect(refused.id).outcome, original.outcome)
 })
 
 test('legacy authority gaps preserve accepted receipts and require explicit authorization for future occurrences', async t => {

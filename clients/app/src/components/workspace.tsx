@@ -211,7 +211,7 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
       <View style={{ alignItems: 'flex-start' }}><Button label="Disconnect" icon="log-out-outline" disabled={!!state.resetting} onPress={disconnect} /></View>
       {state.resettable && <View style={{ gap: 10, maxWidth: 560, borderTopWidth: 1, borderColor: color.border, paddingTop: 24 }}>
         <Text style={{ color: color.danger, fontSize: 16, fontWeight: '600' }}>Reset machine</Text>
-        <Text style={{ color: color.secondary, lineHeight: 21 }}>Erase this machine's conversations, history, attachments and workspace files, then reopen it. Your account, sign-in, Cloud server, configured connections, API keys and appearance settings are kept. Other machines on your account are not affected.</Text>
+        <Text style={{ color: color.secondary, lineHeight: 21 }}>Erase this machine's conversations, work history, attachments and workspace files, then reopen it from its saved configuration. Installed agents, configured connections, API keys, account, sign-in, Cloud server and appearance settings are kept. Removed agents stay removed. Other machines on your account are not affected.</Text>
         {confirmReset && <Text style={{ color: color.danger }}>This cannot be undone. Files outside the machine workspace are not affected.</Text>}
         <View style={{ flexDirection: 'row', gap: 8 }}>
           {confirmReset ? <>
@@ -225,7 +225,7 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
       </Details>
       </>}
     </ScrollView> : <InstanceView key={`${state.machineId}/${state.generation}/${state.instanceId??state.agentId??''}`} api={api} state={state} environment={environment} services={services.value?.items ?? []}
-      componentViews={components.value?.activation.views ?? []}
+      views={views} componentViews={components.value?.activation.views ?? []}
       newConversation={!dedicated && !isHome && installedAgent?.available && installedAgent.conversation ? () => {void showInstance(client.launch(installedAgent.id))} : undefined}
       manage={!dedicated && installedAgent ? () => showAgents(installedAgent.id) : undefined}
       {...(dedicated ? environment.presentation.close ? {close:()=>{void environment.presentation.close!()}} : {}

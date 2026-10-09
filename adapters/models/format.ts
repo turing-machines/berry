@@ -4,6 +4,7 @@ import { modelJson } from './json-text.ts'
 import { validateValue, type Schema, type ToolDefinition } from '../../machine/control/tool-definition.ts'
 import type { GenerationResult, GenerationObservation, CallNotification } from '../../machine/models/generation.ts'
 import { readContent } from '../../machine/ports/content.ts'
+import {mediaEvidence} from '../../machine/context/evidence.ts'
 import type { Budget } from '../../machine/control/limits.ts'
 import type { Message } from '../../machine/ports/port.ts'
 
@@ -90,7 +91,9 @@ export function inputText(input: Json): string {
 // JSON; the caller must explicitly construct model content at this boundary.
 export function modelContent(input: Json) {
   const content = readContent(input)
-  if (content) return content
+  // An explicit retained reference is tool-readable data, not inline provider
+  // media. Keep the original reference in History and never fetch it implicitly.
+  if (content) return {parts: content.parts.map(part => 'file' in part ? {text: mediaEvidence(part)} : part)}
   const pending: {value: Json; path: string}[] = [{value: input, path: '$'}]
   while (pending.length) {
     const {value, path} = pending.pop()!

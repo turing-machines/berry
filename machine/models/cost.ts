@@ -1,31 +1,7 @@
 import {isObject} from '../../utils/object.ts'
 import type {ModelDescriptor} from './descriptor.ts'
-
-// Decimal USD arithmetic preserves the catalog's precision, including prices
-// smaller than a cent. Quantity scaling never multiplies floating-point USD.
-function decimal(value: string): {units: bigint; scale: number} {
-  if (!/^\d+(\.\d+)?$/.test(value) || value.length > 128) throw new Error('Expected a nonnegative decimal amount of at most 128 characters')
-  const [whole, fraction = ''] = value.split('.')
-  return {units: BigInt(whole! + fraction), scale: fraction.length}
-}
-function format(units: bigint, scale: number): string {
-  const text = units.toString().padStart(scale + 1, '0')
-  return scale ? (text.slice(0, -scale) + '.' + text.slice(-scale)).replace(/\.?0+$/, '') : text
-}
-export function addUSD(left: string, right: string): string {
-  const a = decimal(left), b = decimal(right), scale = Math.max(a.scale, b.scale)
-  return format(a.units * 10n ** BigInt(scale - a.scale) + b.units * 10n ** BigInt(scale - b.scale), scale)
-}
-export function atLeastUSD(left: string, right: string): boolean {
-  const a = decimal(left), b = decimal(right), scale = Math.max(a.scale, b.scale)
-  return a.units * 10n ** BigInt(scale - a.scale) >= b.units * 10n ** BigInt(scale - b.scale)
-}
-export function subtractUSD(left: string, right: string): string {
-  const a = decimal(left), b = decimal(right), scale = Math.max(a.scale, b.scale)
-  const units = a.units * 10n ** BigInt(scale - a.scale) - b.units * 10n ** BigInt(scale - b.scale)
-  if (units < 0n) throw new Error('A monetary reservation cannot become negative')
-  return format(units, scale)
-}
+import {decimal, format, addUSD, atLeastUSD} from '../money.ts'
+export {addUSD, subtractUSD, atLeastUSD} from '../money.ts'
 
 // Admission estimate only: this is never substituted for reported quantities
 // or an invoice. The original descriptor supplies both capacity and tariffs.

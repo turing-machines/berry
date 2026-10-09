@@ -52,7 +52,7 @@ function allowed(from: string, to: string): boolean {
   if (from.startsWith('utils/')) return from === 'utils/yaml.ts' && to === 'yaml'
     || from === 'utils/json-path.ts' && to === 'jsonpath-rfc9535/parser'
   if (to.startsWith('utils/')) return ['utils/object.ts', 'utils/string.ts', 'utils/template.ts', 'utils/media-type.ts', 'utils/base64.ts', 'utils/error.ts'].includes(to)
-    || to === 'utils/yaml.ts' && (from.startsWith('native/') || from.startsWith('composition/') || from === 'components/models/descriptions.ts')
+    || to === 'utils/yaml.ts' && (from.startsWith('native/') || from.startsWith('composition/') || from === 'components/models/descriptions.ts' || from === 'components/gemini-media/provider.mjs')
     || to === 'utils/json-path.ts' && (from.startsWith('native/') || from === 'composition/execution-data.ts')
   if (from.startsWith('clients/app/')) {
     // Read-only Port output profiles; neither exposes runtime owners or ACP.
@@ -76,20 +76,21 @@ function allowed(from: string, to: string): boolean {
     || to.startsWith('machine/memory/')
     || ['machine/models/generation.ts', 'machine/models/constraints.ts', 'machine/models/usage.ts', 'machine/memory/value.ts', 'machine/memory/memory.ts', 'machine/ports/port.ts', 'machine/ports/content.ts'].includes(to)
   if (from.startsWith('machine/models/')) return to.startsWith('machine/models/') || to.startsWith('machine/memory/') || [
-    'machine/resource.ts', 'machine/audio-attachment.ts',
+    'machine/resource.ts', 'machine/audio-attachment.ts', 'machine/money.ts',
     'machine/control/tool.ts', 'machine/control/tool-definition.ts', 'machine/control/step.ts', 'machine/control/bindings.ts',
     'machine/control/call.ts', 'machine/control/limits.ts', 'machine/control/clock.ts', 'machine/memory/value.ts', 'machine/ports/port.ts',
   ].includes(to)
   if (from.startsWith('machine/')) return to.startsWith('machine/')
   if (from.startsWith('server/')) return to.startsWith('node:') || to.startsWith('server/')
-    || ['machine/machine.ts', 'machine/agents.ts', 'machine/memory/value.ts', 'machine/memory/bundle.ts', 'machine/control/clock.ts', 'machine/control/limits.ts', 'machine/ports/port.ts', 'machine/content-resources.ts'].includes(to)
+    || ['machine/machine.ts', 'machine/agents.ts', 'machine/memory/value.ts', 'machine/memory/bundle.ts', 'machine/control/clock.ts', 'machine/control/limits.ts', 'machine/ports/port.ts', 'machine/content-resources.ts', 'machine/files.ts'].includes(to)
   if (from.startsWith('native/')) return from === 'native/parse.ts' && to === 'acorn' || to.startsWith('native/')
     || (to.startsWith('machine/') && !['machine/machine.ts', 'machine/endpoint.ts', 'machine/services.ts', 'machine/schedules.ts', 'machine/observations.ts', 'machine/agents.ts', 'machine/control/control.ts', 'machine/control/execution.ts', 'machine/history/history.ts'].includes(to))
   if ((from.startsWith('adapters/models/') || from.startsWith('components/openrouter/') && from !== 'components/openrouter/component.ts') && (to.startsWith('adapters/minimax/') || to.startsWith('adapters/deepseek/'))) return false
   if (from === 'components/module.ts' && to === 'components/package.ts') return true
   if (from.startsWith('components/computer/') && ['components/sandbox/component.ts', 'components/sandbox/contract.ts', 'components/sandbox/resource.ts'].includes(to)) return true
+  if (from === 'components/ffmpeg/component.ts' && to === 'components/computer/contract.ts') return true
   if (from === 'components/sandbox/component.ts' && to === 'components/computer/contract.ts') return true
-  if (from === 'components/sdk.ts' && ['components/computer/contract.ts', 'components/mail/component.ts', 'components/web/search-component.ts'].includes(to)) return true
+  if (from === 'components/sdk.ts' && ['components/computer/contract.ts', 'components/mail/component.ts', 'components/web/search-component.ts', 'components/mcp/connections.ts'].includes(to)) return true
   if (from.startsWith('components/')) return to.startsWith('node:') || to.startsWith('adapters/') || to.startsWith('server/')
     || to.startsWith('components/' + from.split('/')[1] + '/')
     || ['components/contracts.ts', 'components/host.ts', 'components/profile.ts', 'components/models/provider.ts', 'components/models/credential.ts', 'components/models/descriptions.ts'].includes(to)
@@ -98,7 +99,7 @@ function allowed(from: string, to: string): boolean {
     || from.startsWith('components/openrouter/') && ['openai', '@typesafe-ai/sdk'].includes(to)
     || from.startsWith('components/tei/') && to === 'openai'
     || from.startsWith('components/openai-realtime/') && ['openai/realtime/ws', 'openai/resources/realtime/realtime'].includes(to)
-    || from.startsWith('components/gemini-live/') && to === '@google/genai'
+    || (from.startsWith('components/gemini-live/') || from.startsWith('components/gemini-media/')) && to === '@google/genai'
     || from.startsWith('components/anthropic/') && to === '@anthropic-ai/sdk'
     || from.startsWith('components/web/') && ['htmlparser2', 'html-to-text'].includes(to)
     || from.startsWith('components/mcp/') && ['components/computer/contract.ts'].includes(to)

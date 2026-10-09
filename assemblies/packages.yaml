@@ -2,6 +2,8 @@
   module: ../components/secrets/component.ts#BerryVaultComponent
 - package: berry/local-computer@2
   module: ../components/computer/component.ts#LocalComputerComponent
+- package: berry/retained-files@1
+  module: ../components/files/component.ts#FileContentComponent
 - package: berry/host-computer@1
   module: ../components/computer/host-component.ts#HostComputerComponent
 - package: berry/docker-sandbox@1
@@ -72,3 +74,9 @@
   manifest: ../bundles/assistant/manifest.yaml
 - package: berry/agent-builder@1
   manifest: ../bundles/agent-builder/manifest.yaml
+- package: example/video-studio@1
+  manifest: ../bundles/video-studio/manifest.yaml
+- package: berry/gemini-media@1
+  module: ../components/gemini-media/component.ts#GeminiMediaComponent
+- package: berry/ffmpeg@1
+  module: ../components/ffmpeg/component.ts#FFmpegComponent

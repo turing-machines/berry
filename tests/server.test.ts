@@ -14,6 +14,10 @@ import { ask, configuration, token } from './fixtures/server-bindings.ts'
 import {hostAgentMachine} from './fixtures/host-agent.ts'
 import type { Json } from '../machine/memory/value.ts'
 import type { HostChannel } from '../server/channel.ts'
+import {retainFile} from '../machine/files.ts'
+import {Api} from '../clients/shared/api.ts'
+import {createHash} from 'node:crypto'
+import {setTimeout as delay} from 'node:timers/promises'
 
 async function fixture(t: TestContext, store?: FaultStore, clientOrigin?: string, resources: readonly HostChannel[] = [], bind?: 'all-ipv4') {
   const history = await History.open(store ?? new MemoryStore(), () => 'server-test')
@@ -67,6 +71,59 @@ test('unresolved nested input references refuse admission without closing the ho
   assert.equal((await w.request('/machine')).status, 200)
   const started = await w.start('repairable')
   assert.equal(w.machine.inspect(started.id).outcome, null)
+})
+
+test('authenticated retained file delivery supports bounded seek, suffixes and HEAD without embedding payloads in JSON', async t => {
+  const w = await fixture(t)
+  const bytes = Buffer.alloc(1_048_590)
+  for (let i = 0; i < bytes.length; i++) bytes[i] = i % 251
+  const {file} = await retainFile(value => w.history.retain(value), (async function* () {yield bytes})(), {filename: 'sample.mp4', mediaType: 'video/mp4'})
+  const path = '/files/' + encodeURIComponent(file.$ref)
+  assert.equal((await w.request(path, undefined, {authorization: ''})).status, 401)
+  const response = await w.request(path, undefined, {range: 'bytes=1048570-1048580'})
+  assert.equal(response.status, 206)
+  assert.equal(response.headers.get('content-range'), `bytes 1048570-1048580/${bytes.length}`)
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes.subarray(1048570, 1048581))
+  const suffix = await w.request(path, undefined, {range: 'bytes=-7'})
+  assert.deepEqual(Buffer.from(await suffix.arrayBuffer()), bytes.subarray(-7))
+  for (const range of ['bytes=99999999-', 'bytes=0-1,4-5', 'bytes=-0', 'bytes=4-2', 'bytes=0-99999999999999999']) {
+    const refused = await w.request(path, undefined, {range})
+    assert.equal(refused.status, 416, range)
+    assert.equal(refused.headers.get('content-range'), 'bytes */' + bytes.length)
+  }
+  const head = await fetch(w.url + path, {method: 'HEAD', headers: {authorization: `Bearer ${token}`}})
+  assert.equal(head.status, 200); assert.equal(await head.text(), '')
+  assert.equal(head.headers.get('content-length'), String(bytes.length))
+  assert.equal(head.headers.get('accept-ranges'), 'bytes')
+  const full = await w.request(path, undefined, {range: 'bytes=0-0', 'if-range': '"another-file"'})
+  assert.equal(full.status, 200)
+  assert.deepEqual(Buffer.from(await full.arrayBuffer()), bytes)
+  const client = new Api({url: w.url, token}, fetch)
+  assert.deepEqual(Buffer.concat(await Array.fromAsync(client.file(file.$ref, AbortSignal.timeout(5000), {offset: 1048570, length: 11}))), bytes.subarray(1048570, 1048581))
+})
+
+test('binary client uploads bypass JSON size limits and a disconnected sender never publishes a complete file', async t => {
+  const w = await fixture(t), client = new Api({url: w.url, token}, fetch)
+  const bytes = Buffer.alloc(9 * 1_048_576 + 13, 37)
+  const uploaded = await client.retainFile(new Blob([bytes], {type: 'application/octet-stream'}), 'uploaded.bin', AbortSignal.timeout(10000))
+  assert.equal(uploaded.bytes, bytes.length)
+  assert.equal(uploaded.sha256, 'sha256:' + createHash('sha256').update(bytes).digest('hex'))
+  assert.deepEqual(Buffer.concat(await Array.fromAsync(client.file(uploaded.file.$ref, AbortSignal.timeout(5000), {offset: 8 * 1048576, length: 31}))), bytes.subarray(8 * 1048576, 8 * 1048576 + 31))
+  const before = w.history.revision
+  const denied = await fetch(w.url + '/files', {method: 'POST', body: 'forbidden', headers: {'content-type': 'application/octet-stream', 'x-berry-filename': 'denied.bin'}})
+  assert.equal(denied.status, 401); assert.equal(w.history.revision, before)
+  const roots = new Set(w.history.roots)
+  const request = httpRequest(w.url + '/files', {method: 'POST', headers: {authorization: `Bearer ${token}`,
+    'content-type': 'application/octet-stream', 'x-berry-filename': 'interrupted.bin'}})
+  request.on('error', () => {})
+  request.write(Buffer.alloc(2 * 1048576, 73))
+  for (let i = 0; i < 200 && w.history.roots.length === roots.size; i++) await delay(10)
+  assert.ok(w.history.roots.length > roots.size, 'At least one original chunk reached durable admission before disconnection')
+  const closed = new Promise<void>(resolve => request.once('close', resolve))
+  request.destroy(); await closed
+  await delay(30)
+  for (const root of w.history.roots.filter(root => !roots.has(root))) assert.equal(typeof await w.history.value(root), 'string')
+  assert.equal((await w.request('/machine')).status, 200)
 })
 
 test('bundle capacity refusal remains a complete HTTP error rather than a truncated success', async t => {

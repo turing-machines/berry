@@ -40,7 +40,7 @@ export class Retained {
         const value = this.#values.has(ref) ? this.#values.get(ref)! : await this.#read(ref)
         for (const child of references(value)) this.#allowed.add(child)
         return value
-      })()
+      })().finally(() => { this.#reads.delete(ref) })
       this.#reads.set(ref, reading)
     }
     return reading

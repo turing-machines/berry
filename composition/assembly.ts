@@ -259,12 +259,13 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
     // discovered through selections by the ordinary communication owner.
     const configured: ConfiguredExecutions = {version: address({entry: data.entry, permissions: data.permissions}),
       entries: () => assembly?.entrySelection === undefined && assembly?.entry ? [{name: data.entry!, ...assembly.entry}] : []}
-    const supplied = 'bind' in installed ? await installed.bind(machine, data.permissions, configured, assemblyConfiguration(bytes)) : installed
+    const suppliedBindings = 'bind' in installed ? await installed.bind(machine, data.permissions, configured, assemblyConfiguration(bytes)) : installed
     const ceiling = 'bind' in installed ? installed.permissions?.(machine) ?? data.permissions : data.permissions
     const unavailable = 'bind' in installed ? installed.unavailable?.(machine) ?? [] : []
     const activeProviders = 'bind' in installed ? installed.activeProviders?.(machine) ?? [] : []
     const currentEnvironment = new Map([...snapshot, ...('bind' in installed ? installed.environment?.(machine) ?? [] : [])])
     const usage = new Usage(machine.state!, machine.revision, budgetUSD)
+    const supplied = suppliedBindings.map(binding => usage.bindTool(binding))
     const suppliedModels = 'bind' in installed ? installed.admittedModels?.(machine) ?? [] : []
     const catalog = models(activeProviders, keys, send, undefined, usage, content.modelPolicy.preference, suppliedModels,
       'bind' in installed ? installed.audioAttachments?.(machine) : undefined)
@@ -282,7 +283,8 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
     assembly = bindAssembly(bytes, content, [...supplied, ...development?.bindings ?? []], usage, catalog, runtime, currentEnvironment, unavailable, managed, ceiling,
       (resources, expected) => {
         const restored = 'bind' in installed ? installed.bindingsFor?.(machine, resources, expected) ?? resources : resources
-        return development ? development.resources(restored, expected) : restored
+        const metered = restored.map(binding => usage.bindTool(binding))
+        return development ? development.resources(metered, expected) : metered
       })
     return assembly.bindings
   }

@@ -1,0 +1,133 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {readFile} from 'node:fs/promises'
+import {compose} from '../composition/compose.ts'
+import {composeRoutines} from '../composition/native.ts'
+import {instanceTools} from '../composition/instance.ts'
+import {parseRoutine} from '../native/parse.ts'
+import {ModelCatalog} from '../machine/models/catalog.ts'
+import {MemoryStore} from '../adapters/stores/memory.ts'
+import {evaluator} from '../adapters/code/evaluate.ts'
+import type {Binding} from '../machine/control/step.ts'
+
+for (const failure of ['clip', 'collect', 'render', 'review', 'revision-render']) test(`Video Studio keeps original assets and avoids replay after ${failure} failure`, {timeout: 60000}, async t => {
+  const source = await readFile(new URL('../bundles/video-studio/main.md', import.meta.url), 'utf8')
+  const inspectEdit = await readFile(new URL('../bundles/video-studio/inspect_edit.md', import.meta.url), 'utf8')
+  const witness = `---
+name: witness
+description: Observe a failed production and explicitly continue that same instance.
+language: javascript
+tools: [video_studio, get_instance_state]
+---
+export default async function (input, tools) {
+  let firstError, secondError, result;
+  try { await tools.video_studio(input) } catch (error) { firstError = String(error) }
+  const held = await tools.get_instance_state({key: 'project'});
+  try { result = await tools.video_studio({...input, resume: true}) } catch (error) { secondError = String(error) }
+  return {firstError: firstError ?? null, secondError: secondError ?? null, held: held.value, result: result ?? null};
+}`
+  const calls: string[] = [], imagePrompts: string[] = []
+  let failed = false
+  const plan = {title: 'City', style: 'Surreal cyberpunk', character: 'An abstract amber knot; no person', music: 'Instrumental',
+    shots: [{seconds: 6, image: 'City at night', motion: 'Slow pan', caption: 'The city wakes'}]}
+  const machine = await compose(new MemoryStore(), machine => {
+    const tool = (name: string, execute: (input: any) => Promise<any> | any): Binding => ({id: name, version: 'controlled',
+      tool: {definition: {name, description: 'Controlled original failure'}, execute: async input => {
+        calls.push(name)
+        if (failure === 'collect' && name === 'video.clip') return {isError: true, content: {job: {$ref: await machine.retain({operation: 'original'})}, billingUnknown: true}}
+        if (name === 'video.' + failure && failure !== 'collect' || failure === 'review' && name === 'review_film'
+          || failure === 'revision-render' && name === 'video.render' && calls.filter(id => id === name).length === 2) {
+          if (!failed) {failed = true; return {isError: true, content: 'Original controlled failure'}}
+        }
+        return {isError: false, content: await execute(input)}
+      }}})
+    const asset = async (kind: string) => ({assets: [{file: {$ref: await machine.retain(kind + calls.length)}}],
+      receipt: {$ref: await machine.retain({kind, original: true})}, ...(kind === 'image' ? {billingUnknown: true} : {})})
+    const bindings = [...instanceTools(machine), tool('plan_film', () => plan),
+      tool('video.music', () => asset('music')), tool('video.image', input => {imagePrompts.push(input.prompt); return asset('image')}),
+      tool('video.clip', () => asset('clip')), tool('video.probe', () => ({streams: [{codec_type: 'audio'}], format: {duration: '62.484833'}})),
+      tool('video.collect', async input => {assert.deepEqual(await machine.value(input.job.$ref), {operation: 'original'}); return asset('clip')}),
+      tool('video.render', async () => ({file: {$ref: await machine.retain('rendered')}, contact: {$ref: await machine.retain('contact')}, seconds: 6, samples: []})),
+      tool('read_file', input => input.length ? {base64: 'AQ=='} : {bytes: 1}),
+      tool('review_film', () => ({verdict: failure === 'revision-render' ? 'revise' : 'accept', replace: failure === 'revision-render' ? 0 : -1, observations: 'Controlled', instruction: 'Keep the original motif'}))]
+    const {routines} = composeRoutines([source, inspectEdit, witness].map(parseRoutine), new ModelCatalog([]), bindings,
+      [...bindings.map(item => item.id), 'video_studio', 'inspect_edit'], new Map(), false, new Map(), evaluator)
+    return [...bindings, ...routines.map(routine => routine.binding)]
+  }, 2)
+  t.after(() => machine.close())
+  const id = await machine.start('witness', {brief: 'Make an abstract city', durationSeconds: 6}, machine.targets.map(target => target.id),
+    {calls: 180, steps: 800, concurrency: 2, deadline: Date.now() + 45000})
+  const outcome = await machine.run(id)
+  assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
+  const result = outcome.content as any
+  assert.ok(result.firstError)
+  assert.equal(calls.filter(name => name === 'video.music').length, 1)
+  assert.equal(calls.filter(name => name === 'video.image').length, failure === 'revision-render' ? 3 : 2)
+  assert.equal(calls.filter(name => name === 'video.clip').length, failure === 'revision-render' ? 2 : 1, 'Resuming never repeats generation or expands the one-revision allowance')
+  assert.ok(result.held.character?.$ref)
+  assert.ok(result.held.frames['0']?.$ref)
+  assert.equal(result.held.generations.filter((item: any) => item.result?.billingUnknown).length, failure === 'revision-render' ? 3 : 2)
+  assert.doesNotMatch(imagePrompts[0]!, /full body|neutral pose/)
+  if (failure === 'clip') {
+    assert.equal(result.result, null)
+    assert.ok(result.secondError)
+    const trace = await machine.observe(id, {signal: AbortSignal.timeout(5000), limit: 128})
+    assert.ok(trace.calls.some(call => JSON.stringify(call.outcome)?.includes('original generation has no adopted outcome')))
+    assert.deepEqual(result.held.pending, {kind: 'clip', role: 'clip', index: 0})
+  } else {
+    assert.equal(result.secondError, null)
+    assert.equal(calls.filter(name => name === 'video.collect').length, failure === 'collect' ? 1 : 0)
+    assert.equal(result.result.seconds, 6)
+    assert.deepEqual(result.result.project.character, result.held.character)
+    assert.equal(result.result.project.edits.length, failure === 'revision-render' ? 2 : 1)
+    if (failure === 'review') {
+      assert.equal(result.held.edits.length, 1, 'A review failure cannot hide a completed render')
+      assert.equal(calls.filter(name => name === 'video.render').length, 1)
+    }
+  }
+})
+
+test('Video Studio restores retained project operands exactly and refuses overwrite or unsettled generations', {timeout: 60000}, async t => {
+  const restore = await readFile(new URL('../bundles/video-studio/restore_project.md', import.meta.url), 'utf8')
+  const witness = `---
+name: restore_witness
+description: Restore retained work once without any generation tool.
+language: javascript
+tools: [restore_project, get_instance_state]
+---
+export default async (input, tools) => {
+  let invalid, repeated;
+  try { await tools.restore_project({}) } catch (error) { invalid = String(error) }
+  const empty = await tools.get_instance_state({key: 'project'});
+  const result = await tools.restore_project({});
+  try { await tools.restore_project({}) } catch (error) { repeated = String(error) }
+  return {invalid, repeated, empty: empty.value ?? null, result, saved: await tools.get_instance_state({key: 'project'})};
+}`
+  let checks = 0, contextReads = 0
+  let project: any
+  const machine = await compose(new MemoryStore(), machine => {
+    const bindings: Binding[] = [...instanceTools(machine), {id: 'get_context', version: 'controlled', tool: {
+      definition: {name: 'get_context', description: 'Original frozen conversation message'},
+      execute: async () => ({isError: false, content: {messages: [{content: {operation: 'restore_project', source: 'Original execution and exact successful outcomes',
+        project: ++contextReads === 1 ? {...project, pending: {kind: 'clip'}} : project}}]}})}}, {id: 'read_file', version: 'controlled', tool: {
+      definition: {name: 'read_file', description: 'Metadata for the explicit original operand'},
+      execute: async input => {checks++; return {isError: false, content: await machine.value((input as any).file.$ref)}}}}]
+    const {routines} = composeRoutines([restore, witness].map(parseRoutine), new ModelCatalog([]), bindings,
+      [...bindings.map(binding => binding.id), 'restore_project'], new Map(), false, new Map(), evaluator)
+    return [...bindings, ...routines.map(routine => routine.binding)]
+  }, 2)
+  t.after(() => machine.close())
+  project = {format: 'video-studio/2', brief: 'Original abstract city', seconds: 6, visualMode: 'image_to_video', musicMode: 'once',
+    plan: {title: 'City', style: 'Cyberpunk', character: 'Amber knot', music: 'Instrumental', shots: [{seconds: 6, image: 'City', motion: 'Pan', caption: 'City wakes'}]},
+    music: {$ref: await machine.retain({mediaType: 'audio/mpeg', bytes: 10})}, character: {$ref: await machine.retain({mediaType: 'image/jpeg', bytes: 20})},
+    shots: [], edits: [], reviews: [], generations: [{role: 'reference', result: {billingUnknown: true, receipt: {$ref: await machine.retain('original incomplete counters')}}}]}
+  const id = await machine.start('restore_witness', {project, source: 'Original execution and exact successful outcomes'}, machine.targets.map(target => target.id),
+    {calls: 30, steps: 120, concurrency: 2, deadline: Date.now() + 45000})
+  const outcome = await machine.run(id)
+  assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
+  const result = outcome.content as any
+  assert.ok(result.invalid); assert.ok(result.repeated); assert.equal(result.empty, null)
+  assert.deepEqual(result.saved.value, project)
+  assert.equal(result.result.generated, false)
+  assert.equal(checks, 2)
+})

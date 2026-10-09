@@ -422,6 +422,22 @@ export class UIHost {
           clientScript: uiClient,
           call: (name, input, requestId) => this.#act(source, name, input ?? null, requestId),
           inspect: id => this.#inspect(source, id),
+          file: async (path, signal) => {
+            const match = /^\/files\/(ui:[a-f0-9]{64})\/(sha256:[a-f0-9]{64})$/.exec(path)
+            if (!match) return undefined
+            // Only the exact successful action's explicit output operands are
+            // delegated. Reading a file never admits/retries an interaction.
+            const context = await this.surfaces.context(match[1]!)
+            if (!context || address(context.interaction.source) !== address(source)
+              || context.publication.actions.find(action => action.name === context.interaction.action)?.access?.files !== 'output')
+              throw new UIRefusal('This action has no output file access')
+            const head = await this.surfaces.head(source)
+            if (!head.active || head.revision !== source.revision) throw new UIRefusal('Historical UI files are unavailable')
+            const outcome = context.interaction.executionId ? this.#machine.inspect(context.interaction.executionId).outcome : undefined
+            if (outcome?.status !== 'completed' || !references(outcome.content).includes(match[2]!)) throw new UIRefusal('File is outside this action output')
+            signal.throwIfAborted()
+            return {root: match[2]!, get: root => this.#machine.value(root)}
+          },
         })
         try { return {site, url: await site.listen(), ...(files.initial === undefined ? {} : {initial: files.initial})} } catch (error) { await site.close(); throw error }
       })()

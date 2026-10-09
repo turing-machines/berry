@@ -11,6 +11,7 @@ import { bundleLimits, validateBundleLimits } from '../machine/memory/bundle.ts'
 import { validateLimits, type Limits } from '../machine/control/limits.ts'
 import type { Clock } from '../machine/control/clock.ts'
 import type {MachineInfo, ExecutionStatus, Instance, HistoryPage, Observation} from './protocol.ts'
+import {serveFile, receiveFile} from './files.ts'
 
 export type Configuration = Readonly<{
   token: string
@@ -66,7 +67,7 @@ export class Server {
     this.closed = new Promise<void>((resolve, reject) => { settle = error => error === undefined ? resolve() : reject(error) })
     this.#settle = settle
     void this.closed.catch(() => {})
-    this.#http = createServer({ requestTimeout: 15000, headersTimeout: 10000, maxHeaderSize: 8192 }, (request, response) => {
+    this.#http = createServer({ requestTimeout: 300000, headersTimeout: 10000, maxHeaderSize: 8192 }, (request, response) => {
       void this.#handle(request, response)
     })
     this.#http.maxConnections = 32
@@ -126,12 +127,12 @@ export class Server {
     }
     if (request.method !== 'OPTIONS') return false
     const headers = (request.headers['access-control-request-headers'] ?? '').split(',').map(h => h.trim().toLowerCase()).filter(Boolean)
-    if (!origin || !['GET', 'POST'].includes(request.headers['access-control-request-method'] ?? '')
-      || headers.some(h => !['authorization', 'content-type', 'last-event-id'].includes(h))) {
+    if (!origin || !['GET', 'HEAD', 'POST'].includes(request.headers['access-control-request-method'] ?? '')
+      || headers.some(h => !['authorization', 'content-type', 'last-event-id', 'range', 'if-range', 'x-berry-filename'].includes(h))) {
       throw new HTTPError(403, 'Preflight is not allowed')
     }
-    response.setHeader('access-control-allow-methods', 'GET, POST')
-    response.setHeader('access-control-allow-headers', 'Authorization, Content-Type, Last-Event-ID')
+    response.setHeader('access-control-allow-methods', 'GET, HEAD, POST')
+    response.setHeader('access-control-allow-headers', 'Authorization, Content-Type, Last-Event-ID, Range, If-Range, X-Berry-Filename')
     response.writeHead(204).end()
     return true
   }
@@ -182,6 +183,19 @@ export class Server {
           ...(executionId === undefined ? {} : { executionId }) } satisfies MachineInfo)
       } else if (resource === 'targets' && path.length === 1 && request.method === 'GET') {
         json({items: this.#machine.targets})
+      } else if (resource === 'files' && path.length === 1 && request.method === 'POST') {
+        clearTimeout(timeout)
+        timeout = setTimeout(() => {
+          json({error: 'File upload allowance expired; inspect retained results before repeating the transfer.'}, 504)
+          lifetime.abort(new Error('File upload allowance expired'))
+        }, 300000)
+        json(await this.#operation(() => receiveFile(value => this.#machine.retain(value), request, lifetime.signal)))
+      } else if (resource === 'files' && id && path.length === 2 && ['GET', 'HEAD'].includes(request.method!)) {
+        response.setHeader('access-control-expose-headers', 'Content-Length, Content-Range, Content-Disposition, Accept-Ranges, ETag')
+        await this.#operation(() => serveFile(root => this.#machine.value(root), id, request, response, lifetime.signal, () => {
+          clearTimeout(timeout)
+          timeout = undefined
+        }))
       } else if (resource === 'bundles' && path.length === 1 && request.method === 'POST') {
         const bytes = await bodyBytes(request, bundleLimits.bytes)
         lifetime.signal.throwIfAborted()

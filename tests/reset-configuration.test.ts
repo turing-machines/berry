@@ -40,11 +40,11 @@ function assembly(limits = initialLimits, changed = false) {
     memory.prepare(Array.from(content.memory.closure(content.root), ref => content.memory.get(ref))).publish()
     return {id, package: content.root, content: reference(content.root)}
   })
-  return exportBundle(memory, memory.put({implementation: 'assembly-v1', capabilities: [], packages: selected,
-    entry: 'home', startup: true, permissions: changed ? ['rtc.open_audio'] : [], limits}))
+  return exportBundle(memory, memory.put({implementation: 'assembly-v1', capabilities: ['get_instance_state'], packages: selected,
+    entry: 'home', startup: true, permissions: changed ? ['get_instance_state', 'rtc.open_audio'] : ['get_instance_state'], limits}))
 }
 
-test('actual reset retains reviewed assembly limits and migration boundary while erasing behavioral activity', async t => {
+test('actual reset rebuilds the selected machine configuration, including agents and removals, while erasing activity', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-reset-configuration-')), file = join(directory, 'machine.sqlite')
   let host: HostComponents | undefined, opened: Awaited<ReturnType<typeof openAssembly>> | undefined
   const close = async () => {await host?.close(); await opened?.machine.close(); host = undefined; opened = undefined}
@@ -59,8 +59,26 @@ test('actual reset retains reviewed assembly limits and migration boundary while
   const {timeout, ...allowance} = initialLimits
   const execution = await machine.invoke(selectedHome.preparation!, 'entry', undefined, {...allowance, deadline: Date.now() + timeout})
   assert.deepEqual(await machine.run(execution), {status: 'completed', content: 'Original implementation'})
-  const privatePreparation = await machine.prepare(bundle('private-installed', 'Private installed code removed by reset', true), [])
+  const privatePreparation = await machine.prepare(bundle('private-installed', 'Selected installed code survives reset', true), [])
   await machine.selectInstallation('private-installed', 0, privatePreparation)
+  const connected = packageBundle(buildComposition([{path: 'entry.md', content: `---
+name: entry
+description: Read through an explicit machine connection.
+language: javascript
+tools: [read]
+---
+export default async (input, tools) => tools.read({key: "project"})`}], 'entry', [], ['read']), {name: 'test/connected', version: '1'},
+  {connected: {title: 'Connected', description: 'Retained connections witness.', entry: 'entry'}})
+  const connectedPreparation = await machine.prepare(connected, ['get_instance_state'], {read: 'get_instance_state'})
+  await machine.selectInstallation('connected', 0, connectedPreparation)
+  const captured = machine.installations.find(item => item.root === connectedPreparation)!.installation.bindings
+    .filter(target => target.kind === 'step')
+  assert.ok(captured.length, 'The witness must include retained implementation inputs')
+  const captures = await Promise.all(captured.map(async target => ({root: target.version, value: await machine.value(target.version)})))
+  const unusedPreparation = await machine.prepare(bundle('unused', 'Unselected preparation removed by reset', true), [])
+  const technical = machine.selections.find(item => item.id === 'technical')!
+  await machine.selectInstallation('technical', technical.version, null)
+  const selections = machine.selections.map(({version: _version, ...selection}) => selection)
   await machine.state!.set('private-data', 'erase', 0, 'Private application data removed by reset')
   const configuration = host!.channels(machine).find(channel => channel.name === 'configuration')!
   const view = await configuration.read(signal()) as any
@@ -77,7 +95,8 @@ test('actual reset retains reviewed assembly limits and migration boundary while
   assert.equal(reset.pending, false)
 
   // Inspect the erased generation before assembly is allowed to reconstruct any
-  // defaults. Source references retain content, never preparations or grants.
+  // defaults. Only current configuration is retained, including exact selected
+  // preparations. Unselected preparations and application state are activity.
   const retained = await History.open(new FileStore(file), () => {throw new Error('Identity must survive reset')})
   try {
     assert.equal(retained.machineId, id); assert.ok(retained.generation > generation)
@@ -85,10 +104,14 @@ test('actual reset retains reviewed assembly limits and migration boundary while
     assert.deepEqual((await state.get('machine.configuration', 'source')).value, source.value)
     assert.deepEqual(await retained.export(sourceRoot), sourceBytes)
     assert.deepEqual((await state.get('machine.migrations', 'agent-manifests')).value, migration.value)
-    assert.deepEqual(state.keys('selected.installations'), []); assert.deepEqual(state.keys('installations'), [])
+    assert.deepEqual(state.keys('selected.installations'), ['connected', 'home', 'private-installed', 'technical'])
+    assert.deepEqual(state.keys('installations'), [selectedHome.preparation!, privatePreparation, connectedPreparation].sort())
+    assert.equal((await state.get('selected.installations', 'technical')).value, null)
+    for (const capture of captures) assert.deepEqual(await retained.value(capture.root), capture.value)
     assert.deepEqual((await new MachinePermissions(state).read()).permissions, ceiling)
     assert.equal((await state.get('private-data', 'erase')).value, null)
-    await assert.rejects(retained.value(privatePreparation), /Unknown value/)
+    assert.ok(await retained.value(privatePreparation))
+    await assert.rejects(retained.value(unusedPreparation), /Unknown value/)
     await assert.rejects(retained.value(address('Private application data removed by reset')), /Unknown value/)
   } finally {await retained.close()}
 
@@ -101,9 +124,16 @@ test('actual reset retains reviewed assembly limits and migration boundary while
   assert.deepEqual(limits.selected, reviewedLimits); assert.deepEqual(limits.applied, reviewedLimits); assert.equal(limits.reopenRequired, false)
   assert.deepEqual((await new MachinePermissions(after.machine.state!).read()).permissions, ceiling)
   assert.equal(after.machine.selections.find(item => item.id === 'home')!.root, selectedHome.root)
-  assert.equal(after.machine.selections.some(item => item.id === 'private-installed'), false)
+  assert.deepEqual(after.machine.selections.map(({version: _version, ...selection}) => selection).sort((a, b) => a.id.localeCompare(b.id)),
+    selections.sort((a, b) => a.id.localeCompare(b.id)))
+  assert.deepEqual((await host!.channels(after.machine).find(channel => channel.name === 'configuration')!.read(signal()) as any).configuration, view.configuration)
   const agents = new Agents(after.machine, {limits: after.assembly.limits}, new SystemClock()).list()
-  assert.deepEqual(agents.map(agent => agent.title), ['Home'], 'Reset cannot reinterpret a technical entry as a public agent')
-  assert.ok(agents[0]!.available)
+  assert.deepEqual(agents.map(agent => agent.title).sort(), ['Connected', 'Home', 'private-installed'], 'Selected public agents survive, removed or technical entries cannot become launchers')
+  assert.ok(agents.every(agent => agent.available))
   assert.deepEqual(after.machine.executions, [], 'Opening does not replay erased work')
+  const fresh = await after.machine.invoke(privatePreparation, 'entry', undefined, {...allowance, deadline: Date.now() + timeout})
+  assert.notEqual(fresh, execution)
+  assert.deepEqual(await after.machine.run(fresh), {status: 'completed', content: 'Selected installed code survives reset'})
+  const connectedRun = await after.machine.invoke(connectedPreparation, 'entry', undefined, {...allowance, deadline: Date.now() + timeout})
+  assert.deepEqual(await after.machine.run(connectedRun), {status: 'completed', content: {version: 0, value: null}})
 })

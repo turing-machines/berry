@@ -442,6 +442,20 @@ the witness. The evaluator keeps the original Electron child handle after an
 external close; `desktop-close-windows` exercises this cleanup independently of
 media. The call journey saves its final panel and network/event observations
 before screenshot capture and reload. Missing observations remain explicit gaps.
+The journey additionally retains `desktop/rtc-diagnostics`: synchronous peer,
+ICE and DTLS states before application closure, plus separately timed candidate
+pair and consent counters. Its observer permits at most 256 observations, four
+pending stats reads and 64 selected stats reports per observation; overflow and
+unavailable reads stay explicit. It retains no SDP, ICE username, server URL,
+certificate or arbitrary provider error message. A controlled fingerprint
+mismatch verifies that the original DTLS failure survives immediate peer closure.
+These are evaluator observations, not a new production transport or recovery
+policy. A peer `failed` event alone cannot distinguish ICE from DTLS failure;
+use the [WebRTC state definitions](https://www.w3.org/TR/webrtc/#dom-rtcpeerconnectionstate)
+and [transport/pair statistics](https://www.w3.org/TR/webrtc-stats/#dom-rtctransportstats)
+when interpreting them. [Consent freshness](https://www.rfc-editor.org/rfc/rfc7675.html#section-5.1)
+belongs to the original transport tuple; continued received media alone does not
+prove renewed consent to send.
 The duration grader requires contiguous retained input, advancing nominated
 public relay RTP, the bounded connection event trace and joined release. It
 keeps customer debit separate from the unresolved supplier reserve.

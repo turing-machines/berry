@@ -119,6 +119,62 @@ export class Workspace {
     return { ...value, content }
   }
 
+  async *stream(path: string, maxBytes: number, signal: AbortSignal): AsyncIterableIterator<Uint8Array> {
+    const target = await this.path(path)
+    signal.throwIfAborted()
+    const handle = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    try {
+      const before = await handle.stat()
+      if (!before.isFile() || before.size > maxBytes) throw new Refusal(`Expected a regular file of at most ${maxBytes} bytes`)
+      const buffer = Buffer.alloc(1_048_576)
+      let bytes = 0
+      for (;;) {
+        signal.throwIfAborted()
+        const read = await handle.read(buffer, 0, buffer.length, null)
+        if (!read.bytesRead) break
+        bytes += read.bytesRead
+        if (bytes > maxBytes) throw new Refusal('File exceeds the capture allowance')
+        yield buffer.subarray(0, read.bytesRead)
+      }
+      const after = await handle.stat(), current = await lstat(await this.path(path))
+      if (bytes !== before.size || before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs
+        || current.dev !== after.dev || current.ino !== after.ino) throw new Refusal('File changed during capture')
+    } finally {await handle.close()}
+  }
+
+  restoreFile(path: string, source: AsyncIterable<Uint8Array>, expected: Readonly<{bytes: number; sha256: string}>, signal: AbortSignal) {
+    return this.#serialize(async () => {
+      signal.throwIfAborted()
+      const target = await this.path(path, true)
+      const staging = await mkdtemp(join(dirname(target), '.berry-file-'))
+      try {
+        const staged = join(staging, 'content'), hash = createHash('sha256')
+        const handle = await open(staged, 'wx', 0o600)
+        let bytes = 0
+        try {
+          for await (const chunk of source) {
+            signal.throwIfAborted()
+            bytes += chunk.length
+            if (bytes > expected.bytes) throw new Refusal('Retained file exceeds its declared size')
+            this.#disk?.observe()
+            hash.update(chunk)
+            await handle.writeFile(chunk)
+          }
+          if (bytes !== expected.bytes || `sha256:${hash.digest('hex')}` !== expected.sha256) throw new Refusal('Retained file digest or size mismatch')
+          await handle.sync()
+        } finally {await handle.close()}
+        await this.path(path, true)
+        signal.throwIfAborted()
+        try {await link(staged, target)}
+        catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Refusal('File export requires an absent destination')
+          throw error
+        }
+        return {path, bytes, version: expected.sha256}
+      } finally {await rm(staging, {recursive: true, force: true})}
+    })
+  }
+
   createDirectory(path: string, signal: AbortSignal) {
     return this.#serialize(() => this.#createDirectory(path, signal))
   }

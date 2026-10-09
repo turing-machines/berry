@@ -269,6 +269,27 @@ export class Installations implements UpdateOwner<InstallationChange, Installati
   get selections(): readonly InstallationSelection[] { return this.#selected ??= Object.freeze([...this.#selections.values()]) }
   get pending(): readonly PendingInstallation[] { return Object.freeze([...this.#pending.values()]) }
 
+  // Reset keeps current configuration, not every preparation ever accepted.
+  // Captured implementation inputs are part of an exact selected preparation;
+  // Target.version is deliberately not a general Content reference.
+  async retainConfiguration(): Promise<Readonly<{entries: readonly Omit<StateWrite, 'version'>[]; values: readonly Json[]}>> {
+    const entries: Omit<StateWrite, 'version'>[] = [], values = new Map<string, Json>(), prepared = new Set<string>()
+    for (const selection of this.selections) {
+      if (selection.preparation && !prepared.has(selection.preparation)) {
+        prepared.add(selection.preparation)
+        const root = selection.preparation, installation = this.#installed.get(root)!.installation
+        entries.push({namespace: 'installations', key: root, value: reference(root)})
+        for (const target of installation.bindings) if (this.#history.has(target.version))
+          values.set(target.version, await this.#history.value(target.version))
+      }
+    }
+    // Acceptance precedes membership, including legacy selections that name an
+    // accepted preparation directly. Keep tombstones and pending requests exact.
+    for (const selection of this.selections) entries.push({namespace: 'selected.installations', key: selection.id,
+      value: (await this.#state.get('selected.installations', selection.id)).value})
+    return {entries, values: [...values.values()]}
+  }
+
   async #observeRequest(selection: InstallationSelection): Promise<void> {
     if (selection.permissions === undefined) {this.#pending.delete(selection.id); return}
     const packaged = selection.root === null ? undefined : await this.#package(selection.root)

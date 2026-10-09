@@ -2,6 +2,23 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {Views, serviceHasView} from '../clients/app/src/views.ts'
 import type {Service} from '../machine/services.ts'
+import {resolveOffer} from '../clients/app/src/presentation.ts'
+
+test('instance interface choices and a closed dock survive navigation and reload without rebinding', async () => {
+  const saved = new Map<string, string>()
+  const storage = {read: async (key: string) => saved.get(key) ?? null, write: async (key: string, value: string) => {saved.set(key, value)}}
+  const views = new Views(storage, 'machine/1/window/views')
+  const reference = {root: 'original', name: 'second', format: 'html', instanceId: 'a', scope: 'instance' as const}
+  await Promise.all([views.open('a'), views.interface('a', {open: true, choice: {kind: 'offer', reference}}),
+    views.interface('b', {open: true, choice: {kind: 'service', id: 'service-b'}})])
+  await views.interface('a', {open: false, choice: {kind: 'offer', reference}})
+  await views.close('a'); await views.open('a')
+  const restored = new Views(storage, 'machine/1/window/views'); await restored.load()
+  assert.deepEqual(restored.snapshot().interfaces, {a: {open: false, choice: {kind: 'offer', reference}}, b: {open: true, choice: {kind: 'service', id: 'service-b'}}})
+  assert.equal(resolveOffer([{...reference, root: 'replacement', available: true, title: 'Same name', fallback: ''}], reference), undefined)
+  const reset = new Views(storage, 'machine/2/window/views'); await reset.load()
+  assert.equal(reset.snapshot().interfaces, undefined, 'Reset generation never adopts old instance preferences')
+})
 
 test('service views follow owner observations despite retained open preferences', async () => {
   const views = new Views({read: async () => JSON.stringify({opened: ['site'], closed: []}), write: async () => {}}, 'views')

@@ -1,7 +1,10 @@
-import type {Connection} from '../../../shared/api.ts'
+import type {Api, Connection} from '../../../shared/api.ts'
 import type {Destination, Placement, PresentationResult} from '../../../shared/destination.ts'
 import type {Storage} from '../client-storage.ts'
-import type {Part} from '../../../../machine/ports/content.ts'
+import type {Part, RetainedPart} from '../../../../machine/ports/content.ts'
+
+export type PickedFile = Readonly<{file: Blob; filename: string; release?(): void}>
+export type MediaSource = Readonly<{part: Exclude<Part, {text: string} | RetainedPart>; release(): void}>
 
 export type Startup = Readonly<{status: string; phase: string; startedAt?: number}>
 export type Presentation = Readonly<{
@@ -28,9 +31,10 @@ export interface Environment {
   connection(): Promise<Connection | null>
   saveConnection(connection: Connection | null, identity?: {machineId: string; generation: number}): Promise<void>
   onResume(listener: () => void): () => void
-  pick(): Promise<readonly Part[]>
+  pick(maximum: number): Promise<readonly PickedFile[]>
   pickBundle?(maximum: number): Promise<{name: string; bytes: Uint8Array} | null>
-  download(part: Exclude<Part, {text: string}>): Promise<void>
+  media(part: RetainedPart, api: Api, signal: AbortSignal): Promise<MediaSource>
+  download(part: Exclude<Part, {text: string}>, api: Api): Promise<void>
   notify?(notice: {title: string; text: string}): Promise<boolean>
   local?: Readonly<{connection(): Promise<Connection | null>; reopen(machineId: string): Promise<Connection>
     onStartup(listener: (state: Startup) => void): () => void}>

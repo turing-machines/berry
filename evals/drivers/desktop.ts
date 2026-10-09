@@ -81,7 +81,7 @@ export class DesktopDriver {
       await delay(100, undefined, {signal: context.signal})
     }
   }
-  async run(module: string, input: unknown = {}, connection?: {url: string; token: string}) {
+  async run(module: string, input: unknown = {}, connection?: {url: string; token: string; sameHost?: boolean}) {
     const path = sourcePath(process.cwd(), module)
     const snapshot = JSON.parse(await readFile(join(process.cwd(), 'snapshot.json'), 'utf8'))
     if (!snapshot.files[path]) throw new Error('Desktop journey is absent from the source snapshot')

@@ -8,7 +8,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage'
 import { AppState, Linking, Share } from 'react-native'
 import type { Environment } from './contracts.ts'
 import type { Connection } from '../../../shared/api.ts'
-import type { Part } from '../../../../machine/ports/content.ts'
+import {attachmentLimit, attachmentLimitMessage} from '../attachment.ts'
 import {destination, destinationURL, parseDestination, type Destination} from '../../../shared/destination.ts'
 
 const listeners = new Set<(target: Destination) => void>()
@@ -50,7 +50,31 @@ export const environment: Environment = {
     if (connection) await SecureStore.setItemAsync('berry.connection', JSON.stringify(connection))
     else await SecureStore.deleteItemAsync('berry.connection')
   },
-  download: async part => {
+  media: async (part, api, signal) => {
+    if (part.bytes > attachmentLimit) throw new Error('Attachment exceeds the 100 MiB client download limit')
+    const file = new File(Paths.cache, `${randomUUID()}-${part.filename.replace(/[^a-zA-Z0-9._-]/g, '_')}`)
+    file.create()
+    const handle = file.open()
+    try {
+      let length = 0
+      for await (const bytes of api.file(part.file.$ref, signal)) {
+        length += bytes.length
+        if (length > part.bytes) throw new Error('Retained attachment exceeds its declared size')
+        handle.writeBytes(bytes)
+      }
+      signal.throwIfAborted()
+      if (length !== part.bytes) throw new Error('Retained attachment size does not match its reference')
+    } catch (error) {handle.close(); if (file.exists) file.delete(); throw error}
+    handle.close()
+    return {part: {url: file.uri, mediaType: part.mediaType, filename: part.filename}, release: () => {if (file.exists) file.delete()}}
+  },
+  download: async (part, api) => {
+    if ('file' in part) {
+      const source = await environment.media(part, api, AbortSignal.timeout(300000))
+      try {await shareAsync('url' in source.part ? source.part.url : '', {mimeType: part.mediaType})}
+      finally {source.release()}
+      return
+    }
     const file = new File(Paths.cache, `${randomUUID()}-${(part.filename ?? 'attachment').replace(/[^a-zA-Z0-9._-]/g, '_')}`)
     try {
       if ('raw' in part) file.write(part.raw, { encoding: 'base64' })
@@ -58,7 +82,7 @@ export const environment: Environment = {
         const response = await request(part.url, { signal: AbortSignal.timeout(30_000) })
         if (!response.ok) throw new Error('File download failed')
         const bytes = await response.arrayBuffer()
-        if (bytes.byteLength > 8_388_608) throw new Error('File exceeds download limit')
+        if (bytes.byteLength > attachmentLimit) throw new Error('File exceeds download limit')
         file.write(new Uint8Array(bytes))
       }
       await shareAsync(file.uri, { mimeType: part.mediaType })
@@ -73,13 +97,14 @@ export const environment: Environment = {
       return {name: asset.name, bytes: await file.bytes()}
     } finally {if (file.exists) file.delete()}
   },
-  pick: async () => {
+  pick: async maximum => {
     const result = await getDocumentAsync({ multiple: true, copyToCacheDirectory: true })
     if (result.canceled) return []
     const files = result.assets.map(asset => ({ asset, file: new File(asset.uri) }))
-    if (files.reduce((size, { file }) => size + file.size, 0) > 3 * 1024 * 1024) throw new Error('Choose attachments totaling less than 3 MiB')
-    const parts: Part[] = []
-    for (const { asset, file } of files) parts.push({ mediaType: asset.mimeType?.toLowerCase() || 'application/octet-stream', raw: await file.base64(), filename: asset.name })
-    return parts
+    if (files.reduce((size, { file }) => size + file.size, 0) > maximum) {
+      for (const {file} of files) if (file.exists) file.delete()
+      throw new Error(attachmentLimitMessage)
+    }
+    return files.map(({asset, file}) => ({file, filename: asset.name, release: () => {if (file.exists) file.delete()}}))
   },
 }

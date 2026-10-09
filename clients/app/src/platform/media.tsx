@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import { MediaType } from '../../../../utils/media-type.ts'
-import type { Part } from '../../../../machine/ports/content.ts'
+import type {MediaSource} from './contracts.ts'
 import { useTheme } from '../theme.tsx'
 
-export function Media({ part, thumbnail = false }: { part: Exclude<Part, { text: string }>; thumbnail?: boolean }) {
+export function Media({ part, thumbnail = false }: { part: MediaSource['part']; thumbnail?: boolean }) {
   const { color } = useTheme()
   const mime = new MediaType(part.mediaType)
   const uri = 'raw' in part ? mime.dataURL(part.raw) : part.url

@@ -18,12 +18,19 @@ const errors = []
 page.on('pageerror', error => errors.push(error.message))
 page.setDefaultTimeout(15000)
 try {
+  if (!application) await page.addInitScript(connection => {
+    window.berry = {connection: async () => connection, savedConnection: async () => connection, saveConnection: async () => {},
+      view: {id: 'instance-fixture', dedicated: false}, onDestination: () => () => {}, onResume: () => () => {}, onStartup: () => () => {},
+      notify: async () => false, browser: {present: async () => {}}};
+  }, {url: config.machine, token: config.token, sameHost: true});
   if (!config.presentations) await page.goto(config.client)
   console.log('Instance UI: client loaded')
   if (config.presentations) await page.getByRole('button', {name: 'Connect to a remote machine', exact: true}).click()
-  await page.getByRole('textbox', {name: 'Machine address', exact: true}).fill(config.machine)
-  await page.getByRole('textbox', {name: 'Access token', exact: true}).fill(config.token)
-  await page.getByRole('button', {name: 'Connect', exact: true}).click()
+  if (application) {
+    await page.getByRole('textbox', {name: 'Machine address', exact: true}).fill(config.machine)
+    await page.getByRole('textbox', {name: 'Access token', exact: true}).fill(config.token)
+    await page.getByRole('button', {name: 'Connect', exact: true}).click()
+  }
   console.log('Instance UI: connected to isolated machine')
   await allAgents(page)
   await expect(page.getByRole('button', {name:'Remove read_notes',exact:true})).toHaveCount(0)
@@ -145,6 +152,12 @@ try {
   await form.getByRole('button', {name: 'Load saved', exact: true}).click()
   await expect(form.locator('#result')).toContainText('graphics A')
   await expect(form.locator('#result')).not.toContainText('conversation B')
+  await page.getByRole('button',{name:'Interface',exact:true}).click()
+  await page.reload()
+  await switchTo(page, 'Notebook 1')
+  await expect(dock).toHaveCount(0)
+  await expect(page.getByRole('button',{name:'Interface',exact:true})).toBeVisible()
+  await page.getByRole('button',{name:'Interface',exact:true}).click()
   await page.reload()
   await switchTo(page, 'Notebook 1')
   form = await open()
@@ -198,6 +211,7 @@ try {
   await api('/executions',{root:config.graphical,entry:'board',requestId:'graphical-only'})
   await history(page)
   await page.getByRole('button',{name:'Open instance of board',exact:true}).click()
+  await main.getByRole('button',{name:'Board',exact:true}).click()
   await expect(main.locator('iframe[title="Board"]')).toBeVisible()
   await expect(page.frameLocator('iframe[title="Board"]').getByRole('heading',{name:'Graphical workspace',exact:true})).toBeVisible()
   await expect(composer).toHaveCount(0)
@@ -215,12 +229,20 @@ try {
   await page.getByRole('button',{name:'Close activity',exact:true}).click()
   await expect(dock).toHaveCount(0)
   await page.screenshot({path:join(config.artifacts,'graphical-only.png')})
+  await options(page)
+  await page.getByRole('menuitem',{name:'Choose interface',exact:true}).click()
+  await main.getByRole('button',{name:'Alternative board',exact:true}).click()
+  await expect(main.locator('iframe[title="Alternative board"]')).toBeVisible()
+  await page.reload()
+  await switchTo(page, 'board')
+  await expect(main.locator('iframe[title="Alternative board"]')).toBeVisible()
   if (config.presentations) {
     const opening = application.waitForEvent('window')
     await options(page)
     await page.getByRole('menuitem', {name: 'Open in new window', exact: true}).click()
     const independent = await opening
     independent.on('pageerror', error => errors.push(error.message))
+    await independent.getByRole('button', {name:'Board',exact:true}).click()
     await expect(independent.frameLocator('iframe[title="Board"]').getByRole('heading', {name:'Graphical workspace'})).toBeVisible()
     await expect(independent.getByRole('textbox', {name:'Message',exact:true})).toHaveCount(0)
     await expect(independent.getByRole('button', {name: 'Home',exact:true})).toHaveCount(0)

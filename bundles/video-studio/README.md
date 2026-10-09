@@ -1,0 +1,162 @@
+# Video Studio
+
+A native agent using resources already supplied by its machine. Platform owners
+remain Control, State/History, Content, Secrets, Usage, Installations and Services.
+The agent owns the brief, timeline, creative choices, progress and revisions.
+
+| Requirement in the agent | Example installed binding | Implementation owner |
+| --- | --- | --- |
+| `video.image`, `video.clip`, `video.music`, `video.collect` | `gemini-media.image`, `.clip`, `.music`, `.collect` | Optional Gemini Media component |
+| `video.probe`, `video.render` | `ffmpeg.probe`, `ffmpeg.render` | Optional FFmpeg component using Computer |
+| Instance State, Content readers | Existing same-named Tools | Existing machine mechanisms |
+| Declared review interface | Packaged HTML and `open_review` action | Existing UIHost, Surfaces and Content |
+| Planning, conversation and visual review models | Prepared model connections | Existing ModelCatalog |
+
+The existing preparation `connections` map selects these implementations. These
+are authored dependency names, not global aliases or a second registry. Other
+agents can bind their own names to the same installed Tools; compatible alternate
+Tools can be selected without rewriting Video Studio. Changes create an explicit
+new preparation and never redirect an accepted Target.
+
+The public entry is `studio`, an ordinary Berry conversation using the shared
+Conversation UI. Briefs, duration, planning, progress and requested corrections
+belong in that conversation. The declared instance interface opens immediately,
+including an empty project. Its `open_review` action reads the same instance State:
+video/audio playback, reference images, source scenes, retained
+edit versions and a download link. Partial projects remain reviewable before a
+film exists; incomplete charges are displayed separately from retained assets. It serves only explicitly selected Content files, including range
+requests for seeking. It has no generation controls, second chat or project form.
+The existing UIHost serves only file references returned by the successful,
+explicitly file-delegated action. A view reads the latest project on opening;
+Refresh reads changes while it is open. UI drafts retain the selected asset,
+paused position and review expansion. Restoration never resumes playback.
+Both opening and restoring the viewer perform no model or media
+generation. `revise_shot` replaces one explicitly requested scene and retains the
+other sources, soundtrack and earlier edits in the same instance.
+
+`video_studio` accepts a `brief` and creates an original visual music film of the
+requested length. Optional `durationSeconds` fixes the exact selected timeline;
+otherwise the planner follows the brief. The number and durations of shots follow
+that timeline. The composition retains the plan, song, character reference, source shots, edits
+and reviews in its instance State and ordinary Content. A supplied `plan` and
+retained `music` and `reference` operands and a source-ordered `shots` prefix allow explicit reuse.
+`resume: true` continues the current saved project without regenerating its music,
+reference, frames or selected shots. A new-film call refuses to overwrite a saved
+project. Each generation intent is saved before dispatch and its returned asset
+and original receipt are saved before the next stage; an unresolved intent blocks
+resubmission. Rendered edits are saved before visual review, and the single
+automatic revision allowance survives failures and continuation. `visualMode` selects
+`image_to_video` (default) or `text_to_video`; the latter has no shared image
+reference and offers weaker visual continuity. It is an explicit choice, never
+an automatic fallback following a provider refusal.
+
+The selected Veo Tool generates 4-, 6- or 8-second clips. Each planned shot selects
+1–8 seconds of its source; a longer film uses more shots. The composition locks
+and probes the soundtrack before generating visuals. It requires a full-length
+track unless `musicMode: loop` is explicitly selected. Looping is an editing
+choice and makes no claim of a seamless musical transition. A prompt cannot
+guarantee a music provider's returned duration.
+
+The renderer creates a 720p/24fps MP4 with authored captions and a contact sheet
+of up to twelve frames, with exact sample times and shot indices. A separately
+instructed vision routine reviews that visible evidence. Long films have sparse
+coverage; an unshown shot is unassessed. At most
+one requested shot is replaced; other shots and the soundtrack are reused. Both
+edits remain retained. `render_revision` exports an explicit edit operation with
+no generation grants. Contact-sheet review cannot establish motion, acoustics,
+beat alignment, lip sync or author-level artistic quality.
+
+`restore_project` copies an explicitly supplied original project into an empty
+conversation through existing instance State. Call it with no arguments after a
+message containing a JSON document with `operation: restore_project`, `project`
+and `source`. The routine reads that exact message through the frozen
+`get_context` reader, so the model never transcribes large plans or hashes. It validates retained file roles,
+refuses pending generations and overwrite, and performs no inference or media
+work. Code preserves the exact plan, operands, receipts and source provenance. This is solution-level project transfer, not mutation of
+an old accepted conversation or reconciliation of its Usage.
+
+## Installation and preparation
+
+`example/video-studio@1` remains in the standard agent catalog. Catalog capture
+works before its requirements are configured; listing never starts generation.
+Reset retains configured component selections, exact package content and credential
+references through existing machine setup restoration. Behavioral installations
+survive through the same machine configuration as every other agent. Project data
+and conversations follow Reset's separate erasure contract.
+
+Select the ordinary optional components:
+
+- `berry/gemini-media@1`: explicit custody reference authorized for
+  `model:<installation-id>`. No Computer, FFmpeg or workspace requirement.
+- `berry/ffmpeg@1`: explicit Computer dependency and FFmpeg/FFprobe executable
+  paths. No cloud credential or viewer requirement.
+The earlier `example/video-review@1` service package remains available for exact
+predecessor installations. New preparations need no viewer component or service.
+
+For installations named `gemini-media` and `ffmpeg`, pass this
+ordinary map when reviewing/preparing the agent:
+
+```json
+{
+  "video.image": "gemini-media.image",
+  "video.clip": "gemini-media.clip",
+  "video.music": "gemini-media.music",
+  "video.collect": "gemini-media.collect",
+  "video.probe": "ffmpeg.probe",
+  "video.render": "ffmpeg.render"
+}
+```
+
+Permissions name the real selected bindings, plus the required State, Content,
+and model operations. The manifest grants no credential or money.
+The shared bundle installer already supports these explicit connections.
+Installing a component neither grants use nor starts a paid operation.
+
+The viewer remains packaged solution HTML using ordinary UIHost and Site. It consumes
+Berry's existing read-only appearance context and follows the selected theme.
+The shared Conversation UI remains the only chat. Saved media can be reviewed
+without installing or authorizing generation and processing.
+
+The former combined package is no longer built or offered by current source.
+Existing machines retain its exact acquired bytes and original accepted work.
+No same-name fallback, History rewrite, guessed secret or automatic migration
+connects those preparations to the new implementations. The frozen predecessor
+fixture verifies actual retained code; it is not runtime compatibility glue.
+
+## Execution and verification
+
+`video_studio` and scene revision use Native asynchronous child calls; normal
+conversation remains responsive. Production advances through `next` checkpoints.
+The agent's pending creative intent and the component's original external job are
+different facts in existing scoped State, not competing job registries. Collection
+uses the known original job. Missing POST acknowledgement never authorizes replay.
+
+[Gemini Media](../../components/gemini-media/README.md) owns SDK transport,
+operation recovery, dated model declarations and original billing evidence.
+[FFmpeg](../../components/ffmpeg/README.md) owns the processing profile and actual
+locality/format/size limits. Neither adds a new foundational Resource subtype or
+puts video-specific policy in `machine/`.
+
+The synthetic render witness uses explicit duration and executable paths; the
+`live` script mode additionally requires explicit Gemini/OpenRouter credentials
+and uses the existing USD 20 trial allowance. `collect` needs only Gemini and an
+explicit retained job. The scripts use disposable machines. `video-studio-inspect`
+observes a stopped trial without starting or resuming work.
+
+Tests cover variable duration, asynchronous conversation, restart, explicit
+project restoration, original-operation collection, predecessor code, independent
+component activation and reuse by unrelated agents. Controlled transport and
+native rendering do not establish new real-provider quality. The declared-view
+follow-up passed the generic Chromium journey and three isolated Windows trials:
+packaged Reset with an immediately available empty interface, retained MP4
+playback/position restoration, and partial MP3/JPEG review. The playback trials
+use the controlled WSL backend; the Reset trial uses the packaged backend.
+Evidence and the delivery receipt are in `artifacts/instance-interface/`.
+The qualified artifact was delivered to `C:\Berry`; all three installed agents,
+existing instances, credential references and the saved permission ceiling were
+verified. The existing exact Harness 1→6 migration was recorded separately.
+No user-machine reset or paid generation occurred. The full root check reported
+1,746 passes, three process-level SIGSEGV failures and seven skips; the three
+failed files passed separately (49 tests). This is not a green full check.
+Historical production/UI evidence and original failures remain in
+[the dated research record](../../docs/VIDEO_AGENT_RESEARCH_2026_10_09.md).

@@ -1,0 +1,54 @@
+---
+name: restore_project
+description: Restore the exact project in the current original message into this empty conversation. The message must contain JSON with operation restore_project, project and source. Call with no arguments; code reads the original message directly, never a model-rewritten copy. Does not generate media or clear uncertain generations.
+language: javascript
+input:
+  type: object
+  properties: {}
+  additionalProperties: false
+tools:
+  - get_instance_state
+  - set_instance_state
+  - read_file
+  - get_context
+---
+export default async function (_input, tools) {
+  const saved = await tools.get_instance_state({key: 'project'})
+  if (saved.value) throw new Error('Restore requires an empty conversation; the existing project is preserved')
+  const context = await tools.get_context({})
+  const message = context.messages?.at(-1)?.content
+  const input = typeof message === 'string' ? JSON.parse(message)
+    : Array.isArray(message?.parts) ? JSON.parse(message.parts.map(part => part.text ?? '').join('\n')) : message
+  if (input?.operation !== 'restore_project') throw new Error('The current original message must explicitly supply a restore_project document')
+  const project = input.project, plan = project?.plan
+  if (!input.source?.trim() || project?.format !== 'video-studio/2'
+    || project.pending && (project.pending.kind !== 'clip' || !['clip', 'revision-clip'].includes(project.pending.role)
+      || !Number.isInteger(project.pending.index) || project.pending.index < 0 || project.pending.index >= plan?.shots?.length
+      || !/^sha256:[a-f0-9]{64}$/.test(project.pending.job?.$ref))
+    || typeof project.brief !== 'string' || !Number.isSafeInteger(project.seconds) || project.seconds < 1
+    || !['image_to_video', 'text_to_video'].includes(project.visualMode)
+    || !['once', 'loop'].includes(project.musicMode ?? 'once')
+    || !Array.isArray(plan?.shots) || !plan.shots.length
+    || ![plan.title, plan.style, plan.character, plan.music].every(value => typeof value === 'string' && value.trim())
+    || plan.shots.some(shot => !Number.isInteger(shot.seconds) || shot.seconds < 1 || shot.seconds > 8
+      || ![shot.image, shot.motion, shot.caption].every(value => typeof value === 'string' && value.trim()))
+    || plan.shots.reduce((total, shot) => total + shot.seconds, 0) !== project.seconds
+    || !Array.isArray(project.shots) || project.shots.length > plan.shots.length
+    || !Array.isArray(project.edits) || !Array.isArray(project.reviews)
+    || project.reviews.length > project.edits.length
+    || project.shots.some((shot, index) => shot.index !== index || shot.seconds !== plan.shots[index].seconds))
+    throw new Error('Restore requires a complete original project and an exact retained job for any unresolved clip')
+  const check = async (file, prefix) => {
+    if (!/^sha256:[a-f0-9]{64}$/.test(file?.$ref)) throw new Error('Restore requires an exact retained file operand')
+    const metadata = await tools.read_file({file})
+    if (!metadata.mediaType?.startsWith(prefix)) throw new Error('Restored media does not match its project role')
+  }
+  if (project.music) await check(project.music, 'audio/')
+  if (project.character) await check(project.character, 'image/')
+  for (const file of Object.values(project.frames ?? {})) await check(file, 'image/')
+  if (project.revisionFrame) await check(project.revisionFrame, 'image/')
+  for (const shot of project.shots) {await check(shot.file, 'video/'); if (shot.frame) await check(shot.frame, 'image/')}
+  for (const edit of project.edits) {await check(edit.file, 'video/'); if (edit.contact) await check(edit.contact, 'image/')}
+  await tools.set_instance_state({key: 'project', version: saved.version, value: project})
+  return {restored: true, source: input.source, project, generated: false}
+}

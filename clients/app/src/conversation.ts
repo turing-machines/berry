@@ -297,6 +297,13 @@ export class Conversation {
     try { await this.#save() } catch (error) { this.#publish({ error: `Draft not saved: ${errorText(error)}` }) }
   }
 
+  async retainAttachment(file: Blob, filename: string): Promise<Part> {
+    const signal = AbortSignal.any([this.#lifetime.signal, AbortSignal.timeout(300000)])
+    const retained = await this.#api.retainFile(file, filename, signal)
+    signal.throwIfAborted()
+    return {file: retained.file, bytes: retained.bytes, mediaType: retained.mediaType, filename: retained.filename}
+  }
+
   async configure(id: string, value: string | boolean): Promise<void> {
     const state = this.#snapshot, settings = state.settings
     if (!settings?.revision || state.pending || state.sending || !state.instanceId || this.hasNewer) return

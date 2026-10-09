@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useRef, useState, type ReactNode} from 'react'
+import {useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode} from 'react'
 import {ActivityIndicator, ScrollView, Text, View} from 'react-native'
 import type {Api, ConversationUpdate} from '../../../shared/api.ts'
 import type {Destination} from '../../../shared/destination.ts'
@@ -19,9 +19,9 @@ import {ServiceContent, type ServiceView} from './service.tsx'
 import {displayName} from './collection.tsx'
 import {Dialog} from '../platform/dialog'
 import {ActionMenu, type MenuAction} from '../platform/action-menu'
-import {serviceHasView} from '../views.ts'
+import {serviceHasView, type Views, type InterfaceChoice, type InterfaceView} from '../views.ts'
 import {componentViewReference, componentViewUnavailable, offerReference, offerUnavailable, resolveComponentView, resolveOffer, serviceUnavailable,
-  type ComponentViewReference, type OfferReference} from '../presentation.ts'
+  type ComponentViewReference} from '../presentation.ts'
 import {formats} from '../platform/site-support'
 
 // An explicit offer opening publishes and mounts through the existing owner UI
@@ -80,8 +80,8 @@ export function OpenInstanceWindow({environment, target, label = 'Open in new wi
   }} />{error && <Text accessibilityRole="alert" style={{color: color.danger, maxWidth: 320}}>{error}</Text>}</View>
 }
 
-export function InstanceView({api, state, environment, services, componentViews, close, newConversation, manage, children}: {
-  api: Api; state: Snapshot; environment: Environment; close?: () => void;
+export function InstanceView({api, state, environment, views, services, componentViews, close, newConversation, manage, children}: {
+  api: Api; state: Snapshot; environment: Environment; views: Views; close?: () => void;
   services: readonly ServiceView[]; componentViews: readonly InstalledComponentView[];
   newConversation?: (() => void) | undefined; manage?: (() => void) | undefined
   children(onOpen: (parts: readonly MediaPart[], index: number) => void): ReactNode
@@ -92,7 +92,10 @@ export function InstanceView({api, state, environment, services, componentViews,
   const conversation = agent?.conversation ?? false
   const ui = state.resources?.includes('ui') ?? false
   const [offers,setOffers]=useState<readonly InterfaceOffer[]>()
-  const [choice,setChoice]=useState<{kind:'offer'; reference:OfferReference} | {kind:'service'; id:string} | null>()
+  const [choice,setChoice]=useState<InterfaceChoice>()
+  const viewState = useSyncExternalStore(views.subscribe, views.snapshot)
+  const savedView = useRef<InterfaceView | undefined>(undefined)
+  const [restored, setRestored] = useState(false)
   const selected = choice?.kind === 'offer' ? resolveOffer(offers ?? [], choice.reference) : undefined
   const selectedService = choice?.kind === 'service' ? choice.id : undefined
   const attached = services.filter(service => service.instanceId === instanceId && serviceHasView(service))
@@ -101,6 +104,17 @@ export function InstanceView({api, state, environment, services, componentViews,
   const [error,setError]=useState('')
   const [attempt,setAttempt]=useState(0)
   const [panel,setPanel]=useState<Panel>()
+  useEffect(() => {
+    if (!viewState.ready || restored) return
+    savedView.current = instanceId ? viewState.interfaces?.[instanceId] : undefined
+    setChoice(savedView.current?.choice)
+    if (conversation && savedView.current?.open) setPanel({type: 'interface'})
+    setRestored(true)
+  }, [viewState.ready, restored, instanceId, conversation])
+  useEffect(() => {
+    if (!restored || !instanceId || offers === undefined && choice === undefined) return
+    void views.interface(instanceId, {open: panel?.type === 'interface', ...(choice === undefined ? {} : {choice})})
+  }, [views, instanceId, restored, offers === undefined, choice, panel?.type])
   const component = panel?.type === 'component' ? resolveComponentView(componentViews, panel.view) : undefined
   const [presentationError,setPresentationError]=useState('')
   const [update, setUpdate] = useState<ConversationUpdate>()
@@ -157,6 +171,7 @@ export function InstanceView({api, state, environment, services, componentViews,
     let timer:ReturnType<typeof setTimeout> | undefined, initial=true
     setError('')
     if(!instanceId||!ui){setOffers([]);return}
+    if(!restored)return
     const observe=async()=>{
       try {
         const value=await api.resource('ui',AbortSignal.any([controller.signal,AbortSignal.timeout(15000)]),{operation:'offers',instanceId})
@@ -165,27 +180,28 @@ export function InstanceView({api, state, environment, services, componentViews,
         setOffers(items);setError('')
         const usable=items.filter(offer=>!offerUnavailable(offer,formats,api.sameHost))
         setChoice(current => current !== undefined ? current : usable.length===1 ? {kind:'offer',reference:offerReference(usable[0]!)} : undefined)
-        if(initial && items.length && conversation)setPanel(current => current ?? {type:'interface'})
+        if(initial && items.length && conversation && savedView.current === undefined)setPanel(current => current ?? {type:'interface'})
         initial=false
       } catch(error) {
         if(!controller.signal.aborted){
           setOffers(undefined)
           setError(error instanceof Error?error.message:'Instance interfaces unavailable')
-          if(initial && conversation)setPanel(current => current ?? {type:'interface'})
+          if(initial && conversation && savedView.current === undefined)setPanel(current => current ?? {type:'interface'})
         }
       }
       if(!controller.signal.aborted)timer=setTimeout(()=>{void observe()},1000)
     }
     void observe()
     return()=>{controller.abort();clearTimeout(timer)}
-  },[api,instanceId,ui,attempt,conversation])
+  },[api,instanceId,ui,attempt,conversation,restored])
   useEffect(() => {
+    if (!restored) return
     const fresh = attached.filter(service => !seenServices.current.has(service.id))
     attached.forEach(service => seenServices.current.add(service.id))
     if (!fresh.length) return
     if (choice === undefined && !offers?.length && attached.length === 1 && !serviceUnavailable(attached[0]!,api.sameHost)) setChoice({kind:'service',id:attached[0]!.id})
-    if (conversation) setPanel(current => current ?? {type: 'interface'})
-  }, [services, instanceId, offers, choice, conversation, api])
+    if (conversation && savedView.current === undefined) setPanel(current => current ?? {type: 'interface'})
+  }, [services, instanceId, offers, choice, conversation, api, restored])
   const interfaceCount = (offers?.length ?? 0) + attached.length
   const outcome = state.execution?.outcome
   const failure = !!outcome && outcome.status !== 'completed' && outcome.status !== 'cancelled'
@@ -208,7 +224,7 @@ export function InstanceView({api, state, environment, services, componentViews,
           {!!reason && <Text style={{color:color.secondary}}>{reason}</Text>}</View>})}
         {attached.map(service => <Button key={service.id} label={service.name} onPress={()=>setChoice({kind:'service',id:service.id})} />)}
       </ScrollView>
-  const viewer = panel?.type === 'attachment' ? <AttachmentViewer {...panel} environment={environment} close={closePanel}
+  const viewer = panel?.type === 'attachment' ? <AttachmentViewer {...panel} environment={environment} api={api} close={closePanel}
     onIndex={index=>setPanel({...panel,index})} onDock={()=>setPanel({...panel,dock:!panel.dock})} /> : undefined
   const auxiliary = panel && (panel.type !== 'attachment' || panel.dock) ? (resizing:boolean) =>
     panel.type === 'component' ? component ? <ComponentViewPane api={api} view={component} environment={environment} resizing={resizing} close={closePanel} />
@@ -250,6 +266,7 @@ export function InstanceView({api, state, environment, services, componentViews,
       <Button label={updating ? 'Updating…' : 'Use selected connections'} primary disabled={updating} onPress={() => {void updateConnections(update)}} />
     </Dialog>}
     {!!presentationError && <Text accessibilityRole="alert" style={{color:color.danger,padding:12}}>{presentationError}</Text>}
+    {!!viewState.error && <Text accessibilityRole="alert" style={{color:color.danger,padding:12}}>{viewState.error}</Text>}
     {!conversation && (offers === undefined || !!interfaceCount || !!choice || !!error) ? interfaceContent
       : children((parts,index)=>setPanel({type:'attachment',parts,index,dock:false}))}
     {panel?.type==='attachment' && !panel.dock && viewer}

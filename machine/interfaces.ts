@@ -10,10 +10,15 @@ export const actionSchema: Schema = {type: 'object', properties: {
   name: {type: 'string'}, entry: {type: 'string'}, uses: actionUsesSchema,
   limits: {type: 'object', properties: {calls: {type: 'integer'}, steps: {type: 'integer'}, concurrency: {type: 'integer'}, timeout: {type: 'integer'}},
     required: ['calls', 'steps', 'concurrency', 'timeout'], additionalProperties: false}}, required: ['name', 'entry', 'uses', 'limits'], additionalProperties: false}
+// File delegation is an explicit packaged-offer contract. Keep the dynamic
+// publisher's accepted Tool schema/Target exact; no old grant gains file access.
+const interfaceActionSchema: Schema = {...actionSchema, properties: {...actionSchema.properties,
+  access: {...actionSchema.properties!.access!, properties: {...actionSchema.properties!.access!.properties,
+    files: {type: 'string', enum: ['output']}}}}}
 export const interfacesSchema: Schema = {type: 'array', items: {type: 'object', properties: {
   name: {type: 'string'}, title: {type: 'string'}, fallback: {type: 'string'}, format: {type: 'string'}, index: {type: 'string'}, entry: {type: 'string'},
   scope: {type: 'string', enum: ['instance']},
-  actions: {type: 'array', items: actionSchema}}, required: ['name', 'title', 'fallback', 'format', 'index', 'actions'], additionalProperties: false}}
+  actions: {type: 'array', items: interfaceActionSchema}}, required: ['name', 'title', 'fallback', 'format', 'index', 'actions'], additionalProperties: false}}
 
 export function readInterfaces(value: unknown): readonly InterfaceOffer[] {
   validateInput({name: 'interfaces', description: 'Packaged interface offers', input: interfacesSchema}, value)

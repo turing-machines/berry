@@ -13,10 +13,30 @@ import type { Json } from '../machine/memory/value.ts'
 import { setup, limits } from './helpers.ts'
 import { compactUntil, summaryInput } from '../machine/context/compaction.ts'
 import { Context } from '../machine/context/context.ts'
+import {references} from '../machine/memory/memory.ts'
+import {sessionPrompt} from '../components/acp/session.ts'
 
 const source = [new OpenRouterComponent(), new AnthropicComponent()]
 const image = { parts: [{ text: 'Read this chart.' }, { mediaType: 'image/png', raw: 'AAAA' }] }
 const audio = { parts: [{ mediaType: 'audio/wav', raw: 'AAAA' }] }
+
+test('retained file parts preserve Content edges and present explicit unobserved references to models', () => {
+  const part = {mediaType: 'video/mp4', filename: 'reference.mp4', bytes: 104857600, file: {$ref: 'sha256:' + 'a'.repeat(64)}}
+  const value = {parts: [{text: 'Use this reference'}, part]}
+  assert.deepEqual(readContent(value), value)
+  assert.deepEqual([...references(value)], [part.file.$ref])
+  for (const compile of [openrouter, anthropic]) {
+    const projected = compile(value, ['text']) as {type: string; text: string}[]
+    assert.equal(projected[1]!.type, 'text')
+    assert.equal(JSON.parse(projected[1]!.text).recorded_media.file.$ref, part.file.$ref)
+    assert.match(projected[1]!.text, /not a recognition result/)
+  }
+  assert.equal(sessionPrompt(value, {})[1]!.type, 'text')
+  for (const malformed of [{...part, raw: 'AAAA'}, {...part, url: 'https://example.test'}, {...part, bytes: -1},
+    {...part, file: {$ref: 'not-content'}}, {...part, file: {...part.file, access: true}}]) {
+    assert.throws(() => readContent({parts: [malformed]}), /Invalid retained file/)
+  }
+})
 
 test('content accepts open MIME types and rejects malformed, ambiguous or credential-bearing media', () => {
   assert.deepEqual(readContent({ parts: [{ mediaType: 'application/vnd.example.data', raw: 'AAAA' }] })?.parts.length, 1)

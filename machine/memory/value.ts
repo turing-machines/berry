@@ -11,3 +11,8 @@ export function digest(text: string): string {
 export function address(value: unknown): string {
   return digest(encode(value))
 }
+
+export function byteDigest() {
+  const hash = createHash('sha256')
+  return {update(bytes: Uint8Array): void {hash.update(bytes)}, finish(): string {return `sha256:${hash.digest('hex')}`}}
+}
