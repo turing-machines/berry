@@ -1,0 +1,152 @@
+name: Berry signed Windows candidate
+on:
+  workflow_dispatch:
+    inputs:
+      qualification_run:
+        description: Successful complete Berry desktop run at this exact main commit
+        type: string
+        required: true
+permissions:
+  contents: read
+  actions: read
+  id-token: write
+concurrency:
+  group: berry-windows-signing
+  cancel-in-progress: false
+jobs:
+  sign:
+    if: github.ref == 'refs/heads/main'
+    environment: windows-release
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      QUALIFICATION_RUN: ${{ inputs.qualification_run }}
+      SIGNING_ENDPOINT: ${{ vars.WINDOWS_SIGNING_ENDPOINT }}
+      SIGNING_ACCOUNT: ${{ vars.WINDOWS_SIGNING_ACCOUNT }}
+      SIGNING_PROFILE: ${{ vars.WINDOWS_SIGNING_PROFILE }}
+      PUBLISHER: ${{ vars.WINDOWS_PUBLISHER_SUBJECT }}
+      AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: {persist-credentials: false}
+      - name: Require publisher configuration and complete exact-commit qualification
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($name in @('SIGNING_ENDPOINT','SIGNING_ACCOUNT','SIGNING_PROFILE','PUBLISHER','AZURE_CLIENT_ID','AZURE_TENANT_ID','AZURE_SUBSCRIPTION_ID')) {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) { throw "Configure windows-release variable $name before signing." }
+          }
+          if ($env:QUALIFICATION_RUN -notmatch '^[0-9]+$') { throw 'A qualification run ID is required.' }
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:QUALIFICATION_RUN" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne $env:GITHUB_SHA -or $run.head_branch -ne 'main' -or $run.path -ne '.github/workflows/desktop.yml' -or $run.conclusion -ne 'success') { throw 'The qualification run must pass on this exact main commit.' }
+          $jobs = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:QUALIFICATION_RUN/jobs?per_page=100" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect qualification jobs.' }
+          foreach ($name in @('verify','windows')) {
+            if (!($jobs.jobs | Where-Object { $_.name -eq $name -and $_.conclusion -eq 'success' })) { throw "Missing successful $name qualification." }
+          }
+          gh run download $env:QUALIFICATION_RUN --name "berry-windows-x64-$env:GITHUB_SHA" --dir artifacts/qualified
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot download the qualified artifact.' }
+          $receipt = Get-Content artifacts/qualified/desktop-release.json -Raw | ConvertFrom-Json
+          $archive = (Get-FileHash artifacts/qualified/berry-windows-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($receipt.machine -ne $env:GITHUB_SHA -or $receipt.archive -ne $archive) { throw 'Qualification artifact identity mismatch.' }
+          New-Item -ItemType Directory artifacts/candidate | Out-Null
+          tar -xf artifacts/qualified/berry-windows-x64.zip -C artifacts/candidate
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot extract the qualified artifact.' }
+          if ((Get-FileHash artifacts/candidate/.berry-desktop-files.json -Algorithm SHA256).Hash.ToLowerInvariant() -ne $receipt.manifest) { throw 'Qualification manifest mismatch.' }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with: {node-version: 24.21.0}
+      - name: Verify the original complete payload
+        run: node --input-type=module -e "import {inspectDesktop} from './scripts/desktop-deploy.ts'; inspectDesktop('artifacts/candidate')"
+      - uses: Azure/login@935127ca5bb3c4b02c9c2c10060028383878f33f # v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Sign the desktop executable with the validated publisher
+        uses: Azure/artifact-signing-action@29de24bf030cfee71b1ad0207ab4d69e74514a42 # pinned v2 source
+        with:
+          endpoint: ${{ vars.WINDOWS_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.WINDOWS_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.WINDOWS_SIGNING_PROFILE }}
+          files: ${{ github.workspace }}\artifacts\candidate\Berry.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          exclude-environment-credential: true
+          exclude-workload-identity-credential: true
+          exclude-managed-identity-credential: true
+          exclude-shared-token-cache-credential: true
+          exclude-visual-studio-credential: true
+          exclude-visual-studio-code-credential: true
+          exclude-azure-powershell-credential: true
+          exclude-azure-developer-cli-credential: true
+      - name: Seal the changed executable in the final manifest
+        shell: pwsh
+        run: |
+          node --input-type=module -e "import {writeDesktopManifest} from './scripts/desktop-deploy.ts'; writeDesktopManifest('artifacts/candidate')"
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot seal the signed candidate.' }
+          New-Item -ItemType Directory artifacts/signed | Out-Null
+          ./scripts/desktop-signature.ps1 -Operation catalog -Directory artifacts/candidate -Catalog artifacts/signed/berry-windows-x64.cat
+      - name: Sign the complete payload manifest catalog
+        uses: Azure/artifact-signing-action@29de24bf030cfee71b1ad0207ab4d69e74514a42
+        with:
+          endpoint: ${{ vars.WINDOWS_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.WINDOWS_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.WINDOWS_SIGNING_PROFILE }}
+          files: ${{ github.workspace }}\artifacts\signed\berry-windows-x64.cat
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          exclude-environment-credential: true
+          exclude-workload-identity-credential: true
+          exclude-managed-identity-credential: true
+          exclude-shared-token-cache-credential: true
+          exclude-visual-studio-credential: true
+          exclude-visual-studio-code-credential: true
+          exclude-azure-powershell-credential: true
+          exclude-azure-developer-cli-credential: true
+      - name: Verify publisher trust and every final payload byte
+        shell: pwsh
+        run: |
+          ./scripts/desktop-signature.ps1 -Operation verify -Directory artifacts/candidate -Catalog artifacts/signed/berry-windows-x64.cat -Publisher $env:PUBLISHER
+          node --input-type=module -e "import {inspectDesktop} from './scripts/desktop-deploy.ts'; inspectDesktop('artifacts/candidate')"
+          if ($LASTEXITCODE -ne 0) { throw 'Signed candidate payload verification failed.' }
+      - name: Install evaluator inputs
+        shell: bash
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm --prefix clients/app ci --ignore-scripts --no-audit --no-fund
+      - name: Exercise the signed package in isolated Windows profiles
+        shell: bash
+        run: |
+          node scripts/eval.ts run desktop-smoke --desktop artifacts/candidate --windows-node artifacts/candidate/resources/runtime/node/node.exe --resource windows-ui
+          node scripts/eval.ts run evals/scenarios/acp-conversation.ts --desktop artifacts/candidate --windows-node artifacts/candidate/resources/runtime/node/node.exe --resource windows-ui
+      - name: Archive the exact signed candidate
+        shell: pwsh
+        run: |
+          tar -a -cf artifacts/signed/berry-windows-x64.zip -C artifacts/candidate .
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot archive the signed candidate.' }
+          @{
+            machine = $env:GITHUB_SHA
+            qualificationRun = $env:QUALIFICATION_RUN
+            publisher = $env:PUBLISHER
+            manifest = (Get-FileHash artifacts/candidate/.berry-desktop-files.json -Algorithm SHA256).Hash.ToLowerInvariant()
+            archive = (Get-FileHash artifacts/signed/berry-windows-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+            catalog = (Get-FileHash artifacts/signed/berry-windows-x64.cat -Algorithm SHA256).Hash.ToLowerInvariant()
+          } | ConvertTo-Json | Set-Content artifacts/signed/desktop-release.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: berry-signed-windows-x64-${{ github.sha }}
+          path: artifacts/signed/
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: signed-windows-evidence-${{ github.sha }}
+          path: ${{ runner.temp }}/berry-eval-*/trials/
+          if-no-files-found: warn

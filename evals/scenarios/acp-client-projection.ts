@@ -263,7 +263,9 @@ export default scenario({id: 'acp-client-projection', version: '7', boundary: 'c
     await input.fill('Keep the interrupted-session draft')
     assert.equal(await page.getByRole('button', {name: 'Send', exact: true}).isDisabled(), true)
     await page.getByText('This session was interrupted.', {exact: false}).waitFor()
-    await page.getByText('Draft saved', {exact: true}).waitFor()
+    await page.waitForFunction(text => Object.values(localStorage).some(value => {
+      try {return JSON.parse(value).draft?.text === text} catch {return false}
+    }), 'Keep the interrupted-session draft')
     await page.reload(); await input.waitFor()
     await page.getByText('Partial before loss', {exact: true}).waitFor()
     assert.equal(await input.inputValue(), 'Keep the interrupted-session draft')
