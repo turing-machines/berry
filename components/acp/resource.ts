@@ -297,8 +297,9 @@ export class ACPResource extends Resource {
             if (openingSession && openingSession !== params.sessionId) {stop('session changed during opening'); return}
             openingSession = params.sessionId
           } else if (!native || params.sessionId !== native) {
+            stop('notification outside its session')
             await emit({type: 'acp.update_refused', phase, native: immutable(params) as Json})
-            stop('notification outside its session'); return
+            return
           }
           // ACP session updates can outlive the prompt response. Retain those
           // observations in their actual phase; they neither reopen the turn

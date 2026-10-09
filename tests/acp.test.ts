@@ -513,6 +513,22 @@ for (const operation of ['prompt','inspect']) for (const foreign of [false,true]
   }
 })
 
+test('a foreign session fences following callbacks before waiting for diagnostic admission',linux,async t=>{
+  const f=await fixture(t),binding=f.resource.operationalBinding,signal=new AbortController().signal
+  assert.ok('tool' in binding)
+  const channel=port(signal),emit=channel.io.emit
+  channel.io.emit=async value=>{
+    const receipt=await emit(value)
+    if((value.content as {type?:string}).type==='acp.update_refused')await delay(150)
+    return receipt
+  }
+  await assert.rejects(binding.tool.execute({operation:'prompt',content:'foreign-callback'},
+    {id:'foreign-fence',signal,port:channel.io}),/continuity/)
+  assert.ok(channel.events.some(event=>(event.content as {type?:string}).type==='acp.update_refused'))
+  assert.equal(channel.events.some(event=>(event.content as {type?:string}).type==='acp.file_requested'),false)
+  await assert.rejects(readFile(join(f.directory,'foreign-following.txt')),/ENOENT/)
+})
+
 test('text attachments preserve Unicode and use ACP text resources; invalid encodings cannot become a partial prompt', () => {
   const text = '\ufeffBerry café 🍓\r\nSecond line\r\n', raw = Buffer.from(text).toString('base64')
   const capabilities = {promptCapabilities: {embeddedContext: true}}

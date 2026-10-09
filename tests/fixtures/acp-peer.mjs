@@ -190,8 +190,10 @@ for await (const line of createInterface({input: process.stdin})) {
     }
     else if (text === 'auth-required') send({id: prompt, error: {code: -32000, message: 'Native secret must never appear: fixture-private-key', data: {token: 'fixture-private-token'}}})
     else if (text === 'loss') {update('Partial before loss'); process.exit(0)}
-    else if (text === 'foreign') {
+    else if (text === 'foreign' || text === 'foreign-callback') {
       send({method: 'session/update', params: {sessionId: 'foreign', update: {sessionUpdate: 'agent_message_chunk', content: {type: 'text', text: 'Wrong session'}}}})
+      if(text==='foreign-callback')setTimeout(()=>send({id:'foreign-following-write',method:'fs/write_text_file',
+        params:{sessionId:native,path:join(process.cwd(),'foreign-following.txt'),content:'Must not be admitted'}}),10)
       result(prompt, {stopReason: 'end_turn'})
     } else if (text === 'overflow') update('x'.repeat(300000))
     else if (text === 'hanging') update('Waiting for cancel')
