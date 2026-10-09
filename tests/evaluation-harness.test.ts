@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {mkdir, mkdtemp, readFile, writeFile, rm, readdir} from 'node:fs/promises'
 import {tmpdir, userInfo} from 'node:os'
 import {join, dirname, relative, sep} from 'node:path'
+import {setTimeout as delay} from 'node:timers/promises'
 import {Evidence, EvidenceReader, Redactor} from '../evals/evidence.ts'
 import {snapshot, sourcePath, type Snapshot} from '../evals/snapshot.ts'
 import {runTrial} from '../evals/runner.ts'
@@ -112,7 +113,50 @@ test('trial failures preserve evidence and cannot become successful grades', asy
     assert.equal((await reader.json<{mode: string}>('result')).mode, mode)
     assert.ok(!(await readFile(join(directory, 'worker.log'), 'utf8')).includes('sensitive-test-value'))
     if (mode !== 'exit') assert.equal(await readFile(join(directory, 'cleaned'), 'utf8'), 'yes')
+    assert.equal(report.workerProcess?.code, mode === 'exit' ? 17 : 0)
+    assert.equal(report.workerProcess?.signal, null)
+    assert.ok(report.workerProcess!.pid! > 0)
+    assert.deepEqual(JSON.parse(await readFile(join(directory, 'report.json'), 'utf8')), report)
+    if (mode === 'exit') {
+      assert.match(report.errors.at(-1)!.message, /child ended: code=17, signal=null;.*ENOENT/)
+      assert.equal(reader.index.sealed, false, 'An exit receipt cannot seal the worker evidence')
+      assert.equal(report.assessment, undefined)
+    }
   }
+})
+
+test('an abruptly signalled evaluator retains the direct child outcome and original unsealed evidence', {skip: process.platform !== 'linux'}, async () => {
+  const directory = join(root, 'signalled-worker'), controller = new AbortController()
+  const pending = runTrial(source, directory, {scenario: witness, input: {mode: 'hang'}, signal: controller.signal})
+  try {
+    const deadline = Date.now() + 8000
+    let original: string | undefined
+    while (!original) {
+      const bytes = await readFile(join(directory, 'evidence', 'index.json'), 'utf8').catch(() => undefined)
+      if (bytes && JSON.parse(bytes).entries.some((entry: {name: string}) => entry.name === 'result')) original = bytes
+      else {assert.ok(Date.now() < deadline, 'Worker must retain its original evidence before the injected loss'); await delay(25)}
+    }
+    // Signal only this supervisor's direct child with the exact trial argument.
+    // With bwrap, this is the launcher; do not guess a nested namespace PID.
+    const children: number[] = []
+    for (const pid of (await readdir('/proc')).filter(name => /^\d+$/.test(name))) {
+      const command = await readFile(`/proc/${pid}/cmdline`, 'utf8').catch(() => '')
+      if (!command.split('\0').includes(directory)) continue
+      const stat = await readFile(`/proc/${pid}/stat`, 'utf8').catch(() => '')
+      if (Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1]) === process.pid) children.push(Number(pid))
+    }
+    assert.equal(children.length, 1)
+    process.kill(children[0]!, 'SIGKILL')
+    const report = await pending
+    assert.equal(report.status, 'error')
+    assert.deepEqual(report.workerProcess, {pid: children[0], launcher: isolation({read: [], write: []}) ? 'isolation' : 'node', code: null, signal: 'SIGKILL'})
+    assert.match(report.errors.at(-1)!.message, /child ended: code=null, signal=SIGKILL;.*ENOENT/)
+    assert.equal(await readFile(join(directory, 'evidence', 'index.json'), 'utf8'), original)
+    const reader = await EvidenceReader.open(join(directory, 'evidence'))
+    assert.equal(reader.index.sealed, false); assert.equal(report.assessment, undefined)
+    assert.equal((await reader.json<{mode: string}>('result')).mode, 'hang')
+    assert.deepEqual(JSON.parse(await readFile(join(directory, 'report.json'), 'utf8')), report)
+  } finally {controller.abort(); await pending}
 })
 
 test('a host credential found in retained evidence prevents a clean pass, also when regrading', async () => {

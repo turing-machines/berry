@@ -22,6 +22,9 @@ export type TrialReport = Readonly<{
   elapsedMs: number
   assessment?: Assessment
   errors: readonly Readonly<{phase: string; message: string}>[]
+  // The supervisor's direct fork child is bwrap when isolated. Its exit code
+  // and signal do not attest the cause of death of a nested subject process.
+  workerProcess?: Readonly<{pid: number | null; launcher: 'isolation' | 'node'; code: number | null; signal: NodeJS.Signals | null}>
 }>
 export type RunOptions = Readonly<{
   root: string
@@ -218,10 +221,12 @@ export async function runTrial(source: Snapshot, directory: string, options: Omi
   })
   options.signal?.addEventListener('abort', stop, {once: true})
   if (options.signal?.aborted) stop()
-  const exit = await new Promise<number | null>(done => {
+  const exit = await new Promise<{code: number | null; signal: NodeJS.Signals | null}>(done => {
     child.once('error', error => { workerError = redactor.error(error) })
-    child.once('close', code => { closed = true; done(code) })
+    child.once('close', (code, signal) => { closed = true; done({code, signal}) })
   })
+  const workerProcess: NonNullable<TrialReport['workerProcess']> = {pid: child.pid ?? null, launcher: sandbox ? 'isolation' : 'node', ...exit}
+  const termination = `Evaluation ${workerProcess.launcher} child ended: code=${exit.code}, signal=${exit.signal}`
   // A crashed worker cannot run its cleanup callbacks. Reap its remaining
   // process group as well, including children whose parent already exited.
   if (process.platform !== 'win32') kill(true)
@@ -236,12 +241,14 @@ export async function runTrial(source: Snapshot, directory: string, options: Omi
     report = JSON.parse(await readFile(join(directory, 'report.json'), 'utf8'))
     if (report.id !== id || report.variant !== variant || !['pass', 'fail', 'inconclusive', 'error', 'interrupted'].includes(report.status)) throw new Error('Invalid worker report')
     retained = report
-    if (exit !== 0 || workerError || interrupted && report.status !== 'interrupted') throw new Error(workerError ?? 'Worker stopped without clean completion')
+    if (exit.code !== 0 || exit.signal !== null || workerError || interrupted && report.status !== 'interrupted')
+      throw new Error(workerError ?? 'Worker stopped without clean completion')
   } catch (error) {
     report = {...retained, id, variant, status: interrupted ? 'interrupted' : 'error', elapsedMs: Date.now() - started,
-      errors: [...(retained?.errors ?? []), {phase: 'supervisor', message: workerError ?? redactor.error(error)}]}
-    await writeJson(join(directory, 'report.json'), report)
+      errors: [...(retained?.errors ?? []), {phase: 'supervisor', message: `${termination}; ${workerError ?? redactor.error(error)}`}]}
   }
+  report = {...report, workerProcess}
+  await writeJson(join(directory, 'report.json'), report)
   // The worker and the subject receive the selected credentials alone. A subject that
   // copied another host credential into its record, for example by reading an environment
   // file through a process Tool, is never reported as a clean pass.

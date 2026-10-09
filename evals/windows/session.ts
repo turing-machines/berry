@@ -20,8 +20,10 @@ import {FileStore} from '../../adapters/stores/file.ts'
 export type DesktopConfiguration = {
   runtime: DesktopRuntime; directory: string; source: string; dependencies: string; deadline: number;
   environment: Record<string, string>; evidenceBytes: number
+  observerEnvironment?: Record<string, string>
   executionProfile?: EvaluationProfile
   assembly?: {path: string; budgetUSD: string}
+  account?: 'external'
   previous?: DesktopRuntime
   nativeHome?: string
 }
@@ -72,7 +74,7 @@ export class DesktopSession {
     this.#config = config; this.deadline = config.deadline
     this.signal = AbortSignal.any([this.#cancellation.signal, AbortSignal.timeout(Math.max(1, config.deadline - Date.now()))])
     this.profile = join(config.directory, 'profile'); this.workspace = join(this.profile, 'machine/workspace')
-    this.#redactor = new Redactor(Object.values(config.environment))
+    this.#redactor = new Redactor([...Object.values(config.environment), ...Object.values(config.observerEnvironment ?? {})])
     this.evidence = new Evidence(join(config.directory, 'evidence'), config.evidenceBytes, this.#redactor)
     this.expect = createRequire(config.runtime.playwright)(config.runtime.playwright).expect
   }
@@ -84,7 +86,7 @@ export class DesktopSession {
     this.#runtime = this.#config.runtime
   }
   credential(name: string): string {
-    const value = this.#config.environment[name]
+    const value = this.#config.observerEnvironment?.[name] ?? this.#config.environment[name]
     if (!value) throw new Error('Missing evaluation credential: ' + name)
     return value
   }
@@ -100,7 +102,7 @@ export class DesktopSession {
       executable = join(installation, 'Berry.exe')
     }
     await mkdir(this.workspace, {recursive: true})
-    if (!this.#account) {
+    if (this.#config.account !== 'external' && !this.#account) {
       this.#account = await accountService()
       // Configure the trial before its first backend starts, through State's
       // ordinary owner. Sign-in still traverses the real account channel.
@@ -201,6 +203,7 @@ export class DesktopSession {
     if (signIn) {
       const account = await api.resource('account', this.signal) as {phase: string}
       if (account.phase === 'signed-out') {
+        if (this.#config.account === 'external') throw new Error('An external account journey must sign in through the client before requesting an authenticated connection')
         const peer = this.account
         peer.state.registered = true; peer.state.verified = true; peer.state.name = 'Evaluation account'; peer.state.password = 'controlled-evaluation-password'
         const accepted = await api.resource('account', this.signal, {action: 'signin', email: peer.email, password: peer.state.password}) as {access: unknown}

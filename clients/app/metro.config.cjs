@@ -1,12 +1,13 @@
 const { getDefaultConfig } = require('expo/metro-config')
-const { resolve } = require('node:path')
+const { dirname, resolve } = require('node:path')
 
 const config = getDefaultConfig(__dirname)
+const cloudClient = dirname(require.resolve('@berry/cloud-client'))
 config.watchFolders = [resolve(__dirname, '../../machine'), resolve(__dirname, '../../utils'),
-  resolve(__dirname, '../../server'), resolve(__dirname, '../../cloud/client'),
+  resolve(__dirname, '../../server'), cloudClient,
   resolve(__dirname, '../shared'), resolve(__dirname, '../../node_modules/eventsource-parser')]
 config.resolver.extraNodeModules = {
   ...config.resolver.extraNodeModules,
-  '@berry/cloud-client': resolve(__dirname, '../../cloud/client'),
+  '@berry/cloud-client': cloudClient,
 }
 module.exports = config

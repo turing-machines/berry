@@ -30,7 +30,7 @@ export class DesktopDriver {
   private constructor(context: TrialContext, directory: string, process: ProcessDriver, origin: string) {
     this.#context = context; this.#directory = directory; this.#process = process; this.origin = origin
   }
-  static async open(context: TrialContext, options: {credentials?: readonly string[]; previous?: DesktopRuntime; assembly?: {path: string; budgetUSD: string}; nativeHome?: string} = {}) {
+  static async open(context: TrialContext, options: {credentials?: readonly string[]; observerCredentials?: readonly string[]; previous?: DesktopRuntime; assembly?: {path: string; budgetUSD: string}; nativeHome?: string; account?: 'external'} = {}) {
     if (!context.desktop) throw new Error('Desktop scenario requires --desktop and a completed Windows distribution')
     if (options.nativeHome !== undefined && !/^[a-zA-Z]:\\/.test(options.nativeHome)) throw new Error('Borrowed native home must be an explicit Windows account directory')
     const {desktop} = context
@@ -40,10 +40,16 @@ export class DesktopDriver {
     await context.evidence.json('desktop/location', {directory, profile: join(directory, 'profile')})
     await writeJson(configuration, {runtime: desktop, dependencies: desktop.dependencies, directory: windowsPath(directory),
       ...(options.assembly ? {assembly: options.assembly} : {}),
+      ...(options.account ? {account: options.account} : {}),
       ...(options.previous ? {previous: options.previous} : {}),
       ...(options.nativeHome ? {nativeHome: options.nativeHome} : {}),
       source: windowsPath(process.cwd()), deadline: context.deadline, evidenceBytes: context.evidence.remainingBytes,
       ...(context.executionProfile ? {executionProfile: context.executionProfile} : {}),
+      observerEnvironment: Object.fromEntries((options.observerCredentials ?? []).map(key => {
+        const value = process.env[key]
+        if (!value) throw new Error('Missing desktop observer credential: ' + key)
+        return [key, value]
+      })),
       environment: Object.fromEntries((options.credentials ?? ['OPENROUTER_API_KEY', 'ANTHROPIC_API_KEY', 'SERPER_API_KEY']).flatMap(key => process.env[key] ? [[key, process.env[key]!]] : []))})
     context.defer('desktop-credentials', () => rm(configuration, {force: true}))
     if (options.previous) context.defer('desktop-installation', () => rm(join(directory, 'installation'), {recursive: true, force: true, maxRetries: 3, retryDelay: 200}))
