@@ -156,7 +156,8 @@ export class HarnessDiscovery implements HostChannel {
       if (computers.length !== 1) throw new Error('Select one available local Computer before adding a native agent')
       computer = computers[0]!.id
     }
-    const config: HarnessConfiguration = {runtime: runtimeReview, cwd: source.location.workspace, home: source.location.home, seconds: 300,
+    const config: HarnessConfiguration = {runtime: runtimeReview, cwd: source.location.workspace, home: source.location.home,
+      timeouts: {setup: 60, work: 1800, human: 900},
       bridge: bridgeIdentity(profile), location: source instanceof HostExecutableSource ? source.endpoint : {kind: 'local'}}
     const componentWrite = await this.#components.selectionWrite(component, previous.version, {package: HarnessComponent.package.id,
       revision: HarnessComponent.package.revision, enabled: true, configuration: config, dependencies: {computer}})

@@ -17,7 +17,7 @@ import {discoverRuntimes, inspectRuntime} from '../../adapters/discovery/executa
 import {buildComposition} from '../../native/build.ts'
 import {packageBundle} from '../../machine/package.ts'
 
-export default scenario({id: 'acp-conversation', version: '7', boundary: 'desktop', modelMode: 'controlled', timeoutMs: 300000,
+export default scenario({id: 'acp-conversation', version: '8', boundary: 'desktop', modelMode: 'controlled', timeoutMs: 300000,
   evidenceBytes: 134217728,
   description: 'Packaged Conversation renders a real process ACP session, native once permission, retained draft and uncertain-turn refusal. Independent controlled peer; no external harness or inference quality claim.',
   async run(context) {
@@ -34,7 +34,7 @@ export default scenario({id: 'acp-conversation', version: '7', boundary: 'deskto
     const permissions = ['acp.delegate', 'read_text_file', 'read_call', 'send_call', 'cancel_call', 'request_user_input', 'request_user_interaction', 'request_user_terminal', 'unpublish_ui']
     const declaration = join(context.workspace, 'assembly.yaml')
     await writeFile(declaration, stringify({packages: [{package: 'berry/vault@1'}, {package: 'berry/local-computer@2'},
-      {package: 'berry/acp@1', dependencies: {computer: 'computer'}, config: {runtime, cwd: context.workspace, home, seconds: 60}}], entry: null, permissions,
+      {package: 'berry/acp@1', dependencies: {computer: 'computer'}, config: {runtime, cwd: context.workspace, home, timeouts: {setup: 60, work: 60, human: 60}}}], entry: null, permissions,
       capabilities: [...permissions, 'ui_action', 'submit_user_input', 'submit_user_interaction'],
       limits: {calls: 256, steps: 2048, concurrency: 4, timeout: 180000}}))
     const bytes = await buildAssembly(declaration), peer = await accountService(), password = 'controlled-acp-password'

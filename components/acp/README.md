@@ -471,3 +471,27 @@ explicit fresh conversation while keeping history and drafts. Neither action
 replays the previous message or imports native account credentials. Previously
 accepted behavioral packages retain their original source until an ordinary
 reviewed package update; editing this bundle cannot rewrite those instances.
+
+### Separate startup, work and human allowances
+
+Revision 7 accepts either the exact predecessor `seconds` profile or explicit
+`timeouts: {setup, work, human}` in seconds. They are mutually exclusive. New
+discovered-agent adoption uses 60 seconds of setup, 1,800 seconds of native work
+and 900 seconds total for human interactions. Existing selections retain their
+original configuration, Targets and grants, including their earlier finite bound.
+Only the six complete predecessor package descriptors migrate automatically.
+Changing a saved allowance requires ordinary component review.
+
+The opened ACP use measures elapsed phase time with a monotonic clock. Native
+session creation, restoration and configuration consume setup; an admitted prompt
+consumes work. Explicit permission, elicitation and terminal-login interactions
+consume one cumulative human budget. Returning from a question resumes the
+remaining earlier budget. Repeated questions cannot renew it. Computer retains
+the finite sum as its process wall-clock ceiling, and Control's caller deadline
+can end the use earlier. Cancellation, bounded cleanup and unknown-effect rules
+remain unchanged. No restart or timed-out prompt is retried.
+
+Longer time does not enlarge byte, frame, event, callback or Port allowances.
+These independent limits may end a verbose operation before its time budget;
+partial original output remains retained. Idle conversations hold no native
+process. This profile is bounded foreground work, not unattended indefinite jobs.

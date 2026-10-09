@@ -12,15 +12,19 @@ import {LocalExecutableSource} from '../../adapters/discovery/locations.ts'
 import {address, immutable, type Json} from '../../machine/memory/value.ts'
 import {validateValue, type Schema} from '../../machine/control/tool-definition.ts'
 import {isObject} from '../../utils/object.ts'
-import {acpConfiguration, readACPConfiguration, type ACPConfiguration} from './configuration.ts'
+import {acpConfiguration, finiteACPConfiguration, acpTimeout, readACPConfiguration, type ACPConfiguration} from './configuration.ts'
 import {ACPResource, type ACPExecution} from './resource.ts'
 import {harnessProfiles, type HarnessProfile} from './profiles.ts'
 
 export type HarnessConfiguration = ACPConfiguration & Readonly<{location: Readonly<{kind: 'local'}> | HostEndpoint; bridge: string}>
-export const harnessConfiguration: Schema = {type: 'object', properties: {...acpConfiguration.properties,
+const hostProperties: NonNullable<Schema['properties']> = {
   location: {type: 'object', properties: {kind: {enum: ['local', 'wsl', 'windows']}, distribution: {type: 'string'}, principal: {type: 'string'}}, required: ['kind'], additionalProperties: false},
   bridge: {type: 'string'},
-}, required: [...acpConfiguration.required!, 'location', 'bridge'], additionalProperties: false}
+}
+export const harnessConfiguration: Schema = {...acpConfiguration, properties: {...acpConfiguration.properties, ...hostProperties},
+  required: [...acpConfiguration.required!, 'location', 'bridge']}
+export const finiteHarnessConfiguration: Schema = {...finiteACPConfiguration, properties: {...finiteACPConfiguration.properties, ...hostProperties},
+  required: [...finiteACPConfiguration.required!, 'location', 'bridge']}
 
 export function bridgeIdentity(profile: HarnessProfile): string {
   const lock = readFileSync(fileURLToPath(new URL('./bridges/package-lock.json', import.meta.url)))
@@ -45,7 +49,7 @@ function configuration(input: Json): HarnessConfiguration {
 }
 
 export class HarnessComponent extends Component<ComponentContribution> {
-  static readonly package = {id: 'harness', revision: '6', dependencies: ['computer'], capabilities: ['{id}.prompt', '{id}.session', '{id}.interact', '{id}.connect', '{id}.operate', '{id}.delegate'],
+  static readonly package = {id: 'harness', revision: '7', dependencies: ['computer'], capabilities: ['{id}.prompt', '{id}.session', '{id}.interact', '{id}.connect', '{id}.operate', '{id}.delegate'],
     presentation: {name: 'Installed harness', description: 'Use an existing agent in its original host environment and native account.',
       publisher: 'Berry', version: '1', family: 'harness'}, configuration: harnessConfiguration}
   readonly #host: ComponentHost
@@ -85,7 +89,7 @@ export class HarnessComponent extends Component<ComponentContribution> {
           },
           launch: async (configuration, cwd, _signal, limits = {inputBytes: 1048576, bytes: 1048576}) => ({launch: {
             command: entry ? executable : configuration.runtime.candidate.path,
-            args: entry ? [entry] : configuration.runtime.candidate.args, cwd, timeout: configuration.seconds * 1000,
+            args: entry ? [entry] : configuration.runtime.candidate.args, cwd, timeout: acpTimeout(configuration),
             ...limits, inheritEnvironment: ['PATH', 'LANG', 'LC_ALL', 'SystemRoot', 'TEMP', 'TMP', 'PATHEXT', 'APPDATA', 'LOCALAPPDATA'],
           }, environment: [{name: 'HOME', value: config.home}, {name: 'USERPROFILE', value: config.home},
             ...(profile.bridge ? [{name: profile.bridge.executableVariable, value: config.runtime.candidate.path}] : []),

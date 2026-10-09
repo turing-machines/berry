@@ -1,6 +1,8 @@
 import {ComponentManager, componentMeaning, type ComponentPackage} from '../machine/components.ts'
 import {isObject} from '../utils/object.ts'
 import type {Target} from '../machine/control/call.ts'
+import {finiteACPConfiguration} from '../components/acp/configuration.ts'
+import {finiteHarnessConfiguration} from '../components/acp/harness.ts'
 
 // One bounded schema migration for the 2026-10-04 ownership split. It recognizes
 // exact old declarations, appends ordinary State selections and leaves all
@@ -40,9 +42,10 @@ export async function migrateComponentSelections(manager: ComponentManager, sand
     if (!selected) continue
     // These exact additive packages keep the prior Targets and saved
     // configuration. Publishing a new capability does not grant it to callers.
-    const session = manager.packages.find(pkg => ['acp', 'harness'].includes(pkg.id) && pkg.id === selected.package.id && pkg.revision === '6' && !pkg.release)
-    if (session && [{revision:'1',capabilities:['{id}.prompt']},{revision:'2',capabilities:['{id}.prompt','{id}.session']},{revision:'3',capabilities:['{id}.prompt','{id}.session','{id}.interact']},{revision:'4',capabilities:['{id}.prompt','{id}.session','{id}.interact','{id}.connect']},{revision:'5',capabilities:['{id}.prompt','{id}.session','{id}.interact','{id}.connect','{id}.operate']}]
-      .some(previous=>componentMeaning(selected.package) === componentMeaning({...session,...previous}))) {
+    const session = manager.packages.find(pkg => ['acp', 'harness'].includes(pkg.id) && pkg.id === selected.package.id && pkg.revision === '7' && !pkg.release)
+    if (session && [{revision:'1',capabilities:['{id}.prompt']},{revision:'2',capabilities:['{id}.prompt','{id}.session']},{revision:'3',capabilities:['{id}.prompt','{id}.session','{id}.interact']},{revision:'4',capabilities:['{id}.prompt','{id}.session','{id}.interact','{id}.connect']},{revision:'5',capabilities:['{id}.prompt','{id}.session','{id}.interact','{id}.connect','{id}.operate']},{revision:'6',capabilities:session.capabilities}]
+      .some(previous=>componentMeaning(selected.package) === componentMeaning({...session,...previous,
+        configuration: session.id === 'acp' ? finiteACPConfiguration : finiteHarnessConfiguration}))) {
       await manager.select(record.id, record.version, {package: session.id, revision: session.revision, enabled: selected.enabled,
         dependencies: selected.dependencies, ...(selected.configuration === undefined ? {} : {configuration: selected.configuration}),
         ...(selected.trusted === undefined ? {} : {trusted: selected.trusted})})

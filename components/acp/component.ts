@@ -7,7 +7,7 @@ import {acpConfiguration, readACPConfiguration, type ACPConfiguration} from './c
 import {ACPResource} from './resource.ts'
 
 export class ACPComponent extends Component<ComponentContribution> {
-  static readonly package = {id: 'acp', revision: '6', dependencies: ['computer'], capabilities: ['{id}.prompt', '{id}.session', '{id}.interact', '{id}.connect', '{id}.operate', '{id}.delegate'],
+  static readonly package = {id: 'acp', revision: '7', dependencies: ['computer'], capabilities: ['{id}.prompt', '{id}.session', '{id}.interact', '{id}.connect', '{id}.operate', '{id}.delegate'],
     presentation: {name: 'ACP harness', description: 'Use an explicitly reviewed local harness and its native profile through Berry conversations.',
       publisher: 'Berry', version: '1', family: 'harness'}, configuration: acpConfiguration}
   readonly #computer: ComputerComponent

@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
 import {discoverRuntimes, inspectRuntime} from '../adapters/discovery/executables.ts'
-import {readACPConfiguration} from '../components/acp/configuration.ts'
+import {readACPConfiguration, finiteACPConfiguration, acpTimeout, type ACPConfiguration} from '../components/acp/configuration.ts'
 import {ACPResource} from '../components/acp/resource.ts'
 import {LocalComputerResource} from '../components/computer/resource.ts'
 import type {ComponentState} from '../components/contracts.ts'
@@ -31,7 +31,7 @@ import {errorDiagnostic} from '../utils/error.ts'
 import {readActivityReport} from '../machine/ports/report.ts'
 import type {ConversationSettings} from '../machine/ports/settings.ts'
 import {ACPComponent} from '../components/acp/component.ts'
-import {HarnessComponent} from '../components/acp/harness.ts'
+import {HarnessComponent, finiteHarnessConfiguration} from '../components/acp/harness.ts'
 import {ComponentManager, componentMeaning} from '../machine/components.ts'
 import {MachinePermissions} from '../machine/permissions.ts'
 import {migrateComponentSelections} from '../composition/component-migrations.ts'
@@ -56,7 +56,7 @@ async function fixture(t: TestContext) {
   const workspace = new Workspace(directory), store = new MemoryStore(), history = await History.open(store, () => 'acp-controlled'), state = new State(history)
   const computer = new LocalComputerResource('computer', {...environment, ACP_TEST_SECRET: 'never-inherit', NODE_OPTIONS: '--no-warnings'}, clock, undefined, undefined, join(root, 'owners'), workspace)
   const resources: ACPResource[] = []
-  const open = (owner: ComponentState = state) => {const resource = new ACPResource('acp', computer, configuration, directory, owner, undefined, clock); resources.push(resource); return resource}
+  const open = (owner: ComponentState = state, config: ACPConfiguration = configuration) => {const resource = new ACPResource('acp', computer, config, directory, owner, undefined, clock); resources.push(resource); return resource}
   const resource = open()
   t.after(async () => {for (const item of resources) await item.close(); await computer.close(); await workspace.close(); await history.close(); await rm(root, {recursive: true, force: true})})
   const trace = async () => (await readFile(join(home, 'native.log'), 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).map(line => JSON.parse(line))
@@ -605,12 +605,14 @@ test('loss after applying a native setting keeps the original claim and never re
   assert.equal(((await f.state.get('sessions', 'initial')).value as {pending: string}).pending, 'uncertain-change')
 })
 
-for (const revision of ['1','2','3','4','5']) test(`only exact revision-${revision} component selections migrate, without changing configuration or permission ceilings`, linux, async t => {
+for (const revision of ['1','2','3','4','5','6']) test(`only exact revision-${revision} component selections migrate, without changing configuration or permission ceilings`, linux, async t => {
   const f = await fixture(t), state = f.state
-  const old = [ACPComponent, HarnessComponent].map(type => ({...type.package, revision, capabilities: ['{id}.prompt', ...(revision!=='1' ? ['{id}.session'] : []), ...(['3','4','5'].includes(revision) ? ['{id}.interact'] : []), ...(['4','5'].includes(revision) ? ['{id}.connect'] : []), ...(revision==='5' ? ['{id}.operate'] : [])]}))
+  const old = [ACPComponent, HarnessComponent].map(type => ({...type.package, revision,
+    configuration: type === ACPComponent ? finiteACPConfiguration : finiteHarnessConfiguration,
+    capabilities: ['{id}.prompt', ...(revision!=='1' ? ['{id}.session'] : []), ...(['3','4','5','6'].includes(revision) ? ['{id}.interact'] : []), ...(['4','5','6'].includes(revision) ? ['{id}.connect'] : []), ...(['5','6'].includes(revision) ? ['{id}.operate'] : []), ...(revision==='6' ? ['{id}.delegate'] : [])]}))
   assert.deepEqual(old.map(componentMeaning), revision==='1' ? ['sha256:be1f26f68edf5461226b7ca9f3eb956112b936527ede43e5c246206758ca7299',
     'sha256:0816e5b221d37c15a1fd0173c7b28955650a1c497c1f11534057f6ece839761d'] : revision==='2' ? ['sha256:ca00d93a9f62fe4bd7a03ad4a053225a1fad061d67fa0d0449c7b83423b6a847',
-    'sha256:ce990bcc623b716c4593b6d59234153cd63e9969062641b1adb15a946465a7aa'] : revision==='3' ? ['sha256:750907b0bbd8353590a08869e62ce85525c49c9302dce2271c59221f5cfeca92', 'sha256:c4c1862d5268c6d8444197f12078969fb83788ade6c18c97da6356c98707127e'] : revision==='4' ? ['sha256:7febad428a29af428b6ae8bbbc88e3d2d3fcf4402dc07b892c424d96b42ef252', 'sha256:92cd3694883d7d3ee558faf8e8d4091dd0213aecb063f1a8878b12d2c482ae44'] : ['sha256:6cf2010adaa7170fd368cab9e59a6749ff0f664b1a4918923824a34f051beb48','sha256:abdd8f88528b131efb9b93b14ca36f34c8a856e0403ff387b6c0637d897ca388'])
+    'sha256:ce990bcc623b716c4593b6d59234153cd63e9969062641b1adb15a946465a7aa'] : revision==='3' ? ['sha256:750907b0bbd8353590a08869e62ce85525c49c9302dce2271c59221f5cfeca92', 'sha256:c4c1862d5268c6d8444197f12078969fb83788ade6c18c97da6356c98707127e'] : revision==='4' ? ['sha256:7febad428a29af428b6ae8bbbc88e3d2d3fcf4402dc07b892c424d96b42ef252', 'sha256:92cd3694883d7d3ee558faf8e8d4091dd0213aecb063f1a8878b12d2c482ae44'] : revision==='5' ? ['sha256:6cf2010adaa7170fd368cab9e59a6749ff0f664b1a4918923824a34f051beb48','sha256:abdd8f88528b131efb9b93b14ca36f34c8a856e0403ff387b6c0637d897ca388'] : ['sha256:c50293a9f98cd8fad5e4f7d3041d9387aa884184e31880114a464b14441a63c1','sha256:9258506da5ba5b6a2608cd45668c4f95e5b074196ecf524071f7b87920456180'])
   const before = new ComponentManager(state, old), ceiling = new MachinePermissions(state)
   await ceiling.initialize(['native.prompt'])
   // Stored selections are schema-validated; a disabled installation still keeps
@@ -623,7 +625,7 @@ for (const revision of ['1','2','3','4','5']) test(`only exact revision-${revisi
   const next = new ComponentManager(state, [ACPComponent.package, HarnessComponent.package])
   await migrateComponentSelections(next, false, [], false)
   const migrated = await next.list()
-  assert.deepEqual(migrated.filter(item => item.id !== 'custom').map(item => item.selection?.package.revision), ['6', '6'])
+  assert.deepEqual(migrated.filter(item => item.id !== 'custom').map(item => item.selection?.package.revision), ['7', '7'])
   assert.equal(migrated.find(item => item.id === 'custom')?.selection?.package.revision, revision)
   assert.deepEqual(migrated.map(item => item.selection?.enabled), original.map(item => item.selection?.enabled))
   assert.deepEqual(migrated.map(item => item.selection?.dependencies), original.map(item => item.selection?.dependencies))
@@ -704,6 +706,32 @@ test('State refusal before native ID retention never sends the prompt; candidate
   await writeFile(f.command, (await readFile(f.command, 'utf8')) + '\n// changed\n')
   await assert.rejects(f.tool(f.resource).execute({text: 'Changed'}, {id: 'changed', signal, port: channel.io}), /continuity/)
   assert.equal((await f.trace()).filter(event => event.type === 'process').length, 1)
+})
+
+test('separate ACP budgets let an actual permission wait exceed the work allowance without renewing it', linux, async t => {
+  const f = await fixture(t), signal = new AbortController().signal
+  const {seconds: _seconds, ...base} = f.configuration
+  const config = readACPConfiguration({...base, timeouts: {setup: 5, work: 5, human: 15}})
+  assert.equal(acpTimeout(config), 25000)
+  assert.throws(() => readACPConfiguration({...config, seconds: 10}))
+  assert.throws(() => readACPConfiguration({...base, timeouts: {setup: 5, work: 3601, human: 15}}))
+  const binding = f.open(f.state, config).connectedBinding
+  assert.notEqual(binding.version, f.resource.connectedBinding.version)
+  assert.ok('tool' in binding)
+  let asked!: () => void
+  const question = new Promise<void>(resolve => {asked = resolve})
+  const channel = port(signal, content => {if ((content as {type: string}).type === 'acp.permission') asked()})
+  const work = binding.tool.execute({operation: 'prompt', content: 'permission'}, {id: 'patient', signal, port: channel.io})
+  void work.catch(() => {})
+  await Promise.race([question, delay(10000).then(() => {throw new Error('The peer did not ask for permission')})])
+  await delay(5500)
+  const request = (channel.events.find(item => (item.content as {type: string}).type === 'acp.permission')!.content as {request: string}).request
+  channel.send({type: 'acp.permission', request, option: 'no'})
+  const result = await work
+  assert.equal(result.isError, false)
+  assert.equal((result.content as {text: string}).text, 'Permission: no')
+  assert.equal((await f.trace()).filter(item => item.type === 'prompt').length, 1)
+  assert.equal((await f.state.get('sessions', 'patient')).value && ((await f.state.get('sessions', 'patient')).value as {pending: string | null}).pending, null)
 })
 
 test('read-only setup refusal preserves a confirmed native session and permits a later explicit message', linux, async t => {

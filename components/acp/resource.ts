@@ -18,7 +18,8 @@ import {ACPToolBridge,delegatedTools} from './mcp.ts'
 import {ACPFiles} from './files.ts'
 import {ACPTerminals} from './terminals.ts'
 import {isObject, hasKeys} from '../../utils/object.ts'
-import {verifyACPRuntime, type ACPConfiguration} from './configuration.ts'
+import {verifyACPRuntime, acpTimeout, type ACPConfiguration} from './configuration.ts'
+import {ACPDeadline} from './deadline.ts'
 import {ACPTransport} from './transport.ts'
 import {readSessionOperation, sessionConfiguration, sessionInputBytes, sessionPrompt, sessionSettings, type SessionMetadata, type SessionOperation} from './session.ts'
 import {elicitationRequest} from './interaction.ts'
@@ -171,7 +172,8 @@ export class ACPResource extends Resource {
     const retainMetadata = (response: SessionMetadata) => {
       metadata = {...metadata, ...(response.configOptions != null ? {configOptions: response.configOptions} : {}), ...(response.modes ? {modes: response.modes} : {})}
     }
-    const signal = AbortSignal.any([call.signal, this.#lifetime.signal, AbortSignal.timeout(config.seconds * 1000)])
+    const deadline = config.timeouts ? new ACPDeadline(config.timeouts, () => performance.now()) : undefined
+    const signal = AbortSignal.any([call.signal, this.#lifetime.signal, AbortSignal.timeout(acpTimeout(config)), ...(deadline ? [deadline.signal] : [])])
     let connection: ClientConnection | undefined, transport: ACPTransport | undefined, native: string | undefined
     let login: ProcessHandle | undefined, files: ACPFiles | undefined, terminals: ACPTerminals | undefined, mcp:ACPToolBridge|undefined
     let created = false, prompted = false
@@ -227,6 +229,7 @@ export class ACPResource extends Resource {
     const ask = async (presentation: InteractionRequest, original: Json, requestSignal: AbortSignal, link?: string, socket = true, counted = false) => {
         if (failed || cancelling || signal.aborted || permission || !counted && interactions>=16) throw new Error('ACP interaction is no longer available')
         permission=true
+        deadline?.enter('human')
         if(!counted)interactions++
         const id='interaction-'+interactions, aborted=AbortSignal.any([signal,requestSignal,...(socket ? [connection!.signal] : [])])
         let listener:(()=>void)|undefined
@@ -253,7 +256,7 @@ export class ACPResource extends Resource {
         } catch {
           if(link !== undefined)links.delete(link!)
           cancel();return {action:'cancel'} as const
-        } finally {permission=false;waiting=undefined}
+        } finally {permission=false;waiting=undefined;deadline?.enter(phase === 'turn' ? 'work' : 'setup')}
     }
     signal.addEventListener('abort', cancel, {once: true})
     try {
@@ -281,7 +284,7 @@ export class ACPResource extends Resource {
       const inputBytes = request ? sessionInputBytes : 1048576
       const processBytes = (request ? 8 : 1) * 1048576
       const selected = this.#execution ? await this.#execution.launch(config, cwd, signal, {inputBytes, bytes: processBytes}) : {launch: {command: config.runtime.candidate.path,
-        args: config.runtime.candidate.args, cwd, timeout: config.seconds * 1000, bytes: processBytes, inputBytes,
+        args: config.runtime.candidate.args, cwd, timeout: acpTimeout(config), bytes: processBytes, inputBytes,
         inheritEnvironment: inherited}, environment: [{name: 'HOME', value: config.home}, {name: 'USERPROFILE', value: config.home}]}
       // Read-only preflight cannot poison an otherwise confirmed session.
       // Claim before launch/load; uncertain acceptance still blocks reuse.
@@ -322,6 +325,7 @@ export class ACPResource extends Resource {
           const options = params.options.filter(option => option.kind === 'allow_once' || option.kind === 'reject_once')
           if (!options.length || options.length > 16 || new Set(options.map(option => option.optionId)).size !== options.length) {stop('unsupported permission choices'); return cancelled}
           permission = true
+          deadline?.enter('human')
           const request = 'permission-' + permissionNumber
           const aborted = AbortSignal.any([signal, requestSignal, connection!.signal])
           let listener: (() => void) | undefined
@@ -345,7 +349,7 @@ export class ACPResource extends Resource {
               return {outcome: {outcome: 'selected', optionId: value.option as string}}
             }
           } catch {cancel(); return cancelled}
-          finally {permission = false;waiting=undefined}
+          finally {permission = false;waiting=undefined;deadline?.enter('work')}
         })
       if (interactive) app.onRequest('elicitation/create', async ({params,signal: requestSignal}) => {
         const scoped = 'sessionId' in params ? phase==='turn' && params.sessionId===native
@@ -558,6 +562,8 @@ export class ACPResource extends Resource {
       }
       if (!refusal && prompt) {
         phase = 'turn'
+        deadline?.enter('work')
+        signal.throwIfAborted()
         operation = 'native prompt'
         prompted = true
         result = immutable(await connection.agent.request('session/prompt', {sessionId: native, prompt})) as Json
@@ -599,10 +605,11 @@ export class ACPResource extends Resource {
       // bodies or native credentials. Diagnosis does not release continuity.
       const code = error instanceof RequestError && Number.isSafeInteger(error.code) ? error.code : undefined
       const reason = code === RequestError.authRequired().code ? 'native sign-in required'
-        : failureReason || (signal.aborted ? 'use cancelled or expired' : 'operation failed')
+        : failureReason || (deadline?.signal.aborted ? String(deadline.signal.reason.message) : signal.aborted ? 'use cancelled or expired' : 'operation failed')
       const cause = Object.assign(new Error(`ACP ${operation}: ${reason}; external message withheld`), code === undefined ? {} : {code})
       throw new Error('ACP turn did not complete with confirmed continuity. Original events remain in this call; effects may be unknown. No prompt was retried.', {cause})
     } finally {
+      deadline?.close()
       signal.removeEventListener('abort', cancel); clearTimeout(cancellationTimer)
       incomingEnd.abort();await incoming
       connection?.close()
