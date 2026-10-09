@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
-import {randomBytes, randomUUID} from 'node:crypto'
+import {createHash, randomBytes, randomUUID} from 'node:crypto'
 import {test, type TestContext} from 'node:test'
 import {GatewayClient} from '@berry/cloud-client/gateway'
-import {submissionFingerprint} from '../cloud/client/operation.js'
 import {CloudMailComponent} from '../components/mail/cloud-component.ts'
 import {CloudMailResource} from '../components/mail/cloud.ts'
 import {Mail} from '../components/mail/mail.ts'
@@ -54,7 +53,10 @@ async function fixture(t: TestContext) {
   })().catch(error => {res.destroy(error)})})
   function page(request: {id: string; periodId: string; serviceRevision: string; input: string}) {
     const providerId = '22222222-2222-2222-2222-222222222222'
-    return {contract: 'berry-cloud-operation-v1', enrollmentId, id: request.id, requestHash: submissionFingerprint(request), phase: 'settled', periodId: '33333333-3333-3333-3333-333333333333',
+    const requestHash = 'sha256:' + createHash('sha256').update(JSON.stringify([
+      'berry-cloud-chat-v1', request.id, request.periodId, request.serviceRevision, request.input,
+    ])).digest('hex')
+    return {contract: 'berry-cloud-operation-v1', enrollmentId, id: request.id, requestHash, phase: 'settled', periodId: '33333333-3333-3333-3333-333333333333',
       lines: [{meter: profile.meter, unit: 'message', reserved: '1', charged: '1'}], after: 4, hasMore: false,
       observations: [{sequence: 1, kind: 'transport', providerId: null, detail: {status: 200, format: 'json'}, bodyBase64: ''},
         {sequence: 2, kind: 'chunk', providerId: null, detail: {}, bodyBase64: Buffer.from(JSON.stringify({id: providerId})).toString('base64')},
