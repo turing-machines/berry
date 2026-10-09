@@ -121,13 +121,24 @@ It sends no native prompt. These lifecycle checks and controlled ACP permission
 tests do not replace real native work, native authentication or update acceptance.
 
 `evals/scenarios/acp-conversation.ts` exercises the packaged Windows Conversation
-against an isolated Linux machine and an independently implemented ACP process.
-It checks native session continuity, an explicit one-operation rejection,
+against an isolated machine and an independently implemented ACP process on the
+runner host, including Windows. It checks native session continuity, a reviewed
+elicitation form, an explicit one-operation rejection,
 renderer/draft restoration, retained original loss and refusal to dispatch another
 prompt after uncertainty. Run with a completed `--desktop` distribution and
-`--resource eval-laptop`; it imports no provider credential. This is a controlled
-protocol/product witness, not real-harness, native Windows ACP execution or model
+`--resource windows-ui`; it imports no provider credential. This is a controlled
+protocol/product witness, not real-harness or model
 quality acceptance. Original native observations and full History are retained.
+
+`acp-client-projection` uses an independent ACP process and the actual shared web
+client. Its version-3 journey includes declared settings, unchanged attachment
+bytes, streamed text, reports, commands, a saved form across reload, browser
+consent and refusal after uncertain loss. The desktop CI verify job runs this
+controlled witness and retains its source, History and screenshots. It does not
+borrow native credentials or qualify native mobile/Windows callbacks. On a host
+with unexplained resets, run common suites/builds on isolated CI runners instead
+of repeating local load. Set `TMPDIR` to a durable artifact directory when local
+trial evidence must survive a host restart.
 
 `recall` version 2 runs a configured retained-index component, the finite TEI
 SDK boundary and shipped native Recall compositions in an isolated machine.

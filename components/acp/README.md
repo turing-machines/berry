@@ -11,7 +11,7 @@ This is a bounded ACP v1 integration. `berry/harness@1` adds reviewed adoption o
 installed runtimes through the ordinary Agents screen. The native account remains
 owned by that runtime; Berry neither imports its login nor supplies ambient API
 keys. Real OpenCode/Gemini qualification, filesystem/terminal callbacks,
-elicitation, authentication UI and same-session terminal presentation remain
+request-scoped elicitation, authentication UI and same-session terminal presentation remain
 separate H2/H3 gates.
 
 The shipped conversation now projects retained text chunks, plans, tool reports,
@@ -23,6 +23,39 @@ exact. The bounded predecessor package-selection migration retains configuration
 dependencies and enabled state and adds no grants. Captured conversations keep
 their original composition; new bundle content is selected through normal
 installation/update semantics. See the [conversation contract](../../bundles/acp/README.md).
+
+Revision 3 adds `.interact` to this same Resource for session-scoped form and URL
+elicitation. Discovery maps a new composition's `acp.session` connection to this
+interactive profile. Both predecessor Tools retain their exact definitions,
+versions, Ports and session claims. Exact revision-1/2 package migration retains
+configured selections and adds no authority; accepted compositions remain exact.
+
+## User interactions
+
+Only `.interact` advertises form and URL elicitation. The connection accepts one
+current question/permission at a time and at most 16 elicitations per operation.
+A request must identify its current native session during the original prompt.
+Foreign, request-scoped, oversized and unrepresentable requests receive an explicit
+protocol refusal. Unknown constraints, including arbitrary regular expressions,
+are never silently dropped. Original requests and validated answers remain in
+the existing Port; full observations do not become permissions for another use.
+
+`request_user_interaction` reuses UIInputs, Surfaces, UIActions and their one-answer
+admission. Common controls support bounded flat forms: strings, declared choices,
+multiple selections, booleans, numbers/integers, defaults and simple format/bound
+validation. False and zero remain distinct from omission. Users review the entire
+form and may accept, decline or cancel. Forms must not collect credentials. Drafts
+use the publication's existing State/CAS; concurrent changes or unknown writes
+cannot silently overwrite another view. The bundle retires the question when
+the interaction ends; saved views and answers stay inert.
+
+URL mode requires HTTPS without userinfo, shows the full URL and host, and opens
+only from an explicit user gesture in an external browser context without an
+opener. Answer-delivery recovery never repeats navigation. Acceptance records
+consent, not authentication or external completion. Completion notifications are
+retained only for an outstanding accepted URL ID on that connection; unknown,
+declined, cancelled and duplicate IDs cannot complete another interaction.
+Interactive terminal authentication remains a separate host-owned journey.
 
 ## Declared settings and content
 

@@ -201,12 +201,15 @@ test('four concurrent trials retain independent evidence and failures while reac
 })
 
 test('concurrent machines receive disjoint thresholds and completed spending is never counted twice', async () => {
-  const cases = ['charge-a', 'charge-b', 'unstarted'].map(id => ({id, scenario: 'evals/fixtures/nightly-usage.ts', input: {holdMs: 500}}))
+  // Keep both charged workers live across the supervisor's accounting pulse.
+  // A 500 ms hold raced collection against that pulse: either completion or
+  // budget cancellation was valid, independently of threshold allocation.
+  const cases = ['charge-a', 'charge-b', 'unstarted'].map(id => ({id, scenario: 'evals/fixtures/nightly-usage.ts', input: {holdMs: 9000}}))
   const report = await runNight({...plan(cases), parallelism: 2, budgetUSD: '1.5'}, join(root, 'parallel-budget'), {}, undefined, '0.25')
   assert.equal(report.status, 'stopped', report.reason)
   assert.equal(report.peakActive, 2)
   assert.deepEqual(report.trials.map(item => item.budgetUSD), ['0.625', '0.625', undefined])
-  assert.deepEqual(report.trials.map(item => item.status), ['pass', 'pass', 'not-run'])
+  assert.deepEqual(report.trials.map(item => item.status), ['interrupted', 'interrupted', 'not-run'])
   assert.equal(report.estimatedUSD, '2.25', 'Each controlled request costs one dollar and can cross its allocated dispatch threshold')
   assert.match(report.reason!, /budget reached/)
   for (const item of report.trials.slice(0, 2)) {

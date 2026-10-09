@@ -24,7 +24,7 @@ function allowed(from: string, to: string): boolean {
   if (['server/protocol.ts', 'server/presentation.ts', 'server/observations.ts', 'server/account.ts'].includes(from)) return to.startsWith('server/')
     || ['machine/memory/json.ts', 'machine/control/call.ts', 'machine/control/execution.ts', 'machine/control/limits.ts', 'machine/installations.ts', 'machine/package.ts',
       'machine/ports/port.ts', 'machine/updates.ts', 'machine/ui/components.ts', 'machine/ui/content.ts', 'machine/services.ts',
-      'machine/components.ts', 'machine/secrets.ts', 'machine/ui/input.ts', 'machine/retrieval.ts'].includes(to) || from === 'server/account.ts' && ['@berry/cloud-client/mailboxes', '@berry/cloud-client/machines'].includes(to)
+      'machine/components.ts', 'machine/secrets.ts', 'machine/ui/input.ts', 'machine/ui/interaction.ts', 'machine/retrieval.ts'].includes(to) || from === 'server/account.ts' && ['@berry/cloud-client/mailboxes', '@berry/cloud-client/machines'].includes(to)
   if (from.startsWith('clients/app/') && to === 'machine/secret-names.ts') return true
   if (from === 'clients/app/src/browser-account.ts' && to === '@berry/cloud-client/machines') return true
   if (['composition/cloud-account.ts', 'composition/hosted-assembly.ts', 'adapters/models/cloud.ts', 'adapters/models/cloud-classification.ts', 'adapters/models/cloud-operation.ts', 'components/mail/cloud.ts', 'components/mail/cloud-component.ts', 'components/gemini-live/cloud.ts'].includes(from) && to === '@berry/cloud-client/gateway') return true
@@ -59,7 +59,7 @@ function allowed(from: string, to: string): boolean {
     if (['machine/ports/report.ts', 'machine/ports/commands.ts', 'machine/ports/settings.ts'].includes(to)) return true
     if (['server/protocol.ts', 'server/presentation.ts', 'server/account.ts', 'server/observations.ts', 'server/harnesses.ts'].includes(to)) return true
     if (to.startsWith('clients/app/') || to.startsWith('clients/shared/')) return true
-    if (['machine/machine.ts', 'machine/agents.ts', 'machine/services.ts', 'machine/components.ts', 'machine/component-capabilities.ts', 'machine/secrets.ts', 'machine/control/tool-definition.ts', 'machine/memory/value.ts', 'machine/memory/json.ts', 'machine/ports/content.ts', 'machine/ui/content.ts', 'machine/ui/input.ts', 'machine/ui/components.ts'].includes(to)) return true
+    if (['machine/machine.ts', 'machine/agents.ts', 'machine/services.ts', 'machine/components.ts', 'machine/component-capabilities.ts', 'machine/secrets.ts', 'machine/control/tool-definition.ts', 'machine/memory/value.ts', 'machine/memory/json.ts', 'machine/ports/content.ts', 'machine/ui/content.ts', 'machine/ui/input.ts', 'machine/ui/interaction.ts', 'machine/ui/components.ts'].includes(to)) return true
     if (from === 'clients/app/src/platform/mcp-app.ts') return ['@modelcontextprotocol/ext-apps/app-bridge', '@modelcontextprotocol/client'].includes(to)
     if (from === 'clients/app/src/markdown.ts') return to === 'markdown-it' || to.startsWith('markdown-it/')
     if (from === 'clients/app/src/platform/prose.tsx' && to === 'highlight.js/lib/common') return true
@@ -156,7 +156,7 @@ try {
           && !(ts.isImportDeclaration(node) && node.importClause?.phaseModifier === ts.SyntaxKind.TypeKeyword)) throw new Error(`${file}: machine implementation imports must be type-only`)
         if (!allowed(file, target)) throw new Error(`${file} imports outside its boundary: ${target}`)
         if (['server/protocol.ts', 'server/presentation.ts', 'server/observations.ts', 'server/account.ts'].includes(file)
-          && target.startsWith('machine/') && !['machine/memory/json.ts', 'machine/ui/content.ts'].includes(target)
+          && target.startsWith('machine/') && !['machine/memory/json.ts', 'machine/ui/content.ts', 'machine/ui/interaction.ts'].includes(target)
           && !(ts.isImportDeclaration(node) && node.importClause?.phaseModifier === ts.SyntaxKind.TypeKeyword))
           throw new Error(`${file}: public wire contracts cannot load machine owners`)
         if (text.startsWith('.')) dependencies.push(target)

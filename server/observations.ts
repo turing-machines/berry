@@ -5,6 +5,7 @@ import type {ComponentSnapshot} from '../machine/components.ts'
 import type {SecretsSnapshot} from '../machine/secrets.ts'
 import {readSurface, type SurfaceReference} from '../machine/ui/content.ts'
 import type {InputRequest, InputAnswer} from '../machine/ui/input.ts'
+import {readInteractionRequest, readInteractionAnswer, type InteractionRequest, type InteractionAnswer} from '../machine/ui/interaction.ts'
 import type {CorpusView, CorpusPage, RetrievalResult} from '../machine/retrieval.ts'
 import type {ChildLimits} from '../machine/control/limits.ts'
 
@@ -13,7 +14,8 @@ export type {CorpusView, CorpusPage, RetrievalResult}
 export type SurfaceView = SurfaceReference & {title: string; fallback: string; active: boolean; format: string; instanceId?: string}
 export type UIObservation = {items: SurfaceView[]; offers?: readonly InterfaceOffer[]; pending: {id: string; error: string}[]}
 export type ResolvedSurface = SurfaceView & {current: boolean; url?: string; initial?: Json; inputRequest?: InputRequest;
-  inputResponse?: {answer: InputAnswer; outcome: null | {status: string; content: Json}}}
+  inputResponse?: {answer: InputAnswer; outcome: null | {status: string; content: Json}};
+  interactionRequest?: InteractionRequest; interactionResponse?: {answer: InteractionAnswer; outcome: null | {status: string; content: Json}}}
 export type ScheduleView = {id: string; configuration: {name: string}; status: string; runs: number; reason?: string}
 export type Notice = {id: string; title: string; text: string; createdAt: number; dismissed: boolean; presentation: 'pending' | 'claimed'}
 
@@ -72,8 +74,21 @@ export function readResolvedSurface(value: unknown, source: SurfaceReference): R
   const item = record(value, 'resolved surface')
   readUI({items: [item], pending: []})
   ensure(item.surface === source.surface && item.revision === source.revision && typeof item.current === 'boolean', 'resolved publication identity')
-  ensure(item.format === 'input' ? item.inputRequest !== undefined && item.url === undefined && item.initial === undefined
-    : item.inputRequest === undefined && item.inputResponse === undefined, 'native input presentation')
+  ensure(item.format === 'input' ? (item.inputRequest !== undefined) !== (item.interactionRequest !== undefined) && item.url === undefined && item.initial === undefined
+    : item.inputRequest === undefined && item.inputResponse === undefined && item.interactionRequest === undefined && item.interactionResponse === undefined, 'native input presentation')
+  ensure(item.inputResponse === undefined || item.inputRequest !== undefined, 'input response request')
+  ensure(item.interactionResponse === undefined || item.interactionRequest !== undefined, 'interaction response request')
+  if (item.interactionRequest !== undefined) {
+    const request=readInteractionRequest(item.interactionRequest)
+    if (item.interactionResponse !== undefined) {
+      const response=record(item.interactionResponse, 'interaction response')
+      readInteractionAnswer(request,response.answer)
+      if (response.outcome !== null) {
+        const outcome=record(response.outcome, 'interaction outcome')
+        ensure(['completed', 'failed', 'cancelled', 'deadline', 'unknown'].includes(String(outcome.status)) && Object.hasOwn(outcome,'content'), 'interaction outcome')
+      }
+    }
+  }
   if (item.url !== undefined) {
     ensure(text(item.url), 'mount URL')
     const url = new URL(item.url)

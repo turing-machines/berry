@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
+import {isDeepStrictEqual} from 'node:util'
 import {randomBytes} from 'node:crypto'
 import {mkdir, readFile, writeFile} from 'node:fs/promises'
-import {join} from 'node:path'
+import {basename, dirname, join} from 'node:path'
 import {stringify} from 'yaml'
 import {scenario} from '../scenario.ts'
 import {DesktopDriver} from '../drivers/desktop.ts'
@@ -13,26 +14,26 @@ import {assemblyConfiguration, buildAssembly, openAssembly} from '../../composit
 import {Host} from '../../composition/host.ts'
 import {SystemClock} from '../../adapters/clock/system.ts'
 import {discoverRuntimes, inspectRuntime} from '../../adapters/discovery/executables.ts'
+import {buildComposition} from '../../native/build.ts'
+import {packageBundle} from '../../machine/package.ts'
 
-export default scenario({id: 'acp-conversation', version: '2', boundary: 'desktop', modelMode: 'controlled', timeoutMs: 300000,
+export default scenario({id: 'acp-conversation', version: '3', boundary: 'desktop', modelMode: 'controlled', timeoutMs: 300000,
   evidenceBytes: 134217728,
   description: 'Packaged Conversation renders a real process ACP session, native once permission, retained draft and uncertain-turn refusal. Independent controlled peer; no external harness or inference quality claim.',
   async run(context) {
     const desktop = await DesktopDriver.open(context, {credentials: []}), clock = new SystemClock()
-    const bin = join(context.directory, 'bin'), home = join(context.directory, 'native-profile')
-    await mkdir(bin); await mkdir(home)
-    await writeFile(join(bin, 'controlled-acp'), '#!' + process.execPath + '\n'
-      + await readFile('tests/fixtures/acp-peer.mjs', 'utf8'), {mode: 0o700})
-    const scope = {platform: process.platform, paths: [bin], workspace: context.workspace}
-    const profiles = [{id: 'controlled', title: 'Independent ACP peer', commands: {[process.platform]: ['controlled-acp']}, args: []}]
+    const home = join(context.directory, 'native-profile'), script = join(context.directory, 'controlled-acp.mjs')
+    await mkdir(home)
+    await writeFile(script, await readFile('tests/fixtures/acp-peer.mjs', 'utf8'))
+    const scope = {platform: process.platform, paths: [dirname(process.execPath)], workspace: context.workspace}
+    const profiles = [{id: 'controlled', title: 'Independent ACP peer', commands: {[process.platform]: [basename(process.execPath)]}, args: [script]}]
     const discovered = await discoverRuntimes(profiles, scope, context.signal)
     const runtime = await inspectRuntime(discovered.candidates[0]!, scope, profiles, context.signal)
-    const permissions = ['acp.session', 'read_call', 'send_call', 'cancel_call', 'request_user_input']
+    const permissions = ['acp.interact', 'read_call', 'send_call', 'cancel_call', 'request_user_input', 'request_user_interaction', 'unpublish_ui']
     const declaration = join(context.workspace, 'assembly.yaml')
     await writeFile(declaration, stringify({packages: [{package: 'berry/vault@1'}, {package: 'berry/local-computer@2'},
-      {package: 'berry/acp@1', dependencies: {computer: 'computer'}, config: {runtime, cwd: context.workspace, home, seconds: 60}},
-      {package: 'berry/acp-conversation@1'}], entry: null, permissions,
-      capabilities: [...permissions, 'ui_action', 'submit_user_input'],
+      {package: 'berry/acp@1', dependencies: {computer: 'computer'}, config: {runtime, cwd: context.workspace, home, seconds: 60}}], entry: null, permissions,
+      capabilities: [...permissions, 'ui_action', 'submit_user_input', 'submit_user_interaction'],
       limits: {calls: 256, steps: 2048, concurrency: 4, timeout: 180000}}))
     const bytes = await buildAssembly(declaration), peer = await accountService(), password = 'controlled-acp-password'
     Object.assign(peer.state, {registered: true, verified: true, password, name: 'ACP evaluator'})
@@ -54,6 +55,10 @@ export default scenario({id: 'acp-conversation', version: '2', boundary: 'deskto
     await owner.machine.close()
     storage = new MemoryStore(records); owner = await open()
     const {machine, components} = owner, channels = components.channels(machine)
+    const root = await machine.prepare(packageBundle(buildComposition([{path:'conversation.md',content:await readFile('bundles/acp/conversation.md','utf8')}],
+      'conversation',[],['acp.session',...permissions]),{name:'test/acp-conversation',version:'1'},
+      {conversation:{title:'Harness conversation',description:'Independent controlled ACP peer',entry:'conversation'}}),permissions,{'acp.session':'acp.interact'})
+    await machine.selectInstallation('acp-conversation',0,root)
     const account = channels.find(channel => channel.name === 'account')!
     assert.equal((await account.send({action: 'signin', email: peer.email, password}, context.signal) as {phase: string}).phase, 'connected')
     const token = randomBytes(32).toString('hex'), host = new Host(machine, {token, clientOrigin: desktop.origin,
@@ -65,15 +70,17 @@ export default scenario({id: 'acp-conversation', version: '2', boundary: 'deskto
     })
     await desktop.run('evals/journeys/acp-conversation.ts', {}, {url: await host.listen(), token})
   },
-  graders: [trajectoryGrader('desktop/history.bundle'), {id: 'native-continuity', version: '1', required: true, async assess(evidence) {
-    const result = await evidence.json<{sameInstance: boolean; restoredDraft: boolean; blocked: boolean}>('desktop/result')
-    const trace = await evidence.json<{type: string; text?: string; native?: string; outcome?: {outcome: string; optionId: string}}[]>('native-trace')
+  graders: [trajectoryGrader('desktop/history.bundle'), {id: 'native-continuity', version: '2', required: true, async assess(evidence) {
+    const result = await evidence.json<{sameInstance: boolean; restoredDraft: boolean; blocked: boolean; form: boolean}>('desktop/result')
+    const trace = await evidence.json<{type: string; text?: string; native?: string; result?: unknown; outcome?: {outcome: string; optionId: string}}[]>('native-trace')
     const prompts = trace.filter(event => event.type === 'prompt'), decisions = trace.filter(event => event.type === 'permission')
-    return {status: result.sameInstance && result.restoredDraft && result.blocked
-      && JSON.stringify(prompts.map(event => event.text)) === JSON.stringify(['First', 'permission', 'Third', 'loss'])
+    return {status: result.sameInstance && result.restoredDraft && result.blocked && result.form
+      && JSON.stringify(prompts.map(event => event.text)) === JSON.stringify(['First', 'permission', 'Third', 'form', 'loss'])
       && new Set(prompts.map(event => event.native)).size === 1
+      && trace.filter(event=>event.type==='elicitation').length===1
+      && isDeepStrictEqual(trace.find(event=>event.type==='elicitation')?.result,{action:'accept',content:{count:2,enabled:false,style:'brief',title:'Reviewed in desktop',tags:['code']}})
       && decisions.length === 1 && decisions[0]!.outcome?.optionId === 'no' ? 'pass' : 'fail',
-    explanation: 'Packaged Windows renderer to isolated Linux machine and independently implemented ACP process. One native session, explicit once rejection, and no dispatch after uncertain loss. Real harnesses and native Windows ACP execution remain separate.',
-    evidence: ['desktop/result', 'desktop/history.bundle', 'native-trace', 'desktop/permission.png', 'desktop/after.png']}
+    explanation: 'Packaged Windows renderer to an isolated machine and independently implemented ACP process on the runner host. One native session, explicit once rejection, a reviewed form and no dispatch after uncertain loss. Real harnesses remain separate.',
+    evidence: ['desktop/result', 'desktop/history.bundle', 'native-trace', 'desktop/permission.png', 'desktop/form.png', 'desktop/after.png']}
   }}],
 })

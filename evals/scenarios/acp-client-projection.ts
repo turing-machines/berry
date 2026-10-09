@@ -31,7 +31,7 @@ import {Agents} from '../../machine/agents.ts'
 import {address} from '../../machine/memory/value.ts'
 import {Api} from '../../clients/shared/api.ts'
 
-export default scenario({id: 'acp-client-projection', version: '2', boundary: 'contract', modelMode: 'controlled', timeoutMs: 240000,
+export default scenario({id: 'acp-client-projection', version: '3', boundary: 'contract', modelMode: 'controlled', timeoutMs: 240000,
   evidenceBytes: 33554432,
   description: 'The shipped ACP composition and actual shared browser client project an independent protocol peer through normal account admission, streaming, reports, commands, loss and inert reload.',
   async run(context) {
@@ -55,17 +55,17 @@ export default scenario({id: 'acp-client-projection', version: '2', boundary: 'c
     const reviewed = await inspectRuntime(discovery.candidates[0]!, scope, profiles, context.signal)
     const configuration = readACPConfiguration({runtime: reviewed, cwd: context.workspace, home, seconds: 30})
     const computer = new LocalComputerResource('computer', {PATH: process.env.PATH ?? ''}, clock, undefined, undefined, join(context.directory, 'processes'), workspace)
-    const permissions = ['acp.session', 'read_call', 'send_call', 'cancel_call', 'request_user_input']
+    const permissions = ['acp.interact', 'read_call', 'send_call', 'cancel_call', 'request_user_input', 'request_user_interaction', 'unpublish_ui']
     let resource!: ACPResource, ui!: UIHost
     const machine = await compose(join(context.directory, 'history'), machine => {
       resource = new ACPResource('acp', computer, configuration, context.workspace, new ComponentAccess(machine, clock, 'acp').state)
       ui = new UIHost(machine, clock)
-      return [resource.sessionBinding, ...new Communication(machine, clock, permissions).bindings, ...ui.bindings, ...instanceTools(machine, ui.instanceScope)]
+      return [resource.interactiveBinding, ...new Communication(machine, clock, permissions).bindings, ...ui.bindings, ...instanceTools(machine, ui.instanceScope)]
     }, 4, {clock, load: compositionLoader(new ModelCatalog([]), permissions, code)})
     context.defer('runtime', async () => {await resource.close(); await machine.close(); await ui.close(); await code.close(); await computer.close(); await workspace.close()})
     const root = await machine.prepare(packageBundle(buildComposition([{path: 'conversation.md',
-      content: await readFile(new URL('../../bundles/acp/conversation.md', import.meta.url), 'utf8')}], 'conversation', [], permissions),
-    {name: 'test/acp-client', version: '1'}, {conversation: {title: 'Independent agent', description: 'Controlled ACP peer', entry: 'conversation'}}), permissions)
+      content: await readFile(new URL('../../bundles/acp/conversation.md', import.meta.url), 'utf8')}], 'conversation', [], ['acp.session',...permissions]),
+    {name: 'test/acp-client', version: '1'}, {conversation: {title: 'Independent agent', description: 'Controlled ACP peer', entry: 'conversation'}}), permissions,{'acp.session':'acp.interact'})
     await machine.selectInstallation('acp-client', 0, root)
     const entry = machine.installations.find(item => item.root === root)!.installation.exports[0]!
     const limits = {calls: 512, steps: 4096, concurrency: 4, timeout: 120000}
@@ -169,23 +169,70 @@ export default scenario({id: 'acp-client-projection', version: '2', boundary: 'c
     await context.evidence.save('narrow-settings.png', await page.screenshot({fullPage: true}), 'image/png')
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
     await page.getByRole('button', {name: 'Close session settings', exact: true}).click()
+    await input.fill('form'); await page.getByRole('button', {name: 'Send', exact: true}).click()
+    await page.getByLabel('Task title', {exact:true}).fill('Reviewed in Berry')
+    await page.getByLabel('Copies', {exact:true}).fill('2')
+    await page.getByRole('button', {name:'Code',exact:true}).click()
+    await page.getByText('Draft saved',{exact:true}).waitFor()
+    await page.reload();await input.waitFor()
+    await page.getByRole('button',{name:'Answer question',exact:true}).click()
+    await page.getByLabel('Task title',{exact:true}).waitFor()
+    await page.waitForFunction(()=>document.querySelector<HTMLInputElement>('input[aria-label="Task title"]')?.value==='Reviewed in Berry')
+    assert.equal(await page.getByLabel('Copies',{exact:true}).inputValue(),'2')
+    await page.getByRole('button',{name:'No · Selected',exact:true}).waitFor()
+    await page.getByRole('button',{name:'Code · Selected',exact:true}).waitFor()
+    // Two real views must not silently overwrite the same publication draft.
+    const other=await profile.newPage()
+    await other.goto(assets.url)
+    await other.getByRole('button',{name:'Answer question',exact:true}).click()
+    await other.waitForFunction(()=>document.querySelector<HTMLInputElement>('input[aria-label="Copies"]')?.value==='2')
+    await page.getByLabel('Copies',{exact:true}).fill('3')
+    await page.getByText('Draft saved',{exact:true}).waitFor()
+    await other.getByLabel('Task title',{exact:true}).fill('Unconfirmed local edit')
+    await other.getByRole('button',{name:'Reload saved draft',exact:true}).waitFor()
+    assert.equal(await other.getByRole('button',{name:'Send answers',exact:true}).isDisabled(),true)
+    assert.equal(await other.getByLabel('Task title',{exact:true}).inputValue(),'Unconfirmed local edit')
+    await context.evidence.save('form-conflict.png',await other.screenshot({fullPage:true}),'image/png')
+    await other.getByRole('button',{name:'Reload saved draft',exact:true}).click()
+    await other.waitForFunction(()=>document.querySelector<HTMLInputElement>('input[aria-label="Task title"]')?.value==='Reviewed in Berry'
+      && document.querySelector<HTMLInputElement>('input[aria-label="Copies"]')?.value==='3')
+    await other.close()
+    await page.getByLabel('Copies',{exact:true}).fill('2')
+    await page.getByText('Draft saved',{exact:true}).waitFor()
+    await context.evidence.save('form.png',await page.screenshot({fullPage:true}),'image/png')
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false)
+    await page.getByRole('button',{name:'Send answers',exact:true}).click()
+    await page.getByText('Interaction: accept',{exact:true}).waitFor()
+    const form=(await trace()).find(event=>event.type==='elicitation')
+    assert.deepEqual(form.result,{action:'accept',content:{title:'Reviewed in Berry',count:2,enabled:false,tags:['code'],style:'brief'}})
+    const opens:string[]=[]
+    await page.exposeFunction('recordExternalConsent',(url:string)=>opens.push(url))
+    await page.evaluate(()=>{window.open=((url:unknown)=>{void (window as unknown as {recordExternalConsent(url:unknown):Promise<void>}).recordExternalConsent(url);return null}) as typeof window.open})
+    await input.fill('link');await page.getByRole('button',{name:'Send',exact:true}).click()
+    await page.getByText('https://example.invalid/connect',{exact:true}).waitFor()
+    assert.deepEqual(opens,[])
+    await page.getByRole('button',{name:'Continue in browser',exact:true}).click()
+    await page.waitForFunction(()=>document.body.innerText.includes('Navigation consent recorded'))
+    assert.deepEqual(opens,['https://example.invalid/connect'])
+    await page.reload();await input.waitFor()
+    assert.deepEqual(opens,['https://example.invalid/connect'])
     await input.fill('loss'); await page.getByRole('button', {name: 'Send', exact: true}).click()
     await page.getByText('Partial before loss', {exact: true}).waitFor()
     await page.getByText('The native turn could not be completed with confirmed continuity.', {exact: false}).waitFor()
     await page.reload(); await input.waitFor()
     await page.getByText('Partial before loss', {exact: true}).waitFor()
-    assert.deepEqual((await trace()).filter(event => event.type === 'prompt').map(event => event.text), ['Attachment check', 'rich', 'loss'])
+    assert.deepEqual((await trace()).filter(event => event.type === 'prompt').map(event => event.text), ['Attachment check', 'rich', 'form', 'link', 'loss'])
     assert.equal(errors.length, 0)
-    await context.evidence.json('result', {settings: true, attachments: true, streaming: true, reports: true, commandsEditOnly: true, draft: true, inertReload: true, partialLoss: true, narrow: true})
+    await context.evidence.json('result', {settings: true, attachments: true, interactions:true, formDraft:true, formConflict:true, linkConsent:true, streaming: true, reports: true, commandsEditOnly: true, draft: true, inertReload: true, partialLoss: true, narrow: true})
   },
-  graders: [{id: 'shared-conversation', version: '2', required: true, async assess(evidence) {
+  graders: [{id: 'shared-conversation', version: '3', required: true, async assess(evidence) {
     const result = await evidence.json<Record<string, boolean>>('result'), errors = await evidence.json<string[]>('page-errors')
     const trace = await evidence.json<{type: string; text?: string; settings?: {currentValue: unknown}[]}[]>('native-trace')
-    return {status: ['settings', 'attachments', 'streaming', 'reports', 'commandsEditOnly', 'draft', 'inertReload', 'partialLoss', 'narrow'].every(key => result[key])
-      && errors.length === 0 && JSON.stringify(trace.filter(event => event.type === 'prompt').map(event => event.text)) === '["Attachment check","rich","loss"]'
-      && trace.filter(event => event.type === 'configure').length === 9
+    return {status: ['settings', 'attachments', 'interactions','formDraft','formConflict','linkConsent','streaming', 'reports', 'commandsEditOnly', 'draft', 'inertReload', 'partialLoss', 'narrow'].every(key => result[key])
+      && errors.length === 0 && JSON.stringify(trace.filter(event => event.type === 'prompt').map(event => event.text)) === '["Attachment check","rich","form","link","loss"]'
+      && trace.filter(event => event.type === 'configure').length === 13
       && trace.filter(event => event.type === 'prompt').every(event => JSON.stringify(event.settings?.map(option => option.currentValue)) === '["careful",true]') ? 'pass' : 'fail',
     explanation: 'Actual ACP resource, shipped composition and shared web client against an independent line-protocol peer. No real model, installed CLI, packaged Windows or native mobile qualification.',
-    evidence: ['result', 'page-errors', 'native-trace', 'history.bundle', 'settings.png', 'streaming.png', 'narrow.png', 'narrow-settings.png', 'client.png']}
+    evidence: ['result', 'page-errors', 'native-trace', 'history.bundle', 'settings.png', 'streaming.png', 'narrow.png', 'narrow-settings.png', 'form.png','form-conflict.png','client.png']}
   }}],
 })

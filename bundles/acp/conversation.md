@@ -9,6 +9,8 @@ tools:
   - send_call
   - cancel_call
   - request_user_input: {output: true}
+  - request_user_interaction: {output: true}
+  - unpublish_ui
 port:
   input: true
   output: true
@@ -25,7 +27,7 @@ export default async function(_, tools, context) {
     // Reopening the client reads the same retained execution, not a new session.
     const initial = opening; opening = false;
     const message = initial ? {id: 'session-opening', content: null} : queued.length ? queued.shift() : await take();
-    if (message.content && typeof message.content === 'object' && message.content.inputResponse) continue;
+    if (message.content && typeof message.content === 'object' && (message.content.inputResponse || message.content.interactionResponse)) continue;
     if (blocked) {reply(message, 'The previous native turn is unconfirmed. See Activity for its original events. This conversation will not send another prompt into that session.'); continue;}
     const change = message.content && typeof message.content === 'object' && message.content.type === 'conversation.configure';
     const request = initial ? {operation: 'inspect'} : change ? {operation: 'configure', session,
@@ -108,33 +110,43 @@ export default async function(_, tools, context) {
           // Loaded native history is already represented by Berry History.
           // Replaying it here would duplicate answers and reactivate old work.
           if (event.type === 'acp.update' && event.phase === 'turn') project(event.native.update);
-          if (event.type !== 'acp.permission') continue;
+          if (event.type !== 'acp.permission' && event.type !== 'acp.interaction') continue;
           flush();
-          const question = 'Native harness permission (one operation only):\n' + JSON.stringify(event.native.toolCall, null, 2);
-          if (question.length > 2000 || event.options.some(option => option.name.length > 200))
-            throw new Error('The native operation exceeds the supported permission presentation bounds');
-          const options = event.options.map((option, index) => ({id: 'choice_' + index,
-            label: (option.kind === 'allow_once' ? 'Allow once: ' : 'Reject once: ') + option.name}));
-          const source = await tools.request_user_input({question, options, multiple: false, allowText: false});
-          for (;;) {
+          const interaction = event.type === 'acp.interaction';
+          let source, options;
+          if (interaction) source = await tools.request_user_interaction(event.presentation);
+          else {
+            const question = 'Native harness permission (one operation only):\n' + JSON.stringify(event.native.toolCall, null, 2);
+            if (question.length > 2000 || event.options.some(option => option.name.length > 200))
+              throw new Error('The native operation exceeds the supported permission presentation bounds');
+            options = event.options.map((option, index) => ({id: 'choice_' + index,
+              label: (option.kind === 'allow_once' ? 'Allow once: ' : 'Reject once: ') + option.name}));
+            source = await tools.request_user_input({question, options, multiple: false, allowText: false});
+          }
+          try {for (;;) {
             const next = await Promise.race([receive().then(value => ({message: value})),
               work.then(() => ({ended: true}), () => ({ended: true}))]);
             if (next.ended) break;
             const incoming = next.message; pending = undefined;
-            const response = incoming.content && typeof incoming.content === 'object' && incoming.content.inputResponse;
+            const response = incoming.content && typeof incoming.content === 'object' && (interaction ? incoming.content.interactionResponse : incoming.content.inputResponse);
             if (!response) {
               if (queued.length < 8) queued.push(incoming);
-              else reply(incoming, 'Finish the pending permission question before sending more messages. This message was not sent to the harness.');
+              else reply(incoming, 'Finish the pending question before sending more messages. This message was not sent to the harness.');
               continue;
             }
             if (response.source?.surface !== source.surface || response.source?.revision !== source.revision) continue;
+            if (interaction) {
+              const {source: _, ...answer} = response;
+              await tools.send_call({call: receipt.callId, content: {type: 'acp.interaction', request: event.request, answer}});
+              break;
+            }
             if (response.status === 'declined') {await tools.cancel_call({call: receipt.callId}); break;}
             const index = options.findIndex(option => response.selected?.length === 1 && option.id === response.selected[0]);
             if (index < 0) continue;
             await tools.send_call({call: receipt.callId, content: {type: 'acp.permission', request: event.request,
               option: event.options[index].optionId}});
             break;
-          }
+          }} finally {await tools.unpublish_ui(source);}
         }
         if (page.outcome && !page.more) break;
       }

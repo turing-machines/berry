@@ -52,6 +52,22 @@ jobs:
           sudo apt-get install -y bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: npm run check
+      - name: Exercise the protocol-driven ACP conversation client
+        shell: bash
+        run: |
+          mkdir -p artifacts
+          node --input-type=module -e 'import {chromium} from "playwright-core"; import {writeFileSync} from "node:fs"; writeFileSync("artifacts/acp-input.json", JSON.stringify({chromium:chromium.executablePath()}))'
+          node scripts/eval.ts run evals/scenarios/acp-client-projection.ts --input artifacts/acp-input.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: acp-client-evidence-${{ github.sha }}
+          path: |
+            /tmp/berry-eval-*/experiment.json
+            /tmp/berry-eval-*/source/snapshot.json
+            /tmp/berry-eval-*/trials/
+          if-no-files-found: warn
+          retention-days: 14
   windows:
     runs-on: windows-2025
     timeout-minutes: 40
@@ -100,6 +116,16 @@ jobs:
           TMP: ${{ runner.temp }}
         run: |
           node scripts/eval.ts run desktop-smoke \
+            --desktop clients/desktop/release/win-unpacked \
+            --windows-node clients/desktop/release/win-unpacked/resources/runtime/node/node.exe \
+            --resource windows-ui
+      - name: Exercise packaged ACP interactions against an independent native process
+        shell: bash
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: |
+          node scripts/eval.ts run evals/scenarios/acp-conversation.ts \
             --desktop clients/desktop/release/win-unpacked \
             --windows-node clients/desktop/release/win-unpacked/resources/runtime/node/node.exe \
             --resource windows-ui

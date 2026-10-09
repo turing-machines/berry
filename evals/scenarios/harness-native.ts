@@ -23,7 +23,7 @@ export default scenario({id: 'harness-native', version: '1', boundary: 'api', mo
     if (!['codex', 'claude'].includes(String(profile)) || typeof executable !== 'string' || !isAbsolute(executable)
       || typeof nativeHome !== 'string' || !isAbsolute(nativeHome)) throw new Error('Select an exact observed native executable and its authorized account home')
     const clock = new SystemClock(), declaration = join(context.workspace, 'assembly.yaml')
-    await writeFile(declaration, 'packages: [{package: berry/local-computer@2}]\ncapabilities: [read_call, send_call, cancel_call, request_user_input]\nentry: null\npermissions: []\nlimits: {calls: 256, steps: 2048, concurrency: 4, timeout: 300000}\n')
+    await writeFile(declaration, 'packages: [{package: berry/local-computer@2}]\ncapabilities: [read_call, send_call, cancel_call, request_user_input, request_user_interaction, unpublish_ui]\nentry: null\npermissions: []\nlimits: {calls: 256, steps: 2048, concurrency: 4, timeout: 300000}\n')
     const bytes = await buildAssembly(declaration), configuration = assemblyConfiguration(bytes)
     const path = dirname(executable) + (process.platform === 'win32' ? ';' : ':') + (process.env.PATH ?? '')
     let storage = new MemoryStore()

@@ -13,6 +13,8 @@ import {isObject, hasKeys} from '../../utils/object.ts'
 import {verifyACPRuntime, type ACPConfiguration} from './configuration.ts'
 import {ACPTransport} from './transport.ts'
 import {readSessionOperation, sessionConfiguration, sessionInputBytes, sessionPrompt, sessionSettings, type SessionMetadata, type SessionOperation} from './session.ts'
+import {elicitationRequest} from './interaction.ts'
+import {readInteractionAnswer} from '../../machine/ui/interaction.ts'
 
 const inherited = ['PATH', 'LANG', 'LC_ALL', 'SystemRoot', 'TEMP', 'TMP', 'PATHEXT']
 const cancelled: RequestPermissionResponse = {outcome: {outcome: 'cancelled'}}
@@ -69,13 +71,19 @@ export class ACPResource extends Resource {
       recover: (_args, call) => this.#recover(call.id)}}
   }
   get sessionBinding(): Binding {
-    const name = this.component + '.session'
+    return this.#sessionBinding(false)
+  }
+  get interactiveBinding(): Binding {
+    return this.#sessionBinding(true)
+  }
+  #sessionBinding(interactive: boolean): Binding {
+    const name = this.component + (interactive ? '.interact' : '.session')
     const configuration = {type: 'array' as const, maxItems: 32, items: {type: 'object' as const, properties: {id: {type: 'string' as const},
       value: {oneOf: [{type: 'string' as const}, {type: 'boolean' as const}]}, declaration: {type: 'string' as const}}, required: ['id', 'value', 'declaration'], additionalProperties: false}}
-    return {id: name, version: address({implementation: 'acp-session-v1-sdk-1.7.0', resource: this.identity, computer: this.#computer.version}),
+    return {id: name, version: address({implementation: interactive ? 'acp-interactive-v1-sdk-1.7.0' : 'acp-session-v1-sdk-1.7.0', resource: this.identity, computer: this.#computer.version}),
       port: {input: true, output: true, limits: {messages: 1024, bytes: 12 * 1048576, pending: 32}},
       tool: {definition: {name,
-        description: 'Inspect, configure or prompt the explicitly selected ACP session. Inspect opens or loads native metadata without inference. Configure requires the exact returned revision and a declared choice. Pass the returned configuration into subsequent operations to request the same settings even when the native process does not persist them; changed declarations refuse before inference. Prompt accepts Berry text or content parts; unsupported attachments refuse the whole prompt. Continue only with the returned Berry session. Read original events and answer acp.permission through this Port. Unknown effects block continuation and are never retried. The native harness uses its own host profile, not an OS sandbox.',
+        description: 'Inspect, configure or prompt the explicitly selected ACP session. Inspect opens or loads native metadata without inference. Configure requires the exact returned revision and a declared choice. Pass the returned configuration into subsequent operations to request the same settings even when the native process does not persist them; changed declarations refuse before inference. Prompt accepts Berry text or content parts; unsupported attachments refuse the whole prompt. Continue only with the returned Berry session. Read original events and answer acp.permission through this Port. Unknown effects block continuation and are never retried. The native harness uses its own host profile, not an OS sandbox.' + (interactive ? ' Also answer bounded acp.interaction events with their exact request ID and validated user answer. Form and external HTTPS consent are negotiated on this connection; consent does not establish external completion.' : ''),
         input: {oneOf: [
           {type: 'object', properties: {operation: {const: 'inspect'}, session: {type: 'string'}}, required: ['operation'], additionalProperties: false},
           {type: 'object', properties: {operation: {const: 'prompt'}, session: {type: 'string'}, content: {}, configuration}, required: ['operation', 'content'], additionalProperties: false},
@@ -83,7 +91,7 @@ export class ACPResource extends Resource {
             required: ['operation', 'session', 'revision', 'id', 'value'], additionalProperties: false},
         ]}}, execute: (args, call) => {
           const request = readSessionOperation(args)
-          return this.#use('', request.session, call, request)
+          return this.#use('', request.session, call, request, interactive)
         }, recover: (_args, call) => this.#recover(call.id)}}
   }
   async #recover(id: string): Promise<undefined> {
@@ -104,17 +112,17 @@ export class ACPResource extends Resource {
       return Promise.reject(new Error('ACP requires nonempty text up to 64 KiB and an optional exact Berry session ID'))
     return this.#use(args.text, args.session as string | undefined, call)
   }
-  #use(text: string, previous: string | undefined, call: Parameters<Tool['execute']>[1], request?: SessionOperation): Promise<ToolResult> {
+  #use(text: string, previous: string | undefined, call: Parameters<Tool['execute']>[1], request?: SessionOperation, interactive = false): Promise<ToolResult> {
     this.#lifetime.signal.throwIfAborted()
     if (!call.port || this.#uses.size >= 4 || this.#uses.has(call.id)) return Promise.reject(new Error('ACP requires a duplex call Port and an available turn slot'))
-    const work = this.#turn(text, previous, call, call.port, request)
+    const work = this.#turn(text, previous, call, call.port, request, interactive)
     this.#uses.set(call.id, work)
     void work.finally(() => this.#uses.delete(call.id)).catch(() => {})
     return work
   }
-  async #turn(text: string, previous: string | undefined, call: Parameters<Tool['execute']>[1], port: Port, request?: SessionOperation): Promise<ToolResult> {
+  async #turn(text: string, previous: string | undefined, call: Parameters<Tool['execute']>[1], port: Port, request?: SessionOperation, interactive = false): Promise<ToolResult> {
     const config = this.#configuration, session = previous ?? call.id
-    const implementation = request ? this.sessionBinding.version : this.version
+    const implementation = interactive ? this.interactiveBinding.version : request ? this.sessionBinding.version : this.version
     let metadata: SessionMetadata = {}
     let modeUpdates = 0
     const retainMetadata = (response: SessionMetadata) => {
@@ -128,6 +136,8 @@ export class ACPResource extends Resource {
     let tail = Promise.resolve(), queued = 0, count = 0, bytes = 0, answer = '', permission = false, permissionNumber = 0
     let failed = false, cancelling = false, cancellationTimer: ReturnType<typeof setTimeout> | undefined
     let operation = 'validate directories', failureReason = ''
+    let agentTitle = 'Native agent', interactions = 0
+    const links = new Set<string>()
     const stop = (reason: string) => {failed = true; failureReason ||= reason; connection?.close(new Error('ACP connection refused or incomplete'))}
     const emit = (content: Json): Promise<void> => {
       bytes += Buffer.byteLength(encode(content))
@@ -235,11 +245,51 @@ export class ACPResource extends Resource {
           } catch {cancel(); return cancelled}
           finally {permission = false}
         })
+      if (interactive) app.onRequest('elicitation/create', async ({params,signal: requestSignal}) => {
+        if (failed || signal.aborted || permission || phase!=='turn' || !('sessionId' in params) || params.sessionId!==native || ++interactions>16)
+          throw RequestError.invalidParams('Elicitation requires the active native session and an available interaction slot')
+        let presentation
+        try {presentation=elicitationRequest(params,agentTitle)} catch {throw RequestError.invalidParams('This elicitation cannot be represented by the supported form or HTTPS controls')}
+        if (params.mode==='url') {
+          if (typeof params.elicitationId!=='string' || !params.elicitationId || params.elicitationId.length>512 || links.has(params.elicitationId)) throw RequestError.invalidParams('Invalid or duplicate elicitation ID')
+          links.add(params.elicitationId)
+        }
+        permission=true
+        const id='interaction-'+interactions, aborted=AbortSignal.any([signal,requestSignal,connection!.signal])
+        let listener:(()=>void)|undefined
+        try {
+          await emit({type:'acp.interaction',request:id,presentation,native:immutable(params) as Json})
+          for (;;) {
+            aborted.throwIfAborted()
+            const message=await Promise.race([port.receive(),new Promise<never>((_,reject)=>{
+              listener=()=>reject(new Error('ACP interaction cancelled'));aborted.addEventListener('abort',listener,{once:true})
+              if(aborted.aborted) listener()
+            })]).finally(()=>{if(listener) aborted.removeEventListener('abort',listener)})
+            const value=message.content
+            if (!isObject(value) || !hasKeys(value,['type','request','answer']) || value.type!=='acp.interaction' || value.request!==id) {
+              await emit({type:'acp.input_refused',request:id});continue
+            }
+            let answer
+            try {answer=readInteractionAnswer(presentation,value.answer)} catch {await emit({type:'acp.input_refused',request:id});continue}
+            aborted.throwIfAborted()
+            await emit({type:'acp.interaction_selected',request:id,answer})
+            aborted.throwIfAborted()
+            if(params.mode==='url' && typeof params.elicitationId==='string' && answer.action!=='accept')links.delete(params.elicitationId)
+            return {action:answer.action,...(answer.action==='accept' && answer.values ? {content:immutable(answer.values) as Record<string,string|number|boolean|string[]>} : {})}
+          }
+        } catch {
+          if(params.mode==='url' && typeof params.elicitationId==='string')links.delete(params.elicitationId)
+          cancel();return {action:'cancel'}
+        } finally {permission=false}
+      }).onNotification('elicitation/complete',async({params})=>{
+        if (links.delete(params.elicitationId)) await emit({type:'acp.interaction_completed',native:immutable(params) as Json})
+      })
       connection = app.connect(transport.stream)
       if (signal.aborted) {stop('opening cancelled'); signal.throwIfAborted()}
       operation = 'initialize protocol'
       const initialized = await connection.agent.request('initialize', {protocolVersion: PROTOCOL_VERSION,
-        clientInfo: {name: 'Berry', version: '1'}, clientCapabilities: request ? {session: {configOptions: {boolean: {}}}} : {}})
+        clientInfo: {name: 'Berry', version: '1'}, clientCapabilities: request ? {session: {configOptions: {boolean: {}}},...(interactive ? {elicitation:{form:{},url:{}}} : {})} : {}})
+      if (interactive && initialized.agentInfo?.name) agentTitle=initialized.agentInfo.name.slice(0,256)
       await emit({type: 'acp.initialized', native: immutable(initialized) as Json})
       if (initialized.protocolVersion !== PROTOCOL_VERSION || (!initialized.agentCapabilities?.loadSession && !initialized.agentCapabilities?.sessionCapabilities?.resume))
         throw new Error('ACP requires protocol v1 and explicit native load or resume support')

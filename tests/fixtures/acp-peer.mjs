@@ -27,10 +27,11 @@ log({type: 'process', sentinel: process.env.ACP_TEST_SECRET !== undefined, injec
 for await (const line of createInterface({input: process.stdin})) {
   const message = JSON.parse(line)
   if (message.method === 'initialize') {
+    log({type:'initialize',capabilities:message.params.clientCapabilities})
     modern = !!message.params.clientCapabilities?.session?.configOptions?.boolean
     const file = join(process.env.HOME, 'capabilities.json')
     const promptCapabilities = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {image: true, audio: true, embeddedContext: true}
-    result(message.id, {protocolVersion: 1,
+    result(message.id, {protocolVersion: 1,agentInfo:{name:'Independent peer',version:'1'},
       agentCapabilities: existsSync(join(process.env.HOME, 'no-resume')) ? {} : {loadSession: true, promptCapabilities}, authMethods: []})
   }
   else if (message.method === 'session/new') {
@@ -89,11 +90,26 @@ for await (const line of createInterface({input: process.stdin})) {
         const timer = setInterval(() => {if (!existsSync(join(process.env.HOME, 'hold-rich'))) {clearInterval(timer); finish()}}, 50);
       } else setTimeout(finish, 400);
     }
+    else if (['form','form-foreign','form-unsupported','link'].includes(text)) send({id:'elicitation',method:'elicitation/create',params:{sessionId:text==='form-foreign' ? 'foreign' : native,
+      ...(text==='link' ? {mode:'url',message:'Connect the controlled account.',elicitationId:'controlled-link',url:'https://example.invalid/connect'}
+        : {mode:'form',message:'Choose the controlled operation.',requestedSchema:{type:'object',required:['title','count','enabled','tags'],properties:{
+          title:{type:'string',title:'Task title',minLength:2,maxLength:40,...(text==='form-unsupported' ? {pattern:'a+'} : {})},
+          count:{type:'integer',title:'Copies',minimum:1,maximum:3,default:1},enabled:{type:'boolean',title:'Apply changes',default:false},
+          tags:{type:'array',title:'Sections',minItems:1,items:{anyOf:[{const:'code',title:'Code'},{const:'docs',title:'Documentation'}]}},
+          style:{type:'string',title:'Style',oneOf:[{const:'brief',title:'Brief'},{const:'full',title:'Full'}],default:'brief'}}}})}})
     else if (text === 'permission') send({id: 'approval', method: 'session/request_permission', params: {sessionId: native,
       toolCall: {toolCallId: 'native-operation', title: 'Write a controlled fixture file', status: 'pending', rawInput: {path: 'example.txt'}},
       options: [{optionId: 'yes', kind: 'allow_once', name: 'Write file'}, {optionId: 'no', kind: 'reject_once', name: 'Do not write'},
         {optionId: 'forever', kind: 'allow_always', name: 'Always allow'}]}})
     else {update('Reply '); update(history.length + ': ' + text); result(prompt, {stopReason: 'end_turn'})}
+  } else if (message.id === 'elicitation') {
+    log({type:'elicitation',result:message.result ?? null,error:message.error ?? null})
+    if (message.result?.action==='accept' && !message.result.content) {
+      send({method:'elicitation/complete',params:{elicitationId:'unknown-link'}})
+      send({method:'elicitation/complete',params:{elicitationId:'controlled-link'}})
+      send({method:'elicitation/complete',params:{elicitationId:'controlled-link'}})
+    }
+    update('Interaction: '+(message.error ? 'refused' : message.result.action));result(prompt,{stopReason:'end_turn'})
   } else if (message.id === 'approval') {
     log({type: 'permission', outcome: message.result?.outcome})
     update('Permission: ' + (message.result?.outcome?.optionId ?? 'cancelled')); result(prompt, {stopReason: 'end_turn'})

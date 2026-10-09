@@ -26,7 +26,7 @@ async function fixture(t: TestContext, initial: Store = new MemoryStore()) {
   const command = join(bin, 'opencode'), state = join(root, 'machine.sqlite')
   await writeFile(command, '#!' + process.execPath + '\n' + await readFile(new URL('./fixtures/acp-peer.mjs', import.meta.url), 'utf8'), {mode: 0o700})
   const declaration = join(root, 'assembly.yaml')
-  await writeFile(declaration, 'packages: [{package: berry/local-computer@2}]\ncapabilities: [read_call, send_call, cancel_call, request_user_input]\nentry: null\npermissions: []\nlimits: {calls: 256, steps: 2048, concurrency: 4, timeout: 60000}\n')
+  await writeFile(declaration, 'packages: [{package: berry/local-computer@2}]\ncapabilities: [read_call, send_call, cancel_call, request_user_input, request_user_interaction, unpublish_ui]\nentry: null\npermissions: []\nlimits: {calls: 256, steps: 2048, concurrency: 4, timeout: 60000}\n')
   const bytes = await buildAssembly(declaration), configuration = assemblyConfiguration(bytes)
   let store = initial
   const open = async () => {
@@ -67,7 +67,7 @@ test('discovery and review remain inert; Add atomically selects existing owners 
   assert.ok(component)
   assert.equal(component.version, selected.version)
   assert.equal((await f.owner.authority.read()).version, selected.version, 'All three selections share one History acceptance')
-  assert.deepEqual(selected.connections, {'acp.session': component.id + '.session'})
+  assert.deepEqual(selected.connections, {'acp.session': component.id + '.interact'})
   assert.deepEqual(await f.trace(), [], 'Saving and listing never execute the discovered file')
   assert.equal((await f.scan()).candidates.find(item => item.id === review.candidate)!.installed, receipt.agent)
   await assert.rejects(f.add(review), /already been added/)

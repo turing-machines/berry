@@ -3,17 +3,27 @@
 This optional package is a deterministic code Conversation over the configured
 `acp.session` capability. The native harness owns its agent loop. Berry supplies
 ordinary conversation history, streamed answers, advisory activity, permission
-controls, declared session settings, supported attachments, command suggestions,
+controls, declared session settings, supported attachments, forms, browser consent, command suggestions,
 drafts and agent projection.
 The exact Tool targets are captured by normal preparation; no vendor names or
 ACP parsers belong in the shared client.
 
 Install the reviewed `berry/acp@1` component as `acp` and retain an explicit
-machine ceiling for `acp.session`, `read_call`, `send_call`, `cancel_call` and
-`request_user_input` before preparing this bundle. Select the public conversation
+machine ceiling for `acp.interact`, `read_call`, `send_call`, `cancel_call`,
+`request_user_input`, `request_user_interaction` and `unpublish_ui` before preparing
+this bundle, connecting its abstract `acp.session` name to the exact `acp.interact`
+binding. Select the public conversation
 through Installations. Discovered installations use the existing Agents Add flow
 with `berry/harness@1` and a captured binding for that exact installation.
 Do not broaden an existing user's permissions or change default installations.
+
+Declared elicitation forms and URL consent reuse the shared input publication,
+State drafts and action outbox. The full destination is shown before explicit
+browser opening; consent does not establish native authentication success.
+Forms distinguish accept, decline and cancellation. Requests close after the
+original answer or turn ends; inert History never reopens an external URL.
+Concurrent or unsupported native questions refuse rather than choosing a user
+answer. These are ordinary non-secret forms; credentials belong in native auth.
 
 Opening inspects declared settings without sending a prompt. Select/boolean
 controls use ordinary recorded input and the same durable client outbox as Send;
@@ -42,11 +52,11 @@ The active profile needs at least the ordinary concurrency used by its prompt,
 Control reads/writes and UI action. The controlled integration uses four slots.
 
 Read [the component contract](../../components/acp/README.md) for native profile
-access, finite limits, custody and evidence boundaries. The revision-2 component
-adds this operation while preserving the complete original `.prompt` Target;
+access, finite limits, custody and evidence boundaries. The revision-3 component
+adds `.interact` while preserving the complete original `.prompt` and `.session` Targets;
 captured predecessor conversations keep that exact contract and their History.
 Updating a component does not add the new grant to an existing preparation.
-Client callbacks, authentication UI and broader platform acceptance remain
+File/terminal callbacks, request-scoped authentication UI and broader platform acceptance remain
 separate gates. Run the
 `acp-client-projection` evaluation for the actual shared web client with an
 independent ACP process; it does not qualify installed native CLI behavior.

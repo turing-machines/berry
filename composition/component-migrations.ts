@@ -38,10 +38,11 @@ export async function migrateComponentSelections(manager: ComponentManager, sand
   for (const record of records) {
     const selected = record.selection
     if (!selected) continue
-    // This exact additive package keeps the original prompt Target and saved
+    // These exact additive packages keep the prior Targets and saved
     // configuration. Publishing a new capability does not grant it to callers.
-    const session = manager.packages.find(pkg => ['acp', 'harness'].includes(pkg.id) && pkg.id === selected.package.id && pkg.revision === '2' && !pkg.release)
-    if (session && componentMeaning(selected.package) === componentMeaning({...session, revision: '1', capabilities: ['{id}.prompt']})) {
+    const session = manager.packages.find(pkg => ['acp', 'harness'].includes(pkg.id) && pkg.id === selected.package.id && pkg.revision === '3' && !pkg.release)
+    if (session && [{revision:'1',capabilities:['{id}.prompt']},{revision:'2',capabilities:['{id}.prompt','{id}.session']}]
+      .some(previous=>componentMeaning(selected.package) === componentMeaning({...session,...previous}))) {
       await manager.select(record.id, record.version, {package: session.id, revision: session.revision, enabled: selected.enabled,
         dependencies: selected.dependencies, ...(selected.configuration === undefined ? {} : {configuration: selected.configuration}),
         ...(selected.trusted === undefined ? {} : {trusted: selected.trusted})})

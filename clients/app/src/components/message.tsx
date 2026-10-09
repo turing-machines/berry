@@ -26,7 +26,10 @@ export function Message({ value, mine, provisional = false, onOpen, renderSurfac
   const answer=mine && isObject(value) && isObject(value.inputResponse) ? value.inputResponse : undefined
   const answerText=answer && typeof answer.question==='string' && typeof answer.text==='string' && Array.isArray(answer.labels) && answer.labels.every(label=>typeof label==='string')
     ? `${answer.question}\n${answer.status==='declined' ? 'Declined' : [...answer.labels,answer.text].filter(Boolean).join(' · ')}` : undefined
-  const text = answerText ?? (parts ? parts.flatMap(part => 'text' in part ? [part.text] : []).join('\n') : typeof value === 'string' ? value : JSON.stringify(value, null, 2))
+  const interaction=mine && isObject(value) && isObject(value.interactionResponse) ? value.interactionResponse : undefined
+  const interactionText=interaction?.action==='accept' ? interaction.values ? 'Form submitted' : 'Continue in browser'
+    : interaction?.action==='decline' ? 'Request declined' : interaction?.action==='cancel' ? 'Request cancelled' : undefined
+  const text = answerText ?? interactionText ?? (parts ? parts.flatMap(part => 'text' in part ? [part.text] : []).join('\n') : typeof value === 'string' ? value : JSON.stringify(value, null, 2))
   const media = (parts ?? []).filter((part): part is MediaPart => !('text' in part))
   return <View style={{ alignSelf: mine ? 'flex-end' : 'flex-start', maxWidth: mine ? '88%' : '100%', width: mine ? undefined : '100%', gap: 6, minWidth: media.length ? 230 : 0, opacity: mine && provisional ? 0.72 : 1 }}>
     {!!text && <View style={{ borderRadius: 18, ...(mine ? { borderBottomRightRadius: 5 } : { borderBottomLeftRadius: 5 }),

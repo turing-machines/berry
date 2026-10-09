@@ -85,6 +85,56 @@ test('the captured text Tool keeps its complete definition, version law and Port
   assert.notEqual(binding.version, f.resource.sessionBinding.version)
 })
 
+test('interactive ACP validates current-session forms and explicit URL consent while retaining original answers',linux,async t=>{
+  const f=await fixture(t),binding=f.resource.interactiveBinding,signal=new AbortController().signal
+  assert.ok('tool' in binding)
+  let session:string|undefined
+  for (const text of ['form','link','form-foreign','form-unsupported']) {
+    const channel=port(signal,event=>{
+      const value=event as {type:string;request:string;presentation:{kind:string}}
+      if(value.type!=='acp.interaction')return
+      channel.send({type:'acp.interaction',request:'foreign',answer:{action:'decline'}})
+      channel.send({type:'acp.interaction',request:value.request,answer:{action:'accept',values:{count:10}}})
+      channel.send({type:'acp.interaction',request:value.request,answer:{action:'accept',...(value.presentation.kind==='form'
+        ? {values:{title:'Sample',count:2,enabled:false,tags:['code'],style:'full'}} : {})}})
+    })
+    const outcome=await binding.tool.execute({operation:'prompt',content:text,...(session ? {session} : {})},{id:'interactive-'+text,signal,port:channel.io})
+    const result=outcome.content as {session:string;text:string};session=result.session
+    if(text==='form' || text==='link') {
+      assert.match(result.text,/Interaction: accept/)
+      assert.equal(channel.events.filter(item=>(item.content as {type:string}).type==='acp.input_refused').length,2)
+      if(text==='link')assert.equal(channel.events.filter(item=>(item.content as {type:string}).type==='acp.interaction_completed').length,1)
+    } else {
+      assert.match(result.text,/Interaction: refused/)
+      assert.equal(channel.events.some(item=>(item.content as {type:string}).type==='acp.interaction'),false)
+    }
+  }
+  const trace=await f.trace()
+  assert.ok(trace.filter(item=>item.type==='initialize').every(item=>item.capabilities.elicitation.form && item.capabilities.elicitation.url))
+  assert.deepEqual(trace.find(item=>item.type==='elicitation').result,{action:'accept',content:{title:'Sample',count:2,enabled:false,tags:['code'],style:'full'}})
+  assert.deepEqual(trace.filter(item=>item.type==='elicitation' && item.error).map(item=>item.error.code),[-32602,-32602])
+  assert.equal(trace.filter(item=>item.type==='prompt').length,4)
+})
+
+test('interactive decline and cancellation are distinct native answers; aborted interaction never accepts a late answer',linux,async t=>{
+  const f=await fixture(t),binding=f.resource.interactiveBinding
+  assert.ok('tool' in binding)
+  for (const action of ['decline','cancel','abort'] as const) {
+    const controller=new AbortController()
+    const channel=port(controller.signal,event=>{
+      const value=event as {type:string;request:string}
+      if(value.type!=='acp.interaction')return
+      if(action==='abort')controller.abort()
+      else channel.send({type:'acp.interaction',request:value.request,answer:{action}})
+    })
+    const pending=binding.tool.execute({operation:'prompt',content:'form'},{id:'answer-'+action,signal:controller.signal,port:channel.io})
+    if(action==='abort')assert.equal(((await pending).content as {result:{stopReason:string}}).result.stopReason,'cancelled')
+    else assert.match(JSON.stringify((await pending).content),new RegExp('Interaction: '+action))
+  }
+  assert.deepEqual((await f.trace()).filter(item=>item.type==='elicitation').map(item=>item.result?.action).slice(0,2),['decline','cancel'])
+  assert.equal((await f.trace()).some(item=>item.type==='elicitation' && item.result?.action==='accept'),false)
+})
+
 test('session inspect and select/boolean changes use native declarations without inference and reject stale choices', linux, async t => {
   const f = await fixture(t), binding = f.resource.sessionBinding, signal = new AbortController().signal
   assert.ok('tool' in binding)
@@ -215,25 +265,26 @@ test('loss after applying a native setting keeps the original claim and never re
   assert.equal(((await f.state.get('sessions', 'initial')).value as {pending: string}).pending, 'uncertain-change')
 })
 
-test('only exact predecessor component selections migrate, without changing configuration or permission ceilings', linux, async t => {
+for (const revision of ['1','2']) test(`only exact revision-${revision} component selections migrate, without changing configuration or permission ceilings`, linux, async t => {
   const f = await fixture(t), state = f.state
-  const old = [ACPComponent, HarnessComponent].map(type => ({...type.package, revision: '1', capabilities: ['{id}.prompt']}))
-  assert.deepEqual(old.map(componentMeaning), ['sha256:be1f26f68edf5461226b7ca9f3eb956112b936527ede43e5c246206758ca7299',
-    'sha256:0816e5b221d37c15a1fd0173c7b28955650a1c497c1f11534057f6ece839761d'])
+  const old = [ACPComponent, HarnessComponent].map(type => ({...type.package, revision, capabilities: ['{id}.prompt', ...(revision==='2' ? ['{id}.session'] : [])]}))
+  assert.deepEqual(old.map(componentMeaning), revision==='1' ? ['sha256:be1f26f68edf5461226b7ca9f3eb956112b936527ede43e5c246206758ca7299',
+    'sha256:0816e5b221d37c15a1fd0173c7b28955650a1c497c1f11534057f6ece839761d'] : ['sha256:ca00d93a9f62fe4bd7a03ad4a053225a1fad061d67fa0d0449c7b83423b6a847',
+    'sha256:ce990bcc623b716c4593b6d59234153cd63e9969062641b1adb15a946465a7aa'])
   const before = new ComponentManager(state, old), ceiling = new MachinePermissions(state)
   await ceiling.initialize(['native.prompt'])
   // Stored selections are schema-validated; a disabled installation still keeps
   // its full declaration and may not gain a new selection or grant implicitly.
-  for (const pkg of old) await before.select(pkg.id, 0, {package: pkg.id, revision: '1', enabled: pkg.id === 'acp', trusted: pkg.id === 'acp', dependencies: {computer: 'original-computer'},
+  for (const pkg of old) await before.select(pkg.id, 0, {package: pkg.id, revision, enabled: pkg.id === 'acp', trusted: pkg.id === 'acp', dependencies: {computer: 'original-computer'},
     configuration: {...f.configuration, ...(pkg.id === 'harness' ? {location: {kind: 'local'}, bridge: 'original-bridge'} : {})}})
   const altered = {...old[0]!, capabilities: ['{id}.prompt', '{id}.different']}
-  await new ComponentManager(state, [altered]).select('custom', 0, {package: 'acp', revision: '1', enabled: false, dependencies: {computer: 'original-computer'}, configuration: f.configuration})
+  await new ComponentManager(state, [altered]).select('custom', 0, {package: 'acp', revision, enabled: false, dependencies: {computer: 'original-computer'}, configuration: f.configuration})
   const original = await before.list(), permissions = await ceiling.read()
   const next = new ComponentManager(state, [ACPComponent.package, HarnessComponent.package])
   await migrateComponentSelections(next, false, [], false)
   const migrated = await next.list()
-  assert.deepEqual(migrated.filter(item => item.id !== 'custom').map(item => item.selection?.package.revision), ['2', '2'])
-  assert.equal(migrated.find(item => item.id === 'custom')?.selection?.package.revision, '1')
+  assert.deepEqual(migrated.filter(item => item.id !== 'custom').map(item => item.selection?.package.revision), ['3', '3'])
+  assert.equal(migrated.find(item => item.id === 'custom')?.selection?.package.revision, revision)
   assert.deepEqual(migrated.map(item => item.selection?.enabled), original.map(item => item.selection?.enabled))
   assert.deepEqual(migrated.map(item => item.selection?.dependencies), original.map(item => item.selection?.dependencies))
   assert.deepEqual(migrated.map(item => item.selection?.trusted), original.map(item => item.selection?.trusted))
@@ -297,7 +348,7 @@ test('unsupported native continuation retains the handshake and refuses before o
   await assert.rejects(f.tool(f.resource).execute({text: 'Never send'}, {id: 'unsupported', signal, port: channel.io}), /continuity/)
   assert.equal(channel.events.length, 1)
   assert.equal((channel.events[0]!.content as {type: string}).type, 'acp.initialized')
-  assert.deepEqual((await f.trace()).map(event => event.type), ['process'])
+  assert.deepEqual((await f.trace()).map(event => event.type), ['process','initialize'])
 })
 
 test('State refusal before native ID retention never sends the prompt; candidate replacement never launches', linux, async t => {
@@ -344,23 +395,23 @@ test('competing continuation cannot overlap the original native claim; cancellat
   assert.equal((await f.trace()).filter(event => event.type === 'cancel').length, 1)
 })
 
-for (const contract of ['text predecessor', 'session'] as const) test(`ACP ${contract} conversation uses actual Control, UI permission actions and retained Agents across restart`, linux, async t => {
+for (const contract of ['text predecessor', 'session predecessor', 'interactive'] as const) test(`ACP ${contract} conversation uses actual Control, UI permission actions and retained Agents across restart`, linux, async t => {
   const f = await fixture(t), code = new JavaScript(), runs: Promise<unknown>[] = []
-  const permissions = [contract === 'session' ? 'acp.session' : 'acp.prompt', 'read_call', 'send_call', 'cancel_call', 'request_user_input']
+  const permissions = [contract === 'text predecessor' ? 'acp.prompt' : contract === 'session predecessor' ? 'acp.session' : 'acp.interact', 'read_call', 'send_call', 'cancel_call', 'request_user_input', ...(contract === 'interactive' ? ['request_user_interaction','unpublish_ui'] : [])]
   let store = new MemoryStore(), ui!: UIHost, resource!: ACPResource
   const open = () => compose(store, machine => {
     resource = f.open({get: (collection, key) => machine.state!.get('acp-' + collection, key),
       set: (collection, key, version, value, signal) => machine.state!.set('acp-' + collection, key, version, value, signal),
       keys: (collection, ...args) => machine.state!.keys('acp-' + collection, ...args)})
     ui = new UIHost(machine, clock)
-    return [resource.binding, resource.sessionBinding, ...new Communication(machine, clock, permissions).bindings, ...ui.bindings, ...instanceTools(machine, ui.instanceScope)]
+    return [resource.binding, resource.sessionBinding, resource.interactiveBinding, ...new Communication(machine, clock, permissions).bindings, ...ui.bindings, ...instanceTools(machine, ui.instanceScope)]
   }, 4, {clock, load: compositionLoader(new ModelCatalog([]), permissions, code)})
   let machine = await open()
   t.after(async () => {await resource.close(); await machine.close(); await Promise.allSettled(runs); await ui.close(); await code.close()})
-  const source = await readFile(new URL(contract === 'session' ? '../bundles/acp/conversation.md' : './fixtures/acp-text-conversation.md', import.meta.url), 'utf8')
-  const bundle = packageBundle(buildComposition([{path: 'conversation.md', content: source}], 'conversation', [], permissions),
+  const source = await readFile(new URL(contract === 'interactive' ? '../bundles/acp/conversation.md' : contract === 'session predecessor' ? './fixtures/acp-session-conversation.md' : './fixtures/acp-text-conversation.md', import.meta.url), 'utf8')
+  const bundle = packageBundle(buildComposition([{path: 'conversation.md', content: source}], 'conversation', [], contract==='interactive' ? ['acp.session',...permissions] : permissions),
     {name: 'test/acp-conversation', version: '1'}, {conversation: {title: 'Harness', description: 'Controlled ACP conversation', entry: 'conversation'}})
-  const root = await machine.prepare(bundle, permissions)
+  const root = await machine.prepare(bundle, permissions,contract==='interactive' ? {'acp.session':'acp.interact'} : undefined)
   await machine.selectInstallation('acp-conversation', 0, root)
   const limits = {calls: 256, steps: 2048, concurrency: 4, timeout: 60000}
   let agents = new Agents(machine, {limits}, clock)
