@@ -296,7 +296,13 @@ export class ACPResource extends Resource {
           if (opening && !native) {
             if (openingSession && openingSession !== params.sessionId) {stop('session changed during opening'); return}
             openingSession = params.sessionId
-          } else if (!native || params.sessionId !== native || phase === 'finished') {stop('notification outside its session or turn'); return}
+          } else if (!native || params.sessionId !== native) {
+            await emit({type: 'acp.update_refused', phase, native: immutable(params) as Json})
+            stop('notification outside its session'); return
+          }
+          // ACP session updates can outlive the prompt response. Retain those
+          // observations in their actual phase; they neither reopen the turn
+          // nor authorize callbacks or append to its completed answer.
           const updatePhase = phase
           if (request && params.update.sessionUpdate === 'config_option_update') metadata = {...metadata, configOptions: params.update.configOptions}
           if (request && params.update.sessionUpdate === 'current_mode_update') {
@@ -565,13 +571,13 @@ export class ACPResource extends Resource {
       phase = 'finished'
       operation = 'retain native result'
       await emit({type: 'acp.result', native: result})
-      const settings = request ? sessionSettings(session, metadata, capabilities, embeddedBlob) : undefined
-      if (settings) await emit({type: 'acp.settings', settings})
       connection.close()
       operation = 'close native process'
       await terminals?.close();await files?.close();await mcp?.close();await transport.close()
       await tail
       if (failed) throw new Error('ACP final observations were not accepted')
+      const settings = request ? sessionSettings(session, metadata, capabilities, embeddedBlob) : undefined
+      if (settings) await emit({type: 'acp.settings', settings})
       // Native terminal response, output admission and cleanup are all observed
       // before releasing continuity. Failure of any one keeps the claim pending.
       operation = 'release native session claim'

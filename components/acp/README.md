@@ -436,3 +436,13 @@ shared client has no Claude/ACP branch. An older or other client submitting a
 binary document receives an explicit refusal before inference. This correction
 does not change native sign-in, grants, retained content or prior call evidence.
 Native tools may independently read documents in their own authorized workspace.
+
+### Session notifications after a response
+
+ACP session notifications are not restricted to active prompt turns. Updates
+received for the original session after its response retain `phase: finished`;
+they do not append to the confirmed answer or authorize file, terminal, Tool or
+permission callbacks. Settings are projected after transport cleanup and retained
+notification admission. A foreign session remains a protocol failure, with its
+original refused notification recorded. Cleanup and incomplete observation still
+keep continuity unconfirmed; no prompt is repeated to repair them.

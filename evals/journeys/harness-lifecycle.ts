@@ -34,7 +34,11 @@ export default async function run(session: DesktopSession, input: {candidates: {
     assert.ok(binding)
     await session.wait(async () => (await session.api.history(first, session.signal)).records.filter(record => record.direction === 'output'
       && (record.content as {type?:string})?.type === 'conversation.settings').at(-1)?.content as {revision?:string; attachments?:string[]} | undefined,
-    settings => !!settings?.revision && !settings.attachments?.includes('audio'))
+    settings => {
+      assert.ok(!(settings as {notice?:string} | undefined)?.notice,'Native metadata inspection failed; inspect its original call before another trial')
+      if(settings?.revision)assert.ok(!settings.attachments?.includes('audio'),'Select a profile with a negotiated unsupported media type')
+      return !!settings?.revision
+    })
     const picker = session.page.waitForEvent('filechooser')
     await session.page.getByRole('button', {name: 'Attach files', exact: true}).click()
     const attachment = Buffer.from('Retain this unsupported attachment through removal')

@@ -474,6 +474,45 @@ test('explicit configuration survives process-local native settings; changed dec
   assert.equal((await f.trace()).filter(item => item.type === 'prompt').length, 1)
 })
 
+for (const operation of ['prompt','inspect']) for (const foreign of [false,true]) test(`session updates after ${operation} completion stay inert and ${foreign ? 'reject foreign identity' : 'preserve the confirmed result'}`,linux,async t=>{
+  const f=await fixture(t),binding=f.resource.sessionBinding,signal=new AbortController().signal
+  assert.ok('tool' in binding)
+  if(operation==='inspect')await writeFile(join(f.home,'late-metadata'),foreign ? 'foreign' : 'original')
+  const channel=port(signal),original=channel.io.emit
+  channel.io.emit=async value=>{
+    const receipt=await original(value)
+    if((value.content as {type?:string}).type==='acp.result'){
+      await writeFile(join(f.home,'result-admitted'),'')
+      // Keep result admission open while the independent process observes it
+      // and publishes post-response updates. No model or effect is replayed.
+      const deadline=Date.now()+1000
+      while(!(await f.trace()).some(event=>event.type==='late-session-sent')){
+        assert.ok(Date.now()<deadline);await delay(5)
+      }
+      await delay(50)
+    }
+    return receipt
+  }
+  const work=binding.tool.execute(operation==='inspect' ? {operation} : {operation:'prompt',content:foreign ? 'late-session-foreign' : 'late-session'},
+    {id:'post-response',signal,port:channel.io})
+  if(foreign){
+    await assert.rejects(work,/continuity/)
+    assert.ok(channel.events.some(event=>(event.content as {type?:string}).type==='acp.update_refused'))
+  } else {
+    const result=(await work).content as {text:string;settings:ConversationSettings;configuration:SessionConfiguration}
+    assert.equal(result.text,operation==='prompt' ? 'Confirmed answer' : '')
+    const late=channel.events.filter(event=>(event.content as {type?:string;phase?:string}).type==='acp.update'
+      && (event.content as {phase?:string}).phase==='finished')
+    assert.equal(late.length,4)
+    assert.equal(result.settings.options.find(option=>option.id==='focus')?.value,true)
+    assert.equal(result.configuration.find(option=>option.id==='focus')?.value,true)
+    if(operation==='inspect')await rm(join(f.home,'late-metadata'))
+    const continuation=(await binding.tool.execute({operation:'prompt',session:'post-response',content:'Next'},
+      {id:'after-completion',signal,port:port(signal).io})).content as {text:string}
+    assert.equal(continuation.text,operation==='prompt' ? 'Reply 2: Next' : 'Reply 1: Next')
+  }
+})
+
 test('text attachments preserve Unicode and use ACP text resources; invalid encodings cannot become a partial prompt', () => {
   const text = '\ufeffBerry café 🍓\r\nSecond line\r\n', raw = Buffer.from(text).toString('base64')
   const capabilities = {promptCapabilities: {embeddedContext: true}}

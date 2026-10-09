@@ -50,6 +50,20 @@ const metadata = () => !modern ? {} : existsSync(join(process.env.HOME, 'modes-o
   modes: {currentModeId: settings()[0].currentValue, availableModes: [{id: 'fast', name: 'Fast'}, {id: 'careful', name: 'Careful'}]},
   ...(existsSync(join(process.env.HOME, 'empty-config')) ? {configOptions: []} : {}),
 } : {configOptions: settings()}
+const lateSession = foreign => {
+  const timer=setInterval(()=>{
+    if(!existsSync(join(process.env.HOME,'result-admitted')))return
+    clearInterval(timer)
+    send({method:'session/update',params:{sessionId:foreign ? 'foreign' : native,
+      update:{sessionUpdate:'session_info_update',title:'Completed session'}}})
+    const options=settings().map(option=>option.id==='focus' ? {...option,currentValue:true} : option)
+    writeFileSync(join(process.env.HOME,native+'.settings.json'),JSON.stringify(options))
+    report({sessionUpdate:'config_option_update',configOptions:options})
+    report({sessionUpdate:'usage_update',used:120,size:200000})
+    update('Outside the completed answer')
+    log({type:'late-session-sent'})
+  },5)
+}
 log({type: 'process', sentinel: process.env.ACP_TEST_SECRET !== undefined, injected: process.env.NODE_OPTIONS !== undefined,
   providerKey: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'OPENAI_API_KEY'].some(name => process.env[name] !== undefined)})
 for await (const line of createInterface({input: process.stdin})) {
@@ -75,6 +89,7 @@ for await (const line of createInterface({input: process.stdin})) {
     writeFileSync(join(process.env.HOME, native + '.settings.json'), JSON.stringify(defaults()))
     report({sessionUpdate: 'available_commands_update', availableCommands: commands()})
     log({type: 'new', native}); result(message.id, {sessionId: native, ...metadata()})
+    if(existsSync(join(process.env.HOME,'late-metadata')))lateSession(readFileSync(join(process.env.HOME,'late-metadata'),'utf8')==='foreign')
   } else if (message.method === 'authenticate') {
     authentication=message.id
     log({type:'authenticate',params:message.params})
@@ -168,6 +183,10 @@ for await (const line of createInterface({input: process.stdin})) {
       if(text==='file-unread')send({id:'file-write',method:'fs/write_text_file',params:{sessionId:native,path:join(process.cwd(),'acp-note.txt'),content:'Unread overwrite'}})
       else send({id:'file-read',method:'fs/read_text_file',params:{sessionId:text==='file-foreign' ? 'foreign' : native,
         path:join(text==='file-escape' ? process.env.HOME : process.cwd(),'acp-note.txt'),line:2,limit:1}})
+    }
+    else if (text.startsWith('late-session')) {
+      update('Confirmed answer');result(prompt,{stopReason:'end_turn'})
+      lateSession(text==='late-session-foreign')
     }
     else if (text === 'auth-required') send({id: prompt, error: {code: -32000, message: 'Native secret must never appear: fixture-private-key', data: {token: 'fixture-private-token'}}})
     else if (text === 'loss') {update('Partial before loss'); process.exit(0)}
