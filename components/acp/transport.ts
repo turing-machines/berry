@@ -12,8 +12,11 @@ export class ACPTransport {
   #bytes = 0
   #frames = 0
   #closing: Promise<void> | undefined
+  #notification: (() => void) | undefined
+  readonly #drained = Promise.withResolvers<void>()
   readonly #requests = new Map<string | number | null, string>()
   pendingRequest(id: string | number | null): string | undefined { return this.#requests.get(id) }
+  notificationHandled(): void { this.#notification?.() }
   constructor(process: ProcessHandle, signal: AbortSignal, limits = {frameBytes: 262144, outputBytes: 262145, totalBytes: 4 * 1048576}, correlate = false) {
     this.#process = process
     this.#signal = AbortSignal.any([signal, this.#lifetime.signal])
@@ -54,7 +57,34 @@ export class ACPTransport {
       }
     }}, {highWaterMark: 1})
     const stream = ndJsonStream(output, input, {maxMessageBytes: limits.frameBytes})
-    if (!correlate) this.stream = stream
+    // The SDK dispatches notifications concurrently. A process read can contain
+    // many tiny text frames: hold the next frame until this update's original
+    // admission settles, instead of overflowing the resource's bounded queue.
+    // Requests remain concurrent so a permission cannot block its own response.
+    void this.#drained.promise.catch(()=>{})
+    const reader=stream.readable.getReader()
+    const readable=new ReadableStream<AnyMessage>({pull:async controller=>{
+      try {
+        const {value:message,done}=await reader.read()
+        if(done){this.#drained.resolve();controller.close();return}
+        if (!('method' in message) || 'id' in message || message.method!=='session/update') {controller.enqueue(message);return}
+        this.#signal.throwIfAborted()
+        let timer:ReturnType<typeof setTimeout>|undefined
+        let abort:()=>void=()=>{}
+        const handled=new Promise<void>((resolve,reject)=>{
+          this.#notification=resolve
+          abort=()=>reject(new Error('ACP notification admission was interrupted'))
+          timer=setTimeout(()=>reject(new Error('ACP notification admission timed out')),2000)
+          this.#signal.addEventListener('abort',abort,{once:true})
+        })
+        controller.enqueue(message)
+        try {await handled} finally {clearTimeout(timer);this.#signal.removeEventListener('abort',abort);this.#notification=undefined}
+      } catch(error){this.#drained.reject(error);controller.error(error)}
+    },cancel:async reason=>{
+      this.#drained.reject(new Error('ACP output drain was interrupted'))
+      await reader.cancel(reason)
+    }},{highWaterMark:0})
+    if (!correlate) this.stream = {writable:stream.writable,readable}
     else {
       // Observe the SDK's actual envelopes, not invented IDs or another JSON
       // parser. Only this live connection owns request-scoped interactions.
@@ -70,12 +100,20 @@ export class ACPTransport {
             throw error
           }
         }, close: () => writer.close(), abort: reason => writer.abort(reason)}),
-        readable: stream.readable.pipeThrough(new TransformStream<AnyMessage, AnyMessage>({transform: (message, controller) => {
+        readable: readable.pipeThrough(new TransformStream<AnyMessage, AnyMessage>({transform: (message, controller) => {
           if (!('method' in message)) this.#requests.delete(message.id)
           controller.enqueue(message)
         }})),
       }
     }
+  }
+  async drain(): Promise<void> {
+    // Stop the original producer, then retain its finite buffered output before
+    // closing the protocol consumer. Stopping alone is not evidence of drain.
+    await this.#process.stop()
+    await this.#process.done
+    if (this.#process.cleanupFailure) throw new Error('ACP process cleanup is unconfirmed')
+    await this.#drained.promise
   }
   close(): Promise<void> {
     this.#lifetime.abort()

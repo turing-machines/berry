@@ -32,7 +32,7 @@ import {Agents} from '../../machine/agents.ts'
 import {address} from '../../machine/memory/value.ts'
 import {Api} from '../../clients/shared/api.ts'
 
-export default scenario({id: 'acp-client-projection', version: '9', boundary: 'contract', modelMode: 'controlled', timeoutMs: 300000,
+export default scenario({id: 'acp-client-projection', version: '10', boundary: 'contract', modelMode: 'controlled', timeoutMs: 300000,
   evidenceBytes: 33554432,
   description: 'The shipped ACP composition and actual shared browser client project an independent protocol peer through normal account admission, streaming, reports, commands, loss and inert reload.',
   async run(context) {
@@ -262,6 +262,11 @@ export default scenario({id: 'acp-client-projection', version: '9', boundary: 'c
     assert.equal(JSON.parse(nativeResult.content[0].text).content.content,'Updated through ACP\n')
     await input.fill('berry-ui');await page.getByRole('button',{name:'Send',exact:true}).click()
     await page.getByText('The native form is ready.',{exact:true}).waitFor()
+    // A row restored by the narrow viewport is inert, just like restored
+    // history. Follow its explicit opening rather than expecting a new claim.
+    const openForm=page.getByRole('button',{name:'Open interface: Native catalog form',exact:true})
+    await page.locator('iframe[title="Native catalog form"]').or(openForm).first().waitFor()
+    if(await openForm.isVisible())await openForm.click()
     const formFrame=page.frameLocator('iframe[title="Native catalog form"]')
     await formFrame.getByLabel('Native note',{exact:true}).fill('Submitted from the native form')
     await context.evidence.save('catalog-ui.png',await page.screenshot({fullPage:true}),'image/png')

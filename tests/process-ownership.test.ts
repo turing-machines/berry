@@ -2,12 +2,12 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {fork} from 'node:child_process'
 import {once} from 'node:events'
-import {mkdtemp, mkdir, readFile, rename, rm, writeFile} from 'node:fs/promises'
+import {mkdtemp, mkdir, readFile, rename, rm, symlink, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join, resolve} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import {LocalComputerResource} from '../components/computer/resource.ts'
-import {ownerWrite, OwnerUnavailable} from '../components/computer/owner.ts'
+import {ownerRead, ownerWrite, OwnerUnavailable} from '../components/computer/owner.ts'
 import {DockerSandboxResource} from '../components/sandbox/resource.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {SecretVault} from './fixtures/secrets.ts'
@@ -169,6 +169,32 @@ test('unattached command owners retain the eight-process admission bound across 
 // which Windows does even for a reader, and the stranded `journal.json.next`
 // held the update. The replace waits for such a handle within a bound; any
 // other failure is not retried.
+test('concurrent atomic journal publication retains complete reads without false owner loss', async t => {
+  const directory=await mkdtemp(join(tmpdir(),'berry-owner-read-')),path=join(directory,'journal.json')
+  t.after(()=>rm(directory,{recursive:true,force:true}))
+  const record=(revision:number)=>({revision,check:'owner-revision-'+revision})
+  await ownerWrite(path,record(0))
+  await Promise.all([
+    (async()=>{for(let revision=1;revision<=250;revision++)await ownerWrite(path,record(revision))})(),
+    ...Array.from({length:4},async()=>{
+      let previous=0
+      for(let index=0;index<400;index++){
+        const value=await ownerRead<{revision:number;check:string}>(path)
+        assert.ok(value.revision>=previous && value.revision<=250)
+        assert.deepEqual(value,record(value.revision));previous=value.revision
+      }
+    }),
+  ])
+  assert.deepEqual(await ownerRead(path),record(250))
+  await writeFile(path,'{"incomplete":')
+  await assert.rejects(ownerRead(path),SyntaxError)
+  await assert.rejects(ownerRead(directory),/Invalid process owner record/)
+  if(process.platform!=='win32'){
+    const link=join(directory,'journal-link.json');await symlink(path,link)
+    await assert.rejects(ownerRead(link),/Invalid process owner record/)
+  }
+})
+
 test('a journal replace waits out a held file within its bound and reports other failures at once', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-owner-write-')), path = join(directory, 'journal.json')
   t.after(() => rm(directory, {recursive: true, force: true}))

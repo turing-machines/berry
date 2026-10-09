@@ -15,6 +15,7 @@ import {distribution} from '../../composition/distribution.ts'
 import {ComponentManager} from '../../machine/components.ts'
 import {MachinePermissions} from '../../machine/permissions.ts'
 import {Agents} from '../../machine/agents.ts'
+import {executionStatus} from '../../machine/control/execution.ts'
 import {readHarnesses, readHarnessReview} from '../../server/harnesses.ts'
 import {outputRecords} from '../../composition/recorded-output.ts'
 import type {InputRequest} from '../../machine/ui/input.ts'
@@ -22,7 +23,7 @@ import type {InteractionRequest} from '../../machine/ui/interaction.ts'
 import type {SurfaceReference} from '../../machine/ui/content.ts'
 import type {Json} from '../../machine/memory/value.ts'
 
-export default scenario({id:'harness-ui',version:'6',boundary:'api',modelMode:'live',resources:['native-harness'],
+export default scenario({id:'harness-ui',version:'7',boundary:'api',modelMode:'live',resources:['native-harness'],
   timeoutMs:480000,evidenceBytes:67108864,
   description:'A normally discovered native harness reads the installed UI catalog, publishes a validated form and answers its exact instance action. Optional actual shared-browser interaction checks rendering and reload; the API variant checks machine restart.',
   async run(context){
@@ -61,6 +62,8 @@ export default scenario({id:'harness-ui',version:'6',boundary:'api',modelMode:'l
     const id=await agents().open(receipt.agent),marker='native-ui-'+randomBytes(10).toString('hex')
     const preparation=owner.machine.installations.find(item=>item.installation.exports.some(entry=>entry.target===owner.machine.inspect(id).target.id))!
     const entry=preparation.installation.exports.find(item=>item.target===owner.machine.inspect(id).target.id)!
+    const binding=preparation.installation.connections?.['acp.session']
+    assert.ok(binding)
     const client=context.input.client===true ? await localClient(context,owner.machine,{entry,executionId:id,limits:owner.assembly.limits},
       owner.host.channels(owner.machine),clock) : undefined
     const guidance=owner.machine.targets.find(item=>item.id==='show_ui')!.definition.description
@@ -72,6 +75,7 @@ export default scenario({id:'harness-ui',version:'6',boundary:'api',modelMode:'l
     if(context.input.catalog)assert.ok(catalogs.some(catalog=>catalog.format===context.input.catalog))
     const ui=()=>owner.host.channels(owner.machine).find(channel=>channel.name==='ui')!
     const answered=new Set<string>()
+    let completedPrompts=0
     const wait=async(expected:string,count:number)=>{
       const deadline=Date.now()+180000
       for(;;){
@@ -97,9 +101,14 @@ export default scenario({id:'harness-ui',version:'6',boundary:'api',modelMode:'l
         }
         const records=await outputRecords(machine,id),responses=records.filter(record=>record.direction==='output'
           && (record.content as {type?:string})?.type==='response.completed')
-        if(responses.length>=count && view.waitingInput){
+        if(responses.length>=count && executionStatus(view)==='idle'){
+          const native=view.calls.filter(call=>call.target?.id===binding)
+          const inputs=await Promise.all(native.map(call=>machine.value(call.args!)))
+          const prompts=native.filter((_,index)=>(inputs[index] as {operation?:string}).operation==='prompt')
+          assert.equal(prompts.length,completedPrompts+1,'Only the original native prompt may complete')
+          assert.equal(prompts.at(-1)!.outcome?.status,'completed','The native turn must finish before its UI action is tested')
           const text=responses.map(record=>(record.content as {response:{content:string}}).response.content).join('\n')
-          if(expected)assert.ok(text.includes(expected),text.slice(-2000));return
+          if(expected)assert.ok(text.includes(expected),text.slice(-2000));completedPrompts=prompts.length;return
         }
         assert.ok(Date.now()<deadline,'The original native UI turn timed out; it will not be retried')
         await delay(100,undefined,{signal:context.signal})

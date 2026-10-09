@@ -94,6 +94,45 @@ test('the captured text Tool keeps its complete definition, version law and Port
   assert.notEqual(session.version,f.resource.interactiveBinding.version)
 })
 
+test('one native output burst admits every original chunk before its terminal response without queue overflow',linux,async t=>{
+  const f=await fixture(t),binding=f.resource.delegatedBinding,signal=new AbortController().signal,channel=port(signal)
+  assert.ok('tool' in binding)
+  const emit=channel.io.emit
+  let active=0,maximum=0
+  channel.io.emit=async value=>{
+    maximum=Math.max(maximum,++active)
+    try {await delay(5);return await emit(value)} finally {active--}
+  }
+  const result=await binding.tool.execute({operation:'prompt',content:'notification-burst',tools:[]},{id:'burst',signal,port:channel.io})
+  const expected=Array.from({length:96},(_,index)=>'chunk-'+index+';')
+  assert.equal(result.isError,false);assert.equal((result.content as {text:string}).text,expected.join(''))
+  const updates=channel.events.map(event=>event.content as {type:string;phase:string;native?:{update?:{sessionUpdate:string;content?:{text:string}}}})
+    .filter(event=>event.native?.update?.sessionUpdate==='agent_message_chunk')
+  assert.deepEqual(updates.map(event=>event.native!.update!.content!.text),expected)
+  assert.ok(updates.every(event=>event.phase==='turn'),'A received completion cannot overtake preceding notifications')
+  assert.equal(maximum,1)
+  assert.equal((await f.trace()).filter(event=>event.type==='prompt').length,1)
+})
+
+test('a stalled notification admission stops the original burst and keeps later continuation blocked',linux,async t=>{
+  const f=await fixture(t),binding=f.resource.delegatedBinding,signal=new AbortController().signal,channel=port(signal)
+  assert.ok('tool' in binding)
+  const emit=channel.io.emit,gate=Promise.withResolvers<void>()
+  channel.io.emit=async value=>{
+    const update=(value.content as {native?:{update?:{content?:{text?:string}}}}).native?.update
+    if(update?.content?.text==='chunk-3;')await gate.promise
+    return emit(value)
+  }
+  await assert.rejects(binding.tool.execute({operation:'prompt',content:'notification-burst',tools:[]},
+    {id:'stalled-burst',signal,port:channel.io}),/continuity/)
+  const original=channel.events.filter(event=>(event.content as {native?:{update?:{sessionUpdate:string}}}).native?.update?.sessionUpdate==='agent_message_chunk')
+  assert.equal(original.length,3)
+  gate.resolve()
+  await assert.rejects(binding.tool.execute({operation:'prompt',session:'stalled-burst',content:'Never repeat',tools:[]},
+    {id:'blocked-burst',signal,port:port(signal).io}),/continuity/)
+  assert.equal((await f.trace()).filter(event=>event.type==='prompt').length,1)
+})
+
 test('native sign-in uses declared methods and exact pending RPC correlation without replaying a prompt',linux,async t=>{
   const f=await fixture(t),binding=f.resource.connectedBinding,signal=new AbortController().signal
   assert.ok('tool' in binding)

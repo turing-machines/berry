@@ -226,6 +226,10 @@ for await (const line of createInterface({input: process.stdin})) {
       if(text==='foreign-callback')setTimeout(()=>send({id:'foreign-following-write',method:'fs/write_text_file',
         params:{sessionId:native,path:join(process.cwd(),'foreign-following.txt'),content:'Must not be admitted'}}),10)
       result(prompt, {stopReason: 'end_turn'})
+    } else if (text === 'notification-burst') {
+      process.stdout.write(Array.from({length:96},(_,index)=>JSON.stringify({jsonrpc:'2.0',method:'session/update',params:{sessionId:native,
+        update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'chunk-'+index+';'}}}})).join('\n')+'\n')
+      result(prompt,{stopReason:'end_turn'})
     } else if (text === 'overflow') update('x'.repeat(300000))
     else if (text === 'hanging') update('Waiting for cancel')
     else if (text === 'rich') {

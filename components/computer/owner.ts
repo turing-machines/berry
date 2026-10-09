@@ -21,23 +21,32 @@ export type OwnerJournal = {token: string; version: string; observation: Process
 export class OwnerUnavailable extends Error {}
 
 export async function ownerRead<T>(path: string): Promise<T> {
-  const info = await lstat(path)
-  if (!info.isFile() || info.isSymbolicLink() || info.size > 8 * 1024 * 1024) throw new Error('Invalid process owner record')
-  const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
-  try {
-    const opened = await file.stat()
-    if (!opened.isFile() || opened.dev !== info.dev || opened.ino !== info.ino || opened.size > 8 * 1024 * 1024)
-      throw new Error('Process owner record changed while opening')
-    const bytes = Buffer.alloc(opened.size + 1)
-    let size = 0
-    while (size < bytes.length) {
-      const part = await file.read(bytes, size, bytes.length - size, size)
-      if (!part.bytesRead) break
-      size += part.bytesRead
-    }
-    if (size !== opened.size) throw new Error('Process owner record changed while reading')
-    return JSON.parse(bytes.subarray(0, size).toString('utf8')) as T
-  } finally {await file.close()}
+  // The owner publishes by atomic replacement. A rename between lstat and open
+  // is not corruption: reopen a bounded number of times, still requiring an
+  // exact regular-file identity before reading. Never retry a write or launch.
+  for (let attempt = 0; ; attempt++) {
+    const info = await lstat(path)
+    if (!info.isFile() || info.isSymbolicLink() || info.size > 8 * 1024 * 1024) throw new Error('Invalid process owner record')
+    const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
+    try {
+      const opened = await file.stat()
+      if (!opened.isFile() || opened.size > 8 * 1024 * 1024)
+        throw new Error('Invalid process owner record')
+      if (opened.dev !== info.dev || opened.ino !== info.ino) {
+        if (attempt < 7) continue
+        throw new Error('Process owner record changed while opening')
+      }
+      const bytes = Buffer.alloc(opened.size + 1)
+      let size = 0
+      while (size < bytes.length) {
+        const part = await file.read(bytes, size, bytes.length - size, size)
+        if (!part.bytesRead) break
+        size += part.bytesRead
+      }
+      if (size !== opened.size) throw new Error('Process owner record changed while reading')
+      return JSON.parse(bytes.subarray(0, size).toString('utf8')) as T
+    } finally {await file.close()}
+  }
 }
 
 export function ownerIdentity(value: unknown): OwnerIdentity {

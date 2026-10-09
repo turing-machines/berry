@@ -295,30 +295,33 @@ export class ACPResource extends Resource {
       transport = new ACPTransport(process, this.#lifetime.signal, request ? {frameBytes: sessionInputBytes, outputBytes: sessionInputBytes, totalBytes: 16 * 1048576} : undefined, connected)
       const app = client({name: 'Berry'})
         .onNotification('session/update', async ({params}) => {
-          // Some agents advertise commands during session/new, before its reply.
-          // Retain them inertly and compare their session once new acknowledges.
-          if (opening && !native) {
-            if (openingSession && openingSession !== params.sessionId) {stop('session changed during opening'); return}
-            openingSession = params.sessionId
-          } else if (!native || params.sessionId !== native) {
-            stop('notification outside its session')
-            await emit({type: 'acp.update_refused', phase, native: immutable(params) as Json})
-            return
-          }
-          // ACP session updates can outlive the prompt response. Retain those
-          // observations in their actual phase; they neither reopen the turn
-          // nor authorize callbacks or append to its completed answer.
-          const updatePhase = phase
-          if (request && params.update.sessionUpdate === 'config_option_update') metadata = {...metadata, configOptions: params.update.configOptions}
-          if (request && params.update.sessionUpdate === 'current_mode_update') {
-            modeUpdates++
-            if (metadata.modes) metadata = {...metadata, modes: {...metadata.modes, currentModeId: params.update.currentModeId}}
-          }
-          await emit({type: 'acp.update', phase: updatePhase, native: immutable(params) as Json})
-          if (updatePhase === 'turn' && params.update.sessionUpdate === 'agent_message_chunk' && params.update.content.type === 'text') {
-            answer += params.update.content.text
-            if (Buffer.byteLength(answer) > 1048576) stop('reply allowance exceeded')
-          }
+          const observed=transport
+          try {
+            // Some agents advertise commands during session/new, before its reply.
+            // Retain them inertly and compare their session once new acknowledges.
+            if (opening && !native) {
+              if (openingSession && openingSession !== params.sessionId) {stop('session changed during opening'); return}
+              openingSession = params.sessionId
+            } else if (!native || params.sessionId !== native) {
+              stop('notification outside its session')
+              await emit({type: 'acp.update_refused', phase, native: immutable(params) as Json})
+              return
+            }
+            // ACP session updates can outlive the prompt response. Retain those
+            // observations in their actual phase; they neither reopen the turn
+            // nor authorize callbacks or append to its completed answer.
+            const updatePhase = phase
+            if (request && params.update.sessionUpdate === 'config_option_update') metadata = {...metadata, configOptions: params.update.configOptions}
+            if (request && params.update.sessionUpdate === 'current_mode_update') {
+              modeUpdates++
+              if (metadata.modes) metadata = {...metadata, modes: {...metadata.modes, currentModeId: params.update.currentModeId}}
+            }
+            await emit({type: 'acp.update', phase: updatePhase, native: immutable(params) as Json})
+            if (updatePhase === 'turn' && params.update.sessionUpdate === 'agent_message_chunk' && params.update.content.type === 'text') {
+              answer += params.update.content.text
+              if (Buffer.byteLength(answer) > 1048576) stop('reply allowance exceeded')
+            }
+          } finally {observed?.notificationHandled()}
         })
         .onRequest('session/request_permission', async ({params, signal: requestSignal}) => {
           if (failed || cancelling || signal.aborted || permission || phase !== 'turn' || params.sessionId !== native || ++permissionNumber > 16) {stop('permission outside its session, turn or allowance'); return cancelled}
@@ -579,9 +582,9 @@ export class ACPResource extends Resource {
       phase = 'finished'
       operation = 'retain native result'
       await emit({type: 'acp.result', native: result})
-      connection.close()
       operation = 'close native process'
-      await terminals?.close();await files?.close();await mcp?.close();await transport.close()
+      await terminals?.close();await files?.close();await mcp?.close();await transport.drain()
+      connection.close()
       await tail
       if (failed) throw new Error('ACP final observations were not accepted')
       const settings = request ? sessionSettings(session, metadata, capabilities, embeddedBlob) : undefined

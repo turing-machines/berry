@@ -240,6 +240,15 @@ association, one pending permission and 16 permissions per turn. Other limits:
 Computer retention, 512 admitted events/2 MiB event content, 32 queued emissions,
 two-second IO/admission waits and 1 MiB collected reply text. Storage pressure
 closes the original connection; late admission remains original History evidence.
+The transport applies backpressure between parsed `session/update` notifications:
+the next frame waits for the current notification's original admission. Native
+bursts therefore cannot fill the queue merely because the SDK dispatches handlers
+concurrently. It does not batch, drop or rewrite native observations. Requests
+still run independently, so human answers and tool responses cannot deadlock
+behind their own pending request. A malformed or unadmitted notification reaches
+the same bounded failure path. After a terminal response, the original process
+is stopped and its already buffered output is drained before the protocol
+consumer closes; final-phase observations never append to the completed answer.
 The composition needs ordinary concurrency for ACP, read/writes and UI actions;
 the integration witness uses four Tool slots. It creates no separate scheduler.
 
