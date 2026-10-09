@@ -26,15 +26,25 @@ test('bounded filesystem infrastructure witness', {skip: child || !process.env.B
   const source = await mkdtemp(join(tmpdir(), 'berry-volume-source-'))
   t.after(() => rm(source, {recursive: true, force: true}))
   for (const path of ['adapters/workspace', 'machine/memory', 'machine/control/tool-definition.ts', 'utils/object.ts', 'utils/string.ts',
-    'tests/workspace-disk.test.ts', 'scripts/workspace-volume.py', 'package.json']) {
+    'tests/workspace-disk.test.ts', 'tests/fixtures/workspace-volume-release.py', 'scripts/workspace-volume.py', 'package.json']) {
     await cp(resolve(path), join(source, path), {recursive: true})
   }
   const result = await run('docker', ['run', '--rm', '--pull=never', '--privileged', '--network=none', '--memory=256m', '--cpus=1',
     '--mount', `type=bind,source=${source},target=/source,readonly`, '--workdir', '/source', '--env', 'BERRY_VOLUME_CHILD=1',
-    '--entrypoint', 'node', process.env.BERRY_TEST_VOLUME_IMAGE!, '--test', '--test-concurrency=1', 'tests/workspace-disk.test.ts'], {timeout: 170000, maxBuffer: 1048576})
-  assert.match(result.stdout, /ext4 capacity is shared/)
+    '--entrypoint', 'node', process.env.BERRY_TEST_VOLUME_IMAGE!, '--test', '--test-concurrency=1', '--test-reporter=tap', 'tests/workspace-disk.test.ts'], {timeout: 170000, maxBuffer: 1048576})
+  assert.match(result.stdout, /^ok \d+ - ext4 capacity is shared[^#\n]*$/m)
+  assert.match(result.stdout, /^ok \d+ - held opener refuses volume release[^#\n]*$/m)
+  assert.match(result.stdout, /^ok \d+ - held namespace refuses volume release[^#\n]*$/m)
   assert.match(result.stdout, /fail 0/)
 })
+
+for (const reference of ['opener', 'namespace']) {
+  test(`held ${reference} refuses volume release and reopening until the original reference closes`, {skip: !child, timeout: 60000}, async () => {
+    const {stdout} = await run('python3', ['tests/fixtures/workspace-volume-release.py', resolve('scripts/workspace-volume.py'), reference], {timeout: 55000, maxBuffer: 1048576})
+    assert.deepEqual(JSON.parse(stdout), {reference, detachmentRefused: true, reopeningRefused: true,
+      originalDataRetained: true, originalVolumeRetained: true, mappingAbsent: true})
+  })
+}
 
 test('ext4 capacity is shared by file Tools and independent writers, survives remount and refuses substitution', {skip: !child, timeout: 120000}, async t => {
   const root = await mkdtemp(join(tmpdir(), 'berry-disk-volume-')), volume = join(root, 'disk')

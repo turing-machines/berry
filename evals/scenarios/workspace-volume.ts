@@ -5,8 +5,8 @@ import {scenario} from '../scenario.ts'
 import {ProcessDriver} from '../drivers/process.ts'
 import {DockerClient} from '../../adapters/docker/client.ts'
 
-export default scenario({id: 'workspace-volume', version: '1', boundary: 'contract', modelMode: 'none', resources: ['docker'], timeoutMs: 240000, evidenceBytes: 16777216,
-  description: 'The existing ext4 infrastructure witness runs inside a disposable privileged, networkless container with read-only source: aggregate capacity, independent writers, failed publication, remount and substitution refusal.',
+export default scenario({id: 'workspace-volume', version: '2', boundary: 'contract', modelMode: 'none', resources: ['docker'], timeoutMs: 240000, evidenceBytes: 16777216,
+  description: 'The existing ext4 infrastructure witness runs inside a disposable privileged, networkless container with read-only source: aggregate capacity, independent writers, failed publication, remount, substitution and release refusal while original openers or mount namespaces retain the disk.',
   async run(context) {
     const image = context.input.image
     assert.ok(typeof image === 'string' && /^sha256:[a-f0-9]{64}$/.test(image), 'Provide a cached infrastructure image with Node 24, Python, util-linux and e2fsprogs')
@@ -24,9 +24,11 @@ export default scenario({id: 'workspace-volume', version: '1', boundary: 'contra
     assert.equal(result.code, 0)
     await context.evidence.json('acceptance', {passed: true, image, result})
   },
-  graders: [{id: 'aggregate-volume-enforcement', version: '1', required: true, async assess(evidence) {
+  graders: [{id: 'aggregate-volume-enforcement', version: '2', required: true, async assess(evidence) {
     const text = Buffer.from(await evidence.bytes('volume/stdout')).toString('utf8')
-    const passed = /^ok \d+ - ext4 capacity is shared[^\n]*$/m.test(text) && /# fail 0\b/.test(text)
+    const passed = /^ok \d+ - ext4 capacity is shared[^#\n]*$/m.test(text)
+      && /^ok \d+ - held opener refuses volume release[^#\n]*$/m.test(text)
+      && /^ok \d+ - held namespace refuses volume release[^#\n]*$/m.test(text) && /# fail 0\b/.test(text)
     return {status: passed ? 'pass' : 'fail', explanation: 'The exact ext4 witness must execute successfully; a skipped inner test or process failure cannot pass. The filesystem exists only inside its owned disposable container.', evidence: ['acceptance', 'volume/stdout', 'volume/exit']}
   }}],
 })
