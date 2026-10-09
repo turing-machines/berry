@@ -8,7 +8,7 @@ export type FormField = Readonly<{id: string; label: string; description?: strin
   | {type: 'boolean'}
   | {type: 'multiple'; choices: readonly Readonly<{value: string; label: string; description?: string}>[]; minItems?: number; maxItems?: number}
 )>
-export type InteractionRequest = Readonly<{title: string; message: string} & (
+export type InteractionRequest = Readonly<{title: string; message: string; details?: string} & (
   {kind: 'form'; fields: readonly FormField[]} | {kind: 'link'; url: string}
   | {kind: 'terminal'; channel: string; use: string}
 )>
@@ -30,15 +30,16 @@ const calendarDate = (value: string) => {
 // These are host-owned controls, independent of a protocol or generated page.
 // Neither a field nor a link grants executable code or chooses the recipient.
 export function readInteractionRequest(value: unknown, terminal = false): InteractionRequest {
-  if (!isObject(value) || !text(value.title, 256) || !text(value.message, 4000) || bytes(value) > 32768) return fail()
-  if (terminal && value.kind==='terminal' && hasKeys(value,['kind','title','message','channel','use'])
+  if (!isObject(value) || !text(value.title, 256) || !text(value.message, 4000)
+    || value.details!==undefined && !text(value.details,24000) || bytes(value) > 32768) return fail()
+  if (terminal && value.kind==='terminal' && hasKeys(value,['kind','title','message','channel','use'],['details'])
     && text(value.channel,64) && /^[a-z][a-z0-9-]*$/u.test(value.channel) && text(value.use,256)) return immutable(value) as InteractionRequest
-  if (value.kind === 'link' && hasKeys(value, ['kind', 'title', 'message', 'url']) && text(value.url, 8192)) {
+  if (value.kind === 'link' && hasKeys(value, ['kind', 'title', 'message', 'url'], ['details']) && text(value.url, 8192)) {
     const url = new URL(value.url)
     if (url.protocol !== 'https:' || url.username || url.password || !url.hostname || /[\u0000-\u0020\u007f]/u.test(value.url)) return fail()
     return immutable(value) as InteractionRequest
   }
-  if (value.kind !== 'form' || !hasKeys(value, ['kind', 'title', 'message', 'fields']) || !Array.isArray(value.fields)
+  if (value.kind !== 'form' || !hasKeys(value, ['kind', 'title', 'message', 'fields'], ['details']) || !Array.isArray(value.fields)
     || value.fields.length > 16 || new Set(value.fields.map(item => isObject(item) ? item.id : null)).size !== value.fields.length) return fail()
   for (const field of value.fields) {
     if (!isObject(field) || !text(field.id, 256) || !text(field.label, 300) || typeof field.required !== 'boolean'

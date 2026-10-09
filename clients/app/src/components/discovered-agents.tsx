@@ -88,7 +88,7 @@ export function DiscoveredAgents({api, state, search, refresh, apply}: {
         <AgentIcon name={item.title} /><View style={{flex: 1, gap: 5}}>
           <Text style={{color: color.ink, fontSize: 17, fontWeight: '600'}}>{item.title}</Text>
           <Text style={{color: color.secondary}}>{item.location}</Text>
-          {!!item.installed && <StatusLabel label="Installed program changed" attention />}
+          {!!item.installed && <StatusLabel label="Update available" attention />}
         </View>
         <Button label={item.installed ? 'Review update' : 'Add'} accessibilityLabel={`${item.installed ? 'Review update for' : 'Add'} ${item.title} from ${item.location}`} icon={item.installed ? 'refresh-outline' : 'add-outline'} disabled={busy || !connected}
           onPress={() => run(async signal => {

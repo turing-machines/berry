@@ -241,8 +241,8 @@ for await (const line of createInterface({input: process.stdin})) {
           count:{type:'integer',title:'Copies',minimum:1,maximum:3,default:1},enabled:{type:'boolean',title:'Apply changes',default:false},
           tags:{type:'array',title:'Sections',minItems:1,items:{anyOf:[{const:'code',title:'Code'},{const:'docs',title:'Documentation'}]}},
           style:{type:'string',title:'Style',oneOf:[{const:'brief',title:'Brief'},{const:'full',title:'Full'}],default:'brief'}}}})}})
-    else if (text === 'permission') send({id: 'approval', method: 'session/request_permission', params: {sessionId: native,
-      toolCall: {toolCallId: 'native-operation', title: 'Write a controlled fixture file', status: 'pending', rawInput: {path: 'example.txt'}},
+    else if (['permission','permission-large'].includes(text)) send({id: 'approval', method: 'session/request_permission', params: {sessionId: native,
+      toolCall: {toolCallId: 'native-operation', title: 'Write a controlled fixture file', status: 'pending', rawInput: {path: 'example.txt',...(text==='permission-large' ? {content:'Exact proposed content: '+'🍓'.repeat(1500)+' end-of-operation'} : {})}},
       options: [{optionId: 'yes', kind: 'allow_once', name: 'Write file'}, {optionId: 'no', kind: 'reject_once', name: 'Do not write'},
         {optionId: 'forever', kind: 'allow_always', name: 'Always allow'}]}})
     else {update('Reply '); update(history.length + ': ' + text); result(prompt, {stopReason: 'end_turn'})}

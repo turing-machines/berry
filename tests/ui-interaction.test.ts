@@ -6,7 +6,7 @@ import {interactionDefaults, readInteractionRequest, readInteractionAnswer} from
 import {readResolvedSurface} from '../server/observations.ts'
 import type {Json} from '../machine/memory/value.ts'
 
-const form=readInteractionRequest({kind:'form',title:'Independent provider',message:'Choose the operation.',fields:[
+const form=readInteractionRequest({kind:'form',title:'Independent provider',message:'Choose the operation.',details:'Exact operation: '+ '🍓'.repeat(1500),fields:[
   {id:'name',label:'Name',type:'string',required:true,minLength:2,maxLength:20},
   {id:'count',label:'Count',type:'integer',required:true,minimum:0,maximum:3,default:0},
   {id:'enabled',label:'Enabled',type:'boolean',required:true,default:false},
@@ -25,6 +25,9 @@ test('forms preserve false/zero, validate complete values, and reject hidden fie
   assert.throws(()=>readInteractionAnswer(form,{action:'decline',values:answer.values}))
   assert.throws(()=>readInteractionRequest({...form,fields:[{id:'regex',label:'Regex',required:true,type:'string',pattern:'(a+)+$'}]}))
   assert.throws(()=>readInteractionRequest({...form,fields:[{id:'nested',label:'Nested',required:true,type:'object'}]}))
+  assert.throws(()=>readInteractionRequest({...form,details:'x'.repeat(24001)}))
+  assert.throws(()=>readInteractionRequest({...form,details:'🍓'.repeat(9000)}))
+  assert.throws(()=>readInteractionRequest({...form,details:{url:'https://example.invalid/details'}}))
   const unicode=readInteractionRequest({kind:'form',title:'Unicode',message:'Bound UTF-8 bytes.',fields:[
     {id:'a',label:'First',type:'string',required:true},{id:'b',label:'Second',type:'string',required:true}]})
   assert.throws(()=>readInteractionAnswer(unicode,{action:'accept',values:{a:'🍓'.repeat(5000),b:'🍓'.repeat(5000)}}))

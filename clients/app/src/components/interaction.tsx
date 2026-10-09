@@ -8,6 +8,7 @@ import type {Json} from '../../../../machine/memory/value.ts'
 import {isObject} from '../../../../utils/object.ts'
 import type {Api} from '../../../shared/api.ts'
 import {TerminalInput} from './terminal-input.tsx'
+import {Details} from './collection.tsx'
 
 const unconfirmedDraft = 'We could not confirm that your edits were saved. Reload the saved draft before sending.'
 
@@ -87,9 +88,10 @@ export function InteractionView({request, answer, disabled, submit, draft, api}:
       : error instanceof Error ? error.message : 'The answer could not be delivered')}
     finally {setBusy(false)}
   }
-  return <View style={{gap:12}}>
+  return <View testID="interaction-request" style={{gap:12}}>
     <Text style={{color:color.ink,fontWeight:'600'}}>{request.title}</Text>
     <Text selectable style={{color:color.ink}}>{request.message}</Text>
+    {request.details!==undefined && <Details label="Details"><Text selectable style={{color:color.secondary}}>{request.details}</Text></Details>}
     {request.kind==='link' ? <>
       <Text style={{color:color.ink,fontWeight:'600'}}>Continue to {new URL(request.url).hostname}</Text>
       <Text selectable style={{color:color.secondary}}>{request.url}</Text>

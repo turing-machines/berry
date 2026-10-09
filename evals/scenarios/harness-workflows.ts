@@ -1,7 +1,7 @@
 import {scenario} from '../scenario.ts'
 import {DesktopDriver} from '../drivers/desktop.ts'
 
-export default scenario({id: 'harness-workflows', version: '7', boundary: 'desktop', modelMode: 'live', timeoutMs: 1200000,
+export default scenario({id: 'harness-workflows', version: '8', boundary: 'desktop', modelMode: 'live', timeoutMs: 1200000,
   evidenceBytes: 134217728,
   description: 'An explicitly selected installed native harness performs independently graded file work through the packaged client, continues after restart, honors negotiated attachment support and stops an actual delayed effect. Uses the native account and an isolated Berry workspace.',
   async run(context) {

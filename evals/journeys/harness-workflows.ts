@@ -7,7 +7,7 @@ import type {DesktopSession} from '../windows/session.ts'
 import {allAgents} from '../../tests/fixtures/client-navigation.ts'
 import {readHarnesses} from '../../server/harnesses.ts'
 
-export default async function run(session: DesktopSession, input: {title: string; location: string; executable: string}) {
+export default async function run(session: DesktopSession, input: {title: string; location: string; executable: string; catalog?: string}) {
   assert.ok(['Codex', 'Claude Code'].includes(input.title) && typeof input.location === 'string' && typeof input.executable === 'string')
   await session.connectLocal()
   await allAgents(session.page)
@@ -36,6 +36,7 @@ export default async function run(session: DesktopSession, input: {title: string
   const catalogDescription = (await session.api.targets(session.signal)).find(item=>item.id==='show_ui')?.definition.description ?? ''
   const catalogAddresses = [...catalogDescription.matchAll(/[a-z][\w.-]*: load\(\{from:"([^"]+)"\}\)/g)].map(match=>match[1]!)
   assert.ok(catalogAddresses.length, 'The installed catalogs must be advertised by their existing Tool')
+  if(input.catalog)assert.ok([...catalogDescription.matchAll(/([a-z][\w.-]*): load\(/g)].some(match=>match[1]===input.catalog))
   const current = async () => (await session.api.instances(session.signal)).find(item => item.id === instance)!
   const nativeCalls = async (execution?: string) => {
     const calls = (await session.api.inspect(execution ?? (await current()).executionId, session.signal)).calls.filter(call => call.target?.id === binding)
@@ -47,13 +48,16 @@ export default async function run(session: DesktopSession, input: {title: string
     if (!await choices.count()) return
     assert.ok(++permissionCount <= 16, 'Permission count exceeded the bounded workflow')
     assert.equal(await choices.count(), 1, 'Only one native permission may be active')
-    const form = choices.first().locator('..').locator('..')
-    const question = await form.getByText(/^Native harness permission \(one operation only\):/).innerText()
+    const extended=session.page.getByTestId('interaction-request').filter({has:choices})
+    const detailed=await extended.count()>0
+    const form = detailed ? extended : choices.first().locator('..').locator('..')
+    if(detailed)await form.getByRole('button',{name:'Details',exact:true}).click()
+    const question = detailed ? await form.innerText() : await form.getByText(/^Native harness permission \(one operation only\):/).innerText()
     assert.ok(question.includes(scope) || uiPhase && question.includes('load') && catalogAddresses.some(address=>question.includes(address)),
       'An unexpected native operation must not be automatically authorized')
     await session.evidence.json('permission-' + permissionCount, {question})
     await choices.first().click()
-    await form.getByRole('button', {name: 'Send answer', exact: true}).click()
+    await form.getByRole('button', {name: detailed ? 'Send answers' : 'Send answer', exact: true}).click()
   }
   const send = async (text: string) => {
     await session.page.getByRole('textbox', {name: 'Message', exact: true}).fill(text)
@@ -137,7 +141,7 @@ export default async function run(session: DesktopSession, input: {title: string
   await session.evidence.json('attachment', {attachmentAccepted, attachmentMarker, attachmentReply, call:attachmentCalls.at(-1)!.id})
   if (!attachmentAccepted) await session.page.getByRole('button', {name:'Remove unsupported.wav',exact:true}).click()
   uiPhase = true
-  await send(`Show an interactive form here titled ${scope}. Use the installed Berry component catalog: a field labeled "Note" and a button labeled "Send note". The button must submit the entered text to this conversation. Use only Berry's load and show_ui tools to read the catalog and display the form; do not use native tools, files, network, delegation or print the document JSON in chat. After displaying it, reply "Form ready: ${marker}". When the form is submitted, reply with the submitted text without using tools.`)
+  await send(`Show an interactive form here titled ${scope}. Use the installed Berry component catalog: a field labeled "Note" and a button labeled "Send note". The button must submit the entered text to this conversation. ${input.catalog ? `Select the advertised ${input.catalog} catalog and follow its exact format name and document grammar. ` : ''}Use only Berry's load and show_ui tools to read the catalog and display the form; do not use native tools, files, network, delegation or print the document JSON in chat. After displaying it, reply "Form ready: ${marker}". When the form is submitted, reply with the submitted text without using tools.`)
   await completed(marker)
   const publication = (await session.api.inspect((await current()).executionId,session.signal)).calls.filter(call=>call.target?.id==='show_ui' && call.outcome?.status==='completed')
   assert.equal(publication.length,1, 'The original interface must be published exactly once')

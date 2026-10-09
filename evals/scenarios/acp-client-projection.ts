@@ -32,7 +32,7 @@ import {Agents} from '../../machine/agents.ts'
 import {address} from '../../machine/memory/value.ts'
 import {Api} from '../../clients/shared/api.ts'
 
-export default scenario({id: 'acp-client-projection', version: '8', boundary: 'contract', modelMode: 'controlled', timeoutMs: 300000,
+export default scenario({id: 'acp-client-projection', version: '9', boundary: 'contract', modelMode: 'controlled', timeoutMs: 300000,
   evidenceBytes: 33554432,
   description: 'The shipped ACP composition and actual shared browser client project an independent protocol peer through normal account admission, streaming, reports, commands, loss and inert reload.',
   async run(context) {
@@ -272,6 +272,14 @@ export default scenario({id: 'acp-client-projection', version: '8', boundary: 'c
     await page.getByText('Reply 9: Submitted from the native form',{exact:true}).waitFor()
     assert.equal((await trace()).filter(item=>item.type==='prompt').length,promptsBeforeReload)
     assert.equal((await trace()).filter(item=>item.type==='catalog-ui').length,1)
+    await input.fill('permission-large');await page.getByRole('button',{name:'Send',exact:true}).click()
+    const permission=page.getByTestId('interaction-request').filter({hasText:'Review native operation'})
+    await permission.getByRole('button',{name:'Details',exact:true}).click()
+    await permission.getByText('end-of-operation',{exact:false}).waitFor()
+    await permission.getByRole('button',{name:'Reject once: Do not write',exact:true}).click()
+    await permission.getByRole('button',{name:'Send answers',exact:true}).click()
+    await page.getByText('Permission: no',{exact:true}).waitFor()
+    assert.deepEqual((await trace()).filter(item=>item.type==='permission').at(-1).outcome,{outcome:'selected',optionId:'no'})
     await input.fill('loss'); await page.getByRole('button', {name: 'Send', exact: true}).click()
     await page.getByText('Partial before loss', {exact: true}).waitFor()
     await page.getByText('The native turn could not be completed with confirmed continuity.', {exact: false}).waitFor()
@@ -285,17 +293,17 @@ export default scenario({id: 'acp-client-projection', version: '8', boundary: 'c
     await page.getByText('Partial before loss', {exact: true}).waitFor()
     assert.equal(await input.inputValue(), 'Keep the interrupted-session draft')
     assert.equal(await page.getByRole('button', {name: 'Send', exact: true}).isDisabled(), true)
-    assert.deepEqual((await trace()).filter(event => event.type === 'prompt').map(event => event.text), ['Attachment check', 'rich', 'form', 'link', 'file-edit', 'terminal-tail', 'berry-tool', 'berry-ui', 'Submitted from the native form', 'loss'])
+    assert.deepEqual((await trace()).filter(event => event.type === 'prompt').map(event => event.text), ['Attachment check', 'rich', 'form', 'link', 'file-edit', 'terminal-tail', 'berry-tool', 'berry-ui', 'Submitted from the native form', 'permission-large', 'loss'])
     assert.equal(errors.length, 0)
     assert.equal((await trace()).filter(event=>event.type==='terminal-login').length,1,'History reload cannot repeat login')
-    await context.evidence.json('result', {catalogUI:true,hostOperations:true,nativeLogin:true,settings: true, attachments: true, interactions:true, formDraft:true, formConflict:true, linkConsent:true, streaming: true, reports: true, commandsEditOnly: true, draft: true, inertReload: true, partialLoss: true, narrow: true})
+    await context.evidence.json('result', {largePermission:true,catalogUI:true,hostOperations:true,nativeLogin:true,settings: true, attachments: true, interactions:true, formDraft:true, formConflict:true, linkConsent:true, streaming: true, reports: true, commandsEditOnly: true, draft: true, inertReload: true, partialLoss: true, narrow: true})
   },
-  graders: [{id: 'shared-conversation', version: '5', required: true, async assess(evidence) {
+  graders: [{id: 'shared-conversation', version: '6', required: true, async assess(evidence) {
     const result = await evidence.json<Record<string, boolean>>('result'), errors = await evidence.json<string[]>('page-errors')
     const trace = await evidence.json<{type: string; text?: string; settings?: {currentValue: unknown}[]}[]>('native-trace')
-    return {status: ['catalogUI','hostOperations','nativeLogin','settings', 'attachments', 'interactions','formDraft','formConflict','linkConsent','streaming', 'reports', 'commandsEditOnly', 'draft', 'inertReload', 'partialLoss', 'narrow'].every(key => result[key])
-      && errors.length === 0 && JSON.stringify(trace.filter(event => event.type === 'prompt').map(event => event.text)) === '["Attachment check","rich","form","link","file-edit","terminal-tail","berry-tool","berry-ui","Submitted from the native form","loss"]'
-      && trace.filter(event => event.type === 'configure').length === 23
+    return {status: ['largePermission','catalogUI','hostOperations','nativeLogin','settings', 'attachments', 'interactions','formDraft','formConflict','linkConsent','streaming', 'reports', 'commandsEditOnly', 'draft', 'inertReload', 'partialLoss', 'narrow'].every(key => result[key])
+      && errors.length === 0 && JSON.stringify(trace.filter(event => event.type === 'prompt').map(event => event.text)) === '["Attachment check","rich","form","link","file-edit","terminal-tail","berry-tool","berry-ui","Submitted from the native form","permission-large","loss"]'
+      && trace.filter(event => event.type === 'configure').length === 25
       && trace.filter(event => event.type === 'prompt').every(event => JSON.stringify(event.settings?.map(option => option.currentValue)) === '["careful",true]') ? 'pass' : 'fail',
     explanation: 'Actual ACP resource, shipped composition and shared web client against an independent line-protocol peer. No real model, installed CLI, packaged Windows or native mobile qualification.',
     evidence: ['result', 'page-errors', 'native-trace', 'history.bundle', 'settings.png', 'streaming.png', 'narrow.png', 'narrow-settings.png', 'form.png','form-conflict.png','catalog-ui.png','client.png']}

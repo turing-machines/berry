@@ -214,18 +214,18 @@ test('runtime update review refuses changed bytes or revoked access without repl
   assert.deepEqual(await f.trace(), [])
 })
 
-test('reviewed presentation upgrade preserves the old preparation and never silently restores revoked access', linux, async t => {
+for (const version of ['1','2']) test(`reviewed version-${version} presentation upgrade preserves the old preparation and never silently restores revoked access`, linux, async t => {
   const f = await fixture(t), added = await f.review()
   await f.add(added); await f.reopen()
   const selected = f.owner.machine.selections[0]!, prepared = f.owner.machine.installations.find(item => item.root === selected.preparation)!
   const presentation = ['show_ui', 'send_instance_input', 'get_instance_state', 'set_instance_state']
-  const permissions = prepared.installation.permissions.filter(id => !presentation.includes(id))
+  const permissions = prepared.installation.permissions.filter(id => version==='2' || !presentation.includes(id))
   const source = await readFile(new URL('./fixtures/acp-delegated-conversation.md', import.meta.url), 'utf8')
   const ceiling = await f.owner.authority.read()
-  await f.owner.authority.select(ceiling.version, ceiling.permissions.filter(id => !presentation.includes(id)))
+  await f.owner.authority.select(ceiling.version, ceiling.permissions.filter(id => version==='2' || !presentation.includes(id)))
   await f.reopen()
   const original = await f.owner.machine.prepare(packageBundle(buildComposition([{path:'conversation.md',content:source}], 'conversation', [], ['acp.session', ...permissions]),
-    {name:prepared.package!.name, version:'1'}, prepared.package!.agents), permissions, prepared.installation.connections)
+    {name:prepared.package!.name, version}, prepared.package!.agents), permissions, prepared.installation.connections)
   await f.owner.machine.selectInstallation(selected.id, selected.version, original)
   await f.reopen()
   const agents = new Agents(f.owner.machine, {limits:f.owner.assembly.limits}, clock)
@@ -240,7 +240,7 @@ test('reviewed presentation upgrade preserves the old preparation and never sile
   await f.reopen()
   const next = f.owner.machine.selections.find(item => item.id === selected.id)!
   assert.notEqual(next.preparation, original)
-  assert.equal(f.owner.machine.installations.find(item => item.root === next.preparation)?.package?.version, '2')
+  assert.equal(f.owner.machine.installations.find(item => item.root === next.preparation)?.package?.version, '3')
   assert.deepEqual(f.owner.machine.inspect(instance).target, target)
   assert.deepEqual(f.owner.machine.installations.find(item => item.root === original)?.installation.permissions, permissions)
   assert.equal((await f.scan()).candidates.find(item => item.id === candidate.id)!.changed, false)
@@ -282,5 +282,18 @@ test('discovered native agent loads the installed catalog, publishes UI and rece
   assert.deepEqual(await ui.send!(request,signal()),accepted,'The same UI request retains the original receipt')
   const refused=await ui.send!({...request,requestId:'second-native-form-action'},signal()) as {refused:string}
   assert.match(refused.refused,/allowance|exhaust|uses/i)
+  await f.owner.machine.send(id,{id:'large-permission',content:'permission-large'})
+  await wait(async()=>f.owner.machine.inspect(id).calls.some(call=>call.target?.id==='request_user_interaction' && call.outcome?.status==='completed'))
+  const approval=f.owner.machine.inspect(id).calls.find(call=>call.target?.id==='request_user_interaction')!
+  const question=await f.owner.machine.value(approval.args!) as {details:string;fields:{choices:{value:string;label:string}[]}[]}
+  assert.ok(question.details.length>2000)
+  assert.equal(JSON.parse(question.details).rawInput.content,'Exact proposed content: '+'🍓'.repeat(1500)+' end-of-operation')
+  assert.deepEqual(question.fields[0]!.choices.map(choice=>choice.value),['choice_0','choice_1'])
+  assert.equal((await f.trace()).filter(item=>item.type==='permission').length,0,'Displaying details cannot approve the request')
+  const permissionAction=await ui.send!({operation:'act',machineId:f.owner.machine.id,generation:f.owner.machine.generation,
+    source:approval.outcome!.content as SurfaceReference,action:'answer',input:{action:'accept',values:{permission:'choice_1'}},requestId:'decline-large-operation'},signal()) as {executionId:string}
+  assert.equal((await f.owner.machine.run(permissionAction.executionId)).status,'completed')
+  await wait(async()=>f.owner.machine.inspect(id).waitingInput)
+  assert.deepEqual((await f.trace()).filter(item=>item.type==='permission').map(item=>item.outcome),[{outcome:'selected',optionId:'no'}])
   await f.owner.machine.cancel(id);await running
 })

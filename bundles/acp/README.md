@@ -16,7 +16,7 @@ this bundle, connecting its abstract `acp.session` name to the exact `acp.delega
 binding. Select the public conversation
 through Installations. Discovered installations use the existing Agents Add flow
 with `berry/harness@1` and a captured binding for that exact installation.
-New Add reviews include these capabilities. The explicit version-1 to version-2
+New Add reviews include these capabilities. The explicit version-1/2 to version-3
 conversation update shows its UI access before changing the selected package and
 ceiling atomically. Existing preparations, native associations and conversations
 remain exact; only a new conversation uses the reviewed package. Revoked existing
@@ -46,6 +46,15 @@ Forms distinguish accept, decline and cancellation. Requests close after the
 original answer or turn ends; inert History never reopens an external URL.
 Concurrent or unsupported native questions refuse rather than choosing a user
 answer. These are ordinary non-secret forms; credentials belong in native auth.
+
+Native operation permissions retain every original detail. Short requests use
+the existing question controls; larger requests use the same host-owned form with
+one required decision and collapsible plain-text details. No option is selected
+by default, and only original once-options are offered. The common interaction
+limit remains 32 KiB of encoded JSON, with at most 24,000 characters of details;
+oversized requests refuse without clipping operation data or granting access.
+Details are retained with the original publication, outside editable answer
+drafts. Existing input and interaction Tool definitions/Targets remain exact.
 
 Opening inspects declared settings without sending a prompt. Select/boolean
 controls use ordinary recorded input and the same durable client outbox as Send;
