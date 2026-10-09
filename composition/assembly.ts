@@ -13,6 +13,7 @@ import type { Target } from '../machine/control/call.ts'
 import { validateInput, validateValue } from '../machine/control/tool-definition.ts'
 import { validateLimits, type Limits } from '../machine/control/limits.ts'
 import type { Machine } from '../machine/machine.ts'
+import {startupExecution} from '../machine/agents.ts'
 import type { ModelCatalog } from '../machine/models/catalog.ts'
 import { compositionLoader, historicalAgents } from './native.ts'
 import { readAgentManifestMigration, type CompositionLoader } from '../machine/installations.ts'
@@ -423,24 +424,8 @@ export async function startAssembly(machine: Machine, assembly: Assembly, now: n
   await machine.admit(assembly.bundle)
   if (!assembly.startup) return undefined
   const selection = assembly.entrySelection
-  const origin = assembly.entry?.origin
-  const name = selection?.agent ?? (isObject(origin) && typeof origin.agent === 'string' ? origin.agent : undefined)
-  let initial: string | undefined, cursor = 0
-  for (;;) {
-    const page = machine.queries.list({ roots: true, after: cursor, limit: 128 })
-    for (const execution of page.items) {
-      if (!/^startup:\d+$/.test(execution.requestId ?? '')) continue
-      const retained = execution.origin
-      const matches = selection
-        ? isObject(retained) && retained.selection === selection.id && (name === undefined || retained.agent === name)
-        : assembly.entry && execution.target.id === assembly.entry.target && (retained === undefined
-          || isObject(retained) && isObject(origin) && retained.agent === origin.agent && retained.selection === origin.selection)
-      if (matches) initial = execution.id
-    }
-    if (!page.more) break
-    cursor = page.cursor
-  }
-  const existing = initial === undefined ? undefined : machine.inspect(machine.queries.latest(initial))
+  const current = startupExecution(machine, assembly)
+  const existing = current === undefined ? undefined : machine.inspect(current)
   // Home belongs to the configured public agent, not its current code revision.
   // Keep the exact accepted chain even when its binding is unavailable or ended.
   // Merely reopening the machine must never replace it or renew its allowance.

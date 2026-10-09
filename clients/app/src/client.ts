@@ -209,6 +209,14 @@ export class Client {
     if (id && id !== this.#snapshot.instanceId) await this.selectInstance(id)
   }
 
+  async openHome(): Promise<void> {
+    const home = this.#snapshot.home
+    if (this.#snapshot.status !== 'connected' || this.#snapshot.resetting || this.#snapshot.selecting
+      || home?.instanceId || !home?.agentId) return
+    await this.select(home.agentId)
+    await this.refreshAgents()
+  }
+
   async launch(id: string): Promise<void> {
     if (this.#snapshot.status !== 'connected' || this.#snapshot.resetting || this.#snapshot.launching
       || !this.#snapshot.agents?.some(agent => agent.id === id && agent.available && (agent.conversation || agent.acceptsEmptyInput))) return

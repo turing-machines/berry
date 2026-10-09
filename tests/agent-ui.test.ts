@@ -12,6 +12,8 @@ import { Client, selectedAgent } from '../clients/app/src/client.ts'
 import {buildComposition} from '../native/build.ts'
 import {packageBundle} from '../machine/package.ts'
 import {reference} from '../machine/memory/memory.ts'
+import {compose} from '../composition/compose.ts'
+import {Agents, agentId} from '../machine/agents.ts'
 
 const token = 'agent-ui-owner-token-at-least-32-characters'
 const limits = { calls: 16, steps: 64, concurrency: 2, timeout: 60000 }
@@ -19,6 +21,158 @@ async function until(condition: () => boolean) {
   for (let i = 0; i < 200; i++) { if (condition()) return; await delay(10) }
   assert.fail('Client did not reach its expected state')
 }
+
+test('Home first opens explicitly after setup and retains the original ended chain across removal and unavailable reopening', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'berry-home-setup-')), path = join(directory, 'machine.sqlite')
+  let fixture = await agentFixture(path)
+  const publicId = fixture.assistant.id, selection = fixture.machine.selections.find(item => item.id === 'assistant')!
+  const removed = await fixture.machine.selectInstallation(selection.id, selection.version, null)
+  // The host started while its configured entry was pending, so neither the
+  // prepared entry nor an execution pointer is captured in its configuration.
+  const configuration = {entrySelection: {id: 'assistant', agent: 'assistant'}, startup: true as const, token, limits}
+  let server = new Host(fixture.machine, configuration, new SystemClock())
+  const url = await server.listen(), api = new Api({url, token}, fetch), saved = new Map<string, string>()
+  const signal = AbortSignal.timeout(15000)
+  const create = () => new Client(api, {read: async key => saved.get(key) ?? null,
+    write: async (key, value) => {saved.set(key, value)}}, () => 'unused')
+  let client = create()
+  t.after(async () => {client.close(); await server.close(); rmSync(directory, {recursive: true, force: true})})
+  await client.connect()
+  assert.equal(client.snapshot().home?.instanceId, undefined)
+  await fixture.machine.selectInstallation(selection.id, removed.version, selection.preparation!)
+  await client.refreshAgents()
+  assert.equal(client.snapshot().agents!.find(agent => agent.id === publicId)!.available, true)
+  await client.selectHome()
+  assert.equal(fixture.machine.executions.length, 0, 'Setup, listing and navigation cannot start Home')
+  await client.openHome()
+  const home = client.snapshot().home!.instanceId!
+  assert.ok(home)
+  assert.equal(client.snapshot().instanceId, home)
+  await until(() => fixture.machine.inspect(home).status === 'idle')
+  assert.match(fixture.machine.inspect(home).requestId!, /^conversation:/)
+  assert.deepEqual(await Promise.all([api.openAgent(publicId, signal), api.openAgent(publicId, signal)]), [home, home])
+  assert.equal(fixture.machine.executions.length, 1, 'Repeated opening reuses the original History receipt')
+  assert.equal(fixture.requests.length, 0)
+  await client.conversation!.edit({text: 'Retain the first Home draft', attachments: []})
+  await client.conversation!.cancel()
+  assert.equal(fixture.machine.inspect(home).outcome?.status, 'cancelled')
+  await client.openHome()
+  assert.equal(await api.openAgent(publicId, signal), home, 'Opening ended Home does not renew work')
+  const current = fixture.machine.selections.find(item => item.id === selection.id)!
+  await fixture.machine.selectInstallation(current.id, current.version, null)
+  await client.refreshAgents()
+  assert.equal(client.snapshot().home!.instanceId, home)
+  client.close(); await server.close()
+
+  fixture = await agentFixture(path)
+  server = new Host(fixture.machine, configuration, new SystemClock())
+  await server.listen(Number(new URL(url).port))
+  const revision = fixture.machine.revision
+  client = create(); await client.connect()
+  assert.equal(client.snapshot().home!.instanceId, home)
+  assert.equal(client.snapshot().instanceId, home)
+  assert.equal(client.conversation!.snapshot().draft.text, 'Retain the first Home draft')
+  assert.equal(fixture.machine.executions.length, 1)
+  assert.equal(fixture.machine.revision, revision)
+  assert.equal(fixture.requests.length, 0)
+  client.close(); await server.close()
+
+  const unavailable = await compose(path, [], 2)
+  server = new Host(unavailable, configuration, new SystemClock())
+  await server.listen(Number(new URL(url).port))
+  client = create(); await client.connect()
+  assert.equal(client.snapshot().home!.instanceId, home)
+  assert.equal(client.snapshot().instanceId, home)
+  assert.equal(client.snapshot().instances!.find(instance => instance.id === home)!.available, false)
+  await client.openHome()
+  assert.equal(unavailable.executions.length, 1, 'Unavailable Home is retained without a replacement')
+})
+
+test('Home reuses an earlier explicit default conversation without adopting another instance or rewriting its receipt', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'berry-home-opening-'))
+  const fixture = await agentFixture(join(directory, 'machine.sqlite')), clock = new SystemClock()
+  t.after(async () => {await fixture.machine.close(); rmSync(directory, {recursive: true, force: true})})
+  const queries = fixture.machine.queries
+  let scans = 0
+  Object.defineProperty(fixture.machine, 'queries', {get: () => ({...queries,
+    list: (...args: Parameters<typeof queries.list>) => {scans++; return queries.list(...args)}})})
+  const configuration = {entrySelection: {id: 'assistant'}, startup: true as const, limits}
+  const waiting = new Agents(fixture.machine, configuration, clock)
+  assert.equal(waiting.home!.instanceId, undefined)
+  waiting.list(); waiting.list()
+  assert.equal(scans, 1, 'An unchanged empty Home projection scans History once')
+  const previous = new Agents(fixture.machine, {entry: fixture.entry, limits}, clock)
+  const home = await previous.open(fixture.assistant.id)
+  const original = fixture.machine.inspect(home)
+  assert.match(original.requestId!, /^conversation:/)
+  assert.equal(waiting.home!.instanceId, home)
+  assert.equal(scans, 2, 'The accepted opening invalidates the empty projection')
+  await previous.start(fixture.assistant.id, undefined, 'other-instance')
+  assert.equal(waiting.home!.instanceId, home)
+  waiting.list()
+  assert.equal(scans, 2, 'Once accepted, Home follows its original chain without rescanning unrelated work')
+  const agents = new Agents(fixture.machine, configuration, clock)
+  const revision = fixture.machine.revision
+  assert.equal(agents.home!.instanceId, home)
+  assert.equal(await agents.open(fixture.assistant.id), home)
+  assert.equal(fixture.machine.revision, revision)
+  assert.deepEqual(fixture.machine.inspect(home), original)
+})
+
+test('concurrent first Home opens reuse one stable request while unrelated History admission advances revision', {timeout: 5000}, async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'berry-home-concurrent-'))
+  const fixture = await agentFixture(join(directory, 'machine.sqlite'))
+  const advance = Promise.withResolvers<void>(), entered = Promise.withResolvers<void>()
+  const advanced = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+  const agents = new Agents(fixture.machine, {entrySelection: {id: 'assistant'}, startup: true, limits}, new SystemClock())
+  const held = fixture.history.transaction(async transaction => {
+    entered.resolve(); await advance.promise
+    await fixture.machine.state!.commit(transaction, 'home-race', 'checkpoint', 0, 'Unrelated retained content')
+    advanced.resolve(); await release.promise
+  })
+  t.after(async () => {advance.resolve(); release.resolve(); await held; await fixture.machine.close(); rmSync(directory, {recursive: true, force: true})})
+  await entered.promise
+  const originalRevision = fixture.machine.revision, first = agents.open(fixture.assistant.id)
+  advance.resolve(); await Promise.race([advanced.promise, held])
+  assert.ok(fixture.machine.revision > originalRevision)
+  assert.equal(fixture.machine.executions.length, 0)
+  const second = agents.open(fixture.assistant.id)
+  release.resolve(); await held
+  const [one, two] = await Promise.all([first, second])
+  assert.equal(one, two)
+  assert.equal(agents.home!.instanceId, one)
+  assert.equal(fixture.machine.executions.length, 1)
+  assert.equal(fixture.requests.length, 0)
+})
+
+test('implicit Home requires a sole agent in the original accepted package, independently of later selections', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'berry-home-ambiguous-'))
+  const fixture = await agentFixture(join(directory, 'machine.sqlite')), clock = new SystemClock()
+  t.after(async () => {await fixture.machine.close(); rmSync(directory, {recursive: true, force: true})})
+  const selection = fixture.machine.selections.find(item => item.id === 'assistant')!
+  const original = fixture.machine.installations.find(item => item.root === selection.preparation)!
+  const content = await fixture.machine.export(original.installation.composition.$ref)
+  const helper = {...original.agents.assistant!, title: 'Helper'}
+  const multiple = await fixture.machine.prepare(packageBundle(content, {name: original.package!.name, version: '2'},
+    {...original.agents, helper}), original.installation.permissions)
+  const selected = await fixture.machine.selectInstallation(selection.id, selection.version, multiple)
+  const configuration = {entrySelection: {id: selection.id}, startup: true as const, limits}
+  const agents = new Agents(fixture.machine, configuration, clock)
+  assert.equal(agents.entry, undefined)
+  const other = await agents.open(agentId(selection.id, 'helper'))
+  assert.equal(agents.home!.instanceId, undefined, 'Opening one of several agents cannot choose implicit Home')
+  const single = await fixture.machine.prepare(packageBundle(content, {name: original.package!.name, version: '3'}, {helper}), original.installation.permissions)
+  await fixture.machine.selectInstallation(selection.id, selected.version, single)
+  assert.equal(new Agents(fixture.machine, configuration, clock).home!.instanceId, undefined,
+    'A later sole-agent selection cannot rewrite the original ambiguous opening')
+  const prepared = fixture.machine.installations.find(item => item.root === single)!
+  const entry = prepared.installation.exports.find(item => item.name === helper.entry)!
+  const reopened = {...configuration, entry: {...entry, origin: {preparation: reference(single), agent: 'helper', selection: selection.id}}}
+  assert.equal(new Agents(fixture.machine, reopened, clock).home!.instanceId, undefined,
+    'Resolving the later implicit entry at host startup cannot assert an earlier explicit choice')
+  const explicit = new Agents(fixture.machine, {...configuration, entrySelection: {id: selection.id, agent: 'helper'}}, clock)
+  assert.equal(explicit.home!.instanceId, other, 'An explicit configured agent resolves its exact original opening')
+})
 
 test('startup metadata updates launch new work while retaining original work and drafts across removal and reopening', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'berry-startup-draft-')), path = join(directory, 'machine.sqlite')

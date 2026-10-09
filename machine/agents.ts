@@ -21,6 +21,47 @@ export type Configuration = Readonly<{
   executionId?: string
 }>
 
+// Host startup and explicit opening both project the original Home from History.
+// A host that started before setup finished has no captured execution pointer.
+export function startupExecution(machine: Machine, configuration: Pick<Configuration, 'entry' | 'entrySelection' | 'startup' | 'executionId'>): string | undefined {
+  if (configuration.executionId !== undefined) return machine.queries.latest(configuration.executionId)
+  if (!configuration.startup) return undefined
+  const selection = configuration.entrySelection, origin = configuration.entry?.origin
+  const name = selection?.agent ?? (isObject(origin) && typeof origin.agent === 'string' ? origin.agent : undefined)
+  let initial: string | undefined, opened: string | undefined, cursor = 0
+  for (;;) {
+    const page = machine.queries.list({roots: true, after: cursor, limit: 128})
+    for (const execution of page.items) {
+      const retained = execution.origin
+      const startup = /^startup:\d+$/.test(execution.requestId ?? '')
+      // Earlier explicit opens used the ordinary default conversation receipt.
+      // Its exact public-agent identity can retain Home without rewriting History.
+      const conversation = isObject(retained) && typeof retained.selection === 'string' && typeof retained.agent === 'string'
+        && execution.requestId === `conversation:${address(agentId(retained.selection, retained.agent)).slice(7)}`
+      if (!startup && !conversation) continue
+      if (!startup && (selection ? selection.agent === undefined : name === undefined)) {
+        const original = retainedExports(machine.installations, execution)[0]
+        // An implicit entry chooses the sole authored agent, not whichever
+        // conversation happened to be opened in a package with several agents.
+        // Current package metadata cannot establish that historical choice.
+        if (!original?.agent || Object.keys(original.prepared.agents).length !== 1) continue
+      }
+      const matches = selection
+        ? isObject(retained) && retained.selection === selection.id && (name === undefined || retained.agent === name)
+        : configuration.entry && execution.target.id === configuration.entry.target && (retained === undefined
+          || isObject(retained) && isObject(origin) && retained.agent === origin.agent && retained.selection === origin.selection)
+      if (matches) {
+        if (startup) initial = execution.id
+        else opened = execution.id
+      }
+    }
+    if (!page.more) break
+    cursor = page.cursor
+  }
+  const retained = initial ?? opened
+  return retained === undefined ? undefined : machine.queries.latest(retained)
+}
+
 // Public exports, instances and their interfaces are projections, not another
 // registry. An instance is the initial root plus its explicit continuations.
 export class Agents {
@@ -31,6 +72,8 @@ export class Agents {
   #selections: Machine['selections'] | undefined
   #entries = new Map<string, ListedEntry>()
   readonly #previews = new Map<string, Promise<string>>()
+  #startupRevision = -1
+  #startupId: string | undefined
 
   constructor(machine: Machine, configuration: Configuration, clock: Clock) {
     if (configuration.executionId !== undefined) {
@@ -61,7 +104,8 @@ export class Agents {
 
   get home() {
     if (!this.#configuration.startup && !this.#configuration.executionId) return undefined
-    const instanceId = this.#configuration.executionId === undefined ? undefined : this.#machine.queries.first(this.#configuration.executionId)
+    const executionId = this.#startup()
+    const instanceId = executionId === undefined ? undefined : this.#machine.queries.first(executionId)
     const origin = instanceId === undefined ? undefined : this.#machine.inspect(instanceId).origin
     const selected = this.#configuration.entrySelection
     const publicId = isObject(origin) && typeof origin.selection === 'string' && typeof origin.agent === 'string'
@@ -69,6 +113,17 @@ export class Agents {
     return { ...(publicId === undefined ? {} : {agentId: publicId}),
       ...(this.#configuration.entrySelection ? {installation: this.#configuration.entrySelection.id} : {}),
       ...(instanceId === undefined ? {} : {instanceId}) }
+  }
+
+  #startup(): string | undefined {
+    if (this.#startupId === undefined && this.#startupRevision !== this.#machine.revision) {
+      const execution = startupExecution(this.#machine, this.#configuration)
+      this.#startupId = execution === undefined ? undefined : this.#machine.queries.first(execution)
+      this.#startupRevision = this.#machine.revision
+    }
+    // The accepted opening never changes; only its explicit continuation tip
+    // advances. A missing opening is a revision-scoped read projection.
+    return this.#startupId === undefined ? undefined : this.#machine.queries.latest(this.#startupId)
   }
 
   #public() {
@@ -96,7 +151,7 @@ export class Agents {
   }
 
   current(target: string): string | undefined {
-    const initial = (target === this.entry ? this.#configuration.executionId : undefined)
+    const initial = (target === this.entry ? this.#startup() : undefined)
       ?? this.#machine.queries.request(`conversation:${address(target).slice(7)}`)
     return initial === undefined ? undefined : this.#machine.queries.latest(initial)
   }

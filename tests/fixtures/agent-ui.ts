@@ -7,6 +7,7 @@ import { compositionLoader } from '../../composition/native.ts'
 import {packageBundle} from '../../machine/package.ts'
 import { Agents } from '../../machine/agents.ts'
 import { SystemClock } from '../../adapters/clock/system.ts'
+import type {History} from '../../machine/history/history.ts'
 
 // Real native source, loader, SDK, and journal; only provider responses are controlled.
 export async function agentFixture(path: string, unavailable = false) {
@@ -37,7 +38,8 @@ ${name}` })
     }
     finally { await previous.close() }
   }
-  const machine = await compose(path, catalog.bindings, 2, { load: compositionLoader(catalog, ['openrouter-haiku']) })
+  let history: History
+  const machine = await compose(path, catalog.bindings, owner => {history = owner; return 2}, { load: compositionLoader(catalog, ['openrouter-haiku']) })
   const root = await machine.prepare(packageBundle(buildComposition([source('assistant', true, ['internal']), source('internal')],
     'assistant'), {name:'test/assistant',version:'1'}, {assistant:{title:'assistant',description:'Assistant interaction witness',entry:'assistant'}}), ['openrouter-haiku'])
   if (!machine.selections.some(item => item.id === 'assistant')) await machine.selectInstallation('assistant', 0, root)
@@ -54,5 +56,5 @@ ${name}` })
   const publicEntry = (name: string) => ({...exports.find(entry => entry.name === name)!, id: agents.find(agent => agent.name === name)!.id})
   // A retained fixture can reopen after its installation was removed. Resolve
   // launcher entries only for scenarios that actually use the launcher.
-  return { machine, entry, requests, get assistant() { return publicEntry('assistant') }, get tutor() { return publicEntry('tutor') }, get finite() { return publicEntry('finite') } }
+  return { machine, history: history!, entry, requests, get assistant() { return publicEntry('assistant') }, get tutor() { return publicEntry('tutor') }, get finite() { return publicEntry('finite') } }
 }
