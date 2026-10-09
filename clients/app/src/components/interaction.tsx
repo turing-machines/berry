@@ -36,7 +36,7 @@ export function InteractionView({request, answer, disabled, submit, draft}: {
         current.current=record.value as Record<string,FormValue>;setValues(current.current)
       } else {current.current=interactionDefaults(request);setValues(current.current)}
       state.version=Number(record.version);state.failed=false;state.next=undefined;setReady(true)
-    }).catch(error=>{if(active){state.failed=true;setError(error instanceof Error ? error.message : 'Saved form is unavailable')}})
+    }).catch(()=>{if(active){state.failed=true;setError('The saved form could not be loaded. Reload it to try again.')}})
     return()=>{active=false}
   },[draft,reload])
   const flush=():Promise<void>=>{
@@ -51,7 +51,7 @@ export function InteractionView({request, answer, disabled, submit, draft}: {
         if(!isObject(record) || !Number.isSafeInteger(record.version) || Number(record.version)<=state.version)throw new Error('Form save is unconfirmed')
         state.version=Number(record.version)
       }
-    })().catch(error=>{state.failed=true;setError(error instanceof Error ? error.message : 'Form save is unconfirmed');throw error}).finally(()=>{
+    })().catch(error=>{state.failed=true;setError('Your edits could not be saved. Reload the saved draft before sending.');throw error}).finally(()=>{
       state.writing=undefined
       if(state.next && !state.failed)void flush().catch(()=>{})
       else setSaving(false)
@@ -78,7 +78,8 @@ export function InteractionView({request, answer, disabled, submit, draft}: {
       if(action==='accept' && request.kind==='link') await openExternalLink(request.url)
       if(action==='accept' && request.kind==='form') {await flush();while(saved.current.writing || saved.current.next)await flush()}
       await submit(response)
-    } catch(error) {setError(error instanceof Error ? error.message : 'The answer could not be delivered')}
+    } catch(error) {setError(request.kind==='form' && saved.current.failed ? 'Your edits could not be saved. Reload the saved draft before sending.'
+      : error instanceof Error ? error.message : 'The answer could not be delivered')}
     finally {setBusy(false)}
   }
   return <View style={{gap:12}}>
