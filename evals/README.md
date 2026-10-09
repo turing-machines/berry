@@ -76,7 +76,7 @@ assets inside the isolated trial and retains original History and screenshots.
 This controlled witness neither replaces `acp-conversation`'s packaged Windows
 journey nor qualifies native Codex/Claude, macOS or native mobile behavior.
 
-`harness-native` version 2 explicitly borrows an observed Codex or Claude Code
+`harness-native` version 3 explicitly borrows an observed Codex or Claude Code
 executable and its own native sign-in. A normally prepared conversation grants
 only one additional Berry Tool, `read_text_file`. The native runtime must call it
 through scoped MCP to obtain a random file marker, then recall that marker after
@@ -86,6 +86,18 @@ Input names `profile`, `executable` and `nativeHome`. The API isolation resource
 mounts only the selected runtime locations and its native profile; it does not
 copy credential contents or expose the whole home. Host API credentials are
 omitted. Use `npm run eval -- run evals/scenarios/harness-native.ts --input FILE`.
+With `scopes: true`, two concurrent native conversations share that workspace and
+account but receive different captured catalogs: one file reader and one word
+counter. Each must complete exactly its own Control call with independently
+chosen arguments and results. This checks delegation separation, not OS isolation.
+
+`harness-upgrade` takes an exact `title`, `location`, `executable`, completed
+`previous` distribution and `previousIdentity` manifest digest. It creates a live
+conversation on that predecessor and switches the isolated desktop profile to
+the candidate. Exact preparation, accepted Targets, original calls, messages,
+draft, Berry account and native contextual recall must survive. The predecessor
+must support ordinary harness Add. This does not update the native CLI itself,
+import external history or rewrite an accepted conversation to newer source.
 
 `harness-discovery` version 2 runs the actual packaged Windows Agents journey
 against explicitly selected WSL installations. Input contains `location`,
