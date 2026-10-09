@@ -7,6 +7,8 @@ import {useTheme} from '../theme.tsx'
 import type {Json} from '../../../../machine/memory/value.ts'
 import {isObject} from '../../../../utils/object.ts'
 
+const unconfirmedDraft = 'We could not confirm that your edits were saved. Reload the saved draft before sending.'
+
 export function InteractionView({request, answer, disabled, submit, draft}: {
   request: InteractionRequest; answer?: InteractionAnswer | undefined; disabled: boolean; submit(answer: InteractionAnswer): Promise<void>; draft(command:unknown):Promise<Json>
 }) {
@@ -51,7 +53,7 @@ export function InteractionView({request, answer, disabled, submit, draft}: {
         if(!isObject(record) || !Number.isSafeInteger(record.version) || Number(record.version)<=state.version)throw new Error('Form save is unconfirmed')
         state.version=Number(record.version)
       }
-    })().catch(error=>{state.failed=true;setError('Your edits could not be saved. Reload the saved draft before sending.');throw error}).finally(()=>{
+    })().catch(error=>{state.failed=true;setError(unconfirmedDraft);throw error}).finally(()=>{
       state.writing=undefined
       if(state.next && !state.failed)void flush().catch(()=>{})
       else setSaving(false)
@@ -78,7 +80,7 @@ export function InteractionView({request, answer, disabled, submit, draft}: {
       if(action==='accept' && request.kind==='link') await openExternalLink(request.url)
       if(action==='accept' && request.kind==='form') {await flush();while(saved.current.writing || saved.current.next)await flush()}
       await submit(response)
-    } catch(error) {setError(request.kind==='form' && saved.current.failed ? 'Your edits could not be saved. Reload the saved draft before sending.'
+    } catch(error) {setError(request.kind==='form' && saved.current.failed ? unconfirmedDraft
       : error instanceof Error ? error.message : 'The answer could not be delivered')}
     finally {setBusy(false)}
   }
