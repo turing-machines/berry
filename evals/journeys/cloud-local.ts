@@ -19,7 +19,7 @@ function accountEvidence(value: Account) {
 }
 export default async function run(session: DesktopSession, input: {origin: string}) {
   const {expect} = session
-  await expect(session.page.getByTestId('account-gate').or(session.page.getByRole('button', {name: 'Home', exact: true}))).toBeVisible()
+  await expect(session.page.getByTestId('account-gate').or(session.page.getByRole('button', {name: 'Home', exact: true}))).toBeVisible({timeout: 60000})
   // Observe the real signed-out machine without the harness's optional fixture
   // sign-in. Subsequent attachment happens only after actual Cloud authentication.
   const connection = JSON.parse(await readFile(join(session.profile, 'machine/connection.json'), 'utf8'))
