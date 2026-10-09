@@ -6,13 +6,20 @@ on:
   pull_request:
     paths-ignore: [berry/**, docs/**]
   workflow_dispatch:
+    inputs:
+      checks:
+        description: Qualification to run
+        type: choice
+        options: [all, verify, windows]
+        default: all
 permissions:
   contents: read
 concurrency:
-  group: berry-desktop-${{ github.ref }}
+  group: berry-desktop-${{ github.ref }}-${{ inputs.checks || 'all' }}
   cancel-in-progress: true
 jobs:
   verify:
+    if: github.event_name != 'workflow_dispatch' || inputs.checks != 'windows'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -71,6 +78,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
   windows:
+    if: github.event_name != 'workflow_dispatch' || inputs.checks != 'verify'
     runs-on: windows-2025
     timeout-minutes: 40
     steps:

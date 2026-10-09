@@ -2,10 +2,11 @@
 
 `berry/acp@1` is an optional configured component, not a default installation.
 `berry/acp-conversation@1` supplies an ordinary deterministic code Conversation.
-It uses `acp.session`, `read_call`, `send_call`, `cancel_call` and
-`request_user_input` grants. The bundled composition selects installation `acp`;
-another installation needs an explicitly captured composition with its exact
-binding name, not an alias or a vendor branch in the shared client.
+Its abstract `acp.session` connection maps to the selected `.interact` binding,
+alongside `read_call`, `send_call`, `cancel_call`, `request_user_input`,
+`request_user_interaction` and `unpublish_ui` grants. The exact connection is
+captured at preparation; another installation needs its own reviewed mapping,
+not an alias or a vendor branch in the shared client.
 
 This is a bounded ACP v1 integration. `berry/harness@1` adds reviewed adoption of
 installed runtimes through the ordinary Agents screen. The native account remains
@@ -53,7 +54,7 @@ URL mode requires HTTPS without userinfo, shows the full URL and host, and opens
 only from an explicit user gesture in an external browser context without an
 opener. Answer-delivery recovery never repeats navigation. Acceptance records
 consent, not authentication or external completion. Completion notifications are
-retained only for an outstanding accepted URL ID on that connection; unknown,
+retained only for a known outstanding URL ID on that connection; unknown,
 declined, cancelled and duplicate IDs cannot complete another interaction.
 Interactive terminal authentication remains a separate host-owned journey.
 
