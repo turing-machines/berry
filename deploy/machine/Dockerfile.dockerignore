@@ -11,7 +11,7 @@
 !composition/**
 !assemblies/**
 !clients/ui-kit/**
-!cloud/client/**
+!vendor/berry-cloud-client-0.1.0.tgz
 **/.git
 **/.env*
 **/node_modules
