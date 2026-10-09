@@ -19,7 +19,8 @@ const pause = (signal: AbortSignal, milliseconds: number) => new Promise<void>((
 
 export class ApiError extends Error {
   readonly status: number
-  constructor(status: number, message: string) { super(message); this.status = status }
+  readonly retryAfterMs: number | undefined
+  constructor(status: number, message: string, retryAfterMs?: number) { super(message); this.status = status; this.retryAfterMs = retryAfterMs }
 }
 
 export class TransportError extends Error {
@@ -111,7 +112,9 @@ export class Api {
     if (!response.ok) {
       let message = `Machine request failed (${response.status})`
       try { const value = await response.json(); if (typeof value.error === 'string') message = value.error } catch { /* Keep the HTTP status when a host returns no JSON. */ }
-      throw new ApiError(response.status, message)
+      const retryAfter = response.headers.get('retry-after')
+      const until = retryAfter === null ? NaN : /^\d+$/.test(retryAfter) ? Date.now() + Number(retryAfter) * 1000 : Date.parse(retryAfter)
+      throw new ApiError(response.status, message, Number.isFinite(until) ? Math.max(0, until - Date.now()) : undefined)
     }
     return response
   }
@@ -131,8 +134,12 @@ export class Api {
       } catch (error) {
         allowance.throwIfAborted()
         if (body !== undefined || attempt >= 2 || !(error instanceof TransportError
-          || error instanceof ApiError && [502, 503, 504].includes(error.status))) throw error
-        await pause(allowance, 200 * (attempt + 1))
+          || error instanceof ApiError && [429, 502, 503, 504].includes(error.status))) throw error
+        // Account capacity can refuse a burst of independent shell reads. Keep
+        // writes single-attempt and let a long server delay return to the user.
+        if (error instanceof ApiError && (error.retryAfterMs ?? 0) >= 30_000) throw error
+        const backoff = error instanceof ApiError && error.status === 429 ? 1000 * (attempt + 1) + Math.random() * 500 : 200 * (attempt + 1)
+        await pause(allowance, Math.max(backoff, error instanceof ApiError ? error.retryAfterMs ?? 0 : 0))
       }
     }
   }

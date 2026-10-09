@@ -22,13 +22,16 @@ export class Workspace {
   readonly #disk: WorkspaceDisk | undefined
   #writes: Promise<unknown> = Promise.resolve()
 
-  constructor(root: string, capacityMB?: number) {
+  constructor(root: string, capacityMB?: number, identity?: string) {
+    if (identity !== undefined && (identity.length !== 71 || !/^sha256:[a-f0-9]{64}$/.test(identity))) throw new Error('Workspace identity must be an explicit host scope digest')
     this.root = realpathSync(root)
     const stat = statSync(this.root)
     if (!stat.isDirectory()) throw new Error('Workspace must be an existing directory')
     this.#identity = `${stat.dev}:${stat.ino}`
     this.#disk = capacityMB === undefined ? undefined : new WorkspaceDisk(this.root, capacityMB)
-    this.version = digest(encode({ implementation: 1, root: this.root, identity: this.#identity, maxBytes: this.maxBytes,
+    // Virtual filesystem inode numbers can change across sandbox openings. A
+    // storage owner may supply a stable scope; live path checks still use stat.
+    this.version = digest(encode({ implementation: 1, root: this.root, identity: identity ?? this.#identity, maxBytes: this.maxBytes,
       maxTextBytes: this.maxTextBytes, paths: ['relative', 'absolute'], ...(this.#disk ? {capacityBytes: this.#disk.bytes} : {}) }))
   }
 

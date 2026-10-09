@@ -38,6 +38,7 @@ export class DesktopSession {
   #runtime: DesktopRuntime
   readonly #redactor: Redactor
   #application: ElectronApplication | undefined
+  #process: ReturnType<ElectronApplication['process']> | undefined
   #page: Page | undefined
   #api: Api | undefined
   #accountedApi: Api | undefined
@@ -147,6 +148,13 @@ export class DesktopSession {
         LOCALAPPDATA: join(this.profile, 'local'), BERRY_SERVER_PORT: '0', ...(this.#hostConfiguration ? {BERRY_HOST_CONFIG: this.#hostConfiguration} : {}),
         ...(assembly ? {BERRY_MACHINE_CONFIG: assembly, BERRY_BUDGET_USD: explicit?.budgetUSD ?? evaluation!.budgetUSD} : {})}, timeout: Math.min(60000, this.deadline - Date.now())})
     this.#launches++
+    // Playwright removes its application dispatcher after an external close.
+    // Retain the original child handle while it is live, including its exit.
+    const launchedProcess = this.#process = this.app.process(), launch = this.#launches
+    launchedProcess.once('exit', (code, signal) => {
+      if (this.#process === launchedProcess) this.#diagnose({type: 'desktop-process-exit', at: Date.now(),
+        launch, pid: launchedProcess.pid, code, signal})
+    })
     // Guest dialogs belong to Berry's browser owner. An observer must not dismiss them.
     this.app.context().on('dialog', () => {})
     const add = (value: unknown) => this.#diagnose(value)
@@ -157,7 +165,7 @@ export class DesktopSession {
     // A trial owns one renderer origin across restarts, just like the installed
     // desktop. Changing it would select a different browser storage partition.
     this.#clientPort = Number(new URL(this.page.url()).port)
-    await this.evidence.json(`launch/${this.#launches}`, {at: Date.now(), url: this.page.url(), profile: this.profile, pid: this.app.process().pid,
+    await this.evidence.json(`launch/${this.#launches}`, {at: Date.now(), url: this.page.url(), profile: this.profile, pid: launchedProcess.pid,
       artifact: this.#runtime.identity, ...(this.#config.nativeHome ? {nativeHome: home} : {}), ...(options.audio ? {capture: options.audio} : {})})
   }
   #observe(page: Page, add: (value: unknown) => void) {
@@ -223,11 +231,13 @@ export class DesktopSession {
     await this.#usageObservation?.close(); this.#usageObservation = undefined
     let usage = this.#accountedApi && this.#config.executionProfile ? await this.#accountedApi.resource('usage', AbortSignal.timeout(5000)).catch(() => undefined) : undefined
     const app = this.#application; this.#application = undefined; this.#page = undefined
+    const closedProcess = this.#process; this.#process = undefined
     if (app) {
-      const pid = app.process().pid
+      const pid = closedProcess?.pid
       await this.evidence.json(`close/${this.#launches}`, {at: Date.now(), pid, machineUrl: this.#api?.url})
-      await app.close()
-      await this.evidence.json(`closed/${this.#launches}`, {at: Date.now(), pid})
+      if (!closedProcess || closedProcess.exitCode === null && closedProcess.signalCode === null) await app.close()
+      await this.evidence.json(`closed/${this.#launches}`, {at: Date.now(), pid,
+        code: closedProcess?.exitCode ?? null, signal: closedProcess?.signalCode ?? null})
     }
     if (usage && app) usage = await closedUsage(join(this.profile, 'machine/machine.sqlite'), (usage as {since: number}).since, this.#config.executionProfile!.budgetUSD)
     if (usage) await writeJson(join(this.#config.directory, 'usage.json'), {at: new Date().toISOString(), finalized: true, usage})

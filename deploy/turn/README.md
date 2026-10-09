@@ -379,3 +379,112 @@ same fields to `webrtc-playout-windows`, with `ffmpeg` and `stream: true`, for
 independent received-waveform grading. Supply `BERRY_TURN_TEST_ISSUER` only through
 the protected evaluation environment. A shorter successful profile never replaces
 the requested duration gate or the retained earlier failures.
+
+## Account-funded desktop acceptance handoff
+
+The Cloud-first path uses the account's managed TURN service. Its issuer stays
+in Cloud custody; the application receives only the original bounded native and
+client ICE configuration. Do not provision a user's personal issuer to make this
+test pass. The private Cloud repository owns supplier policies, finite company
+spend authorizations, customer offers and invoice evidence; this relay job must
+not generate financial approvals or recycle unresolved supplier holds.
+
+The user explicitly deferred Google Billing Export setup on 2026-10-09.
+Continue independent relay and client acceptance without requesting that setup
+again. The existing finite company reserve still covers unresolved liabilities;
+the deferral does not authorize releasing holds or automatic replenishment.
+
+The Cloud runner provides `node scripts/test.ts --gemini-call-desktop` and the
+separate `--gemini-call-desktop-duration`. Both use isolated PostgreSQL, actual
+account registration/verification and a controlled upstream, with one admitted
+model use and relay issuance. Duration mode admits thirty minutes and requires
+its explicit `desktop.duration` marker. Supply the reviewed private relay input
+file through `BERRY_CLOUD_GEMINI_CALL_INPUT` and the existing protected issuer
+through `BERRY_CLOUD_TURN_ISSUER`. Provider API keys are unnecessary. The runner
+returns paths to a readiness document and separate private observer credential
+files; retain these within the job's private directory.
+
+The CI launcher acquires the exclusive Windows desktop lease before starting
+the fixture, reads its credentials privately into the evaluator's
+`BERRY_CLOUD_ENROLLMENT_KEY` and `BERRY_CLOUD_ACCEPTANCE_PASSWORD`, and invokes
+the corresponding scenario through `runExperiment` with its prepared runtime.
+For manual operation with an already ready fixture and no parent-held desktop
+lease, the equivalent CLI entries acquire their own lease:
+
+```sh
+node scripts/eval.ts run evals/scenarios/cloud-call-windows.ts \
+  --input /private/ready.json --desktop /built/win-unpacked \
+  --windows-node /qualified/node.exe
+node scripts/eval.ts run evals/scenarios/cloud-call-duration-windows.ts \
+  --input /private/ready.json --desktop /built/win-unpacked \
+  --windows-node /qualified/node.exe
+```
+
+Use a distinct fixture and private profile for each invocation, never both
+commands against the same single-use account. The ordinary evaluator also owns
+a Windows lease; a launcher reserving it before fixture creation passes its
+prepared runtime through the existing `runExperiment` API rather than acquiring
+the same lease twice. Do not start an expiring fixture while waiting behind an
+unrelated desktop job. Observer credentials are excluded from the application
+environment. Signup, model selection, exact agent access review, initial Home
+opening, Start and Connect audio occur through the shipped client.
+
+Preserve the source snapshot, distribution manifest, sealed evidence, original
+assessment, worker exit receipt, final Cloud accounting and private SQL dump.
+Keep the fixture alive until collection completes, then stop only its own
+process with SIGTERM and join shutdown. A lost report is not a failed TURN
+diagnosis; offline reassessment cannot dispatch media or replace original facts.
+The Cloud test supervisor records this explicit SIGTERM as exit 1. Preserve that
+status alongside the fixture's `closed.json`, zero active owners and private SQL
+dump; neither a supervisor exit code nor a call result alone proves cleanup.
+The test window is labeled `Berry — automated call test`. Closing it interrupts
+the witness. The evaluator keeps the original Electron child handle after an
+external close; `desktop-close-windows` exercises this cleanup independently of
+media. The call journey saves its final panel and network/event observations
+before screenshot capture and reload. Missing observations remain explicit gaps.
+The duration grader requires contiguous retained input, advancing nominated
+public relay RTP, the bounded connection event trace and joined release. It
+keeps customer debit separate from the unresolved supplier reserve.
+
+On 2026-10-09 the packaged signup/short-call path passed on Windows manifest
+`39abd852d4c79216f79af32c49b0e51ff0c9c663f75bdc99b6f7bd620b122e54`.
+The original grader counted a propagated parent Step result as a second model;
+its corrected Tool-only assessment passed on the same sealed evidence, and
+15 corrupted proofs refused without another dispatch. The separate TCP/TLS
+duration trial retained five browser interruptions and ended after 135.01
+seconds of input when the existing five-second recovery allowance expired.
+It charged 15 confirmed controlled tokens once and preserved the entire company
+reserve. This is not thirty-minute acceptance or proof of clean physical sound.
+The separate UDP comparison on the same VPN route ended after 1,231.87 seconds
+of input. A 0.24-second browser disconnection recovered on the original peer;
+later caller closure occurred while the last sampled peer remained connected.
+The retained evidence does not identify that final client-side trigger. Both
+directions reported packet loss and concealment. The original model and relay
+owners joined, with one 15-token charge and the full reserve still held. Neither
+transport qualified thirty minutes. The evaluator now captures the final audio
+panel and screenshot before reload; it cannot reconstruct the earlier missing
+message. Never lengthen the recovery deadline, silently alter the VPN, or turn a
+short pass into a long-call claim.
+
+The labeled UDP retry retained a concrete terminal observation after 981.16
+seconds of input: browser ICE became `disconnected`, followed by peer
+`connectionState: failed`. Two earlier interruptions recovered on the original
+peer in 2.23 and 3.39 seconds. Final closure did not wait for the five-second
+allowance to expire. This establishes the client's transport failure, not its
+underlying cause or an observed `iceConnectionState: failed`. The complete
+32-entry evidence set has no collection gaps; panel, event trace, History and
+joined cleanup are retained as `berry-eval-cD05Ux/trials/001`, indexed in
+`artifacts/evaluations/cloud-funded-2026-10-09/desktop-duration-followup-9.json`.
+One model operation, one relay issuance, one 15-token charge and the full held
+reserve remain original. The fixture and its database container closed and the
+Windows lease was released. The separately user-interrupted preceding trial
+remains partial/error evidence and is not classified as a transport failure.
+Do not repeat the same duration trial to seek a passing sample. Qualification
+needs a discriminating network observation or an independent route before a
+new thirty-minute attempt; the only currently available route is unchanged.
+
+Full platform checks and actual-provider/invoice gates remain recorded in
+[Capability composition](../../docs/CAPABILITY_COMPOSITION.md#packaged-account-setup-and-operator-preflight-2026-10-09).
+Cloud's `docs/DELIVERY.md`, `docs/SUPPLIER_COSTS.md` and `docs/GEMINI_BILLING.md`
+own the corresponding private deployment and financial steps. None of these
+acceptance commands publishes a production catalog or constitutes a release.

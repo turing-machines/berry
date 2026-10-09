@@ -2,10 +2,17 @@ import assert from 'node:assert/strict'
 import {setTimeout as delay} from 'node:timers/promises'
 import type {DesktopSession} from '../windows/session.ts'
 import {allAgents} from '../../tests/fixtures/client-navigation.ts'
+import {installRTCDiagnostics} from './rtc-diagnostics.ts'
 
 export default async function run(session: DesktopSession, input: {origin: string; enrollmentId: string; desktop: {email: string; mode: 'signup'}; duration: boolean}) {
   await session.close()
   await session.launch(undefined, {credentials: false, audio: 'synthetic'})
+  await session.app.evaluate(({BrowserWindow}) => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      window.on('page-title-updated', (event: {preventDefault(): void}) => event.preventDefault())
+      window.setTitle('Berry — automated call test')
+    }
+  })
   await session.connectLocal(false)
   const {page, expect} = session
   const applicationCredentialsAbsent = await session.app.evaluate(() => ['BERRY_CLOUD_ENROLLMENT_KEY', 'BERRY_CLOUD_ACCEPTANCE_PASSWORD',
@@ -68,6 +75,7 @@ export default async function run(session: DesktopSession, input: {origin: strin
   await session.evidence.save('home-ready.png', await page.screenshot(), 'image/png')
   await review('Voice Call')
   const before = await session.api.instances(session.signal)
+  await page.evaluate(installRTCDiagnostics)
   await page.evaluate(() => {
     const audio = new AudioContext({sampleRate: 48000}), oscillator = audio.createOscillator(), gain = audio.createGain()
     oscillator.frequency.value = 440; gain.gain.value = 0.05
@@ -114,6 +122,7 @@ export default async function run(session: DesktopSession, input: {origin: strin
     const value = (window as any).cloudCallEvidence, peer = value.peers.at(-1) as RTCPeerConnection | undefined
     let received = 0, lost = 0, concealed = 0, selected: unknown = null
     if (peer) {
+      await (window as any).rtcDiagnostics.snapshot(peer, 'periodic')
       const stats = await peer.getStats()
       stats.forEach(report => {
         if (report.type === 'inbound-rtp') {
@@ -131,6 +140,7 @@ export default async function run(session: DesktopSession, input: {origin: strin
       elapsed: performance.now(), rms: Math.sqrt(value.energy), peak: value.peak,
       sampleRate: value.audio.sampleRate, ticks: value.ticks}
   })
+  const audioPanel = () => page.getByTestId('audio-panel').allTextContents()
   await allAgents(page)
   await page.getByRole('button', {name: 'Start Voice Call', exact: true}).click()
   await expect(page.getByRole('button', {name: 'Connect audio', exact: true})).toBeVisible()
@@ -150,23 +160,29 @@ export default async function run(session: DesktopSession, input: {origin: strin
       && (record.content as any).event?.type === 'response' && (record.content as any).event.complete))
   await expect.poll(async () => (await observe()).rms, {timeout: 15000}).toBeGreaterThan(0.005)
   const connected = await observe()
-  const network = [{at: Date.now(), ...connected, peak: undefined}]
+  const network = [{at: Date.now(), ...connected, peak: undefined, panel: await audioPanel()}]
   await session.evidence.save('connected.png', await page.screenshot(), 'image/png')
   if (input.duration) {
     while ((await executions()).some(value => value.outcome === null)) {
       await delay(15000, undefined, {signal: session.signal})
       const current = await observe()
-      if (current.peer !== 'closed') network.push({at: Date.now(), ...current, peak: undefined})
+      if (current.peer !== 'closed') network.push({at: Date.now(), ...current, peak: undefined, panel: await audioPanel()})
       assert.ok(network.length <= 130, 'The observation cannot extend the original thirty-minute call')
     }
   } else await page.getByRole('button', {name: 'End audio', exact: true}).click()
   await expect.poll(async () => (await observe()).peer).toBe('closed')
   const final = await session.wait(executions, values => values.every(value => value.outcome !== null))
   const ended = await observe(), usage = await session.api.resource('usage', session.signal)
+  // Preserve the client's own close explanation before inert reload replaces
+  // the view. A connected final RTP sample does not identify who ended audio.
+  const endedPanel = await audioPanel()
   const events = await page.evaluate(() => {
     const value = (window as any).cloudCallEvidence
     return {items: value.events, overflow: value.eventOverflow}
   })
+  await session.evidence.json('rtc-diagnostics', await page.evaluate(() => (window as any).rtcDiagnostics.read()))
+  await session.evidence.json('audio-closed', {connected, ended, panel: endedPanel, network, events})
+  await session.evidence.save('ended.png', await page.screenshot(), 'image/png')
   await page.evaluate(async () => {
     const value = (window as any).cloudCallEvidence
     clearInterval(value.timer); value.oscillator.stop(); await value.audio.close()
@@ -177,5 +193,5 @@ export default async function run(session: DesktopSession, input: {origin: strin
   assert.deepEqual((await executions()).map(value => value.id), final.map(value => value.id))
   await session.evidence.json('result', {signup: true, verification: true, homeEditable: true, applicationCredentialsAbsent, reviewed, account: {
     origin: account.origin, accountId: account.accountId, machineId: account.machineId, enrollmentId: account.enrollmentId},
-    root, home, duration: input.duration, connected, ended, network, events, executions: final, usage, reload: true})
+    root, home, duration: input.duration, connected, ended, endedPanel, network, events, executions: final, usage, reload: true})
 }
