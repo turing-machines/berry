@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import type {DesktopSession} from '../windows/session.ts'
 import {allAgents, history} from '../../tests/fixtures/client-navigation.ts'
 import {readHarnesses} from '../../server/harnesses.ts'
+import type {Call} from '../../machine/control/call.ts'
 
 export default async function run(session: DesktopSession, input: {candidates: {title: string; location: string; executable: string}[]}) {
   assert.ok(Array.isArray(input.candidates) && input.candidates.length > 0 && input.candidates.length <= 8)
@@ -28,12 +29,18 @@ export default async function run(session: DesktopSession, input: {candidates: {
       return agent
     }
     const agent = await add(), first = agent.instanceId!
+    const preparation = (await session.api.preparations(session.signal)).find(item => item.root === agent.selection?.preparation)!
+    const binding = preparation.installation.connections?.['acp.session']
+    assert.ok(binding)
+    await session.wait(async () => (await session.api.history(first, session.signal)).records.filter(record => record.direction === 'output'
+      && (record.content as {type?:string})?.type === 'conversation.settings').at(-1)?.content as {revision?:string; attachments?:string[]} | undefined,
+    settings => !!settings?.revision && !settings.attachments?.includes('audio'))
     const picker = session.page.waitForEvent('filechooser')
     await session.page.getByRole('button', {name: 'Attach files', exact: true}).click()
-    await (await picker).setFiles({name: 'retained-note.txt', mimeType: 'text/plain', buffer: Buffer.from('Retain this original attachment through removal')})
+    await (await picker).setFiles({name: 'retained-note.wav', mimeType: 'audio/wav', buffer: Buffer.from('Retain this unsupported attachment through removal')})
     await session.page.getByRole('textbox', {name: 'Message', exact: true}).fill('Retain this original message without native dispatch')
     await session.page.getByRole('button', {name: 'Send', exact: true}).click()
-    await session.expect(session.page.getByText('This harness connection accepts text only. No attachment or prompt was sent.', {exact: true})).toBeVisible({timeout: 15000})
+    await session.expect(session.page.getByText('This agent does not accept audio attachments. Nothing was sent.', {exact: true})).toBeVisible({timeout: 30000})
     const original = (await session.api.history(first, session.signal)).records
     assert.ok(original.length >= 2)
     await session.page.getByRole('textbox', {name: 'Message', exact: true}).fill('Original retained draft ' + index)
@@ -65,7 +72,11 @@ export default async function run(session: DesktopSession, input: {candidates: {
       await session.expect(session.page.getByRole('textbox', {name: 'Message', exact: true}))
         .toHaveValue((instance.id === first ? 'Original retained draft ' : 'Separate retained draft ') + index)
       const execution = await session.api.inspect(instance.executionId, session.signal)
-      assert.equal(execution.calls.filter(call => call.target?.id.endsWith('.prompt')).length, 0)
+      const calls: readonly Call[] = execution.calls.filter(item => item.target?.id === binding)
+      for (const nativeCall of calls) {
+        const request = await session.api.value(nativeCall.args!, session.signal) as {operation?:string}
+        if (request.operation === 'prompt') assert.equal((nativeCall.outcome?.content as {status?:string})?.status, 'refused')
+      }
     }
     results.push({candidate: selected, first, second: second.id, restored: restored.instanceId,
       historyRetained: true, draftsRetained: true, nativeDispatches: 0})

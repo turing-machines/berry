@@ -76,8 +76,12 @@ assets inside the isolated trial and retains original History and screenshots.
 This controlled witness neither replaces `acp-conversation`'s packaged Windows
 journey nor qualifies native Codex/Claude, macOS or native mobile behavior.
 
-`harness-native` explicitly borrows an observed Codex or Claude Code executable
-and its own native sign-in for two finite text turns across Berry reconstruction.
+`harness-native` version 2 explicitly borrows an observed Codex or Claude Code
+executable and its own native sign-in. A normally prepared conversation grants
+only one additional Berry Tool, `read_text_file`. The native runtime must call it
+through scoped MCP to obtain a random file marker, then recall that marker after
+Berry reconstruction without another Tool call. Segmented replies remain ordered.
+Only a once permission naming that exact read and fixture may be answered.
 Input names `profile`, `executable` and `nativeHome`. The API isolation resource
 mounts only the selected runtime locations and its native profile; it does not
 copy credential contents or expose the whole home. Host API credentials are
@@ -97,13 +101,16 @@ retained; no prompt is retried after uncertain native completion.
 
 `harness-workflows` selects one exact discovered `title`, `location` and
 `executable`. The live packaged-client journey independently checks UTF-8 file
-effects, continuation and drafts after restart, attachment refusal before native
-dispatch, an actual delayed command stopped through the client, and refusal to
+effects, continuation and drafts after restart, declared attachment support, an
+actual delayed command stopped through the client, and refusal to
 enter the same native session after an unconfirmed cancellation. Only active
 one-operation permissions whose full description contains the isolated fixture
 scope may be accepted. Native protocol records remain in the full History;
 JSON checkpoints retain references and effect observations, avoiding a second
-copy of provider authentication metadata.
+copy of provider authentication metadata. Version 2 checks the exact selected ACP
+binding and separates metadata inspection from prompts. A supported text attachment
+contains an independently chosen marker; an unsupported audio attachment must be
+refused before inference. Native response segments are collected through turn idle.
 
 For a Windows native-account witness, the operator may explicitly provide
 `nativeHome` as an absolute Windows account directory. `DesktopDriver` carries
@@ -117,7 +124,9 @@ the ordinary isolated home. WSL native homes belong to their own host scope.
 `harness-lifecycle` takes `candidates` with those same exact installation fields
 and optional `nativeHome`. It checks independent conversations, original messages,
 attachment references and drafts through explicit launcher removal and re-add.
-It sends no native prompt. These lifecycle checks and controlled ACP permission
+Version 2 requires an observed profile without audio support and sends only an
+unsupported audio attachment, whose original outcome must be refused. Metadata
+inspection can launch the native process; inference is not admitted. These lifecycle checks and controlled ACP permission
 tests do not replace real native work, native authentication or update acceptance.
 
 `evals/scenarios/acp-conversation.ts` exercises the packaged Windows Conversation

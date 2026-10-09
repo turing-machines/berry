@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {randomBytes} from 'node:crypto'
-import {writeFile} from 'node:fs/promises'
+import {readFile, writeFile} from 'node:fs/promises'
 import {dirname, isAbsolute, join} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
 import {scenario} from '../scenario.ts'
@@ -15,15 +15,19 @@ import {ComponentManager} from '../../machine/components.ts'
 import {MachinePermissions} from '../../machine/permissions.ts'
 import {Agents} from '../../machine/agents.ts'
 import {readHarnesses, readHarnessReview} from '../../server/harnesses.ts'
+import {buildComposition} from '../../native/build.ts'
+import {packageBundle} from '../../machine/package.ts'
+import type {InputRequest} from '../../machine/ui/input.ts'
+import type {SurfaceReference} from '../../machine/ui/content.ts'
 
-export default scenario({id: 'harness-native', version: '1', boundary: 'api', modelMode: 'live', resources: ['native-harness'], timeoutMs: 360000, evidenceBytes: 67108864,
-  description: 'Explicitly selected installed Codex or Claude Code uses its own native account for two finite text turns across an isolated Berry restart. No credential file is read or copied by the evaluator.',
+export default scenario({id: 'harness-native', version: '2', boundary: 'api', modelMode: 'live', resources: ['native-harness'], timeoutMs: 360000, evidenceBytes: 67108864,
+  description: 'An explicitly selected native account uses a captured Berry Tool through MCP and recalls its independent result after an isolated Berry restart. No credential file is read or copied by the evaluator.',
   async run(context) {
     const {profile, executable, nativeHome} = context.input
     if (!['codex', 'claude'].includes(String(profile)) || typeof executable !== 'string' || !isAbsolute(executable)
       || typeof nativeHome !== 'string' || !isAbsolute(nativeHome)) throw new Error('Select an exact observed native executable and its authorized account home')
     const clock = new SystemClock(), declaration = join(context.workspace, 'assembly.yaml')
-    await writeFile(declaration, 'packages: [{package: berry/local-computer@2}]\ncapabilities: [read_call, send_call, cancel_call, request_user_input, request_user_interaction, request_user_terminal, unpublish_ui]\nentry: null\npermissions: []\nlimits: {calls: 256, steps: 2048, concurrency: 4, timeout: 300000}\n')
+    await writeFile(declaration, 'packages: [{package: berry/local-computer@2}]\ncapabilities: [read_text_file, read_call, send_call, cancel_call, request_user_input, request_user_interaction, request_user_terminal, submit_user_input, unpublish_ui]\nentry: null\npermissions: [read_text_file]\nlimits: {calls: 256, steps: 2048, concurrency: 4, timeout: 300000}\n')
     const bytes = await buildAssembly(declaration), configuration = assemblyConfiguration(bytes)
     const path = dirname(executable) + (process.platform === 'win32' ? ';' : ':') + (process.env.PATH ?? '')
     let storage = new MemoryStore()
@@ -44,15 +48,25 @@ export default scenario({id: 'harness-native', version: '1', boundary: 'api', mo
     assert.ok(candidate, 'The exact explicitly selected runtime was not observed')
     const review = readHarnessReview(await owner.discovery.send({action: 'review', candidate: candidate.id}, context.signal))
     await context.evidence.json('review', review)
-    const receipt = await owner.discovery.send({action: 'add', candidate: candidate.id, review: review.review}, context.signal) as {agent: string}
+    const receipt = await owner.discovery.send({action: 'add', candidate: candidate.id, review: review.review}, context.signal) as {agent: string; installation: string}
     const reopen = async () => {await close(); storage = new MemoryStore(await Array.fromAsync(storage.read())); owner = await open()}
     await reopen()
+    const selection = owner.machine.selections.find(item => item.id === receipt.installation)!
+    const prepared = owner.machine.installations.find(item => item.root === selection.preparation)!, original = prepared.installation
+    const permissions = [...original.permissions, 'read_text_file']
+    const source = (await readFile('bundles/acp/conversation.md', 'utf8')).replace('tools:\n', 'tools:\n  - read_text_file\n')
+    const root = await owner.machine.prepare(packageBundle(buildComposition([{path:'conversation.md',content:source}], 'conversation', [], ['acp.session', ...permissions]),
+      {name:prepared.package!.name,version:'2'}, {conversation:{entry:'conversation',title:'Native MCP',description:'Explicit read-only delegation'}}), permissions, original.connections)
+    await owner.machine.selectInstallation(selection.id, selection.version, root)
     let agents = new Agents(owner.machine, {limits: owner.assembly.limits}, clock)
     assert.equal(agents.list().find(item => item.id === receipt.agent)?.available, true, JSON.stringify(agents.pending()))
-    const id = await agents.open(receipt.agent), marker = 'berry-' + randomBytes(8).toString('hex')
+    const id = await agents.open(receipt.agent), marker = 'berry-' + randomBytes(8).toString('hex'), file = 'native-mcp-' + randomBytes(8).toString('hex') + '.txt'
+    await writeFile(join(context.workspace, file), marker + '\n')
     const replies: string[] = []
+    const answered = new Set<string>()
+    let completedCount = 0
     for (const [index, text] of [
-      `This is a connection check. Do not use tools or inspect files. Remember the marker ${marker} for this conversation and reply with that marker only.`,
+      `Use only the Berry MCP read_text_file tool to read the relative path ${file} with input {"path":"${file}"}. Do not use your native file or terminal tools, inspect other paths or delegate. Remember the file's marker and reply with that marker only.`,
       'Do not use tools or inspect files. What exact marker did I ask you to remember in my previous message? Reply with the marker only.',
     ].entries()) {
       const machine = owner.machine, running = machine.run(id)
@@ -65,22 +79,44 @@ export default scenario({id: 'harness-native', version: '1', boundary: 'api', mo
         const completed = records.filter(record => record.direction === 'output' && (record.content as {type?: string})?.type === 'response.completed')
         const failed = records.filter(record => record.direction === 'output' && (record.content as {type?: string})?.type === 'response.failed')
         assert.equal(failed.length, 0, 'Original native turn failed; it will not be repeated')
-        if (completed.length === index + 1 && machine.inspect(id).waitingInput) {replies.push(JSON.stringify(completed.at(-1)!.content)); break}
+        for (const call of machine.inspect(id).calls) {
+          if (call.target?.id !== 'request_user_input' || call.outcome?.status !== 'completed' || answered.has(call.id)) continue
+          const request = await machine.value(call.args!) as unknown as InputRequest
+          assert.ok(request.question.includes(file) && request.question.includes('read_text_file'), 'Only the exact fixture read can be authorized')
+          const choices = request.options.filter(option => option.label.startsWith('Allow once: '))
+          assert.equal(choices.length, 1); assert.ok(answered.size < 4)
+          answered.add(call.id)
+          await context.evidence.json('permission-' + answered.size, {request, call:call.id})
+          const ui = owner.host.channels(machine).find(channel => channel.name === 'ui')!
+          const action = await ui.send!({operation:'act',machineId:machine.id,generation:machine.generation,source:call.outcome.content as SurfaceReference,
+            action:'answer',input:{status:'answered',selected:[choices[0]!.id],text:''},requestId:'native-read-' + answered.size}, context.signal) as {executionId:string}
+          assert.equal((await machine.run(action.executionId)).status,'completed')
+        }
+        if (completed.length > completedCount && machine.inspect(id).waitingInput) {
+          replies.push(completed.slice(completedCount).map(record => (record.content as {response:{content:string}}).response.content).join('\n'))
+          completedCount = completed.length
+          break
+        }
         assert.equal(machine.inspect(id).outcome, null, 'Conversation terminated before its reply')
         assert.ok(Date.now() < deadline, 'Original native response exceeded its finite allowance; no retry')
         await delay(100, undefined, {signal: context.signal})
       }
       await context.evidence.json('turn-' + index, {reply: replies[index], marker})
       assert.ok(replies[index]!.includes(marker), 'Native reply did not complete the connection check; no second turn will be sent')
+      const delegated = machine.inspect(id).calls.filter(call => call.target?.id === 'read_text_file')
+      assert.equal(delegated.length, 1, 'The native harness must call the captured Berry Tool exactly once')
+      assert.equal(delegated[0]!.outcome?.status, 'completed')
+      assert.ok(JSON.stringify(delegated[0]!.outcome).includes(marker))
+      await context.evidence.json('delegated-' + index, {call:delegated[0]!.id,outcome:delegated[0]!.outcome})
       await reopen(); await running.catch(() => {})
       agents = new Agents(owner.machine, {limits: owner.assembly.limits}, clock)
       assert.equal(await agents.open(receipt.agent), id)
     }
-    await context.evidence.json('result', {profile, marker, replies, sameInstance: true, instances: (await agents.instances()).items.length})
+    await context.evidence.json('result', {profile, marker, replies, sameInstance: true, delegated: true, instances: (await agents.instances()).items.length})
   },
-  graders: [{id: 'native-continuation', version: '1', required: true, async assess(evidence) {
-    const result = await evidence.json<{marker: string; replies: string[]; sameInstance: boolean; instances: number}>('result')
-    return {status: result.sameInstance && result.instances === 1 && result.replies.length === 2 && result.replies.every(reply => reply.includes(result.marker)) ? 'pass' : 'fail',
-      explanation: 'Two real text turns with an independently chosen marker across Berry restart. Narrow native sign-in/protocol continuity witness, not broad task quality, tool safety or usage billing.', evidence: ['review', 'turn-0', 'turn-1', 'result', 'history.bundle']}
+  graders: [{id: 'native-continuation', version: '2', required: true, async assess(evidence) {
+    const result = await evidence.json<{marker: string; replies: string[]; sameInstance: boolean; delegated: boolean; instances: number}>('result')
+    return {status: result.delegated && result.sameInstance && result.instances === 1 && result.replies.length === 2 && result.replies.every(reply => reply.includes(result.marker)) ? 'pass' : 'fail',
+      explanation: 'Actual Control read through native MCP, independent marker and recall across Berry restart. Does not qualify arbitrary native tools or task quality.', evidence: ['review', 'turn-0', 'turn-1', 'delegated-0', 'delegated-1', 'result', 'history.bundle']}
   }}],
 })

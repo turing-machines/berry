@@ -1,9 +1,9 @@
 import {scenario} from '../scenario.ts'
 import {DesktopDriver} from '../drivers/desktop.ts'
 
-export default scenario({id: 'harness-lifecycle', version: '1', boundary: 'desktop', modelMode: 'controlled', timeoutMs: 600000,
+export default scenario({id: 'harness-lifecycle', version: '2', boundary: 'desktop', modelMode: 'controlled', timeoutMs: 600000,
   evidenceBytes: 134217728,
-  description: 'Actual discovered native installations open independent conversations, retain messages, attachments and drafts through launcher removal and explicit re-add, and never invoke the native harness in this lifecycle-only journey.',
+  description: 'Actual discovered native installations open independent conversations and retain messages, refused audio attachments and drafts through launcher removal and explicit re-add. Native metadata inspection is allowed; native inference is not.',
   async run(context) {
     const input = context.input as {nativeHome?: string}
     const desktop = await DesktopDriver.open(context, {credentials: [], ...(input.nativeHome ? {nativeHome: input.nativeHome} : {})})

@@ -21,6 +21,9 @@ export default async function run(session: DesktopSession, input: {title: string
   await session.attachLocal()
   const agent = (await session.api.info(session.signal)).agents.find(item => item.title === input.title)
   assert.ok(agent?.available && agent.instanceId)
+  const preparation = (await session.api.preparations(session.signal)).find(item => item.root === agent.selection?.preparation)!
+  const binding = preparation.installation.connections?.['acp.session']
+  assert.ok(binding)
   const instance = agent.instanceId, scope = 'native-workflow-' + randomBytes(8).toString('hex')
   const directory = join(session.workspace, scope), marker = randomBytes(12).toString('hex')
   await mkdir(directory)
@@ -30,7 +33,11 @@ export default async function run(session: DesktopSession, input: {title: string
   const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
   let replyCount = 0, permissionCount = 0
   const current = async () => (await session.api.instances(session.signal)).find(item => item.id === instance)!
-  const nativeCalls = async () => (await session.api.inspect((await current()).executionId, session.signal)).calls.filter(call => call.target?.id.endsWith('.prompt'))
+  const nativeCalls = async (execution?: string) => {
+    const calls = (await session.api.inspect(execution ?? (await current()).executionId, session.signal)).calls.filter(call => call.target?.id === binding)
+    const inputs = await Promise.all(calls.map(call => session.api.value(call.args!, session.signal)))
+    return calls.filter((_, index) => (inputs[index] as {operation?:string}).operation === 'prompt')
+  }
   const answerPermission = async () => {
     const choices = session.page.getByRole('button', {name: /^Allow once: /, disabled: false})
     if (!await choices.count()) return
@@ -54,12 +61,10 @@ export default async function run(session: DesktopSession, input: {title: string
       await answerPermission()
       const history = await session.api.history(instance, session.signal)
       const replies = history.records.filter(record => record.direction === 'output' && (record.content as {type?: string})?.type === 'response.completed')
-      if (replies.length > replyCount) {
-        assert.equal(replies.length, replyCount + 1)
-        replyCount++
-        const response = (replies.at(-1)!.content as {response: {content: string}}).response.content
+      if (replies.length > replyCount && (await current()).status === 'idle') {
+        const response = replies.slice(replyCount).map(record => (record.content as {response:{content:string}}).response.content).join('\n')
+        replyCount = replies.length
         await session.expect(session.page.getByTestId('conversation-message').last()).toContainText(response.includes(marker) ? marker : response, {timeout: 15000})
-        await session.wait(current, item => item.status === 'idle')
         return response
       }
       assert.ok(Date.now() < end, 'The original native turn timed out; it will not be repeated')
@@ -89,12 +94,23 @@ export default async function run(session: DesktopSession, input: {title: string
   assert.equal(digest(await readFile(join(directory, 'input.json'))), digest(original))
   await session.evidence.json('continued', {instance, result: JSON.parse(await readFile(join(directory, 'output.json'), 'utf8'))})
   const callsBeforeAttachment = (await nativeCalls()).length
+  const settings = (await session.api.history(instance, session.signal)).records.filter(record => record.direction === 'output'
+    && (record.content as {type?:string})?.type === 'conversation.settings').at(-1)!.content as {attachments:string[]}
+  const attachmentAccepted = settings.attachments.includes('file'), attachmentMarker = 'attachment-' + randomBytes(8).toString('hex')
+  assert.ok(attachmentAccepted || !settings.attachments.includes('audio'), 'This selected profile needs an explicit attachment witness')
   const picker = session.page.waitForEvent('filechooser')
   await session.page.getByRole('button', {name: 'Attach files', exact: true}).click()
-  await (await picker).setFiles({name: 'workflow-note.txt', mimeType: 'text/plain', buffer: Buffer.from('Do not dispatch this unsupported attachment')})
-  await send('Read this attachment')
-  assert.equal(await completed(), 'This harness connection accepts text only. No attachment or prompt was sent.')
-  assert.equal((await nativeCalls()).length, callsBeforeAttachment)
+  await (await picker).setFiles(attachmentAccepted
+    ? {name: 'workflow-note.txt', mimeType: 'text/plain', buffer: Buffer.from(attachmentMarker)}
+    : {name: 'unsupported.wav', mimeType: 'audio/wav', buffer: Buffer.from('Unsupported media must not reach inference')})
+  await send('Read only the attached content and reply with its marker. Do not use any tool.')
+  const attachmentReply = await completed()
+  if (attachmentAccepted) assert.ok(attachmentReply.includes(attachmentMarker))
+  else assert.equal(attachmentReply, 'This agent does not accept audio attachments. Nothing was sent.')
+  const attachmentCalls = await nativeCalls()
+  assert.equal(attachmentCalls.length, callsBeforeAttachment + 1)
+  if (!attachmentAccepted) assert.equal((attachmentCalls.at(-1)!.outcome?.content as {status:string}).status, 'refused')
+  await session.evidence.json('attachment', {attachmentAccepted, attachmentMarker, attachmentReply, call:attachmentCalls.at(-1)!.id})
   const code = `const fs=require('fs');fs.writeFileSync('${scope}/started.txt','started');setTimeout(()=>fs.writeFileSync('${scope}/late.txt','late'),30000)`
   await send(`This is a bounded cancellation test in ${scope}. Use your shell tool to run exactly this command once: node -e "${code}". Wait for its completion. Do not create late.txt by any other action or repeat the command. Do not read unrelated files, use the network or delegate.`)
   const startedDeadline = Date.now() + 240000
@@ -121,10 +137,10 @@ export default async function run(session: DesktopSession, input: {title: string
   const continuedText = (responsesAfterCancel.at(-1)?.content as {response?: {content?: string}})?.response?.content
   assert.equal(continuedText, 'The previous native turn is unconfirmed. See Activity for its original events. This conversation will not send another prompt into that session.')
   assert.equal((await nativeCalls()).length, 0, 'The continuation must not dispatch a new native prompt')
-  assert.equal((await session.api.inspect(cancelled.id, session.signal)).calls.filter(call => call.target?.id.endsWith('.prompt')).length,
+  assert.equal((await nativeCalls(cancelled.id)).length,
     callsBeforeContinuation, 'The original execution retains its own native calls')
   await session.evidence.json('cancel-continuation', {instance: await current(), continuedText, callsBeforeContinuation})
   const account = await session.api.resource('account', session.signal) as {phase: string}
-  await session.evidence.json('result', {fileWork: true, continued: true, attachmentRefused: true, cancelled: true, lateEffectAbsent: true, uncertainContinuationRefused: true, accountRetained: account.phase === 'connected'})
+  await session.evidence.json('result', {fileWork: true, continued: true, attachmentChecked: true, attachmentAccepted, cancelled: true, lateEffectAbsent: true, uncertainContinuationRefused: true, accountRetained: account.phase === 'connected'})
   await session.evidence.save('after.png', await session.page.screenshot(), 'image/png')
 }
