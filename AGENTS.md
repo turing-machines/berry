@@ -1,5 +1,33 @@
 # AGENTS.md
 
+Resource access foundation (2026-10-10): configured MCP revision 3 adds explicit
+provider OAuth through managed Secrets and an ordinary component HostChannel/view.
+Revision 2 and existing selections remain exact. Pending exchange/refresh intent
+has its own nonce: reconstructed owners must not mistake another owner's CAS
+winner for their lost acknowledgment. Refresh retains a grant; reconnect creates
+a new one. Uncertain exchange requires explicit reconnect and never replays an
+MCP effect. Provider login grants no machine operations. Read the MCP README and
+Secrets contract before extending authorization or callback delivery.
+
+Cloud resource work is merged into submodule main at `6f9c5b1`, pinned by Berry
+`e1e3b208`. Existing Gateway/Journal/Ledger own zero/multiple-meter finite Tool
+profiles, explicitly qualified original acceptance recovery and bounded operation
+files. Public recovery and ProviderLookup remain read-only. Files are scoped to
+their original operation; upload/read cannot dispatch generation. Read Cloud's
+GATEWAY/PROVIDER_JOURNAL and its resource-foundation evidence before adding a
+supplier. No real vendor login, paid catalog publication or Cloud deployment was
+performed; concrete media and self-hosted integrations remain separate work.
+
+The packaged OAuth connection/restart/Reset/disconnect journey passed against a
+controlled provider. Artifact `af878c2aeb37e6fe58af463c5f1b3bf2d4abbedb3bd0d95fc53c931160044276`
+was delivered to `C:\Berry`; all 198 Targets, 28 models, four original instances,
+configuration, permissions, secret references and Usage were preserved. The
+browser handoff was followed by the isolated observer; real OS browser launch,
+provider login, hosted relay and mobile callbacks are not qualified. Later full
+Linux checks retain Node SIGSEGV and isolated-checkout setup failures; focused
+passing checks do not establish native-fault repair or a fully green suite. See
+`artifacts/resource-foundation-2026-10-10/verified.json` and original logs.
+
 Machine vocabulary and prompt correction (2026-10-09): Assistant, Agent Builder
 and Video Studio are agents, not applications. Application means classical
 software without an agentic component; a UI does not change that classification.
