@@ -1,14 +1,18 @@
 import assert from 'node:assert/strict'
 import {randomBytes} from 'node:crypto'
+import {join} from 'node:path'
+import {pathToFileURL} from 'node:url'
 import {setTimeout as delay} from 'node:timers/promises'
 import type {DesktopSession} from '../windows/session.ts'
 import {allAgents} from '../../tests/fixtures/client-navigation.ts'
-import {readHarnesses} from '../../server/harnesses.ts'
 import {address} from '../../machine/memory/value.ts'
 
-export default async function run(session:DesktopSession,input:{title:string;location:string;executable:string}) {
+export default async function run(session:DesktopSession,input:{title:string;location:string;executable:string;previous:string}) {
   assert.ok(['Codex','Claude Code'].includes(input.title))
   await session.connectLocal();await allAgents(session.page)
+  // Exercise the pinned predecessor with its own contract reader. Discovery
+  // fields added by the candidate are not requirements for an older client.
+  const {readHarnesses}=await import(pathToFileURL(join(input.previous,'resources/runtime/host/server/harnesses.ts')).href) as typeof import('../../server/harnesses.ts')
   const found=await session.wait(async()=>readHarnesses(await session.api.resource('harnesses',session.signal)),value=>!value.scanning)
   assert.ok(found.candidates.some(item=>item.title===input.title && item.location===input.location && item.path===input.executable))
   await session.page.getByRole('button',{name:`Add ${input.title} from ${input.location}`,exact:true}).click()

@@ -847,6 +847,52 @@ test('competing continuation cannot overlap the original native claim; cancellat
   assert.equal((await f.trace()).filter(event => event.type === 'cancel').length, 1)
 })
 
+test('closing delegated input on cancellation still delivers the original native cancel before teardown', linux, async t => {
+  const f = await fixture(t), controller = new AbortController(), channel = port(controller.signal)
+  const binding = f.resource.delegatedBinding
+  assert.ok('tool' in binding)
+  const own = f.computer.own.bind(f.computer)
+  t.mock.method(f.computer, 'own', async (...args: Parameters<typeof own>) => {
+    const process = await own(...args), write = process.write.bind(process)
+    process.write = async (text, end, signal) => {
+      if (text.includes('"method":"session/cancel"')) await delay(50)
+      return write(text, end, signal)
+    }
+    return process
+  })
+  const running = binding.tool.execute({operation:'prompt', content:'hanging', tools:[{
+    name:'echo', description:'An unused offered tool', input:{type:'object',properties:{},additionalProperties:false},
+  }]}, {id:'delegated-cancel',signal:controller.signal,port:channel.io})
+  void running.catch(() => {})
+  for (let i=0; i<500 && !(await f.trace()).some(event=>event.text==='hanging'); i++) await delay(10)
+  assert.ok((await f.trace()).some(event=>event.text==='hanging'))
+  controller.abort()
+  await running.catch(() => {}) // Cancellation can leave admission unconfirmed.
+  const trace=await f.trace()
+  assert.equal(trace.filter(event=>event.type==='cancel').length,1)
+  assert.equal(trace.filter(event=>event.type==='prompt').length,1)
+})
+
+test('scoped MCP launch diagnostics retain the failing stage and OS code without external text', linux, async t => {
+  const f=await fixture(t), signal=new AbortController().signal, binding=f.resource.delegatedBinding
+  assert.ok('tool' in binding)
+  const own=f.computer.own.bind(f.computer)
+  t.mock.method(f.computer,'own',async(...args:Parameters<typeof own>)=>{
+    if(args[0].endsWith(':mcp:1'))throw Object.assign(new Error('private-external-body-and-credential'),{code:'ENOENT'})
+    return own(...args)
+  })
+  await assert.rejects(binding.tool.execute({operation:'prompt',content:'Never dispatched',tools:[{
+    name:'echo',description:'An unused offered tool',input:{type:'object',properties:{},additionalProperties:false},
+  }]},{id:'mcp-launch-failure',signal,port:port(signal).io}),error=>{
+    const diagnostic=errorDiagnostic(error), cause=diagnostic.cause
+    assert.match(cause!.message,/ACP launch scoped MCP process:/)
+    assert.equal(cause!.code,'ENOENT')
+    assert.ok(!JSON.stringify(diagnostic).includes('private-external'))
+    return true
+  })
+  assert.equal((await f.trace()).filter(event=>event.type==='prompt').length,0)
+})
+
 for (const contract of ['text predecessor', 'session predecessor', 'interactive', 'connected'] as const) test(`ACP ${contract} conversation uses actual Control, UI permission actions and retained Agents across restart`, linux, async t => {
   const f = await fixture(t), code = new JavaScript(), runs: Promise<unknown>[] = []
   const permissions = [contract === 'text predecessor' ? 'acp.prompt' : contract === 'session predecessor' ? 'acp.session' : contract==='interactive' ? 'acp.interact' : 'acp.connect', 'read_call', 'send_call', 'cancel_call', 'request_user_input', ...(['interactive','connected'].includes(contract) ? ['request_user_interaction','unpublish_ui',...(contract==='connected' ? ['request_user_terminal'] : [])] : [])]

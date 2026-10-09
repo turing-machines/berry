@@ -21,9 +21,11 @@ export type OwnerJournal = {token: string; version: string; observation: Process
 export class OwnerUnavailable extends Error {}
 
 export async function ownerRead<T>(path: string): Promise<T> {
-  // The owner publishes by atomic replacement. A rename between lstat and open
-  // is not corruption: reopen a bounded number of times, still requiring an
-  // exact regular-file identity before reading. Never retry a write or launch.
+  // The owner publishes by atomic replacement. O_NOFOLLOW binds this read to
+  // one regular file, even if a newer journal replaces its name. Comparing that
+  // descriptor to an earlier lstat causes starvation under continuous output.
+  // Hosts without O_NOFOLLOW still require the inspected identity and bounded
+  // reopening. Token/version and completion are checked by the record owner.
   for (let attempt = 0; ; attempt++) {
     const info = await lstat(path)
     if (!info.isFile() || info.isSymbolicLink() || info.size > 8 * 1024 * 1024) throw new Error('Invalid process owner record')
@@ -32,7 +34,7 @@ export async function ownerRead<T>(path: string): Promise<T> {
       const opened = await file.stat()
       if (!opened.isFile() || opened.size > 8 * 1024 * 1024)
         throw new Error('Invalid process owner record')
-      if (opened.dev !== info.dev || opened.ino !== info.ino) {
+      if (!constants.O_NOFOLLOW && (opened.dev !== info.dev || opened.ino !== info.ino)) {
         if (attempt < 7) continue
         throw new Error('Process owner record changed while opening')
       }

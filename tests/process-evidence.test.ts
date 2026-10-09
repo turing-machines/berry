@@ -18,20 +18,40 @@ const identity=(cwd:string)=>({token,version,context:{cwd,deadline:1000}})
 const observation={stdout:'retained output',stderr:'',cursor:1,more:false,state:'exited',exitCode:0,signal:null,timedOut:false,truncated:false}
 const journal=()=>({token,version,finished:true,offset:0,pages:[{after:0,value:observation}],observation})
 
-test('process evidence refuses a replaced file between metadata inspection and opening', async t => {
+test('process evidence reads an atomically published regular file after metadata inspection', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-owner-race-'))
   t.after(() => rm(directory, {recursive: true, force: true}))
   const path = join(directory, 'journal.json'), replacement = join(directory, 'replacement.json')
   await writeFile(path, JSON.stringify(journal()))
-  await writeFile(replacement, JSON.stringify(journal()))
+  const published = {...journal(), offset: 1}
+  await writeFile(replacement, JSON.stringify(published))
   const inspect = fs.lstat
+  let replaced = false
   t.mock.method(fs, 'lstat', async (...args: Parameters<typeof fs.lstat>) => {
     const original = await inspect(...args)
-    if (args[0] === path) await rename(replacement, path)
+    if (args[0] === path && !replaced) {replaced = true; await rename(replacement, path)}
     return original
   })
   syncBuiltinESMExports()
-  try {await assert.rejects(ownerRead(path), /changed while opening/)}
+  try {assert.deepEqual(await ownerRead(path), published)}
+  finally {t.mock.restoreAll(); syncBuiltinESMExports()}
+})
+
+test('process evidence refuses a symlink substituted after metadata inspection', {skip: process.platform === 'win32'}, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-owner-link-race-'))
+  t.after(() => rm(directory, {recursive: true, force: true}))
+  const path = join(directory, 'journal.json'), external = join(directory, 'external.json')
+  await writeFile(path, JSON.stringify(journal()))
+  await writeFile(external, JSON.stringify(journal()))
+  const inspect = fs.lstat
+  let replaced = false
+  t.mock.method(fs, 'lstat', async (...args: Parameters<typeof fs.lstat>) => {
+    const original = await inspect(...args)
+    if (args[0] === path && !replaced) {replaced = true; await unlink(path); await symlink(external, path)}
+    return original
+  })
+  syncBuiltinESMExports()
+  try {await assert.rejects(ownerRead(path), {code: 'ELOOP'})}
   finally {t.mock.restoreAll(); syncBuiltinESMExports()}
 })
 

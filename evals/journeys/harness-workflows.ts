@@ -40,8 +40,10 @@ export default async function run(session: DesktopSession, input: {title: string
   if(catalogIndex)catalogAddresses.push(catalogIndex)
   if(input.catalog)assert.ok([...catalogDescription.matchAll(/([a-z][\w.-]*): load\(/g)].some(match=>match[1]===input.catalog))
   const current = async () => (await session.api.instances(session.signal)).find(item => item.id === instance)!
-  const nativeCalls = async (execution?: string) => {
+  const nativeCalls = async (execution?: string, requireConfirmed = false) => {
     const calls = (await session.api.inspect(execution ?? (await current()).executionId, session.signal)).calls.filter(call => call.target?.id === binding)
+    if(requireConfirmed)for(const call of calls)if(call.outcome)
+      assert.equal(call.outcome.status,'completed','The original native call failed: '+JSON.stringify(call.outcome))
     const inputs = await Promise.all(calls.map(call => session.api.value(call.args!, session.signal)))
     return calls.filter((_, index) => (inputs[index] as {operation?:string}).operation === 'prompt')
   }
@@ -63,7 +65,10 @@ export default async function run(session: DesktopSession, input: {title: string
     const extended=session.page.getByTestId('interaction-request').filter({has:choices})
     const detailed=await extended.count()>0
     const form = detailed ? extended : choices.first().locator('..').locator('..')
-    if(detailed)await form.getByRole('button',{name:'Details',exact:true}).click()
+    if(detailed){
+      const details=form.getByRole('button',{name:'Details',exact:true})
+      if(await details.getAttribute('aria-expanded')!=='true')await details.click()
+    }
     const question = detailed ? await form.innerText() : await form.getByText(/^Native harness permission \(one operation only\):/).innerText()
     assert.ok(question.includes(scope) || uiPhase && question.includes('load') && catalogAddresses.some(address=>question.includes(address)),
       'An unexpected native operation must not be automatically authorized')
@@ -81,7 +86,7 @@ export default async function run(session: DesktopSession, input: {title: string
       session.signal.throwIfAborted()
       await answerPermission()
       const active = await current()
-      const calls = active.status === 'idle' && active.waitingInput ? await nativeCalls() : []
+      const calls = active.status === 'idle' && active.waitingInput ? await nativeCalls(undefined,true) : []
       if (calls.length > completedNativeCalls && calls.at(-1)?.outcome) {
         assert.equal(calls.length, completedNativeCalls + 1, 'Only the original native prompt may complete')
         assert.equal(calls.at(-1)!.outcome!.status, 'completed')

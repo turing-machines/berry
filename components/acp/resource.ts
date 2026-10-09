@@ -184,7 +184,12 @@ export class ACPResource extends Resource {
     let operation = 'validate directories', failureReason = ''
     let agentTitle = 'Native agent', interactions = 0
     const links = new Set<string>()
-    const stop = (reason: string) => {failed = true; failureReason ||= reason; connection?.close(new Error('ACP connection refused or incomplete'))}
+    const stop = (reason: string, force = false) => {
+      failed = true; failureReason ||= reason
+      // The parent Port closes on cancellation. Keep the original protocol
+      // alive for its finite cooperative grace, including the cancel write.
+      if (!cancelling || force) connection?.close(new Error('ACP connection refused or incomplete'))
+    }
     const emit = (content: Json): Promise<void> => {
       bytes += Buffer.byteLength(encode(content))
       if (++count > 512 || ++queued > 32 || bytes > (request ? 8 : 2) * 1048576) {stop('event allowance exceeded'); return Promise.reject(new Error('ACP event allowance exceeded'))}
@@ -217,14 +222,14 @@ export class ACPResource extends Resource {
         } else if(waiting){const resolve=waiting;waiting=undefined;resolve(message)}
         else if(human.length<16)human.push(message)
         else throw new Error('Human protocol input allowance exceeded')
-      }})().catch(()=>stop('original callback input or delivery unconfirmed'))
+      }})().catch(()=>{if(!signal.aborted)stop('original callback input or delivery unconfirmed')})
     }
     const cancel = () => {
       if (cancelling) return
       cancelling = true
       if (native && phase === 'turn') void connection?.agent.notify('session/cancel', {sessionId: native}).catch(() => stop('cancellation notification failed'))
       // ACP cancellation is cooperative. Finite grace is not remote completion.
-      cancellationTimer ??= setTimeout(() => stop('cancellation grace expired'), 500)
+      cancellationTimer ??= setTimeout(() => stop('cancellation grace expired', true), 500)
     }
     const ask = async (presentation: InteractionRequest, original: Json, requestSignal: AbortSignal, link?: string, socket = true, counted = false) => {
         if (failed || cancelling || signal.aborted || permission || !counted && interactions>=16) throw new Error('ACP interaction is no longer available')
@@ -413,15 +418,18 @@ export class ACPResource extends Resource {
       const openMCP=async()=>{if(request?.tools?.length){
         if(++mcpGeneration>2)throw new Error('Scoped MCP setup allowance exceeded')
         await mcp?.close()
-        operation='open scoped MCP transport'
+        operation='resolve scoped MCP helper'
         const local=fileURLToPath(new URL('../../adapters/mcp/delegation-worker.ts',import.meta.url)),remote=hostComputerAccess(this.#computer)
         const worker=remote ? await remote.hostFile(local,signal) : local
         if(typeof this.#computer.runtime!=='string')throw new Error('This Computer does not supply a native helper runtime')
         const owner=call.id+':mcp:'+mcpGeneration
+        operation='claim scoped MCP process'
         association={...association,processes:[...association.processes!,owner]}
         held=await this.#state.set('sessions',session,held.version,association,signal)
+        operation='launch scoped MCP process'
         const process=await this.#computer.own(owner,{...selected.launch,command:this.#computer.runtime,args:[worker],inputBytes:262144,bytes:1048576},selected.environment,signal)
         mcp=new ACPToolBridge(process,request.tools,()=>!failed && !cancelling && !signal.aborted && phase==='turn',emit,()=>stop('scoped MCP transport unconfirmed'))
+        operation='await scoped MCP readiness'
         const ready=await mcp.ready
         mcpServers=initialized.agentCapabilities?.mcpCapabilities?.http ? [{type:'http',name:'berry',url:ready.url,headers:[{name:'Authorization',value:'Bearer '+ready.token}]}]
           : [{name:'berry',command:this.#computer.runtime,args:[worker,'--stdio-client'],env:[{name:'BERRY_SCOPED_MCP_URL',value:ready.url},{name:'BERRY_SCOPED_MCP_TOKEN',value:ready.token}]}]
@@ -604,9 +612,12 @@ export class ACPResource extends Resource {
         return {isError: true, content: {error: {type: 'acp_setup_refused',
           message: 'The installed agent or its host connection is unavailable or changed. Review it in Agents. Your message was not sent to the native agent.'}}}
       }
-      // Preserve the failing boundary and protocol code without SDK messages,
-      // bodies or native credentials. Diagnosis does not release continuity.
-      const code = error instanceof RequestError && Number.isSafeInteger(error.code) ? error.code : undefined
+      // Preserve the boundary and protocol/OS code, never external messages,
+      // paths, bodies or credentials. Diagnosis does not release continuity.
+      const originalCode = error instanceof Error && 'code' in error ? error.code : undefined
+      const code = Number.isSafeInteger(originalCode) ? originalCode as number
+        : typeof originalCode === 'string' && ['ENOENT','EACCES','EPERM','EIO','EPIPE','ECONNRESET','ETIMEDOUT','ABORT_ERR','ERR_CHILD_PROCESS_STDIO_MAXBUFFER'].includes(originalCode)
+          ? originalCode : undefined
       const reason = code === RequestError.authRequired().code ? 'native sign-in required'
         : failureReason || (deadline?.signal.aborted ? String(deadline.signal.reason.message) : signal.aborted ? 'use cancelled or expired' : 'operation failed')
       const cause = Object.assign(new Error(`ACP ${operation}: ${reason}; external message withheld`), code === undefined ? {} : {code})
