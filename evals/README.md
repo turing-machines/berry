@@ -66,6 +66,16 @@ acceptance records.
 
 ## Other platform witnesses
 
+`acp-client-projection` uses the shipped ACP composition, real Computer/process
+ownership, an independent protocol peer and the actual web client. It checks
+ordinary email account admission, streaming before native completion, advisory
+tools/plans/changes, command selection without dispatch, draft restoration,
+inert reload, narrow layout and retained partial output after process loss.
+Pass `{"chromium":"/absolute/cached/chrome"}` through `--input`. It builds client
+assets inside the isolated trial and retains original History and screenshots.
+This controlled witness neither replaces `acp-conversation`'s packaged Windows
+journey nor qualifies native Codex/Claude, macOS or native mobile behavior.
+
 `harness-native` explicitly borrows an observed Codex or Claude Code executable
 and its own native sign-in for two finite text turns across Berry reconstruction.
 Input names `profile`, `executable` and `nativeHome`. The API isolation resource

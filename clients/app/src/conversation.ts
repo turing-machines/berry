@@ -2,6 +2,8 @@ import { Api, ApiError, TransportError, type Agent, type Instance, type Executio
 import type { Json } from '../../../machine/memory/value.ts'
 import {readPresentation} from '../../../machine/ui/content.ts'
 import { readContent, type Part } from '../../../machine/ports/content.ts'
+import {readActivityReport, type ActivityReport} from '../../../machine/ports/report.ts'
+import {readConversationCommands, type ConversationCommand} from '../../../machine/ports/commands.ts'
 import {readClientState, type Storage} from './client-storage.ts'
 import {audioInvitation} from '../../shared/audio.ts'
 import {immutable, type OutputSource} from '../../../server/protocol.ts'
@@ -14,7 +16,8 @@ type Saved = Readonly<{ generation?: number; executionId?: string | undefined; d
 // A progress message groups the lines that connected work reported through the
 // conversation's port: the builder's commentary, not the assistant's answer.
 export type MessageView = Readonly<{id: string; at: number; position: number}> & (Readonly<{role: 'user' | 'assistant'; content: Json; source?: OutputSource}>
-  | Readonly<{role: 'progress'; content: readonly string[]}>)
+  | Readonly<{role: 'progress'; content: readonly string[]}>
+  | Readonly<{role: 'activity'; content: ActivityReport}>)
 export type Snapshot = Readonly<{
   status: 'connecting' | 'connected' | 'offline' | 'closed'
   machineId?: string
@@ -29,6 +32,7 @@ export type Snapshot = Readonly<{
   loadingHistory?: boolean
   anchor?: ReadingAnchor | null | undefined
   messages: readonly MessageView[]
+  commands?: readonly ConversationCommand[] | undefined
   preview: string
   previewSource?:OutputSource | undefined
   draft: Draft
@@ -200,7 +204,7 @@ export class Conversation {
       this.#saved = {...saved, generation, executionId: id}
       this.#cursor = 0; this.#previewId = undefined; this.#previewSource = undefined
       this.#publish({machineId, generation, agent: instance ?? agent, instanceId: instance?.id, agentId: agent.id, executionId: id,
-        execution: undefined, messages: [], preview: '', history: undefined, anchor: this.#saved.anchor,
+        execution: undefined, messages: [], commands: undefined, preview: '', history: undefined, anchor: this.#saved.anchor,
         selecting: false, draft: this.#saved.draft, pending: this.#saved.pending, sending: false})
       await this.#save()
       lifetime.signal.throwIfAborted()
@@ -389,7 +393,7 @@ export class Conversation {
     this.#cursor = 0; this.#position = first.start
     this.#livePresentations.clear(); this.#openedPresentations.clear()
     this.#previewId = undefined; this.#previewSource = undefined
-    this.#publish({messages: [], preview: '', previewSource: undefined})
+    this.#publish({messages: [], commands: undefined, preview: '', previewSource: undefined})
     let at = 0
     while (at < records.length) {
       const executionId = records[at]!.executionId, group: HistoryPage['records'][number][] = []
@@ -435,7 +439,7 @@ export class Conversation {
   }
 
   #apply(page: Page, executionId:string, previous = false, live = false): void {
-    let messages = [...this.#snapshot.messages], preview = this.#snapshot.preview
+    let messages = [...this.#snapshot.messages], preview = this.#snapshot.preview, commands = this.#snapshot.commands
     for (const record of page.records) {
       if (record.sequence <= this.#cursor) continue
       if (record.sequence !== this.#cursor + 1) throw new Error('Conversation output has a gap')
@@ -445,12 +449,22 @@ export class Conversation {
       try { presentation = record.kind === 'message' && Boolean(readPresentation(response ? response.content : record.content)) } catch { /* Invalid completed output remains visible data. */ }
       const inline = typeof response?.content === 'string' && /(^|\n)```spec\r?\n/.test(response.content)
       const audio = record.kind === 'message' && audioInvitation(record.content)
+      const report = record.kind === 'message' && record.direction === 'output' && readActivityReport(record.content)
+      const offered = record.kind === 'message' && record.direction === 'output'
+        && (!record.source || record.source.execution === executionId) && readConversationCommands(record.content)
       if (record.direction === 'input') {
         messages.push({ id: record.id, at: record.at, position, role: 'user', content: record.content })
         if (this.#saved.pending?.id === record.id) {
           this.#saved = { ...this.#saved, pending: undefined }
           void this.#save().catch(error => this.#publish({ error: errorText(error) }))
         }
+      } else if (offered) {
+        commands = offered
+      } else if (report) {
+        const id = JSON.stringify(['activity', executionId, record.source?.execution ?? executionId, report.id])
+        const index = messages.findIndex(message => message.id === id && message.role === 'activity')
+        if (index < 0) messages.push({id, at: record.at, position, role: 'activity', content: report})
+        else messages[index] = {...messages[index]!, role: 'activity', content: report}
       } else if (audio) {
         messages.push({id: record.id, at: record.at, position, role: 'assistant', content: record.content, source: {executionId, recordId: record.id}})
       } else if (record.kind === 'message' && record.source !== undefined && record.source.execution !== executionId && !presentation && !inline) {
@@ -490,7 +504,7 @@ export class Conversation {
       this.#restorePending()
       void this.#save().catch(error => this.#publish({ error: errorText(error) }))
     }
-    this.#publish({ messages, preview, previewSource:/(^|\n)```spec\r?\n/.test(preview)?this.#previewSource:undefined, pending: this.#saved.pending, draft: this.#saved.draft })
+    this.#publish({ messages, commands, preview, previewSource:/(^|\n)```spec\r?\n/.test(preview)?this.#previewSource:undefined, pending: this.#saved.pending, draft: this.#saved.draft })
     if (page.outcome && !page.more) this.#retainPreview(live)
     if (!previous && this.#snapshot.history) {
       let start = this.#snapshot.history.start

@@ -469,6 +469,60 @@ test('lines of connected work group into one progress message beside the assista
   await client.conversation!.cancel()
 })
 
+test('advisory activity snapshots replace only their own source and replay without executing work', async t => {
+  const report = {type: 'activity.report', id: 'operation', title: 'Inspect input', status: 'running'}
+  const program: Binding = {...chat, step: ({messages}) => ({state: null, consume: [], calls: [], wait: true,
+    consumeMessages: messages.map(message => message.id), updates: messages.flatMap(() => [
+      {kind: 'message' as const, content: report},
+      {kind: 'message' as const, content: {...report, status: 'completed', text: 'Read-only report'}},
+      {kind: 'message' as const, content: {type: 'response.completed', response: {id: 'answer', content: 'Finished'}}},
+    ])})}
+  const f = await fixture(t, fetch, program), client = f.create()
+  await client.connect()
+  await f.machine.send(f.id, {id: 'user-report', content: report})
+  await until(() => client.conversation!.snapshot().messages.length === 3)
+  const before = client.conversation!.snapshot().messages
+  assert.deepEqual(before.map(message => message.role), ['user', 'activity', 'assistant'])
+  const activity = before[1]!
+  assert.equal(activity.role, 'activity')
+  if (activity.role === 'activity') assert.equal(activity.content.status, 'completed')
+  assert.equal(f.machine.inspect(f.id).calls.length, 0, 'A native-looking operation report creates no Control call')
+  client.close()
+  const restored = f.create()
+  await restored.connect()
+  await until(() => restored.conversation!.snapshot().messages.length === 3)
+  assert.deepEqual(restored.conversation!.snapshot().messages, before)
+  assert.equal(f.machine.inspect(f.id).calls.length, 0)
+  await restored.conversation!.cancel()
+})
+
+test('two connected sources cannot overwrite each other\'s reports or the conversation\'s commands', async t => {
+  const workers: Binding[] = ['one', 'two'].map(id => ({id, version: '1', definition: {name: id, description: 'Independent reporter'},
+    port: {input: false, output: true, limits: {messages: 8, bytes: 8192, pending: 4}},
+    step: () => ({state: null, consume: [], calls: [], result: {status: 'completed', content: null}, updates: [
+      {kind: 'message', content: {type: 'activity.report', id: 'same-id', title: id, status: 'running'}},
+      {kind: 'message', content: {type: 'activity.report', id: 'same-id', title: id, status: 'completed'}},
+      {kind: 'message', content: {type: 'conversation.commands', commands: [{name: id, description: 'Foreign suggestion'}]}},
+    ]})}))
+  const commands = [{name: 'review', description: 'Conversation suggestion'}]
+  const program: Binding = {...chat, step: ({state, messages, calls, results}) => {
+    if (messages.length) return {state: 'working', consume: [], calls: workers.map(worker => ({target: worker.id, output: true})),
+      consumeMessages: messages.map(message => message.id), updates: [{kind: 'message', content: {type: 'conversation.commands', commands}}]}
+    if (state !== 'working' || calls.some(call => !call.outcome)) return {state, consume: [], calls: [], wait: true}
+    return {state: null, consume: results.map(result => result.id), calls: [], wait: true,
+      updates: [{kind: 'message', content: {type: 'response.completed', response: {id: 'done', content: 'Done'}}}]}
+  }}
+  const f = await fixture(t, fetch, program, workers), client = f.create()
+  await client.connect(); await client.conversation!.edit({text: 'Work', attachments: []}); await client.conversation!.send()
+  await until(() => client.conversation!.snapshot().messages.length === 4)
+  const reports = client.conversation!.snapshot().messages.filter(message => message.role === 'activity')
+  assert.deepEqual(reports.map(message => message.content.title).sort(), ['one', 'two'])
+  assert.equal(new Set(reports.map(message => message.id)).size, 2)
+  assert.ok(reports.every(message => message.content.status === 'completed'))
+  assert.deepEqual(client.conversation!.snapshot().commands, commands)
+  await client.conversation!.cancel()
+})
+
 test('a continuation started by another client follows the selected instance without sending its draft', async t => {
   const f=await fixture(t),client=f.create()
   await client.connect()

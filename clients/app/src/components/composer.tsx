@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { ActivityIndicator, Platform, Text, TextInput, View, type TextStyle } from 'react-native'
+import { ActivityIndicator, Platform, Pressable, ScrollView, Text, TextInput, View, type TextStyle } from 'react-native'
 import { type Conversation, type Snapshot } from '../conversation.ts'
 import type { Environment } from '../platform/contracts.ts'
 import { useTheme } from '../theme.tsx'
@@ -14,9 +14,13 @@ export function Composer({ conversation, state, environment, onHeight }: {
   const [picking, setPicking] = useState(false)
   const [error, setError] = useState('')
   const pickingRef = useRef(false)
+  const input = useRef<TextInput>(null)
   const busy = state.execution?.status === 'running'
   const editable = !!state.machineId && state.status !== 'closed' && !state.selecting
   const agent = state.agent
+  const prefix = /^\/([^\s]*)$/u.exec(state.draft.text)?.[1]
+  const commands = editable && !conversation.hasNewer && prefix !== undefined
+    ? (state.commands ?? []).filter(command => command.name.toLowerCase().startsWith(prefix.toLowerCase())).slice(0, 8) : []
   const canSend = editable && state.status === 'connected' && agent?.conversation && agent.available
     && (!('acceptsInput' in agent) || agent.acceptsInput) && !picking && !state.pending && !state.sending && (!!state.draft.text.trim() || !!state.draft.attachments.length)
   const attach = async () => {
@@ -38,9 +42,18 @@ export function Composer({ conversation, state, environment, onHeight }: {
     <View style={{ width: '100%', maxWidth: 760, backgroundColor: color.surface, borderWidth: 1, borderColor: color.border, borderRadius: 18,
       paddingHorizontal: 10, paddingVertical: 7, gap: 6, boxShadow: `0 5px 16px ${color.shadow}` }}>
       <ComposerStrip parts={state.draft.attachments} onRemove={index => { void conversation.edit({ ...state.draft, attachments: state.draft.attachments.filter((_, i) => i !== index) }) }} />
+      {!!commands.length && <ScrollView accessibilityLabel="Suggested commands" keyboardShouldPersistTaps="handled"
+        style={{maxHeight: 220}} contentContainerStyle={{gap: 2, padding: 4}}>
+        {commands.map(command => <Pressable key={command.name} accessibilityRole="button" accessibilityLabel={'Use /' + command.name}
+          style={({pressed}) => ({padding: 8, borderRadius: 8, backgroundColor: pressed ? color.border : 'transparent'})}
+          onPress={() => {void conversation.edit({...conversation.snapshot().draft, text: '/' + command.name + ' '}); input.current?.focus()}}>
+          <Text style={{color: color.ink, fontSize: 13}}>/{command.name}{command.hint ? ' · ' + command.hint : ''}</Text>
+          {!!command.description && <Text numberOfLines={2} style={{color: color.muted, fontSize: 12}}>{command.description}</Text>}
+        </Pressable>)}
+      </ScrollView>}
       <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 6 }}>
         {picking ? <ActivityIndicator color={color.secondary} style={{ width: 44, height: 44 }} /> : <Button label="Attach files" icon="add" compact onPress={() => { void attach() }} disabled={!editable} />}
-        <TextInput accessibilityLabel="Message" editable={editable} multiline value={state.draft.text}
+        <TextInput ref={input} accessibilityLabel="Message" editable={editable} multiline value={state.draft.text}
           onChangeText={text => { void conversation.edit({ ...state.draft, text }) }}
           onKeyPress={event => {
             const key = event.nativeEvent as { key?: string; shiftKey?: boolean; isComposing?: boolean }

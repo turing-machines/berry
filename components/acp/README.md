@@ -13,6 +13,15 @@ owned by that runtime; Berry neither imports its login nor supplies ambient API
 keys. Attachment transport, real OpenCode/Gemini qualification and same-session
 terminal presentation remain separate H2/H3 gates.
 
+The shipped conversation now projects retained text chunks, plans, tool reports,
+before/after file content and available slash commands into the common client.
+This is protocol-driven presentation, independent of native runtime brands.
+The ACP operation and its accepted identity are unchanged by that projection.
+Existing captured conversations retain their original composition; new bundle
+content is selected through normal installation/update semantics. Full session
+configuration, attachments, client callbacks and native authentication UI are
+not implied by the richer output. See the [conversation contract](../../bundles/acp/README.md).
+
 ## Ownership and explicit configuration
 
 The component requires a Computer dependency with declared local durable process,

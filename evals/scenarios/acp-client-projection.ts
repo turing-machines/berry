@@ -1,0 +1,156 @@
+import assert from 'node:assert/strict'
+import {cp, mkdir, readFile, rm, writeFile} from 'node:fs/promises'
+import {join} from 'node:path'
+import {createHash, randomBytes} from 'node:crypto'
+import {chromium} from 'playwright-core'
+import {scenario} from '../scenario.ts'
+import {ProcessDriver} from '../drivers/process.ts'
+import {accountService} from '../fixtures/account-service.ts'
+import {discoverRuntimes, inspectRuntime} from '../../adapters/discovery/executables.ts'
+import {readACPConfiguration} from '../../components/acp/configuration.ts'
+import {ACPResource} from '../../components/acp/resource.ts'
+import {LocalComputerResource} from '../../components/computer/resource.ts'
+import {Workspace} from '../../adapters/workspace/workspace.ts'
+import {SystemClock} from '../../adapters/clock/system.ts'
+import {JavaScript} from '../../adapters/code/javascript.ts'
+import {compose} from '../../composition/compose.ts'
+import {compositionLoader} from '../../composition/native.ts'
+import {Communication} from '../../composition/communication.ts'
+import {UIHost} from '../../composition/ui-host.ts'
+import {instanceTools} from '../../composition/instance.ts'
+import {Host} from '../../composition/host.ts'
+import {CloudAccount} from '../../composition/cloud-account.ts'
+import {ComponentAccess} from '../../composition/component-access.ts'
+import {SecretVault} from '../../components/secrets/vault.ts'
+import {Secrets} from '../../machine/secrets.ts'
+import {MachinePermissions} from '../../machine/permissions.ts'
+import {ModelCatalog} from '../../machine/models/catalog.ts'
+import {buildComposition} from '../../native/build.ts'
+import {packageBundle} from '../../machine/package.ts'
+import {Agents} from '../../machine/agents.ts'
+import {address} from '../../machine/memory/value.ts'
+import {Api} from '../../clients/shared/api.ts'
+
+export default scenario({id: 'acp-client-projection', version: '1', boundary: 'contract', modelMode: 'controlled', timeoutMs: 240000,
+  evidenceBytes: 33554432,
+  description: 'The shipped ACP composition and actual shared browser client project an independent protocol peer through normal account admission, streaming, reports, commands, loss and inert reload.',
+  async run(context) {
+    const buildRoot = join(context.directory, 'client-source')
+    await cp(process.cwd(), buildRoot, {recursive: true, verbatimSymlinks: true})
+    const build = await ProcessDriver.start(context, 'client-build', 'npm', ['--prefix', buildRoot, 'run', 'client:build'])
+    assert.equal((await build.wait(context.signal)).code, 0)
+    const {serveAssets} = await import(new URL('../../clients/desktop/assets.mjs', import.meta.url).href)
+    const assets = await serveAssets(join(buildRoot, 'clients/app/dist'), 0)
+    context.defer('assets', () => assets.close())
+    const clock = new SystemClock(), code = new JavaScript(), workspace = new Workspace(context.workspace)
+    const home = join(context.directory, 'native-home'), bin = join(context.directory, 'bin')
+    await Promise.all([mkdir(home), mkdir(bin)])
+    const command = join(bin, 'independent-agent')
+    await writeFile(command, '#!' + process.execPath + '\n' + await readFile(new URL('../../tests/fixtures/acp-peer.mjs', import.meta.url), 'utf8'), {mode: 0o700})
+    const profiles = [{id: 'independent', title: 'Independent protocol peer', commands: {[process.platform]: ['independent-agent']}, args: []}]
+    const scope = {platform: process.platform, paths: [bin], workspace: context.workspace}
+    const discovery = await discoverRuntimes(profiles, scope, context.signal)
+    const reviewed = await inspectRuntime(discovery.candidates[0]!, scope, profiles, context.signal)
+    const configuration = readACPConfiguration({runtime: reviewed, cwd: context.workspace, home, seconds: 30})
+    const computer = new LocalComputerResource('computer', {PATH: process.env.PATH ?? ''}, clock, undefined, undefined, join(context.directory, 'processes'), workspace)
+    const permissions = ['acp.prompt', 'read_call', 'send_call', 'cancel_call', 'request_user_input']
+    let resource!: ACPResource, ui!: UIHost
+    const machine = await compose(join(context.directory, 'history'), machine => {
+      resource = new ACPResource('acp', computer, configuration, context.workspace, new ComponentAccess(machine, clock, 'acp').state)
+      ui = new UIHost(machine, clock)
+      return [resource.binding, ...new Communication(machine, clock, permissions).bindings, ...ui.bindings, ...instanceTools(machine, ui.instanceScope)]
+    }, 4, {clock, load: compositionLoader(new ModelCatalog([]), permissions, code)})
+    context.defer('runtime', async () => {await resource.close(); await machine.close(); await ui.close(); await code.close(); await computer.close(); await workspace.close()})
+    const root = await machine.prepare(packageBundle(buildComposition([{path: 'conversation.md',
+      content: await readFile(new URL('../../bundles/acp/conversation.md', import.meta.url), 'utf8')}], 'conversation', [], permissions),
+    {name: 'test/acp-client', version: '1'}, {conversation: {title: 'Independent agent', description: 'Controlled ACP peer', entry: 'conversation'}}), permissions)
+    await machine.selectInstallation('acp-client', 0, root)
+    const entry = machine.installations.find(item => item.root === root)!.installation.exports[0]!
+    const limits = {calls: 512, steps: 4096, concurrency: 4, timeout: 120000}
+    const agents = new Agents(machine, {entry, limits}, clock), executionId = await agents.open(agents.entry!)
+    const service = await accountService(), password = 'controlled-acp-password'
+    Object.assign(service.state, {registered: true, verified: true, password, name: 'ACP evaluator'})
+    context.defer('account-peer', () => service.close())
+    const vault = new SecretVault('vault', join(context.directory, 'vault')), secrets = new Secrets(machine.state!, vault.storeIdentity)
+    secrets.admit('vault', 'Evaluation Vault', vault)
+    const ceiling = new MachinePermissions(machine.state!); await ceiling.initialize(permissions)
+    const account = new CloudAccount({clock, machineId: machine.id, permissions: ceiling,
+      namespace: 'component:' + address(['cloud', 'account']).slice(7), state: new ComponentAccess(machine, clock, 'cloud').state,
+      stores: () => secrets.snapshot(), credentials: secrets.manage('ACP evaluation', [{name: 'BERRY_CLOUD', destination: 'cloud:cloud'}])},
+    {id: 'cloud', origin: service.origin, secret: 'BERRY_CLOUD'})
+    await account.start()
+    context.defer('account', async () => {await account.close(); await vault.close()})
+    const token = randomBytes(32).toString('hex'), host = new Host(machine, {token, entry, executionId, limits, clientOrigin: assets.url}, clock, [ui.resource, account])
+    context.defer('host', () => host.close())
+    const connection = {url: await host.listen(), token}, api = new Api(connection, fetch)
+    context.collect('history', async signal => {await context.evidence.save('history.bundle', api.export(undefined, signal), 'application/json')})
+    const trace = async () => (await readFile(join(home, 'native.log'), 'utf8')).trim().split('\n').map(line => JSON.parse(line))
+    context.collect('native', async () => {await context.evidence.json('native-trace', await trace())})
+    process.env.TMPDIR = context.directory
+    const executablePath = typeof context.input.chromium === 'string' ? context.input.chromium : chromium.executablePath()
+    await context.evidence.json('browser-identity', {digest: createHash('sha256').update(await readFile(executablePath)).digest('hex')})
+    const browser = await chromium.launch({headless: true, executablePath})
+    context.defer('browser', () => browser.close())
+    const profile = await browser.newContext({viewport: {width: 1200, height: 900}}), page = await profile.newPage()
+    page.setDefaultTimeout(15000)
+    const errors: string[] = []
+    page.on('pageerror', error => errors.push(error.message))
+    context.collect('client', async () => {
+      await context.evidence.json('page-errors', errors)
+      await context.evidence.save('client.png', await page.screenshot({fullPage: true}), 'image/png')
+    })
+    await page.goto(assets.url)
+    await page.getByRole('textbox', {name: 'Machine address', exact: true}).fill(connection.url)
+    await page.getByRole('textbox', {name: 'Access token', exact: true}).fill(token)
+    await page.getByRole('button', {name: 'Connect', exact: true}).click()
+    await page.getByRole('button', {name: 'Continue with Email', exact: true}).click()
+    assert.equal(await page.getByRole('textbox', {name: 'Message', exact: true}).count(), 0)
+    await page.getByRole('textbox', {name: 'Email', exact: true}).fill(service.email)
+    await page.getByLabel('Password', {exact: true}).fill(password)
+    await page.getByRole('button', {name: 'Sign in', exact: true}).click()
+    const input = page.getByRole('textbox', {name: 'Message', exact: true})
+    await input.waitFor()
+    await writeFile(join(home, 'hold-rich'), '')
+    await input.fill('rich'); await page.getByRole('button', {name: 'Send', exact: true}).click()
+    await page.getByText('Live final', {exact: true}).waitFor()
+    assert.equal(await page.getByText('Live final answer.', {exact: true}).count(), 0)
+    await page.getByTestId('activity-report').getByRole('button', {name: 'Update example: Completed', exact: true}).click()
+    await page.getByText('/example.txt', {exact: true}).waitFor()
+    await page.getByText('before', {exact: true}).waitFor()
+    await page.getByText('after', {exact: true}).waitFor()
+    assert.equal(await page.getByTestId('activity-report').count(), 2)
+    await context.evidence.save('streaming.png', await page.screenshot({fullPage: true}), 'image/png')
+    await rm(join(home, 'hold-rich'))
+    await page.getByText('Live final answer.', {exact: true}).waitFor()
+    await input.fill('/rev')
+    await page.getByRole('button', {name: 'Use /review', exact: true}).click()
+    assert.equal(await input.inputValue(), '/review ')
+    assert.equal((await trace()).filter(event => event.type === 'prompt').length, 1)
+    await input.fill('Keep this draft')
+    await page.reload(); await input.waitFor()
+    await page.getByText('Live final answer.', {exact: true}).waitFor()
+    assert.equal(await input.inputValue(), 'Keep this draft')
+    assert.equal(await page.getByTestId('activity-report').count(), 2)
+    assert.equal((await trace()).filter(event => event.type === 'prompt').length, 1)
+    await page.setViewportSize({width: 390, height: 844})
+    await input.fill('/'); await page.getByRole('button', {name: 'Use /review', exact: true}).waitFor()
+    await context.evidence.save('narrow.png', await page.screenshot({fullPage: true}), 'image/png')
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
+    await input.fill('loss'); await page.getByRole('button', {name: 'Send', exact: true}).click()
+    await page.getByText('Partial before loss', {exact: true}).waitFor()
+    await page.getByText('The native turn could not be completed with confirmed continuity.', {exact: false}).waitFor()
+    await page.reload(); await input.waitFor()
+    await page.getByText('Partial before loss', {exact: true}).waitFor()
+    assert.deepEqual((await trace()).filter(event => event.type === 'prompt').map(event => event.text), ['rich', 'loss'])
+    assert.equal(errors.length, 0)
+    await context.evidence.json('result', {streaming: true, reports: true, commandsEditOnly: true, draft: true, inertReload: true, partialLoss: true, narrow: true})
+  },
+  graders: [{id: 'shared-conversation', version: '1', required: true, async assess(evidence) {
+    const result = await evidence.json<Record<string, boolean>>('result'), errors = await evidence.json<string[]>('page-errors')
+    const trace = await evidence.json<{type: string; text?: string}[]>('native-trace')
+    return {status: ['streaming', 'reports', 'commandsEditOnly', 'draft', 'inertReload', 'partialLoss', 'narrow'].every(key => result[key])
+      && errors.length === 0 && JSON.stringify(trace.filter(event => event.type === 'prompt').map(event => event.text)) === '["rich","loss"]' ? 'pass' : 'fail',
+    explanation: 'Actual ACP resource, shipped composition and shared web client against an independent line-protocol peer. No real model, installed CLI, packaged Windows or native mobile qualification.',
+    evidence: ['result', 'page-errors', 'native-trace', 'history.bundle', 'streaming.png', 'narrow.png', 'client.png']}
+  }}],
+})

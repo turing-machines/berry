@@ -28,6 +28,7 @@ import {buildComposition} from '../native/build.ts'
 import {packageBundle} from '../machine/package.ts'
 import type {SurfaceReference} from '../machine/ui/content.ts'
 import {errorDiagnostic} from '../utils/error.ts'
+import {readActivityReport} from '../machine/ports/report.ts'
 
 const clock = new SystemClock(), linux = {skip: process.platform !== 'linux'}
 const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP'].flatMap(name => process.env[name] ? [[name, process.env[name]!]] : []))
@@ -227,4 +228,26 @@ test('the shipped ACP conversation uses actual Control, UI permission actions an
   assert.deepEqual(prompts.map(event => event.text), ['First', 'permission', 'Third'])
   assert.equal(new Set(prompts.map(event => event.native)).size, 1)
   assert.equal((await agents.instances()).items.length, 1)
+  await machine.send(id, {id: 'rich', content: 'rich'})
+  await waitFor(async () => (await machine.read(id, 0, 100)).records.some(record => record.content === 'Live final'))
+  assert.ok(!(await replies()).some(record => (record.content as {response: {content: string}}).response.content === 'Live final answer.'), 'Partial text is observable before native completion')
+  await waitFor(async () => machine.inspect(id).waitingInput && (await replies()).length === 5)
+  const outputs = (await machine.read(id, 0, 100)).records.filter(record => record.direction === 'output')
+  const reports = outputs.flatMap(record => {const report = readActivityReport(record.content); return report ? [report] : []})
+  assert.equal(reports.length, 4)
+  assert.equal(reports[2]!.title, 'Update example', 'Null native updates preserve preceding fields')
+  assert.equal(reports[2]!.status, 'completed')
+  assert.deepEqual(reports[2]!.changes, [{path: '/example.txt', before: 'before', after: 'after'}])
+  assert.deepEqual(reports[3]!.steps, [{text: 'Review example', status: 'completed'}])
+  assert.ok(!(await replies()).some(record => JSON.stringify(record.content).includes('Historical:')))
+  assert.deepEqual((await replies()).slice(-2).map(record => (record.content as {response: {content: string}}).response.content), ['Before work.', 'Live final answer.'])
+  await machine.send(id, {id: 'loss', content: 'loss'})
+  await waitFor(async () => (await replies()).length === 7 && machine.inspect(id).waitingInput)
+  assert.deepEqual((await replies()).slice(-2).map(record => (record.content as {response: {content: string}}).response.content),
+    ['Partial before loss', 'The native turn could not be completed with confirmed continuity. See Activity for the original events. No prompt was retried.'])
+  await machine.send(id, {id: 'never', content: 'Never replay'})
+  await waitFor(async () => (await replies()).length === 8 && machine.inspect(id).waitingInput)
+  assert.equal((await f.trace()).filter(event => event.type === 'prompt' && event.text === 'Never replay').length, 0)
+  const inputs = new Set((await machine.read(id, 0, 100)).records.filter(record => record.direction === 'input').map(record => record.id))
+  assert.ok((await replies()).every(record => !inputs.has((record.content as {response: {id: string}}).response.id)), 'Answers and user inputs must not share timeline keys')
 })

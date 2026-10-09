@@ -10,6 +10,7 @@ import {readContent} from '../../../../machine/ports/content.ts'
 import {Composer} from './composer.tsx'
 import {Message} from './message.tsx'
 import {Progress} from './progress.tsx'
+import {ActivityReport} from './activity-report.tsx'
 import {Surface} from './surface.tsx'
 import {Button} from './button.tsx'
 import {ConversationWelcome} from './conversation-welcome.tsx'
@@ -37,7 +38,7 @@ const day = (at: number) => new Date(at).toLocaleDateString(undefined, {year: 'n
 
 function MessageActions({message}: {message: MessageView}) {
   const {color} = useTheme(), [result, setResult] = useState('')
-  if (message.role === 'progress') return null
+  if (message.role === 'progress' || message.role === 'activity') return null
   const copy = async () => {
     try {
       const parts = readContent(message.content)?.parts
@@ -170,6 +171,7 @@ export function ConversationFeed({conversation, api, environment, onOpen}: {
       renderItem={({item: message, index}) => <View testID="conversation-message" {...{dataSet: {messageId: message.id, position: String(message.position)}}} style={{marginBottom: 8, minWidth: 0}}>
         {(!index || day(state.messages[index - 1]!.at) !== day(message.at)) && <Text style={{textAlign: 'center', color: color.muted, fontSize: 12, marginVertical: 16}}>{day(message.at)}</Text>}
         {message.role === 'progress' ? <Progress lines={message.content} working={working && index === state.messages.length - 1 && !state.preview} />
+          : message.role === 'activity' ? <ActivityReport report={message.content} />
           : message.role === 'assistant' && message.source && audioInvitation(message.content) ? <AudioInvitation audio={audio} source={message.source} />
           : <Message value={message.content} mine={message.role === 'user'} onOpen={onOpen} api={api} source={message.source}
             renderSurface={(source, index) => <Surface key={`${state.machineId}/${state.generation}/${message.id}/${index}/${source.surface}/${source.revision}`}
