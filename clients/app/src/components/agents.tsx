@@ -16,7 +16,7 @@ export function Agents({api, environment, state, pendingAgents, offers, renderOf
   api: Api; environment: Environment; state: Snapshot; offers: readonly InterfaceOffer[]; renderOffer(offer: InterfaceOffer): ReactNode
   pendingAgents: readonly PendingAgent[]
   open(id: string): void; launch(id: string): void; remove(id: string): Promise<void>; refresh(): Promise<void>; configure(required?: readonly string[]): void; initialAgent?: string | undefined
-  apply?(id: string): Promise<void>
+  apply?(id?: string): Promise<void>
 }) {
   const {color} = useTheme(), {width} = useWindowDimensions()
   const [search, setSearch] = useState(''), [selected, setSelected] = useState<string | undefined>(initialAgent)

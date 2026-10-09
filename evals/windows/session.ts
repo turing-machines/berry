@@ -2,7 +2,7 @@ import {createRequire} from 'node:module'
 import {readFile, mkdir, writeFile, realpath} from 'node:fs/promises'
 import {dirname, join} from 'node:path'
 import type {ElectronApplication, Page} from '../../clients/app/node_modules/playwright-core/index.js'
-import {Api, TransportError} from '../../clients/shared/api.ts'
+import {Api, TransportError, type HistoryPage} from '../../clients/shared/api.ts'
 import {Evidence, Redactor, writeJson} from '../evidence.ts'
 import {closedUsage} from '../accounting.ts'
 import {deployDesktop} from '../../scripts/desktop-deploy.ts'
@@ -244,6 +244,19 @@ export class DesktopSession {
   }
   async wait<T>(read: () => Promise<T>, done: (value: T) => boolean): Promise<T> {
     for (;;) {this.signal.throwIfAborted(); const value = await read(); if (done(value)) return value; await delay(250, undefined, {signal: this.signal})}
+  }
+  async historyRecords(instance: string): Promise<HistoryPage['records']> {
+    let page = await this.api.history(instance, this.signal, {after: 0})
+    const end = page.end, records = [...page.records]
+    if (end > 4096) throw new Error('The desktop witness exceeded its 4096-record conversation allowance')
+    while (page.more) {
+      const after = page.cursor
+      page = await this.api.history(instance, this.signal, {after, before: end})
+      if (page.start !== after || page.end !== end || page.cursor <= after) throw new Error('The original history snapshot did not advance')
+      records.push(...page.records)
+    }
+    if (records.length !== end) throw new Error('The original history snapshot is incomplete')
+    return records
   }
   async capture() {
     if (this.#captured && !this.#application) return

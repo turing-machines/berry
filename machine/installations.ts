@@ -386,8 +386,11 @@ export class Installations implements UpdateOwner<InstallationChange, Installati
     const current = this.#selections.get(id)
     if (permissions !== undefined) {
       requestedPermissions(permissions)
-      if (!packaged?.agents || 'preparation' in target || current?.preparation)
-        throw new Error('Deferred installation requires unprepared public package content; update an accepted agent through an exact preparation')
+      // A reviewed component change may need host reopening before the new
+      // preparation exists. Retain that intent on the same selection; prior
+      // preparations and accepted instances remain immutable and readable.
+      if (!packaged?.agents || 'preparation' in target)
+        throw new Error('Deferred installation requires unprepared public package content')
     } else if (target.root !== null && !('preparation' in target)) this.#refuseRunnableContent(packaged)
     if (target.root !== null && current?.root) {
       const previous = await this.#package(current.root)

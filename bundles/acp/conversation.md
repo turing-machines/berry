@@ -211,12 +211,16 @@ export default async function(_, tools, context) {
       if (result.status === 'refused') reply(message, result.message);
       else if (!initial && !streamed) reply(message, result.text || (result.result?.stopReason === 'cancelled' ? 'The native turn was cancelled.' : 'The native turn finished without a text reply. See Activity.'));
       else if (result.result?.stopReason === 'cancelled') reply(message, 'The native turn was cancelled. Partial output is retained above.');
-    } catch (_) {
+    } catch (error) {
       flush();
-      blocked = true;
+      const refused = error.outcome?.status === 'failed' && error.outcome.content?.error?.type === 'acp_setup_refused';
+      blocked = !refused;
+      const notice = refused
+        ? 'Check this agent in Agents. Its installed program or host connection changed. Your message was not sent; you can send a new message after fixing the connection.'
+        : 'This session was interrupted. Its history and partial results are saved. Start a new conversation to continue; the previous operation will not be repeated.';
       context.emit({type: 'conversation.settings', revision: null, options: [], attachments: [],
-        notice: 'The native operation could not be confirmed. Close settings to review Activity. This conversation cannot send more work.'});
-      reply(message, 'The native turn could not be completed with confirmed continuity. See Activity for the original events. No prompt was retried.');
+        notice, recovery: refused ? 'agent-settings' : 'new-conversation'});
+      reply(message, refused ? notice : 'The native turn could not be completed with confirmed continuity. See Activity for the original events. No prompt was retried.');
     } finally {
       if (!finished) {
         try {await tools.cancel_call({call: receipt.callId});} catch (_) {}

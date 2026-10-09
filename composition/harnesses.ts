@@ -89,13 +89,15 @@ export class HarnessDiscovery implements HostChannel {
     signal.throwIfAborted()
     if ((!this.#checked || this.#clock.now() - this.#observedAt >= 60000) && !this.#scanning) void this.#scan().catch(() => {})
     return {contract: 'harnesses-v1', scanning: !!this.#scanning, incomplete: this.#incomplete, unavailable: this.#unavailable,
-      candidates: [...this.#observed].map(([id, item]) => {
+      candidates: await Promise.all([...this.#observed].map(async ([id, item]) => {
         const selected = this.#machine.selections.find(selection => selection.id === item.installation && selection.root)
+        const saved = selected ? (await this.#components.read(item.component)).selection?.configuration as HarnessConfiguration | undefined : undefined
         return {id, title: item.profile.title, location: item.source.location.label, path: item.runtime.path,
-          ...(selected ? {installed: agentId(item.installation, 'conversation'), pending: !selected.preparation} : {})}
-      })}
+          ...(selected ? {installed: agentId(item.installation, 'conversation'), pending: !selected.preparation,
+            changed: !!saved && (saved.runtime.candidate.id !== item.runtime.id || saved.bridge !== bridgeIdentity(item.profile))} : {})}
+      }))}
   }
-  async #review(id: string, signal: AbortSignal) {
+  async #review(id: string, signal: AbortSignal, operation: 'add' | 'update' = 'add') {
     const held = this.#observed.get(id)
     if (!held) throw new Error('This detected agent is no longer available; refresh the list')
     const machine = this.#machine, {source, runtime, profile, component, installation} = held
@@ -106,7 +108,36 @@ export class HarnessDiscovery implements HostChannel {
     const runtimeReview = await source.review(runtime, [profile.discovery], signal)
     const previous = await this.#components.read(component), ceiling = await this.#authority.read()
     const selected = machine.selections.find(item => item.id === installation)
-    if (selected?.root) throw new Error('This agent has already been added; open its existing entry')
+    if (selected?.root && operation === 'add') throw new Error('This agent has already been added; open its existing entry')
+    if (operation === 'update') {
+      if (!selected?.root || !selected.preparation || previous.selection?.package.id !== HarnessComponent.package.id
+        || !previous.selection.enabled) throw new Error('Select an active installed agent before reviewing its connection update')
+      const saved = previous.selection.configuration as HarnessConfiguration
+      if (saved.runtime.candidate.profile !== runtime.profile || saved.runtime.candidate.path !== runtime.path
+        || saved.runtime.candidate.platform !== runtime.platform || saved.home !== source.location.home
+        || saved.cwd !== source.location.workspace
+        || address(saved.location) !== address(source instanceof HostExecutableSource ? source.endpoint : {kind: 'local'}))
+        throw new Error('This update must retain the original native account, workspace and execution host')
+      const prepared = machine.installations.find(item => item.root === selected.preparation)!.installation
+      const connections = prepared.connections
+      if (!connections || connections['acp.session']?.split('.').slice(0, -1).join('.') !== component)
+        throw new Error('This agent no longer uses the detected installation')
+      const permissions = prepared.permissions, config = {...saved, runtime: runtimeReview, bridge: bridgeIdentity(profile)}
+      if (permissions.some(permission => !ceiling.permissions.includes(permission)))
+        throw new Error('This agent requires access that is no longer granted. Review its permissions in settings before updating')
+      if (address(config) === address(saved)) throw new Error('This connection already uses the reviewed runtime')
+      const related = [await this.#components.selectionWrite(component, previous.version, {...previous.selection,
+        revision: HarnessComponent.package.revision, package: HarnessComponent.package.id, configuration: config})]
+      const request = {id: installation, version: selected.version, root: selected.root,
+        permissions, connections}
+      if (conditions.some(condition => machine.state!.version(condition.namespace) !== condition.version))
+        throw new Error('Machine setup changed during review; review this agent again')
+      const update = reviewUpdate({owner: 'component', machineId: machine.id, generation: machine.generation,
+        activation: 'next-host-open', conditions}, request, {operation, runtime: runtimeReview, configuration: config, related})
+      const view: HarnessReview = {candidate: id, title: profile.title, location: source.location.label, path: runtime.path,
+        workspace: config.cwd, review: update.review, installation, permissions, operation, application: 'next-host-open'}
+      return {view, update, request, related}
+    }
     const related: StateWrite[] = []
     let computer: string
     if (source instanceof HostExecutableSource) {
@@ -151,10 +182,11 @@ export class HarnessDiscovery implements HostChannel {
     signal.throwIfAborted()
     if (!isObject(input) || typeof input.action !== 'string') throw new Error('Choose a discovered agent before adding it')
     if (input.action === 'refresh' && hasKeys(input, ['action'])) {await this.#scan(); return this.read(signal) as Promise<Json>}
-    if (!['review', 'add'].includes(input.action) || !hasKeys(input, ['action', 'candidate'], input.action === 'add' ? ['review'] : [])
-      || typeof input.candidate !== 'string' || input.action === 'add' && typeof input.review !== 'string') throw new Error('Invalid detected-agent request')
-    const prepared = await this.#review(input.candidate, signal)
-    if (input.action === 'review') return prepared.view as Json
+    const reviewing = input.action === 'review' || input.action === 'review-update'
+    if (!['review', 'add', 'review-update', 'update'].includes(input.action) || !hasKeys(input, ['action', 'candidate'], reviewing ? [] : ['review'])
+      || typeof input.candidate !== 'string' || !reviewing && typeof input.review !== 'string') throw new Error('Invalid detected-agent request')
+    const prepared = await this.#review(input.candidate, signal, input.action === 'review-update' || input.action === 'update' ? 'update' : 'add')
+    if (reviewing) return prepared.view as Json
     requireUpdateReview(String(input.review), prepared.update)
     signal.throwIfAborted()
     const {request} = prepared

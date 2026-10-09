@@ -67,8 +67,8 @@ export default async function run(session: DesktopSession, input: {title: string
         // Read retained responses after observing the original completed call.
         // A history page read before idle may still contain only intermediate
         // segments, even when the final answer arrives before the status read.
-        const history = await session.api.history(instance, session.signal)
-        const replies = history.records.filter(record => record.direction === 'output' && (record.content as {type?: string})?.type === 'response.completed')
+        const history = await session.historyRecords(instance)
+        const replies = history.filter(record => record.direction === 'output' && (record.content as {type?: string})?.type === 'response.completed')
         assert.ok(replies.length > replyCount)
         const response = replies.slice(replyCount).map(record => (record.content as {response:{content:string}}).response.content).join('\n')
         const final = (replies.at(-1)!.content as {response:{id:string;content:string}}).response
@@ -105,7 +105,7 @@ export default async function run(session: DesktopSession, input: {title: string
   assert.equal(digest(await readFile(join(directory, 'input.json'))), digest(original))
   await session.evidence.json('continued', {instance, result: JSON.parse(await readFile(join(directory, 'output.json'), 'utf8'))})
   const callsBeforeAttachment = (await nativeCalls()).length
-  const settings = (await session.api.history(instance, session.signal)).records.filter(record => record.direction === 'output'
+  const settings = (await session.historyRecords(instance)).filter(record => record.direction === 'output'
     && (record.content as {type?:string})?.type === 'conversation.settings').at(-1)!.content as {attachments:string[]}
   const attachmentAccepted = settings.attachments.includes('file') || settings.attachments.includes('text-file'), attachmentMarker = 'attachment-' + randomBytes(8).toString('hex')
   assert.ok(attachmentAccepted || !settings.attachments.includes('audio'), 'This selected profile needs an explicit attachment witness')
@@ -150,12 +150,16 @@ export default async function run(session: DesktopSession, input: {title: string
   assert.equal(cancelled.outcome?.status, 'cancelled')
   const callsBeforeContinuation = (await nativeCalls()).length
   await send('Is this native session still confirmed? Do not run any tool or repeat the cancelled operation.')
-  await session.wait(current, item => item.executionId !== cancelled.id && item.status === 'idle')
-  const historyAfterCancel = await session.api.history(instance, session.signal)
-  const responsesAfterCancel = historyAfterCancel.records.filter(record => record.direction === 'output'
+  const refusal = 'The previous native turn is unconfirmed. See Activity for its original events. This conversation will not send another prompt into that session.'
+  // A newly published continuation can be idle before its first input is
+  // processed. Observe the retained response in the client before grading it.
+  await session.expect(session.page.getByText(refusal, {exact: true})).toBeVisible({timeout: 30000})
+  await session.wait(current, item => item.executionId !== cancelled.id && item.status === 'idle' && item.waitingInput)
+  const historyAfterCancel = await session.historyRecords(instance)
+  const responsesAfterCancel = historyAfterCancel.filter(record => record.direction === 'output'
     && (record.content as {type?: string})?.type === 'response.completed')
   const continuedText = (responsesAfterCancel.at(-1)?.content as {response?: {content?: string}})?.response?.content
-  assert.equal(continuedText, 'The previous native turn is unconfirmed. See Activity for its original events. This conversation will not send another prompt into that session.')
+  assert.equal(continuedText, refusal)
   assert.equal((await nativeCalls()).length, 0, 'The continuation must not dispatch a new native prompt')
   assert.equal((await nativeCalls(cancelled.id)).length,
     callsBeforeContinuation, 'The original execution retains its own native calls')

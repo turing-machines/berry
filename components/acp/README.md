@@ -447,3 +447,27 @@ permission callbacks. Settings are projected after transport cleanup and retaine
 notification admission. A foreign session remains a protocol failure, with its
 original refused notification recorded. Cleanup and incomplete observation still
 keep continuity unconfirmed; no prompt is repeated to repair them.
+
+### Reviewed runtime updates and interrupted conversations
+
+Discovery compares the saved candidate and bridge with passive host observations.
+`Review update` verifies the new entrypoint and retains the original native home,
+workspace, host, installed-agent identity, behavioral package and permission ceiling.
+Components and Installations accept the reviewed selection in one existing State
+transaction. Reopening prepares new conversations with that selection; accepted
+instances retain their original Targets and histories. This is not an automatic
+migration of native session formats. A stale review or revoked grant refuses.
+
+Directory and runtime verification precede the durable session claim. A failure
+at this read-only boundary returns `acp_setup_refused`; no process or prompt was
+opened, and an earlier confirmed association remains usable after its connection
+is repaired. An uncertain claim acknowledgement, native opening or prompt keeps
+the existing conservative continuity rules. No automatic retry is requested.
+
+The shipped composition projects these outcomes through common
+`conversation.settings.recovery` values. `agent-settings` offers connection review;
+`new-conversation` disables sending into the interrupted session and offers an
+explicit fresh conversation while keeping history and drafts. Neither action
+replays the previous message or imports native account credentials. Previously
+accepted behavioral packages retain their original source until an ordinary
+reviewed package update; editing this bundle cannot rewrite those instances.

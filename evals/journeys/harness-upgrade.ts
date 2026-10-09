@@ -25,7 +25,7 @@ export default async function run(session:DesktopSession,input:{title:string;loc
     const deadline=Date.now()+150000
     for(;;){
       session.signal.throwIfAborted()
-      const records=(await session.api.history(instance,session.signal)).records
+      const records=await session.historyRecords(instance)
       const completed=records.filter(record=>record.direction==='output' && (record.content as {type?:string})?.type==='response.completed')
       const current=(await session.api.instances(session.signal)).find(item=>item.id===instance)!
       if(completed.length>outputs && current.status==='idle'){
@@ -38,7 +38,7 @@ export default async function run(session:DesktopSession,input:{title:string;loc
   }
   await send(`Remember ${marker} for this conversation. Reply only with that marker. Do not use tools, inspect files or delegate.`)
   const before={info:await session.api.info(session.signal),instances:await session.api.instances(session.signal),
-    preparations:await session.api.preparations(session.signal),history:await session.api.history(instance,session.signal),
+    preparations:await session.api.preparations(session.signal),history:await session.historyRecords(instance),
     execution:await session.api.inspect(instance,session.signal)}
   const retain=async(name:string,snapshot:typeof before)=>{
     // Original native outcomes, including authentication descriptors, already
@@ -51,14 +51,14 @@ export default async function run(session:DesktopSession,input:{title:string;loc
   await session.page.getByRole('textbox',{name:'Message',exact:true}).fill('Draft retained across native upgrade')
   await session.close();session.selectCandidate();await session.launch();await session.attachLocal()
   const after={info:await session.api.info(session.signal),instances:await session.api.instances(session.signal),
-    preparations:await session.api.preparations(session.signal),history:await session.api.history(instance,session.signal),
+    preparations:await session.api.preparations(session.signal),history:await session.historyRecords(instance),
     execution:await session.api.inspect(instance,session.signal)}
   await retain('after',after)
   const restored=after.info.agents.find(item=>item.id===agent.id)!
   assert.ok(restored?.available,restored?.reason)
   assert.deepEqual(restored.selection,agent.selection)
   assert.deepEqual(after.preparations.find(item=>item.root===agent.selection!.preparation),before.preparations.find(item=>item.root===agent.selection!.preparation))
-  assert.deepEqual(after.history.records,before.history.records)
+  assert.deepEqual(after.history,before.history)
   assert.deepEqual(after.execution.target,before.execution.target)
   assert.deepEqual(after.execution.calls,before.execution.calls)
   assert.ok(after.instances.some(item=>item.id===instance))

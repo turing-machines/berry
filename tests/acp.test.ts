@@ -1,6 +1,6 @@
 import {test, type TestContext} from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtemp, mkdir, readFile, writeFile, rm} from 'node:fs/promises'
+import {mkdtemp, mkdir, readFile, writeFile, rm, rename} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
@@ -704,6 +704,31 @@ test('State refusal before native ID retention never sends the prompt; candidate
   await writeFile(f.command, (await readFile(f.command, 'utf8')) + '\n// changed\n')
   await assert.rejects(f.tool(f.resource).execute({text: 'Changed'}, {id: 'changed', signal, port: channel.io}), /continuity/)
   assert.equal((await f.trace()).filter(event => event.type === 'process').length, 1)
+})
+
+test('read-only setup refusal preserves a confirmed native session and permits a later explicit message', linux, async t => {
+  const f = await fixture(t), signal = new AbortController().signal, binding = f.resource.connectedBinding
+  assert.ok('tool' in binding)
+  const first = await binding.tool.execute({operation: 'prompt', content: 'First'}, {id: 'first', signal, port: port(signal).io})
+  assert.equal(first.isError, false)
+  const original = await f.state.get('sessions', 'first')
+  await rename(f.home, f.home + '-unavailable')
+  const refused = await binding.tool.execute({operation: 'prompt', session: 'first', content: 'Not sent'}, {id: 'refused', signal, port: port(signal).io})
+  assert.equal(refused.isError, true)
+  assert.equal((refused.content as {error: {type: string}}).error.type, 'acp_setup_refused')
+  assert.deepEqual(await f.state.get('sessions', 'first'), original)
+  await rename(f.home + '-unavailable', f.home)
+  assert.equal((await f.trace()).filter(item => item.type === 'process').length, 1)
+  const later = await binding.tool.execute({operation: 'prompt', session: 'first', content: 'Later explicit message'}, {id: 'later', signal, port: port(signal).io})
+  assert.equal(later.isError, false)
+  assert.deepEqual((await f.trace()).filter(item => item.type === 'prompt').map(item => item.text), ['First', 'Later explicit message'])
+  assert.equal(new Set((await f.trace()).filter(item => item.type === 'prompt').map(item => item.native)).size, 1)
+  await writeFile(f.command, (await readFile(f.command, 'utf8')) + '\n// changed\n')
+  const beforeChange = await f.state.get('sessions', 'first')
+  const changed = await binding.tool.execute({operation: 'prompt', session: 'first', content: 'Never send'}, {id: 'changed', signal, port: port(signal).io})
+  assert.equal((changed.content as {error: {type: string}}).error.type, 'acp_setup_refused')
+  assert.deepEqual(await f.state.get('sessions', 'first'), beforeChange)
+  assert.equal((await f.trace()).filter(item => item.type === 'process').length, 2)
 })
 
 test('native authentication refusal retains its boundary and protocol code without external messages or credentials', linux, async t => {

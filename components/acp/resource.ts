@@ -275,9 +275,6 @@ export class ACPResource extends Resource {
         association = {implementation, native: null, pending: call.id}
       }
       if(connected)association={...association,processes:[call.id]}
-      // Claim before launch/load. A lost acknowledgement leaves the exact claim
-      // unresolved; no different call may enter this native session after restart.
-      let held = await this.#state.set('sessions', session, observed.version, association, signal)
       operation = 'verify runtime'
       if (this.#execution) await this.#execution.verify(config, signal)
       else await verifyACPRuntime(config, this.#workspace, signal)
@@ -286,6 +283,10 @@ export class ACPResource extends Resource {
       const selected = this.#execution ? await this.#execution.launch(config, cwd, signal, {inputBytes, bytes: processBytes}) : {launch: {command: config.runtime.candidate.path,
         args: config.runtime.candidate.args, cwd, timeout: config.seconds * 1000, bytes: processBytes, inputBytes,
         inheritEnvironment: inherited}, environment: [{name: 'HOME', value: config.home}, {name: 'USERPROFILE', value: config.home}]}
+      // Read-only preflight cannot poison an otherwise confirmed session.
+      // Claim before launch/load; uncertain acceptance still blocks reuse.
+      operation = 'claim native session'
+      let held = await this.#state.set('sessions', session, observed.version, association, signal)
       operation = 'open native process'
       const process = await this.#computer.own(call.id, selected.launch, selected.environment, signal)
       transport = new ACPTransport(process, this.#lifetime.signal, request ? {frameBytes: sessionInputBytes, outputBytes: sessionInputBytes, totalBytes: 16 * 1048576} : undefined, connected)
@@ -590,6 +591,10 @@ export class ACPResource extends Resource {
       return {isError: false, content: {session, text: answer, result,
         ...(request ? {status: refusal ? 'refused' : 'completed', ...(refusal ? {message: refusal} : {}), settings: settings!, configuration: sessionConfiguration(metadata)} : {})}}
     } catch (error) {
+      if (request && !signal.aborted && ['validate directories', 'verify runtime'].includes(operation)) {
+        return {isError: true, content: {error: {type: 'acp_setup_refused',
+          message: 'The installed agent or its host connection is unavailable or changed. Review it in Agents. Your message was not sent to the native agent.'}}}
+      }
       // Preserve the failing boundary and protocol code without SDK messages,
       // bodies or native credentials. Diagnosis does not release continuity.
       const code = error instanceof RequestError && Number.isSafeInteger(error.code) ? error.code : undefined

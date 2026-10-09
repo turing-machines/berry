@@ -4,7 +4,8 @@ export type ConversationSetting = Readonly<{id: string; name: string; descriptio
   Readonly<{type: 'boolean'; value: boolean}> |
   Readonly<{type: 'select'; value: string; choices: readonly Readonly<{value: string; name: string; group?: string; description?: string}>[]}> )
 export type ConversationSettings = Readonly<{type: 'conversation.settings'; revision: string | null;
-  options: readonly ConversationSetting[]; attachments: readonly ('image' | 'audio' | 'file' | 'text-file' | 'link')[]; notice?: string}>
+  options: readonly ConversationSetting[]; attachments: readonly ('image' | 'audio' | 'file' | 'text-file' | 'link')[]; notice?: string;
+  recovery?: 'agent-settings' | 'new-conversation'}>
 export type ConversationConfigure = Readonly<{type: 'conversation.configure'; revision: string; id: string; value: string | boolean}>
 
 const text = (value: unknown, limit: number): value is string => typeof value === 'string' && value.length > 0 && value.length <= limit
@@ -12,7 +13,8 @@ const text = (value: unknown, limit: number): value is string => typeof value ==
 // Recorded presentation and ordinary input conventions. Neither is an authority
 // grant: the owning composition revalidates a choice against its live resource.
 export function readConversationSettings(value: unknown): ConversationSettings | undefined {
-  if (!isObject(value) || !hasKeys(value, ['type', 'revision', 'options', 'attachments'], ['notice']) || value.type !== 'conversation.settings'
+  if (!isObject(value) || !hasKeys(value, ['type', 'revision', 'options', 'attachments'], ['notice', 'recovery']) || value.type !== 'conversation.settings'
+    || value.recovery !== undefined && (typeof value.recovery !== 'string' || !['agent-settings', 'new-conversation'].includes(value.recovery))
     || value.notice !== undefined && !text(value.notice, 1024)
     || value.revision !== null && !text(value.revision, 128) || !Array.isArray(value.options) || value.options.length > 32
     || !Array.isArray(value.attachments) || value.attachments.length > 5

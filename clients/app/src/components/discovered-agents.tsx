@@ -9,7 +9,7 @@ import {Button} from './button.tsx'
 import {AgentIcon, Details, StatusLabel} from './collection.tsx'
 
 export function DiscoveredAgents({api, state, search, refresh, apply}: {
-  api: Api; state: Snapshot; search: string; refresh(): Promise<void>; apply?(id: string): Promise<void>
+  api: Api; state: Snapshot; search: string; refresh(): Promise<void>; apply?(id?: string): Promise<void>
 }) {
   const {color} = useTheme(), supported = state.resources?.includes('harnesses') === true
   const snapshot = useResource(api, 'harnesses', supported, readHarnesses)
@@ -32,9 +32,10 @@ export function DiscoveredAgents({api, state, search, refresh, apply}: {
   }
   if (!supported) return null
   const connected = snapshot.connected && state.status === 'connected' && !state.resetting && !state.launching
-  const candidates = snapshot.value?.candidates.filter(item => !item.installed
+  const candidates = snapshot.value?.candidates.filter(item => (!item.installed || item.changed && !item.pending)
     && (item.title + ' ' + item.location).toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())) ?? []
   const pending = snapshot.value?.candidates.filter(item => item.installed && item.pending) ?? []
+  const updating = review?.operation === 'update'
   return <View testID="discovered-agents" style={{gap: 14, paddingTop: 20, borderTopWidth: 1, borderColor: color.border}}>
     <View style={{flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12}}>
       <View style={{flex: 1, gap: 5}}>
@@ -49,29 +50,33 @@ export function DiscoveredAgents({api, state, search, refresh, apply}: {
     </View>}
     {review ? <View style={{padding: 20, gap: 14, borderRadius: 18, borderWidth: 1, borderColor: color.border, backgroundColor: color.surface}}>
       <View style={{flexDirection: 'row', alignItems: 'center', gap: 12}}><AgentIcon name={review.title} />
-        <View style={{flex: 1, gap: 4}}><Text style={{color: color.ink, fontSize: 18, fontWeight: '600'}}>{added ? `${review.title} added` : `Add ${review.title}`}</Text>
+        <View style={{flex: 1, gap: 4}}><Text style={{color: color.ink, fontSize: 18, fontWeight: '600'}}>{added ? `${review.title} saved` : `${updating ? 'Update' : 'Add'} ${review.title}`}</Text>
           <Text style={{color: color.secondary}}>{review.location}</Text></View>
       </View>
-      <Text style={{color: color.secondary, lineHeight: 22}}>{added
+      <Text style={{color: color.secondary, lineHeight: 22}}>{updating
+        ? 'The installed program changed. Review this connection to use it for new conversations. Existing conversations, files and drafts stay saved; their earlier work is not repeated or silently moved to the new version.'
+        : added
         ? 'Your agent is saved. Apply the change to open its conversation. This restarts the machine and interrupts active connections; saved work and history are kept.'
         : `${review.title} will use its existing sign-in, settings and tools. You can chat here and answer permission requests. Removing it from Berry keeps its original installation and data.`}</Text>
       {!added && <View style={{gap: 5}}><Text style={{color: color.ink, fontWeight: '600'}}>Working folder</Text>
         <Text selectable style={{color: color.secondary, lineHeight: 21}}>{review.workspace}</Text>
         <Text style={{color: color.secondary, lineHeight: 21}}>Its native tools keep the access allowed by your system and its settings.</Text>
       </View>}
-      {!added && !!apply && <Text style={{color: color.secondary, lineHeight: 21}}>Berry will reopen the machine and take you straight to this agent. Active connections will be interrupted; saved conversations are kept.</Text>}
+      {!!apply && <Text style={{color: color.secondary, lineHeight: 21}}>{updating
+        ? 'Applying this update reopens the machine and interrupts active connections. Start a new conversation after reopening to use the reviewed version.'
+        : 'Berry will reopen the machine and take you straight to this agent. Active connections will be interrupted; saved conversations are kept.'}</Text>}
       <Details label="Connection details"><Text selectable style={{color: color.secondary}}>{review.path}</Text></Details>
       <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>
-        {added ? apply ? <Button label="Apply and open" primary icon="arrow-forward" disabled={busy || !connected} onPress={() => run(async () => {await apply(added)})} />
+        {added ? apply ? <Button label={updating ? 'Apply update' : 'Apply and open'} primary icon="arrow-forward" disabled={busy || !connected} onPress={() => run(async () => {await apply(updating ? undefined : added)})} />
           : <Text style={{color: color.secondary}}>Reopen this machine on its host to activate the agent.</Text>
-          : <Button label={busy ? 'Adding…' : `${apply ? 'Add and open' : 'Add'} ${review.title}`} primary icon="add-outline" disabled={busy || !connected} onPress={() => run(async signal => {
-            const receipt = await api.resource('harnesses', signal, {action: 'add', candidate: review.candidate, review: review.review}) as {agent?: unknown}
+          : <Button label={busy ? 'Saving…' : `${updating ? 'Update connection for' : apply ? 'Add and open' : 'Add'} ${review.title}`} primary icon={updating ? 'refresh-outline' : 'add-outline'} disabled={busy || !connected} onPress={() => run(async signal => {
+            const receipt = await api.resource('harnesses', signal, {action: updating ? 'update' : 'add', candidate: review.candidate, review: review.review}) as {agent?: unknown}
             if (typeof receipt.agent !== 'string') throw new Error('The installation receipt was not recognized. Refresh the list to inspect the saved state.')
             signal.throwIfAborted(); setAdded(receipt.agent)
             // Refresh can replace this view with the re-added agent's pending
             // details and abort its lifetime. Activate the accepted selection
             // first; the reconnect publishes its authoritative new projection.
-            if (apply) await apply(receipt.agent)
+            if (apply) await apply(updating ? undefined : receipt.agent)
             else await refresh()
           })} />}
         <Button label={added ? 'Done' : 'Cancel'} disabled={busy} onPress={() => {setReview(undefined); setAdded(undefined); setError('')}} />
@@ -82,17 +87,18 @@ export function DiscoveredAgents({api, state, search, refresh, apply}: {
         <AgentIcon name={item.title} /><View style={{flex: 1, gap: 5}}>
           <Text style={{color: color.ink, fontSize: 17, fontWeight: '600'}}>{item.title}</Text>
           <Text style={{color: color.secondary}}>{item.location}</Text>
+          {!!item.installed && <StatusLabel label="Installed program changed" attention />}
         </View>
-        <Button label="Add" accessibilityLabel={`Add ${item.title} from ${item.location}`} icon="add-outline" disabled={busy || !connected}
+        <Button label={item.installed ? 'Review update' : 'Add'} accessibilityLabel={`${item.installed ? 'Review update for' : 'Add'} ${item.title} from ${item.location}`} icon={item.installed ? 'refresh-outline' : 'add-outline'} disabled={busy || !connected}
           onPress={() => run(async signal => {
-            const value = readHarnessReview(await api.resource('harnesses', signal, {action: 'review', candidate: item.id}))
+            const value = readHarnessReview(await api.resource('harnesses', signal, {action: item.installed ? 'review-update' : 'review', candidate: item.id}))
             signal.throwIfAborted(); setReview(value); setAdded(undefined)
           })} />
       </View>)}
       {pending.map(item => <View key={item.id} style={{gap: 8, padding: 18, borderRadius: 16, backgroundColor: color.surface}}>
         <Text style={{color: color.ink, fontWeight: '600'}}>{item.title} · {item.location}</Text>
-        <StatusLabel label="Added · ready to apply" attention />
-        {apply && <Button label={`Apply and open ${item.title}`} disabled={busy || !connected} onPress={() => run(async () => {await apply(item.installed!)})} />}
+        <StatusLabel label="Saved · ready to apply" attention />
+        {apply && <Button label={`Apply saved connection for ${item.title}`} disabled={busy || !connected} onPress={() => run(async () => {await apply()})} />}
       </View>)}
       {!candidates.length && !pending.length && snapshot.value && !snapshot.value.scanning && <Text style={{color: color.secondary, lineHeight: 21}}>
         {snapshot.value.candidates.length ? 'Your detected agents have already been added.' : 'No supported agents were found in the checked locations.'}

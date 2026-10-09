@@ -17,7 +17,7 @@ import {discoverRuntimes, inspectRuntime} from '../../adapters/discovery/executa
 import {buildComposition} from '../../native/build.ts'
 import {packageBundle} from '../../machine/package.ts'
 
-export default scenario({id: 'acp-conversation', version: '6', boundary: 'desktop', modelMode: 'controlled', timeoutMs: 300000,
+export default scenario({id: 'acp-conversation', version: '7', boundary: 'desktop', modelMode: 'controlled', timeoutMs: 300000,
   evidenceBytes: 134217728,
   description: 'Packaged Conversation renders a real process ACP session, native once permission, retained draft and uncertain-turn refusal. Independent controlled peer; no external harness or inference quality claim.',
   async run(context) {
@@ -74,22 +74,24 @@ export default scenario({id: 'acp-conversation', version: '6', boundary: 'deskto
     })
     await desktop.run('evals/journeys/acp-conversation.ts', {}, {url: await host.listen(), token})
   },
-  graders: [trajectoryGrader('desktop/history.bundle'), {id: 'native-continuity', version: '2', required: true, async assess(evidence) {
+  graders: [trajectoryGrader('desktop/history.bundle'), {id: 'native-continuity', version: '3', required: true, async assess(evidence) {
     const result = await evidence.json<{sameInstance: boolean; restoredDraft: boolean; blocked: boolean; form: boolean}>('desktop/result')
     const trace = await evidence.json<{type: string; text?: string; native?: string; result?: unknown; outcome?: {outcome: string; optionId: string}}[]>('native-trace')
     const prompts = trace.filter(event => event.type === 'prompt'), decisions = trace.filter(event => event.type === 'permission')
+    const recovery = await evidence.json<{explicitNewConversation: boolean; instances: string[]}>('desktop/recovery')
     return {status: result.sameInstance && result.restoredDraft && result.blocked && result.form
-      && JSON.stringify(prompts.map(event => event.text)) === JSON.stringify(['First', 'permission', 'Third', 'form', 'file-edit', 'terminal-tail', 'berry-tool', 'loss'])
+      && recovery.explicitNewConversation && new Set(recovery.instances).size === 2
+      && JSON.stringify(prompts.map(event => event.text)) === JSON.stringify(['First', 'permission', 'Third', 'form', 'file-edit', 'terminal-tail', 'berry-tool', 'loss', 'Fresh task'])
       && trace.some(event=>event.type==='mcp-result' && (event.result as {isError?:boolean})?.isError===false)
       && trace.some(event=>event.type==='file-write' && isDeepStrictEqual(event.result,{}))
       && trace.some(event=>event.type==='terminal-output' && isDeepStrictEqual(event.result,{output:'🍓Z',truncated:true,exitStatus:{exitCode:0}}))
-      && new Set(prompts.map(event => event.native)).size === 1
+      && new Set(prompts.slice(0, -1).map(event => event.native)).size === 1 && prompts.at(-1)!.native !== prompts[0]!.native
       && trace.filter(event=>event.type==='terminal-login').length===1
       && trace.filter(event=>event.type==='authenticate').length===0
       && trace.filter(event=>event.type==='elicitation').length===1
       && isDeepStrictEqual(trace.find(event=>event.type==='elicitation')?.result,{action:'accept',content:{count:2,enabled:false,style:'brief',title:'Reviewed in desktop',tags:['code']}})
       && decisions.length === 1 && decisions[0]!.outcome?.optionId === 'no' ? 'pass' : 'fail',
-    explanation: 'Packaged Windows renderer to an isolated machine and independently implemented ACP process on the runner host. One native session, explicit once rejection, a reviewed form and no dispatch after uncertain loss. Real harnesses remain separate.',
-    evidence: ['desktop/result', 'desktop/history.bundle', 'native-trace', 'desktop/permission.png', 'desktop/form.png', 'desktop/after.png']}
+    explanation: 'Packaged Windows renderer to an isolated machine and independently implemented ACP process on the runner host. Retained original session, explicit once rejection, a reviewed form, no dispatch into uncertain work and an explicit new conversation. Real harnesses remain separate.',
+    evidence: ['desktop/result', 'desktop/recovery', 'desktop/history.bundle', 'native-trace', 'desktop/permission.png', 'desktop/form.png', 'desktop/after.png']}
   }}],
 })

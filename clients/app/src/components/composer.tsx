@@ -11,8 +11,9 @@ import {modality} from '../../../../machine/ports/content.ts'
 import {MediaType} from '../../../../utils/media-type.ts'
 import {attachmentAllowance, attachmentBytes, inlineAttachment, inlineAttachmentLimit} from '../attachment.ts'
 
-export function Composer({ conversation, state, environment, onHeight }: {
+export function Composer({ conversation, state, environment, onHeight, newConversation, manage }: {
   conversation: Conversation; state: Snapshot; environment: Environment; onHeight(height: number): void
+  newConversation?: (() => void) | undefined; manage?: (() => void) | undefined
 }) {
   const { color } = useTheme()
   const [picking, setPicking] = useState(false)
@@ -34,6 +35,7 @@ export function Composer({ conversation, state, environment, onHeight }: {
     return !state.settings!.attachments.includes('url' in part ? 'link' : kind === 'image' || kind === 'audio' ? kind : 'file')
   })
   const canSend = editable && state.status === 'connected' && agent?.conversation && agent.available
+    && state.settings?.recovery !== 'new-conversation'
     && (!('acceptsInput' in agent) || agent.acceptsInput) && !unsupported && !picking && !state.pending && !state.sending && (!!state.draft.text.trim() || !!state.draft.attachments.length)
   const attach = async () => {
     if (pickingRef.current) return
@@ -63,6 +65,13 @@ export function Composer({ conversation, state, environment, onHeight }: {
   return <View onLayout={event => onHeight(event.nativeEvent.layout.height)} style={{ position: 'absolute', bottom: 0, left: 0, right: 0, alignItems: 'center', paddingHorizontal: 16, paddingBottom: 14, pointerEvents: 'box-none' }}>
     <View style={{ width: '100%', maxWidth: 760, backgroundColor: color.surface, borderWidth: 1, borderColor: color.border, borderRadius: 18,
       paddingHorizontal: 10, paddingVertical: 7, gap: 6, boxShadow: `0 5px 16px ${color.shadow}` }}>
+      {!!state.settings?.notice && <View style={{padding: 8, gap: 8}}>
+        <Text accessibilityRole="alert" style={{color: color.secondary, fontSize: 13, lineHeight: 19}}>{state.settings.notice}</Text>
+        {state.settings.recovery === 'new-conversation' && newConversation && <Button label="Continue in a new conversation" icon="add-outline"
+          disabled={state.status !== 'connected' || !!state.selecting || state.sending} onPress={newConversation} />}
+        {state.settings.recovery === 'agent-settings' && manage && <Button label="Review agent connection" icon="options-outline"
+          disabled={state.status !== 'connected' || !!state.selecting || state.sending} onPress={manage} />}
+      </View>}
       <ComposerStrip parts={state.draft.attachments} onRemove={index => { void conversation.edit({ ...state.draft, attachments: state.draft.attachments.filter((_, i) => i !== index) }) }} />
       {!!commands.length && <ScrollView accessibilityLabel="Suggested commands" keyboardShouldPersistTaps="handled"
         style={{maxHeight: 220}} contentContainerStyle={{gap: 2, padding: 4}}>

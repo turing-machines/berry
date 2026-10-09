@@ -292,6 +292,26 @@ test('session choices share the ordinary durable outbox without sending or repla
   await restored.conversation!.cancel()
 })
 
+test('recorded recovery prevents sending into an interrupted session and retains the draft across reopening', async t => {
+  const settings = {type: 'conversation.settings', revision: null, options: [], attachments: [],
+    recovery: 'new-conversation', notice: 'Start a new conversation to continue.'}
+  const program: Binding = {...chat, step: ({messages}) => ({state: true, consume: [], calls: [], wait: true,
+    consumeMessages: messages.map(message => message.id), updates: [{kind: 'message', content: settings}]})}
+  const f = await fixture(t, undefined, program), client = f.create()
+  await client.connect()
+  await until(() => client.conversation!.snapshot().settings?.recovery === 'new-conversation')
+  await client.conversation!.edit({text: 'Keep my next task', attachments: []})
+  await client.conversation!.send()
+  assert.equal((await f.machine.read(f.id)).records.filter(record => record.direction === 'input').length, 0)
+  assert.equal(client.conversation!.snapshot().draft.text, 'Keep my next task')
+  client.close()
+  const restored = f.create(); await restored.connect()
+  await until(() => restored.conversation!.snapshot().settings?.recovery === 'new-conversation')
+  await restored.conversation!.send()
+  assert.equal(restored.conversation!.snapshot().draft.text, 'Keep my next task')
+  assert.equal((await f.machine.read(f.id)).records.filter(record => record.direction === 'input').length, 0)
+})
+
 test('an unaccepted setting change is not restored as draft text or replayed into a continuation', async t => {
   const f = await fixture(t)
   await f.machine.cancel(f.id)

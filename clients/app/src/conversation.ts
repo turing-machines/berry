@@ -319,6 +319,7 @@ export class Conversation {
     let id = this.#snapshot.executionId
     const agent = this.#snapshot.agent
     if (!agent?.conversation || !agent.available || this.#snapshot.status !== 'connected' || this.#snapshot.sending || this.#snapshot.selecting) return
+    if (this.#snapshot.settings?.recovery === 'new-conversation') return
     if ('acceptsInput' in agent && !agent.acceptsInput) {
       this.#publish({error: agent.reason ?? 'This instance cannot accept input'})
       return

@@ -114,6 +114,8 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
   }, [presented])
   const agent = selectedAgent(state)
   const installedAgent = state.agents?.find(item => item.id === state.agentId)
+  const newConversation = !dedicated && !isHome && installedAgent?.available && installedAgent.conversation
+    ? () => {void showInstance(client.launch(installedAgent.id))} : undefined
   useEffect(() => {environment.presentation.title?.(place === 'instance' ? agent?.title ?? agent?.name ?? '' : place === 'home' ? '' : place === 'resources' ? {recent: 'History', tools: 'Tools', scheduled: 'Scheduled'}[resourceTab] : displayName({name: place}))}, [environment, agent?.title, agent?.name, place, resourceTab])
   const attachedInstance = state.instances?.find(item => item.id === surfaces.value?.items.find(item => item.surface === surface?.surface)?.instanceId)
   const closeInstance = (id: string) => {if (id === homeId) return; void views.close(id); if (place === 'instance' && state.instanceId === id) showHome()}
@@ -176,9 +178,9 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
       : place === 'agents' ? <Agents api={api} environment={environment} state={state} pendingAgents={pendingAgents} initialAgent={managedAgent} offers={surfaces.value?.offers ?? []} renderOffer={offerButton}
         open={id => {void showInstance(client.select(id))}} launch={id => {void showInstance(client.launch(id))}}
         remove={id => client.removeAgent(id)} refresh={() => client.refreshAgents()}
-        {...(reopen ? {apply: async (id: string) => {
+        {...(reopen ? {apply: async (id?: string) => {
           if (!state.machineId || state.generation === undefined) throw new Error('Machine identity is unavailable')
-          await reopen({kind: 'agent', id, machineId: state.machineId, generation: state.generation})
+          await reopen(id === undefined ? undefined : {kind: 'agent', id, machineId: state.machineId, generation: state.generation})
         }} : {})}
         configure={configure} /> : place === 'surface' && (surface || selectedOffer) ? <WorkArea title={offer?.title ?? surfaces.value?.items.find(item=>item.surface===surface?.surface)?.title ?? 'Interface'}
       close={()=>{setSurface(undefined); setSelectedOffer(undefined); showResources('tools')}}>
@@ -226,11 +228,12 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
       </>}
     </ScrollView> : <InstanceView key={`${state.machineId}/${state.generation}/${state.instanceId??state.agentId??''}`} api={api} state={state} environment={environment} services={services.value?.items ?? []}
       views={views} componentViews={components.value?.activation.views ?? []}
-      newConversation={!dedicated && !isHome && installedAgent?.available && installedAgent.conversation ? () => {void showInstance(client.launch(installedAgent.id))} : undefined}
+      newConversation={newConversation}
       manage={!dedicated && installedAgent ? () => showAgents(installedAgent.id) : undefined}
       {...(dedicated ? environment.presentation.close ? {close:()=>{void environment.presentation.close!()}} : {}
         : state.instanceId && !isHome ? {close:()=>closeInstance(state.instanceId!)} : {})}>
-    {onOpen => client.conversation ? <ConversationFeed conversation={client.conversation} api={api} environment={environment} onOpen={onOpen} />
+    {onOpen => client.conversation ? <ConversationFeed conversation={client.conversation} api={api} environment={environment} onOpen={onOpen}
+      newConversation={newConversation} manage={!dedicated ? () => showAgents() : undefined} />
       : <Activity api={api} executionId={state.executionId} output={state.execution?.port?.output ? {cursor: state.execution.portCursor, environment, onOpen} : undefined} />}</InstanceView>}
     </ApplicationShell>
   </View>

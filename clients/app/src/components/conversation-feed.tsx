@@ -54,8 +54,9 @@ function MessageActions({message}: {message: MessageView}) {
   </View>
 }
 
-export function ConversationFeed({conversation, api, environment, onOpen}: {
+export function ConversationFeed({conversation, api, environment, onOpen, newConversation, manage}: {
   conversation: Conversation; api: Api; environment: Environment
+  newConversation?: (() => void) | undefined; manage?: (() => void) | undefined
   onOpen(parts: readonly MediaPart[], index: number): void
 }) {
   const state = useSyncExternalStore(conversation.subscribe, conversation.snapshot)
@@ -201,6 +202,7 @@ export function ConversationFeed({conversation, api, environment, onOpen}: {
     {(!atBottom || conversation.hasNewer) && <View style={{position: 'absolute', bottom: composerHeight + (audioState ? audioHeight : 0) + 7, alignSelf: 'center', backgroundColor: color.surface, borderRadius: 22}}>
       <Button label="Latest messages" icon="arrow-down" disabled={!!state.loadingHistory} onPress={() => {void latest()}} />
     </View>}
-    {agent?.conversation && <Composer conversation={conversation} state={state} environment={environment} onHeight={setComposerHeight} />}
+    {agent?.conversation && <Composer conversation={conversation} state={state} environment={environment} onHeight={setComposerHeight}
+      newConversation={newConversation} manage={manage} />}
   </KeyboardAvoidingView>
 }

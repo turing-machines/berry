@@ -31,7 +31,7 @@ import {Agents} from '../../machine/agents.ts'
 import {address} from '../../machine/memory/value.ts'
 import {Api} from '../../clients/shared/api.ts'
 
-export default scenario({id: 'acp-client-projection', version: '6', boundary: 'contract', modelMode: 'controlled', timeoutMs: 240000,
+export default scenario({id: 'acp-client-projection', version: '7', boundary: 'contract', modelMode: 'controlled', timeoutMs: 240000,
   evidenceBytes: 33554432,
   description: 'The shipped ACP composition and actual shared browser client project an independent protocol peer through normal account admission, streaming, reports, commands, loss and inert reload.',
   async run(context) {
@@ -260,8 +260,14 @@ export default scenario({id: 'acp-client-projection', version: '6', boundary: 'c
     await input.fill('loss'); await page.getByRole('button', {name: 'Send', exact: true}).click()
     await page.getByText('Partial before loss', {exact: true}).waitFor()
     await page.getByText('The native turn could not be completed with confirmed continuity.', {exact: false}).waitFor()
+    await input.fill('Keep the interrupted-session draft')
+    assert.equal(await page.getByRole('button', {name: 'Send', exact: true}).isDisabled(), true)
+    await page.getByText('This session was interrupted.', {exact: false}).waitFor()
+    await page.getByText('Draft saved', {exact: true}).waitFor()
     await page.reload(); await input.waitFor()
     await page.getByText('Partial before loss', {exact: true}).waitFor()
+    assert.equal(await input.inputValue(), 'Keep the interrupted-session draft')
+    assert.equal(await page.getByRole('button', {name: 'Send', exact: true}).isDisabled(), true)
     assert.deepEqual((await trace()).filter(event => event.type === 'prompt').map(event => event.text), ['Attachment check', 'rich', 'form', 'link', 'file-edit', 'terminal-tail', 'berry-tool', 'loss'])
     assert.equal(errors.length, 0)
     assert.equal((await trace()).filter(event=>event.type==='terminal-login').length,1,'History reload cannot repeat login')
