@@ -83,6 +83,13 @@ test('the captured text Tool keeps its complete definition, version law and Port
   assert.equal(binding.version, address({implementation: 'acp-text-v1-sdk-1.7.0', resource: f.resource.identity, computer: f.computer.version}))
   assert.deepEqual(binding.port, {input: true, output: true, limits: {messages: 1024, bytes: 3 * 1048576, pending: 32}})
   assert.notEqual(binding.version, f.resource.sessionBinding.version)
+  // Independently extracted from 14b811b4 before adding elicitation support.
+  const session=f.resource.sessionBinding
+  assert.ok('tool' in session)
+  assert.equal(address(session.tool.definition),'sha256:6a38fc30a9191b7960e19cc2a6c84e26692eb05e798e7c55b7dcfe1d852a50c0')
+  assert.equal(session.version,address({implementation:'acp-session-v1-sdk-1.7.0',resource:f.resource.identity,computer:f.computer.version}))
+  assert.deepEqual(session.port,{input:true,output:true,limits:{messages:1024,bytes:12*1048576,pending:32}})
+  assert.notEqual(session.version,f.resource.interactiveBinding.version)
 })
 
 test('interactive ACP validates current-session forms and explicit URL consent while retaining original answers',linux,async t=>{
@@ -116,7 +123,7 @@ test('interactive ACP validates current-session forms and explicit URL consent w
   assert.equal(trace.filter(item=>item.type==='prompt').length,4)
 })
 
-test('interactive decline and cancellation are distinct native answers; aborted interaction never accepts a late answer',linux,async t=>{
+for (const content of ['form','link']) test(`interactive ${content} decline and cancellation stay distinct; late completion cannot manufacture consent`,linux,async t=>{
   const f=await fixture(t),binding=f.resource.interactiveBinding
   assert.ok('tool' in binding)
   for (const action of ['decline','cancel','abort'] as const) {
@@ -127,12 +134,22 @@ test('interactive decline and cancellation are distinct native answers; aborted 
       if(action==='abort')controller.abort()
       else channel.send({type:'acp.interaction',request:value.request,answer:{action}})
     })
-    const pending=binding.tool.execute({operation:'prompt',content:'form'},{id:'answer-'+action,signal:controller.signal,port:channel.io})
+    const pending=binding.tool.execute({operation:'prompt',content},{id:'answer-'+action,signal:controller.signal,port:channel.io})
     if(action==='abort')assert.equal(((await pending).content as {result:{stopReason:string}}).result.stopReason,'cancelled')
     else assert.match(JSON.stringify((await pending).content),new RegExp('Interaction: '+action))
+    assert.equal(channel.events.some(item=>(item.content as {type:string}).type==='acp.interaction_completed'),false)
   }
   assert.deepEqual((await f.trace()).filter(item=>item.type==='elicitation').map(item=>item.result?.action).slice(0,2),['decline','cancel'])
   assert.equal((await f.trace()).some(item=>item.type==='elicitation' && item.result?.action==='accept'),false)
+})
+
+test('native request cancellation fences subsequent questions during cooperative turn cleanup',linux,async t=>{
+  const f=await fixture(t),binding=f.resource.interactiveBinding,signal=new AbortController().signal,channel=port(signal)
+  assert.ok('tool' in binding)
+  const result=await binding.tool.execute({operation:'prompt',content:'form-native-cancel'},{id:'cancel-question',signal,port:channel.io})
+  assert.equal((result.content as {result:{stopReason:string}}).result.stopReason,'cancelled')
+  assert.equal(channel.events.filter(item=>(item.content as {type:string}).type==='acp.interaction').length,1)
+  assert.equal((await f.trace()).find(item=>item.type==='late-question')?.error?.code,-32602)
 })
 
 test('session inspect and select/boolean changes use native declarations without inference and reject stale choices', linux, async t => {

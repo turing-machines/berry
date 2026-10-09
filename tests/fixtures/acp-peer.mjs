@@ -11,7 +11,7 @@ const update = text => send({method: 'session/update', params: {sessionId: nativ
 const report = update => send({method: 'session/update', params: {sessionId: native, update}})
 const commands = () => [{name: 'review', description: 'Review the input', input: {hint: 'scope'}},
   ...Array.from({length: 10}, (_, index) => ({name: 'extra-' + index, description: 'Additional declared command ' + index}))]
-let native, prompt, modern = false
+let native, prompt, modern = false, cancelQuestion = false
 const defaults = () => [
   {id: 'engine', name: 'Model', category: 'model', type: 'select', currentValue: 'fast', options: [
     {group: 'fixture', name: 'Controlled models', options: [{value: 'fast', name: 'Fast'}, {value: 'careful', name: 'Careful'}]}]},
@@ -90,6 +90,11 @@ for await (const line of createInterface({input: process.stdin})) {
         const timer = setInterval(() => {if (!existsSync(join(process.env.HOME, 'hold-rich'))) {clearInterval(timer); finish()}}, 50);
       } else setTimeout(finish, 400);
     }
+    else if (text==='form-native-cancel') {
+      cancelQuestion=true
+      send({id:'elicitation',method:'elicitation/create',params:{sessionId:native,mode:'form',message:'This request will be cancelled.',requestedSchema:{type:'object',properties:{}}}})
+      setTimeout(()=>send({method:'$/cancel_request',params:{requestId:'elicitation'}}),50)
+    }
     else if (['form','form-foreign','form-unsupported','link'].includes(text)) send({id:'elicitation',method:'elicitation/create',params:{sessionId:text==='form-foreign' ? 'foreign' : native,
       ...(text==='link' ? {mode:'url',message:'Connect the controlled account.',elicitationId:'controlled-link',url:'https://example.invalid/connect'}
         : {mode:'form',message:'Choose the controlled operation.',requestedSchema:{type:'object',required:['title','count','enabled','tags'],properties:{
@@ -104,16 +109,25 @@ for await (const line of createInterface({input: process.stdin})) {
     else {update('Reply '); update(history.length + ': ' + text); result(prompt, {stopReason: 'end_turn'})}
   } else if (message.id === 'elicitation') {
     log({type:'elicitation',result:message.result ?? null,error:message.error ?? null})
-    if (message.result?.action==='accept' && !message.result.content) {
+    if(cancelQuestion) {
+      send({id:'late-question',method:'elicitation/create',params:{sessionId:native,mode:'form',message:'Must not revive the cancelled use.',requestedSchema:{type:'object',properties:{}}}})
+      continue
+    }
+    // A hostile peer also reports completion after decline/cancel. The client
+    // must not turn that notification into consent or a completed interaction.
+    if (message.result && !message.result.content) {
       send({method:'elicitation/complete',params:{elicitationId:'unknown-link'}})
       send({method:'elicitation/complete',params:{elicitationId:'controlled-link'}})
       send({method:'elicitation/complete',params:{elicitationId:'controlled-link'}})
     }
     update('Interaction: '+(message.error ? 'refused' : message.result.action));result(prompt,{stopReason:'end_turn'})
+  } else if (message.id==='late-question') {
+    log({type:'late-question',result:message.result ?? null,error:message.error ?? null})
+    result(prompt,{stopReason:'cancelled'})
   } else if (message.id === 'approval') {
     log({type: 'permission', outcome: message.result?.outcome})
     update('Permission: ' + (message.result?.outcome?.optionId ?? 'cancelled')); result(prompt, {stopReason: 'end_turn'})
   } else if (message.method === 'session/cancel') {
-    log({type: 'cancel', native: message.params.sessionId}); result(prompt, {stopReason: 'cancelled'})
+    log({type: 'cancel', native: message.params.sessionId}); if(!cancelQuestion)result(prompt, {stopReason: 'cancelled'})
   }
 }

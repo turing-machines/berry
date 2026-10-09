@@ -25,6 +25,9 @@ test('forms preserve false/zero, validate complete values, and reject hidden fie
   assert.throws(()=>readInteractionAnswer(form,{action:'decline',values:answer.values}))
   assert.throws(()=>readInteractionRequest({...form,fields:[{id:'regex',label:'Regex',required:true,type:'string',pattern:'(a+)+$'}]}))
   assert.throws(()=>readInteractionRequest({...form,fields:[{id:'nested',label:'Nested',required:true,type:'object'}]}))
+  const unicode=readInteractionRequest({kind:'form',title:'Unicode',message:'Bound UTF-8 bytes.',fields:[
+    {id:'a',label:'First',type:'string',required:true},{id:'b',label:'Second',type:'string',required:true}]})
+  assert.throws(()=>readInteractionAnswer(unicode,{action:'accept',values:{a:'🍓'.repeat(5000),b:'🍓'.repeat(5000)}}))
   for (const url of ['javascript:alert(1)','http://example.com/','https://user:password@example.com/','https://example.com/\nnext'])
     assert.throws(()=>readInteractionRequest({kind:'link',title:'Provider',message:'Sign in.',url}))
   const link=readInteractionRequest({kind:'link',title:'Provider',message:'Sign in.',url:'https://example.invalid/connect'})

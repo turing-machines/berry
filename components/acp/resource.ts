@@ -216,7 +216,7 @@ export class ACPResource extends Resource {
           }
         })
         .onRequest('session/request_permission', async ({params, signal: requestSignal}) => {
-          if (failed || signal.aborted || permission || phase !== 'turn' || params.sessionId !== native || ++permissionNumber > 16) {stop('permission outside its session, turn or allowance'); return cancelled}
+          if (failed || cancelling || signal.aborted || permission || phase !== 'turn' || params.sessionId !== native || ++permissionNumber > 16) {stop('permission outside its session, turn or allowance'); return cancelled}
           const options = params.options.filter(option => option.kind === 'allow_once' || option.kind === 'reject_once')
           if (!options.length || options.length > 16 || new Set(options.map(option => option.optionId)).size !== options.length) {stop('unsupported permission choices'); return cancelled}
           permission = true
@@ -246,7 +246,7 @@ export class ACPResource extends Resource {
           finally {permission = false}
         })
       if (interactive) app.onRequest('elicitation/create', async ({params,signal: requestSignal}) => {
-        if (failed || signal.aborted || permission || phase!=='turn' || !('sessionId' in params) || params.sessionId!==native || ++interactions>16)
+        if (failed || cancelling || signal.aborted || permission || phase!=='turn' || !('sessionId' in params) || params.sessionId!==native || ++interactions>16)
           throw RequestError.invalidParams('Elicitation requires the active native session and an available interaction slot')
         let presentation
         try {presentation=elicitationRequest(params,agentTitle)} catch {throw RequestError.invalidParams('This elicitation cannot be represented by the supported form or HTTPS controls')}
