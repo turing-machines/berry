@@ -27,6 +27,7 @@ test('an opted-in code catalog describes only its captured canonical tools and c
   assert.deepEqual(await run('old'),{status:'completed',content:{catalog:'undefined'}})
   assert.equal(invoked,1)
   assert.throws(()=>parseRoutine('---\nname: invalid\ndescription: Invalid catalog\nlanguage: javascript\ncatalog: false\n---\nexport default () => null'),/catalog/)
+  assert.throws(()=>evaluator.compile('export default()=>null',{catalog:[{name:'large',description:'x'.repeat(1048576)}]}),/source limit/)
 })
 
 test('a schema-free code result reaches generation as exact input; textual JSON stays text on return', async t => {

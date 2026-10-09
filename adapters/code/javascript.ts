@@ -1,5 +1,5 @@
 import { Worker } from 'node:worker_threads'
-import { limits, version } from './limits.ts'
+import { limits, version, validateSource } from './limits.ts'
 import { address, immutable } from '../../machine/memory/value.ts'
 import { encodeInput } from './input.ts'
 import type { Step, StepInput } from '../../machine/control/step.ts'
@@ -21,7 +21,7 @@ export class JavaScript implements CodeRuntime {
   compile(source: string, options: CodeOptions = {}) {
     if (this.#closed) throw new Error('JavaScript runtime is closed')
     options = immutable(options)
-    if (Buffer.byteLength(source) + Object.values(options.modules ?? {}).reduce((sum, code) => sum + Buffer.byteLength(code), 0) > limits.source) throw new Error('JavaScript source limit exceeded')
+    validateSource(source,options)
     return (input: StepInput): Promise<Step> => {
       if (this.#closed) throw new Error('JavaScript runtime is closed')
       const encoded = encodeInput(input)

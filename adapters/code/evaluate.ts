@@ -2,7 +2,7 @@ import { newQuickJSWASMModule, newVariant, RELEASE_SYNC, Scope, type QuickJSCont
 import { immutable, digest } from '../../machine/memory/value.ts'
 import {jsonCodec} from '../../machine/memory/json.ts'
 import { moduleName, type CodeRuntime, type CodeOptions } from '../../machine/code.ts'
-import { limits, version, microtasks, arena } from './limits.ts'
+import { limits, version, microtasks, arena, validateSource } from './limits.ts'
 import { replay } from './replay.ts'
 import { callReceipt } from '../../machine/control/call.ts'
 import { encodeInput } from './input.ts'
@@ -26,7 +26,7 @@ export const evaluator = Object.freeze({
 
 export function compileReplay(source: string, options: CodeOptions = {}) {
   options = immutable(options)
-  if (Buffer.byteLength(source) + Object.values(options.modules ?? {}).reduce((sum, code) => sum + Buffer.byteLength(code), 0) > limits.source) throw new Error('JavaScript source limit exceeded')
+  validateSource(source,options)
   return (encoded: string) => {
     if (Buffer.byteLength(encoded) > limits.bytes) throw new Error('JavaScript input limit exceeded')
     return run(vm => Scope.withScope(scope => {

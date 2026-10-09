@@ -48,7 +48,7 @@ export default async function(_, tools, context) {
     let callbackFailure = false;
     const delegate = event => {
       if (!offered.has(event.name) || delegated.has(event.request) || delegated.size >= 64) throw new Error('Tool callback is outside this captured catalog');
-      const original = {call: null, cancel: false, work: null};
+      const original = {call: null, cancel: false, work: null, done: false};
       delegated.set(event.request, original);
       original.work = (async () => {
         const called = tools[event.name](event.args);
@@ -58,7 +58,7 @@ export default async function(_, tools, context) {
         let outcome;
         try {outcome = {status: 'completed', content: await called};} catch (error) {outcome = error.outcome;}
         await tools.send_call({call: receipt.callId, content: {type: 'acp.tool_result', request: event.request, call: original.call, outcome}});
-      })().catch(() => {callbackFailure = true;});
+      })().catch(() => {callbackFailure = true;}).finally(() => {original.done = true;});
     };
     let fragment = '', streamed = '', segment = 0;
     const reports = new Map();
@@ -114,7 +114,8 @@ export default async function(_, tools, context) {
     try {
       let after = 0;
       for (;;) {
-        const page = await tools.read_call({call: receipt.callId, after, limit: 8, wait: 5000});
+        const page = await tools.read_call({call: receipt.callId, after, limit: 8,
+          wait: [...delegated.values()].some(item => !item.done) ? 250 : 5000});
         after = page.cursor;
         for (const record of page.records) {
           if (record.direction !== 'output') continue;
