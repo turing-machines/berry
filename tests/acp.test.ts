@@ -27,6 +27,7 @@ import {ModelCatalog} from '../machine/models/catalog.ts'
 import {buildComposition} from '../native/build.ts'
 import {packageBundle} from '../machine/package.ts'
 import type {SurfaceReference} from '../machine/ui/content.ts'
+import {errorDiagnostic} from '../utils/error.ts'
 
 const clock = new SystemClock(), linux = {skip: process.platform !== 'linux'}
 const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP'].flatMap(name => process.env[name] ? [[name, process.env[name]!]] : []))
@@ -135,6 +136,19 @@ test('State refusal before native ID retention never sends the prompt; candidate
   await writeFile(f.command, (await readFile(f.command, 'utf8')) + '\n// changed\n')
   await assert.rejects(f.tool(f.resource).execute({text: 'Changed'}, {id: 'changed', signal, port: channel.io}), /continuity/)
   assert.equal((await f.trace()).filter(event => event.type === 'process').length, 1)
+})
+
+test('native authentication refusal retains its boundary and protocol code without external messages or credentials', linux, async t => {
+  const f = await fixture(t), signal = new AbortController().signal, channel = port(signal)
+  await assert.rejects(f.tool(f.resource).execute({text: 'auth-required'}, {id: 'native-auth', signal, port: channel.io}), error => {
+    const diagnostic = errorDiagnostic(error)
+    assert.equal(diagnostic.cause?.code, -32000)
+    assert.match(diagnostic.cause!.message, /native prompt: native sign-in required/)
+    assert.doesNotMatch(JSON.stringify(diagnostic), /fixture-private|Native secret/)
+    return true
+  })
+  await assert.rejects(f.tool(f.resource).execute({text: 'Never repeat', session: 'native-auth'}, {id: 'blocked', signal, port: port(signal).io}), /continuity/)
+  assert.equal((await f.trace()).filter(event => event.type === 'prompt').length, 1)
 })
 
 test('competing continuation cannot overlap the original native claim; cancellation does not replay', linux, async t => {

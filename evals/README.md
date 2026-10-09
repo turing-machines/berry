@@ -85,6 +85,31 @@ already authorized native account, while Berry profile, workspace, History and
 account peer are isolated. No API key is supplied. Earlier failed trials remain
 retained; no prompt is retried after uncertain native completion.
 
+`harness-workflows` selects one exact discovered `title`, `location` and
+`executable`. The live packaged-client journey independently checks UTF-8 file
+effects, continuation and drafts after restart, attachment refusal before native
+dispatch, an actual delayed command stopped through the client, and refusal to
+enter the same native session after an unconfirmed cancellation. Only active
+one-operation permissions whose full description contains the isolated fixture
+scope may be accepted. Native protocol records remain in the full History;
+JSON checkpoints retain references and effect observations, avoiding a second
+copy of provider authentication metadata.
+
+For a Windows native-account witness, the operator may explicitly provide
+`nativeHome` as an absolute Windows account directory. `DesktopDriver` carries
+that declared home through every launch so discovery borrows the selected native
+profile rather than the evaluator's empty home. Electron user data, machine
+state, workspace, application data and the controlled Berry account remain in
+the trial directory. This deliberately borrows the native account and settings;
+it does not copy credentials or establish filesystem isolation. Omission keeps
+the ordinary isolated home. WSL native homes belong to their own host scope.
+
+`harness-lifecycle` takes `candidates` with those same exact installation fields
+and optional `nativeHome`. It checks independent conversations, original messages,
+attachment references and drafts through explicit launcher removal and re-add.
+It sends no native prompt. These lifecycle checks and controlled ACP permission
+tests do not replace real native work, native authentication or update acceptance.
+
 `evals/scenarios/acp-conversation.ts` exercises the packaged Windows Conversation
 against an isolated Linux machine and an independently implemented ACP process.
 It checks native session continuity, an explicit one-operation rejection,

@@ -67,9 +67,12 @@ export function DiscoveredAgents({api, state, search, refresh, apply}: {
           : <Button label={busy ? 'Adding…' : `${apply ? 'Add and open' : 'Add'} ${review.title}`} primary icon="add-outline" disabled={busy || !connected} onPress={() => run(async signal => {
             const receipt = await api.resource('harnesses', signal, {action: 'add', candidate: review.candidate, review: review.review}) as {agent?: unknown}
             if (typeof receipt.agent !== 'string') throw new Error('The installation receipt was not recognized. Refresh the list to inspect the saved state.')
-            signal.throwIfAborted(); setAdded(receipt.agent); await refresh()
-            signal.throwIfAborted()
+            signal.throwIfAborted(); setAdded(receipt.agent)
+            // Refresh can replace this view with the re-added agent's pending
+            // details and abort its lifetime. Activate the accepted selection
+            // first; the reconnect publishes its authoritative new projection.
             if (apply) await apply(receipt.agent)
+            else await refresh()
           })} />}
         <Button label={added ? 'Done' : 'Cancel'} disabled={busy} onPress={() => {setReview(undefined); setAdded(undefined); setError('')}} />
       </View>

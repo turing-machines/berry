@@ -1,5 +1,5 @@
 import {createRequire} from 'node:module'
-import {readFile, mkdir, writeFile} from 'node:fs/promises'
+import {readFile, mkdir, writeFile, realpath} from 'node:fs/promises'
 import {dirname, join} from 'node:path'
 import type {ElectronApplication, Page} from '../../clients/app/node_modules/playwright-core/index.js'
 import {Api, TransportError} from '../../clients/shared/api.ts'
@@ -23,6 +23,7 @@ export type DesktopConfiguration = {
   executionProfile?: EvaluationProfile
   assembly?: {path: string; budgetUSD: string}
   previous?: DesktopRuntime
+  nativeHome?: string
 }
 export class DesktopSession {
   readonly evidence: Evidence
@@ -91,6 +92,7 @@ export class DesktopSession {
     this.signal.throwIfAborted()
     if (this.#application) throw new Error('Desktop is already running')
     if (this.#captured) throw new Error('Final desktop evidence is already captured')
+    const home = this.#config.nativeHome === undefined ? this.profile : await realpath(this.#config.nativeHome)
     let executable = this.#runtime.executable
     if (this.#config.previous) {
       const installation = join(this.#config.directory, 'installation')
@@ -137,7 +139,9 @@ export class DesktopSession {
       acceptDownloads: true,
       args: [`--user-data-dir=${this.profile}`, `--client-port=${this.#clientPort}`,
         ...(options.audio === 'synthetic' ? ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--mute-audio'] : [])],
-      env: {...environment, ...(options.credentials === false ? {} : this.#config.environment), USERPROFILE: this.profile, HOME: this.profile, APPDATA: join(this.profile, 'roaming'),
+      // A native-account witness explicitly borrows that profile. Electron's
+      // user-data directory, machine, workspace and other app data stay isolated.
+      env: {...environment, ...(options.credentials === false ? {} : this.#config.environment), USERPROFILE: home, HOME: home, APPDATA: join(this.profile, 'roaming'),
         LOCALAPPDATA: join(this.profile, 'local'), BERRY_SERVER_PORT: '0', ...(this.#hostConfiguration ? {BERRY_HOST_CONFIG: this.#hostConfiguration} : {}),
         ...(assembly ? {BERRY_MACHINE_CONFIG: assembly, BERRY_BUDGET_USD: explicit?.budgetUSD ?? evaluation!.budgetUSD} : {})}, timeout: Math.min(60000, this.deadline - Date.now())})
     this.#launches++
@@ -152,7 +156,7 @@ export class DesktopSession {
     // desktop. Changing it would select a different browser storage partition.
     this.#clientPort = Number(new URL(this.page.url()).port)
     await this.evidence.json(`launch/${this.#launches}`, {at: Date.now(), url: this.page.url(), profile: this.profile, pid: this.app.process().pid,
-      artifact: this.#runtime.identity, ...(options.audio ? {capture: options.audio} : {})})
+      artifact: this.#runtime.identity, ...(this.#config.nativeHome ? {nativeHome: home} : {}), ...(options.audio ? {capture: options.audio} : {})})
   }
   #observe(page: Page, add: (value: unknown) => void) {
     page.setDefaultTimeout(30000)

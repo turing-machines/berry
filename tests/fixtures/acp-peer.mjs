@@ -30,7 +30,8 @@ for await (const line of createInterface({input: process.stdin})) {
     log({type: 'prompt', native: message.params.sessionId, text})
     const file = join(process.env.HOME, native + '.json'), history = JSON.parse(readFileSync(file, 'utf8'))
     history.push(text); writeFileSync(file, JSON.stringify(history))
-    if (text === 'loss') {update('Partial before loss'); process.exit(0)}
+    if (text === 'auth-required') send({id: prompt, error: {code: -32000, message: 'Native secret must never appear: fixture-private-key', data: {token: 'fixture-private-token'}}})
+    else if (text === 'loss') {update('Partial before loss'); process.exit(0)}
     else if (text === 'foreign') {
       send({method: 'session/update', params: {sessionId: 'foreign', update: {sessionUpdate: 'agent_message_chunk', content: {type: 'text', text: 'Wrong session'}}}})
       result(prompt, {stopReason: 'end_turn'})

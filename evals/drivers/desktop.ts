@@ -30,8 +30,9 @@ export class DesktopDriver {
   private constructor(context: TrialContext, directory: string, process: ProcessDriver, origin: string) {
     this.#context = context; this.#directory = directory; this.#process = process; this.origin = origin
   }
-  static async open(context: TrialContext, options: {credentials?: readonly string[]; previous?: DesktopRuntime; assembly?: {path: string; budgetUSD: string}} = {}) {
+  static async open(context: TrialContext, options: {credentials?: readonly string[]; previous?: DesktopRuntime; assembly?: {path: string; budgetUSD: string}; nativeHome?: string} = {}) {
     if (!context.desktop) throw new Error('Desktop scenario requires --desktop and a completed Windows distribution')
+    if (options.nativeHome !== undefined && !/^[a-zA-Z]:\\/.test(options.nativeHome)) throw new Error('Borrowed native home must be an explicit Windows account directory')
     const {desktop} = context
     const manifest = JSON.parse(await readFile(join(context.directory, 'manifest.json'), 'utf8'))
     const directory = hostPath(win32.join(desktop.root, 'trials', manifest.id)), configuration = join(directory, 'private.json')
@@ -40,6 +41,7 @@ export class DesktopDriver {
     await writeJson(configuration, {runtime: desktop, dependencies: desktop.dependencies, directory: windowsPath(directory),
       ...(options.assembly ? {assembly: options.assembly} : {}),
       ...(options.previous ? {previous: options.previous} : {}),
+      ...(options.nativeHome ? {nativeHome: options.nativeHome} : {}),
       source: windowsPath(process.cwd()), deadline: context.deadline, evidenceBytes: context.evidence.remainingBytes,
       ...(context.executionProfile ? {executionProfile: context.executionProfile} : {}),
       environment: Object.fromEntries((options.credentials ?? ['OPENROUTER_API_KEY', 'ANTHROPIC_API_KEY', 'SERPER_API_KEY']).flatMap(key => process.env[key] ? [[key, process.env[key]!]] : []))})

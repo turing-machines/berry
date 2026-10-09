@@ -59,6 +59,22 @@ The conversation still blocks on its original unknown Tool outcome. Recovery can
 attach and stop the original process; it cannot send another prompt or clear
 uncertain continuity. There is no automatic migration, retry, fallback or repair.
 
+Failed calls retain the failing boundary and a numeric SDK JSON-RPC error code
+in Control's existing error cause. A protocol `auth_required` identifies native
+sign-in separately from process, output admission and claim-release failures.
+SDK error bodies, arbitrary messages and credentials are not copied into this
+diagnostic. It neither changes the original outcome nor releases a pending claim.
+The optional cause is additive; input, success output, authority, accepted Targets
+and native execution behavior remain unchanged.
+
+The native profile must itself be authenticated. Claude Desktop's interactive
+Chat/Code interface and the standalone CLI are separate launch surfaces; a working
+desktop tab is not a CLI authentication check. Anthropic documents scripting via
+the CLI/Agent SDK and an interactive-only Desktop in its
+[feature comparison](https://code.claude.com/docs/en/desktop#feature-comparison).
+The observed Windows CLI's `claude auth status` and actual Berry invocation qualify
+that particular account scope independently of WSL or the Desktop application.
+
 Association IDs identify Berry's retained records, not arbitrary native sessions.
 The configured profile and implementation participate in exact binding identity.
 Updating the candidate/profile changes that identity; this slice does not promise
