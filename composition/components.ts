@@ -58,6 +58,7 @@ import {WordCount} from '../bundles/text/word-count.ts'
 import {definition as reportDefinition, report} from '../bundles/text/report.ts'
 
 export type HostOptions = Readonly<{workspace: string; environment: Readonly<Record<string, string>>; state: string;
+  workspaceIdentity?: string;
   hostedAccount?: HostedAccount;
   accountModelsAvailable?(): void;
   keyProtection?: SecretKeyProtection; sandbox?: SandboxConfiguration; dockerEnvironment?: Readonly<Record<string, string>>;
@@ -169,7 +170,7 @@ export class HostComponents implements MachineComponents {
         const options = this.#options
         const statePath = options ? physicalPath(resolve(options.state)) : undefined
         if (options) {
-          const workspace = this.#workspace = new Workspace(options.workspace, options.sandbox?.workspaceMB)
+          const workspace = this.#workspace = new Workspace(options.workspace, options.sandbox?.workspaceMB, options.workspaceIdentity)
           const state = relative(workspace.root, statePath!)
           if (!state || state !== '..' && !state.startsWith('..' + sep)) throw new Error('Machine state must be outside the workspace')
           if (options.sandbox?.workspaceMB !== undefined) {

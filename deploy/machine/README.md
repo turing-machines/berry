@@ -10,7 +10,7 @@ The Dockerfile pins official Node 24.21.0 base images and uses the locked public
 dependencies. It compiles the native Linux PTY with two build jobs and builds the
 existing UI resource catalog. Its explicit context allowlist excludes private
 Cloud implementation, credentials, machine data, repository metadata and host
-dependencies. Only `cloud/client` enters the image. The resulting content digest,
+dependencies. The locked public Cloud client enters through `vendor/`. The resulting content digest,
 not a mutable tag or source commit alone, identifies the deployed artifact.
 Keep the OCI index/manifest and image configuration digests distinct when moving
 between Docker image stores.
@@ -30,6 +30,16 @@ UID/GID 1000, with `state`, `workspace` and `home` directories. SQLite History a
 State use `/data/state/machine.sqlite`; workspace files use `/data/workspace`.
 Existing secret custody follows the machine profile. Never mount the Cloud
 database, Docker socket, provider keys or another machine's directory.
+
+An independently verified storage owner may supply `BERRY_WORKSPACE_IDENTITY`
+as an exact `sha256:` scope digest. Workspace uses this host assertion in its
+binding identity while retaining live inode, root and path checks. Omission
+preserves the original physical-identity contract. The scope must change when
+ownership, volume or selected directory changes; it must not change merely
+because a virtual filesystem assigns another inode number after container
+replacement. An equal supplied digest is not proof of storage continuity.
+Changing an existing machine from physical identity to this explicit scope is
+an ordinary reviewed installation/conversation update, never an old-Target alias.
 
 Supply the separate machine administrator bearer as `BERRY_SERVER_TOKEN`; it
 is not an account session or provider credential. The ordinary server listens
