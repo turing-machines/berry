@@ -279,7 +279,7 @@ export default async function(input,tools,context){
 })
 
 test('the shipped conversation delegates only its captured tools across simultaneous native sessions in the same workspace',linux,async t=>{
-  const f=await fixture(t),code=new JavaScript(),invocations:string[]=[],runs:Promise<unknown>[]=[],controls=['read_call','send_call','cancel_call','request_user_input','request_user_interaction','request_user_terminal','unpublish_ui']
+  const f=await fixture(t),code=new JavaScript(),invocations:string[]=[],runs:Promise<unknown>[]=[],controls=['read_call','send_call','cancel_call','request_user_input','request_user_interaction','request_user_terminal','unpublish_ui','get_instance_context']
   const presentation=['show_ui','send_instance_input','get_instance_state','set_instance_state']
   const permissions=['acp.delegate','echo','beta',...controls,...presentation]
   let ui!:UIHost

@@ -1,6 +1,7 @@
 package:
   name: berry/acp-conversation
   version: "1"
+exports: [a2ui_input]
 agents:
   conversation:
     title: Harness conversation

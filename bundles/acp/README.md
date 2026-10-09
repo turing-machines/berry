@@ -11,12 +11,12 @@ ACP parsers belong in the shared client.
 Install the reviewed `berry/acp@1` component as `acp` and retain an explicit
 machine ceiling for `acp.delegate`, `read_call`, `send_call`, `cancel_call`,
 `request_user_input`, `request_user_interaction`, `request_user_terminal`, `unpublish_ui`,
-`show_ui`, `send_instance_input`, `get_instance_state` and `set_instance_state` before preparing
+`show_ui`, `send_instance_input`, `get_instance_context`, `get_instance_state` and `set_instance_state` before preparing
 this bundle, connecting its abstract `acp.session` name to the exact `acp.delegate`
 binding. Select the public conversation
 through Installations. Discovered installations use the existing Agents Add flow
 with `berry/harness@1` and a captured binding for that exact installation.
-New Add reviews include these capabilities. The explicit version-1/2 to version-3
+New Add reviews include these capabilities. The explicit version-1/2/3 to version-4
 conversation update shows its UI access before changing the selected package and
 ceiling atomically. Existing preparations, native associations and conversations
 remain exact; only a new conversation uses the reviewed package. Revoked existing
@@ -29,6 +29,14 @@ The external composition explicitly forwards `show_ui` output into Conversation.
 Its transport guidance selects explicit publication, because the native model
 inline-spec producer does not attest arbitrary ACP text. JSON printed in a text
 response confers no rendering or action authority.
+
+Canonical Berry action names remain distinct from an MCP client's invocation
+prefix. The composition advertises both the direct `send_instance_input` shape
+and its existing prepared `a2ui_input` export. The latter accepts A2UI's action
+envelope and sends only `message.action.context.content` to the original attached
+instance. It is a finite handler with explicit input access, not another agent,
+renderer, registry or implicit protocol conversion. The exact prepared root comes
+from `get_instance_context`; it is provenance, never additional authority.
 
 Forms may bind `send_instance_input` with explicit instance input access. Their
 actions retain the original instance, exact Tool Target, allowance and request
@@ -83,11 +91,10 @@ The active profile needs at least the ordinary concurrency used by its prompt,
 Control reads/writes and UI action. The controlled integration uses four slots.
 
 Read [the component contract](../../components/acp/README.md) for native profile
-access, finite limits, custody and evidence boundaries. The revision-3 component
-adds `.interact` while preserving the complete original `.prompt` and `.session` Targets;
-captured predecessor conversations keep that exact contract and their History.
-Updating a component does not add the new grant to an existing preparation.
-File/terminal callbacks, request-scoped authentication UI and broader platform acceptance remain
-separate gates. Run the
+access, finite limits, custody and evidence boundaries. Its `.interact`, `.connect`,
+`.operate` and `.delegate` profiles add elicitation, native sign-in, filesystem/
+terminal callbacks and captured Berry Tools while preserving predecessor Targets.
+Updating a component does not add new grants to an existing preparation.
+Additional native runtimes and operating systems require independent acceptance. Run the
 `acp-client-projection` evaluation for the actual shared web client with an
 independent ACP process; it does not qualify installed native CLI behavior.

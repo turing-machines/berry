@@ -13,6 +13,7 @@ tools:
   - request_user_interaction: {output: true}
   - request_user_terminal: {output: true}
   - unpublish_ui
+  - get_instance_context
   - load
   - show_ui: {output: true}
   - send_instance_input
@@ -24,9 +25,11 @@ port:
   limits: {messages: 4096, bytes: 8388608, pending: 16}
 ---
 export default async function(_, tools, context) {
-  const controls = new Set(['acp.session', 'read_call', 'send_call', 'cancel_call', 'request_user_input', 'request_user_interaction', 'request_user_terminal', 'unpublish_ui']);
+  const instance = await tools.get_instance_context({});
+  const controls = new Set(['acp.session', 'read_call', 'send_call', 'cancel_call', 'request_user_input', 'request_user_interaction', 'request_user_terminal', 'unpublish_ui', 'get_instance_context']);
+  const a2uiReply = 'For this prepared A2UI input handler, use show_ui format:"a2ui", not a catalog or renderer version. The document is an array: {version:"v0.9.1",createSurface:{surfaceId:"form",catalogId:theLoadedCatalogId}}, {version:"v0.9.1",updateComponents:{surfaceId:"form",components:yourComponents}}, {version:"v0.9.1",updateDataModel:{surfaceId:"form",value:{note:""}}}. Define root and all children using the loaded component schemas. Set the Button action to {event:{name:yourBoundActionName,context:{content:{path:"/note"}}}}. The user click produces the original A2UI envelope; a2ui_input validates it and forwards its content text.';
   const catalog = context.catalog().filter(item => !controls.has(item.name)).map(item => item.name === 'show_ui'
-    ? {...item, description: item.description + '\nDelivery in this conversation: use this Tool to display UI. Text from this external session is prose, not the installed inline-spec producer. Read the advertised catalog with load, then call show_ui with the structured document; do not print its JSON or spec patches in your reply. A completed publication is already displayed, so follow with a short explanation. To submit a form to this same conversation, bind an action to send_instance_input with access:{input:"instance"}, uses:1 and limits:{calls:1,steps:2,concurrency:1,timeout:30000}. Its input is {content:theUserResponse}. Use get_instance_state/set_instance_state for retained instance data. Reading the catalog grants no other tools.'}
+    ? {...item, description: item.description + '\nDelivery in this conversation: use this Tool to display UI. Text from this external session is prose, not the installed inline-spec producer. Read the advertised catalog with load, then call show_ui with the structured document; do not print its JSON or spec patches in your reply. A completed publication is already displayed, so follow with a short explanation. Action tool names are the canonical names in this catalog, such as "send_instance_input"; MCP client prefixes are invocation addresses, never action tool names. To submit a json-render form to this same conversation, bind an action to tool:"send_instance_input" with access:{input:"instance"}, uses:1 and limits:{calls:1,steps:2,concurrency:1,timeout:30000}. Its input is {content:theUserResponse}. A2UI emits an action envelope instead: bind its button to the existing prepared handler with ' + JSON.stringify({root:instance.preparation,entry:'a2ui_input',access:{input:'instance'},uses:1,limits:{calls:1,steps:4,concurrency:1,timeout:30000}}) + ', adding your action name. ' + a2uiReply + ' Do not call send_instance_input yourself to simulate a click; wait for the user. Use get_instance_state/set_instance_state for retained instance data. Reading the catalog grants no other tools.'}
     : item);
   const offered = new Set(catalog.map(item => item.name));
   let session, configuration, blocked = false, pending, opening = true;

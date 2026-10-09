@@ -57,7 +57,7 @@ export default scenario({id: 'acp-client-projection', version: '9', boundary: 'c
     const reviewed = await inspectRuntime(discovery.candidates[0]!, scope, profiles, context.signal)
     const configuration = readACPConfiguration({runtime: reviewed, cwd: context.workspace, home, seconds: 60})
     const computer = new LocalComputerResource('computer', {PATH: process.env.PATH ?? ''}, clock, undefined, undefined, join(context.directory, 'processes'), workspace)
-    const permissions = ['acp.delegate', 'read_text_file', 'read_call', 'send_call', 'cancel_call', 'request_user_input', 'request_user_interaction', 'request_user_terminal', 'unpublish_ui', 'show_ui', 'send_instance_input', 'get_instance_state', 'set_instance_state']
+    const permissions = ['acp.delegate', 'read_text_file', 'read_call', 'send_call', 'cancel_call', 'request_user_input', 'request_user_interaction', 'request_user_terminal', 'unpublish_ui', 'show_ui', 'send_instance_input', 'get_instance_context', 'get_instance_state', 'set_instance_state']
     let resource!: ACPResource, ui!: UIHost
     const machine = await compose(join(context.directory, 'history'), machine => {
       resource = new ACPResource('acp', computer, configuration, context.workspace, new ComponentAccess(machine, clock, 'acp').state,undefined,clock)

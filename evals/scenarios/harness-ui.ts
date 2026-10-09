@@ -18,10 +18,11 @@ import {Agents} from '../../machine/agents.ts'
 import {readHarnesses, readHarnessReview} from '../../server/harnesses.ts'
 import {outputRecords} from '../../composition/recorded-output.ts'
 import type {InputRequest} from '../../machine/ui/input.ts'
+import type {InteractionRequest} from '../../machine/ui/interaction.ts'
 import type {SurfaceReference} from '../../machine/ui/content.ts'
 import type {Json} from '../../machine/memory/value.ts'
 
-export default scenario({id:'harness-ui',version:'4',boundary:'api',modelMode:'live',resources:['native-harness'],
+export default scenario({id:'harness-ui',version:'5',boundary:'api',modelMode:'live',resources:['native-harness'],
   timeoutMs:480000,evidenceBytes:67108864,
   description:'A normally discovered native harness reads the installed UI catalog, publishes a validated form and answers its exact instance action. Optional actual shared-browser interaction checks rendering and reload; the API variant checks machine restart.',
   async run(context){
@@ -30,7 +31,7 @@ export default scenario({id:'harness-ui',version:'4',boundary:'api',modelMode:'l
       || typeof nativeHome!=='string' || !isAbsolute(nativeHome))throw new Error('Select an observed executable and its authorized native home')
     const clock=new SystemClock(),declaration=join(context.workspace,'assembly.yaml')
     const capabilities=['read_call','send_call','cancel_call','request_user_input','request_user_interaction','request_user_terminal',
-      'submit_user_input','submit_user_interaction','unpublish_ui','show_ui','send_instance_input','get_instance_state','set_instance_state','ui_action']
+      'submit_user_input','submit_user_interaction','unpublish_ui','show_ui','send_instance_input','get_instance_context','get_instance_state','set_instance_state','ui_action']
     await writeFile(declaration,'packages: [{package: berry/local-computer@2}]\ncapabilities: '+JSON.stringify(capabilities)
       +'\nentry: null\npermissions: []\nlimits: {calls: 512, steps: 4096, concurrency: 4, timeout: 360000}\n')
     const bytes=await buildAssembly(declaration),configuration=assemblyConfiguration(bytes)
@@ -73,14 +74,20 @@ export default scenario({id:'harness-ui',version:'4',boundary:'api',modelMode:'l
         const machine=owner.machine,view=machine.inspect(id)
         assert.equal(view.outcome,null,'The original conversation ended; it will not be retried')
         for(const call of view.calls){
-          if(call.target?.id!=='request_user_input' || call.outcome?.status!=='completed' || answered.has(call.id))continue
-          const request=await machine.value(call.args!) as unknown as InputRequest
-          assert.ok(request.question.includes('load') && catalogs.some(catalog=>request.question.includes(catalog.address))
-            || request.question.includes('show_ui') && request.question.includes(marker),'Only the requested catalog read and publication may be approved')
-          const choices=request.options.filter(option=>option.label.startsWith('Allow once: '))
+          if(!['request_user_input','request_user_interaction'].includes(call.target?.id ?? '') || call.outcome?.status!=='completed' || answered.has(call.id))continue
+          const request=await machine.value(call.args!) as unknown as InputRequest|InteractionRequest
+          const detailed=!('question' in request)
+          if(detailed)assert.ok(request.kind==='form' && request.details && request.fields.length===1 && request.fields[0]!.id==='permission')
+          const question='question' in request ? request.question : request.details!
+          assert.ok(question.includes('load') && catalogs.some(catalog=>question.includes(catalog.address))
+            || question.includes('show_ui') && question.includes(marker),'Only the requested catalog read and publication may be approved')
+          const options='question' in request ? request.options : request.kind==='form' && request.fields[0]!.type==='string'
+            ? request.fields[0]!.choices!.map(choice=>({id:choice.value,label:choice.label})) : []
+          const choices=options.filter(option=>option.label.startsWith('Allow once: '))
           assert.equal(choices.length,1);assert.ok(answered.size<6);answered.add(call.id)
           const action=await ui().send!({operation:'act',machineId:machine.id,generation:machine.generation,
-            source:call.outcome.content,action:'answer',input:{status:'answered',selected:[choices[0]!.id],text:''},requestId:'ui-permission-'+answered.size},context.signal) as {executionId:string}
+            source:call.outcome.content,action:'answer',input:detailed ? {action:'accept',values:{permission:choices[0]!.id}}
+              : {status:'answered',selected:[choices[0]!.id],text:''},requestId:'ui-permission-'+answered.size},context.signal) as {executionId:string}
           assert.equal((await machine.run(action.executionId)).status,'completed')
         }
         const records=await outputRecords(machine,id),responses=records.filter(record=>record.direction==='output'

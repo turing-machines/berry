@@ -172,8 +172,9 @@ for await (const line of createInterface({input: process.stdin})) {
       update(response.error ? 'Berry tool refused' : 'Berry tool: '+response.result.content[0].text)
       result(prompt,{stopReason:'end_turn'})
     }
-    else if(text==='berry-ui') {
-      const guide=/json-render: load\(\{from:"([^"]+)"\}\)/.exec(mcpTools.find(item=>item.name==='show_ui')?.description ?? '')
+    else if(text==='berry-ui' || text==='berry-a2ui') {
+      const a2ui=text==='berry-a2ui',description=mcpTools.find(item=>item.name==='show_ui')?.description ?? ''
+      const guide=new RegExp((a2ui ? 'a2ui' : 'json-render')+': load\\(\\{from:"([^"]+)"\\}\\)').exec(description)
       if(!guide)throw new Error('No installed catalog advertised')
       const invoke=async(name,input)=>{
         const reply=await mcp('tools/call',{name,arguments:{input}})
@@ -181,13 +182,24 @@ for await (const line of createInterface({input: process.stdin})) {
         return JSON.parse(reply.result.content[0].text).content
       }
       const loaded=await invoke('load',{from:guide[1]})
-      const document={catalogId:loaded.value.id,catalogVersion:loaded.value.version,spec:{root:'card',state:{note:''},elements:{
+      const document=a2ui ? [
+        {version:'v0.9.1',createSurface:{surfaceId:'note',catalogId:loaded.value.id}},
+        {version:'v0.9.1',updateComponents:{surfaceId:'note',components:[
+          {id:'root',component:'Column',children:['note','send']},
+          {id:'note',component:'TextField',label:'Native note',value:{path:'/note'}},
+          {id:'send',component:'Button',child:'label',action:{event:{name:'reply',context:{content:{path:'/note'}}}}},
+          {id:'label',component:'Text',text:'Send native note'},
+        ]}},
+        {version:'v0.9.1',updateDataModel:{surfaceId:'note',value:{note:''}}},
+      ] : {catalogId:loaded.value.id,catalogVersion:loaded.value.version,spec:{root:'card',state:{note:''},elements:{
         card:{type:'Card',props:{title:'Native catalog form'},children:['note','send']},
         note:{type:'Input',props:{label:'Native note',name:'note',value:{$bindState:'/note'}}},
         send:{type:'Button',props:{label:'Send native note'},on:{press:{action:'submit',params:{action:'reply',input:{content:{$state:'/note'}}}}}},
       }}}
-      const source=await invoke('show_ui',{format:'json-render',document,title:'Native catalog form',fallback:'Write and send a note',
-        actions:[{name:'reply',tool:'send_instance_input',uses:1,access:{input:'instance'},limits:{calls:1,steps:2,concurrency:1,timeout:30000}}]})
+      const root=/"root":"([^"]+)","entry":"a2ui_input"/.exec(description)?.[1]
+      if(a2ui && !root)throw new Error('No prepared A2UI input handler advertised')
+      const source=await invoke('show_ui',{format:a2ui ? 'a2ui' : 'json-render',document,title:a2ui ? 'Native A2UI form' : 'Native catalog form',fallback:'Write and send a note',
+        actions:[{name:'reply',...(a2ui ? {root,entry:'a2ui_input'} : {tool:'send_instance_input'}),uses:1,access:{input:'instance'},limits:{calls:1,steps:4,concurrency:1,timeout:30000}}]})
       log({type:'catalog-ui',catalog:loaded.address,source})
       update('The native form is ready.');result(prompt,{stopReason:'end_turn'})
     }

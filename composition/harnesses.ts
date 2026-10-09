@@ -21,9 +21,9 @@ import {distribution} from './distribution.ts'
 import {buildFile} from './build.ts'
 
 const communication = ['read_call', 'send_call', 'cancel_call', 'request_user_input', 'request_user_interaction', 'request_user_terminal', 'unpublish_ui']
-const presentation = ['show_ui', 'send_instance_input', 'get_instance_state', 'set_instance_state']
+const presentation = ['show_ui', 'send_instance_input', 'get_instance_context', 'get_instance_state', 'set_instance_state']
 const capabilities = [...communication, ...presentation]
-const conversationVersion = '3'
+const conversationVersion = '4'
 type Observed = {source: ExecutableSource; runtime: RuntimeCandidate; profile: HarnessProfile; component: string; installation: string}
 type Sources = Awaited<ReturnType<typeof executableSources>>
 
@@ -99,7 +99,7 @@ export class HarnessDiscovery implements HostChannel {
         return {id, title: item.profile.title, location: item.source.location.label, path: item.runtime.path,
           ...(selected ? {installed: agentId(item.installation, 'conversation'), pending: !selected.preparation,
             changed: !!saved && (saved.runtime.candidate.id !== item.runtime.id || saved.bridge !== bridgeIdentity(item.profile)
-              || packaged?.name === 'berry/harness-' + item.profile.id && ['1','2'].includes(packaged.version))} : {})}
+              || packaged?.name === 'berry/harness-' + item.profile.id && ['1','2','3'].includes(packaged.version))} : {})}
       }))}
   }
   async #review(id: string, signal: AbortSignal, operation: 'add' | 'update' = 'add') {
@@ -130,7 +130,7 @@ export class HarnessDiscovery implements HostChannel {
       if (prepared.permissions.some(permission => !ceiling.permissions.includes(permission)))
         throw new Error('This agent requires access that is no longer granted. Review its permissions in settings before updating')
       const packaged = machinePackage(machine, selected.preparation)
-      const upgrade = packaged?.name === 'berry/harness-' + profile.id && ['1','2'].includes(packaged.version)
+      const upgrade = packaged?.name === 'berry/harness-' + profile.id && ['1','2','3'].includes(packaged.version)
       const permissions = upgrade ? [...new Set([...prepared.permissions, ...presentation])] : prepared.permissions
       const config = {...saved, runtime: runtimeReview, bridge: bridgeIdentity(profile)}
       if (address(config) === address(saved) && !upgrade) throw new Error('This connection already uses the reviewed runtime')

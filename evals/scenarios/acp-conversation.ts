@@ -17,7 +17,7 @@ import {discoverRuntimes, inspectRuntime} from '../../adapters/discovery/executa
 import {buildComposition} from '../../native/build.ts'
 import {packageBundle} from '../../machine/package.ts'
 
-export default scenario({id: 'acp-conversation', version: '9', boundary: 'desktop', modelMode: 'controlled', timeoutMs: 300000,
+export default scenario({id: 'acp-conversation', version: '10', boundary: 'desktop', modelMode: 'controlled', timeoutMs: 300000,
   evidenceBytes: 134217728,
   description: 'Packaged Conversation renders a real process ACP session, native once permission, retained draft and uncertain-turn refusal. Independent controlled peer; no external harness or inference quality claim.',
   async run(context) {
@@ -31,7 +31,7 @@ export default scenario({id: 'acp-conversation', version: '9', boundary: 'deskto
     const profiles = [{id: 'controlled', title: 'Independent ACP peer', commands: {[process.platform]: [basename(process.execPath)]}, args: [script]}]
     const discovered = await discoverRuntimes(profiles, scope, context.signal)
     const runtime = await inspectRuntime(discovered.candidates[0]!, scope, profiles, context.signal)
-    const permissions = ['acp.delegate', 'read_text_file', 'read_call', 'send_call', 'cancel_call', 'request_user_input', 'request_user_interaction', 'request_user_terminal', 'unpublish_ui', 'show_ui', 'send_instance_input', 'get_instance_state', 'set_instance_state']
+    const permissions = ['acp.delegate', 'read_text_file', 'read_call', 'send_call', 'cancel_call', 'request_user_input', 'request_user_interaction', 'request_user_terminal', 'unpublish_ui', 'show_ui', 'send_instance_input', 'get_instance_context', 'get_instance_state', 'set_instance_state']
     const declaration = join(context.workspace, 'assembly.yaml')
     await writeFile(declaration, stringify({packages: [{package: 'berry/vault@1'}, {package: 'berry/local-computer@2'},
       {package: 'berry/acp@1', dependencies: {computer: 'computer'}, config: {runtime, cwd: context.workspace, home, timeouts: {setup: 60, work: 60, human: 60}}}], entry: null, permissions,
@@ -59,8 +59,9 @@ export default scenario({id: 'acp-conversation', version: '9', boundary: 'deskto
     await owner.machine.close()
     storage = new MemoryStore(records); owner = await open()
     const {machine, components} = owner, channels = components.channels(machine)
-    const root = await machine.prepare(packageBundle(buildComposition([{path:'conversation.md',content:(await readFile('bundles/acp/conversation.md','utf8')).replace('tools:\n','tools:\n  - read_text_file\n')}],
-      'conversation',[],['acp.session',...permissions]),{name:'test/acp-conversation',version:'1'},
+    const root = await machine.prepare(packageBundle(buildComposition([{path:'conversation.md',content:(await readFile('bundles/acp/conversation.md','utf8')).replace('tools:\n','tools:\n  - read_text_file\n')},
+      {path:'a2ui_input.md',content:await readFile('bundles/acp/a2ui_input.md','utf8')}],
+      'conversation',['a2ui_input'],['acp.session',...permissions]),{name:'test/acp-conversation',version:'1'},
       {conversation:{title:'Harness conversation',description:'Independent controlled ACP peer',entry:'conversation'}}),permissions,{'acp.session':'acp.delegate'})
     await machine.selectInstallation('acp-conversation',0,root)
     const account = channels.find(channel => channel.name === 'account')!
@@ -74,14 +75,14 @@ export default scenario({id: 'acp-conversation', version: '9', boundary: 'deskto
     })
     await desktop.run('evals/journeys/acp-conversation.ts', {}, {url: await host.listen(), token, sameHost:true})
   },
-  graders: [trajectoryGrader('desktop/history.bundle'), {id: 'native-continuity', version: '4', required: true, async assess(evidence) {
-    const result = await evidence.json<{sameInstance: boolean; restoredDraft: boolean; blocked: boolean; form: boolean; catalogUI: boolean}>('desktop/result')
+  graders: [trajectoryGrader('desktop/history.bundle'), {id: 'native-continuity', version: '5', required: true, async assess(evidence) {
+    const result = await evidence.json<{sameInstance: boolean; restoredDraft: boolean; blocked: boolean; form: boolean; catalogUI: boolean; a2ui: boolean; largePermission: boolean}>('desktop/result')
     const trace = await evidence.json<{type: string; text?: string; native?: string; result?: unknown; outcome?: {outcome: string; optionId: string}}[]>('native-trace')
     const prompts = trace.filter(event => event.type === 'prompt'), decisions = trace.filter(event => event.type === 'permission')
     const recovery = await evidence.json<{explicitNewConversation: boolean; instances: string[]}>('desktop/recovery')
-    return {status: result.sameInstance && result.restoredDraft && result.blocked && result.form && result.catalogUI
+    return {status: result.sameInstance && result.restoredDraft && result.blocked && result.form && result.catalogUI && result.a2ui && result.largePermission
       && recovery.explicitNewConversation && new Set(recovery.instances).size === 2
-      && JSON.stringify(prompts.map(event => event.text)) === JSON.stringify(['First', 'permission', 'Third', 'form', 'file-edit', 'terminal-tail', 'berry-tool', 'berry-ui', 'Submitted in desktop', 'loss', 'Fresh task'])
+      && JSON.stringify(prompts.map(event => event.text)) === JSON.stringify(['First', 'permission', 'Third', 'form', 'file-edit', 'terminal-tail', 'berry-tool', 'berry-ui', 'Submitted in desktop', 'berry-a2ui', 'Submitted by A2UI', 'permission-large', 'loss', 'Fresh task'])
       && trace.some(event=>event.type==='mcp-result' && (event.result as {isError?:boolean})?.isError===false)
       && trace.some(event=>event.type==='file-write' && isDeepStrictEqual(event.result,{}))
       && trace.some(event=>event.type==='terminal-output' && isDeepStrictEqual(event.result,{output:'🍓Z',truncated:true,exitStatus:{exitCode:0}}))
@@ -90,8 +91,8 @@ export default scenario({id: 'acp-conversation', version: '9', boundary: 'deskto
       && trace.filter(event=>event.type==='authenticate').length===0
       && trace.filter(event=>event.type==='elicitation').length===1
       && isDeepStrictEqual(trace.find(event=>event.type==='elicitation')?.result,{action:'accept',content:{count:2,enabled:false,style:'brief',title:'Reviewed in desktop',tags:['code']}})
-      && decisions.length === 1 && decisions[0]!.outcome?.optionId === 'no' ? 'pass' : 'fail',
+      && decisions.length === 2 && decisions.every(item=>item.outcome?.optionId === 'no') ? 'pass' : 'fail',
     explanation: 'Packaged Windows renderer to an isolated machine and independently implemented ACP process on the runner host. Retained original session, explicit once rejection, a reviewed form, no dispatch into uncertain work and an explicit new conversation. Real harnesses remain separate.',
-    evidence: ['desktop/result', 'desktop/recovery', 'desktop/history.bundle', 'native-trace', 'desktop/permission.png', 'desktop/form.png', 'desktop/catalog-ui.png', 'desktop/after.png']}
+    evidence: ['desktop/result', 'desktop/recovery', 'desktop/history.bundle', 'native-trace', 'desktop/permission.png', 'desktop/form.png', 'desktop/catalog-ui.png', 'desktop/a2ui.png', 'desktop/large-permission.png', 'desktop/after.png']}
   }}],
 })

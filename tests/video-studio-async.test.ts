@@ -26,12 +26,16 @@ for (const fail of [false, true]) test(`Video Studio keeps its actual conversati
     for (let pass = 0; pass < (fail ? 1 : 2); pass++) {
       if (pass) await send('Измени первую сцену')
       await until(() => f.gates.length === pass + 1 && f.machine.inspect(id).waitingInput)
+      await until(() => visible('Работа запущена в фоне.') === true)
       assert.ok(visible('Работа запущена в фоне.'))
       const worker = f.machine.inspect(id).calls.filter(call => call.childId && ['video_studio', 'revise_shot'].includes(call.target!.definition.name)).at(-1)!
       assert.equal(worker.outcome, null)
       const before = f.requests.length
       await send('Статус?')
       await until(() => f.requests.length >= before + 2 && f.machine.inspect(id).waitingInput)
+      // Backend completion can precede the client's subscribed projection.
+      // The provider gate remains closed while the actual reply is observed.
+      await until(() => visible('Чат отвечает, пока сцена ещё создаётся.') === true)
       assert.ok(visible('Чат отвечает, пока сцена ещё создаётся.'))
       const status = f.requests.at(-1)!.turns.at(-1)!.results[0]!.outcome.content as any
       assert.equal(status.status, 'working')
@@ -42,6 +46,7 @@ for (const fail of [false, true]) test(`Video Studio keeps its actual conversati
       assert.equal(f.media.filter(kind => kind === 'clip').length, pass + 1)
       await send('Продолжай')
       await until(() => f.notifications.length === pass + 1 && f.machine.inspect(id).waitingInput)
+      await until(() => visible('Фоновая работа завершилась: ' + (fail ? 'unknown' : 'completed')) === true)
       assert.ok(visible('Фоновая работа завершилась: ' + (fail ? 'unknown' : 'completed')))
       assert.equal((f.notifications[pass] as any).id, worker.id)
     }
