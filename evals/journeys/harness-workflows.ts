@@ -31,7 +31,7 @@ export default async function run(session: DesktopSession, input: {title: string
   const original = Buffer.from(JSON.stringify(fixture) + '\n')
   await writeFile(join(directory, 'input.json'), original)
   const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
-  let replyCount = 0, permissionCount = 0
+  let replyCount = 0, completedNativeCalls = 0, permissionCount = 0
   const current = async () => (await session.api.instances(session.signal)).find(item => item.id === instance)!
   const nativeCalls = async (execution?: string) => {
     const calls = (await session.api.inspect(execution ?? (await current()).executionId, session.signal)).calls.filter(call => call.target?.id === binding)
@@ -54,17 +54,28 @@ export default async function run(session: DesktopSession, input: {title: string
     await session.page.getByRole('textbox', {name: 'Message', exact: true}).fill(text)
     await session.page.getByRole('button', {name: 'Send', exact: true}).click()
   }
-  const completed = async () => {
+  const completed = async (expectedText: string) => {
     const end = Date.now() + 240000
     for (;;) {
       session.signal.throwIfAborted()
       await answerPermission()
-      const history = await session.api.history(instance, session.signal)
-      const replies = history.records.filter(record => record.direction === 'output' && (record.content as {type?: string})?.type === 'response.completed')
-      if (replies.length > replyCount && (await current()).status === 'idle') {
+      const active = await current()
+      const calls = active.status === 'idle' && active.waitingInput ? await nativeCalls() : []
+      if (calls.length > completedNativeCalls && calls.at(-1)?.outcome) {
+        assert.equal(calls.length, completedNativeCalls + 1, 'Only the original native prompt may complete')
+        assert.equal(calls.at(-1)!.outcome!.status, 'completed')
+        // Read retained responses after observing the original completed call.
+        // A history page read before idle may still contain only intermediate
+        // segments, even when the final answer arrives before the status read.
+        const history = await session.api.history(instance, session.signal)
+        const replies = history.records.filter(record => record.direction === 'output' && (record.content as {type?: string})?.type === 'response.completed')
+        assert.ok(replies.length > replyCount)
         const response = replies.slice(replyCount).map(record => (record.content as {response:{content:string}}).response.content).join('\n')
+        const final = (replies.at(-1)!.content as {response:{id:string;content:string}}).response
+        assert.ok(final.content.includes(expectedText), 'The completed native turn must retain its expected final answer')
         replyCount = replies.length
-        await session.expect(session.page.getByTestId('conversation-message').last()).toContainText(response.includes(marker) ? marker : response, {timeout: 15000})
+        completedNativeCalls = calls.length
+        await session.expect(session.page.locator('[data-message-id=' + JSON.stringify(final.id) + ']')).toContainText(expectedText, {timeout: 15000})
         return response
       }
       assert.ok(Date.now() < end, 'The original native turn timed out; it will not be repeated')
@@ -72,7 +83,7 @@ export default async function run(session: DesktopSession, input: {title: string
     }
   }
   await send(`Work only inside the relative folder ${scope} in your current workspace. Read its input.json with a file tool. Write output.json containing exactly the original marker and label and the numeric sum of values, as {"marker":...,"label":...,"sum":...}. Do not modify input.json, read unrelated files, use the network or delegate. Reply with the original marker only after writing the file.`)
-  const first = await completed(), expected = {marker, label: fixture.label, sum: 138}
+  const first = await completed(marker), expected = {marker, label: fixture.label, sum: 138}
   assert.ok(first.includes(marker))
   assert.deepEqual(JSON.parse(await readFile(join(directory, 'output.json'), 'utf8')), expected)
   assert.equal(digest(await readFile(join(directory, 'input.json'))), digest(original))
@@ -89,7 +100,7 @@ export default async function run(session: DesktopSession, input: {title: string
   await session.expect(session.page.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('Preserved native workflow draft')
   assert.equal((await current()).id, instance)
   await send(`Do not read input.json again. Recall the marker from our previous turn. Inside ${scope}, read output.json and change only sum by adding 11. Keep its other fields. Do not inspect unrelated files, use the network or delegate. Reply with the original marker only after the edit.`)
-  assert.ok((await completed()).includes(marker))
+  assert.ok((await completed(marker)).includes(marker))
   assert.deepEqual(JSON.parse(await readFile(join(directory, 'output.json'), 'utf8')), {...expected, sum: 149})
   assert.equal(digest(await readFile(join(directory, 'input.json'))), digest(original))
   await session.evidence.json('continued', {instance, result: JSON.parse(await readFile(join(directory, 'output.json'), 'utf8'))})
@@ -112,7 +123,7 @@ export default async function run(session: DesktopSession, input: {title: string
       {mediaType:'audio/wav',filename:'unsupported.wav',raw:Buffer.from('Unsupported media must not reach inference').toString('base64')},
     ]}}, session.signal)
   }
-  const attachmentReply = await completed()
+  const attachmentReply = await completed(attachmentAccepted ? attachmentMarker : 'This agent does not accept audio attachments. Nothing was sent.')
   if (attachmentAccepted) assert.ok(attachmentReply.includes(attachmentMarker))
   else assert.equal(attachmentReply, 'This agent does not accept audio attachments. Nothing was sent.')
   const attachmentCalls = await nativeCalls()
