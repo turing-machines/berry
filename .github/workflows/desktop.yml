@@ -75,7 +75,11 @@ jobs:
           path: |
             /tmp/berry-eval-*/experiment.json
             /tmp/berry-eval-*/source/snapshot.json
-            /tmp/berry-eval-*/trials/
+            /tmp/berry-eval-*/trials/*/manifest.json
+            /tmp/berry-eval-*/trials/*/report.json
+            /tmp/berry-eval-*/trials/*/assessments/
+            /tmp/berry-eval-*/trials/*/evidence/
+            /tmp/berry-eval-*/trials/*/worker.log
           if-no-files-found: warn
           retention-days: 14
   windows:

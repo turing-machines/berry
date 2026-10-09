@@ -183,7 +183,20 @@ export default scenario({id: 'acp-client-projection', version: '3', boundary: 'c
     await page.getByRole('button',{name:'Code · Selected',exact:true}).waitFor()
     // Two real views must not silently overwrite the same publication draft.
     const other=await profile.newPage()
+    other.setDefaultTimeout(15000)
+    other.on('pageerror',error=>errors.push(error.message))
+    context.collect('competing-client',async()=>{
+      if(!other.isClosed()) {
+        await context.evidence.save('competing-client.png',await other.screenshot({fullPage:true}),'image/png')
+        await context.evidence.save('competing-client.txt',Buffer.from(await other.locator('body').innerText()),'text/plain')
+      }
+    })
     await other.goto(assets.url)
+    // Connection credentials are deliberately scoped to a browser window.
+    // Join through the ordinary UI instead of assuming shared localStorage.
+    await other.getByRole('textbox',{name:'Machine address',exact:true}).fill(connection.url)
+    await other.getByRole('textbox',{name:'Access token',exact:true}).fill(token)
+    await other.getByRole('button',{name:'Connect',exact:true}).click()
     await other.getByRole('button',{name:'Answer question',exact:true}).click()
     await other.waitForFunction(()=>document.querySelector<HTMLInputElement>('input[aria-label="Copies"]')?.value==='2')
     await page.getByLabel('Copies',{exact:true}).fill('3')
