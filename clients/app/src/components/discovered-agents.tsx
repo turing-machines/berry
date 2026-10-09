@@ -54,13 +54,14 @@ export function DiscoveredAgents({api, state, search, refresh, apply}: {
           <Text style={{color: color.secondary}}>{review.location}</Text></View>
       </View>
       <Text style={{color: color.secondary, lineHeight: 22}}>{updating
-        ? 'The installed program changed. Review this connection to use it for new conversations. Existing conversations, files and drafts stay saved; their earlier work is not repeated or silently moved to the new version.'
+        ? 'An update is available. Review its access to use it for new conversations. Existing conversations, files and drafts stay saved; their earlier work is not repeated or silently moved to the new version.'
         : added
         ? 'Your agent is saved. Apply the change to open its conversation. This restarts the machine and interrupts active connections; saved work and history are kept.'
         : `${review.title} will use its existing sign-in, settings and tools. You can chat here and answer permission requests. Removing it from Berry keeps its original installation and data.`}</Text>
       {!added && <View style={{gap: 5}}><Text style={{color: color.ink, fontWeight: '600'}}>Working folder</Text>
         <Text selectable style={{color: color.secondary, lineHeight: 21}}>{review.workspace}</Text>
         <Text style={{color: color.secondary, lineHeight: 21}}>Its native tools keep the access allowed by your system and its settings.</Text>
+        {review.permissions.includes('show_ui') && <Text style={{color: color.secondary, lineHeight: 21}}>In Berry, it can display interactive forms, receive your submissions in this conversation and save data belonging to this agent instance.</Text>}
       </View>}
       {!!apply && <Text style={{color: color.secondary, lineHeight: 21}}>{updating
         ? 'Applying this update reopens the machine and interrupts active connections. Start a new conversation after reopening to use the reviewed version.'

@@ -21,6 +21,9 @@ import {distribution} from './distribution.ts'
 import {buildFile} from './build.ts'
 
 const communication = ['read_call', 'send_call', 'cancel_call', 'request_user_input', 'request_user_interaction', 'request_user_terminal', 'unpublish_ui']
+const presentation = ['show_ui', 'send_instance_input', 'get_instance_state', 'set_instance_state']
+const capabilities = [...communication, ...presentation]
+const conversationVersion = '2'
 type Observed = {source: ExecutableSource; runtime: RuntimeCandidate; profile: HarnessProfile; component: string; installation: string}
 type Sources = Awaited<ReturnType<typeof executableSources>>
 
@@ -92,16 +95,18 @@ export class HarnessDiscovery implements HostChannel {
       candidates: await Promise.all([...this.#observed].map(async ([id, item]) => {
         const selected = this.#machine.selections.find(selection => selection.id === item.installation && selection.root)
         const saved = selected ? (await this.#components.read(item.component)).selection?.configuration as HarnessConfiguration | undefined : undefined
+        const packaged = machinePackage(this.#machine, selected?.preparation)
         return {id, title: item.profile.title, location: item.source.location.label, path: item.runtime.path,
           ...(selected ? {installed: agentId(item.installation, 'conversation'), pending: !selected.preparation,
-            changed: !!saved && (saved.runtime.candidate.id !== item.runtime.id || saved.bridge !== bridgeIdentity(item.profile))} : {})}
+            changed: !!saved && (saved.runtime.candidate.id !== item.runtime.id || saved.bridge !== bridgeIdentity(item.profile)
+              || packaged?.name === 'berry/harness-' + item.profile.id && packaged.version === '1')} : {})}
       }))}
   }
   async #review(id: string, signal: AbortSignal, operation: 'add' | 'update' = 'add') {
     const held = this.#observed.get(id)
     if (!held) throw new Error('This detected agent is no longer available; refresh the list')
     const machine = this.#machine, {source, runtime, profile, component, installation} = held
-    if (communication.some(id => !machine.targets.some(target => target.id === id)))
+    if (capabilities.some(id => !machine.targets.some(target => target.id === id)))
       throw new Error('This machine distribution does not supply the communication capabilities needed by external agents')
     const conditions = ['machine.components', 'machine.component-packages', 'machine.permissions', 'selected.installations']
       .map(namespace => ({namespace, version: machine.state!.version(namespace)}))
@@ -122,13 +127,17 @@ export class HarnessDiscovery implements HostChannel {
       const connections = prepared.connections
       if (!connections || connections['acp.session']?.split('.').slice(0, -1).join('.') !== component)
         throw new Error('This agent no longer uses the detected installation')
-      const permissions = prepared.permissions, config = {...saved, runtime: runtimeReview, bridge: bridgeIdentity(profile)}
-      if (permissions.some(permission => !ceiling.permissions.includes(permission)))
+      if (prepared.permissions.some(permission => !ceiling.permissions.includes(permission)))
         throw new Error('This agent requires access that is no longer granted. Review its permissions in settings before updating')
-      if (address(config) === address(saved)) throw new Error('This connection already uses the reviewed runtime')
+      const packaged = machinePackage(machine, selected.preparation)
+      const upgrade = packaged?.name === 'berry/harness-' + profile.id && packaged.version === '1'
+      const permissions = upgrade ? [...new Set([...prepared.permissions, ...presentation])] : prepared.permissions
+      const config = {...saved, runtime: runtimeReview, bridge: bridgeIdentity(profile)}
+      if (address(config) === address(saved) && !upgrade) throw new Error('This connection already uses the reviewed runtime')
       const related = [await this.#components.selectionWrite(component, previous.version, {...previous.selection,
         revision: HarnessComponent.package.revision, package: HarnessComponent.package.id, configuration: config})]
-      const request = {id: installation, version: selected.version, root: selected.root,
+      if (upgrade) related.push(this.#authority.selectionWrite(ceiling.version, [...new Set([...ceiling.permissions, ...permissions])]))
+      const request = {id: installation, version: selected.version, root: upgrade ? await this.#bundle(held, signal) : selected.root,
         permissions, connections}
       if (conditions.some(condition => machine.state!.version(condition.namespace) !== condition.version))
         throw new Error('Machine setup changed during review; review this agent again')
@@ -161,13 +170,9 @@ export class HarnessDiscovery implements HostChannel {
       bridge: bridgeIdentity(profile), location: source instanceof HostExecutableSource ? source.endpoint : {kind: 'local'}}
     const componentWrite = await this.#components.selectionWrite(component, previous.version, {package: HarnessComponent.package.id,
       revision: HarnessComponent.package.revision, enabled: true, configuration: config, dependencies: {computer}})
-    const permissions = [component + '.delegate', ...communication]
+    const permissions = [component + '.delegate', ...capabilities]
     const permissionWrite = this.#authority.selectionWrite(ceiling.version, [...new Set([...ceiling.permissions, ...permissions])])
-    const bytes = await buildFile(distribution.manifest('berry/acp-conversation@1')!, ['acp.session', ...communication], signal)
-    const {memory, root} = importBundle(bytes), packaged = readPackage(memory.get(root))
-    const bundle = packageBundle(exportBundle(memory, packaged.content.$ref), {name: 'berry/harness-' + profile.id, version: '1'},
-      {conversation: {title: profile.title, description: profile.title + ' on ' + source.location.label + '. Uses its existing native account and workspace.', entry: 'conversation'}})
-    const content = await machine.admit(bundle)
+    const content = await this.#bundle(held, signal)
     const request = {id: installation, version: selected?.version ?? 0, root: content, permissions,
       connections: {'acp.session': component + '.delegate'}}
     related.push(componentWrite, permissionWrite)
@@ -178,6 +183,13 @@ export class HarnessDiscovery implements HostChannel {
     const view: HarnessReview = {candidate: id, title: profile.title, location: source.location.label, path: runtime.path,
       workspace: config.cwd, review: update.review, installation, permissions, application: 'next-host-open'}
     return {view, update, request, related}
+  }
+  async #bundle({profile, source}: Observed, signal: AbortSignal) {
+    const bytes = await buildFile(distribution.manifest('berry/acp-conversation@1')!, ['acp.session', ...capabilities], signal)
+    const {memory, root} = importBundle(bytes), packaged = readPackage(memory.get(root))
+    return this.#machine.admit(packageBundle(exportBundle(memory, packaged.content.$ref),
+      {name: 'berry/harness-' + profile.id, version: conversationVersion},
+      {conversation: {title: profile.title, description: profile.title + ' on ' + source.location.label + '. Uses its existing native account and workspace.', entry: 'conversation'}}))
   }
   async send(input: Json, signal: AbortSignal): Promise<Json> {
     signal.throwIfAborted()
@@ -204,4 +216,8 @@ export class HarnessDiscovery implements HostChannel {
     await Promise.allSettled([...new Set([...this.#observed.values()].map(item => item.source))].map(source => source.close()))
     this.#observed.clear()
   }
+}
+
+function machinePackage(machine: Machine, preparation?: string) {
+  return machine.installations.find(item => item.root === preparation)?.package
 }

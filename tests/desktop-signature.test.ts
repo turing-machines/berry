@@ -27,7 +27,7 @@ test('Windows release catalog detects changed manifests and unsigned candidates 
   assert.match(unsigned.stderr, /trusted timestamped Authenticode signature/)
   await writeFile(manifest, JSON.stringify({'Berry.exe': 'b'.repeat(64)}))
   const modified = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-    'if ((Test-FileCatalog -Path $env:BERRY_TEST_MANIFEST -CatalogFilePath $env:BERRY_TEST_CATALOG) -eq "Valid") { exit 9 }; exit 0'],
+    '$ErrorActionPreference="Stop"; Import-Module (Join-Path $PSHOME "Modules/Microsoft.PowerShell.Security/Microsoft.PowerShell.Security.psd1"); if ((Test-FileCatalog -Path $env:BERRY_TEST_MANIFEST -CatalogFilePath $env:BERRY_TEST_CATALOG) -eq "Valid") { exit 9 }; exit 0'],
   {encoding: 'utf8', timeout: 30000, env: {...process.env, BERRY_TEST_MANIFEST: manifest, BERRY_TEST_CATALOG: catalog}})
   assert.equal(modified.status, 0, modified.stderr)
 })

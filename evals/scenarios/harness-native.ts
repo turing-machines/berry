@@ -29,7 +29,8 @@ export default scenario({id: 'harness-native', version: '3', boundary: 'api', mo
     const clock = new SystemClock(), declaration = join(context.workspace, 'assembly.yaml')
     const scopes = context.input.scopes === true, extra = scopes ? ['read_text_file', 'word-count'] : ['read_text_file']
     await writeFile(declaration, 'packages: [{package: berry/local-computer@2}]\ncapabilities: ' + JSON.stringify([...extra,
-      'read_call','send_call','cancel_call','request_user_input','request_user_interaction','request_user_terminal','submit_user_input','unpublish_ui'])
+      'read_call','send_call','cancel_call','request_user_input','request_user_interaction','request_user_terminal','submit_user_input','unpublish_ui',
+      'show_ui','send_instance_input','get_instance_state','set_instance_state'])
       + '\nentry: null\npermissions: ' + JSON.stringify(extra) + '\nlimits: {calls: 256, steps: 2048, concurrency: 4, timeout: 300000}\n')
     const bytes = await buildAssembly(declaration), configuration = assemblyConfiguration(bytes)
     const path = dirname(executable) + (process.platform === 'win32' ? ';' : ':') + (process.env.PATH ?? '')

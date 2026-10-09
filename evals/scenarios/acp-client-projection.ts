@@ -17,6 +17,7 @@ import {compose} from '../../composition/compose.ts'
 import {compositionLoader} from '../../composition/native.ts'
 import {Communication} from '../../composition/communication.ts'
 import {UIHost} from '../../composition/ui-host.ts'
+import {htmlRenderer, jsonRenderer} from '../../composition/ui-renderers.ts'
 import {instanceTools} from '../../composition/instance.ts'
 import {Host} from '../../composition/host.ts'
 import {CloudAccount} from '../../composition/cloud-account.ts'
@@ -31,7 +32,7 @@ import {Agents} from '../../machine/agents.ts'
 import {address} from '../../machine/memory/value.ts'
 import {Api} from '../../clients/shared/api.ts'
 
-export default scenario({id: 'acp-client-projection', version: '7', boundary: 'contract', modelMode: 'controlled', timeoutMs: 240000,
+export default scenario({id: 'acp-client-projection', version: '8', boundary: 'contract', modelMode: 'controlled', timeoutMs: 300000,
   evidenceBytes: 33554432,
   description: 'The shipped ACP composition and actual shared browser client project an independent protocol peer through normal account admission, streaming, reports, commands, loss and inert reload.',
   async run(context) {
@@ -56,11 +57,11 @@ export default scenario({id: 'acp-client-projection', version: '7', boundary: 'c
     const reviewed = await inspectRuntime(discovery.candidates[0]!, scope, profiles, context.signal)
     const configuration = readACPConfiguration({runtime: reviewed, cwd: context.workspace, home, seconds: 60})
     const computer = new LocalComputerResource('computer', {PATH: process.env.PATH ?? ''}, clock, undefined, undefined, join(context.directory, 'processes'), workspace)
-    const permissions = ['acp.delegate', 'read_text_file', 'read_call', 'send_call', 'cancel_call', 'request_user_input', 'request_user_interaction', 'request_user_terminal', 'unpublish_ui']
+    const permissions = ['acp.delegate', 'read_text_file', 'read_call', 'send_call', 'cancel_call', 'request_user_input', 'request_user_interaction', 'request_user_terminal', 'unpublish_ui', 'show_ui', 'send_instance_input', 'get_instance_state', 'set_instance_state']
     let resource!: ACPResource, ui!: UIHost
     const machine = await compose(join(context.directory, 'history'), machine => {
       resource = new ACPResource('acp', computer, configuration, context.workspace, new ComponentAccess(machine, clock, 'acp').state,undefined,clock)
-      ui = new UIHost(machine, clock)
+      ui = new UIHost(machine, clock, [htmlRenderer, jsonRenderer])
       return [resource.delegatedBinding, ...computer.bindings.filter(item=>item.id==='read_text_file'), ...new Communication(machine, clock, permissions).bindings, ...ui.bindings, ...instanceTools(machine, ui.instanceScope)]
     }, 4, {clock, load: compositionLoader(new ModelCatalog([]), permissions, code)})
     context.defer('runtime', async () => {await resource.close(); await machine.close(); await ui.close(); await code.close(); await computer.close(); await workspace.close()})
@@ -105,6 +106,7 @@ export default scenario({id: 'acp-client-projection', version: '7', boundary: 'c
     await page.goto(assets.url)
     await page.getByRole('textbox', {name: 'Machine address', exact: true}).fill(connection.url)
     await page.getByRole('textbox', {name: 'Access token', exact: true}).fill(token)
+    await page.getByRole('switch', {name: 'Machine runs on this device', exact: true}).click()
     await page.getByRole('button', {name: 'Connect', exact: true}).click()
     await page.getByRole('button', {name: 'Continue with Email', exact: true}).click()
     assert.equal(await page.getByRole('textbox', {name: 'Message', exact: true}).count(), 0)
@@ -209,6 +211,7 @@ export default scenario({id: 'acp-client-projection', version: '7', boundary: 'c
     // Join through the ordinary UI instead of assuming shared localStorage.
     await other.getByRole('textbox',{name:'Machine address',exact:true}).fill(connection.url)
     await other.getByRole('textbox',{name:'Access token',exact:true}).fill(token)
+    await other.getByRole('switch',{name:'Machine runs on this device',exact:true}).click()
     await other.getByRole('button',{name:'Connect',exact:true}).click()
     await other.getByRole('button',{name:'Answer question',exact:true}).click()
     await other.waitForFunction(()=>document.querySelector<HTMLInputElement>('input[aria-label="Copies"]')?.value==='2')
@@ -257,6 +260,18 @@ export default scenario({id: 'acp-client-projection', version: '7', boundary: 'c
     const nativeResult=(await trace()).find(item=>item.type==='mcp-result').result
     assert.equal(nativeResult.isError,false)
     assert.equal(JSON.parse(nativeResult.content[0].text).content.content,'Updated through ACP\n')
+    await input.fill('berry-ui');await page.getByRole('button',{name:'Send',exact:true}).click()
+    await page.getByText('The native form is ready.',{exact:true}).waitFor()
+    const formFrame=page.frameLocator('iframe[title="Native catalog form"]')
+    await formFrame.getByLabel('Native note',{exact:true}).fill('Submitted from the native form')
+    await context.evidence.save('catalog-ui.png',await page.screenshot({fullPage:true}),'image/png')
+    await formFrame.getByRole('button',{name:'Send native note',exact:true}).click()
+    await page.getByText('Reply 9: Submitted from the native form',{exact:true}).waitFor()
+    const promptsBeforeReload=(await trace()).filter(item=>item.type==='prompt').length
+    await page.reload();await input.waitFor()
+    await page.getByText('Reply 9: Submitted from the native form',{exact:true}).waitFor()
+    assert.equal((await trace()).filter(item=>item.type==='prompt').length,promptsBeforeReload)
+    assert.equal((await trace()).filter(item=>item.type==='catalog-ui').length,1)
     await input.fill('loss'); await page.getByRole('button', {name: 'Send', exact: true}).click()
     await page.getByText('Partial before loss', {exact: true}).waitFor()
     await page.getByText('The native turn could not be completed with confirmed continuity.', {exact: false}).waitFor()
@@ -270,19 +285,19 @@ export default scenario({id: 'acp-client-projection', version: '7', boundary: 'c
     await page.getByText('Partial before loss', {exact: true}).waitFor()
     assert.equal(await input.inputValue(), 'Keep the interrupted-session draft')
     assert.equal(await page.getByRole('button', {name: 'Send', exact: true}).isDisabled(), true)
-    assert.deepEqual((await trace()).filter(event => event.type === 'prompt').map(event => event.text), ['Attachment check', 'rich', 'form', 'link', 'file-edit', 'terminal-tail', 'berry-tool', 'loss'])
+    assert.deepEqual((await trace()).filter(event => event.type === 'prompt').map(event => event.text), ['Attachment check', 'rich', 'form', 'link', 'file-edit', 'terminal-tail', 'berry-tool', 'berry-ui', 'Submitted from the native form', 'loss'])
     assert.equal(errors.length, 0)
     assert.equal((await trace()).filter(event=>event.type==='terminal-login').length,1,'History reload cannot repeat login')
-    await context.evidence.json('result', {hostOperations:true,nativeLogin:true,settings: true, attachments: true, interactions:true, formDraft:true, formConflict:true, linkConsent:true, streaming: true, reports: true, commandsEditOnly: true, draft: true, inertReload: true, partialLoss: true, narrow: true})
+    await context.evidence.json('result', {catalogUI:true,hostOperations:true,nativeLogin:true,settings: true, attachments: true, interactions:true, formDraft:true, formConflict:true, linkConsent:true, streaming: true, reports: true, commandsEditOnly: true, draft: true, inertReload: true, partialLoss: true, narrow: true})
   },
-  graders: [{id: 'shared-conversation', version: '4', required: true, async assess(evidence) {
+  graders: [{id: 'shared-conversation', version: '5', required: true, async assess(evidence) {
     const result = await evidence.json<Record<string, boolean>>('result'), errors = await evidence.json<string[]>('page-errors')
     const trace = await evidence.json<{type: string; text?: string; settings?: {currentValue: unknown}[]}[]>('native-trace')
-    return {status: ['hostOperations','nativeLogin','settings', 'attachments', 'interactions','formDraft','formConflict','linkConsent','streaming', 'reports', 'commandsEditOnly', 'draft', 'inertReload', 'partialLoss', 'narrow'].every(key => result[key])
-      && errors.length === 0 && JSON.stringify(trace.filter(event => event.type === 'prompt').map(event => event.text)) === '["Attachment check","rich","form","link","file-edit","terminal-tail","berry-tool","loss"]'
-      && trace.filter(event => event.type === 'configure').length === 19
+    return {status: ['catalogUI','hostOperations','nativeLogin','settings', 'attachments', 'interactions','formDraft','formConflict','linkConsent','streaming', 'reports', 'commandsEditOnly', 'draft', 'inertReload', 'partialLoss', 'narrow'].every(key => result[key])
+      && errors.length === 0 && JSON.stringify(trace.filter(event => event.type === 'prompt').map(event => event.text)) === '["Attachment check","rich","form","link","file-edit","terminal-tail","berry-tool","berry-ui","Submitted from the native form","loss"]'
+      && trace.filter(event => event.type === 'configure').length === 23
       && trace.filter(event => event.type === 'prompt').every(event => JSON.stringify(event.settings?.map(option => option.currentValue)) === '["careful",true]') ? 'pass' : 'fail',
     explanation: 'Actual ACP resource, shipped composition and shared web client against an independent line-protocol peer. No real model, installed CLI, packaged Windows or native mobile qualification.',
-    evidence: ['result', 'page-errors', 'native-trace', 'history.bundle', 'settings.png', 'streaming.png', 'narrow.png', 'narrow-settings.png', 'form.png','form-conflict.png','client.png']}
+    evidence: ['result', 'page-errors', 'native-trace', 'history.bundle', 'settings.png', 'streaming.png', 'narrow.png', 'narrow-settings.png', 'form.png','form-conflict.png','catalog-ui.png','client.png']}
   }}],
 })

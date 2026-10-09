@@ -5,6 +5,9 @@ param(
   [string]$Publisher
 )
 $ErrorActionPreference = 'Stop'
+# A Windows PowerShell child can inherit PowerShell 7's PSModulePath in CI.
+# Load this process's built-in module, never a different engine's binary module.
+Import-Module (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1') -ErrorAction Stop
 $root = (Resolve-Path -LiteralPath $Directory).Path.TrimEnd('\')
 $manifest = Join-Path $root '.berry-desktop-files.json'
 $catalogPath = [IO.Path]::GetFullPath($Catalog)

@@ -280,7 +280,8 @@ export default async function(input,tools,context){
 
 test('the shipped conversation delegates only its captured tools across simultaneous native sessions in the same workspace',linux,async t=>{
   const f=await fixture(t),code=new JavaScript(),invocations:string[]=[],runs:Promise<unknown>[]=[],controls=['read_call','send_call','cancel_call','request_user_input','request_user_interaction','request_user_terminal','unpublish_ui']
-  const permissions=['acp.delegate','echo','beta',...controls]
+  const presentation=['show_ui','send_instance_input','get_instance_state','set_instance_state']
+  const permissions=['acp.delegate','echo','beta',...controls,...presentation]
   let ui!:UIHost
   const machine=await compose(new MemoryStore(),machine=>{
     ui=new UIHost(machine,clock)
@@ -290,7 +291,7 @@ test('the shipped conversation delegates only its captured tools across simultan
   t.after(async()=>{await machine.close();await Promise.allSettled(runs);await ui.close();await code.close()})
   const base=await readFile(new URL('../bundles/acp/conversation.md',import.meta.url),'utf8')
   for(const name of ['echo','beta']){
-    const granted=['acp.delegate',name,...controls],source=base.replace('tools:\n','tools:\n  - '+name+'\n')
+    const granted=['acp.delegate',name,...controls,...presentation],source=base.replace('tools:\n','tools:\n  - '+name+'\n')
     const root=await machine.prepare(packageBundle(buildComposition([{path:'conversation.md',content:source}],'conversation',[],['acp.session',...granted]),
       {name:'test/mcp-'+name,version:'1'},{conversation:{entry:'conversation',title:name,description:'Scoped native MCP'}}),granted,{'acp.session':'acp.delegate'})
     await machine.selectInstallation(name,0,root)
@@ -309,7 +310,11 @@ test('the shipped conversation delegates only its captured tools across simultan
   assert.ok(responses.includes('Berry tool refused'));assert.ok(responses.some(text=>text.startsWith('Berry tool: ')))
   assert.deepEqual(invocations,['echo'])
   const offered=(await f.trace()).filter(event=>event.type==='mcp-tools').map(event=>event.names)
-  assert.equal(offered.length,4);assert.ok(offered.every(names=>JSON.stringify(names)==='["echo"]' || JSON.stringify(names)==='["beta"]'))
+  assert.equal(offered.length,4)
+  for(const names of offered){
+    assert.deepEqual(names.filter((name:string)=>!presentation.includes(name) && name!=='load'),names.includes('echo') ? ['echo'] : ['beta'])
+    for(const name of [...presentation,'load'])assert.ok(names.includes(name))
+  }
 })
 
 test('ACP file callbacks use the reviewed workspace, exact line windows and observed-version replacement',linux,async t=>{
@@ -732,6 +737,21 @@ test('separate ACP budgets let an actual permission wait exceed the work allowan
   assert.equal((result.content as {text: string}).text, 'Permission: no')
   assert.equal((await f.trace()).filter(item => item.type === 'prompt').length, 1)
   assert.equal((await f.state.get('sessions', 'patient')).value && ((await f.state.get('sessions', 'patient')).value as {pending: string | null}).pending, null)
+})
+
+test('the ACP work budget cancels the original native turn before its larger process wall allowance', {...linux, timeout: 15000}, async t => {
+  const f = await fixture(t), signal = new AbortController().signal
+  const {seconds: _seconds, ...base} = f.configuration
+  const binding = f.open(f.state, readACPConfiguration({...base, timeouts: {setup: 5, work: 5, human: 15}})).connectedBinding
+  assert.ok('tool' in binding)
+  const started = performance.now()
+  const result = await binding.tool.execute({operation: 'prompt', content: 'hanging'}, {id: 'bounded', signal, port: port(signal).io})
+  assert.equal(result.isError, false, 'The peer may confirm the original cooperative cancellation')
+  assert.equal((result.content as {result: {stopReason: string}}).result.stopReason, 'cancelled')
+  assert.ok(performance.now() - started >= 4800 && performance.now() - started < 12000)
+  assert.equal((await f.trace()).filter(item => item.type === 'prompt').length, 1)
+  assert.equal((await f.trace()).filter(item => item.type === 'cancel').length, 1)
+  assert.equal(((await f.state.get('sessions', 'bounded')).value as {pending: string | null}).pending, null)
 })
 
 test('read-only setup refusal preserves a confirmed native session and permits a later explicit message', linux, async t => {

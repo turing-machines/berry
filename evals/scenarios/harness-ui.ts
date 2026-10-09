@@ -1,0 +1,121 @@
+import assert from 'node:assert/strict'
+import {randomBytes} from 'node:crypto'
+import {writeFile} from 'node:fs/promises'
+import {dirname, isAbsolute, join} from 'node:path'
+import {setTimeout as delay} from 'node:timers/promises'
+import {scenario} from '../scenario.ts'
+import {MemoryStore} from '../../adapters/stores/memory.ts'
+import {SystemClock} from '../../adapters/clock/system.ts'
+import {LocalExecutableSource} from '../../adapters/discovery/locations.ts'
+import {HostComponents} from '../../composition/components.ts'
+import {HarnessDiscovery} from '../../composition/harnesses.ts'
+import {assemblyConfiguration, buildAssembly, openAssembly} from '../../composition/assembly.ts'
+import {distribution} from '../../composition/distribution.ts'
+import {ComponentManager} from '../../machine/components.ts'
+import {MachinePermissions} from '../../machine/permissions.ts'
+import {Agents} from '../../machine/agents.ts'
+import {readHarnesses, readHarnessReview} from '../../server/harnesses.ts'
+import {outputRecords} from '../../composition/recorded-output.ts'
+import type {InputRequest} from '../../machine/ui/input.ts'
+import type {SurfaceReference} from '../../machine/ui/content.ts'
+import type {Json} from '../../machine/memory/value.ts'
+
+export default scenario({id:'harness-ui',version:'1',boundary:'api',modelMode:'live',resources:['native-harness'],
+  timeoutMs:480000,evidenceBytes:67108864,
+  description:'A normally discovered native harness reads the installed UI catalog, publishes a validated form and answers its exact instance action after Berry restart. Browser interaction is qualified separately.',
+  async run(context){
+    const {profile,executable,nativeHome}=context.input
+    if(!['codex','claude'].includes(String(profile)) || typeof executable!=='string' || !isAbsolute(executable)
+      || typeof nativeHome!=='string' || !isAbsolute(nativeHome))throw new Error('Select an observed executable and its authorized native home')
+    const clock=new SystemClock(),declaration=join(context.workspace,'assembly.yaml')
+    const capabilities=['read_call','send_call','cancel_call','request_user_input','request_user_interaction','request_user_terminal',
+      'submit_user_input','submit_user_interaction','unpublish_ui','show_ui','send_instance_input','get_instance_state','set_instance_state','ui_action']
+    await writeFile(declaration,'packages: [{package: berry/local-computer@2}]\ncapabilities: '+JSON.stringify(capabilities)
+      +'\nentry: null\npermissions: []\nlimits: {calls: 512, steps: 4096, concurrency: 4, timeout: 360000}\n')
+    const bytes=await buildAssembly(declaration),configuration=assemblyConfiguration(bytes)
+    const path=dirname(executable)+(process.platform==='win32' ? ';' : ':')+(process.env.PATH ?? '')
+    let storage=new MemoryStore()
+    const open=async()=>{
+      const host=await new HostComponents({workspace:context.workspace,state:join(context.directory,'machine.sqlite'),
+        environment:{PATH:path,...Object.fromEntries(['SystemRoot','TEMP','TMP','APPDATA','LOCALAPPDATA'].flatMap(name=>process.env[name] ? [[name,process.env[name]!]] : []))}},undefined,configuration).open()
+      const {machine,assembly}=await openAssembly(storage,bytes,host,{},fetch,host.code)
+      const discovery=new HarnessDiscovery(machine,new ComponentManager(machine.state!,distribution.types.map(type=>type.package)),
+        new MachinePermissions(machine.state!),clock,context.workspace,{},async()=>({sources:[new LocalExecutableSource(context.workspace,{PATH:path},nativeHome)],unavailable:[]}))
+      return {host,machine,assembly,discovery}
+    }
+    let owner=await open()
+    const close=async()=>{await owner.discovery.close();await owner.host.close();await owner.machine.close()}
+    const reopen=async()=>{await close();storage=new MemoryStore(await Array.fromAsync(storage.read()));owner=await open()}
+    context.defer('machine',close)
+    context.collect('history',async()=>{await context.evidence.save('history.bundle',await owner.machine.export(),'application/json')})
+    const found=readHarnesses(await owner.discovery.send({action:'refresh'},context.signal))
+    const candidate=found.candidates.find(item=>item.path===executable && item.title===(profile==='codex' ? 'Codex' : 'Claude Code'))
+    assert.ok(candidate)
+    const review=readHarnessReview(await owner.discovery.send({action:'review',candidate:candidate.id},context.signal))
+    await context.evidence.json('review',review)
+    const receipt=await owner.discovery.send({action:'add',candidate:candidate.id,review:review.review},context.signal) as {agent:string}
+    await reopen()
+    const agents=()=>new Agents(owner.machine,{limits:owner.assembly.limits},clock)
+    const id=await agents().open(receipt.agent),marker='native-ui-'+randomBytes(10).toString('hex')
+    const catalog=/json-render: load\(\{from:"([^"]+)"\}\)/.exec(owner.machine.targets.find(item=>item.id==='show_ui')!.definition.description)![1]!
+    const ui=()=>owner.host.channels(owner.machine).find(channel=>channel.name==='ui')!
+    const answered=new Set<string>()
+    const wait=async(expected:string,count:number)=>{
+      const deadline=Date.now()+180000
+      for(;;){
+        context.signal.throwIfAborted()
+        const machine=owner.machine,view=machine.inspect(id)
+        assert.equal(view.outcome,null,'The original conversation ended; it will not be retried')
+        for(const call of view.calls){
+          if(call.target?.id!=='request_user_input' || call.outcome?.status!=='completed' || answered.has(call.id))continue
+          const request=await machine.value(call.args!) as unknown as InputRequest
+          assert.ok(request.question.includes('load') && request.question.includes(catalog)
+            || request.question.includes('show_ui') && request.question.includes(marker),'Only the requested catalog read and publication may be approved')
+          const choices=request.options.filter(option=>option.label.startsWith('Allow once: '))
+          assert.equal(choices.length,1);assert.ok(answered.size<6);answered.add(call.id)
+          const action=await ui().send!({operation:'act',machineId:machine.id,generation:machine.generation,
+            source:call.outcome.content,action:'answer',input:{status:'answered',selected:[choices[0]!.id],text:''},requestId:'ui-permission-'+answered.size},context.signal) as {executionId:string}
+          assert.equal((await machine.run(action.executionId)).status,'completed')
+        }
+        const records=await outputRecords(machine,id),responses=records.filter(record=>record.direction==='output'
+          && (record.content as {type?:string})?.type==='response.completed')
+        if(responses.length>=count && view.waitingInput){
+          const text=responses.map(record=>(record.content as {response:{content:string}}).response.content).join('\n')
+          assert.ok(text.includes(expected),text.slice(-2000));return
+        }
+        assert.ok(Date.now()<deadline,'The original native UI turn timed out; it will not be retried')
+        await delay(100,undefined,{signal:context.signal})
+      }
+    }
+    let running=owner.machine.run(id);void running.catch(()=>{})
+    await owner.machine.send(id,{id:'create-form',content:`Show an interactive form here titled ${marker}. Use the installed Berry component catalog: a field labeled "Note" and a button labeled "Send note" that sends its entered text to this conversation. Read the advertised catalog with Berry load and display the form with Berry show_ui. Do not use native tools, files, network, delegation or print the document JSON in chat. Reply "Form ready: ${marker}" after displaying it. When I submit the form, reply with the submitted text without tools.`})
+    await wait('Form ready: '+marker,1)
+    const calls=owner.machine.inspect(id).calls,publications=calls.filter(call=>call.target?.id==='show_ui')
+    assert.equal(publications.length,1);assert.equal(publications[0]!.outcome?.status,'completed')
+    assert.ok(calls.some(call=>call.target?.definition.name==='load' && call.outcome?.status==='completed'))
+    const document=await owner.machine.value(publications[0]!.args!) as {format:string;actions:{name:string;tool:string;access?:{input?:string}}[]}
+    assert.equal(document.format,'json-render')
+    const action=document.actions.find(action=>action.tool==='send_instance_input' && action.access?.input==='instance')
+    assert.ok(action,'The form must address its original instance')
+    const source=publications[0]!.outcome!.content as SurfaceReference
+    await context.evidence.json('publication',{call:publications[0]!.id,source,document:document as unknown as Json})
+    const before=(await outputRecords(owner.machine,id)).filter(record=>record.direction==='output'
+      && (record.content as {type?:string})?.type==='response.completed').length
+    await reopen();await running.catch(()=>{})
+    assert.equal(await agents().open(receipt.agent),id)
+    const submitted='submitted-'+randomBytes(12).toString('hex')
+    const accepted=await ui().send!({operation:'act',machineId:owner.machine.id,generation:owner.machine.generation,
+      source,action:action.name,input:{content:submitted},requestId:'native-ui-submission'},context.signal) as {executionId:string}
+    assert.ok(accepted.executionId);assert.equal((await owner.machine.run(accepted.executionId)).status,'completed')
+    running=owner.machine.run(id);void running.catch(()=>{})
+    await wait(submitted,before+1)
+    assert.equal(owner.machine.inspect(id).calls.filter(call=>call.target?.id==='show_ui').length,1)
+    await context.evidence.json('result',{profile,marker,submitted,instance:id,source,published:true,continued:true,answered:true})
+  },
+  graders:[{id:'native-ui',version:'1',required:true,async assess(evidence){
+    const result=await evidence.json<{published:boolean;continued:boolean;answered:boolean}>('result')
+    return {status:result.published && result.continued && result.answered ? 'pass' : 'fail',
+      explanation:'The normal discovered agent reads the installed catalog and publishes through Control; its retained action reaches the same native session after restart. This API witness does not establish client rendering.',
+      evidence:['review','publication','result','history.bundle']}
+  }}],
+})

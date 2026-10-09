@@ -32,6 +32,10 @@ export default async function run(session: DesktopSession, input: {title: string
   await writeFile(join(directory, 'input.json'), original)
   const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
   let replyCount = 0, completedNativeCalls = 0, permissionCount = 0
+  let uiPhase = false
+  const catalogDescription = (await session.api.targets(session.signal)).find(item=>item.id==='show_ui')?.definition.description ?? ''
+  const catalogAddress = /json-render: load\(\{from:"([^"]+)"\}\)/.exec(catalogDescription)?.[1]
+  assert.ok(catalogAddress, 'The installed catalog must be advertised by its existing Tool')
   const current = async () => (await session.api.instances(session.signal)).find(item => item.id === instance)!
   const nativeCalls = async (execution?: string) => {
     const calls = (await session.api.inspect(execution ?? (await current()).executionId, session.signal)).calls.filter(call => call.target?.id === binding)
@@ -45,7 +49,8 @@ export default async function run(session: DesktopSession, input: {title: string
     assert.equal(await choices.count(), 1, 'Only one native permission may be active')
     const form = choices.first().locator('..').locator('..')
     const question = await form.getByText(/^Native harness permission \(one operation only\):/).innerText()
-    assert.ok(question.includes(scope), 'An unexpected native operation must not be automatically authorized')
+    assert.ok(question.includes(scope) || uiPhase && question.includes('load') && question.includes(catalogAddress),
+      'An unexpected native operation must not be automatically authorized')
     await session.evidence.json('permission-' + permissionCount, {question})
     await choices.first().click()
     await form.getByRole('button', {name: 'Send answer', exact: true}).click()
@@ -131,6 +136,26 @@ export default async function run(session: DesktopSession, input: {title: string
   if (!attachmentAccepted) assert.equal((attachmentCalls.at(-1)!.outcome?.content as {status:string}).status, 'refused')
   await session.evidence.json('attachment', {attachmentAccepted, attachmentMarker, attachmentReply, call:attachmentCalls.at(-1)!.id})
   if (!attachmentAccepted) await session.page.getByRole('button', {name:'Remove unsupported.wav',exact:true}).click()
+  uiPhase = true
+  await send(`Show an interactive form here titled ${scope}. Use the installed Berry component catalog: a field labeled "Note" and a button labeled "Send note". The button must submit the entered text to this conversation. Use only Berry's load and show_ui tools to read the catalog and display the form; do not use native tools, files, network, delegation or print the document JSON in chat. After displaying it, reply "Form ready: ${marker}". When the form is submitted, reply with the submitted text without using tools.`)
+  await completed('Form ready: ' + marker)
+  const publication = (await session.api.inspect((await current()).executionId,session.signal)).calls.filter(call=>call.target?.id==='show_ui')
+  assert.equal(publication.length,1, 'The original interface must be published exactly once')
+  assert.equal(publication[0]!.outcome?.status,'completed')
+  const form = session.page.frameLocator('iframe[title=' + JSON.stringify(scope) + ']')
+  await session.expect(form.getByLabel('Note',{exact:true})).toBeEditable()
+  await session.page.reload()
+  await session.expect(form.getByLabel('Note',{exact:true})).toBeEditable()
+  const submitted = 'native-ui-' + randomBytes(12).toString('hex')
+  await form.getByLabel('Note',{exact:true}).fill(submitted)
+  await session.evidence.save('catalog-ui.png',await session.page.screenshot(),'image/png')
+  await form.getByRole('button',{name:'Send note',exact:true}).click()
+  await completed(submitted)
+  const uiHistory = await session.historyRecords(instance)
+  assert.equal(uiHistory.filter(record=>record.direction==='input' && JSON.stringify(record.content).includes(submitted)).length,1)
+  await session.evidence.json('catalog-ui',{publication:publication[0]!.id,source:publication[0]!.outcome!.content,
+    instance,submitted,catalogAddress,rendered:true,reloaded:true,answered:true})
+  uiPhase = false
   const code = `const fs=require('fs');fs.writeFileSync('${scope}/started.txt','started');setTimeout(()=>fs.writeFileSync('${scope}/late.txt','late'),30000)`
   await send(`This is a bounded cancellation test in ${scope}. Use your shell tool to run exactly this command once: node -e "${code}". Wait for its completion. Do not create late.txt by any other action or repeat the command. Do not read unrelated files, use the network or delegate.`)
   const startedDeadline = Date.now() + 240000

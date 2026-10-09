@@ -13,7 +13,7 @@ const commands = () => [{name: 'review', description: 'Review the input', input:
   ...Array.from({length: 10}, (_, index) => ({name: 'extra-' + index, description: 'Additional declared command ' + index}))]
 let native, prompt, modern = false, cancelQuestion = false
 let authentication, fileMode, terminalId, terminalMode, terminalWait=false, terminalKilled=false
-let mcpServer,mcpHeaders,mcpId=0,mcpNames=[]
+let mcpServer,mcpHeaders,mcpId=0,mcpNames=[],mcpTools=[]
 const mcp=async(method,params)=>{
   const response=await fetch(mcpServer.url,{method:'POST',headers:mcpHeaders,body:JSON.stringify({jsonrpc:'2.0',id:mcpId++,method,params})})
   if(response.headers.has('mcp-session-id'))mcpHeaders['Mcp-Session-Id']=response.headers.get('mcp-session-id')
@@ -27,7 +27,7 @@ const connectMCP=async(servers)=>{
   mcpHeaders={'Content-Type':'application/json',Accept:'application/json, text/event-stream',...Object.fromEntries(mcpServer.headers.map(item=>[item.name,item.value]))}
   await mcp('initialize',{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'Independent native peer',version:'1'}})
   const listed=await mcp('tools/list',{})
-  mcpNames=listed.result.tools.map(item=>item.name)
+  mcpTools=listed.result.tools;mcpNames=mcpTools.map(item=>item.name)
   log({type:'mcp-tools',names:mcpNames})
 }
 const loginRequired = () => existsSync(join(process.env.HOME,'require-login')) && !existsSync(join(process.env.HOME,'logged-in'))
@@ -171,6 +171,25 @@ for await (const line of createInterface({input: process.stdin})) {
       log({type:'mcp-result',result:response.result,error:response.error})
       update(response.error ? 'Berry tool refused' : 'Berry tool: '+response.result.content[0].text)
       result(prompt,{stopReason:'end_turn'})
+    }
+    else if(text==='berry-ui') {
+      const guide=/json-render: load\(\{from:"([^"]+)"\}\)/.exec(mcpTools.find(item=>item.name==='show_ui')?.description ?? '')
+      if(!guide)throw new Error('No installed catalog advertised')
+      const invoke=async(name,input)=>{
+        const reply=await mcp('tools/call',{name,arguments:{input}})
+        if(reply.error || reply.result.isError)throw new Error('Original UI tool refused: '+name)
+        return JSON.parse(reply.result.content[0].text).content
+      }
+      const loaded=await invoke('load',{from:guide[1]})
+      const document={catalogId:loaded.value.id,catalogVersion:loaded.value.version,spec:{root:'card',state:{note:''},elements:{
+        card:{type:'Card',props:{title:'Native catalog form'},children:['note','send']},
+        note:{type:'Input',props:{label:'Native note',name:'note',value:{$bindState:'/note'}}},
+        send:{type:'Button',props:{label:'Send native note'},on:{press:{action:'submit',params:{action:'reply',input:{content:{$state:'/note'}}}}}},
+      }}}
+      const source=await invoke('show_ui',{format:'json-render',document,title:'Native catalog form',fallback:'Write and send a note',
+        actions:[{name:'reply',tool:'send_instance_input',uses:1,access:{input:'instance'},limits:{calls:1,steps:2,concurrency:1,timeout:30000}}]})
+      log({type:'catalog-ui',catalog:loaded.address,source})
+      update('The native form is ready.');result(prompt,{stopReason:'end_turn'})
     }
     else if(text.startsWith('terminal-')) {
       terminalMode=text;terminalWait=false;terminalKilled=false

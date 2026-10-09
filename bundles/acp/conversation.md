@@ -13,6 +13,11 @@ tools:
   - request_user_interaction: {output: true}
   - request_user_terminal: {output: true}
   - unpublish_ui
+  - load
+  - show_ui: {output: true}
+  - send_instance_input
+  - get_instance_state
+  - set_instance_state
 port:
   input: true
   output: true
@@ -20,7 +25,9 @@ port:
 ---
 export default async function(_, tools, context) {
   const controls = new Set(['acp.session', 'read_call', 'send_call', 'cancel_call', 'request_user_input', 'request_user_interaction', 'request_user_terminal', 'unpublish_ui']);
-  const catalog = context.catalog().filter(item => !controls.has(item.name));
+  const catalog = context.catalog().filter(item => !controls.has(item.name)).map(item => item.name === 'show_ui'
+    ? {...item, description: item.description + '\nDelivery in this conversation: use this Tool to display UI. Text from this external session is prose, not the installed inline-spec producer. Read the advertised catalog with load, then call show_ui with the structured document; do not print its JSON or spec patches in your reply. A completed publication is already displayed, so follow with a short explanation. To submit a form to this same conversation, bind an action to send_instance_input with access:{input:"instance"}, uses:1 and limits:{calls:1,steps:2,concurrency:1,timeout:30000}. Its input is {content:theUserResponse}. Use get_instance_state/set_instance_state for retained instance data. Reading the catalog grants no other tools.'}
+    : item);
   const offered = new Set(catalog.map(item => item.name));
   let session, configuration, blocked = false, pending, opening = true;
   const queued = [];

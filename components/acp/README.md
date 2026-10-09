@@ -4,7 +4,10 @@
 `berry/acp-conversation@1` supplies an ordinary deterministic code Conversation.
 Its abstract `acp.session` connection maps to the selected `.delegate` binding,
 alongside `read_call`, `send_call`, `cancel_call`, `request_user_input`,
-`request_user_interaction`, `request_user_terminal` and `unpublish_ui` grants. The exact connection is
+`request_user_interaction`, `request_user_terminal`, `unpublish_ui` and the
+conversation's explicit UI grants (`show_ui`, `send_instance_input`,
+`get_instance_state`, `set_instance_state`). Its captured `load` reads installed
+catalog content. The exact connection is
 captured at preparation; another installation needs its own reviewed mapping,
 not an alias or a vendor branch in the shared client.
 

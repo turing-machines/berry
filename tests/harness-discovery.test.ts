@@ -18,6 +18,9 @@ import {SystemClock} from '../adapters/clock/system.ts'
 import {readHarnesses, readHarnessReview, type HarnessReview} from '../server/harnesses.ts'
 import {FaultStore} from './helpers.ts'
 import type {Store} from '../machine/history/store.ts'
+import {buildComposition} from '../native/build.ts'
+import {packageBundle} from '../machine/package.ts'
+import type {SurfaceReference} from '../machine/ui/content.ts'
 
 const linux = {skip: process.platform !== 'linux'}, clock = new SystemClock()
 const signal = () => AbortSignal.timeout(20000)
@@ -209,4 +212,75 @@ test('runtime update review refuses changed bytes or revoked access without repl
   assert.deepEqual(f.owner.machine.selections, before)
   assert.deepEqual(await f.owner.manager.list(), components)
   assert.deepEqual(await f.trace(), [])
+})
+
+test('reviewed presentation upgrade preserves the old preparation and never silently restores revoked access', linux, async t => {
+  const f = await fixture(t), added = await f.review()
+  await f.add(added); await f.reopen()
+  const selected = f.owner.machine.selections[0]!, prepared = f.owner.machine.installations.find(item => item.root === selected.preparation)!
+  const presentation = ['show_ui', 'send_instance_input', 'get_instance_state', 'set_instance_state']
+  const permissions = prepared.installation.permissions.filter(id => !presentation.includes(id))
+  const source = await readFile(new URL('./fixtures/acp-delegated-conversation.md', import.meta.url), 'utf8')
+  const ceiling = await f.owner.authority.read()
+  await f.owner.authority.select(ceiling.version, ceiling.permissions.filter(id => !presentation.includes(id)))
+  await f.reopen()
+  const original = await f.owner.machine.prepare(packageBundle(buildComposition([{path:'conversation.md',content:source}], 'conversation', [], ['acp.session', ...permissions]),
+    {name:prepared.package!.name, version:'1'}, prepared.package!.agents), permissions, prepared.installation.connections)
+  await f.owner.machine.selectInstallation(selected.id, selected.version, original)
+  await f.reopen()
+  const agents = new Agents(f.owner.machine, {limits:f.owner.assembly.limits}, clock)
+  const instance = await agents.open(agents.list()[0]!.id), target = f.owner.machine.inspect(instance).target
+  const candidate = (await f.scan()).candidates.find(item => item.id === added.candidate)!
+  assert.equal(candidate.changed, true, 'A package update is visible even when the native executable is unchanged')
+  const before = await f.owner.authority.read()
+  const review = readHarnessReview(await f.owner.discovery.send({action:'review-update', candidate:candidate.id}, signal()))
+  assert.deepEqual(await f.owner.authority.read(), before, 'Review itself grants nothing')
+  for(const id of presentation)assert.ok(review.permissions.includes(id))
+  await f.owner.discovery.send({action:'update', candidate:candidate.id, review:review.review}, signal())
+  await f.reopen()
+  const next = f.owner.machine.selections.find(item => item.id === selected.id)!
+  assert.notEqual(next.preparation, original)
+  assert.equal(f.owner.machine.installations.find(item => item.root === next.preparation)?.package?.version, '2')
+  assert.deepEqual(f.owner.machine.inspect(instance).target, target)
+  assert.deepEqual(f.owner.machine.installations.find(item => item.root === original)?.installation.permissions, permissions)
+  assert.equal((await f.scan()).candidates.find(item => item.id === candidate.id)!.changed, false)
+  assert.deepEqual(await f.trace(), [], 'A package update never starts inference or replays a conversation')
+})
+
+test('discovered native agent loads the installed catalog, publishes UI and receives an exact instance action after restart', linux, async t => {
+  const f = await fixture(t), added = await f.review()
+  await f.add(added); await f.reopen()
+  const agents = new Agents(f.owner.machine, {limits:f.owner.assembly.limits}, clock)
+  const id = await agents.open(agents.list()[0]!.id)
+  let running = f.owner.machine.run(id); void running.catch(() => {})
+  const wait = async (predicate: () => Promise<boolean>) => {
+    for(let i=0;i<1000;i++){
+      if(await predicate())return
+      assert.equal(f.owner.machine.inspect(id).outcome,null)
+      await delay(10)
+    }
+    assert.fail('The native UI journey did not complete: '+JSON.stringify(f.owner.machine.inspect(id)))
+  }
+  await f.owner.machine.send(id,{id:'ui-request',content:'berry-ui'})
+  await wait(async()=> (await f.trace()).some(item=>item.type==='catalog-ui') && f.owner.machine.inspect(id).waitingInput)
+  const observed = (await f.trace()).find(item=>item.type==='catalog-ui')
+  const records = await f.owner.machine.read(id,0,128)
+  assert.ok(records.records.some(record=>JSON.stringify(record.content).includes(observed.source.surface)))
+  const publications = f.owner.machine.inspect(id).calls.filter(call=>call.target?.id==='show_ui')
+  assert.equal(publications.length,1);assert.equal(publications[0]!.outcome?.status,'completed')
+  assert.ok(f.owner.machine.inspect(id).calls.some(call=>call.target?.definition.name==='load'))
+  await f.reopen();await running.catch(()=>{})
+  const ui = f.owner.host.channels(f.owner.machine).find(item=>item.name==='ui')!
+  const request = {operation:'act',machineId:f.owner.machine.id,generation:f.owner.machine.generation,
+    source:observed.source as SurfaceReference,action:'reply',input:{content:'Original form submission'},requestId:'native-form-action'}
+  const accepted = await ui.send!(request,signal()) as {executionId:string}
+  assert.equal((await f.owner.machine.run(accepted.executionId)).status,'completed')
+  running=f.owner.machine.run(id);void running.catch(()=>{})
+  await wait(async()=> (await f.trace()).filter(item=>item.type==='prompt').length===2 && f.owner.machine.inspect(id).waitingInput)
+  assert.deepEqual((await f.trace()).filter(item=>item.type==='prompt').map(item=>item.text),['berry-ui','Original form submission'])
+  assert.equal((await f.trace()).filter(item=>item.type==='catalog-ui').length,1)
+  assert.deepEqual(await ui.send!(request,signal()),accepted,'The same UI request retains the original receipt')
+  const refused=await ui.send!({...request,requestId:'second-native-form-action'},signal()) as {refused:string}
+  assert.match(refused.refused,/allowance|exhaust|uses/i)
+  await f.owner.machine.cancel(id);await running
 })

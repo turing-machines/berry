@@ -9,13 +9,35 @@ The exact Tool targets are captured by normal preparation; no vendor names or
 ACP parsers belong in the shared client.
 
 Install the reviewed `berry/acp@1` component as `acp` and retain an explicit
-machine ceiling for `acp.interact`, `read_call`, `send_call`, `cancel_call`,
-`request_user_input`, `request_user_interaction` and `unpublish_ui` before preparing
-this bundle, connecting its abstract `acp.session` name to the exact `acp.interact`
+machine ceiling for `acp.delegate`, `read_call`, `send_call`, `cancel_call`,
+`request_user_input`, `request_user_interaction`, `request_user_terminal`, `unpublish_ui`,
+`show_ui`, `send_instance_input`, `get_instance_state` and `set_instance_state` before preparing
+this bundle, connecting its abstract `acp.session` name to the exact `acp.delegate`
 binding. Select the public conversation
 through Installations. Discovered installations use the existing Agents Add flow
 with `berry/harness@1` and a captured binding for that exact installation.
-Do not broaden an existing user's permissions or change default installations.
+New Add reviews include these capabilities. The explicit version-1 to version-2
+conversation update shows its UI access before changing the selected package and
+ceiling atomically. Existing preparations, native associations and conversations
+remain exact; only a new conversation uses the reviewed package. Revoked existing
+permissions refuse the update. Passive discovery never grants access.
+
+The native session receives its captured `load` and UI Tool definitions over the
+same scoped MCP bridge as other Berry Tools. `load` reads the immutable installed
+catalog advertised by `show_ui`; no second catalog or Berry model is needed.
+The external composition explicitly forwards `show_ui` output into Conversation.
+Its transport guidance selects explicit publication, because the native model
+inline-spec producer does not attest arbitrary ACP text. JSON printed in a text
+response confers no rendering or action authority.
+
+Forms may bind `send_instance_input` with explicit instance input access. Their
+actions retain the original instance, exact Tool Target, allowance and request
+receipt through ordinary UIActions/Surfaces and Control. State tools retain only
+this instance's data. Neither rendering nor reopening a form invokes inference.
+The shared renderer's existing placement limits apply: local desktop and explicitly
+same-device web routes render catalog documents; remote hosting and native mobile
+renderer delivery require their own qualification. This is not a claim of full
+ACP or MCP Apps conformance.
 
 Declared elicitation forms and URL consent reuse the shared input publication,
 State drafts and action outbox. The full destination is shown before explicit
