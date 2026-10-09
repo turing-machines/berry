@@ -10,6 +10,11 @@ export class MediaType {
   readonly essence: string
   readonly parameters: Readonly<Record<string, string>>
 
+  get textual(): boolean {
+    return this.type === 'text' || this.subtype === 'json' || this.subtype.endsWith('+json')
+      || this.subtype === 'xml' || this.subtype.endsWith('+xml') || this.essence === 'application/yaml'
+  }
+
   constructor(value: unknown, path = 'mediaType') {
     const fail = (reason: string): never => { throw new Error(`${path}: ${reason}. Expected a MIME type such as "text/html; charset=utf-8" or "image/png"`) }
     if (typeof value !== 'string' || /[^\t\x20-\xff]|\x7f/.test(value)) fail('invalid MIME characters or non-string value')

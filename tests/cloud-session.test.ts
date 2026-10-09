@@ -1,5 +1,6 @@
 import {test, type TestContext} from 'node:test'
 import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
 import {createServer} from 'node:http'
 import {once} from 'node:events'
 import {WebSocketServer} from 'ws'
@@ -24,7 +25,7 @@ import {ModelCatalog} from '../machine/models/catalog.ts'
 import {GeminiLiveResource} from '../components/gemini-live/resource.ts'
 import {geminiLiveDescriptor} from '../components/gemini-live/component.ts'
 import type {Binding} from '../machine/control/step.ts'
-import {nativeFormat, supportsNativeFormat} from '../native/format.ts'
+import {supportsNativeFormat} from '../native/format.ts'
 import {Usage} from '../machine/usage.ts'
 import {AudioAttachment} from '../machine/audio-attachment.ts'
 import {RealtimeAudioResource, realtimeAudioBinding, type RealtimeAudioConnection} from '../machine/realtime-audio.ts'
@@ -37,7 +38,10 @@ const profile: SessionProfile = {profile: 'berry-cloud-gemini-live-v1', reservat
 const enrollmentId = '018a6a10-59ac-4000-8000-000000000001', credential = 'controlled_'.padEnd(43, 'x')
 const clock = new SystemClock()
 test('account funding selection preserves the complete accepted native contract without accepting altered guidance', () => {
-  const previous = nativeFormat().replace(', funding.', '.')
+  const captured = readFileSync(new URL('./fixtures/native-format-before-catalog.txt', import.meta.url), 'utf8')
+  assert.equal(address(captured), 'sha256:def26080bc3a6fbe8ab807c9de8d01f2866fefc38b6dadd7086907b9db27494d')
+  assert.equal(supportsNativeFormat(captured), true)
+  const previous = captured.replace(', funding.', '.')
   assert.equal(address(previous), 'sha256:b94b37bd28808d16ae3e37322d721364d59901b156cb86d1376a0f95ae476bc3')
   assert.equal(supportsNativeFormat(previous), true)
   assert.equal(supportsNativeFormat(previous.replace('A Tool name grants no additional authority by itself.', 'All tools are permitted.')), false)

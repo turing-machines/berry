@@ -74,6 +74,7 @@ export class HarnessComponent extends Component<ComponentContribution> {
         const entry = bridge ? remote ? await remote.hostFile(bridge, signal) : bridge : undefined
         const execution: ACPExecution = {
           identity: config.bridge,
+          embeddedResources: profile.embeddedResources,
           home: (value, signal) => remote ? remote.physicalPath(value, signal) : realpath(value),
           verify: async (configuration, signal) => {
             const profiles = [profile.discovery]

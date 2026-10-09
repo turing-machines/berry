@@ -8,6 +8,7 @@ import { ComposerStrip } from './attachments.tsx'
 import {Details} from './collection.tsx'
 import {SessionSettings} from './conversation-settings.tsx'
 import {modality} from '../../../../machine/ports/content.ts'
+import {MediaType} from '../../../../utils/media-type.ts'
 
 export function Composer({ conversation, state, environment, onHeight }: {
   conversation: Conversation; state: Snapshot; environment: Environment; onHeight(height: number): void
@@ -25,6 +26,8 @@ export function Composer({ conversation, state, environment, onHeight }: {
     ? (state.commands ?? []).filter(command => command.name.toLowerCase().startsWith(prefix.toLowerCase())).slice(0, 8) : []
   const unsupported = state.settings?.revision && state.draft.attachments.some(part => {
     const kind = modality(part)
+    if ('raw' in part && kind !== 'image' && kind !== 'audio' && new MediaType(part.mediaType).textual
+      && state.settings!.attachments.includes('text-file')) return false
     return !state.settings!.attachments.includes('url' in part ? 'link' : kind === 'image' || kind === 'audio' ? kind : 'file')
   })
   const canSend = editable && state.status === 'connected' && agent?.conversation && agent.available

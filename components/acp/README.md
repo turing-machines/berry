@@ -420,3 +420,19 @@ simultaneous conversations with different catalogs in one workspace, foreign
 bearers/origins, duplicate requests, cancellation, HTTP/stdio and joined cleanup.
 Real installed-harness configuration sharing, cross-host delivery and upgrade
 acceptance remain separate qualification gates.
+
+### Embedded text interoperability
+
+The client and admission path use the original MIME type to distinguish text
+files from opaque bytes. UTF-8 text uses ACP's text resource variant, preserving
+Unicode, BOM and line endings; invalid encoding refuses the whole prompt. Image
+and audio blocks still require their separately negotiated capabilities. Content
+identity continues to derive from the original admitted MIME type and bytes.
+
+The pinned Claude bridge advertises embedded context but ignores blob resources.
+Its concrete runtime profile therefore narrows embedded resources to text. The
+common Conversation convention projects `text-file` attachment support; the
+shared client has no Claude/ACP branch. An older or other client submitting a
+binary document receives an explicit refusal before inference. This correction
+does not change native sign-in, grants, retained content or prior call evidence.
+Native tools may independently read documents in their own authorized workspace.

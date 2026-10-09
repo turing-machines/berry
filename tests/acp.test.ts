@@ -35,7 +35,8 @@ import {HarnessComponent} from '../components/acp/harness.ts'
 import {ComponentManager, componentMeaning} from '../machine/components.ts'
 import {MachinePermissions} from '../machine/permissions.ts'
 import {migrateComponentSelections} from '../composition/component-migrations.ts'
-import {readSessionOperation, sessionPrompt} from '../components/acp/session.ts'
+import {readSessionOperation, sessionPrompt, sessionSettings} from '../components/acp/session.ts'
+import {ClaudeCodeProfile, type HarnessProfile} from '../components/acp/profiles.ts'
 import type {SessionConfiguration} from '../components/acp/session.ts'
 import {tool as testTool} from './helpers.ts'
 
@@ -487,6 +488,11 @@ test('text attachments preserve Unicode and use ACP text resources; invalid enco
   for (const part of [{mediaType:'text/plain',raw:'/w=='}, {mediaType:'text/plain; charset=iso-8859-1',raw},
     {mediaType:'text/plain; charset=us-ascii',raw}])
     assert.throws(() => sessionPrompt({parts:[{text:'Never send without the attachment'},part]},capabilities), /Nothing was sent/)
+  const profile: HarnessProfile = new ClaudeCodeProfile(), blob = profile.embeddedResources.includes('blob')
+  assert.equal(blob, false)
+  assert.deepEqual(sessionSettings('native', {}, capabilities, blob).attachments, ['link','text-file'])
+  assert.throws(() => sessionPrompt({parts:[{text:'Never send alone'},{mediaType:'application/pdf',raw:'JVBERg=='}]},capabilities,blob), /Nothing was sent/)
+  assert.equal(sessionPrompt({parts:[{mediaType:'text/plain',raw}]},capabilities,blob)[0]!.type, 'resource')
 })
 
 test('session content validates exact envelopes, MIME, HTTPS references and finite aggregate input before dispatch', () => {

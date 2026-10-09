@@ -96,7 +96,7 @@ export default async function run(session: DesktopSession, input: {title: string
   const callsBeforeAttachment = (await nativeCalls()).length
   const settings = (await session.api.history(instance, session.signal)).records.filter(record => record.direction === 'output'
     && (record.content as {type?:string})?.type === 'conversation.settings').at(-1)!.content as {attachments:string[]}
-  const attachmentAccepted = settings.attachments.includes('file'), attachmentMarker = 'attachment-' + randomBytes(8).toString('hex')
+  const attachmentAccepted = settings.attachments.includes('file') || settings.attachments.includes('text-file'), attachmentMarker = 'attachment-' + randomBytes(8).toString('hex')
   assert.ok(attachmentAccepted || !settings.attachments.includes('audio'), 'This selected profile needs an explicit attachment witness')
   const picker = session.page.waitForEvent('filechooser')
   await session.page.getByRole('button', {name: 'Attach files', exact: true}).click()

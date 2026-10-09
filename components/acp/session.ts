@@ -64,7 +64,7 @@ function promptParts(content: Json): readonly Part[] {
 
 // Validate the complete input before returning anything that can be dispatched.
 // Resource links are references, never host paths or automatically fetched bytes.
-export function sessionPrompt(content: Json, capabilities: AgentCapabilities): ContentBlock[] {
+export function sessionPrompt(content: Json, capabilities: AgentCapabilities, embeddedBlob = true): ContentBlock[] {
   return promptParts(content).map(part => {
     if ('text' in part) return {type: 'text', text: part.text}
     if ('url' in part) return {type: 'resource_link', uri: part.url, name: part.filename ?? 'Attachment', mimeType: part.mediaType}
@@ -77,8 +77,7 @@ export function sessionPrompt(content: Json, capabilities: AgentCapabilities): C
     const resource = {uri: 'urn:berry:attachment:' + address({mediaType: part.mediaType, raw: part.raw}).slice(7), mimeType: part.mediaType}
     // ACP distinguishes text resources from opaque bytes. Preserve the exact
     // admitted Unicode, including BOM/CRLF; never substitute invalid sequences.
-    if (kind === 'text' || media.subtype === 'json' || media.subtype.endsWith('+json')
-      || media.subtype === 'xml' || media.subtype.endsWith('+xml') || media.essence === 'application/yaml') {
+    if (media.textual) {
       const charset = media.parameters.charset?.toLowerCase()
       if (charset && !['utf-8', 'utf8', 'us-ascii'].includes(charset))
         throw new Error('Text attachments require UTF-8 or US-ASCII encoding. Nothing was sent.')
@@ -89,11 +88,12 @@ export function sessionPrompt(content: Json, capabilities: AgentCapabilities): C
       catch {throw new Error('The attachment is not valid UTF-8 text. Nothing was sent.')}
       return {type: 'resource', resource: {...resource, text}}
     }
+    if (!embeddedBlob) throw new Error('This connection accepts text files, but not binary documents. Nothing was sent.')
     return {type: 'resource', resource: {...resource, blob: part.raw}}
   })
 }
 
-export function sessionSettings(session: string, metadata: SessionMetadata, capabilities: AgentCapabilities): ConversationSettings {
+export function sessionSettings(session: string, metadata: SessionMetadata, capabilities: AgentCapabilities, embeddedBlob = true): ConversationSettings {
   const options: ConversationSetting[] = metadata.configOptions != null ? metadata.configOptions.map(option => ({
     id: option.id, name: option.name, ...(option.description ? {description: option.description} : {}),
     ...(option.type === 'boolean' ? {type: 'boolean' as const, value: option.currentValue} : {
@@ -107,7 +107,7 @@ export function sessionSettings(session: string, metadata: SessionMetadata, capa
   const attachments: ConversationSettings['attachments'][number][] = ['link']
   if (capabilities.promptCapabilities?.image) attachments.push('image')
   if (capabilities.promptCapabilities?.audio) attachments.push('audio')
-  if (capabilities.promptCapabilities?.embeddedContext) attachments.push('file')
+  if (capabilities.promptCapabilities?.embeddedContext) attachments.push(embeddedBlob ? 'file' : 'text-file')
   const result: ConversationSettings = {type: 'conversation.settings', revision: address({session, configuration: sessionConfiguration(metadata), attachments}), options, attachments}
   if (!readConversationSettings(result)) throw new Error('Native settings exceed the supported presentation bounds')
   return result

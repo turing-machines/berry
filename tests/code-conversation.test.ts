@@ -1,5 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
 import {setTimeout as delay} from 'node:timers/promises'
 import {compose} from '../composition/compose.ts'
 import {compositionLoader} from '../composition/native.ts'
@@ -11,7 +12,7 @@ import {ModelCatalog} from '../machine/models/catalog.ts'
 import {packageBundle} from '../machine/package.ts'
 import {buildComposition} from '../native/build.ts'
 import {parseSource} from '../native/parse.ts'
-import {nativeFormat, supportsNativeFormat} from '../native/format.ts'
+import {supportsNativeFormat} from '../native/format.ts'
 import {address} from '../machine/memory/value.ts'
 
 const port = 'port: {input: true, output: true, limits: {messages: 32, bytes: 32768, pending: 4}}'
@@ -44,7 +45,7 @@ test('code conversation is explicit and requires duplex ports', () => {
 })
 
 test('the additive code declaration preserves the exact predecessor native guidance', () => {
-  const predecessor = nativeFormat().replace(', funding.', '.').replace(/(- code: [^\n]*), conversation, next/, '$1, next')
+  const predecessor = readFileSync(new URL('./fixtures/native-format-before-catalog.txt', import.meta.url), 'utf8').replace(', funding.', '.').replace(/(- code: [^\n]*), conversation, next/, '$1, next')
     .replace('generation or code with both ports', 'generation and both ports')
     .replace(/A code conversation can continue[\s\S]*?Prior results confer no new grants\.\n/, '')
   assert.equal(address(predecessor), 'sha256:ac331be204b29cf88acbdd741bc89059b5cb80ff86a3ba15d438b43400daf87f')

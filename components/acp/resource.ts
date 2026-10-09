@@ -35,6 +35,7 @@ type ACPComputer = ProcessResource & CommandComputer & {directory(path: string):
 // host scope. It supplies no execution owner, session store or retry policy.
 export type ACPExecution = Readonly<{
   identity: string
+  embeddedResources?: readonly ('text' | 'blob')[]
   home(path: string, signal: AbortSignal): Promise<string>
   verify(configuration: ACPConfiguration, signal: AbortSignal): Promise<void>
   launch(configuration: ACPConfiguration, cwd: string, signal: AbortSignal, limits?: Readonly<{inputBytes: number; bytes: number}>): Promise<Readonly<{launch: Launch; environment: Environment}>>
@@ -163,6 +164,7 @@ export class ACPResource extends Resource {
   }
   async #turn(text: string, previous: string | undefined, call: Parameters<Tool['execute']>[1], port: Port, request?: SessionOperation, interactive = false, connected = false, operating = false): Promise<ToolResult> {
     const config = this.#configuration, session = previous ?? call.id
+    const embeddedBlob = this.#execution?.embeddedResources?.includes('blob') ?? true
     const implementation = request?.tools ? this.delegatedBinding.version : operating ? this.operationalBinding.version : connected ? this.connectedBinding.version : interactive ? this.interactiveBinding.version : request ? this.sessionBinding.version : this.version
     let metadata: SessionMetadata = {}
     let modeUpdates = 0
@@ -444,7 +446,7 @@ export class ACPResource extends Resource {
             phase='finished';connection!.close();await mcp?.close();await transport!.close()
             if(failed || signal.aborted)throw new Error('ACP sign-in did not finish cleanly')
             await this.#state.set('sessions',session,held.version,{...association,pending:null,processes:[]})
-            const settings=sessionSettings(session,{},initialized.agentCapabilities ?? {})
+            const settings=sessionSettings(session,{},initialized.agentCapabilities ?? {},embeddedBlob)
             return {isError:false,content:{session,text:'',result:null,status:'refused',message,settings,configuration:[]}}
           }
           if(choice.action!=='accept')return await refuseAuthentication('Sign-in was cancelled. Send a message when you are ready to sign in.')
@@ -525,16 +527,16 @@ export class ACPResource extends Resource {
       }
       let prompt
       if (!request || request.operation === 'prompt') {
-        try {prompt = request?.operation === 'prompt' ? sessionPrompt(request.content, capabilities) : [{type: 'text' as const, text}]}
+        try {prompt = request?.operation === 'prompt' ? sessionPrompt(request.content, capabilities, embeddedBlob) : [{type: 'text' as const, text}]}
         catch (error) {refusal = error instanceof Error ? error.message : 'This input is unsupported. Nothing was sent.'}
       }
       if (request?.operation === 'configure' && request.configuration && request.revision !== address({session, configuration: request.configuration,
-        attachments: sessionSettings(session, metadata, capabilities).attachments}))
+        attachments: sessionSettings(session, metadata, capabilities, embeddedBlob).attachments}))
         refusal = 'Session settings changed. Review the current choices and try again. The requested change was not applied.'
       if (!refusal && request && 'configuration' in request && request.configuration) {
         for (const desired of request.configuration) {
           const declared = sessionConfiguration(metadata).find(item => item.id === desired.id)
-          const option = sessionSettings(session, metadata, capabilities).options.find(item => item.id === desired.id)
+          const option = sessionSettings(session, metadata, capabilities, embeddedBlob).options.find(item => item.id === desired.id)
           if (!declared || declared.declaration !== desired.declaration || !option
             || (option.type === 'boolean' ? typeof desired.value !== 'boolean'
               : desired.value !== option.value && !option.choices.some(choice => choice.value === desired.value))) {
@@ -552,7 +554,7 @@ export class ACPResource extends Resource {
         prompted = true
         result = immutable(await connection.agent.request('session/prompt', {sessionId: native, prompt})) as Json
       } else if (!refusal && request?.operation === 'configure') {
-        const settings = sessionSettings(session, metadata, capabilities), option = settings.options.find(option => option.id === request.id)
+        const settings = sessionSettings(session, metadata, capabilities, embeddedBlob), option = settings.options.find(option => option.id === request.id)
         if (request.revision !== settings.revision) refusal = 'Session settings changed. Review the current choices and try again. The requested change was not applied.'
         else if (!option || (option.type === 'boolean' ? typeof request.value !== 'boolean' : !option.choices.some(choice => choice.value === request.value)))
           refusal = 'This setting or value is no longer offered. The requested change was not applied.'
@@ -563,7 +565,7 @@ export class ACPResource extends Resource {
       phase = 'finished'
       operation = 'retain native result'
       await emit({type: 'acp.result', native: result})
-      const settings = request ? sessionSettings(session, metadata, capabilities) : undefined
+      const settings = request ? sessionSettings(session, metadata, capabilities, embeddedBlob) : undefined
       if (settings) await emit({type: 'acp.settings', settings})
       connection.close()
       operation = 'close native process'
