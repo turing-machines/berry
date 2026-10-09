@@ -3,7 +3,7 @@ import {scenario} from '../scenario.ts'
 import {DesktopDriver} from '../drivers/desktop.ts'
 import {prepareDesktop} from '../windows/platform.ts'
 
-export default scenario({id:'harness-upgrade',version:'1',boundary:'desktop',modelMode:'live',timeoutMs:540000,evidenceBytes:134217728,
+export default scenario({id:'harness-upgrade',version:'2',boundary:'desktop',modelMode:'live',timeoutMs:540000,evidenceBytes:134217728,
   description:'A real borrowed harness conversation survives a pinned predecessor/candidate desktop upgrade with its exact preparation, account, draft and native context. No uncertain turn is repeated.',
   async run(context) {
     if (!context.desktop || typeof context.input.previous!=='string' || typeof context.input.previousIdentity!=='string')

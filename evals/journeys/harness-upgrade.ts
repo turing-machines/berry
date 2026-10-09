@@ -4,6 +4,7 @@ import {setTimeout as delay} from 'node:timers/promises'
 import type {DesktopSession} from '../windows/session.ts'
 import {allAgents} from '../../tests/fixtures/client-navigation.ts'
 import {readHarnesses} from '../../server/harnesses.ts'
+import {address} from '../../machine/memory/value.ts'
 
 export default async function run(session:DesktopSession,input:{title:string;location:string;executable:string}) {
   assert.ok(['Codex','Claude Code'].includes(input.title))
@@ -39,13 +40,20 @@ export default async function run(session:DesktopSession,input:{title:string;loc
   const before={info:await session.api.info(session.signal),instances:await session.api.instances(session.signal),
     preparations:await session.api.preparations(session.signal),history:await session.api.history(instance,session.signal),
     execution:await session.api.inspect(instance,session.signal)}
-  await session.evidence.json('before',before,{publicSchemas:before.preparations.flatMap(item=>item.installation.bindings.map(target=>target.definition))})
+  const retain=async(name:string,snapshot:typeof before)=>{
+    // Original native outcomes, including authentication descriptors, already
+    // live in the retained History. Checkpoints reference those exact values.
+    await session.evidence.json(name,{...snapshot,execution:{...snapshot.execution,
+      calls:snapshot.execution.calls.map(call=>({...call,outcome:call.outcome ? {$ref:address(call.outcome)} : null}))}},
+    {publicSchemas:snapshot.preparations.flatMap(item=>item.installation.bindings.map(target=>target.definition))})
+  }
+  await retain('before',before)
   await session.page.getByRole('textbox',{name:'Message',exact:true}).fill('Draft retained across native upgrade')
   await session.close();session.selectCandidate();await session.launch();await session.attachLocal()
   const after={info:await session.api.info(session.signal),instances:await session.api.instances(session.signal),
     preparations:await session.api.preparations(session.signal),history:await session.api.history(instance,session.signal),
     execution:await session.api.inspect(instance,session.signal)}
-  await session.evidence.json('after',after,{publicSchemas:after.preparations.flatMap(item=>item.installation.bindings.map(target=>target.definition))})
+  await retain('after',after)
   const restored=after.info.agents.find(item=>item.id===agent.id)!
   assert.ok(restored?.available,restored?.reason)
   assert.deepEqual(restored.selection,agent.selection)

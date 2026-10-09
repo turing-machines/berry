@@ -11,9 +11,9 @@ not an alias or a vendor branch in the shared client.
 This is a bounded ACP v1 integration. `berry/harness@1` adds reviewed adoption of
 installed runtimes through the ordinary Agents screen. The native account remains
 owned by that runtime; Berry neither imports its login nor supplies ambient API
-keys. Real OpenCode/Gemini qualification, filesystem/terminal callbacks,
-scoped Berry MCP tools and same-session terminal presentation remain
-separate H2/H3 gates.
+keys. Negotiated filesystem/terminal callbacks and scoped Berry MCP tools use
+the bounded profiles below. Real OpenCode/Gemini qualification and same-session
+terminal presentation remain separate acceptance gates.
 
 The shipped conversation now projects retained text chunks, plans, tool reports,
 before/after file content and available slash commands into the common client.
@@ -26,14 +26,15 @@ their original composition; new bundle content is selected through normal
 installation/update semantics. See the [conversation contract](../../bundles/acp/README.md).
 
 Revision 3 adds `.interact` to this same Resource for session-scoped form and URL
-elicitation. Discovery maps a new composition's `acp.session` connection to this
-interactive profile. Both predecessor Tools retain their exact definitions,
+elicitation. At that revision, discovery selected this interactive profile.
+Both predecessor Tools retain their exact definitions,
 versions, Ports and session claims. Exact revision-1/2 package migration retains
 configured selections and adds no authority; accepted compositions remain exact.
 
 ## User interactions
 
-Only `.interact` advertises form and URL elicitation. The connection accepts one
+`.interact` and its `.connect`, `.operate` and `.delegate` successors advertise
+form and URL elicitation. The connection accepts one
 current question/permission at a time and at most 16 elicitations per operation.
 A request must identify its current native session during the original prompt.
 Foreign, request-scoped, oversized and unrepresentable requests receive an explicit
@@ -60,8 +61,8 @@ Interactive terminal authentication uses the separate host-owned journey below.
 
 ## Native sign-in
 
-Revision 4 adds `.connect`, keeping all three preceding bindings exact. Newly
-reviewed discovery maps the composition to this profile. Exact package migration
+Revision 4 adds `.connect`, keeping all three preceding bindings exact. Discovery
+used this profile at that revision. Exact package migration
 changes no saved permission ceiling or accepted composition. The additional
 `request_user_terminal` grant publishes only an already opened terminal reference.
 It cannot launch a command, choose another native program or grant an agent the
@@ -364,8 +365,8 @@ restoration. The version 2 Windows journey begins with the pinned predecessor,
 reproduces unavailable original agents after Add, and qualifies candidate adoption
 before adding the second harness and checking both conversations across restart.
 
-Revision 5 adds `.operate`; all four preceding bindings remain exact. New Add
-uses this reviewed capability. Negotiation enables text files only when the
+Revision 5 adds `.operate`; all four preceding bindings remain exact. Add at that
+revision used this reviewed capability. Negotiation enables text files only when the
 selected Computer supplies `berry.workspace.text/1`, and terminals only with
 `berry.process.ordered-output/1`. Both local and cross-host Computer use their
 existing Workspace and durable ProcessOwners. No native callback selects a
