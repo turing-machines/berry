@@ -102,8 +102,21 @@ def main(args):
                     raise ValueError("Mount points to another volume")
                 # Ordinary unmount refuses open writers; never force or lazy detach.
                 run("umount", str(mount))
-            for device in devices:
-                run("losetup", "--detach", device)
+            if mount.exists():
+                info = mount.lstat()
+                if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022 or info.st_dev != directory.stat().st_dev:
+                    raise ValueError("Unmounted volume directory ownership or filesystem differs")
+                # Retire the empty mountpoint too. Copied, detached root trees
+                # can otherwise pin an unused mount after the runtime exits.
+                # rmdir refuses contents; open references still prevent release.
+                mount.rmdir()
+                sync(directory)
+            # Retirement can complete a previous AUTOCLEAR request. Never detach
+            # its stale device number, which the kernel may already have reused.
+            for row in mappings(image):
+                if row["name"] not in devices:
+                    raise ValueError("Volume loop association changed during detachment")
+                run("losetup", "--detach", row["name"])
             # LOOP_CLR_FD may only request autoclear while another opener or
             # mount namespace retains the device. Its exit status is not release.
             if mappings(image):

@@ -35,6 +35,7 @@ test('bounded filesystem infrastructure witness', {skip: child || !process.env.B
   assert.match(result.stdout, /^ok \d+ - ext4 capacity is shared[^#\n]*$/m)
   assert.match(result.stdout, /^ok \d+ - held opener refuses volume release[^#\n]*$/m)
   assert.match(result.stdout, /^ok \d+ - held namespace refuses volume release[^#\n]*$/m)
+  assert.match(result.stdout, /^ok \d+ - retiring an empty mountpoint releases an idle copied namespace[^#\n]*$/m)
   assert.match(result.stdout, /fail 0/)
 })
 
@@ -45,6 +46,12 @@ for (const reference of ['opener', 'namespace']) {
       originalDataRetained: true, originalVolumeRetained: true, mappingAbsent: true})
   })
 }
+
+test('retiring an empty mountpoint releases an idle copied namespace without stopping its process', {skip: !child, timeout: 60000}, async () => {
+  const {stdout} = await run('python3', ['tests/fixtures/workspace-volume-release.py', resolve('scripts/workspace-volume.py'), 'namespace-idle'], {timeout: 55000, maxBuffer: 1048576})
+  assert.deepEqual(JSON.parse(stdout), {reference: 'namespace-idle', detachmentRefused: false, reopeningRefused: false,
+    originalDataRetained: true, originalVolumeRetained: true, mappingAbsent: true})
+})
 
 test('ext4 capacity is shared by file Tools and independent writers, survives remount and refuses substitution', {skip: !child, timeout: 120000}, async t => {
   const root = await mkdtemp(join(tmpdir(), 'berry-disk-volume-')), volume = join(root, 'disk')
@@ -75,12 +82,15 @@ test('ext4 capacity is shared by file Tools and independent writers, survives re
   await assert.rejects(provision('prepare', volume, '128', '1000', '1000'))
   assert.equal((await workspace.read('original', signal)).content, 'original data')
   await provision('detach', volume)
-  // The mountpoint is still present, but a replacement directory cannot stand
-  // in for the bounded filesystem retained by a running owner.
-  await mkdir(created.workspace)
+  // A replacement directory cannot stand in for the bounded filesystem retained
+  // by a running owner, even after the original mountpoint was retired.
+  await mkdir(created.workspace, {recursive: true})
   await assert.rejects(workspace.write('escaped', 'must not publish', undefined, signal), /mount|filesystem/)
   await assert.rejects(stat(join(created.workspace, 'escaped')), {code: 'ENOENT'})
   await assert.rejects(provision('prepare', volume, '64', '1000', '1000'), 'Never hide a directory left under an unmounted volume')
+  await writeFile(join(created.workspace, 'unexpected'), 'preserved')
+  await assert.rejects(provision('detach', volume), 'Never delete contents while retiring the empty mountpoint')
+  assert.equal(await readFile(join(created.workspace, 'unexpected'), 'utf8'), 'preserved')
   await rm(created.workspace, {recursive: true})
   const restored = await provision('prepare', volume, '64', '1000', '1000')
   assert.equal(restored.id, created.id)

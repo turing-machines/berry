@@ -9,7 +9,7 @@ import tempfile
 
 
 helper, kind = sys.argv[1:]
-assert kind in ("opener", "namespace") and os.geteuid() == 0
+assert kind in ("opener", "namespace", "namespace-idle") and os.geteuid() == 0
 root = Path(tempfile.mkdtemp(prefix="berry-volume-release-"))
 volume = root / "volume"
 held = None
@@ -42,20 +42,29 @@ try:
 signal.alarm(35)
 mount=sys.argv[1]
 assert os.path.ismount(mount)
+held=os.open(mount+'/workspace/original',os.O_RDONLY) if sys.argv[2]=='namespace' else None
 print('ready',flush=True)
 assert sys.stdin.read(1)=='x'
-subprocess.run(['umount',mount],check=True,timeout=5)
+assert not os.path.exists(mount)
+if held is not None:
+ assert os.read(held,100)==b'Retained original volume content'
+ os.close(held)
 """
         peer = subprocess.Popen(["unshare", "--mount", "--propagation", "private", "python3", "-c", source,
-                                 str(volume / "mount")], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                 str(volume / "mount"), kind], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True)
         import select
         assert select.select([peer.stdout], [], [], 10)[0], "Owned mount namespace was not ready"
         assert peer.stdout.readline() == "ready\n", "Owned mount namespace did not retain the mount"
-    provision("detach", str(volume), refusal="detachment is unconfirmed")
+    if kind == "namespace-idle":
+        provision("detach", str(volume))
+        assert peer.poll() is None and associated() == []
+    else:
+        provision("detach", str(volume), refusal="detachment is unconfirmed")
+        assert associated() == [{"name": original["device"], "autoclear": True}]
+        provision("prepare", str(volume), "64", "1000", "1000", refusal="detachment is pending")
     assert not os.path.ismount(volume / "mount")
-    assert associated() == [{"name": original["device"], "autoclear": True}]
-    provision("prepare", str(volume), "64", "1000", "1000", refusal="detachment is pending")
+    assert not (volume / "mount").exists()
     assert (volume / "disk.ext4").stat().st_size == 64 * 1048576
     if held is not None:
         os.close(held)
@@ -72,7 +81,7 @@ subprocess.run(['umount',mount],check=True,timeout=5)
     assert marker.read_bytes() == b"Retained original volume content"
     provision("detach", str(volume))
     assert associated() == []
-    print(json.dumps({"reference": kind, "detachmentRefused": True, "reopeningRefused": True,
+    print(json.dumps({"reference": kind, "detachmentRefused": kind != "namespace-idle", "reopeningRefused": kind != "namespace-idle",
                       "originalDataRetained": True, "originalVolumeRetained": True, "mappingAbsent": True}))
 finally:
     if held is not None:
