@@ -21,6 +21,18 @@ export interface CommandComputer extends ProcessExecutor {
   attach(id: string): Promise<ProcessHandle>
 }
 
+// Text access belongs to the same reviewed workspace and execution scope as
+// directory(). Replacement requires an observed whole-file version.
+export interface ComputerTextAccess {
+  readText(path:string, line:number, limit:number|undefined, signal:AbortSignal):Promise<Readonly<{content:string;version:string}>>
+  writeText(path:string, content:string, version:string|undefined, signal:AbortSignal):Promise<Readonly<{version:string}>>
+}
+export function computerTextAccess(resource:ProcessResource):ComputerTextAccess|undefined {
+  return resource.interfaces.some(item=>item.name==='berry.workspace.text' && item.version===1)
+    && 'readText' in resource && typeof resource.readText==='function' && 'writeText' in resource && typeof resource.writeText==='function'
+    ? resource as ProcessResource & ComputerTextAccess : undefined
+}
+
 // A supplied host access resolves observations and shipped helper paths in its
 // original execution scope. Consumers never translate Windows/Linux paths.
 export interface HostComputerAccess extends CommandComputer {

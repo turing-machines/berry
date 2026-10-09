@@ -51,8 +51,8 @@ export function ownerIdentity(value: unknown): OwnerIdentity {
   return value as OwnerIdentity
 }
 function ownerObservation(value: unknown): value is ProcessObservation {
-  if (!isObject(value) || !hasKeys(value, ['stdout', 'stderr', 'cursor', 'more', 'state', 'exitCode', 'signal', 'timedOut', 'truncated'], ['screen', 'reason', 'diagnostics'])
-    || typeof value.stdout !== 'string' || typeof value.stderr !== 'string' || !Number.isSafeInteger(value.cursor) || Number(value.cursor) < 0
+  if (!isObject(value) || !hasKeys(value, ['stdout', 'stderr', 'cursor', 'more', 'state', 'exitCode', 'signal', 'timedOut', 'truncated'], ['screen', 'reason', 'diagnostics', 'output'])
+    || typeof value.stdout !== 'string' || typeof value.stderr !== 'string' || value.output!==undefined && typeof value.output!=='string' || !Number.isSafeInteger(value.cursor) || Number(value.cursor) < 0
     || typeof value.more !== 'boolean' || !['starting', 'running', 'exited', 'unknown'].includes(String(value.state))
     || value.exitCode !== null && !Number.isInteger(value.exitCode)
     || value.signal !== null && typeof value.signal !== 'string' && !Number.isInteger(value.signal)
@@ -299,7 +299,7 @@ class OwnedProcess implements ProcessHandle {
       if (this.#observation.screen || this.#unavailable || !this.#pages.length) return this.#observation
       const cursor = after ?? this.#offset, page = this.#pages.find(page => page.after === cursor)
       if (page) return page.value
-      if (cursor === this.#pages.at(-1)?.value.cursor) return {...this.#observation, stdout: '', stderr: '', cursor, more: false}
+      if (cursor === this.#pages.at(-1)?.value.cursor) return {...this.#observation, stdout: '', stderr: '',...(this.#observation.output===undefined ? {} : {output:''}), cursor, more: false}
       throw new Refusal(`This retained journal has no page at cursor ${cursor}. Its pages start at ${this.#pages.slice(0, 32).map(page => page.after).join(', ')}${this.#pages.length > 32 ? ', ...' : ''} and its output ends at ${this.#pages.at(-1)!.value.cursor}; use a cursor an earlier observation returned`)
     }
     // A read without a cursor is at the owner's current one. The copy kept

@@ -1,12 +1,12 @@
 import {Resource, type ResourceInterface} from './resource.ts'
 import type {Environment} from './secrets.ts'
 
-export type Launch = Readonly<{ command: string; args?: readonly string[]; cwd: string; timeout: number | null; bytes: number; inputBytes?: number; program?: string; terminal?: {cols: number; rows: number};
+export type Launch = Readonly<{ command: string; args?: readonly string[]; cwd: string; timeout: number | null; bytes: number; inputBytes?: number; program?: string; terminal?: {cols: number; rows: number}; orderedOutput?: true;
   // Requires the supplier's berry.process.environment/1 contract. Omission keeps
   // its ordinary environment; an explicit list inherits only those names.
   // Explicit added values still use the supplier's custody/admission boundary.
   inheritEnvironment?: readonly string[] }>
-export type ProcessObservation = Readonly<{stdout: string; stderr: string; cursor: number; more: boolean; state: string;
+export type ProcessObservation = Readonly<{stdout: string; stderr: string; output?: string; cursor: number; more: boolean; state: string;
   exitCode: number | null; signal: string | number | null; timedOut: boolean; truncated: boolean;
   screen?: {cols: number; rows: number; x: number; y: number; lines: string[]; ansi: string}; reason?: string; diagnostics?: string}>
 export interface ProcessHandle {

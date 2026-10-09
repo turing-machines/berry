@@ -2,7 +2,7 @@
 
 `berry/acp@1` is an optional configured component, not a default installation.
 `berry/acp-conversation@1` supplies an ordinary deterministic code Conversation.
-Its abstract `acp.session` connection maps to the selected `.connect` binding,
+Its abstract `acp.session` connection maps to the selected `.operate` binding,
 alongside `read_call`, `send_call`, `cancel_call`, `request_user_input`,
 `request_user_interaction`, `request_user_terminal` and `unpublish_ui` grants. The exact connection is
 captured at preparation; another installation needs its own reviewed mapping,
@@ -363,3 +363,26 @@ them for new work or broadening their recipient access. A removed grant refuses
 restoration. The version 2 Windows journey begins with the pinned predecessor,
 reproduces unavailable original agents after Add, and qualifies candidate adoption
 before adding the second harness and checking both conversations across restart.
+
+Revision 5 adds `.operate`; all four preceding bindings remain exact. New Add
+uses this reviewed capability. Negotiation enables text files only when the
+selected Computer supplies `berry.workspace.text/1`, and terminals only with
+`berry.process.ordered-output/1`. Both local and cross-host Computer use their
+existing Workspace and durable ProcessOwners. No native callback selects a
+different host or grants unrestricted Berry Tool dispatch.
+
+File replacement requires a whole-file version observed in this original use;
+concurrent modification and an unread existing file refuse. Reads use one-based
+line windows, preserve UTF-8/line endings and return at most 128 KiB. Terminals
+have four concurrent handles and eight launches per use, a 128 KiB maximum
+UTF-8 output tail and the original finite process deadline. Wait cancellation
+does not repeat or implicitly kill the command; kill retains output, release
+invalidates the handle, and ending the original use stops and joins all owners.
+The native account remains a host account, not an OS sandbox. Command arguments
+and bounded output are retained; environment values are withheld from the callback
+observation. Generic Activity reports project the original file/command events.
+
+`tests/host-computer.test.ts` also checks the shipped host protocol's text CAS,
+path refusal and ordered output cursor after reconstruction. Independent ACP
+controls cover line windows, conflict, foreign/released handles, Unicode tails,
+kill/release and native loss without a delayed side effect or prompt replay.

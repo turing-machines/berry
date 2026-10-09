@@ -77,8 +77,8 @@ export class LocalComputerResource extends ProcessResource {
     if (directory) this.#owners = new ProcessOwners(directory, {version: this.version, component, directory: resolve(directory), environment: this.#environment, ...(workspace ? {workspace: workspace.version} : {}),
       ...(secrets ? {secretNamespace: secrets.version} : {})}, clock)
     this.#workspace = workspace
-    this.#interfaces = Object.freeze([...super.interfaces, Object.freeze({name: 'berry.process.environment', version: 1}), ...(directory ? [Object.freeze({name: 'berry.durable-local-process', version: 1})] : []),
-      ...(workspace ? [Object.freeze({name: 'berry.workspace', version: 1})] : [])])
+    this.#interfaces = Object.freeze([...super.interfaces, Object.freeze({name: 'berry.process.environment', version: 1}),Object.freeze({name:'berry.process.ordered-output',version:1}), ...(directory ? [Object.freeze({name: 'berry.durable-local-process', version: 1})] : []),
+      ...(workspace ? [Object.freeze({name: 'berry.workspace', version: 1}),Object.freeze({name:'berry.workspace.text',version:1})] : [])])
     this.commands = workspace ? new Processes(workspace, clock, this) : undefined
   }
   static bindingVersion(component: string, environment: Readonly<Record<string, string>>, secrets?: string, sandbox?: string, directory?: string, workspace?: string): string {
@@ -103,6 +103,21 @@ export class LocalComputerResource extends ProcessResource {
     const directory = await this.#workspace.directory(path)
     this.#available()
     return directory
+  }
+
+  async readText(path:string, line:number, limit:number|undefined, signal:AbortSignal) {
+    this.#available()
+    if(!this.#workspace || !Number.isSafeInteger(line) || line<1 || limit!==undefined && (!Number.isSafeInteger(limit) || limit<1))throw new Refusal('Invalid workspace text read')
+    const file=await this.#workspace.read(path,signal), lines=file.content.match(/[^\n]*\n|[^\n]+$/g) ?? []
+    const content=lines.slice(line-1,limit===undefined ? undefined : line-1+limit).join('')
+    if(Buffer.byteLength(content)>131072)throw new Refusal('Requested text exceeds 128 KiB; request a smaller line window')
+    signal.throwIfAborted();this.#available()
+    return {content,version:file.version}
+  }
+  async writeText(path:string, content:string, version:string|undefined, signal:AbortSignal) {
+    this.#available()
+    if(!this.#workspace || typeof content!=='string' || Buffer.byteLength(content)>131072)throw new Refusal('Workspace text writes require at most 128 KiB')
+    return this.#workspace.write(path,content,version,signal)
   }
 
   get platform() {return this.#sandbox ? 'linux' : process.platform}

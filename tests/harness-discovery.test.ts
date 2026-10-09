@@ -67,7 +67,7 @@ test('discovery and review remain inert; Add atomically selects existing owners 
   assert.ok(component)
   assert.equal(component.version, selected.version)
   assert.equal((await f.owner.authority.read()).version, selected.version, 'All three selections share one History acceptance')
-  assert.deepEqual(selected.connections, {'acp.session': component.id + '.connect'})
+  assert.deepEqual(selected.connections, {'acp.session': component.id + '.operate'})
   assert.deepEqual(await f.trace(), [], 'Saving and listing never execute the discovered file')
   assert.equal((await f.scan()).candidates.find(item => item.id === review.candidate)!.installed, receipt.agent)
   await assert.rejects(f.add(review), /already been added/)

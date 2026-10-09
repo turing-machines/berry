@@ -14,6 +14,7 @@ export class Process {
   readonly #clock: Clock
   readonly #environment: Readonly<Record<string, string>>
   readonly #inputBytes: number
+  readonly #ordered: boolean
   readonly #fragments: Fragment[] = []
   readonly #observers = new Set<() => void>()
   readonly #timer = new AbortController()
@@ -43,6 +44,7 @@ export class Process {
     this.#cleanup = cleanup
     this.#environment = environment
     this.#inputBytes = launch.inputBytes ?? 65536
+    this.#ordered = launch.orderedOutput===true
     this.#child = spawn(launch.command, launch.args ?? [], { cwd: launch.cwd, env: environment,
       shell: false, detached: process.platform !== 'win32', windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
     this.ready = new Promise((resolve, reject) => {
@@ -129,15 +131,16 @@ export class Process {
     if (!Number.isSafeInteger(after) || after < this.#offset || after > this.#offset + this.#fragments.length) throw new Refusal('Invalid process output cursor')
     if (this.#finished && this.#failure) throw this.#failure
     const output = { stdout: '', stderr: '' }
-    let cursor = after, bytes = 0
+    let cursor = after, bytes = 0, ordered = ''
     while (cursor < this.#offset + this.#fragments.length && cursor < until) {
       const fragment = this.#fragments[cursor - this.#offset]!, size = Buffer.byteLength(fragment.text)
       if (bytes + size > 65536) break
       output[fragment.stream] += fragment.text
+      if(this.#ordered)ordered+=fragment.text
       bytes += size
       cursor++
     }
-    return { ...output, cursor, more: cursor < this.#offset + this.#fragments.length, state: this.#finished ? 'exited' : 'running',
+    return { ...output, ...(this.#ordered ? {output:ordered} : {}), cursor, more: cursor < this.#offset + this.#fragments.length, state: this.#finished ? 'exited' : 'running',
       exitCode: this.#child.exitCode, signal: this.#child.signalCode, timedOut: this.#timedOut, truncated: this.#truncated, diagnostics: this.#diagnostics }
   }
 

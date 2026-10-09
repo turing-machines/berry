@@ -7,6 +7,42 @@ import {fileURLToPath} from 'node:url'
 import {HostBridge} from '../adapters/discovery/bridge.ts'
 import {ProcessOwners} from '../components/computer/owner.ts'
 
+test('host callbacks retain workspace CAS and ordered process output through the native bridge and owner journal',async t=>{
+  const directory=await mkdtemp(join(tmpdir(),'berry-host-callbacks-')),workspace=join(directory,'workspace'),owners=join(directory,'owners')
+  await mkdir(workspace)
+  const environment=Object.fromEntries(Object.entries(process.env).filter(([name,value])=>value!==undefined
+    && ['PATH','SYSTEMROOT','TEMP','TMP','USERPROFILE','HOME','USERNAME','APPDATA','LOCALAPPDATA'].includes(name.toUpperCase()))) as Record<string,string>
+  const bridges:HostBridge[]=[]
+  const open=()=>{const bridge=new HostBridge({command:process.execPath,args:[fileURLToPath(new URL('../components/computer/host-worker.ts',import.meta.url))],environment});bridges.push(bridge);return bridge}
+  t.after(async()=>{await Promise.allSettled(bridges.map(bridge=>bridge.close()));await rm(directory,{recursive:true,force:true})})
+  const signal=()=>AbortSignal.timeout(10000),configure={action:'configure',component:'foreign-computer',directory:owners,workspace}
+  const bridge=open(),path=join(workspace,'note.txt')
+  await bridge.request(configure,signal())
+  const saved=await bridge.request<{version:string}>({action:'write-text',path,content:'First\r\nSecond 🍓\r\nThird\r\n'},signal())
+  assert.deepEqual(await bridge.request({action:'read-text',path,line:2,limit:1},signal()),{content:'Second 🍓\r\n',version:saved.version})
+  assert.deepEqual(await bridge.request({action:'write-text',path,content:'Unsafe replacement'},signal()),{refused:true})
+  assert.deepEqual(await bridge.request({action:'write-text',path:join(directory,'outside.txt'),content:'Escaped'},signal()),{refused:true})
+  await bridge.request({action:'write-text',path,content:'Accepted',version:saved.version},signal())
+  assert.deepEqual(await bridge.request({action:'write-text',path,content:'Stale',version:saved.version},signal()),{refused:true})
+  assert.equal(await readFile(path,'utf8'),'Accepted')
+  await bridge.request({action:'own',call:'ordered',launch:{command:process.execPath,
+    args:['-e',"process.stdout.write('one');setTimeout(()=>process.stderr.write('two'),50);setTimeout(()=>process.stdout.write('🍓'),100)"],
+    cwd:workspace,timeout:10000,bytes:65536,orderedOutput:true},environment:[]},signal())
+  let output='',cursor=0
+  for(let i=0;i<50;i++){
+    const {observation}=await bridge.request<{observation:{cursor:number;output:string;state:string;more:boolean}}>({action:'observe',call:'ordered',after:cursor,milliseconds:100},signal())
+    output+=observation.output;cursor=observation.cursor
+    if(observation.state==='exited' && !observation.more)break
+  }
+  assert.equal(output,'onetwo🍓')
+  await bridge.request({action:'stop',call:'ordered'},signal())
+  await bridge.close()
+  const restored=open();await restored.request(configure,signal());await restored.request({action:'attach',call:'ordered'},signal())
+  const last=await restored.request<{observation:{output:string}}>({action:'read',call:'ordered',after:cursor},signal())
+  assert.equal(last.observation.output,'','A retained terminal cursor must not repeat the last output page')
+  await ProcessOwners.erase(owners)
+})
+
 test('host transport loss preserves one original process and attach confirms stop without replay', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-host-')), workspace = join(directory, 'workspace'), owners = join(directory, 'owners'), marker = join(workspace, 'starts')
   await mkdir(workspace)

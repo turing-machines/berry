@@ -9,6 +9,8 @@ import {lstat, mkdir, readdir, rm, writeFile} from 'node:fs/promises'
 import {join, resolve} from 'node:path'
 import {ownerRead} from './owner.ts'
 import {isObject, hasKeys} from '../../utils/object.ts'
+import {Refusal} from '../../adapters/workspace/workspace.ts'
+import type {ComputerTextAccess} from './contract.ts'
 
 type OwnerRoute = Readonly<{endpoint: HostEndpoint; scope: string; directory: string}>
 async function routeDirectory(directory: string) {
@@ -44,6 +46,8 @@ export class HostComputerResource extends ProcessResource {
     {name: 'berry.process', version: 1}, {name: 'berry.process.environment', version: 1},
     {name: 'berry.durable-host-process', version: 1}, {name: 'berry.workspace', version: 1},
     {name: 'berry.host-filesystem', version: 1},
+    {name: 'berry.workspace.text', version: 1},
+    {name: 'berry.process.ordered-output', version: 1},
   ])}
   private constructor(component: string, endpoint: HostEndpoint, bridge: HostBridge, configuration: Readonly<{version: string; platform: string}>, runtime: string) {
     super(component, 'host-computer', address({endpoint, version: configuration.version}))
@@ -96,6 +100,16 @@ export class HostComputerResource extends ProcessResource {
     return this.#bridge.request({action: 'review', workspace, candidate, profiles} as Json, signal)
   }
   directory(path: string): Promise<string> {return this.#bridge.request({action: 'directory', path}, AbortSignal.timeout(10000))}
+  readonly readText:ComputerTextAccess['readText']=async(path,line,limit,signal)=>{
+    const value=await this.#bridge.request<{refused:true}|{content:string;version:string}>({action:'read-text',path,line,...(limit===undefined ? {} : {limit})},signal)
+    if('refused' in value)throw new Refusal('Native workspace text read was refused')
+    return value
+  }
+  readonly writeText:ComputerTextAccess['writeText']=async(path,content,version,signal)=>{
+    const value=await this.#bridge.request<{refused:true}|{version:string}>({action:'write-text',path,content,...(version===undefined ? {} : {version})},signal)
+    if('refused' in value)throw new Refusal('Native workspace write was refused; read its current version before replacing an existing file')
+    return value
+  }
   start(): Promise<ProcessHandle> {return Promise.reject(new Error('This host scope requires an admitted durable call identity'))}
   async own(id: string, launch: Launch, environment: Environment = [], signal = AbortSignal.timeout(35000)): Promise<ProcessHandle> {
     const captured = immutable(launch), selected = immutable(environment)

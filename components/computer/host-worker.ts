@@ -6,7 +6,7 @@ import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import {LocalExecutableSource} from '../../adapters/discovery/locations.ts'
 import type {RuntimeCandidate, RuntimeProfile} from '../../adapters/discovery/executables.ts'
-import {Workspace} from '../../adapters/workspace/workspace.ts'
+import {Workspace, Refusal} from '../../adapters/workspace/workspace.ts'
 import {SystemClock} from '../../adapters/clock/system.ts'
 import {isObject} from '../../utils/object.ts'
 import {LocalComputerResource} from './resource.ts'
@@ -74,6 +74,14 @@ async function execute(input: Json): Promise<unknown> {
   if (input.action === 'directory') {
     if (typeof input.path !== 'string') throw new Error('Directory is required')
     return computer.directory(input.path)
+  }
+  if(input.action==='read-text' || input.action==='write-text') {
+    if(typeof input.path!=='string')throw new Error('Workspace path is required')
+    try {
+      if(input.action==='read-text')return await computer.readText(input.path,Number(input.line),input.limit===undefined ? undefined : Number(input.limit),signal)
+      if(typeof input.content!=='string' || input.version!==undefined && typeof input.version!=='string')throw new Error('Invalid workspace write')
+      return await computer.writeText(input.path,input.content,input.version as string|undefined,signal)
+    } catch(error){if(error instanceof Refusal)return {refused:true};throw error}
   }
   if (typeof input.call !== 'string' || !input.call || input.call.length > 512) throw new Error('Original call identity is required')
   const id = input.call

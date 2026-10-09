@@ -216,6 +216,64 @@ test('interactive ACP validates current-session forms and explicit URL consent w
   assert.equal(trace.filter(item=>item.type==='prompt').length,4)
 })
 
+test('ACP file callbacks use the reviewed workspace, exact line windows and observed-version replacement',linux,async t=>{
+  const f=await fixture(t),binding=f.resource.operationalBinding,signal=new AbortController().signal
+  assert.ok('tool' in binding)
+  let session:string|undefined
+  for(const text of ['file-edit','file-conflict','file-unread','file-foreign','file-escape','file-window']) {
+    await writeFile(join(f.directory,'acp-note.txt'),'First\r\nSecond 🍓\r\nThird\r\n')
+    await writeFile(join(f.home,'acp-note.txt'),'Private profile\n')
+    const channel=port(signal)
+    const result=(await binding.tool.execute({operation:'prompt',content:text,...(session ? {session} : {})},{id:text,signal,port:channel.io})).content as {session:string;text:string}
+    session=result.session
+    const file=await readFile(join(f.directory,'acp-note.txt'),'utf8')
+    if(text==='file-edit')assert.equal(file,'Updated through ACP\n')
+    else if(text==='file-conflict')assert.equal(file,'External writer\n')
+    else assert.equal(file,'First\r\nSecond 🍓\r\nThird\r\n')
+    if(text==='file-window')assert.equal(result.text,'Second 🍓\r\n')
+    else assert.match(result.text,text==='file-edit' ? /File written/ : /refused/)
+    assert.equal(await readFile(join(f.home,'acp-note.txt'),'utf8'),'Private profile\n')
+  }
+  const trace=await f.trace()
+  assert.ok(trace.filter(item=>item.type==='initialize').every(item=>item.capabilities.fs.readTextFile && item.capabilities.fs.writeTextFile))
+  assert.deepEqual(trace.filter(item=>item.type==='file-read' && item.result).map(item=>item.result),
+    [{content:'Second 🍓\r\n'},{content:'Second 🍓\r\n'},{content:'Second 🍓\r\n'}])
+})
+
+test('ACP terminal loss stops its original child and keeps uncertain native continuity blocked',linux,async t=>{
+  const f=await fixture(t),binding=f.resource.operationalBinding,signal=new AbortController().signal
+  assert.ok('tool' in binding)
+  await assert.rejects(binding.tool.execute({operation:'prompt',content:'terminal-loss'},{id:'lost-command',signal,port:port(signal).io}),/continuity/)
+  const original=await f.computer.attach('lost-command:terminal:1');await original.done
+  assert.equal(original.finished,true);assert.equal(original.cleanupFailure,undefined)
+  await assert.rejects(binding.tool.execute({operation:'prompt',session:'lost-command',content:'Never replay'},
+    {id:'after-loss',signal,port:port(signal).io}),/continuity/)
+  await delay(1600)
+  assert.equal(await readFile(join(f.directory,'terminal-late.txt'),'utf8').catch(()=>null),null)
+  assert.equal((await f.trace()).filter(event=>event.type==='prompt').length,1)
+})
+
+test('ACP terminal create, tail output, wait, kill and release share original durable processes and reject foreign or released handles',linux,async t=>{
+  const f=await fixture(t),binding=f.resource.operationalBinding,signal=new AbortController().signal
+  assert.ok('tool' in binding)
+  for(const content of ['terminal-tail','terminal-kill']) {
+    const channel=port(signal)
+    const outcome=await binding.tool.execute({operation:'prompt',content},{id:content,signal,port:channel.io})
+    assert.equal((outcome.content as {text:string}).text,'Terminal released')
+    assert.ok(channel.events.some(item=>(item.content as {type:string}).type==='acp.terminal'))
+    const process=await f.computer.attach(content+':terminal:1');await process.done
+    assert.equal(process.finished,true);assert.equal(process.cleanupFailure,undefined)
+  }
+  const trace=await f.trace()
+  assert.ok(trace.filter(item=>item.type==='initialize').every(item=>item.capabilities.terminal===true))
+  const output=trace.filter(item=>item.type==='terminal-output')
+  assert.deepEqual(output[0].result,{output:'🍓Z',truncated:true,exitStatus:{exitCode:0}})
+  assert.ok(output[1].result.exitStatus.signal || output[1].result.exitStatus.exitCode!==0)
+  assert.equal(trace.filter(item=>['terminal-foreign','terminal-stale'].includes(item.type) && item.error.code===-32602).length,4)
+  await delay(1600)
+  await assert.rejects(readFile(join(f.directory,'terminal-late.txt')),/ENOENT/)
+})
+
 for (const content of ['form','link']) test(`interactive ${content} decline and cancellation stay distinct; late completion cannot manufacture consent`,linux,async t=>{
   const f=await fixture(t),binding=f.resource.interactiveBinding
   assert.ok('tool' in binding)
@@ -375,12 +433,12 @@ test('loss after applying a native setting keeps the original claim and never re
   assert.equal(((await f.state.get('sessions', 'initial')).value as {pending: string}).pending, 'uncertain-change')
 })
 
-for (const revision of ['1','2']) test(`only exact revision-${revision} component selections migrate, without changing configuration or permission ceilings`, linux, async t => {
+for (const revision of ['1','2','3','4']) test(`only exact revision-${revision} component selections migrate, without changing configuration or permission ceilings`, linux, async t => {
   const f = await fixture(t), state = f.state
-  const old = [ACPComponent, HarnessComponent].map(type => ({...type.package, revision, capabilities: ['{id}.prompt', ...(revision==='2' ? ['{id}.session'] : [])]}))
+  const old = [ACPComponent, HarnessComponent].map(type => ({...type.package, revision, capabilities: ['{id}.prompt', ...(revision!=='1' ? ['{id}.session'] : []), ...(['3','4'].includes(revision) ? ['{id}.interact'] : []), ...(revision==='4' ? ['{id}.connect'] : [])]}))
   assert.deepEqual(old.map(componentMeaning), revision==='1' ? ['sha256:be1f26f68edf5461226b7ca9f3eb956112b936527ede43e5c246206758ca7299',
-    'sha256:0816e5b221d37c15a1fd0173c7b28955650a1c497c1f11534057f6ece839761d'] : ['sha256:ca00d93a9f62fe4bd7a03ad4a053225a1fad061d67fa0d0449c7b83423b6a847',
-    'sha256:ce990bcc623b716c4593b6d59234153cd63e9969062641b1adb15a946465a7aa'])
+    'sha256:0816e5b221d37c15a1fd0173c7b28955650a1c497c1f11534057f6ece839761d'] : revision==='2' ? ['sha256:ca00d93a9f62fe4bd7a03ad4a053225a1fad061d67fa0d0449c7b83423b6a847',
+    'sha256:ce990bcc623b716c4593b6d59234153cd63e9969062641b1adb15a946465a7aa'] : revision==='3' ? ['sha256:750907b0bbd8353590a08869e62ce85525c49c9302dce2271c59221f5cfeca92', 'sha256:c4c1862d5268c6d8444197f12078969fb83788ade6c18c97da6356c98707127e'] : ['sha256:7febad428a29af428b6ae8bbbc88e3d2d3fcf4402dc07b892c424d96b42ef252', 'sha256:92cd3694883d7d3ee558faf8e8d4091dd0213aecb063f1a8878b12d2c482ae44'])
   const before = new ComponentManager(state, old), ceiling = new MachinePermissions(state)
   await ceiling.initialize(['native.prompt'])
   // Stored selections are schema-validated; a disabled installation still keeps
@@ -393,7 +451,7 @@ for (const revision of ['1','2']) test(`only exact revision-${revision} componen
   const next = new ComponentManager(state, [ACPComponent.package, HarnessComponent.package])
   await migrateComponentSelections(next, false, [], false)
   const migrated = await next.list()
-  assert.deepEqual(migrated.filter(item => item.id !== 'custom').map(item => item.selection?.package.revision), ['4', '4'])
+  assert.deepEqual(migrated.filter(item => item.id !== 'custom').map(item => item.selection?.package.revision), ['5', '5'])
   assert.equal(migrated.find(item => item.id === 'custom')?.selection?.package.revision, revision)
   assert.deepEqual(migrated.map(item => item.selection?.enabled), original.map(item => item.selection?.enabled))
   assert.deepEqual(migrated.map(item => item.selection?.dependencies), original.map(item => item.selection?.dependencies))

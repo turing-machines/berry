@@ -42,6 +42,7 @@ export default async function(_, tools, context) {
     let finished = false;
     let fragment = '', streamed = '', segment = 0;
     const reports = new Map();
+    const hostReports = new Map();
     const flush = () => {
       if (!fragment) return;
       context.emit({type: 'response.completed', response: {id: message.id + ':segment:' + segment++, content: fragment}});
@@ -111,6 +112,27 @@ export default async function(_, tools, context) {
           // Loaded native history is already represented by Berry History.
           // Replaying it here would duplicate answers and reactivate old work.
           if (event.type === 'acp.update' && event.phase === 'turn') project(event.native.update);
+          if (event.type === 'acp.file_requested' || event.type === 'acp.terminal_requested') {
+            const terminal = event.type === 'acp.terminal_requested';
+            const key = terminal ? 'terminal:' + event.terminalId : 'file:' + event.request;
+            if (hostReports.size >= 72) throw new Error('Host activity report allowance exceeded');
+            const detail = terminal ? [event.native.command, ...(event.native.args || [])].join(' ') : event.native.path;
+            const title = terminal ? 'Run command' : event.method === 'fs/read_text_file' ? 'Read file' : 'Write file';
+            const report = {type: 'activity.report', id: receipt.callId + ':' + key, title,
+              status: 'running', text: detail.slice(0, 8192), abbreviated: detail.length > 8192};
+            hostReports.set(key, report); flush(); context.emit(report);
+          }
+          if (event.type === 'acp.file_completed' || event.type === 'acp.file_refused' || event.type === 'acp.terminal') {
+            const terminal = event.type === 'acp.terminal';
+            const report = hostReports.get(terminal ? 'terminal:' + event.terminalId : 'file:' + event.request);
+            if (report) {
+              const text = terminal ? event.output.slice(-8192) : report.text;
+              context.emit({...report, text, status: terminal ? event.exitStatus
+                ? event.exitStatus.exitCode === 0 ? 'completed' : 'failed' : 'running'
+                : event.type === 'acp.file_completed' ? 'completed' : 'failed',
+                abbreviated: terminal ? event.truncated || event.output.length > 8192 : report.abbreviated});
+            }
+          }
           if (event.type !== 'acp.permission' && event.type !== 'acp.interaction') continue;
           flush();
           const interaction = event.type === 'acp.interaction';

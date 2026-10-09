@@ -12,7 +12,7 @@ const report = update => send({method: 'session/update', params: {sessionId: nat
 const commands = () => [{name: 'review', description: 'Review the input', input: {hint: 'scope'}},
   ...Array.from({length: 10}, (_, index) => ({name: 'extra-' + index, description: 'Additional declared command ' + index}))]
 let native, prompt, modern = false, cancelQuestion = false
-let authentication
+let authentication, fileMode, terminalId, terminalMode, terminalWait=false, terminalKilled=false
 const loginRequired = () => existsSync(join(process.env.HOME,'require-login')) && !existsSync(join(process.env.HOME,'logged-in'))
 if(process.argv.includes('--native-login')) {
   log({type:'terminal-login',args:process.argv.slice(2),environment:process.env.CONTROLLED_LOGIN,tty:!!process.stdin.isTTY})
@@ -72,6 +72,35 @@ for await (const line of createInterface({input: process.stdin})) {
     } else send({id:authentication,error:{code:-32000,message:'Sign in cancelled'}})
   } else if (message.id === 'auth-stale' && !message.method) {
     log({type:'auth-stale',error:message.error})
+  } else if (message.id==='file-read' && !message.method) {
+    log({type:'file-read',result:message.result,error:message.error})
+    if(message.error || fileMode==='file-window') {update(message.error ? 'File read refused' : message.result.content);result(prompt,{stopReason:'end_turn'});continue}
+    if(fileMode==='file-conflict')writeFileSync(join(process.cwd(),'acp-note.txt'),'External writer\n')
+    send({id:'file-write',method:'fs/write_text_file',params:{sessionId:native,path:join(process.cwd(),'acp-note.txt'),content:'Updated through ACP\n'}})
+  } else if (message.id==='file-write' && !message.method) {
+    log({type:'file-write',result:message.result,error:message.error})
+    update(message.error ? 'File write refused' : 'File written');result(prompt,{stopReason:'end_turn'})
+  } else if (message.id==='terminal-create' && !message.method) {
+    log({type:'terminal-create',result:message.result,error:message.error});terminalId=message.result?.terminalId
+    if(!terminalId){update('Terminal refused');result(prompt,{stopReason:'end_turn'});continue}
+    if(terminalMode==='terminal-loss'){process.exit(23)}
+    send({id:'terminal-foreign',method:'terminal/output',params:{sessionId:'foreign',terminalId}})
+  } else if (message.id==='terminal-foreign' && !message.method) {
+    log({type:'terminal-foreign',error:message.error})
+    send({id:'terminal-wait',method:'terminal/wait_for_exit',params:{sessionId:native,terminalId}})
+    if(terminalMode==='terminal-kill')setTimeout(()=>send({id:'terminal-kill',method:'terminal/kill',params:{sessionId:native,terminalId}}),50)
+  } else if (['terminal-wait','terminal-kill'].includes(message.id) && !message.method) {
+    log({type:message.id,result:message.result,error:message.error})
+    if(message.id==='terminal-wait')terminalWait=true;else terminalKilled=true
+    if(terminalWait && (terminalMode!=='terminal-kill' || terminalKilled))send({id:'terminal-output',method:'terminal/output',params:{sessionId:native,terminalId}})
+  } else if (message.id==='terminal-output' && !message.method) {
+    log({type:'terminal-output',result:message.result,error:message.error})
+    send({id:'terminal-release',method:'terminal/release',params:{sessionId:native,terminalId}})
+  } else if (message.id==='terminal-release' && !message.method) {
+    log({type:'terminal-release',result:message.result,error:message.error})
+    send({id:'terminal-stale',method:'terminal/output',params:{sessionId:native,terminalId}})
+  } else if (message.id==='terminal-stale' && !message.method) {
+    log({type:'terminal-stale',error:message.error});update('Terminal released');result(prompt,{stopReason:'end_turn'})
   } else if (message.method === 'session/load') {
     native = message.params.sessionId
     if (existsSync(join(process.env.HOME, 'transient-config'))) writeFileSync(join(process.env.HOME, native + '.settings.json'), JSON.stringify(defaults()))
@@ -102,7 +131,19 @@ for await (const line of createInterface({input: process.stdin})) {
     if (modern) writeFileSync(join(process.env.HOME, native + '.parts.json'), JSON.stringify(message.params.prompt))
     const file = join(process.env.HOME, native + '.json'), history = JSON.parse(readFileSync(file, 'utf8'))
     history.push(text); writeFileSync(file, JSON.stringify(history))
-    if (text === 'auth-required') send({id: prompt, error: {code: -32000, message: 'Native secret must never appear: fixture-private-key', data: {token: 'fixture-private-token'}}})
+    if(text.startsWith('terminal-')) {
+      terminalMode=text;terminalWait=false;terminalKilled=false
+      const code=text==='terminal-tail' ? "process.stdout.write('prefix');setTimeout(()=>process.stderr.write('middle'),20);setTimeout(()=>process.stdout.write('🍓Z'),50)"
+        : "process.stdout.write('ready');setTimeout(()=>require('node:fs').writeFileSync('terminal-late.txt','unexpected'),1500);setInterval(()=>{},1000)"
+      send({id:'terminal-create',method:'terminal/create',params:{sessionId:native,command:process.execPath,args:['-e',code],cwd:process.cwd(),outputByteLimit:5}})
+    }
+    else if (text.startsWith('file-')) {
+      fileMode=text
+      if(text==='file-unread')send({id:'file-write',method:'fs/write_text_file',params:{sessionId:native,path:join(process.cwd(),'acp-note.txt'),content:'Unread overwrite'}})
+      else send({id:'file-read',method:'fs/read_text_file',params:{sessionId:text==='file-foreign' ? 'foreign' : native,
+        path:join(text==='file-escape' ? process.env.HOME : process.cwd(),'acp-note.txt'),line:2,limit:1}})
+    }
+    else if (text === 'auth-required') send({id: prompt, error: {code: -32000, message: 'Native secret must never appear: fixture-private-key', data: {token: 'fixture-private-token'}}})
     else if (text === 'loss') {update('Partial before loss'); process.exit(0)}
     else if (text === 'foreign') {
       send({method: 'session/update', params: {sessionId: 'foreign', update: {sessionUpdate: 'agent_message_chunk', content: {type: 'text', text: 'Wrong session'}}}})

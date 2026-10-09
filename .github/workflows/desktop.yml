@@ -126,6 +126,8 @@ jobs:
         run: npm run desktop:build -- win32 x64
       - name: Check Windows process cleanup admission
         run: node --test --test-reporter=tap --test-name-pattern="Windows refuses a process" tests/computer.test.ts
+      - name: Check native host workspace and ordered process callbacks
+        run: node --test --test-reporter=tap --test-name-pattern="host callbacks retain" tests/host-computer.test.ts
       - name: Exercise the exact package with an isolated account and machine
         shell: bash
         env:
