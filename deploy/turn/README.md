@@ -437,6 +437,11 @@ diagnosis; offline reassessment cannot dispatch media or replace original facts.
 The Cloud test supervisor records this explicit SIGTERM as exit 1. Preserve that
 status alongside the fixture's `closed.json`, zero active owners and private SQL
 dump; neither a supervisor exit code nor a call result alone proves cleanup.
+The test window is labeled `Berry — automated call test`. Closing it interrupts
+the witness. The evaluator keeps the original Electron child handle after an
+external close; `desktop-close-windows` exercises this cleanup independently of
+media. The call journey saves its final panel and network/event observations
+before screenshot capture and reload. Missing observations remain explicit gaps.
 The duration grader requires contiguous retained input, advancing nominated
 public relay RTP, the bounded connection event trace and joined release. It
 keeps customer debit separate from the unresolved supplier reserve.
@@ -460,6 +465,23 @@ transport qualified thirty minutes. The evaluator now captures the final audio
 panel and screenshot before reload; it cannot reconstruct the earlier missing
 message. Never lengthen the recovery deadline, silently alter the VPN, or turn a
 short pass into a long-call claim.
+
+The labeled UDP retry retained a concrete terminal observation after 981.16
+seconds of input: browser ICE became `disconnected`, followed by peer
+`connectionState: failed`. Two earlier interruptions recovered on the original
+peer in 2.23 and 3.39 seconds. Final closure did not wait for the five-second
+allowance to expire. This establishes the client's transport failure, not its
+underlying cause or an observed `iceConnectionState: failed`. The complete
+32-entry evidence set has no collection gaps; panel, event trace, History and
+joined cleanup are retained as `berry-eval-cD05Ux/trials/001`, indexed in
+`artifacts/evaluations/cloud-funded-2026-10-09/desktop-duration-followup-9.json`.
+One model operation, one relay issuance, one 15-token charge and the full held
+reserve remain original. The fixture and its database container closed and the
+Windows lease was released. The separately user-interrupted preceding trial
+remains partial/error evidence and is not classified as a transport failure.
+Do not repeat the same duration trial to seek a passing sample. Qualification
+needs a discriminating network observation or an independent route before a
+new thirty-minute attempt; the only currently available route is unchanged.
 
 Full platform checks and actual-provider/invoice gates remain recorded in
 [Capability composition](../../docs/CAPABILITY_COMPOSITION.md#packaged-account-setup-and-operator-preflight-2026-10-09).
