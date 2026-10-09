@@ -64,10 +64,10 @@ export function PendingAgentSetup({api, pending, connected, updated}: {
       <Text style={{color: color.secondary, lineHeight: 22}}>Allow {titles.length ? titles.join(', ') : pending.title} to use the connections below? Confirming makes {titles.length > 1 ? 'these configured agents' : 'this configured agent'} available. It does not start an agent.</Text>
       {titles.length > 1 && <Text style={{color: color.secondary, lineHeight: 22}}>These agents are installed together. This access review applies to the whole bundle.</Text>}
       {proposal.inspection.permissions.map(item => <View key={item.id} style={{gap: 4}}>
-        <Text style={{color: color.ink, fontWeight: '600'}}>{item.title}</Text>
-        <Text style={{color: color.secondary, lineHeight: 21}}>{item.description}</Text>
+        <Text style={{color: color.ink, fontWeight: '600'}}>{item.title === item.id
+          ? item.id.split('.').at(-1)!.replaceAll('_', ' ').replace(/^./, letter => letter.toUpperCase()) : item.title}</Text>
         {!item.available && <StatusLabel label="Needs setup" attention />}
-        <Details><Text selectable style={{color: color.secondary, fontSize: 12}}>{item.id}{item.reason ? `\n${item.reason}` : ''}</Text></Details>
+        <Details><Text selectable style={{color: color.secondary, fontSize: 12}}>{item.id}{'\n'}{item.description}{item.reason ? `\n${item.reason}` : ''}</Text></Details>
       </View>)}
       {proposal.inspection.problems.map((problem, index) => <Text key={index} selectable style={{color: color.danger, lineHeight: 21}}>{problem}</Text>)}
       {!!proposal.prepared?.reason && <Text selectable style={{color: color.danger}}>{proposal.prepared.reason}</Text>}
