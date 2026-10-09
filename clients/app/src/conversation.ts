@@ -4,6 +4,7 @@ import {readPresentation} from '../../../machine/ui/content.ts'
 import { readContent, type Part } from '../../../machine/ports/content.ts'
 import {readActivityReport, type ActivityReport} from '../../../machine/ports/report.ts'
 import {readConversationCommands, type ConversationCommand} from '../../../machine/ports/commands.ts'
+import {readConversationConfigure, readConversationSettings, type ConversationConfigure, type ConversationSettings} from '../../../machine/ports/settings.ts'
 import {readClientState, type Storage} from './client-storage.ts'
 import {audioInvitation} from '../../shared/audio.ts'
 import {immutable, type OutputSource} from '../../../server/protocol.ts'
@@ -33,6 +34,7 @@ export type Snapshot = Readonly<{
   anchor?: ReadingAnchor | null | undefined
   messages: readonly MessageView[]
   commands?: readonly ConversationCommand[] | undefined
+  settings?: ConversationSettings | undefined
   preview: string
   previewSource?:OutputSource | undefined
   draft: Draft
@@ -204,7 +206,7 @@ export class Conversation {
       this.#saved = {...saved, generation, executionId: id}
       this.#cursor = 0; this.#previewId = undefined; this.#previewSource = undefined
       this.#publish({machineId, generation, agent: instance ?? agent, instanceId: instance?.id, agentId: agent.id, executionId: id,
-        execution: undefined, messages: [], commands: undefined, preview: '', history: undefined, anchor: this.#saved.anchor,
+        execution: undefined, messages: [], commands: undefined, settings: undefined, preview: '', history: undefined, anchor: this.#saved.anchor,
         selecting: false, draft: this.#saved.draft, pending: this.#saved.pending, sending: false})
       await this.#save()
       lifetime.signal.throwIfAborted()
@@ -295,7 +297,17 @@ export class Conversation {
     try { await this.#save() } catch (error) { this.#publish({ error: `Draft not saved: ${errorText(error)}` }) }
   }
 
-  async send(): Promise<void> {
+  async configure(id: string, value: string | boolean): Promise<void> {
+    const state = this.#snapshot, settings = state.settings
+    if (!settings?.revision || state.pending || state.sending || !state.instanceId || this.hasNewer) return
+    const option = settings.options.find(option => option.id === id)
+    if (!option || (option.type === 'boolean' ? typeof value !== 'boolean' : !option.choices.some(choice => choice.value === value))) return
+    await this.#submit({type: 'conversation.configure', revision: settings.revision, id, value})
+  }
+
+  async send(): Promise<void> {await this.#submit()}
+
+  async #submit(change?: ConversationConfigure): Promise<void> {
     if (this.hasNewer) await this.history('latest')
     let id = this.#snapshot.executionId
     const agent = this.#snapshot.agent
@@ -318,11 +330,12 @@ export class Conversation {
       let pending = this.#saved.pending
       if (!pending) {
         const { text, attachments } = this.#saved.draft
-        if (!text.trim() && !attachments.length) return
-        const content: Json = attachments.length ? { parts: [...(text.trim() ? [{ text }] : []), ...attachments] } : text
+        if (!change && !text.trim() && !attachments.length) return
+        const content: Json = change ?? (attachments.length ? { parts: [...(text.trim() ? [{ text }] : []), ...attachments] } : text)
         pending = { id: this.#identity(), content }
-        this.#saved = { ...this.#saved, pending, draft: empty }
-        this.#publish({ pending, draft: empty })
+        const draft = change ? this.#saved.draft : empty
+        this.#saved = { ...this.#saved, pending, draft }
+        this.#publish({pending, draft, ...(this.#snapshot.settings ? {settings: {...this.#snapshot.settings, revision: null}} : {})})
       }
       this.#saved = {...this.#saved, anchor: null}
       this.#publish({sending: true, error: undefined, anchor: null, followRequest: (this.#snapshot.followRequest ?? 0) + 1})
@@ -393,7 +406,7 @@ export class Conversation {
     this.#cursor = 0; this.#position = first.start
     this.#livePresentations.clear(); this.#openedPresentations.clear()
     this.#previewId = undefined; this.#previewSource = undefined
-    this.#publish({messages: [], commands: undefined, preview: '', previewSource: undefined})
+    this.#publish({messages: [], commands: undefined, settings: undefined, preview: '', previewSource: undefined})
     let at = 0
     while (at < records.length) {
       const executionId = records[at]!.executionId, group: HistoryPage['records'][number][] = []
@@ -420,6 +433,11 @@ export class Conversation {
   #restorePending(): void {
     if (!this.#saved.pending) return
     const content = this.#saved.pending.content
+    if (readConversationConfigure(content)) {
+      this.#saved = {...this.#saved, pending: undefined}
+      this.#publish({error: 'The setting change was not accepted. Review the session settings before choosing again.'})
+      return
+    }
     const parts = readContent(content)?.parts ?? [{text: typeof content === 'string' ? content : JSON.stringify(content)}]
     const draft = this.#saved.draft
     this.#saved = {...this.#saved, pending: undefined, draft: {
@@ -439,7 +457,7 @@ export class Conversation {
   }
 
   #apply(page: Page, executionId:string, previous = false, live = false): void {
-    let messages = [...this.#snapshot.messages], preview = this.#snapshot.preview, commands = this.#snapshot.commands
+    let messages = [...this.#snapshot.messages], preview = this.#snapshot.preview, commands = this.#snapshot.commands, settings = this.#snapshot.settings
     for (const record of page.records) {
       if (record.sequence <= this.#cursor) continue
       if (record.sequence !== this.#cursor + 1) throw new Error('Conversation output has a gap')
@@ -452,14 +470,19 @@ export class Conversation {
       const report = record.kind === 'message' && record.direction === 'output' && readActivityReport(record.content)
       const offered = record.kind === 'message' && record.direction === 'output'
         && (!record.source || record.source.execution === executionId) && readConversationCommands(record.content)
+      const configured = record.kind === 'message' && record.direction === 'output'
+        && (!record.source || record.source.execution === executionId) && readConversationSettings(record.content)
       if (record.direction === 'input') {
-        messages.push({ id: record.id, at: record.at, position, role: 'user', content: record.content })
+        if (settings) settings = {...settings, revision: null}
+        if (!readConversationConfigure(record.content)) messages.push({ id: record.id, at: record.at, position, role: 'user', content: record.content })
         if (this.#saved.pending?.id === record.id) {
           this.#saved = { ...this.#saved, pending: undefined }
           void this.#save().catch(error => this.#publish({ error: errorText(error) }))
         }
       } else if (offered) {
         commands = offered
+      } else if (configured) {
+        settings = configured
       } else if (report) {
         const id = JSON.stringify(['activity', executionId, record.source?.execution ?? executionId, report.id])
         const index = messages.findIndex(message => message.id === id && message.role === 'activity')
@@ -504,7 +527,7 @@ export class Conversation {
       this.#restorePending()
       void this.#save().catch(error => this.#publish({ error: errorText(error) }))
     }
-    this.#publish({ messages, commands, preview, previewSource:/(^|\n)```spec\r?\n/.test(preview)?this.#previewSource:undefined, pending: this.#saved.pending, draft: this.#saved.draft })
+    this.#publish({ messages, commands, settings, preview, previewSource:/(^|\n)```spec\r?\n/.test(preview)?this.#previewSource:undefined, pending: this.#saved.pending, draft: this.#saved.draft })
     if (page.outcome && !page.more) this.#retainPreview(live)
     if (!previous && this.#snapshot.history) {
       let start = this.#snapshot.history.start

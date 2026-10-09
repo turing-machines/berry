@@ -11,27 +11,62 @@ const update = text => send({method: 'session/update', params: {sessionId: nativ
 const report = update => send({method: 'session/update', params: {sessionId: native, update}})
 const commands = () => [{name: 'review', description: 'Review the input', input: {hint: 'scope'}},
   ...Array.from({length: 10}, (_, index) => ({name: 'extra-' + index, description: 'Additional declared command ' + index}))]
-let native, prompt
+let native, prompt, modern = false
+const defaults = () => [
+  {id: 'engine', name: 'Model', category: 'model', type: 'select', currentValue: 'fast', options: [
+    {group: 'fixture', name: 'Controlled models', options: [{value: 'fast', name: 'Fast'}, {value: 'careful', name: 'Careful'}]}]},
+  {id: 'focus', name: 'Focus', category: '_independent', type: 'boolean', currentValue: false},
+]
+const settings = () => JSON.parse(readFileSync(join(process.env.HOME, native + '.settings.json'), 'utf8'))
+const metadata = () => !modern ? {} : existsSync(join(process.env.HOME, 'modes-only')) ? {
+  modes: {currentModeId: settings()[0].currentValue, availableModes: [{id: 'fast', name: 'Fast'}, {id: 'careful', name: 'Careful'}]},
+  ...(existsSync(join(process.env.HOME, 'empty-config')) ? {configOptions: []} : {}),
+} : {configOptions: settings()}
 log({type: 'process', sentinel: process.env.ACP_TEST_SECRET !== undefined, injected: process.env.NODE_OPTIONS !== undefined,
   providerKey: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'OPENAI_API_KEY'].some(name => process.env[name] !== undefined)})
 for await (const line of createInterface({input: process.stdin})) {
   const message = JSON.parse(line)
-  if (message.method === 'initialize') result(message.id, {protocolVersion: 1,
-    agentCapabilities: existsSync(join(process.env.HOME, 'no-resume')) ? {} : {loadSession: true}, authMethods: []})
+  if (message.method === 'initialize') {
+    modern = !!message.params.clientCapabilities?.session?.configOptions?.boolean
+    const file = join(process.env.HOME, 'capabilities.json')
+    const promptCapabilities = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {image: true, audio: true, embeddedContext: true}
+    result(message.id, {protocolVersion: 1,
+      agentCapabilities: existsSync(join(process.env.HOME, 'no-resume')) ? {} : {loadSession: true, promptCapabilities}, authMethods: []})
+  }
   else if (message.method === 'session/new') {
     native = randomUUID()
     writeFileSync(join(process.env.HOME, native + '.json'), JSON.stringify([]))
+    writeFileSync(join(process.env.HOME, native + '.settings.json'), JSON.stringify(defaults()))
     report({sessionUpdate: 'available_commands_update', availableCommands: commands()})
-    log({type: 'new', native}); result(message.id, {sessionId: native})
+    log({type: 'new', native}); result(message.id, {sessionId: native, ...metadata()})
   } else if (message.method === 'session/load') {
     native = message.params.sessionId
+    if (existsSync(join(process.env.HOME, 'transient-config'))) writeFileSync(join(process.env.HOME, native + '.settings.json'), JSON.stringify(defaults()))
     const history = JSON.parse(readFileSync(join(process.env.HOME, native + '.json'), 'utf8'))
+    const parts = join(process.env.HOME, native + '.parts.json')
+    if (modern && existsSync(parts)) for (const content of JSON.parse(readFileSync(parts, 'utf8')))
+      report({sessionUpdate: 'user_message_chunk', content})
     log({type: 'load', native}); update('Historical: ' + history.join(', '));
-    report({sessionUpdate: 'available_commands_update', availableCommands: commands()}); result(message.id, {})
+    report({sessionUpdate: 'available_commands_update', availableCommands: commands()}); result(message.id, metadata())
+  } else if (message.method === 'session/set_mode') {
+    log({type: 'mode', native, params: message.params})
+    const options = settings(); options[0].currentValue = message.params.modeId
+    writeFileSync(join(process.env.HOME, native + '.settings.json'), JSON.stringify(options))
+    report({sessionUpdate: 'current_mode_update', currentModeId: message.params.modeId})
+    result(message.id, {})
+  } else if (message.method === 'session/set_config_option') {
+    log({type: 'configure', native, params: message.params})
+    if (existsSync(join(process.env.HOME, 'interim-config'))) report({sessionUpdate: 'config_option_update', configOptions: settings()})
+    const options = settings().map(option => option.id === message.params.configId ? {...option, currentValue: message.params.value} : option)
+    writeFileSync(join(process.env.HOME, native + '.settings.json'), JSON.stringify(options))
+    if (existsSync(join(process.env.HOME, 'lose-config'))) process.exit(0)
+    if (!existsSync(join(process.env.HOME, 'interim-config'))) report({sessionUpdate: 'config_option_update', configOptions: options})
+    result(message.id, {configOptions: options})
   } else if (message.method === 'session/prompt') {
     prompt = message.id
     const text = message.params.prompt[0].text
-    log({type: 'prompt', native: message.params.sessionId, text})
+    log({type: 'prompt', native: message.params.sessionId, text, ...(modern ? {parts: message.params.prompt, settings: settings()} : {})})
+    if (modern) writeFileSync(join(process.env.HOME, native + '.parts.json'), JSON.stringify(message.params.prompt))
     const file = join(process.env.HOME, native + '.json'), history = JSON.parse(readFileSync(file, 'utf8'))
     history.push(text); writeFileSync(file, JSON.stringify(history))
     if (text === 'auth-required') send({id: prompt, error: {code: -32000, message: 'Native secret must never appear: fixture-private-key', data: {token: 'fixture-private-token'}}})

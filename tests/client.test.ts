@@ -243,6 +243,50 @@ test('terminal replay returns an unaccepted message to the draft and next send c
   assert.equal(client.conversation!.snapshot().messages[0]!.content, 'Unsent message\nNew draft')
 })
 
+test('session choices share the ordinary durable outbox without sending or replacing the user draft', async t => {
+  const settings = {type: 'conversation.settings', revision: 'original', attachments: [],
+    options: [{id: 'focus', name: 'Focus', type: 'boolean', value: false}]}
+  const program: Binding = {...chat, step: ({state, messages}) => ({state: true, consume: [], calls: [], wait: true,
+    consumeMessages: messages.map(message => message.id), updates: !state ? [{kind: 'message', content: settings}] : messages.map(() => ({
+      kind: 'message', content: {...settings, revision: 'confirmed', options: [{...settings.options[0]!, value: true}]},
+    }))})}
+  let lose = true
+  const request: typeof fetch = async (url, init) => {
+    const response = await fetch(url, init)
+    if (String(url).endsWith('/messages') && lose) {lose = false; await response.text(); throw new Error('Lost setting acknowledgement')}
+    return response
+  }
+  const f = await fixture(t, request, program), client = f.create()
+  await client.connect()
+  await until(() => client.conversation!.snapshot().settings?.revision === 'original')
+  await client.conversation!.edit({text: 'Keep this draft', attachments: [{mediaType: 'text/plain', raw: 'YWJj'}]})
+  await client.conversation!.configure('focus', true)
+  await until(() => client.conversation!.snapshot().settings?.revision === 'confirmed')
+  const records = (await f.machine.read(f.id)).records.filter(record => record.direction === 'input')
+  assert.equal(records.length, 1)
+  assert.deepEqual(records[0]!.content, {type: 'conversation.configure', revision: 'original', id: 'focus', value: true})
+  assert.equal(client.conversation!.snapshot().messages.length, 0, 'Control inputs are retained without appearing as raw JSON chat bubbles')
+  client.close()
+  const restored = f.create(); await restored.connect()
+  await until(() => restored.conversation!.snapshot().settings?.revision === 'confirmed')
+  assert.equal(restored.conversation!.snapshot().draft.text, 'Keep this draft')
+  assert.equal(restored.conversation!.snapshot().draft.attachments.length, 1)
+  assert.equal(restored.conversation!.snapshot().pending, undefined)
+  assert.equal((await f.machine.read(f.id)).records.filter(record => record.direction === 'input').length, 1)
+  await restored.conversation!.cancel()
+})
+
+test('an unaccepted setting change is not restored as draft text or replayed into a continuation', async t => {
+  const f = await fixture(t)
+  await f.machine.cancel(f.id)
+  f.values.set(`${f.url}/${f.machine.id}`, JSON.stringify({executionId: f.id, draft: {text: 'Original draft', attachments: []},
+    pending: {id: 'unaccepted-setting', content: {type: 'conversation.configure', revision: 'old', id: 'mode', value: 'different'}}}))
+  const client = f.create(); await client.connect()
+  await until(() => client.conversation!.snapshot().pending === undefined)
+  assert.equal(client.conversation!.snapshot().draft.text, 'Original draft')
+  assert.equal((await f.machine.read(f.id)).records.filter(record => record.direction === 'input').length, 0)
+})
+
 test('closing a client during storage prevents the delayed send from reaching the machine', async t => {
   const f = await fixture(t), client = f.create()
   await client.connect()
@@ -503,6 +547,7 @@ test('two connected sources cannot overwrite each other\'s reports or the conver
       {kind: 'message', content: {type: 'activity.report', id: 'same-id', title: id, status: 'running'}},
       {kind: 'message', content: {type: 'activity.report', id: 'same-id', title: id, status: 'completed'}},
       {kind: 'message', content: {type: 'conversation.commands', commands: [{name: id, description: 'Foreign suggestion'}]}},
+      {kind: 'message', content: {type: 'conversation.settings', revision: id, options: [], attachments: ['image']}},
     ]})}))
   const commands = [{name: 'review', description: 'Conversation suggestion'}]
   const program: Binding = {...chat, step: ({state, messages, calls, results}) => {
@@ -520,6 +565,7 @@ test('two connected sources cannot overwrite each other\'s reports or the conver
   assert.equal(new Set(reports.map(message => message.id)).size, 2)
   assert.ok(reports.every(message => message.content.status === 'completed'))
   assert.deepEqual(client.conversation!.snapshot().commands, commands)
+  assert.equal(client.conversation!.snapshot().settings, undefined, 'A connected child cannot offer root conversation controls')
   await client.conversation!.cancel()
 })
 

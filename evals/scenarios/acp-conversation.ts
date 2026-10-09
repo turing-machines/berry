@@ -14,7 +14,7 @@ import {Host} from '../../composition/host.ts'
 import {SystemClock} from '../../adapters/clock/system.ts'
 import {discoverRuntimes, inspectRuntime} from '../../adapters/discovery/executables.ts'
 
-export default scenario({id: 'acp-conversation', version: '1', boundary: 'desktop', modelMode: 'controlled', timeoutMs: 300000,
+export default scenario({id: 'acp-conversation', version: '2', boundary: 'desktop', modelMode: 'controlled', timeoutMs: 300000,
   evidenceBytes: 134217728,
   description: 'Packaged Conversation renders a real process ACP session, native once permission, retained draft and uncertain-turn refusal. Independent controlled peer; no external harness or inference quality claim.',
   async run(context) {
@@ -27,7 +27,7 @@ export default scenario({id: 'acp-conversation', version: '1', boundary: 'deskto
     const profiles = [{id: 'controlled', title: 'Independent ACP peer', commands: {[process.platform]: ['controlled-acp']}, args: []}]
     const discovered = await discoverRuntimes(profiles, scope, context.signal)
     const runtime = await inspectRuntime(discovered.candidates[0]!, scope, profiles, context.signal)
-    const permissions = ['acp.prompt', 'read_call', 'send_call', 'cancel_call', 'request_user_input']
+    const permissions = ['acp.session', 'read_call', 'send_call', 'cancel_call', 'request_user_input']
     const declaration = join(context.workspace, 'assembly.yaml')
     await writeFile(declaration, stringify({packages: [{package: 'berry/vault@1'}, {package: 'berry/local-computer@2'},
       {package: 'berry/acp@1', dependencies: {computer: 'computer'}, config: {runtime, cwd: context.workspace, home, seconds: 60}},

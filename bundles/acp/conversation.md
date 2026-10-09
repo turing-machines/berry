@@ -1,10 +1,10 @@
 ---
 name: conversation
-description: A deterministic conversation using the explicitly selected acp.prompt binding. The native harness owns inference and its private session. Original events remain in the child call; this composition projects streamed text, read-only activity and bounded permission questions. It does not retry or reinterpret an unknown turn.
+description: A deterministic conversation using the explicitly selected acp.session binding. The native harness owns inference and session settings. This composition projects text, activity, declared settings and permission questions. It never retries an unknown operation.
 language: javascript
 conversation: true
 tools:
-  - acp.prompt: {async: true}
+  - acp.session: {async: true}
   - read_call
   - send_call
   - cancel_call
@@ -15,20 +15,25 @@ port:
   limits: {messages: 4096, bytes: 8388608, pending: 16}
 ---
 export default async function(_, tools, context) {
-  let session, blocked = false, pending;
+  let session, configuration, blocked = false, pending, opening = true;
   const queued = [];
   const receive = () => pending ??= context.receive();
   const take = async () => {const value = await receive(); pending = undefined; return value;};
   const reply = (message, text) => context.emit({type: 'response.completed', response: {id: 'response:' + message.id, content: text}});
   for (;;) {
-    const message = queued.length ? queued.shift() : await take();
+    // Explicitly opening this agent inspects its native session without a prompt.
+    // Reopening the client reads the same retained execution, not a new session.
+    const initial = opening; opening = false;
+    const message = initial ? {id: 'session-opening', content: null} : queued.length ? queued.shift() : await take();
     if (message.content && typeof message.content === 'object' && message.content.inputResponse) continue;
     if (blocked) {reply(message, 'The previous native turn is unconfirmed. See Activity for its original events. This conversation will not send another prompt into that session.'); continue;}
-    if (typeof message.content !== 'string' || !message.content.trim()) {
-      reply(message, 'This harness connection accepts text only. No attachment or prompt was sent.'); continue;
-    }
-    context.emit({type: 'conversation.commands', commands: []});
-    const work = tools['acp.prompt']({text: message.content, ...(session ? {session} : {})});
+    const change = message.content && typeof message.content === 'object' && message.content.type === 'conversation.configure';
+    const request = initial ? {operation: 'inspect'} : change ? {operation: 'configure', session,
+      revision: message.content.revision, id: message.content.id, value: message.content.value, ...(configuration ? {configuration} : {})}
+      : {operation: 'prompt', content: message.content, ...(session ? {session} : {}), ...(configuration ? {configuration} : {})};
+    if (request.operation === 'prompt') context.emit({type: 'conversation.commands', commands: []});
+    context.emit({type: 'conversation.settings', revision: null, options: [], attachments: []});
+    const work = tools['acp.session'](request);
     void work.catch(() => {});
     const receipt = await context.receipt(work);
     let finished = false;
@@ -136,12 +141,18 @@ export default async function(_, tools, context) {
       const result = await work;
       finished = true;
       session = result.session;
+      configuration = result.configuration;
+      context.emit({...result.settings, ...(result.status === 'refused' ? {notice: result.message} : {})});
       flush();
-      if (!streamed) reply(message, result.text || (result.result.stopReason === 'cancelled' ? 'The native turn was cancelled.' : 'The native turn finished without a text reply. See Activity.'));
-      else if (result.result.stopReason === 'cancelled') reply(message, 'The native turn was cancelled. Partial output is retained above.');
+      if (change) continue;
+      if (result.status === 'refused') reply(message, result.message);
+      else if (!initial && !streamed) reply(message, result.text || (result.result?.stopReason === 'cancelled' ? 'The native turn was cancelled.' : 'The native turn finished without a text reply. See Activity.'));
+      else if (result.result?.stopReason === 'cancelled') reply(message, 'The native turn was cancelled. Partial output is retained above.');
     } catch (_) {
       flush();
       blocked = true;
+      context.emit({type: 'conversation.settings', revision: null, options: [], attachments: [],
+        notice: 'The native operation could not be confirmed. Close settings to review Activity. This conversation cannot send more work.'});
       reply(message, 'The native turn could not be completed with confirmed continuity. See Activity for the original events. No prompt was retried.');
     } finally {
       if (!finished) {

@@ -45,7 +45,7 @@ function configuration(input: Json): HarnessConfiguration {
 }
 
 export class HarnessComponent extends Component<ComponentContribution> {
-  static readonly package = {id: 'harness', revision: '1', dependencies: ['computer'], capabilities: ['{id}.prompt'],
+  static readonly package = {id: 'harness', revision: '2', dependencies: ['computer'], capabilities: ['{id}.prompt', '{id}.session'],
     presentation: {name: 'Installed harness', description: 'Use an existing agent in its original host environment and native account.',
       publisher: 'Berry', version: '1', family: 'harness'}, configuration: harnessConfiguration}
   readonly #host: ComponentHost
@@ -82,10 +82,10 @@ export class HarnessComponent extends Component<ComponentContribution> {
             if (reviewed.integrity !== configuration.runtime.integrity || bridgeIdentity(profile) !== config.bridge)
               throw new Error('The selected harness or bridge changed; no native prompt was sent')
           },
-          launch: async (configuration, cwd) => ({launch: {
+          launch: async (configuration, cwd, _signal, limits = {inputBytes: 1048576, bytes: 1048576}) => ({launch: {
             command: entry ? executable : configuration.runtime.candidate.path,
             args: entry ? [entry] : configuration.runtime.candidate.args, cwd, timeout: configuration.seconds * 1000,
-            bytes: 1048576, inputBytes: 1048576, inheritEnvironment: ['PATH', 'LANG', 'LC_ALL', 'SystemRoot', 'TEMP', 'TMP', 'PATHEXT', 'APPDATA', 'LOCALAPPDATA'],
+            ...limits, inheritEnvironment: ['PATH', 'LANG', 'LC_ALL', 'SystemRoot', 'TEMP', 'TMP', 'PATHEXT', 'APPDATA', 'LOCALAPPDATA'],
           }, environment: [{name: 'HOME', value: config.home}, {name: 'USERPROFILE', value: config.home},
             ...(profile.bridge ? [{name: profile.bridge.executableVariable, value: config.runtime.candidate.path}] : []),
             // Both native adapters may start Node children. Select this exact
@@ -95,7 +95,7 @@ export class HarnessComponent extends Component<ComponentContribution> {
         }
         const {location: _location, bridge: _bridge, ...acp} = config
         const resource = new ACPResource(this.id, computer, acp, config.cwd, state, execution)
-        return {value: {resources: [resource], bindings: [resource.binding]}, close: () => resource.close()}
+        return {value: {resources: [resource], bindings: [resource.binding, resource.sessionBinding]}, close: () => resource.close()}
       }
     }}
   }

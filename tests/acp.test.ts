@@ -14,7 +14,7 @@ import {SystemClock} from '../adapters/clock/system.ts'
 import {History} from '../machine/history/history.ts'
 import {State} from '../machine/history/state.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
-import type {Json} from '../machine/memory/value.ts'
+import {address, type Json} from '../machine/memory/value.ts'
 import type {Message, Port, Update} from '../machine/ports/port.ts'
 import {compose} from '../composition/compose.ts'
 import {compositionLoader} from '../composition/native.ts'
@@ -29,6 +29,14 @@ import {packageBundle} from '../machine/package.ts'
 import type {SurfaceReference} from '../machine/ui/content.ts'
 import {errorDiagnostic} from '../utils/error.ts'
 import {readActivityReport} from '../machine/ports/report.ts'
+import type {ConversationSettings} from '../machine/ports/settings.ts'
+import {ACPComponent} from '../components/acp/component.ts'
+import {HarnessComponent} from '../components/acp/harness.ts'
+import {ComponentManager, componentMeaning} from '../machine/components.ts'
+import {MachinePermissions} from '../machine/permissions.ts'
+import {migrateComponentSelections} from '../composition/component-migrations.ts'
+import {readSessionOperation, sessionPrompt} from '../components/acp/session.ts'
+import type {SessionConfiguration} from '../components/acp/session.ts'
 
 const clock = new SystemClock(), linux = {skip: process.platform !== 'linux'}
 const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP'].flatMap(name => process.env[name] ? [[name, process.env[name]!]] : []))
@@ -66,6 +74,174 @@ function port(signal: AbortSignal, onEmit?: (value: Json) => void) {
   }
   return {events, send, io}
 }
+
+test('the captured text Tool keeps its complete definition, version law and Port', linux, async t => {
+  const f = await fixture(t), binding = f.resource.binding
+  assert.ok('tool' in binding)
+  // Extracted independently from a3372390 before the additive session change.
+  assert.equal(address(binding.tool.definition), 'sha256:8119b2a07db1cf2e39f1dc01bcd37d4abd7ffd724fd1c941de0f058b7f213b80')
+  assert.equal(binding.version, address({implementation: 'acp-text-v1-sdk-1.7.0', resource: f.resource.identity, computer: f.computer.version}))
+  assert.deepEqual(binding.port, {input: true, output: true, limits: {messages: 1024, bytes: 3 * 1048576, pending: 32}})
+  assert.notEqual(binding.version, f.resource.sessionBinding.version)
+})
+
+test('session inspect and select/boolean changes use native declarations without inference and reject stale choices', linux, async t => {
+  const f = await fixture(t), binding = f.resource.sessionBinding, signal = new AbortController().signal
+  assert.ok('tool' in binding)
+  const run = async (args: Json, id: string) => (await binding.tool.execute(args, {id, signal, port: port(signal).io})).content as {
+    session: string; status: string; settings: ConversationSettings; configuration: SessionConfiguration; message?: string}
+  const first = await run({operation: 'inspect'}, 'inspect')
+  assert.equal(first.status, 'completed')
+  assert.deepEqual(first.settings.options.map(item => item.id), ['engine', 'focus'])
+  assert.deepEqual(first.settings.attachments, ['link', 'image', 'audio', 'file'])
+  const chosen = await run({operation: 'configure', session: first.session, revision: first.settings.revision, id: 'engine', value: 'careful'}, 'choose')
+  assert.equal(chosen.settings.options[0]!.value, 'careful')
+  const stale = await run({operation: 'configure', session: first.session, revision: first.settings.revision, configuration: chosen.configuration, id: 'engine', value: 'fast'}, 'stale')
+  assert.equal(stale.status, 'refused'); assert.match(stale.message!, /changed/)
+  assert.equal((await f.trace()).filter(item => item.type === 'configure').length, 1)
+  const unsupported = await run({operation: 'configure', session: first.session, revision: chosen.settings.revision, configuration: chosen.configuration, id: 'engine', value: 'invented'}, 'unsupported')
+  assert.equal(unsupported.status, 'refused')
+  const focused = await run({operation: 'configure', session: first.session, revision: chosen.settings.revision, configuration: chosen.configuration, id: 'focus', value: true}, 'focus')
+  assert.equal(focused.settings.options[1]!.value, true)
+  assert.equal((await f.trace()).filter(item => item.type === 'prompt').length, 0)
+  const writes = (await f.trace()).filter(item => item.type === 'configure')
+  assert.ok(writes.every(item => ['careful', true].includes(item.params.value)))
+  assert.equal(writes.at(-1)!.params.type, 'boolean')
+  await f.resource.close()
+  const restored = f.open(new State(f.history)).sessionBinding
+  assert.ok('tool' in restored)
+  assert.equal(((await f.state.get('sessions', first.session)).value as {native: string | null}).native, null, 'Metadata alone does not attest durable native history')
+  await restored.tool.execute({operation: 'prompt', session: first.session, configuration: focused.configuration, content: 'First actual message'}, {id: 'first-prompt', signal, port: port(signal).io})
+  const loaded = (await restored.tool.execute({operation: 'inspect', session: first.session}, {id: 'restored', signal, port: port(signal).io})).content as typeof first
+  assert.deepEqual(loaded.settings, focused.settings)
+  await assert.rejects(f.tool(f.open()).execute({text: 'Do not adopt another contract', session: first.session}, {id: 'wrong-contract', signal, port: port(signal).io}), /continuity/)
+})
+
+test('multipart dispatch preserves ordered bytes and links; unsupported input refuses the whole prompt and leaves continuity usable', linux, async t => {
+  const f = await fixture(t), binding = f.resource.sessionBinding, signal = new AbortController().signal
+  assert.ok('tool' in binding)
+  const raw = Buffer.alloc(3 * 1048576 - 7, 0x5a).toString('base64')
+  const content = {parts: [{text: 'Inspect all parts'}, {mediaType: 'image/png', raw}, {mediaType: 'audio/wav', raw: 'YWJj'},
+    {mediaType: 'application/pdf', raw: 'ZmlsZQ==', filename: 'document.pdf'}, {mediaType: 'text/plain', url: 'https://example.test/reference', filename: 'Reference'}]}
+  const first = await binding.tool.execute({operation: 'prompt', content}, {id: 'multipart', signal, port: port(signal).io})
+  assert.equal((first.content as {status: string}).status, 'completed')
+  const parts = (await f.trace()).find(item => item.type === 'prompt').parts
+  assert.deepEqual(parts.map((part: {type: string}) => part.type), ['text', 'image', 'audio', 'resource', 'resource_link'])
+  assert.equal(parts[1].data, raw)
+  assert.equal(parts[3].resource.blob, 'ZmlsZQ==')
+  assert.match(parts[3].resource.uri, /^urn:berry:attachment:[a-f0-9]{64}$/)
+  assert.equal(parts[4].uri, 'https://example.test/reference')
+  await writeFile(join(f.home, 'capabilities.json'), '{}')
+  const refused = await binding.tool.execute({operation: 'prompt', session: 'multipart', content}, {id: 'refused', signal, port: port(signal).io})
+  assert.equal((refused.content as {status: string}).status, 'refused')
+  assert.equal((await f.trace()).filter(item => item.type === 'prompt').length, 1, 'No text fallback was dispatched')
+  const final = await binding.tool.execute({operation: 'prompt', session: 'multipart', content: 'Text remains available'}, {id: 'plain', signal, port: port(signal).io})
+  assert.equal((final.content as {text: string}).text, 'Reply 2: Text remains available')
+})
+
+test('explicit configuration survives process-local native settings; changed declarations refuse before inference', linux, async t => {
+  const f = await fixture(t), binding = f.resource.sessionBinding, signal = new AbortController().signal
+  assert.ok('tool' in binding)
+  await writeFile(join(f.home, 'transient-config'), '')
+  const run = async (args: Json, id: string) => (await binding.tool.execute(args, {id, signal, port: port(signal).io})).content as {
+    settings: ConversationSettings; configuration: SessionConfiguration; status: string}
+  const initial = await run({operation: 'inspect'}, 'initial')
+  const selected = await run({operation: 'configure', session: 'initial', revision: initial.settings.revision, id: 'engine', value: 'careful'}, 'select')
+  const chosen = await run({operation: 'configure', session: 'initial', revision: selected.settings.revision, configuration: selected.configuration,
+    id: 'focus', value: true}, 'focus')
+  const final = await run({operation: 'prompt', session: 'initial', configuration: chosen.configuration, content: 'Use my selection'}, 'send')
+  assert.equal(final.status, 'completed')
+  const prompted = (await f.trace()).filter(item => item.type === 'prompt')
+  assert.equal(prompted.length, 1)
+  assert.deepEqual(prompted[0].settings.map((item: {currentValue: Json}) => item.currentValue), ['careful', true])
+  const wrong = chosen.configuration.map(item => ({...item, declaration: 'sha256:' + '0'.repeat(64)}))
+  const refused = await run({operation: 'prompt', session: 'initial', configuration: wrong, content: 'Do not send under a different declaration'}, 'refuse')
+  assert.equal(refused.status, 'refused')
+  assert.equal((await f.trace()).filter(item => item.type === 'prompt').length, 1)
+})
+
+test('session content validates exact envelopes, MIME, HTTPS references and finite aggregate input before dispatch', () => {
+  for (const content of ['', {parts: []}, {parts: [{mediaType: 'image/png', raw: 'not canonical'}]},
+    {parts: [{mediaType: 'text/plain', url: 'file:///private'}]}, {parts: [{mediaType: 'text/plain', url: 'https://user:secret@example.test'}]},
+    {parts: [{mediaType: 'application/pdf', raw: Buffer.alloc(3 * 1048576 + 1).toString('base64')}]}, 'x'.repeat(65537)])
+    assert.throws(() => readSessionOperation({operation: 'prompt', content}))
+  assert.throws(() => sessionPrompt({parts: [{text: 'Never dispatch alone'}, {mediaType: 'image/png', raw: 'YWJj'}]}, {}), /Nothing was sent/)
+  assert.deepEqual(sessionPrompt({parts: [{mediaType: 'text/plain', url: 'https://example.test'}]}, {}),
+    [{type: 'resource_link', uri: 'https://example.test', name: 'Attachment', mimeType: 'text/plain'}])
+})
+
+test('ACP v1 modes are a declared fallback; an explicit empty config list takes precedence', linux, async t => {
+  const f = await fixture(t), binding = f.resource.sessionBinding, signal = new AbortController().signal
+  assert.ok('tool' in binding)
+  await writeFile(join(f.home, 'modes-only'), '')
+  const run = async (args: Json, id: string) => (await binding.tool.execute(args, {id, signal, port: port(signal).io})).content as {
+    settings: ConversationSettings; configuration: SessionConfiguration; status: string}
+  const initial = await run({operation: 'inspect'}, 'mode-inspect')
+  assert.deepEqual(initial.settings.options.map(option => option.id), ['mode'])
+  const chosen = await run({operation: 'configure', session: 'mode-inspect', revision: initial.settings.revision, id: 'mode', value: 'careful'}, 'choose-mode')
+  assert.equal(chosen.settings.options[0]!.value, 'careful')
+  await run({operation: 'prompt', session: 'mode-inspect', configuration: chosen.configuration, content: 'Use the selected mode'}, 'mode-prompt')
+  assert.equal((await f.trace()).find(item => item.type === 'prompt').settings[0].currentValue, 'careful')
+  await writeFile(join(f.home, 'empty-config'), '')
+  const empty = await run({operation: 'inspect', session: 'mode-inspect'}, 'empty')
+  assert.deepEqual(empty.settings.options, [])
+  const refused = await run({operation: 'configure', session: 'mode-inspect', revision: empty.settings.revision, id: 'mode', value: 'fast'}, 'no-mode')
+  assert.equal(refused.status, 'refused')
+  assert.equal((await f.trace()).filter(item => item.type === 'mode').length, 2)
+})
+
+test('the complete setter response replaces an interim native configuration notification', linux, async t => {
+  const f = await fixture(t), binding = f.resource.sessionBinding, signal = new AbortController().signal
+  assert.ok('tool' in binding)
+  await writeFile(join(f.home, 'interim-config'), '')
+  const first = (await binding.tool.execute({operation: 'inspect'}, {id: 'before', signal, port: port(signal).io})).content as {settings: ConversationSettings}
+  const changed = (await binding.tool.execute({operation: 'configure', session: 'before', revision: first.settings.revision, id: 'focus', value: true},
+    {id: 'after', signal, port: port(signal).io})).content as {settings: ConversationSettings}
+  assert.equal(changed.settings.options[1]!.value, true)
+})
+
+test('loss after applying a native setting keeps the original claim and never retries that mutation', linux, async t => {
+  const f = await fixture(t), binding = f.resource.sessionBinding, signal = new AbortController().signal
+  assert.ok('tool' in binding)
+  const first = (await binding.tool.execute({operation: 'inspect'}, {id: 'initial', signal, port: port(signal).io})).content as {settings: ConversationSettings}
+  await writeFile(join(f.home, 'lose-config'), '')
+  await assert.rejects(binding.tool.execute({operation: 'configure', session: 'initial', revision: first.settings.revision, id: 'focus', value: true},
+    {id: 'uncertain-change', signal, port: port(signal).io}), /continuity/)
+  const restored = f.open(new State(f.history)).sessionBinding
+  assert.ok('tool' in restored)
+  await assert.rejects(restored.tool.execute({operation: 'inspect', session: 'initial'}, {id: 'cannot-reopen', signal, port: port(signal).io}), /continuity/)
+  assert.equal((await f.trace()).filter(item => item.type === 'configure').length, 1)
+  assert.equal((await f.trace()).filter(item => item.type === 'prompt').length, 0)
+  assert.equal(((await f.state.get('sessions', 'initial')).value as {pending: string}).pending, 'uncertain-change')
+})
+
+test('only exact predecessor component selections migrate, without changing configuration or permission ceilings', linux, async t => {
+  const f = await fixture(t), state = f.state
+  const old = [ACPComponent, HarnessComponent].map(type => ({...type.package, revision: '1', capabilities: ['{id}.prompt']}))
+  assert.deepEqual(old.map(componentMeaning), ['sha256:be1f26f68edf5461226b7ca9f3eb956112b936527ede43e5c246206758ca7299',
+    'sha256:0816e5b221d37c15a1fd0173c7b28955650a1c497c1f11534057f6ece839761d'])
+  const before = new ComponentManager(state, old), ceiling = new MachinePermissions(state)
+  await ceiling.initialize(['native.prompt'])
+  // Stored selections are schema-validated; a disabled installation still keeps
+  // its full declaration and may not gain a new selection or grant implicitly.
+  for (const pkg of old) await before.select(pkg.id, 0, {package: pkg.id, revision: '1', enabled: pkg.id === 'acp', trusted: pkg.id === 'acp', dependencies: {computer: 'original-computer'},
+    configuration: {...f.configuration, ...(pkg.id === 'harness' ? {location: {kind: 'local'}, bridge: 'original-bridge'} : {})}})
+  const altered = {...old[0]!, capabilities: ['{id}.prompt', '{id}.different']}
+  await new ComponentManager(state, [altered]).select('custom', 0, {package: 'acp', revision: '1', enabled: false, dependencies: {computer: 'original-computer'}, configuration: f.configuration})
+  const original = await before.list(), permissions = await ceiling.read()
+  const next = new ComponentManager(state, [ACPComponent.package, HarnessComponent.package])
+  await migrateComponentSelections(next, false, [], false)
+  const migrated = await next.list()
+  assert.deepEqual(migrated.filter(item => item.id !== 'custom').map(item => item.selection?.package.revision), ['2', '2'])
+  assert.equal(migrated.find(item => item.id === 'custom')?.selection?.package.revision, '1')
+  assert.deepEqual(migrated.map(item => item.selection?.enabled), original.map(item => item.selection?.enabled))
+  assert.deepEqual(migrated.map(item => item.selection?.dependencies), original.map(item => item.selection?.dependencies))
+  assert.deepEqual(migrated.map(item => item.selection?.trusted), original.map(item => item.selection?.trusted))
+  assert.deepEqual(migrated.map(item => item.selection?.configuration), original.map(item => item.selection?.configuration))
+  assert.deepEqual(await ceiling.read(), permissions)
+  await migrateComponentSelections(next, false, [], false)
+  assert.deepEqual(await next.list(), migrated)
+})
 
 test('ACP text uses exact native continuity, inert loaded history and selective environment across process reopen', linux, async t => {
   const f = await fixture(t), signal = new AbortController().signal, one = port(signal)
@@ -168,20 +344,20 @@ test('competing continuation cannot overlap the original native claim; cancellat
   assert.equal((await f.trace()).filter(event => event.type === 'cancel').length, 1)
 })
 
-test('the shipped ACP conversation uses actual Control, UI permission actions and retained Agents across restart', linux, async t => {
+for (const contract of ['text predecessor', 'session'] as const) test(`ACP ${contract} conversation uses actual Control, UI permission actions and retained Agents across restart`, linux, async t => {
   const f = await fixture(t), code = new JavaScript(), runs: Promise<unknown>[] = []
-  const permissions = ['acp.prompt', 'read_call', 'send_call', 'cancel_call', 'request_user_input']
+  const permissions = [contract === 'session' ? 'acp.session' : 'acp.prompt', 'read_call', 'send_call', 'cancel_call', 'request_user_input']
   let store = new MemoryStore(), ui!: UIHost, resource!: ACPResource
   const open = () => compose(store, machine => {
     resource = f.open({get: (collection, key) => machine.state!.get('acp-' + collection, key),
       set: (collection, key, version, value, signal) => machine.state!.set('acp-' + collection, key, version, value, signal),
       keys: (collection, ...args) => machine.state!.keys('acp-' + collection, ...args)})
     ui = new UIHost(machine, clock)
-    return [resource.binding, ...new Communication(machine, clock, permissions).bindings, ...ui.bindings, ...instanceTools(machine, ui.instanceScope)]
+    return [resource.binding, resource.sessionBinding, ...new Communication(machine, clock, permissions).bindings, ...ui.bindings, ...instanceTools(machine, ui.instanceScope)]
   }, 4, {clock, load: compositionLoader(new ModelCatalog([]), permissions, code)})
   let machine = await open()
   t.after(async () => {await resource.close(); await machine.close(); await Promise.allSettled(runs); await ui.close(); await code.close()})
-  const source = await readFile(new URL('../bundles/acp/conversation.md', import.meta.url), 'utf8')
+  const source = await readFile(new URL(contract === 'session' ? '../bundles/acp/conversation.md' : './fixtures/acp-text-conversation.md', import.meta.url), 'utf8')
   const bundle = packageBundle(buildComposition([{path: 'conversation.md', content: source}], 'conversation', [], permissions),
     {name: 'test/acp-conversation', version: '1'}, {conversation: {title: 'Harness', description: 'Controlled ACP conversation', entry: 'conversation'}})
   const root = await machine.prepare(bundle, permissions)

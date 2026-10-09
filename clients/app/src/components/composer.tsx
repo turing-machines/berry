@@ -6,6 +6,8 @@ import { useTheme } from '../theme.tsx'
 import { Button } from './button.tsx'
 import { ComposerStrip } from './attachments.tsx'
 import {Details} from './collection.tsx'
+import {SessionSettings} from './conversation-settings.tsx'
+import {modality} from '../../../../machine/ports/content.ts'
 
 export function Composer({ conversation, state, environment, onHeight }: {
   conversation: Conversation; state: Snapshot; environment: Environment; onHeight(height: number): void
@@ -21,8 +23,12 @@ export function Composer({ conversation, state, environment, onHeight }: {
   const prefix = /^\/([^\s]*)$/u.exec(state.draft.text)?.[1]
   const commands = editable && !conversation.hasNewer && prefix !== undefined
     ? (state.commands ?? []).filter(command => command.name.toLowerCase().startsWith(prefix.toLowerCase())).slice(0, 8) : []
+  const unsupported = state.settings?.revision && state.draft.attachments.some(part => {
+    const kind = modality(part)
+    return !state.settings!.attachments.includes('url' in part ? 'link' : kind === 'image' || kind === 'audio' ? kind : 'file')
+  })
   const canSend = editable && state.status === 'connected' && agent?.conversation && agent.available
-    && (!('acceptsInput' in agent) || agent.acceptsInput) && !picking && !state.pending && !state.sending && (!!state.draft.text.trim() || !!state.draft.attachments.length)
+    && (!('acceptsInput' in agent) || agent.acceptsInput) && !unsupported && !picking && !state.pending && !state.sending && (!!state.draft.text.trim() || !!state.draft.attachments.length)
   const attach = async () => {
     if (pickingRef.current) return
     pickingRef.current = true; setPicking(true); setError('')
@@ -53,6 +59,7 @@ export function Composer({ conversation, state, environment, onHeight }: {
       </ScrollView>}
       <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 6 }}>
         {picking ? <ActivityIndicator color={color.secondary} style={{ width: 44, height: 44 }} /> : <Button label="Attach files" icon="add" compact onPress={() => { void attach() }} disabled={!editable} />}
+        <SessionSettings conversation={conversation} state={state} />
         <TextInput ref={input} accessibilityLabel="Message" editable={editable} multiline value={state.draft.text}
           onChangeText={text => { void conversation.edit({ ...state.draft, text }) }}
           onKeyPress={event => {
@@ -65,6 +72,7 @@ export function Composer({ conversation, state, environment, onHeight }: {
         {(!busy || !!state.draft.text.trim() || !!state.draft.attachments.length) && <Button label="Send" icon="arrow-up" compact primary disabled={!canSend} onPress={() => { void conversation.send() }} />}
       </View>
       {!!state.draft.attachments.length && <Text style={{ color: color.muted, fontSize: 13, paddingHorizontal: 8 }}>Up to 3 MiB of attachments. Model support depends on your machine.</Text>}
+      {!!unsupported && <Text accessibilityRole="alert" style={{color: color.danger, fontSize: 13, paddingHorizontal: 8}}>This agent does not accept one of these attachment types. Remove it before sending.</Text>}
       {!!agent?.reason && <View style={{paddingHorizontal: 8, gap: 2}}>
         <Text style={{color: color.secondary, fontSize: 13}}>{!agent.available
           ? 'This conversation is saved, but its original setup is unavailable. You can still read your history.'

@@ -1,26 +1,63 @@
-# ACP local text integration
+# ACP native session integration
 
 `berry/acp@1` is an optional configured component, not a default installation.
 `berry/acp-conversation@1` supplies an ordinary deterministic code Conversation.
-It uses the existing `acp.prompt`, `read_call`, `send_call`, `cancel_call` and
+It uses `acp.session`, `read_call`, `send_call`, `cancel_call` and
 `request_user_input` grants. The bundled composition selects installation `acp`;
 another installation needs an explicitly captured composition with its exact
 binding name, not an alias or a vendor branch in the shared client.
 
-This is a bounded text integration. `berry/harness@1` adds reviewed adoption of
+This is a bounded ACP v1 integration. `berry/harness@1` adds reviewed adoption of
 installed runtimes through the ordinary Agents screen. The native account remains
 owned by that runtime; Berry neither imports its login nor supplies ambient API
-keys. Attachment transport, real OpenCode/Gemini qualification and same-session
-terminal presentation remain separate H2/H3 gates.
+keys. Real OpenCode/Gemini qualification, filesystem/terminal callbacks,
+elicitation, authentication UI and same-session terminal presentation remain
+separate H2/H3 gates.
 
 The shipped conversation now projects retained text chunks, plans, tool reports,
 before/after file content and available slash commands into the common client.
 This is protocol-driven presentation, independent of native runtime brands.
-The ACP operation and its accepted identity are unchanged by that projection.
-Existing captured conversations retain their original composition; new bundle
-content is selected through normal installation/update semantics. Full session
-configuration, attachments, client callbacks and native authentication UI are
-not implied by the richer output. See the [conversation contract](../../bundles/acp/README.md).
+Revision 2 adds a distinct `.session` operation to the same Resource. The
+original `.prompt` definition, version, Port, session contract and bounds remain
+exact. The bounded predecessor package-selection migration retains configuration,
+dependencies and enabled state and adds no grants. Captured conversations keep
+their original composition; new bundle content is selected through normal
+installation/update semantics. See the [conversation contract](../../bundles/acp/README.md).
+
+## Declared settings and content
+
+`inspect`, `configure` and `prompt` share the existing finite native connection
+owner. Inspect performs no inference. Config options take precedence over the v1
+`modes` fallback, including an explicit empty list. Boolean support is negotiated;
+choice IDs, ordering and grouped labels come from the peer. Current values outside
+the selectable list stay readable without inventing a selectable entry.
+Configuration revision and declaration fingerprints are scoped to the Berry
+association. A stale choice refuses without sending a prompt. Successful setters
+return the complete observed state, including dependent options.
+
+Native selectors need not persist across process openings. The caller may pass
+the returned `configuration` as explicit input to its next operation. The owning
+Resource validates each original option declaration, applies differing values in
+declared order, retains native responses and checks all requested values again
+before inference. The bundle carries this input in ordinary retained code
+continuation, like other composition settings. It is not a second native-state
+store or replay of an uncertain call. If later validation refuses after earlier
+confirmed settings, those changes remain recorded; no prompt is sent.
+
+ACP session/new alone does not attest that a transcript can be loaded after the
+process exits. Before the first prompt, metadata-only openings are disposable
+after confirmed cleanup; the original native IDs and results remain in History.
+Once any prompt is dispatched, its exact native association cannot be replaced.
+Loss during setup, configuration or prompt leaves the existing claim unresolved.
+
+The complete canonical text/parts input is validated before configuration or
+prompt dispatch. Images/audio require their advertised capability; other binary
+files require embeddedContext. HTTPS references use resource_link without local
+fetching or path translation. Embedded bytes use content-addressed URNs, not
+invented native filenames. Transport support does not certify model understanding.
+The shared client uses only generic `conversation.settings` and recorded
+`conversation.configure` inputs; its outbox preserves the draft and original
+message identity. Controls wait for confirmed output, never optimistic values.
 
 ## Ownership and explicit configuration
 
@@ -50,8 +87,8 @@ selection, not filesystem isolation or a guarantee about native subprocesses.
 
 ## Continuity and uncertainty
 
-One admitted prompt opens one finite owned process, negotiates ACP v1, creates
-or loads the exact native session and sends one text prompt. Explicit load or
+One admitted operation opens one finite owned process and negotiates ACP v1.
+A prompt creates or loads its exact native session and sends one prompt. Explicit load or
 resume support is required. Optional method support is never inferred from a
 runtime name. Idle conversations hold no process or Tool slot.
 
@@ -113,7 +150,8 @@ Its question includes the complete bounded native tool-call description; an
 operation too large for that UI is refused, not truncated into misleading consent.
 While waiting, at most eight ordinary user messages are deferred in the existing
 code continuation. An unknown turn blocks further native prompts in this
-conversation. Attachments are explicitly refused without sending a text fallback.
+conversation. The predecessor text operation still refuses attachments. The
+session operation gates them on the peer's prompt capabilities.
 
 There are at most four active turns per resource, one active turn per native
 association, one pending permission and 16 permissions per turn. Other limits:
@@ -123,6 +161,16 @@ two-second IO/admission waits and 1 MiB collected reply text. Storage pressure
 closes the original connection; late admission remains original History evidence.
 The composition needs ordinary concurrency for ACP, read/writes and UI actions;
 the integration witness uses four Tool slots. It creates no separate scheduler.
+
+Those are the unchanged predecessor text bounds. The new session operation
+accepts at most 32 parts, 64 KiB text and 3 MiB binary input. It permits 6 MiB
+protocol frames, 16 MiB total observed output, 8 MiB process retention and event
+content, and a 12 MiB call Port. All count, queue, deadline, permission and reply
+limits above still apply. Larger outgoing JSON lines cross bounded exclusive
+stdin writes with one two-second deadline; native/cross-host Computer envelope
+limits are unchanged. Loading a native history that exceeds this finite profile
+still refuses; this is not unbounded native transcript loading. Controls allow
+32 options and 128 values per selector. Full native metadata remains evidence.
 
 ## Passive discovery
 

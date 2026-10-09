@@ -129,15 +129,15 @@ export class HarnessDiscovery implements HostChannel {
       bridge: bridgeIdentity(profile), location: source instanceof HostExecutableSource ? source.endpoint : {kind: 'local'}}
     const componentWrite = await this.#components.selectionWrite(component, previous.version, {package: HarnessComponent.package.id,
       revision: HarnessComponent.package.revision, enabled: true, configuration: config, dependencies: {computer}})
-    const permissions = [component + '.prompt', ...communication]
+    const permissions = [component + '.session', ...communication]
     const permissionWrite = this.#authority.selectionWrite(ceiling.version, [...new Set([...ceiling.permissions, ...permissions])])
-    const bytes = await buildFile(distribution.manifest('berry/acp-conversation@1')!, ['acp.prompt', ...communication], signal)
+    const bytes = await buildFile(distribution.manifest('berry/acp-conversation@1')!, ['acp.session', ...communication], signal)
     const {memory, root} = importBundle(bytes), packaged = readPackage(memory.get(root))
     const bundle = packageBundle(exportBundle(memory, packaged.content.$ref), {name: 'berry/harness-' + profile.id, version: '1'},
       {conversation: {title: profile.title, description: profile.title + ' on ' + source.location.label + '. Uses its existing native account and workspace.', entry: 'conversation'}})
     const content = await machine.admit(bundle)
     const request = {id: installation, version: selected?.version ?? 0, root: content, permissions,
-      connections: {'acp.prompt': component + '.prompt'}}
+      connections: {'acp.session': component + '.session'}}
     related.push(componentWrite, permissionWrite)
     const evidence = {candidate: id, runtime: runtimeReview, configuration: config, related, request}
     if (conditions.some(condition => machine.state!.version(condition.namespace) !== condition.version))

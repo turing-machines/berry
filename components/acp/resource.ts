@@ -12,6 +12,7 @@ import type {CommandComputer} from '../computer/contract.ts'
 import {isObject, hasKeys} from '../../utils/object.ts'
 import {verifyACPRuntime, type ACPConfiguration} from './configuration.ts'
 import {ACPTransport} from './transport.ts'
+import {readSessionOperation, sessionConfiguration, sessionInputBytes, sessionPrompt, sessionSettings, type SessionMetadata, type SessionOperation} from './session.ts'
 
 const inherited = ['PATH', 'LANG', 'LC_ALL', 'SystemRoot', 'TEMP', 'TMP', 'PATHEXT']
 const cancelled: RequestPermissionResponse = {outcome: {outcome: 'cancelled'}}
@@ -24,7 +25,7 @@ export type ACPExecution = Readonly<{
   identity: string
   home(path: string, signal: AbortSignal): Promise<string>
   verify(configuration: ACPConfiguration, signal: AbortSignal): Promise<void>
-  launch(configuration: ACPConfiguration, cwd: string, signal: AbortSignal): Promise<Readonly<{launch: Launch; environment: Environment}>>
+  launch(configuration: ACPConfiguration, cwd: string, signal: AbortSignal, limits?: Readonly<{inputBytes: number; bytes: number}>): Promise<Readonly<{launch: Launch; environment: Environment}>>
 }>
 
 function acceptsComputer(resource: ProcessResource): resource is ACPComputer {
@@ -65,13 +66,32 @@ export class ACPResource extends Resource {
       tool: {definition: {name, description: 'Send one text turn to the explicitly configured native ACP harness. Omit session only for a new native session. Continue using the Berry session returned by this Tool, never an arbitrary native ID. Read original events and answer acp.permission through this call Port. Loss leaves effects unknown and blocks that session; no prompt is retried. The harness uses its own profile and host-account access, not an OS sandbox.',
         input: {type: 'object', properties: {text: {type: 'string'}, session: {type: 'string'}}, required: ['text'], additionalProperties: false}},
       execute: (args, call) => this.#execute(args, call),
-      recover: async (_args, call) => {
-        // A surviving owner may be stopped, never asked to repeat its prompt.
-        const process = await this.#computer.attach(call.id)
-        await process.stop(); await process.done
-        if (process.cleanupFailure) throw new Error('ACP recovery cleanup is unconfirmed')
-        return undefined
-      }}}
+      recover: (_args, call) => this.#recover(call.id)}}
+  }
+  get sessionBinding(): Binding {
+    const name = this.component + '.session'
+    const configuration = {type: 'array' as const, maxItems: 32, items: {type: 'object' as const, properties: {id: {type: 'string' as const},
+      value: {oneOf: [{type: 'string' as const}, {type: 'boolean' as const}]}, declaration: {type: 'string' as const}}, required: ['id', 'value', 'declaration'], additionalProperties: false}}
+    return {id: name, version: address({implementation: 'acp-session-v1-sdk-1.7.0', resource: this.identity, computer: this.#computer.version}),
+      port: {input: true, output: true, limits: {messages: 1024, bytes: 12 * 1048576, pending: 32}},
+      tool: {definition: {name,
+        description: 'Inspect, configure or prompt the explicitly selected ACP session. Inspect opens or loads native metadata without inference. Configure requires the exact returned revision and a declared choice. Pass the returned configuration into subsequent operations to request the same settings even when the native process does not persist them; changed declarations refuse before inference. Prompt accepts Berry text or content parts; unsupported attachments refuse the whole prompt. Continue only with the returned Berry session. Read original events and answer acp.permission through this Port. Unknown effects block continuation and are never retried. The native harness uses its own host profile, not an OS sandbox.',
+        input: {oneOf: [
+          {type: 'object', properties: {operation: {const: 'inspect'}, session: {type: 'string'}}, required: ['operation'], additionalProperties: false},
+          {type: 'object', properties: {operation: {const: 'prompt'}, session: {type: 'string'}, content: {}, configuration}, required: ['operation', 'content'], additionalProperties: false},
+          {type: 'object', properties: {operation: {const: 'configure'}, session: {type: 'string'}, revision: {type: 'string'}, id: {type: 'string'}, value: {oneOf: [{type: 'string'}, {type: 'boolean'}]}, configuration},
+            required: ['operation', 'session', 'revision', 'id', 'value'], additionalProperties: false},
+        ]}}, execute: (args, call) => {
+          const request = readSessionOperation(args)
+          return this.#use('', request.session, call, request)
+        }, recover: (_args, call) => this.#recover(call.id)}}
+  }
+  async #recover(id: string): Promise<undefined> {
+    // A surviving owner may be stopped, never asked to repeat its operation.
+    const process = await this.#computer.attach(id)
+    await process.stop(); await process.done
+    if (process.cleanupFailure) throw new Error('ACP recovery cleanup is unconfirmed')
+    return undefined
   }
   async close(): Promise<void> {
     this.#lifetime.abort()
@@ -82,17 +102,27 @@ export class ACPResource extends Resource {
     if (!isObject(args) || !hasKeys(args, ['text'], ['session']) || typeof args.text !== 'string' || !args.text.trim()
       || Buffer.byteLength(args.text) > 65536 || (args.session !== undefined && (typeof args.session !== 'string' || !/^[a-zA-Z0-9_.:/-]{1,256}$/.test(args.session))))
       return Promise.reject(new Error('ACP requires nonempty text up to 64 KiB and an optional exact Berry session ID'))
+    return this.#use(args.text, args.session as string | undefined, call)
+  }
+  #use(text: string, previous: string | undefined, call: Parameters<Tool['execute']>[1], request?: SessionOperation): Promise<ToolResult> {
     this.#lifetime.signal.throwIfAborted()
     if (!call.port || this.#uses.size >= 4 || this.#uses.has(call.id)) return Promise.reject(new Error('ACP requires a duplex call Port and an available turn slot'))
-    const work = this.#turn(args.text, args.session as string | undefined, call, call.port)
+    const work = this.#turn(text, previous, call, call.port, request)
     this.#uses.set(call.id, work)
     void work.finally(() => this.#uses.delete(call.id)).catch(() => {})
     return work
   }
-  async #turn(text: string, previous: string | undefined, call: Parameters<Tool['execute']>[1], port: Port): Promise<ToolResult> {
+  async #turn(text: string, previous: string | undefined, call: Parameters<Tool['execute']>[1], port: Port, request?: SessionOperation): Promise<ToolResult> {
     const config = this.#configuration, session = previous ?? call.id
+    const implementation = request ? this.sessionBinding.version : this.version
+    let metadata: SessionMetadata = {}
+    let modeUpdates = 0
+    const retainMetadata = (response: SessionMetadata) => {
+      metadata = {...metadata, ...(response.configOptions != null ? {configOptions: response.configOptions} : {}), ...(response.modes ? {modes: response.modes} : {})}
+    }
     const signal = AbortSignal.any([call.signal, this.#lifetime.signal, AbortSignal.timeout(config.seconds * 1000)])
     let connection: ClientConnection | undefined, transport: ACPTransport | undefined, native: string | undefined
+    let created = false, prompted = false
     let phase: 'setup' | 'history' | 'turn' | 'finished' = 'setup'
     let opening = false, openingSession: string | undefined
     let tail = Promise.resolve(), queued = 0, count = 0, bytes = 0, answer = '', permission = false, permissionNumber = 0
@@ -101,7 +131,7 @@ export class ACPResource extends Resource {
     const stop = (reason: string) => {failed = true; failureReason ||= reason; connection?.close(new Error('ACP connection refused or incomplete'))}
     const emit = (content: Json): Promise<void> => {
       bytes += Buffer.byteLength(encode(content))
-      if (++count > 512 || ++queued > 32 || bytes > 2 * 1048576) {stop('event allowance exceeded'); return Promise.reject(new Error('ACP event allowance exceeded'))}
+      if (++count > 512 || ++queued > 32 || bytes > (request ? 8 : 2) * 1048576) {stop('event allowance exceeded'); return Promise.reject(new Error('ACP event allowance exceeded'))}
       const id = 'acp-' + count
       const pending = tail.then(async () => {
         let timer: ReturnType<typeof setTimeout> | undefined
@@ -133,13 +163,13 @@ export class ACPResource extends Resource {
       let association: Association
       if (previous) {
         const value = observed.value
-        if (!isObject(value) || !hasKeys(value, ['implementation', 'native', 'pending']) || value.implementation !== this.version
-          || typeof value.native !== 'string' || !value.native || value.pending !== null)
+        if (!isObject(value) || !hasKeys(value, ['implementation', 'native', 'pending']) || value.implementation !== implementation
+          || !(typeof value.native === 'string' && value.native || request && value.native === null) || value.pending !== null)
           throw new Error('ACP continuation is unavailable or its prior native operation is unconfirmed')
-        association = {implementation: this.version, native: value.native, pending: call.id}
+        association = {implementation, native: value.native as string | null, pending: call.id}
       } else {
         if (observed.version) throw new Error('ACP original opening already has a retained claim')
-        association = {implementation: this.version, native: null, pending: call.id}
+        association = {implementation, native: null, pending: call.id}
       }
       // Claim before launch/load. A lost acknowledgement leaves the exact claim
       // unresolved; no different call may enter this native session after restart.
@@ -147,12 +177,14 @@ export class ACPResource extends Resource {
       operation = 'verify runtime'
       if (this.#execution) await this.#execution.verify(config, signal)
       else await verifyACPRuntime(config, this.#workspace, signal)
-      const selected = this.#execution ? await this.#execution.launch(config, cwd, signal) : {launch: {command: config.runtime.candidate.path,
-        args: config.runtime.candidate.args, cwd, timeout: config.seconds * 1000, bytes: 1048576, inputBytes: 1048576,
+      const inputBytes = request ? sessionInputBytes : 1048576
+      const processBytes = (request ? 8 : 1) * 1048576
+      const selected = this.#execution ? await this.#execution.launch(config, cwd, signal, {inputBytes, bytes: processBytes}) : {launch: {command: config.runtime.candidate.path,
+        args: config.runtime.candidate.args, cwd, timeout: config.seconds * 1000, bytes: processBytes, inputBytes,
         inheritEnvironment: inherited}, environment: [{name: 'HOME', value: config.home}, {name: 'USERPROFILE', value: config.home}]}
       operation = 'open native process'
       const process = await this.#computer.own(call.id, selected.launch, selected.environment, signal)
-      transport = new ACPTransport(process, this.#lifetime.signal)
+      transport = new ACPTransport(process, this.#lifetime.signal, request ? {frameBytes: sessionInputBytes, outputBytes: sessionInputBytes, totalBytes: 16 * 1048576} : undefined)
       const app = client({name: 'Berry'})
         .onNotification('session/update', async ({params}) => {
           // Some agents advertise commands during session/new, before its reply.
@@ -162,6 +194,11 @@ export class ACPResource extends Resource {
             openingSession = params.sessionId
           } else if (!native || params.sessionId !== native || phase === 'finished') {stop('notification outside its session or turn'); return}
           const updatePhase = phase
+          if (request && params.update.sessionUpdate === 'config_option_update') metadata = {...metadata, configOptions: params.update.configOptions}
+          if (request && params.update.sessionUpdate === 'current_mode_update') {
+            modeUpdates++
+            if (metadata.modes) metadata = {...metadata, modes: {...metadata.modes, currentModeId: params.update.currentModeId}}
+          }
           await emit({type: 'acp.update', phase: updatePhase, native: immutable(params) as Json})
           if (updatePhase === 'turn' && params.update.sessionUpdate === 'agent_message_chunk' && params.update.content.type === 'text') {
             answer += params.update.content.text
@@ -202,22 +239,31 @@ export class ACPResource extends Resource {
       if (signal.aborted) {stop('opening cancelled'); signal.throwIfAborted()}
       operation = 'initialize protocol'
       const initialized = await connection.agent.request('initialize', {protocolVersion: PROTOCOL_VERSION,
-        clientInfo: {name: 'Berry', version: '1'}, clientCapabilities: {}})
+        clientInfo: {name: 'Berry', version: '1'}, clientCapabilities: request ? {session: {configOptions: {boolean: {}}}} : {}})
       await emit({type: 'acp.initialized', native: immutable(initialized) as Json})
       if (initialized.protocolVersion !== PROTOCOL_VERSION || (!initialized.agentCapabilities?.loadSession && !initialized.agentCapabilities?.sessionCapabilities?.resume))
         throw new Error('ACP requires protocol v1 and explicit native load or resume support')
       if (association.native) {
         operation = 'restore native session'
         native = association.native; phase = 'history'
-        if (initialized.agentCapabilities?.sessionCapabilities?.resume)
-          await connection.agent.request('session/resume', {sessionId: native, cwd, mcpServers: []})
-        else await connection.agent.request('session/load', {sessionId: native, cwd, mcpServers: []})
+        const restored = initialized.agentCapabilities?.sessionCapabilities?.resume
+          ? await connection.agent.request('session/resume', {sessionId: native, cwd, mcpServers: []})
+          : await connection.agent.request('session/load', {sessionId: native, cwd, mcpServers: []})
+        if (request) {
+          retainMetadata(restored)
+          await emit({type: 'acp.restored', native: immutable(restored) as Json})
+        }
       } else {
         operation = 'create native session'
+        created = true
         opening = true
         const opened = await connection.agent.request('session/new', {cwd, mcpServers: []})
         if (!opened.sessionId || opened.sessionId.length > 512 || (openingSession && openingSession !== opened.sessionId)) throw new Error('ACP native session ID is invalid')
         native = opened.sessionId
+        if (request) {
+          retainMetadata(opened)
+          await emit({type: 'acp.opened', native: immutable(opened) as Json})
+        }
         opening = false
         association = {...association, native}
         held = await this.#state.set('sessions', session, held.version, association, signal)
@@ -226,22 +272,82 @@ export class ACPResource extends Resource {
       await emit({type: 'acp.session', session})
       signal.throwIfAborted()
       if (failed) throw new Error('ACP setup failed')
-      phase = 'turn'
-      operation = 'native prompt'
-      const result = await connection.agent.request('session/prompt', {sessionId: native, prompt: [{type: 'text', text}]})
+      let refusal: string | undefined
+      let result: Json = null
+      const capabilities = initialized.agentCapabilities ?? {}
+      const configure = async (id: string, value: string | boolean) => {
+        operation = 'configure native session'
+        if (metadata.configOptions != null) {
+          const changed = await connection!.agent.request('session/set_config_option', {sessionId: native!, configId: id,
+            ...(typeof value === 'boolean' ? {type: 'boolean', value} : {value})})
+          metadata = {...metadata, configOptions: changed.configOptions}
+          result = immutable(changed) as Json
+        } else {
+          const before = modeUpdates
+          result = immutable(await connection!.agent.request('session/set_mode', {sessionId: native!, modeId: value as string})) as Json
+          if (modeUpdates === before) metadata = {...metadata, modes: {...metadata.modes!, currentModeId: value as string}}
+        }
+        await emit({type: 'acp.configured', native: result})
+        signal.throwIfAborted()
+        if (failed) throw new Error('ACP configuration callbacks failed')
+      }
+      let prompt
+      if (!request || request.operation === 'prompt') {
+        try {prompt = request?.operation === 'prompt' ? sessionPrompt(request.content, capabilities) : [{type: 'text' as const, text}]}
+        catch (error) {refusal = error instanceof Error ? error.message : 'This input is unsupported. Nothing was sent.'}
+      }
+      if (request?.operation === 'configure' && request.configuration && request.revision !== address({session, configuration: request.configuration,
+        attachments: sessionSettings(session, metadata, capabilities).attachments}))
+        refusal = 'Session settings changed. Review the current choices and try again. The requested change was not applied.'
+      if (!refusal && request && 'configuration' in request && request.configuration) {
+        for (const desired of request.configuration) {
+          const declared = sessionConfiguration(metadata).find(item => item.id === desired.id)
+          const option = sessionSettings(session, metadata, capabilities).options.find(item => item.id === desired.id)
+          if (!declared || declared.declaration !== desired.declaration || !option
+            || (option.type === 'boolean' ? typeof desired.value !== 'boolean'
+              : desired.value !== option.value && !option.choices.some(choice => choice.value === desired.value))) {
+            refusal = 'Session options changed. Review the current settings before sending again. No prompt was sent.'; break
+          }
+          if (declared.value !== desired.value) await configure(desired.id, desired.value)
+        }
+        const observed = sessionConfiguration(metadata)
+        if (!refusal && request.configuration.some(desired => !observed.some(item => item.id === desired.id && item.value === desired.value && item.declaration === desired.declaration)))
+          refusal = 'The agent did not confirm all requested settings. Review the current settings. No prompt was sent.'
+      }
+      if (!refusal && prompt) {
+        phase = 'turn'
+        operation = 'native prompt'
+        prompted = true
+        result = immutable(await connection.agent.request('session/prompt', {sessionId: native, prompt})) as Json
+      } else if (!refusal && request?.operation === 'configure') {
+        const settings = sessionSettings(session, metadata, capabilities), option = settings.options.find(option => option.id === request.id)
+        if (request.revision !== settings.revision) refusal = 'Session settings changed. Review the current choices and try again. The requested change was not applied.'
+        else if (!option || (option.type === 'boolean' ? typeof request.value !== 'boolean' : !option.choices.some(choice => choice.value === request.value)))
+          refusal = 'This setting or value is no longer offered. The requested change was not applied.'
+        else await configure(request.id, request.value)
+      }
       await tail
       if (failed || permission) throw new Error('ACP final response arrived before the original callbacks completed')
       phase = 'finished'
       operation = 'retain native result'
-      await emit({type: 'acp.result', native: immutable(result) as Json})
+      await emit({type: 'acp.result', native: result})
+      const settings = request ? sessionSettings(session, metadata, capabilities) : undefined
+      if (settings) await emit({type: 'acp.settings', settings})
       connection.close()
       operation = 'close native process'
       await transport.close()
+      await tail
+      if (failed) throw new Error('ACP final observations were not accepted')
       // Native terminal response, output admission and cleanup are all observed
       // before releasing continuity. Failure of any one keeps the claim pending.
       operation = 'release native session claim'
-      await this.#state.set('sessions', session, held.version, {...association, pending: null})
-      return {isError: false, content: {session, text: answer, result: immutable(result) as Json}}
+      // ACP new does not guarantee a resumable transcript before the first
+      // prompt. Metadata-only openings are disposable after confirmed cleanup;
+      // their exact native observations remain in History. Once prompted, the
+      // association is never substituted, even if a later native load fails.
+      await this.#state.set('sessions', session, held.version, {...association, ...(request && created && !prompted ? {native: null} : {}), pending: null})
+      return {isError: false, content: {session, text: answer, result,
+        ...(request ? {status: refusal ? 'refused' : 'completed', ...(refusal ? {message: refusal} : {}), settings: settings!, configuration: sessionConfiguration(metadata)} : {})}}
     } catch (error) {
       // Preserve the failing boundary and protocol code without SDK messages,
       // bodies or native credentials. Diagnosis does not release continuity.
