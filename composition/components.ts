@@ -472,7 +472,10 @@ export class HostComponents implements MachineComponents {
       add([{id: 'list_secrets', version: secrets.version, tool: secrets.tool}])
       const ui = new UIHost(machine, this.#clock, this.#renderers)
       held.owners.push(ui)
-      add(ui.bindings)
+      // The live UI owner publishes its current catalog, including operations
+      // introduced after this machine's retained initialization. Availability
+      // grants nothing; explicit permission review still owns new access.
+      bindings.push(...ui.bindings)
       held.channels.push(ui.resource)
       add(instanceTools(machine, ui?.instanceScope))
       const drivers = contributions.flatMap(({value}) => value.drivers ?? [])

@@ -221,6 +221,8 @@ export default async function run(session: DesktopSession, input: {title: string
   await session.evidence.json('cancel-continuation', {instance: await current(), continuedText, callsBeforeContinuation})
   const account = await session.api.resource('account', session.signal) as {phase: string}
   await session.page.reload()
+  await allAgents(session.page)
+  await session.page.getByTestId('agent-' + agent.id).getByRole('button', {name: 'Open ' + input.title, exact: true}).click()
   await session.page.getByRole('textbox', {name: 'Message', exact: true}).waitFor()
   await session.evidence.json('conversation-feed', await inspectConversationFeed(session.page, await session.historyRecords(instance)))
   await session.evidence.json('result', {fileWork: true, continued: true, attachmentChecked: true, attachmentAccepted, cancelled: true, lateEffectAbsent: true, uncertainContinuationRefused: true, accountRetained: account.phase === 'connected'})

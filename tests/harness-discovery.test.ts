@@ -24,14 +24,14 @@ import type {SurfaceReference} from '../machine/ui/content.ts'
 
 const linux = {skip: process.platform !== 'linux'}, clock = new SystemClock()
 const signal = () => AbortSignal.timeout(20000)
-async function fixture(t: TestContext, initial: Store = new MemoryStore()) {
+async function fixture(t: TestContext, initial: Store = new MemoryStore(), omittedCapabilities: readonly string[] = []) {
   const root = await mkdtemp(join(tmpdir(), 'berry-harness-')), workspace = join(root, 'workspace'), home = join(root, 'home'), bin = join(home, '.local', 'bin')
   await mkdir(workspace); await mkdir(bin, {recursive: true})
   const command = join(bin, 'opencode'), state = join(root, 'machine.sqlite')
   await writeFile(command, '#!' + process.execPath + '\n' + await readFile(new URL('./fixtures/acp-peer.mjs', import.meta.url), 'utf8'), {mode: 0o700})
   const declaration = join(root, 'assembly.yaml')
   const desktop = parse(await readFile(new URL('../assemblies/assistant.yaml', import.meta.url), 'utf8')) as {capabilities: string[]}
-  await writeFile(declaration, 'packages: [{package: berry/local-computer@2}]\ncapabilities: ' + JSON.stringify(desktop.capabilities) + '\nentry: null\npermissions: []\nlimits: {calls: 256, steps: 2048, concurrency: 4, timeout: 60000}\n')
+  await writeFile(declaration, 'packages: [{package: berry/local-computer@2}]\ncapabilities: ' + JSON.stringify(desktop.capabilities.filter(id => !omittedCapabilities.includes(id))) + '\nentry: null\npermissions: []\nlimits: {calls: 256, steps: 2048, concurrency: 4, timeout: 60000}\n')
   const bytes = await buildAssembly(declaration), configuration = assemblyConfiguration(bytes)
   let store = initial
   const open = async () => {
@@ -120,6 +120,31 @@ test('discovery and review remain inert; Add atomically selects existing owners 
   assert.equal(new Agents(f.owner.machine, {limits: f.owner.assembly.limits}, clock).list().some(item => item.id === agent.id), false)
   assert.ok((await f.scan()).candidates.some(item => !item.installed), 'Removal does not reinstall a found executable')
   assert.equal((await f.trace()).filter(item => item.type === 'prompt').length, 2)
+})
+
+test('a retained machine can review and add a harness without new UI operations in its initial catalog or grants', linux, async t => {
+  const missing = ['request_user_interaction', 'submit_user_interaction', 'request_user_terminal']
+  const f = await fixture(t, new MemoryStore(), missing)
+  const source = await f.owner.machine.state!.get('machine.configuration', 'source')
+  const authority = await f.owner.authority.read()
+  const targets = f.owner.machine.targets.filter(target => !missing.includes(target.id))
+  await f.reopen()
+  const review = await f.review()
+  assert.deepEqual(await f.owner.authority.read(), authority, 'Review must not grant the advertised operations')
+  assert.deepEqual(await f.owner.machine.state!.get('machine.configuration', 'source'), source)
+  for (const id of ['request_user_interaction', 'request_user_terminal']) {
+    assert.ok(review.permissions.includes(id))
+    assert.ok(f.owner.machine.targets.some(target => target.id === id))
+  }
+  assert.deepEqual(await f.trace(), [], 'Review never launches the detected agent')
+  assert.equal(f.owner.machine.selections.length, 0)
+  for (const target of targets) assert.ok(f.owner.machine.targets.some(current => JSON.stringify(current) === JSON.stringify(target)), target.id)
+  const receipt = await f.add(review) as {agent: string}
+  await f.reopen()
+  const agent = new Agents(f.owner.machine, {limits: f.owner.assembly.limits}, clock).list().find(agent => agent.id === receipt.agent)
+  assert.equal(agent?.available, true, JSON.stringify(new Agents(f.owner.machine, {limits: f.owner.assembly.limits}, clock).pending()))
+  for (const id of ['request_user_interaction', 'request_user_terminal']) assert.ok((await f.owner.authority.read()).permissions.includes(id))
+  assert.deepEqual(await f.owner.machine.state!.get('machine.configuration', 'source'), source)
 })
 
 test('a failed refresh preserves the age of retained harness observations', linux, async t => {
