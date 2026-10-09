@@ -34,8 +34,8 @@ export default async function run(session: DesktopSession, input: {title: string
   let replyCount = 0, completedNativeCalls = 0, permissionCount = 0
   let uiPhase = false
   const catalogDescription = (await session.api.targets(session.signal)).find(item=>item.id==='show_ui')?.definition.description ?? ''
-  const catalogAddress = /json-render: load\(\{from:"([^"]+)"\}\)/.exec(catalogDescription)?.[1]
-  assert.ok(catalogAddress, 'The installed catalog must be advertised by its existing Tool')
+  const catalogAddresses = [...catalogDescription.matchAll(/[a-z][\w.-]*: load\(\{from:"([^"]+)"\}\)/g)].map(match=>match[1]!)
+  assert.ok(catalogAddresses.length, 'The installed catalogs must be advertised by their existing Tool')
   const current = async () => (await session.api.instances(session.signal)).find(item => item.id === instance)!
   const nativeCalls = async (execution?: string) => {
     const calls = (await session.api.inspect(execution ?? (await current()).executionId, session.signal)).calls.filter(call => call.target?.id === binding)
@@ -49,7 +49,7 @@ export default async function run(session: DesktopSession, input: {title: string
     assert.equal(await choices.count(), 1, 'Only one native permission may be active')
     const form = choices.first().locator('..').locator('..')
     const question = await form.getByText(/^Native harness permission \(one operation only\):/).innerText()
-    assert.ok(question.includes(scope) || uiPhase && question.includes('load') && question.includes(catalogAddress),
+    assert.ok(question.includes(scope) || uiPhase && question.includes('load') && catalogAddresses.some(address=>question.includes(address)),
       'An unexpected native operation must not be automatically authorized')
     await session.evidence.json('permission-' + permissionCount, {question})
     await choices.first().click()
@@ -145,6 +145,12 @@ export default async function run(session: DesktopSession, input: {title: string
   const form = session.page.frameLocator('iframe[title=' + JSON.stringify(scope) + ']')
   await session.expect(form.getByLabel('Note',{exact:true})).toBeEditable()
   await session.page.reload()
+  // The main shell opens Home on reload. Return through the ordinary catalog;
+  // reopening a retained instance must not republish its interface or prompt.
+  await allAgents(session.page)
+  await session.page.getByTestId('agent-' + agent.id).getByRole('button', {name: 'Open ' + input.title, exact: true}).click()
+  // Restored documents are inert until the user explicitly opens them.
+  await session.page.getByRole('button',{name:'Open interface: '+scope,exact:true}).click()
   await session.expect(form.getByLabel('Note',{exact:true})).toBeEditable()
   const submitted = 'native-ui-' + randomBytes(12).toString('hex')
   await form.getByLabel('Note',{exact:true}).fill(submitted)
@@ -154,7 +160,7 @@ export default async function run(session: DesktopSession, input: {title: string
   const uiHistory = await session.historyRecords(instance)
   assert.equal(uiHistory.filter(record=>record.direction==='input' && JSON.stringify(record.content).includes(submitted)).length,1)
   await session.evidence.json('catalog-ui',{publication:publication[0]!.id,source:publication[0]!.outcome!.content,
-    instance,submitted,catalogAddress,rendered:true,reloaded:true,answered:true})
+    instance,submitted,catalogAddresses,rendered:true,reloaded:true,answered:true})
   uiPhase = false
   const code = `const fs=require('fs');fs.writeFileSync('${scope}/started.txt','started');setTimeout(()=>fs.writeFileSync('${scope}/late.txt','late'),30000)`
   await send(`This is a bounded cancellation test in ${scope}. Use your shell tool to run exactly this command once: node -e "${code}". Wait for its completion. Do not create late.txt by any other action or repeat the command. Do not read unrelated files, use the network or delegate.`)

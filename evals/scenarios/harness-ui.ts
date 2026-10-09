@@ -4,6 +4,7 @@ import {writeFile} from 'node:fs/promises'
 import {dirname, isAbsolute, join} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
 import {scenario} from '../scenario.ts'
+import {localClient} from '../fixtures/local-client.ts'
 import {MemoryStore} from '../../adapters/stores/memory.ts'
 import {SystemClock} from '../../adapters/clock/system.ts'
 import {LocalExecutableSource} from '../../adapters/discovery/locations.ts'
@@ -20,9 +21,9 @@ import type {InputRequest} from '../../machine/ui/input.ts'
 import type {SurfaceReference} from '../../machine/ui/content.ts'
 import type {Json} from '../../machine/memory/value.ts'
 
-export default scenario({id:'harness-ui',version:'3',boundary:'api',modelMode:'live',resources:['native-harness'],
+export default scenario({id:'harness-ui',version:'4',boundary:'api',modelMode:'live',resources:['native-harness'],
   timeoutMs:480000,evidenceBytes:67108864,
-  description:'A normally discovered native harness reads the installed UI catalog, publishes a validated form and answers its exact instance action after Berry restart. Browser interaction is qualified separately.',
+  description:'A normally discovered native harness reads the installed UI catalog, publishes a validated form and answers its exact instance action. Optional actual shared-browser interaction checks rendering and reload; the API variant checks machine restart.',
   async run(context){
     const {profile,executable,nativeHome}=context.input
     if(!['codex','claude'].includes(String(profile)) || typeof executable!=='string' || !isAbsolute(executable)
@@ -57,6 +58,9 @@ export default scenario({id:'harness-ui',version:'3',boundary:'api',modelMode:'l
     await reopen()
     const agents=()=>new Agents(owner.machine,{limits:owner.assembly.limits},clock)
     const id=await agents().open(receipt.agent),marker='native-ui-'+randomBytes(10).toString('hex')
+    const entry=owner.machine.installations.flatMap(item=>item.installation.exports).find(item=>item.target===owner.machine.inspect(id).target.id)!
+    const client=context.input.client===true ? await localClient(context,owner.machine,{entry,executionId:id,limits:owner.assembly.limits},
+      owner.host.channels(owner.machine),clock) : undefined
     const catalogs=[...owner.machine.targets.find(item=>item.id==='show_ui')!.definition.description.matchAll(/([a-z][\w.-]*): load\(\{from:"([^"]+)"\}\)/g)]
       .map(match=>({format:match[1]!,address:match[2]!}))
     assert.ok(catalogs.length)
@@ -91,9 +95,13 @@ export default scenario({id:'harness-ui',version:'3',boundary:'api',modelMode:'l
     }
     let running=owner.machine.run(id);void running.catch(()=>{})
     const natural=context.input.natural===true
-    await owner.machine.send(id,{id:'create-form',content:natural
+    const prompt=natural
       ? `Покажи прямо в этом чате интерактивную форму с названием ${marker}: поле «Note» и кнопку «Send note». По нажатию отправь введённую заметку в этот разговор. Отдельный сайт или файлы не нужны. Когда я отправлю заметку, ответь её текстом.`
-      : `Show an interactive form here titled ${marker}. Use the installed Berry component catalog: a field labeled "Note" and a button labeled "Send note" that sends its entered text to this conversation. Read the advertised catalog with Berry load and display the form with Berry show_ui. Do not use native tools, files, network, delegation or print the document JSON in chat. Reply "Form ready: ${marker}" after displaying it. When I submit the form, reply with the submitted text without tools.`})
+      : `Show an interactive form here titled ${marker}. Use the installed Berry component catalog: a field labeled "Note" and a button labeled "Send note" that sends its entered text to this conversation. Read the advertised catalog with Berry load and display the form with Berry show_ui. Do not use native tools, files, network, delegation or print the document JSON in chat. Reply "Form ready: ${marker}" after displaying it. When I submit the form, reply with the submitted text without tools.`
+    if(client){
+      await client.page.getByRole('textbox',{name:'Message',exact:true}).fill(prompt)
+      await client.page.getByRole('button',{name:'Send',exact:true}).click()
+    }else await owner.machine.send(id,{id:'create-form',content:prompt})
     await wait(natural ? '' : 'Form ready: '+marker,1)
     const calls=owner.machine.inspect(id).calls,publications=calls.filter(call=>call.target?.id==='show_ui' && call.outcome?.status==='completed')
     assert.equal(publications.length,1);assert.equal(publications[0]!.outcome?.status,'completed')
@@ -106,21 +114,42 @@ export default scenario({id:'harness-ui',version:'3',boundary:'api',modelMode:'l
     await context.evidence.json('publication',{call:publications[0]!.id,source,document:document as unknown as Json})
     const before=(await outputRecords(owner.machine,id)).filter(record=>record.direction==='output'
       && (record.content as {type?:string})?.type==='response.completed').length
-    await reopen();await running.catch(()=>{})
-    assert.equal(await agents().open(receipt.agent),id)
     const submitted='submitted-'+randomBytes(12).toString('hex')
-    const accepted=await ui().send!({operation:'act',machineId:owner.machine.id,generation:owner.machine.generation,
-      source,action:action.name,input:{content:submitted},requestId:'native-ui-submission'},context.signal) as {executionId:string}
-    assert.ok(accepted.executionId);assert.equal((await owner.machine.run(accepted.executionId)).status,'completed')
+    if(client){
+      const form=client.page.frameLocator('iframe[title='+JSON.stringify(marker)+']')
+      await form.getByLabel('Note',{exact:true}).waitFor()
+      await client.page.reload()
+      await client.page.getByRole('button',{name:'Open interface: '+marker,exact:true}).click()
+      await form.getByLabel('Note',{exact:true}).fill(submitted)
+      await context.evidence.save('catalog-form.png',await client.page.screenshot({fullPage:true}),'image/png')
+      await form.getByRole('button',{name:'Send note',exact:true}).click()
+    }else{
+      await reopen();await running.catch(()=>{})
+      assert.equal(await agents().open(receipt.agent),id)
+      const accepted=await ui().send!({operation:'act',machineId:owner.machine.id,generation:owner.machine.generation,
+        source,action:action.name,input:{content:submitted},requestId:'native-ui-submission'},context.signal) as {executionId:string}
+      assert.ok(accepted.executionId);assert.equal((await owner.machine.run(accepted.executionId)).status,'completed')
+    }
     running=owner.machine.run(id);void running.catch(()=>{})
     await wait(submitted,before+1)
+    if(client){
+      const response=(await outputRecords(owner.machine,id)).filter(record=>record.direction==='output'
+        && (record.content as {type?:string})?.type==='response.completed').at(-1)!.content as {response:{id:string}}
+      await client.page.locator('[data-message-id='+JSON.stringify(response.response.id)+']').getByText(submitted,{exact:false}).waitFor()
+      assert.deepEqual(client.errors,[])
+    }
     assert.equal(owner.machine.inspect(id).calls.filter(call=>call.target?.id==='show_ui' && call.outcome?.status==='completed').length,1)
-    await context.evidence.json('result',{profile,natural,marker,submitted,instance:id,source,published:true,continued:true,answered:true})
+    await context.evidence.json('result',{profile,natural,marker,submitted,instance:id,source,published:true,continued:true,answered:true,
+      client:!!client,reloaded:!!client,machineRestart:!client})
   },
-  graders:[{id:'native-ui',version:'1',required:true,async assess(evidence){
-    const result=await evidence.json<{published:boolean;continued:boolean;answered:boolean}>('result')
-    return {status:result.published && result.continued && result.answered ? 'pass' : 'fail',
-      explanation:'The normal discovered agent reads the installed catalog and publishes through Control; its retained action reaches the same native session after restart. This API witness does not establish client rendering.',
-      evidence:['review','publication','result','history.bundle']}
+  graders:[{id:'native-ui',version:'2',required:true,async assess(evidence){
+    const result=await evidence.json<{published:boolean;continued:boolean;answered:boolean;client:boolean;reloaded:boolean;machineRestart:boolean}>('result')
+    const errors=result.client ? await evidence.json<string[]>('page-errors') : []
+    return {status:result.published && result.continued && result.answered && errors.length===0
+      && (result.client ? result.reloaded && !result.machineRestart : result.machineRestart && !result.reloaded) ? 'pass' : 'fail',
+      explanation:result.client
+        ? 'The normal discovered agent publishes an installed catalog form in the actual shared browser; after page reload its button sends the entered value to the same native session. This does not qualify packaged Windows.'
+        : 'The normal discovered agent reads the installed catalog and publishes through Control; its retained action reaches the same native session after restart. This API witness does not establish client rendering.',
+      evidence:['review','publication','result','history.bundle',...(result.client ? ['catalog-form.png','client.png','page-errors'] : [])]}
   }}],
 })
