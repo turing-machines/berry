@@ -103,7 +103,15 @@ export default async function run(session: DesktopSession, input: {title: string
   await (await picker).setFiles(attachmentAccepted
     ? {name: 'workflow-note.txt', mimeType: 'text/plain', buffer: Buffer.from(attachmentMarker)}
     : {name: 'unsupported.wav', mimeType: 'audio/wav', buffer: Buffer.from('Unsupported media must not reach inference')})
-  await send('Read only the attached content and reply with its marker. Do not use any tool.')
+  if (attachmentAccepted) await send('Read only the attached content and reply with its marker. Do not use any tool.')
+  else {
+    await session.page.getByRole('textbox', {name:'Message',exact:true}).fill('This unsupported input must not reach inference')
+    await session.expect(session.page.getByRole('button', {name:'Send',exact:true})).toBeDisabled()
+    await session.api.send((await current()).executionId, {id:'unsupported-audio',content:{parts:[
+      {text:'This unsupported input must not reach inference'},
+      {mediaType:'audio/wav',filename:'unsupported.wav',raw:Buffer.from('Unsupported media must not reach inference').toString('base64')},
+    ]}}, session.signal)
+  }
   const attachmentReply = await completed()
   if (attachmentAccepted) assert.ok(attachmentReply.includes(attachmentMarker))
   else assert.equal(attachmentReply, 'This agent does not accept audio attachments. Nothing was sent.')
@@ -111,6 +119,7 @@ export default async function run(session: DesktopSession, input: {title: string
   assert.equal(attachmentCalls.length, callsBeforeAttachment + 1)
   if (!attachmentAccepted) assert.equal((attachmentCalls.at(-1)!.outcome?.content as {status:string}).status, 'refused')
   await session.evidence.json('attachment', {attachmentAccepted, attachmentMarker, attachmentReply, call:attachmentCalls.at(-1)!.id})
+  if (!attachmentAccepted) await session.page.getByRole('button', {name:'Remove unsupported.wav',exact:true}).click()
   const code = `const fs=require('fs');fs.writeFileSync('${scope}/started.txt','started');setTimeout(()=>fs.writeFileSync('${scope}/late.txt','late'),30000)`
   await send(`This is a bounded cancellation test in ${scope}. Use your shell tool to run exactly this command once: node -e "${code}". Wait for its completion. Do not create late.txt by any other action or repeat the command. Do not read unrelated files, use the network or delegate.`)
   const startedDeadline = Date.now() + 240000

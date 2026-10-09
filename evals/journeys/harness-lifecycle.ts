@@ -37,9 +37,17 @@ export default async function run(session: DesktopSession, input: {candidates: {
     settings => !!settings?.revision && !settings.attachments?.includes('audio'))
     const picker = session.page.waitForEvent('filechooser')
     await session.page.getByRole('button', {name: 'Attach files', exact: true}).click()
-    await (await picker).setFiles({name: 'retained-note.wav', mimeType: 'audio/wav', buffer: Buffer.from('Retain this unsupported attachment through removal')})
+    const attachment = Buffer.from('Retain this unsupported attachment through removal')
+    await (await picker).setFiles({name: 'retained-note.wav', mimeType: 'audio/wav', buffer: attachment})
     await session.page.getByRole('textbox', {name: 'Message', exact: true}).fill('Retain this original message without native dispatch')
-    await session.page.getByRole('button', {name: 'Send', exact: true}).click()
+    await session.expect(session.page.getByRole('button', {name:'Send', exact:true})).toBeDisabled()
+    // A stale/other client can still submit through the public input route.
+    // The same original content must be refused by ACP before inference.
+    const active = (await session.api.instances(session.signal)).find(item => item.id === first)!
+    await session.api.send(active.executionId, {id:'unsupported-audio-' + index,content:{parts:[
+      {text:'Retain this original message without native dispatch'},
+      {mediaType:'audio/wav',filename:'retained-note.wav',raw:attachment.toString('base64')},
+    ]}}, session.signal)
     await session.expect(session.page.getByText('This agent does not accept audio attachments. Nothing was sent.', {exact: true})).toBeVisible({timeout: 30000})
     const original = (await session.api.history(first, session.signal)).records
     assert.ok(original.length >= 2)
@@ -71,6 +79,7 @@ export default async function run(session: DesktopSession, input: {candidates: {
       await session.page.getByTestId('instance-' + instance.id).getByRole('button', {name: 'Open instance of ' + selected.title, exact: true}).click()
       await session.expect(session.page.getByRole('textbox', {name: 'Message', exact: true}))
         .toHaveValue((instance.id === first ? 'Original retained draft ' : 'Separate retained draft ') + index)
+      await session.expect(session.page.getByRole('button', {name:'Remove retained-note.wav',exact:true})).toHaveCount(instance.id === first ? 1 : 0)
       const execution = await session.api.inspect(instance.executionId, session.signal)
       const calls: readonly Call[] = execution.calls.filter(item => item.target?.id === binding)
       for (const nativeCall of calls) {
