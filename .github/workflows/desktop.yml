@@ -10,7 +10,7 @@ on:
       checks:
         description: Qualification to run
         type: choice
-        options: [all, verify, windows]
+        options: [all, verify, client, windows]
         default: all
 permissions:
   contents: read
@@ -60,7 +60,8 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - run: npm run check
+      - name: Check source or prepare the isolated client journey
+        run: ${{ inputs.checks == 'client' && 'npm run ui:build' || 'npm run check' }}
       - name: Exercise the protocol-driven ACP conversation client
         shell: bash
         run: |
@@ -78,7 +79,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
   windows:
-    if: github.event_name != 'workflow_dispatch' || inputs.checks != 'verify'
+    if: github.event_name != 'workflow_dispatch' || inputs.checks == 'all' || inputs.checks == 'windows'
     runs-on: windows-2025
     timeout-minutes: 40
     steps:

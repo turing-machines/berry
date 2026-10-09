@@ -140,6 +140,12 @@ with unexplained resets, run common suites/builds on isolated CI runners instead
 of repeating local load. Set `TMPDIR` to a durable artifact directory when local
 trial evidence must survive a host restart.
 
+Manual desktop CI accepts `checks=all|verify|client|windows`. `verify` runs the
+common source checks and shared client; `client` prepares only the shared-client
+journey; `windows` builds and exercises the native package. Separate selections
+use independent runner resources and do not cancel each other. A focused result
+does not substitute for the other release gates or for the exact source revision.
+
 `recall` version 2 runs a configured retained-index component, the finite TEI
 SDK boundary and shipped native Recall compositions in an isolated machine.
 Run `npm run eval -- run evals/scenarios/recall.ts --resource eval-laptop`.
