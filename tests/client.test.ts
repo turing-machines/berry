@@ -53,15 +53,31 @@ test('transport retries never replay writes, permanent HTTP refusals or malforme
 })
 
 test('temporary gateway refusal retries observation but not the same resource command', async () => {
-  for (const body of [undefined, {}]) {
+  for (const status of [429, 503]) for (const body of [undefined, {}]) {
     let attempts = 0
     const api = new Api({url: 'http://localhost:8080', token}, async () => ++attempts === 1
-      ? Response.json({error: 'Observation unavailable'}, {status: 503}) : Response.json({ready: true}))
+      ? Response.json({error: 'Observation unavailable'}, {status}) : Response.json({ready: true}))
     if (body === undefined) {
       assert.deepEqual(await api.resource('services', AbortSignal.timeout(5000)), {ready: true})
       assert.equal(attempts, 2)
     } else {
-      await assert.rejects(api.resource('services', AbortSignal.timeout(5000), body), error => error instanceof ApiError && error.status === 503)
+      await assert.rejects(api.resource('services', AbortSignal.timeout(5000), body), error => error instanceof ApiError && error.status === status)
+      assert.equal(attempts, 1)
+    }
+  }
+})
+
+test('read backoff respects a server delay and refuses delays beyond its total allowance', async () => {
+  for (const retryAfter of ['2', '60', new Date(Date.now() + 120000).toUTCString()]) {
+    let attempts = 0
+    const started = performance.now()
+    const api = new Api({url: 'http://localhost:8080', token}, async () => ++attempts === 1
+      ? Response.json({error: 'Capacity'}, {status: 429, headers: {'retry-after': retryAfter}}) : Response.json({ready: true}))
+    if (retryAfter === '2') {
+      assert.deepEqual(await api.resource('services', AbortSignal.timeout(5000)), {ready: true})
+      assert.ok(performance.now() - started >= 1900); assert.equal(attempts, 2)
+    } else {
+      await assert.rejects(api.resource('services', AbortSignal.timeout(5000)), error => error instanceof ApiError && error.status === 429)
       assert.equal(attempts, 1)
     }
   }
