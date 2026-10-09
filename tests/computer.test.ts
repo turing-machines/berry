@@ -18,11 +18,25 @@ import {realpathSync} from 'node:fs'
 import { models } from '../composition/models.ts'
 import { composeRoutines } from '../composition/native.ts'
 import { parseRoutine } from '../native/parse.ts'
+import {Process} from '../components/computer/process.ts'
 
 type Observation = { session_id: string; stdout: string; stderr: string; cursor: number; more: boolean;
   state: string; exitCode: number | null; signal: string | null; timedOut: boolean; truncated: boolean; deadline: number }
 const clock = new SystemClock(), signal = new AbortController().signal
 const environment = { PATH: process.env.PATH ?? '', ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) }
+
+test('Windows refuses a process without cleanup authority before creating its side effect', {skip:process.platform!=='win32'}, async t=>{
+  const root=await mkdtemp(join(tmpdir(),'berry-cleanup-admission-')), marker=join(root,'unexpected.txt')
+  t.after(()=>rm(root,{recursive:true,force:true}))
+  assert.throws(()=>new Process({command:process.execPath,args:['-e',"require('node:fs').writeFileSync('unexpected.txt','effect')"],
+    cwd:root,timeout:5000,bytes:1024},{},clock),/requires SystemRoot before launch/)
+  await clock.wait(200)
+  await assert.rejects(readFile(marker),{code:'ENOENT'})
+  const accepted=new Process({command:process.execPath,args:['-e','process.stdin.resume()'],cwd:root,timeout:5000,bytes:1024},environment,clock)
+  t.after(async()=>{await accepted.stop();await accepted.done})
+  await accepted.ready;await accepted.stop();await accepted.done
+  assert.equal(accepted.cleanupFailure,undefined)
+})
 
 test('large requested waits yield within host policy without rejecting input or changing the process deadline', async t => {
   const root = await mkdtemp(join(tmpdir(),'berry-wait-cap-')), workspace = new Workspace(root)

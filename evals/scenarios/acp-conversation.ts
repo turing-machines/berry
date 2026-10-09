@@ -39,8 +39,10 @@ export default scenario({id: 'acp-conversation', version: '3', boundary: 'deskto
     Object.assign(peer.state, {registered: true, verified: true, password, name: 'ACP evaluator'})
     context.defer('account-peer', () => peer.close())
     let storage = new MemoryStore()
+    // Keep native cleanup/runtime prerequisites, without inheriting credentials.
+    const environment = Object.fromEntries(['PATH','SystemRoot','TEMP','TMP'].flatMap(name=>process.env[name] ? [[name,process.env[name]!]] : []))
     const open = async () => {
-      const components = await new HostComponents({workspace: context.workspace, environment: {}, state: join(context.directory, 'machine.sqlite')},
+      const components = await new HostComponents({workspace: context.workspace, environment, state: join(context.directory, 'machine.sqlite')},
         undefined, assemblyConfiguration(bytes)).open()
       try {return {components, ...await openAssembly(storage, bytes, components, {}, fetch, components.code)}}
       catch (error) {await components.close(); throw error}

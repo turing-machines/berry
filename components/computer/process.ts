@@ -36,6 +36,9 @@ export class Process {
 
   constructor(launch: Launch, environment: Readonly<Record<string, string>>, clock: Clock,
     emit?: (fragment: Fragment) => Promise<void>, filter?: () => {write(text: string): string; end(): string}, cleanup?: () => Promise<void>) {
+    // Do not launch work whose required tree-cleanup command cannot be located
+    // in the explicitly supplied host environment. Never borrow ambient values.
+    if (process.platform === 'win32' && !environment.SystemRoot) throw new Refusal('Windows process ownership requires SystemRoot before launch')
     this.#clock = clock
     this.#cleanup = cleanup
     this.#environment = environment
