@@ -131,6 +131,7 @@ export default async function run(session: DesktopSession, input: {origin: strin
       elapsed: performance.now(), rms: Math.sqrt(value.energy), peak: value.peak,
       sampleRate: value.audio.sampleRate, ticks: value.ticks}
   })
+  const audioPanel = () => page.getByTestId('audio-panel').allTextContents()
   await allAgents(page)
   await page.getByRole('button', {name: 'Start Voice Call', exact: true}).click()
   await expect(page.getByRole('button', {name: 'Connect audio', exact: true})).toBeVisible()
@@ -150,19 +151,23 @@ export default async function run(session: DesktopSession, input: {origin: strin
       && (record.content as any).event?.type === 'response' && (record.content as any).event.complete))
   await expect.poll(async () => (await observe()).rms, {timeout: 15000}).toBeGreaterThan(0.005)
   const connected = await observe()
-  const network = [{at: Date.now(), ...connected, peak: undefined}]
+  const network = [{at: Date.now(), ...connected, peak: undefined, panel: await audioPanel()}]
   await session.evidence.save('connected.png', await page.screenshot(), 'image/png')
   if (input.duration) {
     while ((await executions()).some(value => value.outcome === null)) {
       await delay(15000, undefined, {signal: session.signal})
       const current = await observe()
-      if (current.peer !== 'closed') network.push({at: Date.now(), ...current, peak: undefined})
+      if (current.peer !== 'closed') network.push({at: Date.now(), ...current, peak: undefined, panel: await audioPanel()})
       assert.ok(network.length <= 130, 'The observation cannot extend the original thirty-minute call')
     }
   } else await page.getByRole('button', {name: 'End audio', exact: true}).click()
   await expect.poll(async () => (await observe()).peer).toBe('closed')
   const final = await session.wait(executions, values => values.every(value => value.outcome !== null))
   const ended = await observe(), usage = await session.api.resource('usage', session.signal)
+  // Preserve the client's own close explanation before inert reload replaces
+  // the view. A connected final RTP sample does not identify who ended audio.
+  const endedPanel = await audioPanel()
+  await session.evidence.save('ended.png', await page.screenshot(), 'image/png')
   const events = await page.evaluate(() => {
     const value = (window as any).cloudCallEvidence
     return {items: value.events, overflow: value.eventOverflow}
@@ -177,5 +182,5 @@ export default async function run(session: DesktopSession, input: {origin: strin
   assert.deepEqual((await executions()).map(value => value.id), final.map(value => value.id))
   await session.evidence.json('result', {signup: true, verification: true, homeEditable: true, applicationCredentialsAbsent, reviewed, account: {
     origin: account.origin, accountId: account.accountId, machineId: account.machineId, enrollmentId: account.enrollmentId},
-    root, home, duration: input.duration, connected, ended, network, events, executions: final, usage, reload: true})
+    root, home, duration: input.duration, connected, ended, endedPanel, network, events, executions: final, usage, reload: true})
 }
