@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import {setTimeout as delay} from 'node:timers/promises'
 import type {DesktopSession} from '../windows/session.ts'
 import {allAgents} from '../../tests/fixtures/client-navigation.ts'
+import {installRTCDiagnostics} from './rtc-diagnostics.ts'
 
 export default async function run(session: DesktopSession, input: {origin: string; enrollmentId: string; desktop: {email: string; mode: 'signup'}; duration: boolean}) {
   await session.close()
@@ -74,6 +75,7 @@ export default async function run(session: DesktopSession, input: {origin: strin
   await session.evidence.save('home-ready.png', await page.screenshot(), 'image/png')
   await review('Voice Call')
   const before = await session.api.instances(session.signal)
+  await page.evaluate(installRTCDiagnostics)
   await page.evaluate(() => {
     const audio = new AudioContext({sampleRate: 48000}), oscillator = audio.createOscillator(), gain = audio.createGain()
     oscillator.frequency.value = 440; gain.gain.value = 0.05
@@ -120,6 +122,7 @@ export default async function run(session: DesktopSession, input: {origin: strin
     const value = (window as any).cloudCallEvidence, peer = value.peers.at(-1) as RTCPeerConnection | undefined
     let received = 0, lost = 0, concealed = 0, selected: unknown = null
     if (peer) {
+      await (window as any).rtcDiagnostics.snapshot(peer, 'periodic')
       const stats = await peer.getStats()
       stats.forEach(report => {
         if (report.type === 'inbound-rtp') {
@@ -177,6 +180,7 @@ export default async function run(session: DesktopSession, input: {origin: strin
     const value = (window as any).cloudCallEvidence
     return {items: value.events, overflow: value.eventOverflow}
   })
+  await session.evidence.json('rtc-diagnostics', await page.evaluate(() => (window as any).rtcDiagnostics.read()))
   await session.evidence.json('audio-closed', {connected, ended, panel: endedPanel, network, events})
   await session.evidence.save('ended.png', await page.screenshot(), 'image/png')
   await page.evaluate(async () => {
