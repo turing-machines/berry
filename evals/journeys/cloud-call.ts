@@ -6,6 +6,12 @@ import {allAgents} from '../../tests/fixtures/client-navigation.ts'
 export default async function run(session: DesktopSession, input: {origin: string; enrollmentId: string; desktop: {email: string; mode: 'signup'}; duration: boolean}) {
   await session.close()
   await session.launch(undefined, {credentials: false, audio: 'synthetic'})
+  await session.app.evaluate(({BrowserWindow}) => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      window.on('page-title-updated', (event: {preventDefault(): void}) => event.preventDefault())
+      window.setTitle('Berry — automated call test')
+    }
+  })
   await session.connectLocal(false)
   const {page, expect} = session
   const applicationCredentialsAbsent = await session.app.evaluate(() => ['BERRY_CLOUD_ENROLLMENT_KEY', 'BERRY_CLOUD_ACCEPTANCE_PASSWORD',
@@ -167,11 +173,12 @@ export default async function run(session: DesktopSession, input: {origin: strin
   // Preserve the client's own close explanation before inert reload replaces
   // the view. A connected final RTP sample does not identify who ended audio.
   const endedPanel = await audioPanel()
-  await session.evidence.save('ended.png', await page.screenshot(), 'image/png')
   const events = await page.evaluate(() => {
     const value = (window as any).cloudCallEvidence
     return {items: value.events, overflow: value.eventOverflow}
   })
+  await session.evidence.json('audio-closed', {connected, ended, panel: endedPanel, network, events})
+  await session.evidence.save('ended.png', await page.screenshot(), 'image/png')
   await page.evaluate(async () => {
     const value = (window as any).cloudCallEvidence
     clearInterval(value.timer); value.oscillator.stop(); await value.audio.close()
