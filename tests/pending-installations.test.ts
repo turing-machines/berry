@@ -114,7 +114,16 @@ test('selected package intent survives restart, respects the receiving ceiling a
   await machine.prepareRequestedInstallations()
   assert.equal(machine.installations.length, 1)
   assert.equal(effects.length, 1)
-  await assert.rejects(machine.selectInstallation('chosen', machine.selections[0]!.version, root, ['external']), /update an accepted agent/)
+  const accepted = machine.selections[0]!.preparation
+  // The current installation contract permits an explicit deferred update on
+  // the same selection while keeping the accepted instance and preparation.
+  const queued = await machine.selectInstallation('chosen', machine.selections[0]!.version, root, ['external'])
+  assert.equal(queued.root, root); assert.equal(queued.preparation, undefined)
+  assert.equal(machine.inspect(execution).outcome!.status, 'completed')
+  await machine.prepareRequestedInstallations()
+  assert.equal(machine.selections[0]!.preparation, accepted)
+  assert.equal(agents.list()[0]!.available, true)
+  assert.equal(effects.length, 1)
 })
 
 test('removal and changed review conditions defeat a queued installation without resurrecting content', async t => {

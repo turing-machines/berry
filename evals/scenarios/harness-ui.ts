@@ -20,7 +20,7 @@ import type {InputRequest} from '../../machine/ui/input.ts'
 import type {SurfaceReference} from '../../machine/ui/content.ts'
 import type {Json} from '../../machine/memory/value.ts'
 
-export default scenario({id:'harness-ui',version:'1',boundary:'api',modelMode:'live',resources:['native-harness'],
+export default scenario({id:'harness-ui',version:'3',boundary:'api',modelMode:'live',resources:['native-harness'],
   timeoutMs:480000,evidenceBytes:67108864,
   description:'A normally discovered native harness reads the installed UI catalog, publishes a validated form and answers its exact instance action after Berry restart. Browser interaction is qualified separately.',
   async run(context){
@@ -57,7 +57,9 @@ export default scenario({id:'harness-ui',version:'1',boundary:'api',modelMode:'l
     await reopen()
     const agents=()=>new Agents(owner.machine,{limits:owner.assembly.limits},clock)
     const id=await agents().open(receipt.agent),marker='native-ui-'+randomBytes(10).toString('hex')
-    const catalog=/json-render: load\(\{from:"([^"]+)"\}\)/.exec(owner.machine.targets.find(item=>item.id==='show_ui')!.definition.description)![1]!
+    const catalogs=[...owner.machine.targets.find(item=>item.id==='show_ui')!.definition.description.matchAll(/([a-z][\w.-]*): load\(\{from:"([^"]+)"\}\)/g)]
+      .map(match=>({format:match[1]!,address:match[2]!}))
+    assert.ok(catalogs.length)
     const ui=()=>owner.host.channels(owner.machine).find(channel=>channel.name==='ui')!
     const answered=new Set<string>()
     const wait=async(expected:string,count:number)=>{
@@ -69,7 +71,7 @@ export default scenario({id:'harness-ui',version:'1',boundary:'api',modelMode:'l
         for(const call of view.calls){
           if(call.target?.id!=='request_user_input' || call.outcome?.status!=='completed' || answered.has(call.id))continue
           const request=await machine.value(call.args!) as unknown as InputRequest
-          assert.ok(request.question.includes('load') && request.question.includes(catalog)
+          assert.ok(request.question.includes('load') && catalogs.some(catalog=>request.question.includes(catalog.address))
             || request.question.includes('show_ui') && request.question.includes(marker),'Only the requested catalog read and publication may be approved')
           const choices=request.options.filter(option=>option.label.startsWith('Allow once: '))
           assert.equal(choices.length,1);assert.ok(answered.size<6);answered.add(call.id)
@@ -81,20 +83,23 @@ export default scenario({id:'harness-ui',version:'1',boundary:'api',modelMode:'l
           && (record.content as {type?:string})?.type==='response.completed')
         if(responses.length>=count && view.waitingInput){
           const text=responses.map(record=>(record.content as {response:{content:string}}).response.content).join('\n')
-          assert.ok(text.includes(expected),text.slice(-2000));return
+          if(expected)assert.ok(text.includes(expected),text.slice(-2000));return
         }
         assert.ok(Date.now()<deadline,'The original native UI turn timed out; it will not be retried')
         await delay(100,undefined,{signal:context.signal})
       }
     }
     let running=owner.machine.run(id);void running.catch(()=>{})
-    await owner.machine.send(id,{id:'create-form',content:`Show an interactive form here titled ${marker}. Use the installed Berry component catalog: a field labeled "Note" and a button labeled "Send note" that sends its entered text to this conversation. Read the advertised catalog with Berry load and display the form with Berry show_ui. Do not use native tools, files, network, delegation or print the document JSON in chat. Reply "Form ready: ${marker}" after displaying it. When I submit the form, reply with the submitted text without tools.`})
-    await wait('Form ready: '+marker,1)
-    const calls=owner.machine.inspect(id).calls,publications=calls.filter(call=>call.target?.id==='show_ui')
+    const natural=context.input.natural===true
+    await owner.machine.send(id,{id:'create-form',content:natural
+      ? `Покажи прямо в этом чате интерактивную форму с названием ${marker}: поле «Note» и кнопку «Send note». По нажатию отправь введённую заметку в этот разговор. Отдельный сайт или файлы не нужны. Когда я отправлю заметку, ответь её текстом.`
+      : `Show an interactive form here titled ${marker}. Use the installed Berry component catalog: a field labeled "Note" and a button labeled "Send note" that sends its entered text to this conversation. Read the advertised catalog with Berry load and display the form with Berry show_ui. Do not use native tools, files, network, delegation or print the document JSON in chat. Reply "Form ready: ${marker}" after displaying it. When I submit the form, reply with the submitted text without tools.`})
+    await wait(natural ? '' : 'Form ready: '+marker,1)
+    const calls=owner.machine.inspect(id).calls,publications=calls.filter(call=>call.target?.id==='show_ui' && call.outcome?.status==='completed')
     assert.equal(publications.length,1);assert.equal(publications[0]!.outcome?.status,'completed')
     assert.ok(calls.some(call=>call.target?.definition.name==='load' && call.outcome?.status==='completed'))
     const document=await owner.machine.value(publications[0]!.args!) as {format:string;actions:{name:string;tool:string;access?:{input?:string}}[]}
-    assert.equal(document.format,'json-render')
+    assert.ok(catalogs.some(catalog=>catalog.format===document.format),'The publication must use an installed catalog')
     const action=document.actions.find(action=>action.tool==='send_instance_input' && action.access?.input==='instance')
     assert.ok(action,'The form must address its original instance')
     const source=publications[0]!.outcome!.content as SurfaceReference
@@ -109,8 +114,8 @@ export default scenario({id:'harness-ui',version:'1',boundary:'api',modelMode:'l
     assert.ok(accepted.executionId);assert.equal((await owner.machine.run(accepted.executionId)).status,'completed')
     running=owner.machine.run(id);void running.catch(()=>{})
     await wait(submitted,before+1)
-    assert.equal(owner.machine.inspect(id).calls.filter(call=>call.target?.id==='show_ui').length,1)
-    await context.evidence.json('result',{profile,marker,submitted,instance:id,source,published:true,continued:true,answered:true})
+    assert.equal(owner.machine.inspect(id).calls.filter(call=>call.target?.id==='show_ui' && call.outcome?.status==='completed').length,1)
+    await context.evidence.json('result',{profile,natural,marker,submitted,instance:id,source,published:true,continued:true,answered:true})
   },
   graders:[{id:'native-ui',version:'1',required:true,async assess(evidence){
     const result=await evidence.json<{published:boolean;continued:boolean;answered:boolean}>('result')

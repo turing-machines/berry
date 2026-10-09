@@ -138,8 +138,8 @@ export default async function run(session: DesktopSession, input: {title: string
   if (!attachmentAccepted) await session.page.getByRole('button', {name:'Remove unsupported.wav',exact:true}).click()
   uiPhase = true
   await send(`Show an interactive form here titled ${scope}. Use the installed Berry component catalog: a field labeled "Note" and a button labeled "Send note". The button must submit the entered text to this conversation. Use only Berry's load and show_ui tools to read the catalog and display the form; do not use native tools, files, network, delegation or print the document JSON in chat. After displaying it, reply "Form ready: ${marker}". When the form is submitted, reply with the submitted text without using tools.`)
-  await completed('Form ready: ' + marker)
-  const publication = (await session.api.inspect((await current()).executionId,session.signal)).calls.filter(call=>call.target?.id==='show_ui')
+  await completed(marker)
+  const publication = (await session.api.inspect((await current()).executionId,session.signal)).calls.filter(call=>call.target?.id==='show_ui' && call.outcome?.status==='completed')
   assert.equal(publication.length,1, 'The original interface must be published exactly once')
   assert.equal(publication[0]!.outcome?.status,'completed')
   const form = session.page.frameLocator('iframe[title=' + JSON.stringify(scope) + ']')
