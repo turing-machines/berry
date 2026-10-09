@@ -7,7 +7,7 @@ import {acpConfiguration, readACPConfiguration, type ACPConfiguration} from './c
 import {ACPResource} from './resource.ts'
 
 export class ACPComponent extends Component<ComponentContribution> {
-  static readonly package = {id: 'acp', revision: '5', dependencies: ['computer'], capabilities: ['{id}.prompt', '{id}.session', '{id}.interact', '{id}.connect', '{id}.operate'],
+  static readonly package = {id: 'acp', revision: '6', dependencies: ['computer'], capabilities: ['{id}.prompt', '{id}.session', '{id}.interact', '{id}.connect', '{id}.operate', '{id}.delegate'],
     presentation: {name: 'ACP harness', description: 'Use an explicitly reviewed local harness and its native profile through Berry conversations.',
       publisher: 'Berry', version: '1', family: 'harness'}, configuration: acpConfiguration}
   readonly #computer: ComputerComponent
@@ -25,7 +25,7 @@ export class ACPComponent extends Component<ComponentContribution> {
     return {bind: ({state}) => {
       if (!this.#computer.resource) throw new Error('ACP Computer is unavailable')
       const resource = new ACPResource(this.id, this.#computer.resource, this.#configuration, this.#workspace, state, undefined, this.#host.clock)
-      return {value: {resources: [resource], bindings: [resource.binding, resource.sessionBinding, resource.interactiveBinding, resource.connectedBinding, resource.operationalBinding], channels: [resource.terminalChannel]}, close: () => resource.close()}
+      return {value: {resources: [resource], bindings: [resource.binding, resource.sessionBinding, resource.interactiveBinding, resource.connectedBinding, resource.operationalBinding, resource.delegatedBinding], channels: [resource.terminalChannel]}, close: () => resource.close()}
     }}
   }
 }

@@ -1,0 +1,177 @@
+---
+name: conversation
+description: A deterministic conversation using the explicitly selected acp.session binding. The native harness owns inference and session settings. This composition projects text, activity, declared settings and permission questions. It never retries an unknown operation.
+language: javascript
+conversation: true
+tools:
+  - acp.session: {async: true}
+  - read_call
+  - send_call
+  - cancel_call
+  - request_user_input: {output: true}
+  - request_user_interaction: {output: true}
+  - request_user_terminal: {output: true}
+  - unpublish_ui
+port:
+  input: true
+  output: true
+  limits: {messages: 4096, bytes: 8388608, pending: 16}
+---
+export default async function(_, tools, context) {
+  let session, configuration, blocked = false, pending, opening = true;
+  const queued = [];
+  const receive = () => pending ??= context.receive();
+  const take = async () => {const value = await receive(); pending = undefined; return value;};
+  const reply = (message, text) => context.emit({type: 'response.completed', response: {id: 'response:' + message.id, content: text}});
+  for (;;) {
+    // Explicitly opening this agent inspects its native session without a prompt.
+    // Reopening the client reads the same retained execution, not a new session.
+    const initial = opening; opening = false;
+    const message = initial ? {id: 'session-opening', content: null} : queued.length ? queued.shift() : await take();
+    if (message.content && typeof message.content === 'object' && (message.content.inputResponse || message.content.interactionResponse)) continue;
+    if (blocked) {reply(message, 'The previous native turn is unconfirmed. See Activity for its original events. This conversation will not send another prompt into that session.'); continue;}
+    const change = message.content && typeof message.content === 'object' && message.content.type === 'conversation.configure';
+    const request = initial ? {operation: 'inspect'} : change ? {operation: 'configure', session,
+      revision: message.content.revision, id: message.content.id, value: message.content.value, ...(configuration ? {configuration} : {})}
+      : {operation: 'prompt', content: message.content, ...(session ? {session} : {}), ...(configuration ? {configuration} : {})};
+    if (request.operation === 'prompt') context.emit({type: 'conversation.commands', commands: []});
+    context.emit({type: 'conversation.settings', revision: null, options: [], attachments: []});
+    const work = tools['acp.session'](request);
+    void work.catch(() => {});
+    const receipt = await context.receipt(work);
+    let finished = false;
+    let fragment = '', streamed = '', segment = 0;
+    const reports = new Map();
+    const flush = () => {
+      if (!fragment) return;
+      context.emit({type: 'response.completed', response: {id: message.id + ':segment:' + segment++, content: fragment}});
+      fragment = '';
+    };
+    const project = update => {
+      if (update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text') {
+        fragment += update.content.text; streamed += update.content.text;
+        context.emit(update.content.text);
+        return;
+      }
+      if (!['plan', 'tool_call', 'tool_call_update'].includes(update.sessionUpdate)) return;
+      let abbreviated = false;
+      const clip = (value, limit) => {
+        if (value.length <= limit) return value;
+        abbreviated = true; return value.slice(0, limit);
+      };
+      const status = value => ({pending: 'pending', in_progress: 'running', completed: 'completed', failed: 'failed'})[value] || 'unknown';
+      let report;
+      if (update.sessionUpdate === 'plan') {
+        if (update.entries.length > 32) abbreviated = true;
+        report = {type: 'activity.report', id: receipt.callId + ':plan', title: 'Plan',
+          status: update.entries.length && update.entries.every(entry => entry.status === 'completed') ? 'completed' : 'running',
+          steps: update.entries.slice(0, 32).map(entry => ({text: clip(entry.content, 1024), status: status(entry.status)}))};
+      } else {
+        if (typeof update.toolCallId !== 'string' || update.toolCallId.length > 512) return;
+        const old = reports.get(update.toolCallId) || {};
+        // ACP updates omit unchanged fields; null is also absence. Empty arrays
+        // are replacements. This is turn-local projection, not native state.
+        const current = {...old, ...Object.fromEntries(Object.entries(update).filter(([, value]) => value != null))};
+        if (!reports.has(update.toolCallId) && reports.size >= 128) throw new Error('Native activity report allowance exceeded');
+        reports.set(update.toolCallId, current);
+        let text = '';
+        const changes = [];
+        for (const item of current.content || []) {
+          if (item.type === 'content' && item.content.type === 'text') text += (text ? '\n' : '') + item.content.text;
+          else if (item.type === 'diff') {
+            if (changes.length < 8) changes.push({path: clip(item.path, 1024), before: item.oldText == null ? null : clip(item.oldText, 4096), after: clip(item.newText, 4096)});
+            else abbreviated = true;
+          } else abbreviated = true;
+        }
+        report = {type: 'activity.report', id: receipt.callId + ':tool:' + update.toolCallId,
+          title: clip(current.title || 'Agent operation', 512), status: status(current.status),
+          text: clip(text, 8192), changes};
+      }
+      flush();
+      context.emit({...report, abbreviated});
+    };
+    try {
+      let after = 0;
+      for (;;) {
+        const page = await tools.read_call({call: receipt.callId, after, limit: 8, wait: 5000});
+        after = page.cursor;
+        for (const record of page.records) {
+          if (record.direction !== 'output') continue;
+          const event = record.content;
+          if (event.type === 'acp.session') session = event.session;
+          if (event.type === 'acp.update' && event.native.update.sessionUpdate === 'available_commands_update') {
+            const names = new Set();
+            const commands = event.native.update.availableCommands.filter(command => {
+              if (!/^[^\s/\u0000-\u001f\u007f]{1,128}$/u.test(command.name) || names.has(command.name)) return false;
+              names.add(command.name); return true;
+            }).slice(0, 64).map(command => ({name: command.name, description: command.description.slice(0, 512),
+              ...(command.input?.hint ? {hint: command.input.hint.slice(0, 200)} : {})}));
+            context.emit({type: 'conversation.commands', commands});
+          }
+          // Loaded native history is already represented by Berry History.
+          // Replaying it here would duplicate answers and reactivate old work.
+          if (event.type === 'acp.update' && event.phase === 'turn') project(event.native.update);
+          if (event.type !== 'acp.permission' && event.type !== 'acp.interaction') continue;
+          flush();
+          const interaction = event.type === 'acp.interaction';
+          let source, options;
+          if (interaction) source = await tools[event.presentation.kind==='terminal' ? 'request_user_terminal' : 'request_user_interaction'](event.presentation);
+          else {
+            const question = 'Native harness permission (one operation only):\n' + JSON.stringify(event.native.toolCall, null, 2);
+            if (question.length > 2000 || event.options.some(option => option.name.length > 200))
+              throw new Error('The native operation exceeds the supported permission presentation bounds');
+            options = event.options.map((option, index) => ({id: 'choice_' + index,
+              label: (option.kind === 'allow_once' ? 'Allow once: ' : 'Reject once: ') + option.name}));
+            source = await tools.request_user_input({question, options, multiple: false, allowText: false});
+          }
+          try {for (;;) {
+            const next = await Promise.race([receive().then(value => ({message: value})),
+              work.then(() => ({ended: true}), () => ({ended: true}))]);
+            if (next.ended) break;
+            const incoming = next.message; pending = undefined;
+            const response = incoming.content && typeof incoming.content === 'object' && (interaction ? incoming.content.interactionResponse : incoming.content.inputResponse);
+            if (!response) {
+              if (queued.length < 8) queued.push(incoming);
+              else reply(incoming, 'Finish the pending question before sending more messages. This message was not sent to the harness.');
+              continue;
+            }
+            if (response.source?.surface !== source.surface || response.source?.revision !== source.revision) continue;
+            if (interaction) {
+              const {source: _, ...answer} = response;
+              await tools.send_call({call: receipt.callId, content: {type: 'acp.interaction', request: event.request, answer}});
+              break;
+            }
+            if (response.status === 'declined') {await tools.cancel_call({call: receipt.callId}); break;}
+            const index = options.findIndex(option => response.selected?.length === 1 && option.id === response.selected[0]);
+            if (index < 0) continue;
+            await tools.send_call({call: receipt.callId, content: {type: 'acp.permission', request: event.request,
+              option: event.options[index].optionId}});
+            break;
+          }} finally {await tools.unpublish_ui(source);}
+        }
+        if (page.outcome && !page.more) break;
+      }
+      const result = await work;
+      finished = true;
+      session = result.session;
+      configuration = result.configuration;
+      context.emit({...result.settings, ...(result.status === 'refused' ? {notice: result.message} : {})});
+      flush();
+      if (change) continue;
+      if (result.status === 'refused') reply(message, result.message);
+      else if (!initial && !streamed) reply(message, result.text || (result.result?.stopReason === 'cancelled' ? 'The native turn was cancelled.' : 'The native turn finished without a text reply. See Activity.'));
+      else if (result.result?.stopReason === 'cancelled') reply(message, 'The native turn was cancelled. Partial output is retained above.');
+    } catch (_) {
+      flush();
+      blocked = true;
+      context.emit({type: 'conversation.settings', revision: null, options: [], attachments: [],
+        notice: 'The native operation could not be confirmed. Close settings to review Activity. This conversation cannot send more work.'});
+      reply(message, 'The native turn could not be completed with confirmed continuity. See Activity for the original events. No prompt was retried.');
+    } finally {
+      if (!finished) {
+        try {await tools.cancel_call({call: receipt.callId});} catch (_) {}
+        try {await work;} catch (_) {}
+      }
+    }
+  }
+}

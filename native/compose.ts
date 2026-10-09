@@ -115,6 +115,10 @@ export function composeRoutines(management: ContextManagement, definitions: read
       return { source, model: undefined, configuration: undefined, environment: undefined,
         instructions: undefined, template: undefined, templateParts: undefined,
         compiled: code.compile(source.code, {tools: [...tools], ...(source.next ? {continuation: true} : {}), ...(source.port ? {port: source.port} : {}),
+        ...(source.catalog ? {catalog:toolNames(source).map(name=>{
+          const definition=sources.find(item=>item.definition.name===name)?.definition ?? targets.get(name)!.definition
+          return {...definition,name}
+        })} : {}),
         ...(source.module === undefined ? {} : {module: source.module, modules: source.modules})}) }
     }
     if (source.compaction && policies.has(source.definition.name)) throw new Error('A routine has one context policy')

@@ -2,6 +2,7 @@
 name: conversation
 description: A deterministic conversation using the explicitly selected acp.session binding. The native harness owns inference and session settings. This composition projects text, activity, declared settings and permission questions. It never retries an unknown operation.
 language: javascript
+catalog: true
 conversation: true
 tools:
   - acp.session: {async: true}
@@ -18,6 +19,9 @@ port:
   limits: {messages: 4096, bytes: 8388608, pending: 16}
 ---
 export default async function(_, tools, context) {
+  const controls = new Set(['acp.session', 'read_call', 'send_call', 'cancel_call', 'request_user_input', 'request_user_interaction', 'request_user_terminal', 'unpublish_ui']);
+  const catalog = context.catalog().filter(item => !controls.has(item.name));
+  const offered = new Set(catalog.map(item => item.name));
   let session, configuration, blocked = false, pending, opening = true;
   const queued = [];
   const receive = () => pending ??= context.receive();
@@ -36,10 +40,26 @@ export default async function(_, tools, context) {
       : {operation: 'prompt', content: message.content, ...(session ? {session} : {}), ...(configuration ? {configuration} : {})};
     if (request.operation === 'prompt') context.emit({type: 'conversation.commands', commands: []});
     context.emit({type: 'conversation.settings', revision: null, options: [], attachments: []});
-    const work = tools['acp.session'](request);
+    const work = tools['acp.session']({...request, tools: catalog});
     void work.catch(() => {});
     const receipt = await context.receipt(work);
     let finished = false;
+    const delegated = new Map();
+    let callbackFailure = false;
+    const delegate = event => {
+      if (!offered.has(event.name) || delegated.has(event.request) || delegated.size >= 64) throw new Error('Tool callback is outside this captured catalog');
+      const original = {call: null, cancel: false, work: null};
+      delegated.set(event.request, original);
+      original.work = (async () => {
+        const called = tools[event.name](event.args);
+        void called.catch(() => {});
+        try {original.call = (await context.receipt(called)).callId;} catch (_) {}
+        if (original.cancel && original.call) {try {await tools.cancel_call({call: original.call});} catch (_) {}}
+        let outcome;
+        try {outcome = {status: 'completed', content: await called};} catch (error) {outcome = error.outcome;}
+        await tools.send_call({call: receipt.callId, content: {type: 'acp.tool_result', request: event.request, call: original.call, outcome}});
+      })().catch(() => {callbackFailure = true;});
+    };
     let fragment = '', streamed = '', segment = 0;
     const reports = new Map();
     const hostReports = new Map();
@@ -99,6 +119,11 @@ export default async function(_, tools, context) {
         for (const record of page.records) {
           if (record.direction !== 'output') continue;
           const event = record.content;
+          if (event.type === 'acp.tool_request') delegate(event);
+          if (event.type === 'acp.tool_cancel') {
+            const original = delegated.get(event.request);
+            if (original) {original.cancel = true;if (original.call) {try {await tools.cancel_call({call: original.call});} catch (_) {}}}
+          }
           if (event.type === 'acp.session') session = event.session;
           if (event.type === 'acp.update' && event.native.update.sessionUpdate === 'available_commands_update') {
             const names = new Set();
@@ -174,6 +199,8 @@ export default async function(_, tools, context) {
         if (page.outcome && !page.more) break;
       }
       const result = await work;
+      await Promise.all([...delegated.values()].map(item => item.work));
+      if (callbackFailure) throw new Error('Original Tool callback delivery is unconfirmed');
       finished = true;
       session = result.session;
       configuration = result.configuration;
@@ -192,6 +219,11 @@ export default async function(_, tools, context) {
     } finally {
       if (!finished) {
         try {await tools.cancel_call({call: receipt.callId});} catch (_) {}
+        for (const original of delegated.values()) {
+          original.cancel = true;
+          if (original.call) {try {await tools.cancel_call({call: original.call});} catch (_) {}}
+        }
+        await Promise.all([...delegated.values()].map(item => item.work));
         try {await work;} catch (_) {}
       }
     }

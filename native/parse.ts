@@ -15,9 +15,10 @@ import { sourceFields, isRoutine, type RoutineDefinition, type ModelRoutineDefin
 export function readCodeRoutine(value: Json): CodeRoutineDefinition {
   const raw = immutable(value) as CodeRoutineDefinition
   if (!isObject(raw)
-    || Object.keys(raw).some(key => !['definition', 'language', 'code', 'tools', 'port', 'conversation', 'module', 'modules', 'next'].includes(key))
+    || Object.keys(raw).some(key => !['definition', 'language', 'code', 'tools', 'port', 'conversation', 'module', 'modules', 'next', 'catalog'].includes(key))
     || raw.language !== 'javascript' || typeof raw.code !== 'string' || !raw.code.trim()) throw new Error('Invalid JavaScript routine')
   validateTools(raw.tools)
+  if(raw.catalog!==undefined && raw.catalog!==true)throw new Error('Code catalog must be explicitly enabled with true')
   if (raw.next !== undefined) validateNext(raw.next)
   validateDefinition(raw.definition)
   validateName(raw.definition.name)
@@ -117,9 +118,9 @@ export function parseSource(source: string, references?: SourceReference[]): Sou
     ? 'This source declares neither model nor language, so it is non-callable instructions. A callable routine declares model with select, or language: javascript.'
     : kind === 'model' ? 'Model settings belong inside model, alongside select.' : 'This source declares language, so it is a code routine.'}`)
   if (Object.hasOwn(raw, 'language')) {
-    const { language, tools = [], next, port, conversation, ...definition } = raw
+    const { language, tools = [], next, port, conversation, catalog, ...definition } = raw
     return readCodeRoutine({ definition, language: language!, tools, code: match[2]!, ...(next === undefined ? {} : {next}),
-      ...(port === undefined ? {} : { port }), ...(conversation === undefined ? {} : {conversation}) })
+      ...(port === undefined ? {} : { port }), ...(conversation === undefined ? {} : {conversation}), ...(catalog===undefined ? {} : {catalog}) })
   }
   if (!Object.hasOwn(raw, 'model')) {
     const { tools, ...definition } = raw

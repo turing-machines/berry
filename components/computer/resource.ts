@@ -41,6 +41,7 @@ function runtimeName(environment: Readonly<Record<string, string>>): string {
 }
 
 function environmentLaunch(launch: Launch): Launch {
+  if(launch.orderedOutput && launch.terminal)throw new Refusal('Ordered byte output requires pipes; interactive terminals retain screen observations')
   if (launch.inheritEnvironment === undefined) return launch
   const held = immutable(launch), names = held.inheritEnvironment!
   if (names.length > 64 || names.some(name => !/^[a-zA-Z_][a-zA-Z0-9_]{0,127}$/.test(name))

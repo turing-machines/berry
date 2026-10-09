@@ -13,6 +13,23 @@ const commands = () => [{name: 'review', description: 'Review the input', input:
   ...Array.from({length: 10}, (_, index) => ({name: 'extra-' + index, description: 'Additional declared command ' + index}))]
 let native, prompt, modern = false, cancelQuestion = false
 let authentication, fileMode, terminalId, terminalMode, terminalWait=false, terminalKilled=false
+let mcpServer,mcpHeaders,mcpId=0,mcpNames=[]
+const mcp=async(method,params)=>{
+  const response=await fetch(mcpServer.url,{method:'POST',headers:mcpHeaders,body:JSON.stringify({jsonrpc:'2.0',id:mcpId++,method,params})})
+  if(response.headers.has('mcp-session-id'))mcpHeaders['Mcp-Session-Id']=response.headers.get('mcp-session-id')
+  if(response.status!==200)throw new Error('Independent MCP HTTP request refused')
+  return response.json()
+}
+const connectMCP=async(servers)=>{
+  mcpServer=servers?.[0]
+  if(!mcpServer)return
+  if(mcpServer.type!=='http')throw new Error('Independent peer requires declared HTTP for its MCP witness')
+  mcpHeaders={'Content-Type':'application/json',Accept:'application/json, text/event-stream',...Object.fromEntries(mcpServer.headers.map(item=>[item.name,item.value]))}
+  await mcp('initialize',{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'Independent native peer',version:'1'}})
+  const listed=await mcp('tools/list',{})
+  mcpNames=listed.result.tools.map(item=>item.name)
+  log({type:'mcp-tools',names:mcpNames})
+}
 const loginRequired = () => existsSync(join(process.env.HOME,'require-login')) && !existsSync(join(process.env.HOME,'logged-in'))
 if(process.argv.includes('--native-login')) {
   log({type:'terminal-login',args:process.argv.slice(2),environment:process.env.CONTROLLED_LOGIN,tty:!!process.stdin.isTTY})
@@ -43,7 +60,7 @@ for await (const line of createInterface({input: process.stdin})) {
     const file = join(process.env.HOME, 'capabilities.json')
     const promptCapabilities = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {image: true, audio: true, embeddedContext: true}
     result(message.id, {protocolVersion: 1,agentInfo:{name:'Independent peer',version:'1'},
-      agentCapabilities: existsSync(join(process.env.HOME, 'no-resume')) ? {} : {loadSession: true, promptCapabilities},
+      agentCapabilities: existsSync(join(process.env.HOME, 'no-resume')) ? {} : {loadSession: true, promptCapabilities,mcpCapabilities:{http:true}},
       authMethods: existsSync(join(process.env.HOME,'require-login')) ? existsSync(join(process.env.HOME,'terminal-login'))
         ? message.params.clientCapabilities.auth?.terminal ? [{id:'native-account',name:'Native subscription',type:'terminal',args:['--native-login'],env:{CONTROLLED_LOGIN:'declared'}}] : []
         : [{id:'native-account',name:'Native subscription'}] : []})
@@ -53,6 +70,7 @@ for await (const line of createInterface({input: process.stdin})) {
       log({type:'new-auth-required'});send({id:message.id,error:{code:-32000,message:'Sign in before opening a session'}});continue
     }
     native = randomUUID()
+    await connectMCP(message.params.mcpServers)
     writeFileSync(join(process.env.HOME, native + '.json'), JSON.stringify([]))
     writeFileSync(join(process.env.HOME, native + '.settings.json'), JSON.stringify(defaults()))
     report({sessionUpdate: 'available_commands_update', availableCommands: commands()})
@@ -103,6 +121,7 @@ for await (const line of createInterface({input: process.stdin})) {
     log({type:'terminal-stale',error:message.error});update('Terminal released');result(prompt,{stopReason:'end_turn'})
   } else if (message.method === 'session/load') {
     native = message.params.sessionId
+    await connectMCP(message.params.mcpServers)
     if (existsSync(join(process.env.HOME, 'transient-config'))) writeFileSync(join(process.env.HOME, native + '.settings.json'), JSON.stringify(defaults()))
     const history = JSON.parse(readFileSync(join(process.env.HOME, native + '.json'), 'utf8'))
     const parts = join(process.env.HOME, native + '.parts.json')
@@ -131,7 +150,14 @@ for await (const line of createInterface({input: process.stdin})) {
     if (modern) writeFileSync(join(process.env.HOME, native + '.parts.json'), JSON.stringify(message.params.prompt))
     const file = join(process.env.HOME, native + '.json'), history = JSON.parse(readFileSync(file, 'utf8'))
     history.push(text); writeFileSync(file, JSON.stringify(history))
-    if(text.startsWith('terminal-')) {
+    if(text==='berry-tool') {
+      const response=await mcp('tools/call',mcpNames.includes('read_text_file')
+        ? {name:'read_text_file',arguments:{input:{path:'acp-note.txt'}}} : {name:'echo',arguments:{input:'Native tool input'}})
+      log({type:'mcp-result',result:response.result,error:response.error})
+      update(response.error ? 'Berry tool refused' : 'Berry tool: '+response.result.content[0].text)
+      result(prompt,{stopReason:'end_turn'})
+    }
+    else if(text.startsWith('terminal-')) {
       terminalMode=text;terminalWait=false;terminalKilled=false
       const code=text==='terminal-tail' ? "process.stdout.write('prefix');setTimeout(()=>process.stderr.write('middle'),20);setTimeout(()=>process.stdout.write('🍓Z'),50)"
         : "process.stdout.write('ready');setTimeout(()=>require('node:fs').writeFileSync('terminal-late.txt','unexpected'),1500);setInterval(()=>{},1000)"

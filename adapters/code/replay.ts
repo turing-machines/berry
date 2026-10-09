@@ -51,6 +51,7 @@ export function replay(input: ReplayInput, options: CodeOptions, encode: (value:
   }})
   Object.freeze(tools)
   const context = Object.freeze({
+    ...(options.catalog ? {catalog:()=>clone(options.catalog)} : {}),
     receipt(promise: object) {
       const index = receipts.get(promise)
       if (index === undefined) throw new Error('Receipt requires a tool Promise from this execution')

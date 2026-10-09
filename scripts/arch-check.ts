@@ -111,6 +111,7 @@ function allowed(from: string, to: string): boolean {
     || from === 'adapters/packages/archive.ts' && to === 'yauzl'
     || from.startsWith('adapters/code/') && to === 'quickjs-emscripten'
     || from.startsWith('adapters/mcp-app/') && to === '@modelcontextprotocol/sdk/types.js'
+    || from.startsWith('adapters/mcp/') && to.startsWith('@modelcontextprotocol/sdk/')
     || from.startsWith('adapters/ag-ui/') && to === '@ag-ui/core/schemas'
     || (from.startsWith('adapters/a2ui/') || from.startsWith('adapters/json-render/')) && ['ajv/dist/2020.js', 'ajv-formats/dist/formats.js'].includes(to)
     || (to.startsWith('machine/') && !['machine/machine.ts', 'machine/control/control.ts', 'machine/control/execution.ts', 'machine/history/history.ts'].includes(to))

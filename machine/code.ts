@@ -1,9 +1,11 @@
 import type { StepHandler } from './control/step.ts'
+import type {ToolDefinition} from './control/tool-definition.ts'
 
 export const codeBytes = 1024 * 1024
 
 export type CodeOptions = Readonly<{
   tools?: readonly string[]
+  catalog?: readonly ToolDefinition[]
   continuation?: boolean
   port?: Readonly<{input: boolean; output: boolean}>
   module?: string

@@ -4,11 +4,12 @@ import {readContent, type Part} from '../../machine/ports/content.ts'
 import {readConversationSettings, type ConversationSettings, type ConversationSetting} from '../../machine/ports/settings.ts'
 import {hasKeys, isObject} from '../../utils/object.ts'
 import {MediaType} from '../../utils/media-type.ts'
+import type {ToolDefinition} from '../../machine/control/tool-definition.ts'
 
 export type SessionConfiguration = readonly Readonly<{id: string; value: string | boolean; declaration: string}>[]
-export type SessionOperation = Readonly<{operation: 'inspect'; session?: string}>
+export type SessionOperation = (Readonly<{operation: 'inspect'; session?: string}>
   | Readonly<{operation: 'configure'; session: string; revision: string; id: string; value: string | boolean; configuration?: SessionConfiguration}>
-  | Readonly<{operation: 'prompt'; session?: string; content: Json; configuration?: SessionConfiguration}>
+  | Readonly<{operation: 'prompt'; session?: string; content: Json; configuration?: SessionConfiguration}>) & Readonly<{tools?:readonly ToolDefinition[]}>
 export type SessionMetadata = {configOptions?: SessionConfigOption[] | null; modes?: SessionModeState | null}
 export const sessionInputBytes = 6 * 1048576
 

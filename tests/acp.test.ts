@@ -37,6 +37,7 @@ import {MachinePermissions} from '../machine/permissions.ts'
 import {migrateComponentSelections} from '../composition/component-migrations.ts'
 import {readSessionOperation, sessionPrompt} from '../components/acp/session.ts'
 import type {SessionConfiguration} from '../components/acp/session.ts'
+import {tool as testTool} from './helpers.ts'
 
 const clock = new SystemClock(), linux = {skip: process.platform !== 'linux'}
 const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP'].flatMap(name => process.env[name] ? [[name, process.env[name]!]] : []))
@@ -214,6 +215,100 @@ test('interactive ACP validates current-session forms and explicit URL consent w
   assert.deepEqual(trace.find(item=>item.type==='elicitation').result,{action:'accept',content:{title:'Sample',count:2,enabled:false,tags:['code'],style:'full'}})
   assert.deepEqual(trace.filter(item=>item.type==='elicitation' && item.error).map(item=>item.error.code),[-32602,-32602])
   assert.equal(trace.filter(item=>item.type==='prompt').length,4)
+})
+
+for(const behavior of ['completed','failed','unknown'])test(`native MCP proposals preserve ${behavior} parent Tool outcomes through actual Control admission`,linux,async t=>{
+  const f=await fixture(t),code=new JavaScript(),permissions=['acp.delegate','echo','read_call','send_call','cancel_call']
+  const invocations:unknown[]=[]
+  const echo=testTool(async(args,call)=>{invocations.push({args,id:call.id});if(behavior==='unknown')throw new Error('Controlled loss after the original effect');return {isError:behavior==='failed',content:{echo:args as Json}}})
+  const machine=await compose(new MemoryStore(),machine=>[f.resource.delegatedBinding,echo,...new Communication(machine,clock,permissions).bindings],4,
+    {clock,load:compositionLoader(new ModelCatalog([]),permissions,code)})
+  t.after(async()=>{await machine.close();await code.close()})
+  const source=`---
+name: bridge
+description: Captured Tool return path
+language: javascript
+catalog: true
+tools: [acp.delegate: async, echo, read_call, send_call, cancel_call]
+port:
+  input: true
+  output: true
+  limits: {messages: 100, bytes: 1048576, pending: 16}
+---
+export default async function(input,tools,context){
+  const work=tools['acp.delegate']({operation:'prompt',content:input,tools:context.catalog().filter(item=>item.name==='echo')});
+  void work.catch(()=>{});
+  const receipt=await context.receipt(work);
+  let after=0;
+  for(;;){
+    const page=await tools.read_call({call:receipt.callId,after,limit:8,wait:1000});after=page.cursor;
+    for(const record of page.records){
+      if(record.direction!=='output' || record.content.type!=='acp.tool_request')continue;
+      const event=record.content;
+      if(event.name!=='echo')throw new Error('Not offered');
+      const called=tools[event.name](event.args),accepted=await context.receipt(called);
+      let outcome;try{outcome={status:'completed',content:await called}}catch(error){outcome=error.outcome}
+      await tools.send_call({call:receipt.callId,content:{type:'acp.tool_result',request:event.request,call:accepted.callId,outcome}});
+    }
+    if(page.outcome && !page.more)break;
+  }
+  return await work;
+}`
+  const root=await machine.prepare(buildComposition([{path:'bridge.md',content:source}],'bridge',[],permissions),permissions)
+  const id=await machine.invoke(root,'bridge','berry-tool',{calls:64,steps:128,concurrency:4,deadline:Date.now()+15000})
+  const outcome=await machine.run(id)
+  assert.equal(outcome.status,behavior==='unknown' ? 'unknown' : 'completed',JSON.stringify(outcome))
+  assert.equal(invocations.length,1)
+  const call=machine.inspect(id).calls.find(call=>call.target?.id==='echo')!
+  assert.deepEqual(invocations,[{args:'Native tool input',id:call.id}])
+  const trace=await f.trace(),response=trace.find(event=>event.type==='mcp-result')
+  assert.deepEqual(trace.find(event=>event.type==='mcp-tools').names,['echo'])
+  assert.equal(call.outcome?.status,behavior)
+  if(behavior==='unknown'){
+    assert.equal(response,undefined)
+    const original=machine.inspect(id).calls.find(call=>call.target?.id==='acp.delegate')!,binding=f.resource.delegatedBinding
+    assert.ok('tool' in binding)
+    const signal=new AbortController().signal
+    await assert.rejects(binding.tool.execute({operation:'prompt',session:original.id,content:'Never repeat',tools:[]},{id:'blocked-after-mcp-loss',signal,port:port(signal).io}),/continuity/)
+    assert.equal((await f.trace()).filter(item=>item.type==='prompt').length,1)
+  } else {
+    assert.deepEqual(JSON.parse(response.result.content[0].text),call.outcome)
+    assert.equal(response.result.isError,behavior==='failed')
+  }
+})
+
+test('the shipped conversation delegates only its captured tools across simultaneous native sessions in the same workspace',linux,async t=>{
+  const f=await fixture(t),code=new JavaScript(),invocations:string[]=[],runs:Promise<unknown>[]=[],controls=['read_call','send_call','cancel_call','request_user_input','request_user_interaction','request_user_terminal','unpublish_ui']
+  const permissions=['acp.delegate','echo','beta',...controls]
+  let ui!:UIHost
+  const machine=await compose(new MemoryStore(),machine=>{
+    ui=new UIHost(machine,clock)
+    return [f.resource.delegatedBinding,...['echo','beta'].map(name=>testTool(async args=>{invocations.push(name);return {isError:false,content:args as Json}},name)),
+      ...new Communication(machine,clock,permissions).bindings,...ui.bindings,...instanceTools(machine,ui.instanceScope)]
+  },6,{clock,load:compositionLoader(new ModelCatalog([]),permissions,code)})
+  t.after(async()=>{await machine.close();await Promise.allSettled(runs);await ui.close();await code.close()})
+  const base=await readFile(new URL('../bundles/acp/conversation.md',import.meta.url),'utf8')
+  for(const name of ['echo','beta']){
+    const granted=['acp.delegate',name,...controls],source=base.replace('tools:\n','tools:\n  - '+name+'\n')
+    const root=await machine.prepare(packageBundle(buildComposition([{path:'conversation.md',content:source}],'conversation',[],['acp.session',...granted]),
+      {name:'test/mcp-'+name,version:'1'},{conversation:{entry:'conversation',title:name,description:'Scoped native MCP'}}),granted,{'acp.session':'acp.delegate'})
+    await machine.selectInstallation(name,0,root)
+  }
+  const agents=new Agents(machine,{limits:{calls:128,steps:1024,concurrency:4,timeout:30000}},clock)
+  const ids=await Promise.all(agents.list().map(agent=>agents.open(agent.id)))
+  for(const id of ids){runs.push(machine.run(id).catch(()=>{}));await machine.send(id,{id:'tool-'+id,content:'berry-tool'})}
+  let responses:string[]=[]
+  for(let i=0;i<1500;i++){
+    responses=(await Promise.all(ids.map(async id=>(await machine.read(id,0,100)).records.filter(record=>record.direction==='output')
+      .flatMap(record=>{const value=record.content as {type?:string;response?:{content:string}};return value.type==='response.completed' ? [value.response!.content] : []})))).flat()
+    if(responses.length>=2)break
+    await delay(10)
+  }
+  assert.equal(responses.length,2,JSON.stringify(ids.map(id=>machine.inspect(id))))
+  assert.ok(responses.includes('Berry tool refused'));assert.ok(responses.some(text=>text.startsWith('Berry tool: ')))
+  assert.deepEqual(invocations,['echo'])
+  const offered=(await f.trace()).filter(event=>event.type==='mcp-tools').map(event=>event.names)
+  assert.equal(offered.length,4);assert.ok(offered.every(names=>JSON.stringify(names)==='["echo"]' || JSON.stringify(names)==='["beta"]'))
 })
 
 test('ACP file callbacks use the reviewed workspace, exact line windows and observed-version replacement',linux,async t=>{
@@ -433,12 +528,12 @@ test('loss after applying a native setting keeps the original claim and never re
   assert.equal(((await f.state.get('sessions', 'initial')).value as {pending: string}).pending, 'uncertain-change')
 })
 
-for (const revision of ['1','2','3','4']) test(`only exact revision-${revision} component selections migrate, without changing configuration or permission ceilings`, linux, async t => {
+for (const revision of ['1','2','3','4','5']) test(`only exact revision-${revision} component selections migrate, without changing configuration or permission ceilings`, linux, async t => {
   const f = await fixture(t), state = f.state
-  const old = [ACPComponent, HarnessComponent].map(type => ({...type.package, revision, capabilities: ['{id}.prompt', ...(revision!=='1' ? ['{id}.session'] : []), ...(['3','4'].includes(revision) ? ['{id}.interact'] : []), ...(revision==='4' ? ['{id}.connect'] : [])]}))
+  const old = [ACPComponent, HarnessComponent].map(type => ({...type.package, revision, capabilities: ['{id}.prompt', ...(revision!=='1' ? ['{id}.session'] : []), ...(['3','4','5'].includes(revision) ? ['{id}.interact'] : []), ...(['4','5'].includes(revision) ? ['{id}.connect'] : []), ...(revision==='5' ? ['{id}.operate'] : [])]}))
   assert.deepEqual(old.map(componentMeaning), revision==='1' ? ['sha256:be1f26f68edf5461226b7ca9f3eb956112b936527ede43e5c246206758ca7299',
     'sha256:0816e5b221d37c15a1fd0173c7b28955650a1c497c1f11534057f6ece839761d'] : revision==='2' ? ['sha256:ca00d93a9f62fe4bd7a03ad4a053225a1fad061d67fa0d0449c7b83423b6a847',
-    'sha256:ce990bcc623b716c4593b6d59234153cd63e9969062641b1adb15a946465a7aa'] : revision==='3' ? ['sha256:750907b0bbd8353590a08869e62ce85525c49c9302dce2271c59221f5cfeca92', 'sha256:c4c1862d5268c6d8444197f12078969fb83788ade6c18c97da6356c98707127e'] : ['sha256:7febad428a29af428b6ae8bbbc88e3d2d3fcf4402dc07b892c424d96b42ef252', 'sha256:92cd3694883d7d3ee558faf8e8d4091dd0213aecb063f1a8878b12d2c482ae44'])
+    'sha256:ce990bcc623b716c4593b6d59234153cd63e9969062641b1adb15a946465a7aa'] : revision==='3' ? ['sha256:750907b0bbd8353590a08869e62ce85525c49c9302dce2271c59221f5cfeca92', 'sha256:c4c1862d5268c6d8444197f12078969fb83788ade6c18c97da6356c98707127e'] : revision==='4' ? ['sha256:7febad428a29af428b6ae8bbbc88e3d2d3fcf4402dc07b892c424d96b42ef252', 'sha256:92cd3694883d7d3ee558faf8e8d4091dd0213aecb063f1a8878b12d2c482ae44'] : ['sha256:6cf2010adaa7170fd368cab9e59a6749ff0f664b1a4918923824a34f051beb48','sha256:abdd8f88528b131efb9b93b14ca36f34c8a856e0403ff387b6c0637d897ca388'])
   const before = new ComponentManager(state, old), ceiling = new MachinePermissions(state)
   await ceiling.initialize(['native.prompt'])
   // Stored selections are schema-validated; a disabled installation still keeps
@@ -451,7 +546,7 @@ for (const revision of ['1','2','3','4']) test(`only exact revision-${revision} 
   const next = new ComponentManager(state, [ACPComponent.package, HarnessComponent.package])
   await migrateComponentSelections(next, false, [], false)
   const migrated = await next.list()
-  assert.deepEqual(migrated.filter(item => item.id !== 'custom').map(item => item.selection?.package.revision), ['5', '5'])
+  assert.deepEqual(migrated.filter(item => item.id !== 'custom').map(item => item.selection?.package.revision), ['6', '6'])
   assert.equal(migrated.find(item => item.id === 'custom')?.selection?.package.revision, revision)
   assert.deepEqual(migrated.map(item => item.selection?.enabled), original.map(item => item.selection?.enabled))
   assert.deepEqual(migrated.map(item => item.selection?.dependencies), original.map(item => item.selection?.dependencies))
@@ -576,7 +671,7 @@ for (const contract of ['text predecessor', 'session predecessor', 'interactive'
   }, 4, {clock, load: compositionLoader(new ModelCatalog([]), permissions, code)})
   let machine = await open()
   t.after(async () => {await resource.close(); await machine.close(); await Promise.allSettled(runs); await ui.close(); await code.close()})
-  const source = await readFile(new URL(contract === 'connected' ? '../bundles/acp/conversation.md' : contract === 'interactive' ? './fixtures/acp-interactive-conversation.md' : contract === 'session predecessor' ? './fixtures/acp-session-conversation.md' : './fixtures/acp-text-conversation.md', import.meta.url), 'utf8')
+  const source = await readFile(new URL(contract === 'connected' ? './fixtures/acp-connected-conversation.md' : contract === 'interactive' ? './fixtures/acp-interactive-conversation.md' : contract === 'session predecessor' ? './fixtures/acp-session-conversation.md' : './fixtures/acp-text-conversation.md', import.meta.url), 'utf8')
   const bundle = packageBundle(buildComposition([{path: 'conversation.md', content: source}], 'conversation', [], ['interactive','connected'].includes(contract) ? ['acp.session',...permissions] : permissions),
     {name: 'test/acp-conversation', version: '1'}, {conversation: {title: 'Harness', description: 'Controlled ACP conversation', entry: 'conversation'}})
   const root = await machine.prepare(bundle, permissions,['interactive','connected'].includes(contract) ? {'acp.session':contract==='interactive' ? 'acp.interact' : 'acp.connect'} : undefined)

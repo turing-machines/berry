@@ -51,6 +51,8 @@ export default async function run(session: DesktopSession) {
   await expect(page.getByText('Interaction: accept',{exact:true})).toBeVisible({timeout:30000})
   await send('file-edit','File written')
   await send('terminal-tail','Terminal released')
+  await send('berry-tool')
+  await expect(page.getByText('Berry tool:',{exact:false})).toBeVisible()
   await session.evidence.save('host-operations.png',await page.screenshot(),'image/png')
   await send('loss', 'The native turn could not be completed with confirmed continuity. See Activity for the original events. No prompt was retried.')
   await send('Never dispatch', 'The previous native turn is unconfirmed. See Activity for its original events. This conversation will not send another prompt into that session.')

@@ -9,6 +9,26 @@ import {evaluator} from '../adapters/code/evaluate.ts'
 import {setup,limits,flush,tool} from './helpers.ts'
 import {models} from '../composition/models.ts'
 
+test('an opted-in code catalog describes only its captured canonical tools and cannot grant another caller authority',async t=>{
+  let invoked=0
+  const echo=tool(async args=>{invoked++;return {isError:false,content:args as string}},'echo')
+  assert.ok('tool' in echo)
+  const hidden=tool(async()=>{throw new Error('Undeclared tool must never run')},'hidden')
+  const source=(name:string,catalog:boolean,names:string,body:string)=>parseRoutine(`---\nname: ${name}\ndescription: Captured catalog\nlanguage: javascript\ntools: [${names}]\n${catalog ? 'catalog: true\n' : ''}---\n${body}`)
+  const routines=composeRoutines([
+    source('allowed',true,'echo','export default async (_,t,c)=>{const first=c.catalog();first[0].description="changed";return {definitions:c.catalog(),result:await t.echo("accepted")}}'),
+    source('narrow',true,'','export default (_,t,c)=>{if(c.catalog().length)throw new Error("Widened");return t.echo("forbidden")}'),
+    source('old',false,'echo','export default (_,t,c)=>({catalog:typeof c.catalog})'),
+  ],new ModelCatalog([]),[echo,hidden],['echo','hidden'],new Map(),false,new Map(),evaluator).routines
+  const {control}=await setup([echo,hidden,...routines.map(item=>item.binding)]);t.after(()=>control.close())
+  const run=async(name:string)=>{const routine=routines.find(item=>item.binding.id===name)!;return control.run(await control.start(name,null,routine.permissions,limits))}
+  assert.deepEqual(await run('allowed'),{status:'completed',content:{definitions:[echo.tool.definition],result:'accepted'}})
+  assert.notEqual((await run('narrow')).status,'completed')
+  assert.deepEqual(await run('old'),{status:'completed',content:{catalog:'undefined'}})
+  assert.equal(invoked,1)
+  assert.throws(()=>parseRoutine('---\nname: invalid\ndescription: Invalid catalog\nlanguage: javascript\ncatalog: false\n---\nexport default () => null'),/catalog/)
+})
+
 test('a schema-free code result reaches generation as exact input; textual JSON stays text on return', async t => {
   const value = {items: [1, false, null], label: ''}
   const text = '{"looks":"structured"}'

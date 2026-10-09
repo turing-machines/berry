@@ -2,7 +2,7 @@
 
 `berry/acp@1` is an optional configured component, not a default installation.
 `berry/acp-conversation@1` supplies an ordinary deterministic code Conversation.
-Its abstract `acp.session` connection maps to the selected `.operate` binding,
+Its abstract `acp.session` connection maps to the selected `.delegate` binding,
 alongside `read_call`, `send_call`, `cancel_call`, `request_user_input`,
 `request_user_interaction`, `request_user_terminal` and `unpublish_ui` grants. The exact connection is
 captured at preparation; another installation needs its own reviewed mapping,
@@ -386,3 +386,37 @@ observation. Generic Activity reports project the original file/command events.
 path refusal and ordered output cursor after reconstruction. Independent ACP
 controls cover line windows, conflict, foreign/released handles, Unicode tails,
 kill/release and native loss without a delayed side effect or prompt replay.
+
+Revision 6 adds `.delegate`. New Add uses this binding; the five prior bindings
+remain available with their accepted identities. The conversation's `catalog:
+true` asks Native for copies of its captured Tool definitions. It excludes its
+transport and human-control helpers from the offered MCP catalog. Additional
+Tools must be declared in that composition's frontmatter and prepared under its
+ordinary saved grants. An empty catalog opens no MCP server. Discovery does not
+automatically expose account management or every installed component.
+
+The scoped MCP helper runs under the original Computer on the native host. It
+has one private loopback endpoint, a random per-use bearer, 32 definitions, four
+pending callbacks, 64 calls, bounded IO and the original finite process lifetime.
+HTTP is negotiated; a stdio adapter supports the mandatory ACP transport without
+cross-host localhost assumptions. The helper has no Berry administrator token,
+binding registry or Tool implementation. Protocol requests travel through the
+original child Port. The parent invokes only its captured Tool functions, retains
+the actual Control call ID/outcome and returns the correlated result. Native
+cancellation addresses only that original child. Duplicate native request IDs
+refuse; unknown effects stop the native use and block continuation. Submission
+to the helper is not proof of remote consumption and is never retried.
+
+The generic MCP transport lives in `adapters/mcp`; ACP owns its association and
+protocol requests. Existing Computer owns process cleanup, Native owns captured
+interfaces, Control owns effects/accounting, and History owns original evidence.
+Private endpoint credentials are not published in normal Port observations.
+No global MCP configuration file is written. This is isolation of Berry authority
+between supported native processes, not an OS sandbox against another process
+running under the same host account.
+
+Controlled tests cover actual Control success/failure/unknown outcomes, two
+simultaneous conversations with different catalogs in one workspace, foreign
+bearers/origins, duplicate requests, cancellation, HTTP/stdio and joined cleanup.
+Real installed-harness configuration sharing, cross-host delivery and upgrade
+acceptance remain separate qualification gates.

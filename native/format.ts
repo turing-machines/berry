@@ -10,19 +10,19 @@ import {instructionTemplateContract} from './template.ts'
 // Field inventories are the same ones used by admission. The receiving native
 // implementation captures this text in the ordinary preparation environment.
 export function nativeFormat(): string {
-  return format(true, true, true, true)
+  return format(true, true, true, true, true)
 }
 
 // Additive session, code-conversation and funding requirements leave predecessor
 // contracts supported. Recognize complete predecessor text, never old fragments.
 // Other changes to this generated contract still require explicit validation.
 export function supportsNativeFormat(value: string): boolean {
-  return value === nativeFormat() || value === format(true, true, true, false)
+  return value === nativeFormat() || value === format(true, true, true, true) || value === format(true, true, true, false)
     || value === format(true, true, false, false)
     || value === format(true, false, false, false) || value === format(false, false, false, false)
 }
 
-function format(sessions: boolean, live: boolean, codeConversation: boolean, funding: boolean): string {
+function format(sessions: boolean, live: boolean, codeConversation: boolean, funding: boolean, catalog = false): string {
   return `Berry native source contract
 
 Source: Markdown with strict YAML 1.2 between opening and closing --- lines,
@@ -39,7 +39,7 @@ Directories never assign names; moving Markdown files does not rename definition
 Use qualified names across namespaces and short names for siblings in the same namespace.
 References use declared names, not Markdown filenames. No namespace or using field exists.
 Exactly one source kind:
-${Object.entries(sourceFields).map(([kind, fields]) => `- ${kind}: ${fields.filter(field => kind !== 'code' || codeConversation || field !== 'conversation').join(', ')}`).join('\n')}
+${Object.entries(sourceFields).map(([kind, fields]) => `- ${kind}: ${fields.filter(field => (kind !== 'code' || codeConversation || field !== 'conversation') && (catalog || field !== 'catalog')).join(', ')}`).join('\n')}
 Instructions have neither model nor language; their nonempty body is reusable text,
 not callable work. Model bodies are nonempty instructions. Code bodies are raw
 ECMAScript 2023 modules with language: javascript and a default function export.
@@ -222,7 +222,14 @@ Read/inspect never starts work; invocation receipt never proves application succ
 A running process uses start_service, not start_agent. A service recipient uses an
 exact prepared finite export. A conversational or graphical application can compose
 both mechanisms; neither implies that a server or interface has started.
-` + (sessions ? `
+` + (catalog ? `
+Code Tool definitions
+Only a code routine with catalog: true receives context.catalog(). It returns
+copies of its own statically captured Tool definitions under their declared
+canonical names. It does not enumerate the machine, include undeclared tools,
+grant permissions or change execution. Invoke tools[name] through the same scoped
+Tool functions and ordinary Control. Descriptions/schemas are data, not authority.
+` : '') + (sessions ? `
 Bounded model sessions
 An explicit provider/id can resolve to a session model, or use
 select: {operation: generation, interaction: session}. Instructions stay in the

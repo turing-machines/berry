@@ -69,7 +69,7 @@ test('computer resources pin the supplying installation, execution environment, 
   assert.equal(resource.component, 'local'); assert.equal(resource.id, 'computer')
   assert.equal(await resource.directory('.'), workspace.root)
   await assert.rejects(resource.directory('..'), /workspace|outside/i)
-  assert.deepEqual(resource.interfaces.map(item => item.name), ['berry.process', 'berry.process.environment', 'berry.durable-local-process', 'berry.workspace'])
+  assert.deepEqual(resource.interfaces.map(item => item.name), ['berry.process', 'berry.process.environment', 'berry.process.ordered-output', 'berry.durable-local-process', 'berry.workspace', 'berry.workspace.text'])
   assert.ok(Object.isFrozen(resource.interfaces) && resource.interfaces.every(Object.isFrozen))
   source.CHANGED_AFTER_CONSTRUCTION = 'ignored'
   const same = new LocalComputerResource('local', environment, clock, undefined, undefined, owner, workspace)
@@ -86,7 +86,8 @@ test('computer resources pin the supplying installation, execution environment, 
     await replacement.close()
   }
   const transient = new LocalComputerResource('transient', environment, clock)
-  assert.deepEqual(transient.interfaces, [{name: 'berry.process', version: 1}, {name: 'berry.process.environment', version: 1}])
+  assert.deepEqual(transient.interfaces, [{name: 'berry.process', version: 1}, {name: 'berry.process.environment', version: 1}, {name:'berry.process.ordered-output',version:1}])
+  await assert.rejects(transient.start({command:process.execPath,cwd:directory,timeout:1000,bytes:4096,terminal:{cols:80,rows:24},orderedOutput:true}),/requires pipes/)
   await assert.rejects(transient.directory('.'), /no supplied workspace directory policy/)
   await transient.close()
 })
