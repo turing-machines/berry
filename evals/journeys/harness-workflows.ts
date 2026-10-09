@@ -47,7 +47,11 @@ export default async function run(session: DesktopSession, input: {title: string
   }
   const answerPermission = async () => {
     const latest=session.page.getByRole('button',{name:'Latest messages',exact:true})
-    if(await latest.count())await latest.click()
+    if(await latest.count())try {await latest.click({timeout:1500})} catch(error) {
+      // Appending output can finish the scroll and remove this affordance
+      // between observation and click. No pending approval was answered here.
+      if(await latest.isVisible())throw error
+    }
     // Reading long details can virtualize another question. Restored rows stay
     // inert, so use the same explicit opening as a person before answering.
     const open=session.page.getByRole('button',{name:'Answer question',exact:true})

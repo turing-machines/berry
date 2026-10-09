@@ -6,12 +6,13 @@ import {catalog, catalogId} from './catalog.ts'
 import {lookup, pointer, update} from './data.ts'
 
 const schema = (name: string) => JSON.parse(readFileSync(new URL(`./schema/${name}.json`,import.meta.url),'utf8'))
+const serverSchema = schema('server_to_client')
 function validator(catalog:Json){
   const ajv = new Ajv2020({strict:false,allErrors:false,validateFormats:true})
   ajv.addFormat('date-time', fullFormats['date-time'])
   ajv.addSchema(schema('common_types'))
   ajv.addSchema(catalog as object,'https://a2ui.org/specification/v0_9/catalog.json')
-  return {ajv,message:ajv.compile(schema('server_to_client'))}
+  return {ajv,message:ajv.compile(serverSchema)}
 }
 export const clientMessage = validator(catalog).ajv.compile(schema('client_to_server'))
 export type Component = Readonly<{id:string;component:string;[key:string]:Json}>
@@ -44,7 +45,20 @@ export class A2UI {
     const requested=object(creating ?? null) ? (creating as Record<string,Json>).catalogId : this.#surface?.catalogId
     const selected=typeof requested==='string' ? this.#catalogs.get(requested) : undefined
     if(!selected)throw Error('Unsupported A2UI catalog; supported: '+[...this.#catalogs.keys()].join(', '))
-    if (!selected.message(message)) throw new Error(`Invalid A2UI v0.9.1 message: ${selected.ajv.errorsText(selected.message.errors)}`)
+    if (!selected.message(message)) {
+      // oneOf errors otherwise hide the actual offending field among failures
+      // for operations that were never requested. Keep the official schema as
+      // authority and report its field names; never repair the proposed input.
+      const operation=Object.keys(envelope).find(key=>key!=='version')
+      const errors=selected.message.errors ?? []
+      const relevant=operation ? errors.filter(error=>error.instancePath===`/${operation}` || error.instancePath.startsWith(`/${operation}/`)) : []
+      const details=(relevant.length ? relevant : errors).slice(0,6)
+        .map(error=>`${error.instancePath || '/'} ${error.message}: ${JSON.stringify(error.params)}`).join('; ')
+      const definition=Object.values(serverSchema.$defs as Record<string,{properties?:Record<string,{properties?:object}>}>)
+        .find(value=>operation && Object.hasOwn(value.properties ?? {},operation))?.properties?.[operation!]
+      const fields=definition?.properties ? ` Allowed ${operation} payload keys: ${Object.keys(definition.properties).join(', ')}.` : ''
+      throw new Error(`Invalid A2UI v0.9.1 message: ${details.slice(0,3000)}.${fields}`)
+    }
     const kind = Object.keys(envelope).find(key=>key!=='version')!, payload = envelope[kind] as Record<string,Json>
     const id = payload.surfaceId as string
     if (!id || id.length>128) throw new Error('Invalid A2UI surface identity')

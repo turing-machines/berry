@@ -19,6 +19,22 @@ test('A2UI reports malformed protocol envelopes separately from an unsupported c
   assert.equal(parseA2UI(documentBytes()).catalogId,catalogId)
 })
 
+test('A2UI authoring feedback names the refused field and the official operation keys',()=>{
+  assert.throws(()=>create().apply({...components([{id:'root',component:'Text',text:'Note'}]),
+    updateComponents:{surfaceId:'notes',root:'root',components:[{id:'root',component:'Text',text:'Note'}]}}),
+    /\/updateComponents.*additionalProperty":"root".*Allowed updateComponents payload keys: surfaceId, components/)
+  for(const field of ['model','operations'])assert.throws(()=>create().apply({version:'v0.9.1',
+    updateDataModel:{surfaceId:'notes',[field]:{note:''}}}),error=>{
+      assert.ok(error instanceof Error)
+      assert.match(error.message,new RegExp('additionalProperty":"'+field+'"'))
+      assert.match(error.message,/Allowed updateDataModel payload keys: surfaceId, path, value/)
+      return true
+    })
+  const valid=create();valid.apply(components([{id:'root',component:'Text',text:{path:'/note'}}]))
+  valid.apply({version:'v0.9.1',updateDataModel:{surfaceId:'notes',value:{note:'Accepted'}}})
+  assert.deepEqual(valid.snapshot().data,{note:'Accepted'})
+})
+
 test('A2UI validates official envelopes and the declared finite catalog before publication',()=>{
   const result=parseA2UI(documentBytes())
   assert.equal(result.surfaceId,'notes');assert.equal(result.components.length,8)
