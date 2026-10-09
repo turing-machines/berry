@@ -423,7 +423,9 @@ function ComponentPermissions({api, snapshot, connected}: {api: Api; snapshot: C
   const [draft, setDraft] = useState<{version: number; permissions: readonly string[]}>(), [busy, setBusy] = useState(false), [error, setError] = useState('')
   const current = draft ?? selected
   const candidates = [...new Set([...selected.permissions, ...snapshot.selections.flatMap(record => record.selection
-    ? componentCapabilities(record.selection.package, record.id) : [])])].sort()
+    ? componentCapabilities(record.selection.package, record.id) : []),
+    ...snapshot.activation.bindings.flatMap(observation => [...observation.capabilities ?? [],
+      ...observation.resources?.flatMap(resource => 'model' in resource ? [resource.model.connection] : []) ?? []])])].sort()
   return <View style={{gap: 18}}>
     <Text accessibilityRole="header" style={{color: color.ink, fontSize: 24, fontWeight: '600'}}>Agent access</Text>
     <Text style={{color: color.secondary, lineHeight: 21}}>Choose the tools available to newly prepared agents. Installing a component does not grant access. Apply changes to use these permissions; existing work keeps its original access.</Text>

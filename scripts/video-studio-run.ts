@@ -34,7 +34,7 @@ const ffprobe = process.env.VIDEO_FFPROBE
 if (mode !== 'collect' && (!ffmpeg || !ffprobe)) throw new Error('Set VIDEO_FFMPEG and VIDEO_FFPROBE to explicit executable paths')
 const grants = mode === 'collect' ? ['gemini-media.collect'] : mode === 'render' ? ['ffmpeg.render'] : [
   'get_instance_state', 'set_instance_state', 'get_context', 'read_file', 'inspect_services', 'replace_service',
-  ...Object.values(videoStudioConnections), 'openrouter-gpt-6-luna', 'openrouter-gpt-6-luna-stream']
+  ...Object.values(videoStudioConnections), 'openrouter-jev', 'openrouter-gpt-6-luna', 'openrouter-gpt-6-luna-stream']
 await writeFile(join(directory, 'assembly.yaml'), stringify({entry: null,
   capabilities: ['get_instance_state', 'set_instance_state', 'get_context'], permissions: [],
   packages: [{package: 'berry/vault@1'}, {package: 'berry/retained-files@1'},
@@ -43,7 +43,8 @@ await writeFile(join(directory, 'assembly.yaml'), stringify({entry: null,
   limits: {calls: 160, steps: 640, concurrency: 2, timeout: 3600000}}))
 const declaration = await buildAssembly(join(directory, 'assembly.yaml'))
 const open = async () => {
-  const host = await new HostComponents({workspace, state, environment: {PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', LANG: 'C.UTF-8'},
+  const host = await new HostComponents({workspace, state, environment: {PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', LANG: 'C.UTF-8',
+    ...(process.env.SystemRoot ? {SystemRoot: process.env.SystemRoot} : {})},
     ...(live ? {credentialEnvironment: {OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY!}} : {})}, undefined, assemblyConfiguration(declaration)).open()
   try {return {host, ...await openAssembly(new FileStore(state), declaration, host, {}, fetch, host.code, new Map(), undefined, budget)}}
   catch (error) {await host.close(); throw error}
@@ -58,7 +59,7 @@ try {
     const secrets = await channel('secrets').read(signal()) as SecretsSnapshot, vault = secrets.stores.find(store => store.id === 'vault')!
     await channel('secrets').send({action: 'create', store: vault.id, identity: vault.identity, revision: vault.revision,
       name: 'video-trial', value: process.env.GEMINI_API_KEY!, uses: ['model:gemini-media'], hint: 'Isolated video trial'}, signal())
-    await channel('components').send({id: 'gemini-media', version: 0, selection: {package: 'gemini-media', revision: '1',
+    await channel('components').send({id: 'gemini-media', version: 0, selection: {package: 'gemini-media', revision: '2',
       enabled: true, configuration: {secret: 'video-trial'}}}, signal())
   }
   if (live) {

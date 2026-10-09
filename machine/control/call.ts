@@ -24,6 +24,10 @@ export type Call = Readonly<{
   childId: string | null
   dispatched: boolean
   recoveries?: number
+  // Prior resource outcomes remain original; the logical call is pending until
+  // its final attempt. Retry admission consumes the same shared call allowance.
+  attempts?: readonly Readonly<{id: string; operation: string; at: number; outcome: Outcome}>[]
+  retry?: Readonly<{at: number; delay_ms: number; operation: string; mode?: 'recover'}>
   outcome: Outcome | null
   rejected?: true
   reconciliation?: Readonly<{ at: number; reason: string }>

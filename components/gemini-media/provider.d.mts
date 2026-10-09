@@ -10,6 +10,7 @@ export const pricing: Readonly<{source: string; observed_at: string}>
 export function clipOperation(name: unknown): name is string
 export function downloadURL(uri: string): URL
 export function imageQuantities(receipt: unknown): Readonly<Record<string, string>> | undefined
+export function imageCeiling(receipt: unknown): Readonly<Record<string, string>> | undefined
 export class MediaProvider {
   constructor(options: {state: ComponentState; retain: NonNullable<ComponentContent['retain']>; credential(): Promise<SecretUse>;
     saveBytes(source: AsyncIterable<Uint8Array>, metadata: {mediaType: string; filename: string}, signal: AbortSignal): Promise<Json>;

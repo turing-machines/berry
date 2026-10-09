@@ -110,6 +110,25 @@ test('profile grading rejects another connection or another reported model even 
   }
 })
 
+test('trajectory grading retains failed resource attempts even when their logical call completes', async () => {
+  let attempts = 0
+  const f = await setup([program(({state, results}) => state === null
+    ? {state: true, consume: [], calls: [{target: 'local'}]}
+    : {state: true, consume: results.map(item => item.id), calls: [], result: {status: 'completed', content: []}}),
+  {id: 'local', version: 'fixture', tool: {definition: {name: 'local', description: 'Busy local resource'},
+    execute: async () => ++attempts === 1 ? {isError: true, content: 'Busy', retry: {kind: 'transient', after_ms: 0}}
+      : {isError: false, content: 'Ready'}}}])
+  try {
+    await f.control.run(await f.control.start('main', null, ['local'], limits))
+    const path = join(root, 'resource-attempt-grade'), evidence = new Evidence(path, 1000000)
+    await evidence.save('history.bundle', await f.control.export(), 'application/json'); await evidence.seal()
+    const grade = await trajectoryGrader().assess(await EvidenceReader.open(path), AbortSignal.timeout(1000))
+    assert.equal(grade.status, 'pass'); assert.equal(grade.metrics!.calls, 1)
+    assert.equal(grade.metrics!.resourceRetries, 1)
+    assert.ok(grade.findings!.some(item => item.summary.includes('original failed resource attempt')))
+  } finally {await f.control.close()}
+})
+
 test('nightly queue retains failures, cleanup errors and child crashes and reaches the last independent case', async () => {
   const directory = join(root, 'fault-night')
   const result = await runNight(plan(), directory, {})

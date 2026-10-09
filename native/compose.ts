@@ -18,7 +18,8 @@ import type { CompiledSource } from './compile.ts'
 import type { Content } from '../machine/content.ts'
 import type { Dependency } from './content.ts'
 import { UnavailableBinding, UnavailableResource } from '../machine/control/bindings.ts'
-import { modelRetryPolicy, generationFeedbackPolicy } from './retry.ts'
+import { generationFeedbackPolicy } from './retry.ts'
+import {resourceRetryPolicy} from '../machine/control/retry.ts'
 import { renderTemplate } from '../utils/template.ts'
 import { bundleLimits } from '../machine/memory/bundle.ts'
 import {GenerationConfiguration} from '../machine/models/configuration.ts'
@@ -213,7 +214,7 @@ export function composeRoutines(management: ContextManagement, definitions: read
     ...(node.configuration?.connections ?? []), ...dependencies(node.source)]))
   const composition = immutable({ implementation: 'routine-v1', connections: 'values-and-calls-v1', calls: callProtocol,
     context: management,
-    retry: modelRetryPolicy,
+    retry: resourceRetryPolicy,
     feedback: generationFeedbackPolicy,
     ...(content ? { content: content.reader.root } : {}),
     routines: nodes.map(({ source, model, environment, configuration, template }) => ({ source, ...(model ? { model: modelExecution(model.descriptor), settings: model.settings } : { runtime: code!.version }),

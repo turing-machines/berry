@@ -116,7 +116,8 @@ export class Execution {
     }
     if (event.type === 'call.reconciled') {
       const index = this.#callIndex(event.callId), call = current.calls[index]
-      if (!call?.dispatched || !call.outcome || call.childId || call.reconciliation) throw new Error('Reconciliation requires an unreconciled terminal Tool call')
+      if (!call || !call.dispatched && call.retry?.mode !== 'recover' || !call.outcome || call.childId || call.reconciliation)
+        throw new Error('Reconciliation requires an unreconciled terminal Tool call')
       this.#view = this.#snapshot({ ...current, calls: this.#replaceCall(index,
         { ...call, reconciliation: { at: event.at, reason: event.reason } }) })
       return
@@ -163,7 +164,8 @@ export class Execution {
         ports[current.id] = consumeMessages(port, event.consumeMessages, this.#replay !== undefined)
       }
       for (const [slot, call] of event.calls.entries()) {
-        if (ids.has(call.id) || call.dispatched || call.outcome || call.reconciliation !== undefined || call.recoveries !== undefined) throw new Error('Invalid new call')
+        if (ids.has(call.id) || call.dispatched || call.outcome || call.reconciliation !== undefined || call.recoveries !== undefined
+          || call.attempts !== undefined || call.retry !== undefined) throw new Error('Invalid new call')
         if (call.rejected !== undefined && (call.rejected !== true || call.childId !== null || call.output)) throw new Error('Invalid rejected call')
         if (call.output !== undefined && (call.output !== true || !current.target.port?.output || !call.target?.port?.output)) {
           throw new Error('Invalid output forwarding')
@@ -190,6 +192,20 @@ export class Execution {
       const index = this.#callIndex(event.callId)
       const call = current.calls[index]
       if (!call || call.outcome) throw new Error('Call is not open')
+      if (event.type === 'call.retrying') {
+        if (current.outcome || !call.dispatched || call.childId || call.rejected || event.outcome.status !== 'failed'
+          || !Number.isSafeInteger(event.delay_ms) || event.delay_ms < 0 || event.delay_ms > 2147483647
+          || event.mode !== undefined && event.mode !== 'recover'
+          || event.at + event.delay_ms >= current.limits.deadline) throw new Error('Call cannot be retried')
+        const attempts = call.attempts ?? []
+        this.#view = this.#snapshot({...current, calls: this.#replaceCall(index, {...call, dispatched: false,
+          attempts: [...attempts, {id: attempts.length ? `${call.id}/attempt/${attempts.length}` : call.id,
+            operation: call.retry?.operation ?? call.id, at: event.at, outcome: event.outcome}],
+          retry: {at: event.at + event.delay_ms, delay_ms: event.delay_ms,
+            operation: event.mode === 'recover' ? call.retry?.operation ?? call.id : `${call.id}/attempt/${attempts.length + 1}`,
+            ...(event.mode ? {mode: event.mode} : {})}})})
+        return
+      }
       if (event.type === 'call.recovering') {
         if (current.outcome || !call.dispatched || call.childId || call.rejected || event.at >= current.limits.deadline) throw new Error('Call cannot be recovered')
         this.#view = this.#snapshot({...current, calls: this.#replaceCall(index, {...call, recoveries: (call.recoveries ?? 0) + 1})})

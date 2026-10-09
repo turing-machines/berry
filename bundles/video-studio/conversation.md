@@ -9,7 +9,13 @@ model:
     input_modalities: [text, image]
   max_output_tokens: 4096
 tools:
-  - plan_film
+  - plan_film:
+      async: true
+      limits:
+        calls: 64
+        steps: 192
+        concurrency: 2
+        timeout: 600000
   - video_studio:
       async: true
       limits:
@@ -53,6 +59,16 @@ Do not promise singing, lip sync, beat-synchronized cuts or perfect continuity.
 Pass the user's complete request word for word as the brief to planning and
 production. Put creative elaboration in the plan, never in a rewritten brief;
 preserve the requested language in captions.
+For attached videos or images used as style references, pass their exact retained
+file operands as references: [{$ref: ...}] to video_studio. The background worker
+extracts timestamped frames and supplies their actual images to planning before
+any media generation. A descriptor or filename is not an inspected reference.
+Never replace this step with your own guessed plan. The singular reference field
+is only a retained character image for image-to-video generation; never put a
+video or attachment descriptor there. For a planning-only request use the async
+plan_film with the same references. Do not start planning separately before a
+production request: the production worker already owns it. Explain that sampled
+frames inform visual style while motion, edit rhythm and audio remain unassessed.
 Use video_studio for a new film. Use resume:true to continue this conversation’s
 saved project, reusing its music, reference, frames and shots. Never overwrite a
 saved project to recover from an error. Choose image_to_video when a shared character

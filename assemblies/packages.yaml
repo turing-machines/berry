@@ -76,7 +76,7 @@
   manifest: ../bundles/agent-builder/manifest.yaml
 - package: example/video-studio@1
   manifest: ../bundles/video-studio/manifest.yaml
-- package: berry/gemini-media@1
+- package: berry/gemini-media@2
   module: ../components/gemini-media/component.ts#GeminiMediaComponent
 - package: berry/ffmpeg@1
   module: ../components/ffmpeg/component.ts#FFmpegComponent

@@ -1,7 +1,7 @@
 # FFmpeg
 
-An optional Component, selected as `berry/ffmpeg@1`, supplying `<id>.probe` and
-`<id>.render`. Any agent can bind its own authored dependency names to these
+An optional Component, selected as `berry/ffmpeg@1` (component revision 2), supplying
+`<id>.probe`, `<id>.sample` and `<id>.render`. Any agent can bind its own authored dependency names to these
 Tools using the existing preparation `connections` map.
 
 Select the existing `computer` dependency and explicit `ffmpeg`/`ffprobe` paths.
@@ -16,7 +16,11 @@ its binary. Computer owns process execution/termination; Control owns scheduling
 Content owns retained inputs and outputs. This component adds no renderer service,
 artifact registry, file store or process supervisor.
 
-`probe` inspects an explicitly admitted file. `render` implements the existing
+`probe` inspects an explicitly admitted file. `sample` decodes 1–12 evenly spaced
+video frames (one for an image), preserving aspect ratio in a retained JPEG
+contact sheet with source timestamps and original probe results. Its output is
+bounded to 1 MiB. Sampling does not establish continuous motion or audio.
+`render` implements the existing
 finite 720p/24fps edit profile: ordered shots, captions supplied by the caller,
 an explicit original soundtrack and optional deliberate looping. It returns the
 retained MP4, FFprobe observations and contact sheet with exact sampling times.

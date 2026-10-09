@@ -44,11 +44,15 @@ export default async function run(session: DesktopSession) {
     selection: {package: router.selection!.package.id, revision: router.selection!.package.revision, enabled: true, configuration: {secret: 'reset-evaluation'}}})
   for (const [id, selection] of [
     ['files', {package: 'files', revision: '1', enabled: true}],
-    ['gemini-media', {package: 'gemini-media', revision: '1', enabled: true, configuration: {secret: 'reset-evaluation'}}],
-    ['ffmpeg', {package: 'ffmpeg', revision: '1', enabled: true, dependencies: {computer: 'computer'}, configuration: {ffmpeg: process.execPath, ffprobe: process.execPath}}],
+    ['gemini-media', {package: 'gemini-media', revision: components.packages.find(item => item.id === 'gemini-media')!.revision, enabled: true, configuration: {secret: 'reset-evaluation'}}],
+    ['ffmpeg', {package: 'ffmpeg', revision: components.packages.find(item => item.id === 'ffmpeg')!.revision, enabled: true, dependencies: {computer: 'computer'}, configuration: {ffmpeg: process.execPath, ffprobe: process.execPath}}],
   ] as const) await api.resource('components', signal, {id, version: 0, selection})
+  // Model connections appear after the credential-owning provider is opened.
+  // Package declarations alone do not supply callable media resources.
+  await session.close(); await session.launch(undefined, {credentials: false}); await session.attachLocal()
+  page = session.page; api = session.api
   components = await api.resource('components', signal) as ComponentSnapshot
-  const permissions = [...new Set([...components.permissions.selected.permissions, 'read_file', ...Object.values(videoStudioConnections)])]
+  const permissions = [...new Set([...components.permissions.selected.permissions, 'read_file', 'openrouter-jev', ...Object.values(videoStudioConnections)])]
   await api.resource('components', signal, {action: 'permissions', version: components.permissions.selected.version, permissions})
   await session.close(); await session.launch(undefined, {credentials: false}); await session.attachLocal()
   page = session.page; api = session.api
@@ -77,6 +81,9 @@ export default async function run(session: DesktopSession) {
     try {return (await api.info(signal)).generation} catch {return before.generation}
   }, generation => generation > before.generation)
   await expect(page.getByRole('button', {name: 'Home', exact: true})).toBeVisible()
+  // Reset publishes the new generation before the reopened host and Home have
+  // finished attaching. Wait for editable Home before navigating away from it.
+  await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable()
   const after = await api.info(signal)
   const configurationAfter = await api.resource('configuration', signal) as {configuration: unknown}
   assert.deepEqual(configurationAfter.configuration, configurationBefore.configuration)

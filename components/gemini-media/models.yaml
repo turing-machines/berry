@@ -8,6 +8,7 @@ models:
   clip:
     id: veo-3.1-fast-generate-preview
     rates: {seconds: "0.10"}
+    failure_billing: successful_video_only
   music:
     id: lyria-3.5
     rates: {songs: "0.08"}

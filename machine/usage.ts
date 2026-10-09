@@ -5,13 +5,14 @@ import {address, immutable, type Json} from './memory/value.ts'
 import type {ModelAccounting} from './models/accounting.ts'
 import type {ModelDescriptor} from './models/descriptor.ts'
 import type {ResponseScope} from './models/session.ts'
-import {modelCost, sessionReserve, type Cost} from './models/cost.ts'
+import {modelCost, sessionReserve, finiteReserve, type Cost} from './models/cost.ts'
+import {retryableModelResult} from './models/error.ts'
 import {addUSD, subtractUSD, atLeastUSD, multiplyUSD} from './money.ts'
 import {hasKeys, isObject} from '../utils/object.ts'
 
 const namespace = 'model-usage'
 type Totals = {usd: string; completed: number; unpriced: number; outstanding: number; since: number;
-  provisional_usd?: string; reserved_usd?: string; covered?: number;
+  provisional_usd?: string; reserved_usd?: string; covered?: number; covered_outstanding?: number;
   account_quota_completed?: number; account_quota_outstanding?: number}
 type Receipt = {connection: string; descriptor: string; threshold: string | null; cost: Cost | null;
   pricing: {rates: ModelDescriptor['pricing']; source: string; observed_at: string};
@@ -29,7 +30,7 @@ export class Usage implements ModelAccounting {
   readonly #state: State
   readonly #budget: string | null
   readonly #since: number
-  readonly #active = new Map<string, {uncertain: boolean; funding?: 'account-quota'}>()
+  readonly #active = new Map<string, {uncertain: boolean; funding?: 'account-quota'; ceiling?: true}>()
   readonly #covered = new Set<string>()
   #tail: Promise<unknown> = Promise.resolve()
 
@@ -60,7 +61,8 @@ export class Usage implements ModelAccounting {
     if (!('tool' in binding) || !binding.tool.metering) return binding
     const {metering, ...operation} = binding.tool
     const tariff = immutable(metering.descriptor)
-    if (!hasKeys(tariff, ['currency', 'source', 'observed_at', 'rates']) || tariff.currency !== 'USD'
+    if (!hasKeys(tariff, ['currency', 'source', 'observed_at', 'rates'], ['reservation']) || tariff.currency !== 'USD'
+      || tariff.reservation !== undefined && tariff.reservation !== 'ceiling'
       || typeof tariff.source !== 'string' || !tariff.source || tariff.source.length > 2048
       || typeof tariff.observed_at !== 'string' || !tariff.observed_at || tariff.observed_at.length > 128
       || !isObject(tariff.rates) || !Object.keys(tariff.rates).length || Object.keys(tariff.rates).length > 32
@@ -78,47 +80,63 @@ export class Usage implements ModelAccounting {
       const held = await this.#state.get(namespace, address(id)), receipt = held.value as ToolReceipt
       if (!receipt || receipt.kind !== 'tool' || receipt.descriptor !== descriptor) throw new Error('Tool result has no matching original dispatch receipt')
       if (receipt.cost !== null) return
-      let observation: ReturnType<ToolMetering['measure']>, cost: ToolReceipt['cost']
+      let observation: ReturnType<ToolMetering['measure']>, cost: ToolReceipt['cost'], provisional: string | undefined
       try {
         observation = measure(result)
-        cost = observation ? {usd: price(observation.quantities, receipt.tariff.rates), quantities: immutable(observation.quantities)}
-          : {usd: null, reason: 'The integration supplied no complete usage receipt'}
-        if (observation) observation = immutable(observation)
+        if (observation) {
+          if (hasKeys(observation, ['quantities', 'evidence']))
+            cost = {usd: price(observation.quantities!, receipt.tariff.rates), quantities: immutable(observation.quantities!)}
+          else if (hasKeys(observation, ['ceiling', 'evidence'])) {
+            provisional = price(observation.ceiling!, receipt.tariff.rates)
+            cost = {usd: null, reason: 'The integration supplied only a bounded charge observation'}
+          } else throw new Error('Invalid Tool usage observation')
+          observation = immutable(observation)
+        } else cost = {usd: null, reason: 'The integration supplied no complete usage receipt'}
       } catch {cost = {usd: null, reason: 'The integration supplied invalid or incomplete usage evidence'}; observation = undefined}
       const totals = await this.#totals()
+      const ceiling = receipt.tariff.reservation === 'ceiling'
+      provisional = observation && provisional !== undefined ? provisional : ceiling && cost.usd === null ? receipt.reservation.usd : undefined
+      const covered = provisional !== undefined && cost.usd === null
       await this.#state.setBatch([
         {namespace, key: 'total', version: totals.version, value: {...totals.value,
           usd: addUSD(totals.value.usd, cost.usd ?? '0'), outstanding: totals.value.outstanding - 1, completed: totals.value.completed + 1,
           reserved_usd: subtractUSD(totals.value.reserved_usd ?? '0', receipt.reservation.usd),
+          ...(ceiling ? {covered_outstanding: (totals.value.covered_outstanding ?? 0) - 1} : {}),
+          ...(covered ? {covered: (totals.value.covered ?? 0) + 1,
+            provisional_usd: addUSD(totals.value.provisional_usd ?? '0', provisional!)} : {}),
           unpriced: totals.value.unpriced + (cost.usd === null ? 1 : 0)}},
         {namespace, key: address(id), version: held.version, value: {...receipt, cost, result,
+          ...(covered ? {covered: true, provisional_usd: provisional!} : {}),
+          ...(observation?.ceiling ? {ceiling: observation.ceiling} : {}),
           ...(observation ? {evidence: observation.evidence} : {})}},
       ])
       this.#active.delete(id)
     })
     const tool: Tool = {...operation, definition: binding.tool.definition, execute: async (args, call) => {
+      const id = call.attempt?.id ?? call.id
       const quantities = immutable(estimate(args)), reserve = price(quantities)
       const receipt: ToolReceipt = {kind: 'tool', connection: binding.id, descriptor, tariff, estimate: quantities,
         reservation: {usd: reserve}, threshold: this.#budget, cost: null}
-      const refused = await this.#admit(call, receipt, reserve)
+      const refused = await this.#admit({...call, id}, receipt, reserve, false, tariff.reservation === 'ceiling')
       if (refused) return refused
       try {
         const result = await execute(args, call)
-        await settle(call.id, result)
+        if (result.retry?.mode !== 'recover') await settle(id, result)
         return result
-      } finally {this.#active.delete(call.id)}
+      } finally {this.#active.delete(id)}
     }, recover: async (args, call) => {
-      const receipt = (await this.#state.get(namespace, address(call.id))).value as ToolReceipt | null
+      const id = call.attempt?.id ?? call.id
+      const receipt = (await this.#state.get(namespace, address(id))).value as ToolReceipt | null
       if (!receipt || receipt.kind !== 'tool' || receipt.descriptor !== descriptor) return undefined
       if (receipt.result) return receipt.result
       const result = await recover?.(args, call)
-      if (result !== undefined) await settle(call.id, result)
+      if (result !== undefined && result.retry?.mode !== 'recover') await settle(id, result)
       return result
     }}
     return {...binding, version, tool}
   }
 
-  #admit(call: Parameters<Tool['execute']>[1], receipt: Json, reserve?: string, funded = false): Promise<ToolResult | undefined> {
+  #admit(call: Parameters<Tool['execute']>[1], receipt: Json, reserve?: string, funded = false, ceiling = false): Promise<ToolResult | undefined> {
     return this.#serial(async () => {
       call.signal.throwIfAborted()
       if ((await this.#state.get(namespace, address(call.id))).version) return this.#refusal('This call already has a dispatch receipt; it must not be dispatched again')
@@ -128,10 +146,11 @@ export class Usage implements ModelAccounting {
       await this.#state.setBatch([
         {namespace, key: 'total', version: totals.version, value: {...totals.value, outstanding: totals.value.outstanding + 1,
           ...(funded ? {account_quota_outstanding: (totals.value.account_quota_outstanding ?? 0) + 1} : {}),
+          ...(ceiling ? {covered_outstanding: (totals.value.covered_outstanding ?? 0) + 1} : {}),
           ...(reserve !== undefined ? {reserved_usd: addUSD(totals.value.reserved_usd ?? '0', reserve)} : {})}},
         {namespace, key: address(call.id), version: 0, value: receipt},
       ], call.signal)
-      this.#active.set(call.id, {uncertain: false, ...(funded ? {funding: 'account-quota' as const} : {})})
+      this.#active.set(call.id, {uncertain: false, ...(funded ? {funding: 'account-quota' as const} : {}), ...(ceiling ? {ceiling: true} : {})})
       return undefined
     })
   }
@@ -146,24 +165,26 @@ export class Usage implements ModelAccounting {
       throw new Error('Account quota funding cannot replace a local tariff or conservative monetary reservation')
     }
     return {...operation, execute: async (args, call) => {
+      const id = call.attempt?.id ?? call.id
       const reserve = sessionReserve(descriptor)
       if (descriptor.operation === 'generation' && descriptor.interaction === 'session' && descriptor.session.budget && reserve === undefined)
         return this.#refusal('This session requires supported original catalog tariffs and capacities for conservative budget admission')
-      const refused = await this.#admit(call, {connection: descriptor.connection, descriptor: address(descriptor),
+      const refused = await this.#admit({...call, id}, {connection: descriptor.connection, descriptor: address(descriptor),
         pricing: {rates: descriptor.pricing, source: descriptor.source, observed_at: descriptor.observed_at}, threshold: this.#budget, cost: null,
         ...(funded ? {funding: 'account-quota'} : {}),
         ...(scope ? {response: scope} : {}), ...(reserve !== undefined ? {reservation: {usd: reserve, valid: true}} : {})}, reserve, funded)
       if (refused) return refused
       try {
         const result = await execute(args, call)
-        await this.#settle(call.id, descriptor, result)
+        await this.#settle(id, descriptor, result)
         return result
-      } finally { this.#active.delete(call.id); this.#covered.delete(call.id) }
+      } finally { this.#active.delete(id); this.#covered.delete(id) }
     }, ...(recover ? {recover: async (args: unknown, call: Parameters<Tool['execute']>[1]) => {
-      const held = await this.#state.get(namespace, address(call.id))
+      const id = call.attempt?.id ?? call.id
+      const held = await this.#state.get(namespace, address(id))
       if (!held.value || (held.value as Receipt).connection !== descriptor.connection) return undefined
       const result = await recover(args, call)
-      if (result !== undefined) await this.#settle(call.id, descriptor, result)
+      if (result !== undefined) await this.#settle(id, descriptor, result)
       return result
     }} : {})}
   }
@@ -203,6 +224,9 @@ export class Usage implements ModelAccounting {
   }
 
   async #settle(id: string, descriptor: ModelDescriptor, result: ToolResult): Promise<void> {
+    // A failed observation is not the terminal financial result of the original
+    // operation. Keep its existing receipt open for the admitted recovery.
+    if (result.retry?.mode === 'recover') return
     await this.#serial(async () => {
       const held = await this.#state.get(namespace, address(id)), receipt = held.value as Receipt
       if (!receipt || receipt.connection !== descriptor.connection) throw new Error('Model result has no matching dispatch receipt')
@@ -219,6 +243,8 @@ export class Usage implements ModelAccounting {
       const totals = await this.#totals()
       const reserved = receipt.reservation
       const covered = reserved?.valid === true && !result.isError
+      const failedReserve = cost.usd === null && !reserved && receipt.descriptor === address(descriptor) && retryableModelResult(result).retry
+        ? finiteReserve({...descriptor, pricing: receipt.pricing.rates}) : undefined
       await this.#state.setBatch([
         {namespace, key: 'total', version: totals.version, value: {...totals.value,
           usd: addUSD(totals.value.usd, cost.usd ?? '0'), completed: totals.value.completed + 1,
@@ -227,10 +253,16 @@ export class Usage implements ModelAccounting {
           ...(reserved ? {reserved_usd: subtractUSD(totals.value.reserved_usd ?? '0', reserved.usd),
             provisional_usd: addUSD(totals.value.provisional_usd ?? '0', reserved.usd),
             covered: (totals.value.covered ?? 0) + (covered ? 1 : 0)} : {}),
+          ...(failedReserve !== undefined ? {provisional_usd: addUSD(totals.value.provisional_usd ?? '0', failedReserve),
+            covered: (totals.value.covered ?? 0) + 1} : {}),
           unpriced: totals.value.unpriced + (cost.usd === null ? 1 : 0), outstanding: totals.value.outstanding - 1}},
         {namespace, key: address(id), version: held.version, value: {...receipt, cost,
           ...(reserved ? {provisional_usd: reserved.usd, covered,
             provision_reason: 'Conservative catalog capacity estimate for unreported final input or response; actual charge remains unknown'} : {}),
+          ...(failedReserve !== undefined ? {provisional_usd: failedReserve, covered: true, evidence: result.content,
+            capacity: {input: descriptor.operation === 'generation' ? descriptor.context_length : 0,
+              output: descriptor.operation === 'generation' ? descriptor.max_output_tokens : 0},
+            provision_reason: 'Original finite inference capacity at the maximum supported original tariff; actual failed-attempt charge remains unknown'} : {}),
           ...('response' in receipt ? {evidence: result.content} : {})}},
       ])
       this.#active.delete(id)
@@ -247,6 +279,7 @@ export class Usage implements ModelAccounting {
   }
   #uncovered(totals: Totals): number {
     return this.#unknown(totals) - this.#accountUnknown(totals) - (totals.covered ?? 0)
+      - (totals.covered_outstanding ?? 0) + [...this.#active.values()].filter(item => item.ceiling && !item.uncertain).length
       - [...this.#covered].filter(id => this.#active.get(id)?.uncertain === true).length
   }
   #estimate(totals: Totals): string {return addUSD(addUSD(totals.usd, totals.provisional_usd ?? '0'), totals.reserved_usd ?? '0')}

@@ -45,6 +45,56 @@ failures; both typechecks and the 493-file architecture check passed. See
 `artifacts/machine-description-2026-10-09/verified.json`; do not treat the first
 candidate as accepted or overwrite these records with an inferred success.
 
+Video Studio image routing (2026-10-09): the authored prepare_image → choose_image
+→ generate_image chain selects four Sunburst/Flare final/draft presets using
+captured Tool schemas and dated task criteria. ModelCatalog remains the resource,
+schema and tariff owner; no platform classifier, image registry or retry loop is
+added. Original prompts/references survive selection unchanged, and the selected
+request is retained before media dispatch. Mandatory unsupported choices refuse
+before image intent. Nano Banana stays in the machine catalog, outside the initial
+agent policy after a real upstream HTTP 429 quota refusal. OpenRouter now retains
+large image responses in Content and stores only their references in scoped State;
+do not raise the State record limit or repeat lost submissions. Four real selection
+cases and two retained images passed, including a reference-conditioned image and
+inert reopening. The frozen candidate passed 1,843 tests with nine skips and the
+packaged Windows Reset journey. Artifact `b892d009d3fe0062b56aa23f9c7fa06a63b6f5b3b941b48f897a43779e562d02`
+was delivered with a new selected Video Studio preparation, preserving all three
+agents, four exact retained preparations, existing instances, keys and Usage.
+Two explicitly needed image grants were added. Current delegation descriptors
+therefore change; verify retained accepted Targets independently of current-name
+selection. Existing conversations keep their original code. Original failures,
+native fault limits and delivery evidence remain in
+`artifacts/video-studio-image-routing/qualification.json`. Read the bundle and
+OpenRouter READMEs for limits.
+
+OpenRouter media catalog follow-up (2026-10-09): seven image models and Seedance
+2.5 use the existing ModelCatalog, scoped State, Content, Control and Usage.
+Read `components/openrouter/README.md` and Capability composition section 35 for
+profiles, evidence and limits. Catalog choices do not widen saved grants or
+switch Video Studio. Preserve qualified unchanged native binaries when rebuilding:
+legacy WASAPI recompilation changed three Targets despite unchanged sources.
+The final delivery retained the original binary and verified every earlier Target;
+do not mask that boundary with aliases or relaxed post-delivery comparisons.
+
+Resource retry ownership correction (2026-10-09): local and remote resources
+share Control's existing Tool dispatch path. Trusted integrations classify safe
+repeat or original-operation recovery with top-level ToolResult.retry; Control
+owns bounded attempts, durable absolute waits, cancellation, exact Targets and
+shared allowance. Native routines no longer implement a second resource retry
+loop. Per-operation State and Usage use call.attempt?.id ?? call.id while call.id
+retains invocation authority. Waiting before a new operation releases host IO
+capacity; unresolved original operations keep their reservations. Usage retains
+qualified tariff ceilings and finite-inference exposure without fabricating known
+charges. No new retry manager, resource registry or agent-specific recovery law.
+Gemini Media revision 2 removes its failure-retry loop and distinguishes confirmed
+terminal Veo failure from observation/download loss; old Targets are not aliased.
+Read docs/TOOLS.md, docs/MODEL_CATALOG.md and the component README before extending
+these contracts. Controlled local-file, provider, budget, restart and SIGKILL
+tests pass. The final 2026-10-09 root check passed 1,822 tests with nine skips,
+both typechecks and the 491-file architecture check. Earlier native SIGSEGV runs
+remain retained; this passing run does not establish their root-cause repair or
+universal resource qualification.
+
 Attachment input correction (2026-10-09): the shared composer accepts up to
 100 MiB total per message, including successive picks. Large files and videos
 use the existing authenticated Content file transfer; drafts and Port messages

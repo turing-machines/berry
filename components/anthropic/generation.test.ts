@@ -54,11 +54,11 @@ test('Anthropic adapter separates successful output, refusal, truncation, HTTP e
   const errors = models(declaration, { anthropic: 'fixture-key' }, async () => new Response('fixture-key must not enter history', { status: 429 }))
     .resolve({ provider: 'anthropic', id: 'claude-haiku-4-5-20251001' }, { operation: 'generation' as const, tools: false, structured_output: false })
   assert.deepEqual(await errors.generation.execute(errors.generation.prepare(input, errors.settings), call),
-    { isError: true, content: { error: { type: 'api_error', message: 'Anthropic request failed with HTTP 429', status: 429, retryable: true, retry_after_ms: null } } })
+    { isError: true, content: { error: { type: 'api_error', message: 'Anthropic request failed with HTTP 429', status: 429, retryable: true, retry_after_ms: null } }, retry: {kind: 'rate_limit'} })
   const uncertain = models(declaration, { anthropic: 'fixture-key' }, async () => { throw new Error('network failure') })
     .resolve({ provider: 'anthropic', id: 'claude-haiku-4-5-20251001' }, { operation: 'generation' as const, tools: false, structured_output: false })
   assert.deepEqual(await uncertain.generation.execute(uncertain.generation.prepare(input, uncertain.settings), call),
-    { isError: true, content: { error: { type: 'api_error', message: 'Anthropic connection failed', status: null, retryable: true, retry_after_ms: null } } })
+    { isError: true, content: { error: { type: 'api_error', message: 'Anthropic connection failed', status: null, retryable: true, retry_after_ms: null } }, retry: {kind: 'connection'} })
 })
 
 test('explicit output has reversible JSON wrapping, while absent and empty input remain distinct', async () => {

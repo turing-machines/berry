@@ -10,7 +10,7 @@ import type {Grader, Grade} from '../scenario.ts'
 // replays a Machine nor treats a failed intermediate call as a failed task.
 export function trajectoryGrader(historyName = 'history.bundle', modelProfile?: readonly string[]): Grader {
   return {
-    id: 'trajectory', version: modelProfile ? '2-deepseek-profile' : '1', required: true,
+    id: 'trajectory', version: modelProfile ? '3-deepseek-resource-attempts' : '2-resource-attempts', required: true,
     async assess(evidence, signal) {
       const entry = evidence.index.entries.find(entry => entry.name === historyName)
       if (!entry) throw new Error('History evidence is missing')
@@ -18,6 +18,7 @@ export function trajectoryGrader(historyName = 'history.bundle', modelProfile?: 
       const history = await History.open(store, () => { throw new Error('History evidence has no machine identity') })
       try {
         const calls = new Map<string, {call: Call; at: number; end?: number; outcome?: Outcome}>()
+        const attempts: {callId: string; outcome: Outcome; mode: string; delay: number}[] = []
         let events = 0, first = Infinity, last = -Infinity, executions = 0
         for (const commit of history.commits) for (const value of commit.events) {
           signal.throwIfAborted()
@@ -26,19 +27,25 @@ export function trajectoryGrader(historyName = 'history.bundle', modelProfile?: 
           events++; first = Math.min(first, event.at); last = Math.max(last, event.at)
           if (event.type === 'execution.started') executions++
           if (event.type === 'execution.stepped') for (const call of event.calls) calls.set(call.id, {call, at: event.at})
+          if (event.type === 'call.retrying') {
+            if (!calls.has(event.callId)) throw new Error('Resource retry has no original call admission: ' + event.callId)
+            attempts.push({callId: event.callId, outcome: event.outcome, mode: event.mode ?? 'repeat', delay: event.delay_ms})
+          }
           if (event.type === 'call.completed') {
             const record = calls.get(event.callId)
             if (!record) throw new Error('Call completion has no retained admission: ' + event.callId)
             record.end = event.at; record.outcome = event.outcome
           }
         }
-        const metrics: Record<string, number> = {events, executions, calls: calls.size, recordedSpanMs: events ? last - first : 0,
+        const metrics: Record<string, number> = {events, executions, calls: calls.size, resourceRetries: attempts.length, recordedSpanMs: events ? last - first : 0,
           callsWithUsage: 0, reportedInputTokens: 0, reportedOutputTokens: 0, reportedReasoningTokens: 0,
           callsMissingInputUsage: 0, callsMissingOutputUsage: 0, callsMissingReasoningUsage: 0}
         const findings: NonNullable<Grade['findings']>[number][] = []
         const unsuccessful = new Map<string, string[]>()
         let mismatches = 0
         const observedModels = new Set<string>()
+        for (const attempt of attempts) findings.push({summary: `${attempt.callId}: original failed resource attempt retained; ${attempt.mode} admitted after ${attempt.delay}ms.`,
+          layer: 'unknown', confidence: 'observed', evidence: [historyName]})
         for (const [id, record] of calls) {
           const {call, outcome} = record, status = outcome?.status ?? 'unfinished'
           metrics[status] = (metrics[status] ?? 0) + 1

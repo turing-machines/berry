@@ -4,7 +4,7 @@ import {createRequire, registerHooks} from 'node:module'
 // A WSL snapshot's Unix node_modules symlink is not traversable by Windows.
 // Resolve only package imports against the recorded, read-only dependency root.
 const config = JSON.parse(readFileSync(process.argv[2], 'utf8'))
-const dependencies = createRequire(config.dependencies)
+const dependencyRoot = pathToFileURL(config.dependencies).href
 // This workspace package is captured with the subject. Resolve its own exports
 // before installing hooks, instead of following the host's Unix package link or
 // accidentally importing mutable code from outside the sealed snapshot.
@@ -23,7 +23,9 @@ registerHooks({resolve(specifier, context, next) {
   }
   try {return next(specifier, context)} catch (error) {
     if (error.code !== 'ERR_MODULE_NOT_FOUND' || specifier.startsWith('.') || specifier.startsWith('/') || specifier.includes(':')) throw error
-    return next(pathToFileURL(dependencies.resolve(specifier)).href, context)
+    // Retain ESM conditions. require.resolve would select a package's CommonJS
+    // branch and change default-import semantics in the Windows-only witness.
+    return next(specifier, {...context, parentURL: dependencyRoot})
   }
 }})
 await import('./bridge.ts')

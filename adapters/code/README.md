@@ -52,7 +52,9 @@ Module initialization and pure computations repeat. Calls are matched by ordinal
 and exact request fingerprints, and completed results are delivered in retained
 settlement order. Only new calls become Step proposals. Control alone admits,
 authorizes, dispatches and records them. Promise.all failure waits for accepted
-siblings; ordinary Tool effects are never automatically retried. This is not an
+siblings; replay itself cannot repeat Tool effects. Only a trusted integration's
+qualified failure can admit another attempt through Control's shared resource
+contract in [Tools](../../docs/TOOLS.md#machine-owned-resource-attempts-2026-10-09). This is not an
 exactly-once guarantee for external systems or a saved native JavaScript stack.
 
 The guest exposes no host filesystem/network/clock/randomness. Pass timestamps

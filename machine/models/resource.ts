@@ -2,7 +2,7 @@ import {Resource, type ResourceInterface} from '../resource.ts'
 import type {Tool, ToolResult} from '../control/tool.ts'
 import type {ToolDefinition} from '../control/tool-definition.ts'
 import {address, type Json} from '../memory/value.ts'
-import {readModelDescriptor, type ModelDescriptor, type GenerationDescriptor, type ClassificationDescriptor, type TranscriptionDescriptor, type SessionDescriptor, type EmbeddingDescriptor} from './descriptor.ts'
+import {readModelDescriptor, type ModelDescriptor, type GenerationDescriptor, type ClassificationDescriptor, type TranscriptionDescriptor, type SessionDescriptor, type EmbeddingDescriptor, type MediaGenerationDescriptor} from './descriptor.ts'
 import type {SessionInput, ModelSession} from './session.ts'
 import type {Clock} from '../control/clock.ts'
 import type {Generation, GenerationInput} from './generation.ts'
@@ -42,6 +42,21 @@ const generationInterfaces = Object.freeze([Object.freeze({name: 'berry.generati
 const classificationInterfaces = Object.freeze([Object.freeze({name: 'berry.classification', version: 1})])
 const transcriptionInterfaces = Object.freeze([Object.freeze({name: 'berry.transcription', version: 1})])
 const embeddingInterfaces = Object.freeze([Object.freeze({name: 'berry.embedding', version: 1})])
+const mediaGenerationInterfaces = Object.freeze([Object.freeze({name: 'berry.media-generation', version: 1})])
+
+export abstract class MediaGenerationResource extends ModelResource<MediaGenerationDescriptor> {
+  protected constructor(descriptor: MediaGenerationDescriptor, access: ModelAccess) {
+    super(descriptor, access)
+    if (!['image-generation', 'video-generation'].includes(descriptor.operation) || descriptor.interaction !== 'request')
+      throw new Error('Media resource requires a finite image or video generation descriptor')
+  }
+  get interfaces(): readonly ResourceInterface[] {return mediaGenerationInterfaces}
+  abstract readonly definition: ToolDefinition
+  get admission(): Json | undefined {return undefined}
+  abstract prepare(input: Json, settings: Readonly<Record<string, Json>>): Json
+  abstract execute(args: unknown, call: Parameters<Tool['execute']>[1]): Promise<ToolResult>
+  recover?(args: unknown, call: Parameters<NonNullable<Tool['recover']>>[1]): Promise<ToolResult | undefined>
+}
 
 export abstract class GenerationResource extends ModelResource<GenerationDescriptor> implements Generation {
   protected constructor(descriptor: GenerationDescriptor, access: ModelAccess) {
@@ -112,10 +127,10 @@ export abstract class SessionResource extends ModelResource<SessionDescriptor> {
 }
 const sessionInterfaces = Object.freeze([Object.freeze({name: 'berry.model-session', version: 1})])
 
-export type ModelOperationResource = GenerationResource | ClassificationResource | TranscriptionResource | SessionResource | EmbeddingResource
+export type ModelOperationResource = GenerationResource | ClassificationResource | TranscriptionResource | SessionResource | EmbeddingResource | MediaGenerationResource
 
 export function isModelOperationResource(resource: unknown): resource is ModelOperationResource {
-  return resource instanceof GenerationResource || resource instanceof ClassificationResource || resource instanceof TranscriptionResource || resource instanceof SessionResource || resource instanceof EmbeddingResource
+  return resource instanceof GenerationResource || resource instanceof ClassificationResource || resource instanceof TranscriptionResource || resource instanceof SessionResource || resource instanceof EmbeddingResource || resource instanceof MediaGenerationResource
 }
 
 export function modelExecution<T extends ModelDescriptor>(descriptor: T): Omit<T, 'pricing' | 'source' | 'observed_at'> {

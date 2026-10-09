@@ -10,7 +10,7 @@ import {MemoryStore} from '../adapters/stores/memory.ts'
 import {evaluator} from '../adapters/code/evaluate.ts'
 import type {Binding} from '../machine/control/step.ts'
 
-for (const failure of ['clip', 'collect', 'render', 'review', 'revision-render']) test(`Video Studio keeps original assets and avoids replay after ${failure} failure`, {timeout: 60000}, async t => {
+for (const failure of ['selection', 'probe', 'clip', 'collect', 'render', 'review', 'revision-render']) test(`Video Studio keeps original assets and avoids replay after ${failure} failure`, {timeout: 60000}, async t => {
   const source = await readFile(new URL('../bundles/video-studio/main.md', import.meta.url), 'utf8')
   const inspectEdit = await readFile(new URL('../bundles/video-studio/inspect_edit.md', import.meta.url), 'utf8')
   const witness = `---
@@ -35,7 +35,7 @@ export default async function (input, tools) {
       tool: {definition: {name, description: 'Controlled original failure'}, execute: async input => {
         calls.push(name)
         if (failure === 'collect' && name === 'video.clip') return {isError: true, content: {job: {$ref: await machine.retain({operation: 'original'})}, billingUnknown: true}}
-        if (name === 'video.' + failure && failure !== 'collect' || failure === 'review' && name === 'review_film'
+        if (failure === 'selection' && name === 'prepare_image' || name === 'video.' + failure && failure !== 'collect' || failure === 'review' && name === 'review_film'
           || failure === 'revision-render' && name === 'video.render' && calls.filter(id => id === name).length === 2) {
           if (!failed) {failed = true; return {isError: true, content: 'Original controlled failure'}}
         }
@@ -44,7 +44,8 @@ export default async function (input, tools) {
     const asset = async (kind: string) => ({assets: [{file: {$ref: await machine.retain(kind + calls.length)}}],
       receipt: {$ref: await machine.retain({kind, original: true})}, ...(kind === 'image' ? {billingUnknown: true} : {})})
     const bindings = [...instanceTools(machine), tool('plan_film', () => plan),
-      tool('video.music', () => asset('music')), tool('video.image', input => {imagePrompts.push(input.prompt); return asset('image')}),
+      tool('video.music', () => asset('music')), tool('prepare_image', input => ({profile: 'sunburst_final', request: {prompt: input.prompt, ...(input.reference ? {reference: input.reference} : {})}})),
+      tool('generate_image', async input => {imagePrompts.push(input.request.prompt); const result = await asset('image'); return {...result, file: result.assets[0]!.file}}),
       tool('video.clip', () => asset('clip')), tool('video.probe', () => ({streams: [{codec_type: 'audio'}], format: {duration: '62.484833'}})),
       tool('video.collect', async input => {assert.deepEqual(await machine.value(input.job.$ref), {operation: 'original'}); return asset('clip')}),
       tool('video.render', async () => ({file: {$ref: await machine.retain('rendered')}, contact: {$ref: await machine.retain('contact')}, seconds: 6, samples: []})),
@@ -62,12 +63,12 @@ export default async function (input, tools) {
   const result = outcome.content as any
   assert.ok(result.firstError)
   assert.equal(calls.filter(name => name === 'video.music').length, 1)
-  assert.equal(calls.filter(name => name === 'video.image').length, failure === 'revision-render' ? 3 : 2)
+  assert.equal(calls.filter(name => name === 'generate_image').length, failure === 'revision-render' ? 3 : 2)
   assert.equal(calls.filter(name => name === 'video.clip').length, failure === 'revision-render' ? 2 : 1, 'Resuming never repeats generation or expands the one-revision allowance')
-  assert.ok(result.held.character?.$ref)
-  assert.ok(result.held.frames['0']?.$ref)
-  assert.equal(result.held.generations.filter((item: any) => item.result?.billingUnknown).length, failure === 'revision-render' ? 3 : 2)
+  if (!['probe', 'selection'].includes(failure)) {assert.ok(result.held.character?.$ref); assert.ok(result.held.frames['0']?.$ref)}
+  assert.equal(result.held.generations.filter((item: any) => item.result?.billingUnknown).length, ['probe', 'selection'].includes(failure) ? 0 : failure === 'revision-render' ? 3 : 2)
   assert.doesNotMatch(imagePrompts[0]!, /full body|neutral pose/)
+  if (failure === 'selection') assert.equal(result.held.pending, null, 'Failed selection must not mark an unstarted image as pending')
   if (failure === 'clip') {
     assert.equal(result.result, null)
     assert.ok(result.secondError)
@@ -78,7 +79,7 @@ export default async function (input, tools) {
     assert.equal(result.secondError, null)
     assert.equal(calls.filter(name => name === 'video.collect').length, failure === 'collect' ? 1 : 0)
     assert.equal(result.result.seconds, 6)
-    assert.deepEqual(result.result.project.character, result.held.character)
+    if (!['probe', 'selection'].includes(failure)) assert.deepEqual(result.result.project.character, result.held.character)
     assert.equal(result.result.project.edits.length, failure === 'revision-render' ? 2 : 1)
     if (failure === 'review') {
       assert.equal(result.held.edits.length, 1, 'A review failure cannot hide a completed render')

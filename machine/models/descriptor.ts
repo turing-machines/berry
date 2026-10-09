@@ -54,16 +54,22 @@ export type TranscriptionDescriptor = Descriptor & Readonly<{
 export type EmbeddingDescriptor = Descriptor & Readonly<{
   operation: 'embedding'; interaction: 'request'; embedding: EmbeddingSpec
 }>
-export type ModelDescriptor = GenerationDescriptor | SessionDescriptor | ClassificationDescriptor | TranscriptionDescriptor | EmbeddingDescriptor
+// Finite media operations declare their actual input rather than a fictitious
+// conversational context window. Results are ordinary retained Content files.
+export type MediaGenerationDescriptor = Descriptor & Readonly<{
+  operation: 'image-generation' | 'video-generation'; interaction: 'request'; input: Schema
+}>
+export type ModelDescriptor = GenerationDescriptor | SessionDescriptor | ClassificationDescriptor | TranscriptionDescriptor | EmbeddingDescriptor | MediaGenerationDescriptor
 
 export function readModelDescriptor(value: unknown): ModelDescriptor {
   const d = immutable(value) as ModelDescriptor
   if (!isObject(d)
-    || !['generation', 'classification', 'transcription', 'embedding'].includes(d.operation)
+    || !['generation', 'classification', 'transcription', 'embedding', 'image-generation', 'video-generation'].includes(d.operation)
     || Object.keys(d).some(k => !['connection', 'version', 'provider', 'id', 'operation', 'input_modalities',
       'output_modalities', 'interaction', 'settings', 'defaults', 'pricing', 'funding', 'source', 'observed_at',
       ...(d.operation === 'generation' ? ['context_length', 'tools', 'tool_choice', 'structured_output', 'max_output_tokens', 'port', ...(d.interaction === 'session' ? ['session', 'output_audio', 'input_audio'] : [])]
-        : d.operation === 'classification' ? ['context_length', 'max_input_tokens'] : d.operation === 'embedding' ? ['embedding'] : ['audio'])].includes(k))
+        : d.operation === 'classification' ? ['context_length', 'max_input_tokens'] : d.operation === 'embedding' ? ['embedding']
+          : d.operation === 'image-generation' || d.operation === 'video-generation' ? ['input'] : ['audio'])].includes(k))
     || ![d.connection, d.version, d.provider, d.id, d.source, d.observed_at].every(s => typeof s === 'string' && s.length > 0)
     || !['request', 'stream', 'session'].includes(d.interaction) || !Array.isArray(d.input_modalities) || !Array.isArray(d.output_modalities)
     || !d.input_modalities.length || !d.output_modalities.length
@@ -74,6 +80,12 @@ export function readModelDescriptor(value: unknown): ModelDescriptor {
   }
   // Current finite text operations require a context window. This is not a
   // universal field imposed on every future model operation (e.g. media IO).
+  if (d.operation === 'image-generation' || d.operation === 'video-generation') {
+    validateSchema(d.input)
+    if (d.interaction !== 'request' || d.input.type !== 'object' || d.input.additionalProperties !== false
+      || !d.output_modalities.includes(d.operation === 'image-generation' ? 'image' : 'video'))
+      throw new Error('Finite media generation requires explicit input and matching output modalities')
+  }
   if (d.operation === 'embedding') {
     validateEmbeddingSpec(d.embedding)
     if (d.interaction !== 'request' || d.input_modalities.length !== 1 || d.input_modalities[0] !== 'text'

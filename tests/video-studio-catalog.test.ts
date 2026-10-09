@@ -28,13 +28,13 @@ test('Video Studio stays selected after reset even while its configured resource
     const result = await channel().send({action: 'capture', package: 'example/video-studio@1'}, AbortSignal.timeout(10000)) as {root: string}
     const inspected = await owner.machine.inspectBundle(result.root)
     assert.equal(inspected.package.agents!.video_studio!.title, 'Video Studio')
-    assert.ok(inspected.requirements!.some(item => item.name === 'video.image'))
-    assert.ok(!owner.machine.targets.some(target => target.id === 'video.image'))
+    assert.ok(inspected.requirements!.some(item => item.name === 'image.sunburst'))
+    assert.ok(!owner.machine.targets.some(target => target.id === 'image.sunburst'))
     assert.equal(owner.machine.executions.length, 0)
     return result.root
   }
   const original = await capture(), id = owner.machine.id, generation = owner.machine.generation
-  const connections = {'video.image': 'my-images.image', 'video.render': 'my-editor.render'}
+  const connections = {'image.sunburst': 'my-images.image', 'video.render': 'my-editor.render'}
   await channel().send({id: 'video-studio', version: 0, selection: {package: original, permissions: [], connections}}, AbortSignal.timeout(10000))
   assert.ok(owner.machine.selections.some(selection => selection.id === 'video-studio'))
   await close()

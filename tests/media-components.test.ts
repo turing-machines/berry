@@ -31,7 +31,9 @@ test('independent media components reuse machine connections, Content, Services 
     const body = JSON.parse(String(init?.body))
     assert.equal(body.contents[0].parts[0].text, 'One retained image')
     return Response.json({responseId: 'receipt-' + submissions, candidates: [{content: {parts: [{inlineData: {mimeType: 'image/png', data: image}}]}}],
-      usageMetadata: {promptTokenCount: 10, candidatesTokenCount: 2, totalTokenCount: 12, candidatesTokensDetails: [{modality: 'IMAGE', tokenCount: 2}]}})
+      usageMetadata: submissions === 3
+        ? {promptTokenCount: 200, candidatesTokenCount: 1391, totalTokenCount: 1591, candidatesTokensDetails: [{modality: 'IMAGE', tokenCount: 1120}]}
+        : {promptTokenCount: 10, candidatesTokenCount: 2, totalTokenCount: 12, candidatesTokensDetails: [{modality: 'IMAGE', tokenCount: 2}]}})
   }
   const open = async () => {
     const host = await new HostComponents({workspace, state, environment: {}, credentialEnvironment: {}}, undefined, assemblyConfiguration(assembly)).open()
@@ -76,7 +78,7 @@ test('independent media components reuse machine connections, Content, Services 
   const vault = (await channel('secrets').read(signal()) as SecretsSnapshot).stores.find(item => item.id === 'vault')!
   await channel('secrets').send({action: 'create', store: vault.id, identity: vault.identity, revision: vault.revision,
     name: 'media-key', value: 'controlled-test-credential', uses: ['model:media'], hint: 'Controlled SDK transport'}, signal())
-  await channel('components').send({id: 'media', version: 0, selection: {package: 'gemini-media', revision: '1', enabled: true, configuration: {secret: 'media-key'}}}, signal())
+  await channel('components').send({id: 'media', version: 0, selection: {package: 'gemini-media', revision: '2', enabled: true, configuration: {secret: 'media-key'}}}, signal())
   await grant([...reviewGrants, 'media.image'])
   await reopen()
   assert.ok(!owner.machine.targets.some(target => target.id === 'exec' || target.id.startsWith('ffmpeg.')))
@@ -93,7 +95,7 @@ test('independent media components reuse machine connections, Content, Services 
   // Processing appears independently; it cannot change accepted generation or
   // playback. Actual FFmpeg execution has a separate native witness.
   await channel('components').send({id: 'computer', version: 0, selection: {package: 'computer', revision: '2', enabled: true}}, signal())
-  await channel('components').send({id: 'editor', version: 0, selection: {package: 'ffmpeg', revision: '1', enabled: true,
+  await channel('components').send({id: 'editor', version: 0, selection: {package: 'ffmpeg', revision: '2', enabled: true,
     dependencies: {computer: 'computer'}, configuration: {ffmpeg: process.execPath, ffprobe: process.execPath}}}, signal())
   await reopen()
   assert.deepEqual(owner.machine.targets.find(target => target.id === 'media.image'), mediaTarget)
@@ -105,4 +107,14 @@ test('independent media components reuse machine connections, Content, Services 
   for (const [index, call] of calls.entries()) assert.deepEqual(await owner.machine.run(call), results[index])
   assert.equal(submissions, 2, 'Restoration and adding processing perform no inference')
   assert.ok(owner.machine.targets.some(target => target.id === 'editor.probe'))
+  const partial = await owner.machine.invoke(roots[0]!, 'poster', {prompt: 'One retained image'}, limits())
+  const partialResult = await owner.machine.run(partial)
+  assert.equal(partialResult.status, 'completed'); assert.equal((partialResult.content as any).assets.length, 1)
+  assert.equal((partialResult.content as any).billingUnknown, true)
+  const afterPartial = await owner.assembly.usage.read() as any
+  assert.equal(afterPartial.unknown, 1); assert.equal(afterPartial.uncovered, 0)
+  assert.equal(afterPartial.provisional_usd, '0.087733')
+  const subsequent = await owner.machine.invoke(roots[1]!, 'illustrator', {prompt: 'One retained image'}, limits())
+  assert.equal((await owner.machine.run(subsequent)).status, 'completed')
+  assert.equal(submissions, 4, 'The next consumer runs without redoing the completed image')
 })

@@ -14,6 +14,19 @@ input:
       type: boolean
     reference:
       type: object
+      properties:
+        $ref: {type: string}
+      required: [$ref]
+      additionalProperties: false
+    references:
+      type: array
+      maxItems: 4
+      items:
+        type: object
+        properties:
+          $ref: {type: string}
+        required: [$ref]
+        additionalProperties: false
     plan:
       type: object
     music:
@@ -32,8 +45,10 @@ input:
   additionalProperties: false
 tools:
   - plan_film
+  - read_file
   - inspect_edit
-  - video.image
+  - prepare_image
+  - generate_image
   - video.clip
   - video.collect
   - video.music
@@ -57,7 +72,13 @@ export default async function (input, tools) {
   if (input.resume) input = {...input, brief: saved.value.brief, plan: saved.value.plan, durationSeconds: saved.value.seconds,
     music: saved.value.music ?? undefined, reference: saved.value.character ?? input.reference,
     visualMode: saved.value.visualMode, musicMode: saved.value.musicMode, shots: saved.value.shots}
-  const plan = input.plan ?? await tools.plan_film({brief: input.brief, ...(input.durationSeconds === undefined ? {} : {durationSeconds: input.durationSeconds})})
+  if (input.reference && !input.resume) {
+    const metadata = await tools.read_file({file: input.reference})
+    if (!metadata.mediaType?.startsWith('image/')) throw new Error('The character reference must be an image. Pass style videos in references instead.')
+  }
+  const plan = input.plan && (!input.references?.length || input.resume) ? input.plan
+    : await tools.plan_film({brief: input.brief, ...(input.durationSeconds === undefined ? {} : {durationSeconds: input.durationSeconds}),
+      ...(input.references?.length ? {references: input.references} : {}), ...(input.plan ? {direction: input.plan} : {})})
   const images = input.visualMode !== 'text_to_video'
   if (!Array.isArray(plan.shots) || !plan.shots.length) throw new Error('The plan must contain at least one shot')
   if (![plan.title, plan.style, plan.character, plan.music].every(value => typeof value === 'string' && value.trim())
@@ -83,10 +104,11 @@ export default async function (input, tools) {
   const checkpoint = () => ({decision: 'continue', request: {brief: project.brief, resume: true}})
   const generate = async (kind, args, role, index) => {
     const original = project.pending?.job
-    project.pending = {kind, role, ...(index === undefined ? {} : {index}), ...(original ? {job: original} : {})}
+    const image = kind === 'image' ? await tools.prepare_image({...args, context: {brief: project.brief, role}}) : null
+    project.pending = {kind, role, ...(index === undefined ? {} : {index}), ...(original ? {job: original} : {}), ...(image ? {image} : {})}
     await save()
     let result
-    try {result = await tools[original ? 'video.collect' : 'video.' + kind](original ? {job: original} : args)}
+    try {result = await tools[original ? 'video.collect' : image ? 'generate_image' : 'video.' + kind](original ? {job: original} : image ?? args)}
     catch (error) {
       if (error.outcome) {
         project.generations.push({role, ...(index === undefined ? {} : {index}), outcome: error.outcome})
@@ -96,7 +118,7 @@ export default async function (input, tools) {
       throw error
     }
     project.generations.push({role, ...(index === undefined ? {} : {index}), result})
-    const file = result.assets?.length === 1 ? result.assets[0].file : null
+    const file = kind === 'image' ? result.file : result.assets?.length === 1 ? result.assets[0].file : null
     if (!file?.$ref) {
       await save()
       throw new Error('The original ' + kind + ' call returned no single retained asset. Its result is saved; inspect it before any new attempt.')

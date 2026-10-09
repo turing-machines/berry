@@ -21,7 +21,7 @@ export async function videoStudioFixture(directory: string, media: {film: string
   const workspace = join(directory, 'workspace'), state = join(directory, 'machine.sqlite'), declaration = join(directory, 'assembly.yaml')
   await mkdir(workspace, {recursive: true})
   const grants = ['get_instance_state', 'set_instance_state', 'get_context', 'read_file',
-    ...Object.values(videoStudioConnections), 'openrouter-gpt-6-luna', 'openrouter-gpt-6-luna-stream']
+    ...Object.values(videoStudioConnections), 'openrouter-jev', 'openrouter-gpt-6-luna', 'openrouter-gpt-6-luna-stream']
   await writeFile(declaration, stringify({entry: null, capabilities: ['get_instance_state', 'set_instance_state', 'get_context'],
     packages: [{package: 'berry/vault@1'}, {package: 'berry/local-computer@2'}, {package: 'berry/retained-files@1'}, {package: 'berry/openrouter@2'},
       {package: 'berry/ffmpeg@1', dependencies: {computer: 'computer'}, config: {ffmpeg: process.execPath, ffprobe: process.execPath}}],
@@ -56,7 +56,7 @@ export async function videoStudioFixture(directory: string, media: {film: string
     const secrets = await channel('secrets').read(signal()) as SecretsSnapshot, vault = secrets.stores.find(store => store.id === 'vault')!
     await channel('secrets').send({action: 'create', store: vault.id, identity: vault.identity, revision: vault.revision,
       name: 'unused-video-test', value: 'controlled-unused', uses: ['model:gemini-media'], hint: 'Unused isolated review credential'}, signal())
-    await channel('components').send({id: 'gemini-media', version: 0, selection: {package: 'gemini-media', revision: '1', enabled: true, configuration: {secret: 'unused-video-test'}}}, signal())
+    await channel('components').send({id: 'gemini-media', version: 0, selection: {package: 'gemini-media', revision: '2', enabled: true, configuration: {secret: 'unused-video-test'}}}, signal())
     const snapshot = await channel('components').read(signal()) as ComponentSnapshot
     await channel('components').send({action: 'permissions', version: snapshot.permissions.selected.version, permissions: grants}, signal())
     await close(); owner = await open()

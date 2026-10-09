@@ -15,7 +15,8 @@ input:
 tools:
   - get_instance_state
   - set_instance_state
-  - video.image
+  - prepare_image
+  - generate_image
   - video.clip
   - video.render
   - inspect_edit
@@ -31,10 +32,11 @@ export default async function (input, tools) {
   project.automaticRevisionUsed = true
   const save = async () => {version = (await tools.set_instance_state({key: 'project', version, value: project})).version}
   const generate = async (kind, args) => {
-    project.pending = {kind, role: 'revision-' + kind, index: input.index}
+    const image = kind === 'image' ? await tools.prepare_image({...args, context: {brief: project.brief, role: 'revision-frame', instruction: input.instruction}}) : null
+    project.pending = {kind, role: 'revision-' + kind, index: input.index, ...(image ? {image} : {})}
     await save()
     let result
-    try {result = await tools['video.' + kind](args)}
+    try {result = await tools[image ? 'generate_image' : 'video.' + kind](image ?? args)}
     catch (error) {
       if (error.outcome) {
         project.generations.push({role: 'revision-' + kind, index: input.index, outcome: error.outcome})
@@ -44,7 +46,7 @@ export default async function (input, tools) {
       throw error
     }
     project.generations.push({role: 'revision-' + kind, index: input.index, result})
-    const file = result.assets?.length === 1 ? result.assets[0].file : null
+    const file = kind === 'image' ? result.file : result.assets?.length === 1 ? result.assets[0].file : null
     if (!file?.$ref) {await save(); throw new Error('The original revision returned no single retained asset; inspect the saved outcome before another attempt')}
     if (kind === 'image') project.revisionFrame = file
     else {

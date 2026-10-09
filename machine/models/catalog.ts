@@ -12,10 +12,11 @@ import {supportsToolChoice, type ToolChoiceMode} from './tool-choice.ts'
 import {readRequest, requestSchema} from './request.ts'
 import type {Tool} from '../control/tool.ts'
 import {ModelConstraintError} from './constraints.ts'
-import {type ModelDescriptor, type GenerationDescriptor, type ClassificationDescriptor, type TranscriptionDescriptor, type SessionDescriptor, type EmbeddingDescriptor, validateToolChoiceModes} from './descriptor.ts'
-import {GenerationResource, ClassificationResource, TranscriptionResource, SessionResource, EmbeddingResource, isModelOperationResource, modelBindingVersion, type ModelOperationResource} from './resource.ts'
+import {type ModelDescriptor, type GenerationDescriptor, type ClassificationDescriptor, type TranscriptionDescriptor, type SessionDescriptor, type EmbeddingDescriptor, type MediaGenerationDescriptor, validateToolChoiceModes} from './descriptor.ts'
+import {GenerationResource, ClassificationResource, TranscriptionResource, SessionResource, EmbeddingResource, MediaGenerationResource, isModelOperationResource, modelBindingVersion, type ModelOperationResource} from './resource.ts'
 import type {SessionInput} from './session.ts'
 import {sessionOperation} from './session-operation.ts'
+import {retryableModelResult} from './error.ts'
 import type {ModelAccounting} from './accounting.ts'
 import type {AudioAttachments} from '../audio-attachment.ts'
 export type {ModelAccounting} from './accounting.ts'
@@ -43,16 +44,18 @@ export type GenerationBinding = Readonly<{resource: GenerationResource; descript
 export type ClassificationBinding = Readonly<{resource: ClassificationResource; descriptor: ClassificationDescriptor; identity: string; classification: Classification}>
 export type TranscriptionBinding = Readonly<{resource: TranscriptionResource; descriptor: TranscriptionDescriptor; identity: string; transcription: Transcription}>
 export type EmbeddingBinding = Readonly<{resource: EmbeddingResource; descriptor: EmbeddingDescriptor; identity: string; embedding: Embedding}>
+export type MediaGenerationBinding = Readonly<{resource: MediaGenerationResource; descriptor: MediaGenerationDescriptor; identity: string;
+  media: Tool & Readonly<{admission?: Json; prepare(input: Json, settings: Readonly<Record<string, Json>>): Json}>}>
 export type SessionBinding = Readonly<{resource: SessionResource; descriptor: SessionDescriptor; identity: string;
   session: Tool & Readonly<{admission?: Json; prepare(input: SessionInput, settings: Readonly<Record<string, Json>>): Json}>}>
 export type TextModelBinding = GenerationBinding | ClassificationBinding
-export type ModelBinding = TextModelBinding | TranscriptionBinding | SessionBinding | EmbeddingBinding
+export type ModelBinding = TextModelBinding | TranscriptionBinding | SessionBinding | EmbeddingBinding | MediaGenerationBinding
 
 type TextNeeds = Readonly<{ operation: 'generation'; tools: boolean; structured_output: boolean; tool_choice?: ToolChoiceMode }> | Readonly<{ operation: 'classification' }>
   | Readonly<{operation?: 'generation' | 'classification'; tools: boolean; structured_output: boolean; tool_choice?: ToolChoiceMode}>
 type SessionNeeds = Readonly<{operation: 'generation'; interaction: 'session'; tools: boolean; structured_output: boolean; tool_choice?: ToolChoiceMode}>
 type RoutineNeeds = Readonly<{interaction: 'any'; tools: boolean; structured_output: boolean; tool_choice?: ToolChoiceMode}>
-type Needs = TextNeeds | SessionNeeds | RoutineNeeds | Readonly<{operation: 'transcription'}> | Readonly<{operation: 'embedding'}>
+type Needs = TextNeeds | SessionNeeds | RoutineNeeds | Readonly<{operation: 'transcription'}> | Readonly<{operation: 'embedding'}> | Readonly<{operation: MediaGenerationDescriptor['operation']}>
 
 export class ModelCatalog {
   readonly #connections: readonly ModelBinding[]
@@ -88,17 +91,18 @@ export class ModelCatalog {
               message: 'The selected model connection could not retain its authorized access. Restore the original access or explicitly prepare a new connection. No model request was dispatched.'}}}
           }
           call.signal.throwIfAborted()
-          return execute(...args)
+          return retryableModelResult(await execute(...args))
         },
         ...(recover ? {recover: async (...args: Parameters<NonNullable<Tool['recover']>>) => {
           args[1].signal.throwIfAborted()
           try {await authorize?.()} catch {args[1].signal.throwIfAborted(); return undefined}
           args[1].signal.throwIfAborted()
-          return recover(...args)
+          const result = await recover(...args)
+          return result === undefined ? undefined : retryableModelResult(result)
         }} : {}) })
       return Object.freeze({ resource, descriptor: d, identity: resource.identity, ...(resource instanceof GenerationResource
         ? { generation: configured } : resource instanceof ClassificationResource ? { classification: configured }
-          : resource instanceof EmbeddingResource ? {embedding: configured} : {transcription: configured}) }) as ModelBinding
+          : resource instanceof EmbeddingResource ? {embedding: configured} : resource instanceof MediaGenerationResource ? {media: configured} : {transcription: configured}) }) as ModelBinding
     })
     if (new Set(preference).size !== preference.length || preference.some(id => !ids.has(id))) throw new Error('Invalid model preference')
     this.#preference = Object.freeze([...preference])
@@ -108,12 +112,13 @@ export class ModelCatalog {
 
   get bindings(): readonly Binding[] {
     return this.#connections.map(connection => {
-      if ('transcription' in connection || 'embedding' in connection) {
-        const operation = 'embedding' in connection ? connection.embedding : connection.transcription
+      if ('transcription' in connection || 'embedding' in connection || 'media' in connection) {
+        const operation = 'embedding' in connection ? connection.embedding : 'media' in connection ? connection.media : connection.transcription
         const prepare = (args: unknown) => {
           validateInput(operation.definition, args)
           return 'embedding' in connection ? connection.embedding.prepare(args as EmbeddingInput, connection.descriptor.defaults)
-            : connection.transcription.prepare(args as TranscriptionInput, connection.descriptor.defaults)
+            : 'media' in connection ? connection.media.prepare(args as Json, connection.descriptor.defaults)
+              : connection.transcription.prepare(args as TranscriptionInput, connection.descriptor.defaults)
         }
         return {id: connection.descriptor.connection, version: modelBindingVersion(connection), tool: {...operation,
           execute: async (args: unknown, call: Parameters<Tool['execute']>[1]) => {
@@ -152,7 +157,7 @@ export class ModelCatalog {
   describe(connections: ReadonlySet<string>): Readonly<{ models: readonly (ModelDescriptor & {admission?: Json; unavailable?: string})[]; preference: readonly string[] }> {
     return immutable({
       models: this.#connections.filter(item => connections.has(item.descriptor.connection)).map(item => {
-        const d = item.descriptor, operation = 'generation' in item ? item.generation : 'classification' in item ? item.classification : 'session' in item ? item.session : 'embedding' in item ? item.embedding : item.transcription
+        const d = item.descriptor, operation = 'generation' in item ? item.generation : 'classification' in item ? item.classification : 'session' in item ? item.session : 'embedding' in item ? item.embedding : 'media' in item ? item.media : item.transcription
         return {...d, ...(d.operation === 'generation' ? {tool_choice: d.tools ? d.tool_choice ?? ['auto', 'none'] as const : []} : {}),
           ...(operation.unavailable === undefined ? {} : {unavailable: operation.unavailable}),
           ...(operation.admission === undefined ? {} : {admission: operation.admission})}
@@ -168,6 +173,7 @@ export class ModelCatalog {
   resolve(selection: ModelSelection, needs: Extract<Needs, { operation: 'classification' }>, connections?: ReadonlySet<string>): ClassificationBinding & { settings: Readonly<Record<string, Json>> }
   resolve(selection: ModelSelection, needs: Extract<Needs, {operation: 'transcription'}>, connections?: ReadonlySet<string>): TranscriptionBinding & {settings: Readonly<Record<string, Json>>}
   resolve(selection: ModelSelection, needs: Extract<Needs, {operation: 'embedding'}>, connections?: ReadonlySet<string>): EmbeddingBinding & {settings: Readonly<Record<string, Json>>}
+  resolve(selection: ModelSelection, needs: Extract<Needs, {operation: MediaGenerationDescriptor['operation']}>, connections?: ReadonlySet<string>): MediaGenerationBinding & {settings: Readonly<Record<string, Json>>}
   resolve(selection: ModelSelection, needs: TextNeeds, connections?: ReadonlySet<string>): TextModelBinding & {settings: Readonly<Record<string, Json>>}
   resolve(selection: ModelSelection, needs: Needs, connections?: ReadonlySet<string>): ModelBinding & { settings: Readonly<Record<string, Json>> }
   resolve(selection: ModelSelection, needs: Needs, connections?: ReadonlySet<string>): ModelBinding & { settings: Readonly<Record<string, Json>> } {
@@ -183,7 +189,7 @@ export class ModelCatalog {
       if ('tools' in needs && !['generation', 'classification'].includes(d.operation)) continue
       if ('operation' in needs && needs.operation !== undefined && d.operation !== needs.operation) continue
       const reasons: string[] = []
-      const operation = 'generation' in connection ? connection.generation : 'classification' in connection ? connection.classification : 'session' in connection ? connection.session : 'embedding' in connection ? connection.embedding : connection.transcription
+      const operation = 'generation' in connection ? connection.generation : 'classification' in connection ? connection.classification : 'session' in connection ? connection.session : 'embedding' in connection ? connection.embedding : 'media' in connection ? connection.media : connection.transcription
       if (operation.unavailable !== undefined) reasons.push(operation.unavailable)
       if (provider !== undefined && (d.provider !== provider || d.id !== id)) reasons.push('provider/id do not match')
       if ('tools' in needs && d.operation === 'generation') {
@@ -229,7 +235,7 @@ export class ModelCatalog {
 
 export const modelSelectionFields = Object.freeze(['operation', 'interaction', 'input_modalities', 'output_modalities', 'supported_parameters', 'tool_choice', 'context_length', 'session', 'funding'])
 export const textModelOperations = Object.freeze(['generation', 'classification'])
-export const modelOperations = Object.freeze([...textModelOperations, 'transcription', 'embedding'])
+export const modelOperations = Object.freeze([...textModelOperations, 'transcription', 'embedding', 'image-generation', 'video-generation'])
 export const modelInteractions = Object.freeze(['request', 'stream', 'session'])
 
 export function validateSelection(value: ModelSelection): void {

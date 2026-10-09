@@ -1,5 +1,66 @@
 # Evaluation harness
 
+## Original video reference
+
+`video-studio-reference-live` is an opt-in paid Windows journey through the
+packaged machine and standard Conversation UI. It imports one explicitly pinned
+original file, restores the attachment draft, sends the supplied request, asks
+for status during asynchronous production, decodes the resulting film, and
+restarts the isolated application to verify saved playback without generation.
+It checks the actual sampled JPEG delivered to planning against retained bytes.
+Version 2 also checks each retained image selection against the actual model and
+quality used by the provider. A finished-film request must exercise final profiles.
+The file is external trial input; never commit a user's media or credential.
+
+Run `npm run eval -- run evals/scenarios/video-studio-reference-live.ts --input
+INPUT.json --desktop clients/desktop/release/win-unpacked --resource windows-ui`.
+The input contains `reference: {path, filename, bytes, sha256}`, absolute Windows
+`ffmpeg` and `ffprobe` paths, `request`, `durationSeconds`, and `budgetUSD` (at most
+`"50"` for this finite witness). `sha256` includes the `sha256:` prefix. Provide
+`OPENROUTER_API_KEY` and `GEMINI_API_KEY` in the runner environment. The observer
+places them in the isolated machine's ordinary Secrets custody with exact
+destinations; the desktop does not inherit these environment credentials.
+The packaged `assemblies/assistant.yaml`, prepared connections and existing
+Usage owner determine models, authorization and estimated spending admission.
+Optional `retainedMediaRoot` pins the frozen `video-tools-predecessor.bundle`
+component and its original `video.*` bindings instead of Gemini Media. This
+qualifies an existing installation's resource combination with isolated custody;
+it neither migrates the user's machine nor aliases an accepted Target.
+
+One trial submits one original production request. A failure is retained and is
+not automatically resubmitted. Inspect its History and Usage before authorizing
+another paid trial; an unknown outcome is not a zero charge. An evaluation or
+network interruption can leave provider work incomplete. The live witness does
+not certify artistic similarity, motion, soundtrack quality or a hard invoice
+cap. `video-studio-processing` separately controls generation while exercising
+native Windows processing. `client-attachments`, `video-studio-async`,
+`video-studio-catalog` and `video-studio-client` cover shared platform mechanisms
+without requiring live media generation.
+
+`video-studio-reference-recovery` is a separate paid recovery witness. Its input
+adds `source: {path, sha256, call}` identifying a sealed original History bundle
+and the exact failed clip call. The fixture requires a recorded machine spending
+refusal before dispatch, a complete first edit, and the matching pending revision.
+It retains the original failure, imports exact Content through ordinary admission,
+and asks `restore_project` to restore the project with only that refused pending
+intent cleared. A new explicit revision request must replace one scene while
+preserving the soundtrack, other scenes and first edit. The journey checks the
+final version, asynchronous status, playback and restoration after restart.
+This does not establish automatic recovery for arbitrary or uncertain failures.
+Choose its `budgetUSD` from the remaining total project allowance after inspecting
+original Usage; the new isolated machine does not inherit prior spending counters.
+The original failed trial remains failed, and the two trials' costs remain separate
+evidence for the operator to account together.
+
+`video-studio-reference-review` accepts the same pinned reference and a completed
+project's sealed `source: {path, sha256}` History. It restores that exact project
+through the conversation, switches between retained edits and verifies the latest
+edit and playback position after restart. Only the restoration conversation uses
+inference; media generation is forbidden by the witness. This permits UI acceptance
+without paying to recreate finished footage. The observer waits for the page-owned
+Refresh to finish before using its bridge; concurrent observer reads can themselves
+create an unconfirmed pending action and are not evidence of a production defect.
+
 ## Account-funded voice
 
 `cloud-gemini-conversation` runs the unchanged `berry/cloud-call` bundle against

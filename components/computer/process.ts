@@ -36,13 +36,17 @@ export class Process {
   #diagnostics = ''
 
   constructor(launch: Launch, environment: Readonly<Record<string, string>>, clock: Clock,
-    emit?: (fragment: Fragment) => Promise<void>, filter?: () => {write(text: string): string; end(): string}, cleanup?: () => Promise<void>) {
+    emit?: (fragment: Fragment) => Promise<void>, filter?: () => {write(text: string): string; end(): string}, cleanup?: () => Promise<void>,
+    hostEnvironment: Readonly<Record<string, string>> = environment) {
     // Do not launch work whose required tree-cleanup command cannot be located
     // in the explicitly supplied host environment. Never borrow ambient values.
-    if (process.platform === 'win32' && !environment.SystemRoot) throw new Refusal('Windows process ownership requires SystemRoot before launch')
+    const systemRoot = Object.entries(hostEnvironment).find(([name]) => name.toUpperCase() === 'SYSTEMROOT')?.[1]
+    if (process.platform === 'win32' && !systemRoot) throw new Refusal('Windows process ownership requires SystemRoot before launch')
     this.#clock = clock
     this.#cleanup = cleanup
-    this.#environment = environment
+    // Cleanup belongs to the host owner. A caller's child-environment selection
+    // must neither remove this authority nor redirect taskkill to another path.
+    this.#environment = systemRoot ? {SystemRoot: systemRoot} : {}
     this.#inputBytes = launch.inputBytes ?? 65536
     this.#ordered = launch.orderedOutput===true
     this.#child = spawn(launch.command, launch.args ?? [], { cwd: launch.cwd, env: environment,

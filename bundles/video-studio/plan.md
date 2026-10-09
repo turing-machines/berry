@@ -1,69 +1,42 @@
 ---
 name: plan_film
-description: Design an original visual music film to the user's requested duration.
-model:
-  select:
-    operation: generation
-    interaction: request
-  max_output_tokens: 24000
-output:
+description: Inspect retained visual references and design an original film of the requested duration, without generating media.
+language: javascript
+input:
   type: object
   properties:
-    title:
-      type: string
-    style:
-      type: string
-    character:
-      type: string
-    music:
-      type: string
-    shots:
+    brief: {type: string}
+    durationSeconds: {type: integer, minimum: 1}
+    direction: {type: object}
+    references:
       type: array
+      maxItems: 4
       items:
         type: object
         properties:
-          seconds:
-            type: integer
-            minimum: 1
-            maximum: 8
-          image:
-            type: string
-          motion:
-            type: string
-          caption:
-            type: string
-        required: [seconds, image, motion, caption]
+          $ref: {type: string}
+        required: [$ref]
         additionalProperties: false
-  required: [title, style, character, music, shots]
+  required: [brief]
   additionalProperties: false
+tools:
+  - video.sample
+  - read_file
+  - design_film
 ---
-Design one coherent original visual music film answering the brief. If the input
-contains durationSeconds, the shot durations must sum to exactly that number.
-Otherwise follow the duration requested in the brief; when none is specified,
-choose a duration appropriate to the story. There is no fixed film length or
-shot count. Each seconds field is an integer from 1 to 8: it is the selected
-edit duration, not the duration charged by a provider. The selected generator
-produces 4-, 6- or 8-second source clips, which the editor can trim. Choose shot
-count and pacing to fit the requested total, including a short final shot when
-needed. Establish a story with a beginning,
-transformation and ending. Choose an original recurring subject or visual motif
-appropriate to the brief: a person, object, city, environment or abstract form.
-Do not add a humanoid protagonist when the story does not call for one.
-Describe its visual invariants precisely in character; put shared lighting, materials,
-camera language and art direction in style. Avoid existing characters, named
-artists, celebrity likenesses and copied lyrics.
-
-Each image is a detailed first-frame composition, not an entire sequence.
-Each motion describes one achievable camera or subject action within its shot.
-Use varied shot sizes and a coherent spatial world. Avoid dialogue, singing,
-lip-sync, complicated hands, small generated text and multiple simultaneous actions.
-All typography is added by the editor. Write the title and captions in the user's requested language, or the language
-of the original brief when no other language is requested. Each caption is a short narrative line, at most 70 characters, without braces, backslashes or line breaks.
-Title is at most 40 characters using the same restrictions.
-
-Music describes an original instrumental cue covering the entire selected film,
-with tempo, musical phrases, progression and resolution matched to its timeline.
-No lyrics or vocals. Match its mood to the story. A duration in a music prompt is
-not a guarantee: the composition probes the actual returned track before visuals.
-Budget for this finite profile is governed by the machine; do not promise prices
-or treat an API's availability as proof of artistic quality.
+export default async function (input, tools) {
+  const references = [], images = []
+  for (const file of input.references ?? []) {
+    const sampled = await tools['video.sample']({file, count: 12})
+    const metadata = await tools.read_file({file: sampled.contact})
+    if (metadata.mediaType !== 'image/jpeg' || !Number.isSafeInteger(metadata.bytes) || metadata.bytes <= 0 || metadata.bytes > 1048576)
+      throw new Error('Reference contact sheet must be a retained JPEG within 1 MiB')
+    const image = await tools.read_file({file: sampled.contact, offset: 0, length: metadata.bytes})
+    references.push({file, mediaType: sampled.mediaType, seconds: sampled.seconds, contact: sampled.contact, samples: sampled.samples})
+    images.push({mediaType: 'image/jpeg', raw: image.base64})
+  }
+  const plan = await tools.design_film({parts: [{text: JSON.stringify({brief: input.brief,
+    ...(input.durationSeconds === undefined ? {} : {durationSeconds: input.durationSeconds}),
+    ...(input.direction ? {direction: input.direction} : {}), references})}, ...images]})
+  return {...plan, references}
+}

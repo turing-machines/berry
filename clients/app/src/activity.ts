@@ -14,6 +14,11 @@ export function activityRows(calls: Observation['calls']) {
 }
 
 export function activityWait(call: Observation['calls'][number], now: number): string | undefined {
+  if (call.status === 'pending' && call.retry) {
+    const seconds = Math.max(0, Math.ceil((call.retry.at - now) / 1000)), attempt = call.attempts?.length ?? 1
+    const operation = call.retry.mode === 'recover' ? 'original operation observation' : 'resource request'
+    return seconds > 0 ? `Retry ${attempt} · waiting ${seconds}s before ${operation}` : `Retry ${attempt} · waiting for ${operation} capacity`
+  }
   const progress = call.progress?.content
   if (call.status !== 'running' || !isObject(progress) || progress.type !== 'retry'
     || typeof progress.resume_at !== 'number' || typeof progress.attempt !== 'number') return undefined

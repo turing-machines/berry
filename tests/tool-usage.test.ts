@@ -100,3 +100,102 @@ test('missing or malformed usage is unknown even on an error result; invalid est
   assert.equal(totals.usd, '0'); assert.equal(totals.unpriced, 1); assert.equal(totals.stopped, true)
   assert.equal((await tool(usage).execute({}, call('blocked'))).isError, true)
 })
+
+test('qualified charge ceilings retain unknown exposure through loss and restart without blocking unrelated affordable work', async t => {
+  const store = new MemoryStore(), history = await History.open(store, () => 'bounded-loss'), state = new State(history)
+  t.after(() => history.close())
+  const bounded = {...metering, descriptor: {...metering.descriptor, reservation: 'ceiling' as const}}
+  let submissions = 0, observations = 0
+  const original = binding(async () => {submissions++; throw new Error('Local worker acknowledgement lost')},
+    {metering: bounded, recover: async () => {observations++; return result}})
+  const usage = new Usage(state, 0, '1')
+  await assert.rejects(tool(usage, original).execute({}, call('original')), /acknowledgement/)
+  const before = await usage.read() as any
+  assert.equal(before.unknown, 1); assert.equal(before.uncovered, 0)
+  assert.equal(before.budget_estimate_usd, '0.8'); assert.equal(before.stopped, false)
+  const restored = await History.open(new MemoryStore(await Array.fromAsync(store.read())), () => 'unused')
+  t.after(() => restored.close())
+  const next = new Usage(new State(restored), 0, '1')
+  const cheap = binding(async () => ({isError: false, content: {seconds: '0.25'}}),
+    {metering: {...metering, estimate: () => ({seconds: '0.25'})}})
+  assert.equal((await tool(next, cheap).execute({}, call('unrelated'))).isError, false)
+  assert.equal((await tool(next, original).execute({}, call('too-expensive'))).isError, true)
+  assert.equal(submissions, 1)
+  assert.deepEqual(await tool(next, original).recover!({}, call('original')), result)
+  assert.equal(observations, 1)
+  const after = await next.read() as any
+  assert.equal(after.usd, '0.6'); assert.equal(after.unknown, 0); assert.equal(after.reserved_usd, '0')
+  assert.equal(after.covered_outstanding, 0)
+})
+
+test('bounded unpriced completion keeps its conservative amount and repeat attempts get distinct receipts', async t => {
+  const history = await History.open(new MemoryStore(), () => 'bounded-result'), state = new State(history)
+  t.after(() => history.close())
+  const usage = new Usage(state, 0, '2'), retry = {kind: 'transient' as const, after_ms: 0}
+  const bounded = {...metering, descriptor: {...metering.descriptor, reservation: 'ceiling' as const}}
+  const op = tool(usage, binding(async (_args, context) => context.attempt
+    ? result : {isError: true, content: {error: 'Original failure; actual charge unreported'}, retry}, {metering: bounded}))
+  await op.execute({}, call('logical'))
+  let totals = await usage.read() as any
+  assert.equal(totals.unknown, 1); assert.equal(totals.provisional_usd, '0.8')
+  assert.equal(totals.uncovered, 0); assert.equal(totals.stopped, false)
+  await op.execute({}, {...call('logical'), attempt: {id: 'logical/attempt/1', number: 1}})
+  totals = await usage.read() as any
+  assert.equal(totals.usd, '0.5'); assert.equal(totals.budget_estimate_usd, '1.3')
+  assert.equal(totals.completed, 2); assert.equal(totals.covered, 1)
+})
+
+test('original-job observation retries retain one reservation and settle once', async t => {
+  const history = await History.open(new MemoryStore(), () => 'observation-retry'), state = new State(history)
+  t.after(() => history.close())
+  const usage = new Usage(state, 0, '1'), bounded = {...metering, descriptor: {...metering.descriptor, reservation: 'ceiling' as const}}
+  let submissions = 0, observations = 0
+  const pending: ToolResult = {isError: true, content: 'Temporarily unreadable job', retry: {kind: 'transient', mode: 'recover'}}
+  const op = tool(usage, binding(async () => {submissions++; return pending},
+    {metering: bounded, recover: async () => ++observations === 1 ? pending : result}))
+  await op.execute({}, call('original'))
+  assert.equal((await usage.read() as any).uncovered, 0)
+  await op.recover!({}, {...call('original'), attempt: {id: 'original', number: 1}})
+  assert.equal((await usage.read() as any).reserved_usd, '0.8')
+  assert.deepEqual(await op.recover!({}, {...call('original'), attempt: {id: 'original', number: 2}}), result)
+  assert.equal(submissions, 1); assert.equal(observations, 2)
+  const totals = await usage.read() as any
+  assert.equal(totals.usd, '0.5'); assert.equal(totals.completed, 1); assert.equal(totals.outstanding, 0)
+})
+
+test('bounded terminal observations cover unknown cost without inventing quantities or repeating completed work', async t => {
+  const store = new MemoryStore(), history = await History.open(store, () => 'observed-ceiling'), state = new State(history)
+  t.after(() => history.close())
+  const usage = new Usage(state, 0, '1')
+  let submissions = 0
+  const receipt = {isError: false, content: {total: 1, categories: null}}
+  const bounded = binding(async () => {submissions++; return receipt}, {metering: {...metering,
+    measure: value => ({ceiling: {seconds: '1'}, evidence: value.content})}})
+  assert.deepEqual(await tool(usage, bounded).execute({}, call('original')), receipt)
+  const recorded = (await state.get('model-usage', address('original'))).value as any
+  assert.equal(recorded.cost.usd, null); assert.equal(recorded.cost.quantities, undefined)
+  assert.deepEqual(recorded.ceiling, {seconds: '1'}); assert.deepEqual(recorded.evidence, receipt.content)
+  const restored = await History.open(new MemoryStore(await Array.fromAsync(store.read())), () => 'unused')
+  t.after(() => restored.close())
+  const next = new Usage(new State(restored), 0, '1')
+  assert.deepEqual(await tool(next, bounded).recover!({}, call('original')), receipt)
+  assert.equal(submissions, 1)
+  const cheap = binding(undefined, {metering: {...metering, estimate: () => ({seconds: '1.25'})}})
+  assert.equal((await tool(next, cheap).execute({}, call('affordable'))).isError, false)
+  const totals = await next.read() as any
+  assert.equal(totals.usd, '0.5'); assert.equal(totals.provisional_usd, '0.4'); assert.equal(totals.budget_estimate_usd, '0.9')
+  assert.equal(totals.unknown, 1); assert.equal(totals.uncovered, 0)
+  assert.equal((await tool(next, cheap).execute({}, call('over-budget'))).isError, true)
+})
+
+test('malformed or conflicting observed ceilings cannot unblock monetary dispatch', async t => {
+  for (const observation of [{ceiling: {seconds: '-1'}, evidence: {}},
+    {ceiling: {seconds: '0'}, quantities: {seconds: '0'}, evidence: {}}]) {
+    const history = await History.open(new MemoryStore(), () => 'invalid-ceiling')
+    t.after(() => history.close())
+    const usage = new Usage(new State(history), 0, '1')
+    await tool(usage, binding(undefined, {metering: {...metering, measure: () => observation as any}})).execute({}, call('original'))
+    const totals = await usage.read() as any
+    assert.equal(totals.uncovered, 1); assert.equal(totals.stopped, true)
+  }
+})

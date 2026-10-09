@@ -33,9 +33,11 @@ requires:
   - set_instance_state
   - get_context
   - read_file
-  - video.image
+  - image.sunburst
+  - image.flare
   - video.clip
   - video.collect
   - video.music
   - video.probe
+  - video.sample
   - video.render

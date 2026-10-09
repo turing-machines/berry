@@ -19,7 +19,7 @@ import type { Schema } from '../machine/control/tool-definition.ts'
 import { address, type Json } from '../machine/memory/value.ts'
 import type { PortDefinition } from '../machine/ports/port.ts'
 import { MemoryStore } from '../adapters/stores/memory.ts'
-import { setup, limits, flush, modelRequest } from './helpers.ts'
+import { setup, limits, flush, RetryClock } from './helpers.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 
 const source = [new OpenRouterComponent(), new AnthropicComponent()]
@@ -63,9 +63,9 @@ async function fixture(t: TestContext, tools: readonly Binding[] = [], catalogSo
   const definition = parseRoutine(`---\nname: stream-test\ndescription: Test streaming generation\n${stringify({ model: selection })}${tools.length ? `tools: [${tools.map(t => t.id).join(', ')}]\n` : ''}${output ? stringify({ output }) : ''}${port ? stringify({ port }) : ''}---\nAnswer using the supplied tools when needed.\n`)
   const routines = composeRoutines([definition], catalog, tools, [...catalog.bindings, ...tools].map(b => b.id).concat('stream-test')).routines
   const bindings = [...catalog.bindings, ...tools, ...routines.map(r => r.binding)]
-  const c = await setup(bindings)
+  const c = await setup(bindings, undefined, fastClock ? new RetryClock() : undefined)
   t.after(async () => await c.control.close())
-  const id = await c.control.start('stream-test', 'Hello', routines[0]!.permissions, limits)
+  const id = await c.control.start('stream-test', 'Hello', routines[0]!.permissions, {...limits, deadline: 1000000})
   await c.control.pump()
   const callId = c.control.view(id).calls[0]!.id
   const request = () => pending.length ? Promise.resolve(pending.shift()!) : new Promise<Request>(resolve => receivers.push(resolve))
@@ -255,7 +255,7 @@ test('a transport interruption before publication retries only inference, retain
   c.event(next.response, chunk({ role: 'assistant', content: 'Done' }, 'stop'))
   c.end(next.response)
   assert.equal((await running).status, 'completed')
-  const failure = c.control.view(c.id).calls.find(entry => entry.id === call.id)!.outcome!
+  const failure = c.control.view(c.id).calls.find(entry => entry.id === call.id)!.attempts![0]!.outcome
   assert.equal(failure.status, 'failed')
   assert.match(JSON.stringify(failure.content), /UND_ERR_SOCKET/)
   assert.match(JSON.stringify(failure.content), /pending_tool_calls=1/)
@@ -279,14 +279,14 @@ test('API errors inside HTTP 200 streams use the same recorded retry path as HTT
     })])
     assert.deepEqual(next.body, first.body, 'Retry must preserve the accepted request')
     const calls = c.control.view(c.id).calls
-    assert.equal(calls.length, 2)
-    const failed = calls[0]!.outcome!
+    assert.equal(calls.length, 1)
+    const failed = calls[0]!.attempts![0]!.outcome
     assert.equal(failed.status, 'failed')
     const error = (failed.content as {error: {status: number | null; retry_after_ms: number; retryable: boolean}}).error
     assert.equal(error.status, typeof code === 'number' ? code : null)
     assert.equal(error.retry_after_ms, 2000)
     assert.equal(error.retryable, true)
-    assert.equal((await modelRequest(c.control, calls[1]!.args!) as {retry: {delay_ms: number}}).retry.delay_ms, 2000)
+    assert.equal(calls[0]!.retry!.delay_ms, 2000)
     c.event(next.response, chunk({role: 'assistant', content: 'Recovered'}, 'stop'))
     c.end(next.response)
     assert.deepEqual(await running, {status: 'completed', content: 'Recovered'})
@@ -334,7 +334,8 @@ test('a stream API failure retries inference without replaying accepted Tools or
   assert.deepEqual(await running, {status: 'completed', content: 'Done'})
   assert.equal(effects, 1)
   assert.equal(c.control.unresolvedCalls.length, 0)
-  assert.deepEqual(c.control.view(c.id).calls.map(call => call.outcome?.status), ['completed', 'completed', 'failed', 'completed'])
+  assert.deepEqual(c.control.view(c.id).calls.map(call => call.outcome?.status), ['completed', 'completed', 'completed'])
+  assert.equal(c.control.view(c.id).calls[2]!.attempts!.length, 1)
 })
 
 test('HTTP and SSE failures share one retry allowance, including rate limits', { timeout: 8000 }, async t => {
@@ -355,7 +356,8 @@ test('HTTP and SSE failures share one retry allowance, including rate limits', {
     }
     assert.equal((await running).status, 'failed')
     assert.equal(c.requests.length, count)
-    assert.equal(c.control.view(c.id).calls.length, count)
+    assert.equal(c.control.view(c.id).calls.length, 1)
+    assert.equal(c.control.view(c.id).calls[0]!.attempts!.length, count - 1)
     assert.equal(c.control.unresolvedCalls.length, 0)
     for (const request of c.requests) assert.deepEqual(request.body, c.requests[0]!.body)
   })
@@ -403,7 +405,8 @@ test('pre-publication transport retries stop at the common model retry budget', 
   }
   assert.equal((await running).status, 'failed')
   assert.equal(c.requests.length, 4)
-  assert.equal(c.control.view(c.id).calls.length, 4)
+  assert.equal(c.control.view(c.id).calls.length, 1)
+  assert.equal(c.control.view(c.id).calls[0]!.attempts!.length, 3)
   assert.ok(c.control.view(c.id).calls.every(call => call.outcome?.status === 'failed'))
 })
 

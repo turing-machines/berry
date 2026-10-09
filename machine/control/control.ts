@@ -15,7 +15,8 @@ import { type Step } from './step.ts'
 import { Bindings } from './bindings.ts'
 import { executionObservation } from './observation.ts'
 import { validateDefinition, validateInput, validateOutput } from './tool-definition.ts'
-import type { ToolResult } from './tool.ts'
+import type { ToolResult, RetryRequest } from './tool.ts'
+import {retryDelay} from './retry.ts'
 import { appendMessage, consumeMessages, validateMessage, messageProvenance, type Message, type Port, type PortRecord, type Update } from '../ports/port.ts'
 import { Subscription } from '../ports/subscription.ts'
 import { Subscriptions } from '../ports/subscriptions.ts'
@@ -375,16 +376,19 @@ export class Control {
       })
     }
     for (const id of [...this.#active]) {
-      if (this.#occupied() >= this.#capacity) break
-      for (const planned of this.#execution(id).view.calls) {
-        if (planned.outcome || planned.childId || planned.dispatched) continue
+      // Re-observation keeps an existing reservation; it must still progress
+      // when new operations are waiting for host capacity.
+      const pending = [...this.#execution(id).view.calls].sort((a, b) => Number(this.#unresolved.has(b.id)) - Number(this.#unresolved.has(a.id)))
+      for (const planned of pending) {
+        if (planned.outcome || planned.childId || planned.dispatched || this.#inFlight.has(planned.id)) continue
         const args = planned.args === null ? undefined : await this.value(planned.args)
         const available = await this.#history.transaction(async transaction => {
           this.#available()
           const execution = this.#execution(id).view
           const call = execution.calls.find(value => value.id === planned.id)!
-          if (execution.outcome || call.outcome || call.dispatched || execution.limits.deadline <= this.#clock.now()) return true
-          if (this.#occupied() >= this.#capacity || this.#occupied(execution.allowance) >= execution.limits.concurrency) return false
+          if (execution.outcome || call.outcome || call.dispatched || this.#inFlight.has(call.id) || execution.limits.deadline <= this.#clock.now()) return true
+          const reserved = this.#unresolved.has(call.id) ? 1 : 0
+          if (this.#occupied() - reserved >= this.#capacity || this.#occupied(execution.allowance) - reserved >= execution.limits.concurrency) return false
           await this.#dispatch(transaction, execution, call, args)
           if (this.#active.delete(id)) this.#active.add(id)
           return true
@@ -648,7 +652,7 @@ export class Control {
     for (const event of events) if (event.type === 'call.completed' && !event.observed) this.#inFlight.get(event.callId)?.abort()
   }
 
-  async #dispatch(transaction: Transaction, execution: ExecutionView, call: Call, args: Json | undefined, recovering = false): Promise<void> {
+  async #dispatch(transaction: Transaction, execution: ExecutionView, call: Call, args: Json | undefined, recovering = false, waited = false): Promise<void> {
     const binding = call.target ? this.#bindings.get(call.target) : undefined
     if (!binding || !call.target || address(binding.target) !== address(call.target)
       || !('tool' in binding.implementation) || !execution.permissions.includes(binding.target.id)) {
@@ -656,6 +660,30 @@ export class Control {
       return
     }
     const controller = new AbortController()
+    if (!recovering && !waited && call.retry && call.retry.at > this.#clock.now()) {
+      // The accepted retry has not dispatched. A restart preserves its original
+      // absolute wait; cancellation needs no external reconciliation for it.
+      this.#inFlight.set(call.id, controller)
+      void this.#clock.wait(call.retry.at - this.#clock.now(), controller.signal).then(() => {
+        if (this.#closed || controller.signal.aborted) return
+        return this.#history.transaction(async next => {
+          const current = this.view(execution.id), pending = current.calls.find(item => item.id === call.id)!
+          if (current.outcome || pending.outcome || controller.signal.aborted) return
+          if (current.limits.deadline <= this.#clock.now()) {
+            await this.#finishTree(next, current.id, {status: 'deadline', content: 'Execution deadline reached during resource retry wait'})
+            return
+          }
+          const reserved = this.#unresolved.has(call.id) ? 1 : 0
+          if (this.#occupied() - reserved >= this.#capacity || this.#occupied(current.allowance) - reserved >= current.limits.concurrency) return
+          await this.#dispatch(next, current, pending, args, false, true)
+        })
+      }).catch(error => {
+        if (!this.#closed && !controller.signal.aborted) {
+          this.#fault = error; this.#subscriptions.close(new Error('Resource retry wait failed', {cause: error}))
+        }
+      }).finally(() => {if (this.#inFlight.get(call.id) === controller) this.#inFlight.delete(call.id)})
+      return
+    }
     await this.#commit(transaction, [{ type: recovering ? 'call.recovering' : 'call.dispatched', executionId: execution.id, callId: call.id, at: this.#clock.now() }])
     if (this.#closed) return
     // Durable IO can consume the remaining deadline before the actual send.
@@ -667,22 +695,30 @@ export class Control {
       return
     }
     this.#inFlight.set(call.id, controller)
+    const observing = recovering || call.retry?.mode === 'recover'
     let work: Promise<ToolResult | undefined>
     try {
       const tool = binding.implementation.tool
       const retained = this.#retained(call.args === null ? [] : [call.args])
       if (call.args !== null) await retained.memory.get(call.args)
-      work = (recovering ? tool.recover! : tool.execute)(args, { id: call.id, signal: controller.signal, memory: retained.reader,
-        ...(call.target.port ? { port: this.#port(call.id, controller.signal) } : {}) })
+      work = (observing ? tool.recover! : tool.execute)(args, { id: call.id, signal: controller.signal, memory: retained.reader,
+        ...(call.attempts?.length ? {attempt: {id: call.retry!.operation, number: call.attempts.length}} : {}),
+        ...(call.target.port ? { port: this.#port(call.id, controller.signal, call.attempts?.length) } : {}) })
     } catch (error) { work = Promise.reject(error) }
-    let observed = !recovering
-    let phase: 'execute' | 'recover' | 'validate_result' = recovering ? 'recover' : 'execute'
+    let observed = !observing
+    let retry: RetryRequest | undefined
+    let phase: 'execute' | 'recover' | 'validate_result' = observing ? 'recover' : 'execute'
     void Promise.resolve(work).then(result => {
-      if (recovering && result === undefined) return {status: 'unknown' as const, content: 'Tool could not establish the interrupted call outcome'}
+      if (observing && result === undefined) return {status: 'unknown' as const, content: 'Tool could not establish the interrupted call outcome'}
       phase = 'validate_result'
       if (result === undefined) throw new Error('Invalid tool result')
       const copy = immutable(result)
-      if (!hasKeys(copy, ['content', 'isError']) || typeof copy.isError !== 'boolean') throw new Error('Invalid tool result')
+      if (!hasKeys(copy, ['content', 'isError'], ['retry']) || typeof copy.isError !== 'boolean') throw new Error('Invalid tool result')
+      if (copy.retry !== undefined) {
+        if (!copy.isError) throw new Error('A successful resource result cannot request retry')
+        retryDelay(call.id, copy.retry, 1)
+        retry = copy.retry
+      }
       if (!copy.isError) validateOutput(binding.target.definition, copy.content)
       // A returned value must have a complete retained closure before it can
       // count as a valid observation. Use Memory's admission law, including
@@ -694,7 +730,7 @@ export class Control {
       type: 'tool_exception', phase, message: 'Tool did not provide a valid result; external outcome is unknown',
       cause: errorDiagnostic(error),
     } } })).then(outcome => {
-      if (!this.#closed && this.#fault === null) return this.#history.transaction(transaction => this.#settle(transaction, call.id, outcome, observed))
+      if (!this.#closed && this.#fault === null) return this.#history.transaction(transaction => this.#settle(transaction, call.id, outcome, observed, retry))
     }).catch(error => { this.#fault = error; this.#subscriptions.close(new Error('Control stopped after a storage failure', { cause: error })) }).finally(() => {
       if (call.target?.port) controller.abort()
       this.#inFlight.delete(call.id)
@@ -749,15 +785,21 @@ export class Control {
     return Object.freeze(sequences)
   }
 
-  #port(id: string, signal: AbortSignal): Port {
+  #port(id: string, signal: AbortSignal, attempt?: number): Port {
     signal.addEventListener('abort', () => {
       this.#receivers.get(id)?.reject(new Error('Port receiver closed'))
       this.#receivers.delete(id)
     }, { once: true })
     const emitBatch = async (messages: readonly (Message & Update)[]): Promise<readonly number[]> => {
       this.#available()
-      const held = immutable(messages)
-      return this.#history.transaction(transaction => this.#messages(transaction, id, held, 'output'))
+      // One logical Port retains every attempt. Namespace repeat-local output
+      // identities without exposing a second Port or changing caller authority.
+      const held = immutable(attempt ? messages.map(message => ({...message,
+        id: address({attempt, id: message.id})})) : messages)
+      return this.#history.transaction(transaction => {
+        if ((this.#endpoint(id).call?.attempts?.length ?? 0) !== (attempt ?? 0)) throw new Error('Resource attempt output is closed')
+        return this.#messages(transaction, id, held, 'output')
+      })
     }
     return Object.freeze({
       emit: async (message: Message & Update) => (await emitBatch([message]))[0]!,
@@ -804,7 +846,7 @@ export class Control {
     } catch (error) { receiver.reject(error instanceof Error ? error : new Error('Port input delivery failed')) }
   }
 
-  async #settle(transaction: Transaction, callId: string, outcome: Outcome, observed: boolean): Promise<void> {
+  async #settle(transaction: Transaction, callId: string, outcome: Outcome, observed: boolean, retry?: RetryRequest): Promise<void> {
     const owner = this.#executions.owner(callId)
     if (!owner) throw new Error('Unknown call')
     const call = this.view(owner).calls.find(item => item.id === callId)!
@@ -817,6 +859,20 @@ export class Control {
     if (call.outcome) {
       if (observed) await this.#commit(transaction, [{ type: 'call.observed', executionId: owner, callId, outcome, at }])
       return
+    }
+    if (retry && observed && outcome.status === 'failed') {
+      const execution = this.view(owner), delay = retryDelay(callId, retry, (call.attempts?.length ?? 0) + 1)
+      const binding = call.target && this.#bindings.get(call.target)
+      const canRecover = binding && 'tool' in binding.implementation && binding.implementation.tool.recover
+      if ((retry.mode !== 'recover' || canRecover) && delay !== undefined && at + delay < execution.limits.deadline
+        && this.#usage.get(execution.allowance)!.calls < execution.limits.calls) {
+        await this.#commit(transaction, [{type: 'call.retrying', executionId: owner, callId, outcome, delay_ms: delay, at,
+          ...(retry.mode ? {mode: retry.mode} : {})}])
+        return
+      }
+      // A failed observation is not a settled external operation. Preserve the
+      // original reservation if cancellation or an allowance ends observation.
+      if (retry.mode === 'recover') observed = false
     }
     await this.#commit(transaction, [{ type: 'call.completed', executionId: owner, callId, outcome, at, observed }])
   }
@@ -922,7 +978,7 @@ export class Control {
       if (!replay) await readEvent(eventJson(event), read)
       if (event.type === 'call.reconciled' && !unresolved.has(event.callId)) throw new Error('Call has no unresolved attempt')
       if (event.type === 'call.dispatched') unresolved.add(event.callId)
-      else if (event.type === 'call.reconciled' || event.type === 'call.observed'
+      else if (event.type === 'call.retrying' && event.mode !== 'recover' || event.type === 'call.reconciled' || event.type === 'call.observed'
         || event.type === 'call.completed' && event.observed) unresolved.delete(event.callId)
       if ('outcome' in event) this.#validateOutcome(event.outcome)
       if (event.type === 'execution.started') {
@@ -973,7 +1029,10 @@ export class Control {
       } else if (event.type === 'execution.completed') {
         this.#active.delete(event.executionId)
         this.#computing.delete(event.executionId)
-      } else if (event.type === 'call.recovering') this.#usage.get(this.view(event.executionId).allowance)!.calls++
+      } else if (event.type === 'call.recovering' || event.type === 'call.retrying') {
+        this.#usage.get(this.view(event.executionId).allowance)!.calls++
+        if (event.type === 'call.retrying' && event.mode !== 'recover') this.#unresolved.delete(event.callId)
+      }
       else if (event.type === 'call.dispatched') this.#unresolved.add(event.callId)
       else if (event.type === 'call.reconciled' || event.type === 'call.observed' || (event.type === 'call.completed' && event.observed)) this.#unresolved.delete(event.callId)
     }
@@ -984,7 +1043,10 @@ export class Control {
   }
 
   #occupied(allowance?: string): number {
-    const ids = new Set([...this.#inFlight.keys(), ...this.#unresolved])
+    const ids = new Set([...this.#inFlight.keys()].filter(id => {
+      const call = this.view(this.#executions.owner(id)!).calls.find(call => call.id === id)!
+      return call.dispatched
+    }).concat([...this.#unresolved]))
     return allowance === undefined ? ids.size : [...ids].filter(id => this.view(this.#executions.owner(id)!).allowance === allowance).length
   }
 

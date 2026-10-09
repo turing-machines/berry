@@ -11,7 +11,7 @@ import type {Tool} from '../../machine/control/tool.ts'
 import {validateValue, type Schema} from '../../machine/control/tool-definition.ts'
 import {address} from '../../machine/memory/value.ts'
 import {fileBytes, readFile, retainFile} from '../../machine/files.ts'
-import {render, type Edit} from './render.mjs'
+import {render, sample, type Edit} from './render.mjs'
 
 const implementation = address(['component.ts', 'render.mjs'].map(path => readFileSync(new URL(path, import.meta.url), 'utf8')))
 const object = (properties: Record<string, Schema>, required = Object.keys(properties)): Schema => ({type: 'object', properties, required, additionalProperties: false})
@@ -22,10 +22,10 @@ type Configuration = {ffmpeg: string; ffprobe: string; processTimeoutMs?: number
 // Finite processing borrows Computer's ProcessResource and the host Workspace.
 // Control schedules calls, Content retains outputs; there is no render service.
 export class FFmpegComponent extends Component<ComponentContribution> {
-  static readonly package = {id: 'ffmpeg', revision: '1', dependencies: ['computer'], capabilities: ['{id}.probe', '{id}.render'],
+  static readonly package = {id: 'ffmpeg', revision: '2', dependencies: ['computer'], capabilities: ['{id}.probe', '{id}.render', '{id}.sample'],
     configuration: object({ffmpeg: {type: 'string'}, ffprobe: {type: 'string'},
       processTimeoutMs: {type: 'integer', minimum: 1000, maximum: 3600000}, outputBytes: {type: 'integer', minimum: 1048576, maximum: 8589934592}}, ['ffmpeg', 'ffprobe']),
-    presentation: {name: 'FFmpeg', description: 'Inspect retained media and render finite edits through Computer in the local workspace. No cloud credentials.', publisher: 'Berry', version: '1', family: 'tools'}}
+    presentation: {name: 'FFmpeg', description: 'Inspect retained media, sample visual frames and render finite edits through Computer in the local workspace. No cloud credentials.', publisher: 'Berry', version: '2', family: 'tools'}}
   readonly #host: ComponentHost
   readonly #computer: ComputerComponent
   readonly #configuration: Configuration
@@ -85,6 +85,10 @@ export class FFmpegComponent extends Component<ComponentContribution> {
         }}}
       }
       return {value: {bindings: [
+        bind('sample', 'Extract up to 12 timestamped frames as a retained contact sheet from an explicit video or image. This observes sampled visuals, not audio or continuous motion.',
+          object({file: ref, count: {type: 'integer', minimum: 1, maximum: 12}}, ['file']),
+          (input, call) => sample({input: input as {file: {$ref: string}; count?: number}, call, workspace, readAsset, run,
+            saveFile: (path, mediaType, filename, call) => retainFile(retain, workspace.stream(path, 1048576, call.signal), {mediaType, filename}, call.signal)})),
         bind('probe', 'Inspect the streams and duration of an explicit retained media file through FFprobe.', object({file: ref}), async (input, call) => {
           const directory = 'media/' + address(call.id).slice(7)
           await workspace.createDirectory(directory, call.signal)

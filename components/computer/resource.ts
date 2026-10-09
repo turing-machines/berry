@@ -200,7 +200,7 @@ export class LocalComputerResource extends ProcessResource {
       signal?.throwIfAborted()
       this.#available()
       return launch.terminal ? new Pty(prepared?.launch ?? launch, prepared?.environment ?? environment, this.#clock, filter, prepared?.close)
-        : new Process(prepared?.launch ?? launch, prepared?.environment ?? environment, this.#clock, emit, filter, prepared?.close)
+        : new Process(prepared?.launch ?? launch, prepared?.environment ?? environment, this.#clock, emit, filter, prepared?.close, this.#environment)
     }
     catch (error) {await prepared?.close(); throw error}
   }

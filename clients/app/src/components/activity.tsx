@@ -91,7 +91,7 @@ export function Activity({api, executionId, output, close}: {api: Api; execution
         {(failed || outcome.status === 'completed') && <Text selectable style={{color: color.secondary, fontSize: 12}}>{outcomeText(outcome.content)}</Text>}
       </View>}
       {rows.map(({call, depth}) => {
-        const usage = activityUsage(call, Date.now())
+        const usage = activityUsage(call, Date.now()), wait = activityWait(call, Date.now())
         return <View key={call.id} accessibilityLabel={`${call.name ?? 'Call'}: ${call.status}`}
         style={{flexDirection: 'row', gap: depthWidth ? 6 : 0}}>
         <View accessibilityLabel={`Nesting level ${depth}`} style={{width: depthWidth, flexDirection: 'row', gap: 3}}>
@@ -102,8 +102,9 @@ export function Activity({api, executionId, output, close}: {api: Api; execution
           <Text style={{color: call.status === 'failed' || call.status === 'unknown' ? color.danger : color.muted, fontSize: 12}}>{call.status}</Text>
           {usage && <Text selectable style={{color: color.secondary, fontSize: 12, fontVariant: ['tabular-nums']}}>{usage.tokens}</Text>}
           {usage?.detail && <Text style={{color: color.muted, fontSize: 11}}>{usage.detail}</Text>}
-          {!usage && call.status === 'running' && ['generate', 'classify'].includes(call.name ?? '')
-            && <Text style={{color: color.muted, fontSize: 11}}>{activityWait(call, Date.now()) ?? 'Waiting for provider data…'}</Text>}
+          {wait ? <Text style={{color: color.muted, fontSize: 11}}>{wait}</Text>
+            : !usage && call.status === 'running' && ['generate', 'classify'].includes(call.name ?? '')
+              && <Text style={{color: color.muted, fontSize: 11}}>Waiting for provider data…</Text>}
           {call.outcome && call.outcome.status !== 'completed' && call.outcome.status !== 'cancelled'
             && <Text selectable numberOfLines={8} style={{color: color.danger, fontSize: 12}}>{outcomeText(call.outcome.content)}</Text>}
         </View>

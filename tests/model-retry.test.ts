@@ -6,11 +6,12 @@ import { readFileSync } from 'node:fs'
 import { models } from '../composition/models.ts'
 import { composeRoutines } from '../composition/native.ts'
 import { parseRoutine } from '../native/parse.ts'
-import { setup, limits, TestClock, modelRequest } from './helpers.ts'
+import { setup, limits, TestClock } from './helpers.ts'
 import { setTimeout } from 'node:timers/promises'
 import { MemoryStore } from '../adapters/stores/memory.ts'
 import { apiError, readRetry, waitForRetry } from '../adapters/models/retry.ts'
-import { modelRetry } from '../native/retry.ts'
+import {retryableModelResult} from '../machine/models/error.ts'
+import {retryDelay} from '../machine/control/retry.ts'
 import type { Binding } from '../machine/control/step.ts'
 import { nativeClassification as classification } from './fixtures/classification.ts'
 
@@ -23,7 +24,7 @@ async function fixture(t: TestContext, send: typeof fetch, provider = 'openroute
   const bindings = [...catalog.bindings, routine!.binding]
   const c = await setup(bindings)
   t.after(() => c.control.close())
-  const start = (calls = 20) => c.control.start('retry-witness', 'input', routine!.permissions, { ...limits, calls })
+  const start = (calls = 20) => c.control.start('retry-witness', 'input', routine!.permissions, { ...limits, calls, deadline: 100000 })
   return { ...c, bindings, start }
 }
 
@@ -61,15 +62,16 @@ test('retryable model HTTP failures admit separate bounded attempts without repe
   for (const request of requests.slice(3)) assert.deepEqual(requests[2], request)
   const messages = (request: unknown) => (request as { messages: { content: unknown }[] }).messages
   assert.match(String(messages(requests[0]).at(-1)?.content), /"calls":20,"steps":20,"time_ms":9000/)
-  assert.match(String(messages(requests[2]).at(-1)?.content), /"calls":17,"steps":17,"time_ms":8800/)
+  assert.match(String(messages(requests[2]).at(-1)?.content), /"calls":17,"steps":18,"time_ms":8800/)
   assert.ok(JSON.stringify(requests[2]).includes('Execution budget'), 'the model receives a fresh budget after tools')
   assert.match(String(messages(requests[0]).at(-1)?.content), /"at":1000/)
   assert.match(String(messages(requests[2]).at(-1)?.content), /"at":1200/)
   assert.match(String(messages(requests[2]).at(-1)?.content), /"previous_cycle_ms":200/)
   const calls = control.view(id).calls
-  assert.equal(calls.length, 8)
+  assert.equal(calls.length, 3)
   assert.ok(calls.every(call => call.dispatched))
-  assert.deepEqual(calls.map(call => call.outcome!.status), ['failed', 'completed', 'completed', 'failed', 'failed', 'failed', 'failed', 'completed'])
+  assert.deepEqual(calls.map(call => call.outcome!.status), ['completed', 'completed', 'completed'])
+  assert.deepEqual(calls.map(call => call.attempts?.length ?? 0), [1, 0, 4])
   assert.equal(JSON.stringify(calls).includes('fixture-key'), false)
 })
 
@@ -82,7 +84,8 @@ test('permanent failures stop once; rate limits and transport failures have boun
     const result = await f.control.run(id)
     assert.equal(result.status, 'failed')
     assert.equal(requests, status === 429 ? 6 : status >= 500 ? 4 : 1)
-    assert.equal(f.control.view(id).calls.length, requests)
+    assert.equal(f.control.view(id).calls.length, 1)
+    assert.equal((f.control.view(id).calls[0]!.attempts?.length ?? 0) + 1, requests)
     assert.equal(JSON.stringify(result).includes('fixture-key'), false)
   }
 })
@@ -95,10 +98,10 @@ test('Retry-After, cancellation, deadline, call allowance and restart cannot sen
     const id = await f.start(stop === 'calls' ? 1 : 20)
     const running = f.control.run(id)
     if (stop !== 'calls') {
-      await until(() => f.control.view(id).calls.length === 2 && f.control.view(id).calls[1]!.dispatched)
-      assert.equal(requests, 1, 'the second accepted call waits before sending')
+      await until(() => !!f.control.view(id).calls[0]?.retry)
+      assert.equal(requests, 1, 'the next accepted attempt waits before sending')
       const records = stop === 'restart' ? await Array.fromAsync(f.store.read()) : undefined
-      if (stop === 'deadline') { f.clock.time = limits.deadline; await f.control.pump() }
+      if (stop === 'deadline') { f.clock.time = 100000; await f.control.pump() }
       else await f.control.cancel(id)
       if (records) {
         await running
@@ -106,11 +109,10 @@ test('Retry-After, cancellation, deadline, call allowance and restart cannot sen
         const restored = await setup(f.bindings, new MemoryStore(records))
         t.after(() => restored.control.close())
         const recovering = restored.control.run(id)
-        await until(() => restored.control.view(id).calls.length === 3 && restored.control.view(id).calls[2]!.dispatched)
+        await setTimeout(30)
         assert.equal(requests, 1, 'Restart must not bypass the accepted provider wait')
-        assert.equal(restored.control.view(id).calls[1]!.recoveries, 1)
-        const args = await modelRequest(restored.control, restored.control.view(id).calls[2]!.args!) as {retry: {delay_ms: number}}
-        assert.equal(args.retry.delay_ms, 60000)
+        assert.equal(restored.control.view(id).calls[0]!.recoveries, undefined, 'An undispatched wait needs no external recovery')
+        assert.equal(restored.control.view(id).calls[0]!.retry!.at, 61000)
         await restored.control.cancel(id)
         assert.equal((await recovering).status, 'cancelled')
       }
@@ -128,42 +130,26 @@ test('retry delays validate headers, use exponential backoff and stop before sen
   assert.equal(failure('Sun, 27 Sep 2026 00:00:00 GMT').error.retry_after_ms, 0)
   assert.equal(failure('invalid').error.retry_after_ms, null)
   assert.equal(failure('999999999').error.retryable, false, 'an unrepresentable wait must not retry early')
-  const received = { id: 'observed-failure', outcome: { status: 'failed' as const, content: failure() } }
-  const first = modelRetry(received)!, second = modelRetry(received, first)!, third = modelRetry(received, second)!
-  assert.ok(first.delay_ms >= 15000 && first.delay_ms <= 15500)
-  assert.equal(second.delay_ms - first.delay_ms, 15000)
-  assert.equal(third.delay_ms - second.delay_ms, 30000)
-  const fourth = modelRetry(received, third)!, fifth = modelRetry(received, fourth)!
-  assert.equal(fourth.delay_ms, third.delay_ms)
-  assert.equal(fifth.delay_ms, third.delay_ms)
-  assert.equal(modelRetry(received, fifth), undefined)
-  assert.deepEqual(modelRetry(received), first, 'replay keeps the same delay')
-  const explicit = {...received, outcome: {...received.outcome, content: failure('90')}}
-  assert.equal(modelRetry(explicit)!.delay_ms, 90000, 'the fallback cap cannot shorten Retry-After')
-  const transport = {...received, outcome: {...received.outcome, content: apiError('Fixture', 503)}}
-  const one = modelRetry(transport)!, two = modelRetry(transport, one)!, three = modelRetry(transport, two)!
-  assert.ok(one.delay_ms >= 1000 && one.delay_ms <= 1500)
-  assert.equal(two.delay_ms - one.delay_ms, 1000)
-  assert.equal(three.delay_ms - two.delay_ms, 2000)
-  assert.equal(modelRetry(transport, three), undefined)
-  assert.equal(modelRetry(transport, fifth), undefined, 'changing error status cannot reset the allowance')
-  // No HTTP response at all: the same three attempts wait 5, 10 and 20 seconds.
-  const connection = {...received, outcome: {...received.outcome, content: apiError('Fixture', undefined)}}
-  const lost = modelRetry(connection)!, again = modelRetry(connection, lost)!, last = modelRetry(connection, again)!
-  assert.ok(lost.delay_ms >= 5000 && lost.delay_ms <= 5500)
-  assert.equal(again.delay_ms - lost.delay_ms, 5000)
-  assert.equal(last.delay_ms - again.delay_ms, 10000)
-  assert.equal(modelRetry(connection, last), undefined, 'a lost connection keeps the same attempt allowance')
-  assert.equal(modelRetry({ ...received, outcome: { ...received.outcome, status: 'unknown' } }), undefined)
-  const interrupted = {id: 'interrupted', outcome: {status: 'failed' as const,
-    content: {error: {type: 'interrupted_inference', message: 'Lost owner'}}}}
-  const recovered = modelRetry(interrupted)!
-  assert.deepEqual(readRetry(recovered), {attempt: 0, delay_ms: 0})
-  assert.deepEqual(modelRetry(received, recovered), first, 'Recovery cannot spend the provider failure allowance')
-  assert.deepEqual(modelRetry(interrupted, fifth), fifth, 'Recovery cannot reset the provider failure allowance')
+  const delay = (content: ReturnType<typeof apiError>, attempt: number) => retryDelay('observed-failure', retryableModelResult({isError: true, content}).retry!, attempt)
+  const first = delay(failure(), 1)!, second = delay(failure(), 2)!, third = delay(failure(), 3)!
+  assert.ok(first >= 15000 && first <= 15500)
+  assert.equal(second - first, 15000); assert.equal(third - second, 30000)
+  assert.equal(delay(failure(), 4), third); assert.equal(delay(failure(), 5), third)
+  assert.equal(delay(failure(), 6), undefined)
+  assert.equal(delay(failure(), 1), first, 'Replay keeps the same delay')
+  assert.equal(delay(failure('90'), 1), 90000, 'The fallback cap cannot shorten Retry-After')
+  for (const [status, initial] of [[503, 1000], [undefined, 5000]] as const) {
+    const error = apiError('Fixture', status), one = delay(error, 1)!, two = delay(error, 2)!, three = delay(error, 3)!
+    assert.ok(one >= initial && one <= initial + 500)
+    assert.equal(two - one, initial); assert.equal(three - two, initial * 2)
+    assert.equal(delay(error, 4), undefined)
+    assert.equal(delay(error, 6), undefined, 'Changing failure kind cannot reset the allowance')
+  }
+  assert.equal(retryableModelResult({isError: false, content: failure()}).retry, undefined)
+  assert.equal(retryableModelResult({isError: true, content: failure('999999999')}).retry, undefined)
   for (const bad of [{ attempt: -1, delay_ms: 1 }, { attempt: 1, delay_ms: -1 }, { attempt: 1, delay_ms: 1, extra: true }]) assert.throws(() => readRetry(bad))
   const abort = new AbortController(); abort.abort()
-  await assert.rejects(waitForRetry(first, { now: () => now, wait: async () => { throw new Error('must not wait') } }, abort.signal), /abort/i)
+  await assert.rejects(waitForRetry({attempt: 1, delay_ms: first}, { now: () => now, wait: async () => { throw new Error('must not wait') } }, abort.signal), /abort/i)
 })
 
 test('an interrupted stream keeps accepted text and cannot restart inference', async t => {
@@ -177,10 +163,10 @@ test('an interrupted stream keeps accepted text and cannot restart inference', a
   const id = await f.start()
   assert.equal((await f.control.run(id)).status, 'unknown')
   assert.equal(requests, 2)
-  const second = f.control.view(id).calls[1]!
+  const second = f.control.view(id).calls[0]!
   const records = (await f.control.read(second.id)).records
   assert.equal(records.filter(record => record.kind === 'message').length, 1)
-  assert.equal(records.filter(record => record.kind === 'progress').length, 2)
+  assert.equal(second.attempts!.length, 1)
 })
 
 test('classification uses the same retry admission without sending retry metadata to the provider', async t => {
@@ -199,7 +185,8 @@ test('classification uses the same retry admission without sending retry metadat
   assert.equal(requests.length, 2)
   assert.deepEqual(requests[0], requests[1])
   assert.equal(Object.hasOwn(requests[1] as object, 'retry'), false)
-  assert.deepEqual(control.view(id).calls.map(call => call.outcome!.status), ['failed', 'completed'])
+  assert.deepEqual(control.view(id).calls.map(call => call.outcome!.status), ['completed'])
+  assert.equal(control.view(id).calls[0]!.attempts!.length, 1)
 })
 
 test('connection failures retry inference once under each provider without recording the raw exception', async t => {

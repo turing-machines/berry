@@ -231,7 +231,7 @@ for (const selection of connections) {
         { id: 'http-failure', signal: new AbortController().signal })
       assert.deepEqual(response, { isError: true, content: { error: { type: 'api_error',
         message: `${selection.provider === 'anthropic' ? 'Anthropic' : 'OpenRouter'} request failed with HTTP ${status}`,
-        status, retryable: true, retry_after_ms: null } } })
+        status, retryable: true, retry_after_ms: null } }, retry: {kind: status === 429 ? 'rate_limit' : 'transient'} })
     }
     assert.equal(attempts, 2)
 

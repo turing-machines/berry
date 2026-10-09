@@ -74,8 +74,9 @@ test('SIGKILL during nested native streaming restores SQLite work, queued input 
   // The chain resumed in its second position under the child's own allowance, with its counters rebuilt.
   assert.deepEqual({allowance: restored.child.allowance, calls: restored.child.limits.calls, position: restored.child.position},
     {allowance: restored.child.id, calls: 8, position: 'reviewer'})
-  // The interrupted reviewer inference is settled and a fresh one admitted under the same allowance.
-  assert.deepEqual(restored.child.calls, ['generate', 'effect', 'generate', 'generate', 'generate'])
+  // The interrupted inference admits a fresh attempt within its original call.
+  assert.deepEqual(restored.child.calls, ['generate', 'effect', 'generate', 'generate'])
+  assert.equal(calls.filter((call: any) => call.attempts?.length === 1).length, 1)
   const third = start('resume', checkpoint.id), replay = await third.message
   assert.deepEqual(await third.exited, [0, null])
   assert.deepEqual(replay, restored, 'Reopening completed work cannot generate new effects or rewrite state')

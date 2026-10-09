@@ -7,8 +7,28 @@ import {retainFile} from '../machine/files.ts'
 import type {Json} from '../machine/memory/value.ts'
 import {Usage} from '../machine/usage.ts'
 import type {Tool} from '../machine/control/tool.ts'
+import {Control} from '../machine/control/control.ts'
+import {Bindings} from '../machine/control/bindings.ts'
+import type {Binding} from '../machine/control/step.ts'
+import {TestClock, RetryClock} from './helpers.ts'
+import {setTimeout} from 'node:timers/promises'
 
-const {MediaProvider, imageQuantities, tariffs, downloadURL} = await import(new URL('../components/gemini-media/provider.mjs', import.meta.url).href)
+const invoke: Binding = {id: 'main', version: 'one', definition: {name: 'main', description: 'Use a supplied resource'},
+  step: ({state, results}) => state === null ? {state: 'waiting', consume: [], calls: [{target: 'clip', args: {prompt: 'City', seconds: 6}}]}
+    : {state, consume: results.map(result => result.id), calls: [], result: results[0]!.outcome}}
+const clipTool = (provider: InstanceType<typeof MediaProvider>): Tool => ({definition: {name: 'clip', description: 'Qualified video resource'},
+  metering: {descriptor: {currency: 'USD', source: 'Controlled tariff', observed_at: '2026-10-09', rates: tariffs.clip, reservation: 'ceiling'},
+    estimate: () => ({seconds: '6'}), measure: result => (result.content as any).billing
+      ? {quantities: (result.content as any).billing.quantities, evidence: (result.content as any).billing.receipt} : undefined},
+  execute: (args, call) => provider.execute('clip', args, call), recover: (args, call) => provider.recover('clip', args, call)})
+async function clipControl(history: History, provider: InstanceType<typeof MediaProvider>, clock: TestClock = new RetryClock()) {
+  const usage = new Usage(new State(history), 0, '2')
+  const control = await Control.open(history, new Bindings([invoke, usage.bindTool({id: 'clip', version: 'one', tool: clipTool(provider)})]), clock, 2)
+  const id = await control.start('main', undefined, ['clip'], {calls: 20, steps: 10, concurrency: 2, deadline: 100000})
+  return {control, usage, id}
+}
+
+const {MediaProvider, imageQuantities, imageCeiling, tariffs, downloadURL} = await import(new URL('../components/gemini-media/provider.mjs', import.meta.url).href)
 const name = 'models/veo-3.1-fast-generate-preview/operations/original'
 const json = (value: Json) => Response.json(value)
 
@@ -74,31 +94,43 @@ for (const fault of ['transport', '503', '403']) test(`Veo observes the exact ac
       }
       downloads++; return new Response(new Uint8Array([1, 2, 3]))
     }})
-  const call = {id: 'original', signal: AbortSignal.timeout(5000)}
-  const result = await provider.execute('clip', {prompt: 'City', seconds: 6}, call)
+  const {control, id} = await clipControl(history, provider)
+  t.after(() => control.close())
+  const result = await control.run(id), call = control.view(id).calls[0]!
   assert.equal(posts, 1)
-  assert.equal(result.isError, fault === '403')
+  assert.equal(result.status, fault === '403' ? 'failed' : 'completed')
   assert.equal(reads, fault === '403' ? 1 : 2)
   assert.equal(downloads, fault === '403' ? 0 : 1)
-  assert.deepEqual(waits, fault === '403' ? [] : [1000])
+  assert.deepEqual(waits, [], 'The component owns no failure retry timer')
   const held = (await state.get('generations', call.id)).value as any
   assert.equal(held.operation, name)
   assert.equal(held.observations.length, 1)
-  if (fault === '403') assert.ok(result.content.job.$ref)
+  if (fault === '403') assert.ok((result.content as any).job.$ref)
 })
 
 test('cancelling an observation retry retains its original operation and stops further reads', async t => {
   const history = await History.open(new MemoryStore(), () => 'video-cancel'), state = new State(history)
   t.after(() => history.close())
-  const controller = new AbortController(); let posts = 0, reads = 0
+  let posts = 0, reads = 0
   const provider = new MediaProvider({state, retain: (value: Json) => history.retain(value), credential: async () => ({value: 'fixture'}),
     send: async (_url: string, input: RequestInit) => {
       if (input.method === 'POST') {posts++; return json({name})}
       reads++; throw Error('Transient transport')
-    }, wait: async (_milliseconds: number, signal: AbortSignal) => {controller.abort(); signal.throwIfAborted()}})
-  await assert.rejects(provider.execute('clip', {prompt: 'City', seconds: 6}, {id: 'cancelled', signal: controller.signal}), {name: 'AbortError'})
+    }, wait: async () => {throw new Error('The component must not wait on failed observation')}})
+  const {control, id} = await clipControl(history, provider, new TestClock())
+  t.after(() => control.close())
+  const running = control.run(id)
+  for (let i = 0; i < 100 && !control.view(id).calls[0]?.retry; i++) await setTimeout(5)
+  const call = control.view(id).calls[0]!
+  assert.ok(call.retry)
+  await control.cancel(id)
+  assert.equal((await running).status, 'cancelled')
   assert.equal(posts, 1); assert.equal(reads, 1)
-  assert.equal(((await state.get('generations', 'cancelled')).value as any).operation, name)
+  assert.equal(((await state.get('generations', call.id)).value as any).operation, name)
+  assert.equal(control.unresolvedCalls.length, 1, 'Ending observation does not establish a remote outcome')
+  await control.reconcile(call.id, 'The controlled original job was independently stopped')
+  assert.equal(control.unresolvedCalls.length, 0)
+  assert.equal(control.view(id).calls[0]!.outcome!.status, 'cancelled')
 })
 
 test('video collection observes one original remote job without resubmission or rewriting its ended accounting', async t => {
@@ -150,9 +182,36 @@ test('video collection observes one original remote job without resubmission or 
   assert.equal(result?.isError, false)
   assert.equal(posts, 1); assert.equal(downloads, 1)
   assert.equal((await usage.read() as any).uncovered, 1)
-  assert.deepEqual(await operation(make()).recover!(input, call), failed, 'The ended original call and its accounting remain exact')
+  assert.equal((await operation(make()).recover!(input, call))?.isError, false, 'Only explicit original-operation recovery settles its original pending accounting')
+  assert.equal((await usage.read() as any).uncovered, 0)
   assert.deepEqual(await make().recover('clip', input, collected), result)
-  assert.equal(downloads, 1)
+  assert.equal(downloads, 2)
+})
+
+test('the original Veo overload receipt retries through machine admission and charges only the successful generation', async t => {
+  const history = await History.open(new MemoryStore(), () => 'veo-overload'), state = new State(history)
+  t.after(() => history.close())
+  let posts = 0
+  const originalFailure = {name, done: true, error: {code: 14,
+    message: 'This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.'}}
+  const provider = new MediaProvider({state, retain: (value: Json) => history.retain(value), credential: async () => ({value: 'fixture'}),
+    wait: async () => {}, saveBytes: async () => ({file: {$ref: await history.retain('retained-video')}}),
+    send: async (url: string | URL, init: RequestInit) => {
+      if (init.method === 'POST') {posts++; return json({name: posts === 1 ? name : name + '-second'})}
+      if (String(url).endsWith(name)) return json(originalFailure)
+      if (String(url).endsWith(name + '-second')) return json({name: name + '-second', done: true,
+        response: {generateVideoResponse: {generatedSamples: [{video: {uri: 'https://generativelanguage.googleapis.com/v1beta/files/original:download'}}]}}})
+      return new Response(new Uint8Array([1, 2, 3]))
+    }})
+  const {control, usage, id} = await clipControl(history, provider)
+  t.after(() => control.close())
+  assert.equal((await control.run(id)).status, 'completed')
+  assert.equal(posts, 2)
+  const attempt = control.view(id).calls[0]!.attempts![0]!
+  assert.deepEqual(await history.value((attempt.outcome.content as any).receipt.$ref), originalFailure)
+  const totals = await usage.read() as any
+  assert.equal(totals.usd, '0.6'); assert.equal(totals.completed, 2)
+  assert.equal(totals.unknown, 0); assert.equal(totals.stopped, false)
 })
 
 test('video download permits only the documented media query at the exact Google file endpoint', () => {
@@ -189,4 +248,16 @@ test('image metering requires a complete original modality breakdown and keeps i
     usageMetadata: {promptTokenCount: 244, totalTokenCount: 244}}), {input: '244', image: '0', text: '0'})
   assert.equal(imageQuantities({candidates: [{content: {}, finishReason: 'PROHIBITED_CONTENT'}],
     usageMetadata: {promptTokenCount: 244, totalTokenCount: 300}}), undefined)
+})
+
+test('the original live image counters bound exposure without guessing the missing modality', () => {
+  // Retained receipt c606ad49... from original-reference Windows trial 9CZeRl.
+  const usageMetadata = {promptTokenCount: 200, candidatesTokenCount: 1391, totalTokenCount: 1591,
+    candidatesTokensDetails: [{modality: 'IMAGE', tokenCount: 1120}]}
+  assert.equal(imageQuantities({usageMetadata}), undefined)
+  assert.deepEqual(imageCeiling({usageMetadata}), {input: '200', text: '1391', image: '1391'})
+  for (const change of [{totalTokenCount: 1800}, {thoughtsTokenCount: 10}, {toolUsePromptTokenCount: 1},
+    {candidatesTokensDetails: [{modality: 'IMAGE', tokenCount: 1400}]},
+    {candidatesTokensDetails: [{modality: 'AUDIO', tokenCount: 1}]}])
+    assert.equal(imageCeiling({usageMetadata: {...usageMetadata, ...change}}), undefined)
 })

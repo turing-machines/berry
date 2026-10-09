@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs'
 import {parseYaml} from '../../utils/yaml.ts'
 
 const catalog = parseYaml(readFileSync(new URL('./models.yaml', import.meta.url), 'utf8'))
+const operationId = call => call.attempt?.id ?? call.id
 export const origin = 'https://generativelanguage.googleapis.com'
 export const models = Object.freeze(Object.fromEntries(Object.entries(catalog.models).map(([kind, value]) => [kind, value.id])))
 export const tariffs = Object.freeze(Object.fromEntries(Object.entries(catalog.models).map(([kind, value]) => [kind, Object.freeze(value.rates)])))
@@ -55,6 +56,23 @@ export function imageQuantities(receipt) {
     sum += part.tokenCount
   }
   return sum === output ? {input: String(input), text: String(text), image: String(image)} : undefined
+}
+
+// A complete total can bound cost even when modality attribution is incomplete.
+// These are simultaneous upper bounds, never reported or inferred quantities.
+export function imageCeiling(receipt) {
+  const usage = receipt?.usageMetadata
+  if (!usage) return undefined
+  const {promptTokenCount: input, candidatesTokenCount: output, totalTokenCount: total} = usage
+  const thoughts = usage.thoughtsTokenCount ?? 0
+  if (![input, output, total, thoughts].every(value => Number.isSafeInteger(value) && value >= 0)
+    || total !== input + output + thoughts || (usage.toolUsePromptTokenCount ?? 0) !== 0
+    || input > 131072 || output + thoughts > 32768) return undefined
+  const details = usage.candidatesTokensDetails ?? []
+  if (!Array.isArray(details) || details.some(part => !['IMAGE', 'TEXT'].includes(part.modality)
+    || !Number.isSafeInteger(part.tokenCount) || part.tokenCount < 0)
+    || details.reduce((sum, part) => sum + part.tokenCount, 0) > output) return undefined
+  return {input: String(input), text: String(output + thoughts), image: String(output + thoughts)}
 }
 
 export class MediaProvider {
@@ -115,15 +133,15 @@ export class MediaProvider {
     return receipt
   }
   async write(call, value) {
-    const before = await this.state.get('generations', call.id)
-    return this.state.set('generations', call.id, before.version,
+    const before = await this.state.get('generations', operationId(call))
+    return this.state.set('generations', operationId(call), before.version,
       {...(before.value?.observations ? {observations: before.value.observations} : {}), ...value})
   }
   async execute(kind, input, call, image) {
-    const previous = await this.state.get('generations', call.id)
+    const previous = await this.state.get('generations', operationId(call))
     if (previous.value !== null) throw new Error('This generation already has a dispatch record; use original-call recovery')
     call.signal.throwIfAborted()
-    await this.state.set('generations', call.id, previous.version, {kind, input, phase: 'dispatching'})
+    await this.state.set('generations', operationId(call), previous.version, {kind, input, phase: 'dispatching'})
     if (kind === 'clip') {
       const operation = await this.request('clip', input, call.signal, image)
       if (!clipOperation(operation.name))
@@ -152,8 +170,9 @@ export class MediaProvider {
     }
     const receipt = {$ref: await this.retain(response)}
     const quantities = kind === 'image' ? imageQuantities(response) : assets.length === 1 ? {songs: '1'} : undefined
+    const ceiling = kind === 'image' && !quantities ? imageCeiling(response) : undefined
     const result = {isError: assets.length !== 1, content: {kind, model: models[kind], assets, receipt,
-      ...(quantities ? {billing: {quantities, receipt}} : {billingUnknown: true})}}
+      ...(quantities ? {billing: {quantities, receipt}} : {billingUnknown: true, ...(ceiling ? {billing: {ceiling, receipt}} : {})})}}
     await this.write(call, {kind, input, phase: 'complete', result})
     return result
   }
@@ -170,8 +189,20 @@ export class MediaProvider {
       const operation = await this.request('observe', name, call.signal)
       if (operation.name !== name) throw new Error('Provider observation changed the accepted operation identity')
       if (!operation.done) {await this.wait(10000, call.signal); continue}
+      if (operation.done === true && operation.response === undefined && Number.isSafeInteger(operation.error?.code) && operation.error.code > 0) {
+        const receipt = {$ref: await this.retain(operation)}
+        // The published Veo tariff charges successful generation only. This
+        // original terminal failure proves zero generated seconds; transport
+        // loss, malformed envelopes and download failures do not.
+        const result = {isError: true, content: {kind: 'clip', operation: name, receipt,
+          ...(catalog.models.clip.failure_billing === 'successful_video_only'
+            ? {billing: {quantities: {seconds: '0'}, receipt}} : {billingUnknown: true})},
+          ...(operation.error.code === 14 ? {retry: {kind: 'transient'}} : {})}
+        await this.write(call, {kind: 'clip', input, operation: name, phase: 'complete', result})
+        return result
+      }
       const samples = operation.response?.generateVideoResponse?.generatedSamples
-      if (!Array.isArray(samples) || samples.length !== 1 || !samples[0]?.video?.uri) {
+      if (operation.done !== true || operation.error !== undefined || !Array.isArray(samples) || samples.length !== 1 || !samples[0]?.video?.uri) {
         const receipt = {$ref: await this.retain(operation)}
         // A terminal failure is observed, but no unverified zero-cost claim follows.
         const result = {isError: true, content: {kind: 'clip', operation: name, receipt, billingUnknown: true}}
@@ -201,25 +232,21 @@ export class MediaProvider {
     }
   }
   async observeClip(input, call, name) {
-    // Only GET observation/download is repeated, under the original lifetime.
-    // Each failed observation remains in the existing component State record.
-    for (let attempt = 1; ; attempt++) {
-      try {return await this.finishClip(input, call, name)}
-      catch (error) {
-        call.signal.throwIfAborted()
-        const before = await this.state.get('generations', call.id)
-        const job = {...before.value, kind: 'clip', input, operation: name,
-          phase: before.value?.phase ?? 'submitted',
-          observations: [...(before.value?.observations ?? []), {attempt, error: String(error.message)}]}
-        await this.write(call, job)
-        if (error.retryable && attempt < 3) {await this.wait(attempt * 1000, call.signal); continue}
-        return {isError: true, content: {kind: 'clip', operation: name, job: {$ref: await this.retain(job)},
-          error: String(error.message), billingUnknown: true}}
-      }
+    try {return await this.finishClip(input, call, name)}
+    catch (error) {
+      call.signal.throwIfAborted()
+      const before = await this.state.get('generations', operationId(call))
+      const job = {...before.value, kind: 'clip', input, operation: name,
+        phase: before.value?.phase ?? 'submitted',
+        observations: [...(before.value?.observations ?? []), {attempt: call.attempt?.number ?? 0, error: String(error.message)}]}
+      await this.write(call, job)
+      return {isError: true, content: {kind: 'clip', operation: name, job: {$ref: await this.retain(job)},
+        error: String(error.message), billingUnknown: true},
+        ...(error.retryable ? {retry: {kind: 'transient', mode: 'recover'}} : {})}
     }
   }
   async recover(kind, input, call) {
-    const {value} = await this.state.get('generations', call.id)
+    const {value} = await this.state.get('generations', operationId(call))
     if (!value || value.kind !== kind || JSON.stringify(value.input) !== JSON.stringify(input)) return undefined
     if (value.phase === 'complete') return value.result
     if (kind === 'clip' && value.operation) return this.observeClip(input, call, value.operation)

@@ -9,8 +9,10 @@ import {packageBundle} from '../machine/package.ts'
 // Example preparation choices; the existing connections contract retains the exact
 // mapping. Agents can select other installations without rewriting their source.
 export const videoStudioConnections = Object.freeze({
-  'video.image': 'gemini-media.image', 'video.clip': 'gemini-media.clip', 'video.music': 'gemini-media.music',
+  'image.sunburst': 'openrouter-gpt-image-2.5-sunburst', 'image.flare': 'openrouter-gpt-image-2.5-flare',
+  'video.clip': 'gemini-media.clip', 'video.music': 'gemini-media.music',
   'video.collect': 'gemini-media.collect', 'video.probe': 'ffmpeg.probe', 'video.render': 'ffmpeg.render',
+  'video.sample': 'ffmpeg.sample',
 })
 
 export async function videoReviewPackage(): Promise<Uint8Array> {

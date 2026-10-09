@@ -28,7 +28,22 @@ export function sessionReserve(descriptor: ModelDescriptor, usage?: unknown): st
   return addUSD(price(inputRate, input), price(outputRate, output))
 }
 
-export type Cost = Readonly<{usd: string; basis: 'catalog_estimate'; quantities: Readonly<Record<string, number>>}>
+// A finite inference has one bounded input window and one bounded output. For
+// an unreported failed attempt, retain the most expensive supported token rate
+// across cache/modality/prompt tiers. This is exposure, never reported usage.
+export function finiteReserve(descriptor: ModelDescriptor): string | undefined {
+  if (descriptor.funding === 'account-quota' || descriptor.operation !== 'generation' || descriptor.interaction === 'session') return undefined
+  const rates = descriptor.pricing
+  if (!rates?.length || rates.some(rate => rate.currency !== 'USD' || rate.unit !== 'million_tokens'
+    || !['input_tokens', 'input_cache_read', 'input_cache_write', 'input_audio_tokens', 'output_tokens', 'output_audio_tokens'].includes(rate.quantity))) return undefined
+  if (!['input_tokens', 'output_tokens'].every(quantity => rates.some(rate => rate.quantity === quantity && (rate.min_prompt_tokens ?? 0) === 0))) return undefined
+  const maximum = (prefix: string) => rates.filter(rate => rate.quantity.startsWith(prefix)).reduce((amount, rate) =>
+    atLeastUSD(rate.amount, amount) ? rate.amount : amount, '0')
+  const price = (rate: string, tokens: number) => {const value = decimal(rate); return format(value.units * BigInt(tokens), value.scale + 6)}
+  return addUSD(price(maximum('input_'), descriptor.context_length), price(maximum('output_'), descriptor.max_output_tokens))
+}
+
+export type Cost = Readonly<{usd: string; basis: 'catalog_estimate' | 'provider_reported'; quantities: Readonly<Record<string, number>>}>
   | Readonly<{usd: null; reason: string; basis?: 'account-quota'}>
 
 // Use only supported reported counters. No inferred duration, tokenizer,
@@ -38,6 +53,19 @@ export function modelCost(descriptor: ModelDescriptor, usage: unknown): Cost {
     reason: 'The supplying account authority admits quota and retains the actual customer charge and supplier cost; neither is inferred by this machine'}
   const unknown = (reason: string): Cost => ({usd: null, reason})
   if (!isObject(usage)) return unknown('The operation reported no usage')
+  if (descriptor.operation === 'image-generation' || descriptor.operation === 'video-generation') {
+    const cost = usage.cost
+    if (typeof cost !== 'number' || !Number.isFinite(cost) || cost < 0 || cost > Number.MAX_SAFE_INTEGER)
+      return unknown('Missing or invalid provider-reported media cost')
+    const rates = descriptor.pricing
+    if (!rates || rates.length !== 1 || rates[0]!.quantity !== 'reported_usd' || rates[0]!.unit !== 'USD'
+      || rates[0]!.currency !== 'USD' || rates[0]!.amount !== '1' || rates[0]!.min_prompt_tokens !== undefined)
+      return unknown('This media profile does not declare provider-reported USD accounting')
+    const [significand, exponent = '0'] = String(cost).split('e'), value = decimal(significand!)
+    const usd = format(value.units, value.scale - Number(exponent))
+    if (usd.length > 128) return unknown('Reported media cost exceeds the supported decimal precision')
+    return {usd, basis: 'provider_reported', quantities: {reported_usd: cost}}
+  }
   if (descriptor.operation === 'transcription') {
     const seconds = usage.audioSeconds
     if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0 || seconds > Number.MAX_SAFE_INTEGER)

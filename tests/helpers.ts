@@ -28,6 +28,13 @@ export class TestClock extends SystemClock {
   override now(): number { return this.time }
 }
 
+export class RetryClock extends TestClock {
+  override async wait(milliseconds: number, signal?: AbortSignal) {
+    if (signal && milliseconds < 25000) {signal.throwIfAborted(); this.time += milliseconds; return}
+    await super.wait(milliseconds, signal)
+  }
+}
+
 export const limits = { calls: 20, steps: 20, concurrency: 4, deadline: 10_000 }
 
 export function program(step: StepHandler, id = 'main'): Binding {

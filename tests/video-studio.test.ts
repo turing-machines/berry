@@ -34,7 +34,9 @@ for (const scenario of [
     const bindings = [
       ...instanceTools(machine),
       tool('plan_film', input => {assert.equal(input.durationSeconds, seconds); return plan}),
-      ...['image', 'clip', 'music'].map(kind => tool('video.' + kind, input => {if (kind === 'clip') clipSeconds.push(input.seconds); return asset(kind)})),
+      tool('prepare_image', input => ({profile: 'sunburst_final', request: {prompt: input.prompt, ...(input.reference ? {reference: input.reference} : {})}})),
+      tool('generate_image', async () => {const result = await asset('image'); return {file: result.assets[0]!.file}}),
+      ...['clip', 'music'].map(kind => tool('video.' + kind, input => {if (kind === 'clip') clipSeconds.push(input.seconds); return asset(kind)})),
       tool('video.collect', () => {throw Error('Unexpected collection')}),
       tool('video.probe', () => ({streams: [{codec_type: 'audio'}], format: {duration: String(seconds + 4)}})),
       tool('video.render', async input => {renders.push(input); assert.equal(input.shots.reduce((sum: number, shot: any) => sum + shot.seconds, 0), seconds);

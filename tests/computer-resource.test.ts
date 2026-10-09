@@ -17,6 +17,28 @@ import {SystemClock} from '../adapters/clock/system.ts'
 const clock = new SystemClock()
 const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP'].flatMap(name => process.env[name] ? [[name, process.env[name]!]] : []))
 
+test('Windows host cleanup survives an empty or replaced child environment without lending private host variables', {skip: process.platform !== 'win32'}, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-host-cleanup-'))
+  const resource = new LocalComputerResource('local', {systemroot: environment.SystemRoot!, PRIVATE_HOST_VALUE: 'not-for-child'}, clock)
+  t.after(async () => {await resource.close(); await rm(directory, {recursive: true, force: true})})
+  for (const replacement of [undefined, 'C:\\not-the-host-root']) {
+    const child = await resource.start({command: replacement ? join(environment.SystemRoot!, 'System32', 'cmd.exe') : process.execPath,
+      args: replacement ? ['/d', '/c', 'echo %SystemRoot%&set /p hold=']
+        : ['-e', 'process.stdout.write(JSON.stringify({root:process.env.SystemRoot??null,private:process.env.PRIVATE_HOST_VALUE??null}));process.stdin.resume()'],
+      cwd: directory, timeout: 15000, bytes: 4096, inheritEnvironment: []},
+    replacement ? [{name: 'SystemRoot', value: replacement}] : [])
+    try {
+      await child.ready
+      const observation = await child.observe(0, 5000, AbortSignal.timeout(10000))
+      // Node's Windows spawn supplies mandatory OS variables even for env:{}.
+      if (replacement) assert.equal(observation.stdout.trim(), replacement)
+      else assert.deepEqual(JSON.parse(observation.stdout), {root: environment.SystemRoot, private: null})
+    } finally {await child.stop(); await child.done}
+    assert.equal(child.cleanupFailure, undefined)
+    assert.equal((await child.read()).state, 'exited')
+  }
+})
+
 test('explicit environment selection is captured before waits and applies to direct and durable processes without changing predecessor identity', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-process-environment-'))
   const values = {...environment, BERRY_PRIVATE_SENTINEL: 'must-not-inherit', BERRY_PUBLIC_VALUE: 'selected'}

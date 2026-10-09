@@ -38,7 +38,7 @@ export type Observation = Readonly<{executionId: string; entry: string; input?: 
   position?: Readonly<{target: Target; input: string | null; offset: number}>;
   status: ExecutionState; outcome: Outcome | null; waitingInput: boolean; cursor: number; more: boolean;
   calls: readonly Readonly<{executionId: string; parentCallId: string | null; id: string; name: string | null;
-    kind: 'tool' | 'step' | null; childId: string | null; recoveries?: number;
+    kind: 'tool' | 'step' | null; childId: string | null; recoveries?: number; attempts?: Call['attempts']; retry?: Call['retry'];
     status: 'running' | 'pending' | Outcome['status']; args?: Json; outcome?: Outcome;
     progress?: Readonly<{sequence: number; content: Json}>;
     usage?: Readonly<{input_tokens: number | null; output_tokens: number | null; reasoning_tokens: number | null}>}>[]}>
@@ -174,6 +174,14 @@ export function readObservation(value: unknown): Observation {
       || call.kind !== null && !['tool', 'step'].includes(String(call.kind))
       || !['pending', ...states.filter(value => value !== 'idle')].includes(String(call.status))
       || !optional(call.recoveries, integer) || !optional(call.outcome, outcome)) throw new Error('Invalid observed call')
+    if (call.attempts !== undefined && (!Array.isArray(call.attempts) || call.attempts.length > 5
+      || call.attempts.some(item => !item || !id(item.id) || !id(item.operation) || !integer(item.at)
+        || !outcome(item.outcome) || item.outcome?.status !== 'failed'))) throw new Error('Invalid resource attempts')
+    if (call.retry !== undefined) {
+      const retry = record(call.retry, 'resource retry')
+      if (!integer(retry.at) || !integer(retry.delay_ms) || !id(retry.operation)
+        || retry.mode !== undefined && retry.mode !== 'recover') throw new Error('Invalid resource retry')
+    }
     if (call.progress !== undefined) {
       const progress = record(call.progress, 'call progress')
       if (!integer(progress.sequence) || !Object.hasOwn(progress, 'content')) throw new Error('Invalid call progress')

@@ -13,9 +13,8 @@ import {readGeneration} from '../machine/models/generation.ts'
 import {StreamTimeout} from '../components/openrouter/timeout.ts'
 import {composeRoutines} from '../composition/native.ts'
 import {parseRoutine} from '../native/parse.ts'
-import type {Clock} from '../machine/control/clock.ts'
 import type {Json} from '../machine/memory/value.ts'
-import {setup, limits} from './helpers.ts'
+import {setup, limits, TestClock} from './helpers.ts'
 
 const source = [new OpenRouterComponent(), new AnthropicComponent()]
 const connection = 'openrouter-deepseek-v4.1-flash-stream'
@@ -23,11 +22,11 @@ const selection = {select: {operation: 'generation' as const, interaction: 'stre
 const needs = {operation: 'generation' as const, tools: true, structured_output: false}
 const input = {instructions: 'Answer.', input: 'Hello', tools: [], turns: []}
 
-class ManualClock implements Clock {
-  time = 1000
+class ManualClock extends TestClock {
   readonly pending = new Map<symbol, {at: number; finish: () => void}>()
-  now() { return this.time }
-  wait(ms: number, signal?: AbortSignal): Promise<void> {
+  override now() { return this.time }
+  override wait(ms: number, signal?: AbortSignal): Promise<void> {
+    if (!signal) return delay(ms)
     signal?.throwIfAborted()
     if (!ms) return Promise.resolve()
     return new Promise((resolve, reject) => {
@@ -65,9 +64,9 @@ async function fixture(t: TestContext, route = connection) {
   const catalog = new ModelCatalog([new ControlledGeneration(descriptor, adapter, {identity: 'controlled-model'})], [route])
   const definition = parseRoutine('---\nname: witness\ndescription: Exercise provider routing.\nmodel:\n  select:\n    operation: generation\n    interaction: stream\n---\nComplete the request.')
   const routine = composeRoutines([definition], catalog, [], [route]).routines[0]!
-  const c = await setup([...catalog.bindings, routine.binding])
+  const c = await setup([...catalog.bindings, routine.binding], undefined, clock)
   t.after(async () => {await c.control.close(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve()))})
-  const id = await c.control.start('witness', 'Hello', routine.permissions, limits)
+  const id = await c.control.start('witness', 'Hello', routine.permissions, {...limits, deadline: 1000000})
   const running = c.control.run(id)
   const request = async (n: number) => {await until(() => requests.length > n); return requests[n]!}
   const event = (response: ServerResponse, delta: Json, finish: string | null = null) => {
@@ -123,8 +122,8 @@ test('stalled HTTP startup, heartbeats and role-only SSE frames share the first-
     await delay(10)
     assert.equal(c.control.view(c.id).calls[0]!.outcome, null)
     c.clock.advance(1)
-    await until(() => c.control.view(c.id).calls[0]!.outcome !== null)
-    const failed = c.control.view(c.id).calls[0]!.outcome!
+    await until(() => !!c.control.view(c.id).calls[0]!.retry)
+    const failed = c.control.view(c.id).calls[0]!.attempts![0]!.outcome
     assert.equal(failed.status, 'failed')
     assert.match(JSON.stringify(failed.content), /first_data timeout after 30000ms/)
     await until(() => c.clock.pending.size > 0)
@@ -152,13 +151,14 @@ test('reasoning renews idle time; a later stall retries without dispatching unfi
   c.event(first.response, {tool_calls: [{index: 0, id: 'incomplete', type: 'function', function: {name: 'write_file', arguments: '{'}}]})
   await until(() => [...c.clock.pending.values()].some(wait => wait.at === c.clock.now() + 30000))
   c.clock.advance(30000)
-  await until(() => c.control.view(c.id).calls[0]!.outcome !== null)
-  assert.match(JSON.stringify(c.control.view(c.id).calls[0]!.outcome), /idle timeout after 30000ms/)
+  await until(() => !!c.control.view(c.id).calls[0]!.retry)
+  assert.match(JSON.stringify(c.control.view(c.id).calls[0]!.attempts![0]!.outcome), /idle timeout after 30000ms/)
   await until(() => c.clock.pending.size > 0)
   c.clock.advance(6000)
   c.done((await c.request(1)).response)
   assert.deepEqual(await c.running, {status: 'completed', content: 'READY'})
-  assert.equal(c.control.view(c.id).calls.length, 2)
+  assert.equal(c.control.view(c.id).calls.length, 1)
+  assert.equal(c.control.view(c.id).calls[0]!.attempts!.length, 1)
 })
 
 test('a timeout after publication or terminal evidence stays non-retryable and retains partial output', {timeout: 10000}, async t => {
@@ -230,8 +230,8 @@ test('Luna timeout retains safe upstream evidence and the next recorded attempt 
   await until(() => [...c.clock.pending.values()].some(wait => wait.at === c.clock.now() + 120000))
   await delay(30)
   c.clock.advance(120000)
-  await until(() => c.control.view(c.id).calls[0]!.outcome !== null)
-  const failure = c.control.view(c.id).calls[0]!.outcome!.content as any
+  await until(() => !!c.control.view(c.id).calls[0]!.retry)
+  const failure = c.control.view(c.id).calls[0]!.attempts![0]!.outcome.content as any
   assert.equal(failure.metadata.id, 'gen-stalled')
   assert.equal(failure.metadata.provider, 'OpenAI')
   assert.equal(failure.metadata.routing.endpoints.total, 7)
@@ -245,7 +245,7 @@ test('Luna timeout retains safe upstream evidence and the next recorded attempt 
   second.response.end(`data: ${JSON.stringify({id: 'gen-backup', provider: 'Azure', model: 'openai/gpt-6-luna',
     choices: [{index: 0, delta: {role: 'assistant', content: 'READY'}, finish_reason: 'stop'}]})}\n\ndata: [DONE]\n\n`)
   assert.deepEqual(await c.running, {status: 'completed', content: 'READY'})
-  const result = c.control.view(c.id).calls[1]!.outcome!.content as any
+  const result = c.control.view(c.id).calls[0]!.outcome!.content as any
   assert.equal(result.metadata.provider, 'Azure')
 })
 

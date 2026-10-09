@@ -1,0 +1,244 @@
+import assert from 'node:assert/strict'
+import {copyFile, constants, stat, readFile} from 'node:fs/promises'
+import {createReadStream} from 'node:fs'
+import {createHash} from 'node:crypto'
+import {join, win32} from 'node:path'
+import type {DesktopSession} from '../windows/session.ts'
+import type {Observation} from '../../clients/shared/api.ts'
+import type {ComponentSnapshot} from '../../machine/components.ts'
+import type {SecretsSnapshot} from '../../machine/secrets.ts'
+import {readFile as fileManifest} from '../../machine/files.ts'
+import {videoStudioConnections} from '../../scripts/video-studio-package.ts'
+import {isObject} from '../../utils/object.ts'
+import {allAgents} from '../../tests/fixtures/client-navigation.ts'
+
+export type ReferenceTrial = {reference: {path: string; filename: string; bytes: number; sha256: string};
+  ffmpeg: string; ffprobe: string; request: string; durationSeconds: number; budgetUSD: string; retainedMediaRoot?: string}
+export type ReferenceResult = {reference: {sha256: string; bytes: number}; expected: {sha256: string; bytes: number};
+  seconds: number; requestedSeconds: number; playbackSeconds: number; samples: number; imageDelivered: boolean;
+  statusWhilePending: boolean; workers: number; restoredWithoutGeneration: boolean; uploads: number;
+  imageSelections: {profile: string; model: string; quality: string}[]}
+export function validateInput(input: ReferenceTrial) {
+  assert.ok(input.reference && /^[a-zA-Z]:\\/.test(input.reference.path), 'Supply an explicit original Windows reference path')
+  assert.match(input.reference.sha256, /^sha256:[a-f0-9]{64}$/)
+  assert.ok(Number.isSafeInteger(input.reference.bytes) && input.reference.bytes > 0 && input.reference.bytes <= 100 * 1024 * 1024)
+  assert.equal(win32.basename(input.reference.path), input.reference.filename)
+  assert.ok(input.request?.trim() && Number.isSafeInteger(input.durationSeconds) && input.durationSeconds > 0)
+  assert.match(input.budgetUSD, /^(?:0|[1-9]\d*)(?:\.\d+)?$/)
+  assert.ok(Number(input.budgetUSD) > 0 && Number(input.budgetUSD) <= 50, 'This finite live witness requires an explicit budget of at most USD 50')
+  for (const path of [input.ffmpeg, input.ffprobe]) assert.match(path, /^[a-zA-Z]:\\/)
+  if (input.retainedMediaRoot !== undefined) assert.match(input.retainedMediaRoot, /^sha256:[a-f0-9]{64}$/)
+}
+const digest = async (bytes: AsyncIterable<Uint8Array>) => {
+  const hash = createHash('sha256')
+  for await (const chunk of bytes) hash.update(chunk)
+  return 'sha256:' + hash.digest('hex')
+}
+const object = (value: unknown) => {assert.ok(isObject(value)); return value}
+
+export async function configureReferenceMachine(session: DesktopSession, input: ReferenceTrial) {
+  const {signal} = session
+  await session.connectLocal()
+  let api = session.api
+  const connections = {...videoStudioConnections, ...(input.retainedMediaRoot ? {
+    'video.clip': 'video.clip', 'video.music': 'video.music', 'video.collect': 'video.collect',
+  } : {})}
+  // Configure ordinary owners in this fresh profile. No user's selection, vault,
+  // preparation or execution is borrowed; media is the only imported user data.
+  let components = await api.resource('components', signal) as ComponentSnapshot
+  for (const [name, environment, destination] of [
+    ['evaluation-router', 'OPENROUTER_API_KEY', 'model:openrouter'],
+    ['evaluation-media', 'GEMINI_API_KEY', input.retainedMediaRoot ? 'video:video-tools' : 'model:gemini-media'],
+  ]) {
+    const custody = await api.resource('secrets', signal) as SecretsSnapshot
+    const vault = custody.stores.find(item => item.id === 'vault')!
+    await api.resource('secrets', signal, {action: 'create', store: vault.id, identity: vault.identity, revision: vault.revision,
+      name: name!, value: session.credential(environment!), uses: [destination!], hint: 'Isolated original-reference film evaluation'})
+  }
+  const router = components.selections.find(item => item.id === 'openrouter')!
+  await api.resource('components', signal, {id: router.id, version: router.version, selection: {
+    package: router.selection!.package.id, revision: router.selection!.package.revision, enabled: true, configuration: {secret: 'evaluation-router'}}})
+  for (const [id, extra] of [
+    ['files', {}], ...(!input.retainedMediaRoot ? [['gemini-media', {configuration: {secret: 'evaluation-media'}}] as const] : []),
+    ['ffmpeg', {dependencies: {computer: 'computer'}, configuration: {ffmpeg: input.ffmpeg, ffprobe: input.ffprobe}}],
+  ] as const) await api.resource('components', signal, {id, version: 0, selection: {
+    package: id, revision: components.packages.find(item => item.id === id)!.revision, enabled: true, ...extra}})
+  if (input.retainedMediaRoot) {
+    // Qualify the user's exact retained implementation using the existing frozen
+    // predecessor fixture and ordinary component admission, with isolated keys.
+    const bytes = await readFile(new URL('../../tests/fixtures/video-tools-predecessor.bundle', import.meta.url))
+    const source = join(session.workspace, 'retained-video-tools.bundle')
+    await copyFile(new URL('../../tests/fixtures/video-tools-predecessor.bundle', import.meta.url), source, constants.COPYFILE_EXCL)
+    const acquired = await api.resource('components', signal, {action: 'acquire', source,
+      integrity: 'sha256:' + createHash('sha256').update(bytes).digest('hex')}) as {package: {id: string; revision: string}}
+    assert.equal(acquired.package.revision, input.retainedMediaRoot)
+    await api.resource('components', signal, {id: 'video-tools', version: 0, selection: {
+      package: acquired.package.id, revision: acquired.package.revision, enabled: true, trusted: true,
+      configuration: {secret: 'evaluation-media', ffmpeg: input.ffmpeg, ffprobe: input.ffprobe}}})
+  }
+  // Credential-owning providers supply model resources only after opening.
+  // Declare grants against the actual opened catalog, as in the Reset witness.
+  await session.close(); await session.launch(undefined, {credentials: false}); await session.attachLocal()
+  api = session.api
+  components = await api.resource('components', signal) as ComponentSnapshot
+  const permissions = [...new Set([...components.permissions.selected.permissions, 'read_file', 'openrouter-jev', ...Object.values(connections)])]
+  await api.resource('components', signal, {action: 'permissions', version: components.permissions.selected.version, permissions})
+  await session.close(); await session.launch(undefined, {credentials: false}); await session.attachLocal()
+  api = session.api
+  const captured = await api.resource('configuration', signal, {action: 'capture', package: 'example/video-studio@1'}) as {root: string}
+  const prepared = await api.prepare(captured.root, permissions, signal, connections)
+  assert.equal(prepared.available, true, prepared.reason)
+  await api.selectInstallation('video-studio', 0, prepared.root, signal)
+  const usageStart = object(await api.resource('usage', signal))
+  assert.equal(usageStart.budget_usd, input.budgetUSD)
+  assert.equal(usageStart.completed, 0)
+  await session.evidence.json('configuration', {package: captured.root, preparation: prepared.root, connections,
+    retainedMediaRoot: input.retainedMediaRoot ?? null, usage: usageStart})
+}
+
+export default async function run(session: DesktopSession, input: ReferenceTrial) {
+  validateInput(input)
+  const {expect, signal} = session
+  const source = join(session.workspace, input.reference.filename)
+  await copyFile(input.reference.path, source, constants.COPYFILE_EXCL)
+  assert.equal((await stat(source)).size, input.reference.bytes)
+  assert.equal(await digest(createReadStream(source)), input.reference.sha256)
+  await session.evidence.json('reference-source', input.reference)
+  await configureReferenceMachine(session, input)
+  let api = session.api, page = session.page
+  await page.setViewportSize({width: 1440, height: 1000})
+  await allAgents(page)
+  await page.getByRole('button', {name: 'Open Video Studio', exact: true}).click()
+  const composer = page.getByRole('textbox', {name: 'Message', exact: true})
+  await expect(composer).toBeEditable()
+  const frame = page.frameLocator('#workspace-dock iframe')
+  await expect(page.getByRole('button', {name: 'Interface', exact: true})).toBeVisible()
+  if (!(await page.locator('#workspace-dock').isVisible())) await page.getByRole('button', {name: 'Interface', exact: true}).click()
+  await expect(frame.getByText('No project yet. Describe the film you want in the conversation.', {exact: true})).toBeVisible({timeout: 30000})
+  let uploads = 0
+  page.on('request', request => {if (request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/files')) uploads++})
+  const uploading = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/files'), {timeout: 180000})
+  const chooser = page.waitForEvent('filechooser')
+  await page.getByRole('button', {name: 'Attach files', exact: true}).click()
+  await (await chooser).setFiles(source)
+  const upload = await uploading
+  assert.equal(upload.ok(), true)
+  await expect(page.getByRole('button', {name: 'Remove ' + input.reference.filename, exact: true})).toBeVisible()
+  // Chromium can evict DevTools response bodies when the request contains a
+  // large upload. Read the client's own compact saved descriptor instead.
+  const attachment = await page.evaluate(filename => {
+    const attachments = Object.entries(localStorage).filter(([key]) => key.startsWith('berry:'))
+      .flatMap(([, value]) => {try {return JSON.parse(value).draft?.attachments ?? []} catch {return []}})
+      .filter(part => part.filename === filename)
+    if (attachments.length !== 1 || !attachments[0].file?.$ref) throw new Error('Expected one saved original attachment')
+    return attachments[0] as {file: {$ref: string}}
+  }, input.reference.filename)
+  const reference = fileManifest(await api.value(attachment.file.$ref, signal))
+  assert.equal(reference.sha256, input.reference.sha256)
+  assert.equal(reference.bytes, input.reference.bytes)
+  assert.equal(await digest(api.file(attachment.file.$ref, signal)), input.reference.sha256)
+  await session.evidence.json('reference', {file: attachment.file, manifest: reference})
+  await expect(page.getByRole('button', {name: 'Remove ' + input.reference.filename, exact: true})).toBeVisible()
+  await composer.fill(input.request)
+  await page.reload()
+  await page.getByRole('button', {name: 'Switch to Video Studio', exact: true}).click()
+  await expect(composer).toHaveValue(input.request)
+  await expect(page.getByRole('button', {name: 'Remove ' + input.reference.filename, exact: true})).toBeVisible()
+  await composer.press('Enter')
+  const instance = (await session.wait(async () => (await api.instances(signal)).find(item => item.title === 'Video Studio'), Boolean))!
+  const production = (calls: Observation['calls']) => calls.filter(call => call.name === 'video_studio' && call.executionId === instance.executionId)
+  try {
+    // Fail promptly on a refusal/clarification rather than quietly sending a
+    // different prompt. The submitted UI request is the entire production input.
+    await expect.poll(async () => production((await api.calls(instance.executionId, signal)).calls).length, {timeout: 180000}).toBe(1)
+    const started = await api.calls(instance.executionId, signal), worker = production(started.calls)[0]!
+    assert.ok(worker.childId)
+    const args = object(worker.args)
+    assert.equal(args.brief, input.request)
+    assert.deepEqual(args.references, [attachment.file])
+    assert.equal(args.reference, undefined, 'A style video is not a character image')
+    assert.equal((await api.inspect(worker.childId, signal)).outcome, null)
+    await session.wait(() => api.inspect(instance.executionId, signal), view => view.waitingInput)
+    const beforeStatus = await api.history(instance.id, signal)
+    const after = beforeStatus.end
+    await composer.fill('What is the current status? Do not start another film.'); await composer.press('Enter')
+    await expect.poll(async () => (await api.history(instance.id, signal, {after})).records
+      .filter(record => record.direction === 'output' && record.kind === 'message').length, {timeout: 120000}).toBeGreaterThan(0)
+    const during = await api.inspect(worker.childId, signal)
+    assert.equal(during.outcome, null, 'The status answer must arrive before the original worker finishes')
+    await session.evidence.json('status', {worker: worker.id, childId: worker.childId, pending: true, history: await api.history(instance.id, signal, {after})})
+    await session.evidence.save('pending.png', await page.screenshot(), 'image/png')
+    const completed = await session.wait(() => api.inspect(worker.childId!, signal), view => view.outcome !== null)
+    await session.evidence.json('worker', completed)
+    assert.equal(completed.outcome?.status, 'completed', JSON.stringify(completed.outcome))
+    const output = object(completed.outcome!.content), project = object(output.project), plan = object(project.plan)
+    await session.evidence.json('project', project)
+    assert.equal(output.seconds, input.durationSeconds)
+    assert.equal(project.seconds, input.durationSeconds)
+    assert.ok(Array.isArray(plan.references) && plan.references.length === 1)
+    const observed = object(plan.references[0])
+    assert.deepEqual(observed.file, attachment.file)
+    assert.ok(Array.isArray(observed.samples) && observed.samples.length > 0)
+    assert.ok(typeof plan.referenceObservations === 'string' && plan.referenceObservations.trim())
+    const trace = await api.calls(instance.executionId, signal)
+    await session.evidence.json('trace', trace)
+    assert.equal(production(trace.calls).length, 1)
+    assert.ok(Array.isArray(project.generations))
+    const imageSelections = project.generations.flatMap(value => {
+      const generation = object(value)
+      if (!isObject(generation.result) || !isObject(generation.result.imageSelection)) return []
+      const result = generation.result, selected = object(result.imageSelection), settings = object(selected.settings)
+      assert.ok(selected.id === 'sunburst_final' || selected.id === 'flare_final', 'The unchanged brief requests a finished film, not a draft')
+      assert.equal(settings.quality, 'max')
+      assert.equal(result.model, selected.id === 'sunburst_final' ? 'openai/gpt-image-2.5-sunburst' : 'openai/gpt-image-2.5-flare')
+      assert.ok(isObject(result.file) && typeof result.file.$ref === 'string')
+      return [{profile: String(selected.id), model: String(result.model), quality: String(settings.quality)}]
+    })
+    assert.ok(imageSelections.length > 0, 'The full film must exercise the installed image selection chain')
+    assert.equal(trace.calls.filter(call => call.name === 'choose_image' && call.outcome?.status === 'completed').length, imageSelections.length)
+    await session.evidence.json('image-selections', imageSelections)
+    const design = trace.calls.find(call => call.name === 'design_film')
+    const parts = object(design?.args).parts
+    assert.ok(Array.isArray(parts))
+    const image = parts.find(part => isObject(part) && part.mediaType === 'image/jpeg')
+    assert.ok(isObject(image) && typeof image.raw === 'string' && image.raw.length > 100)
+    const contact = object(observed.contact)
+    const originalImage = Buffer.concat(await Array.fromAsync(api.file(String(contact.$ref), signal)))
+    assert.equal(image.raw, originalImage.toString('base64'), 'Planning receives the actual sampled pixels')
+    await session.evidence.save('reference-contact.jpg', originalImage, 'image/jpeg')
+    const film = object(output.file)
+    await session.evidence.save('film.mp4', api.file(String(film.$ref), signal), 'video/mp4')
+    await frame.getByRole('button', {name: 'Refresh', exact: true}).click()
+    const player = frame.locator('video')
+    await expect(player).toBeVisible()
+    const playbackSeconds = await session.wait(() => player.evaluate(el => (el as HTMLVideoElement).duration), Number.isFinite)
+    assert.ok(Math.abs(playbackSeconds - input.durationSeconds) < 0.1)
+    await player.evaluate(async el => {const video = el as HTMLVideoElement; video.muted = true; await video.play()})
+    await session.wait(() => player.evaluate(el => (el as HTMLVideoElement).currentTime), seconds => seconds > 0.2)
+    const seekTime = Math.min(12, input.durationSeconds / 2)
+    await player.evaluate((el, seconds) => {const video = el as HTMLVideoElement; video.pause(); video.currentTime = seconds}, seekTime)
+    await session.wait(() => frame.locator('body').evaluate(async () => (await (window as any).berryUI.readDraft('playback')).value?.seconds), seconds => seconds === seekTime)
+    await session.evidence.save('film.png', await page.screenshot(), 'image/png')
+    // Wait for the correlated completion reply before measuring inert viewing.
+    await session.wait(() => api.inspect(instance.executionId, signal), view => view.waitingInput && view.calls.every(call => call.outcome !== null))
+    const usageBefore = await api.resource('usage', signal)
+    await session.evidence.json('usage-before-restoration', usageBefore)
+    await session.close(); await session.launch(undefined, {credentials: false}); await session.attachLocal()
+    api = session.api; page = session.page
+    await page.getByRole('button', {name: 'Switch to Video Studio', exact: true}).click()
+    const restored = page.frameLocator('#workspace-dock iframe')
+    await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable()
+    await expect(restored.getByRole('heading', {name: String(plan.title), exact: true})).toBeVisible()
+    await session.wait(() => restored.locator('video').evaluate(el => (el as HTMLVideoElement).currentTime), seconds => Math.abs(seconds - seekTime) < 0.1)
+    assert.deepEqual(await api.resource('usage', signal), usageBefore)
+    assert.equal(production((await api.calls(instance.executionId, signal)).calls).length, 1)
+    await session.evidence.save('restored.png', await page.screenshot(), 'image/png')
+    await session.evidence.json('result', {reference: {sha256: reference.sha256, bytes: reference.bytes}, expected: input.reference,
+      seconds: output.seconds, requestedSeconds: input.durationSeconds, playbackSeconds, samples: observed.samples.length,
+      imageDelivered: true, statusWhilePending: true, workers: 1, uploads, restoredWithoutGeneration: true, imageSelections} satisfies ReferenceResult)
+  } finally {
+    const captureSignal = AbortSignal.timeout(15000)
+    await session.evidence.json('usage', await api.resource('usage', captureSignal))
+    await session.evidence.json('final-calls', await api.calls(instance.executionId, captureSignal))
+  }
+}

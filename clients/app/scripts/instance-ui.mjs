@@ -35,7 +35,26 @@ try {
   await allAgents(page)
   await expect(page.getByRole('button', {name:'Remove read_notes',exact:true})).toHaveCount(0)
   await expect(page.getByRole('button', {name:'Remove save',exact:true})).toHaveCount(0)
+  // Hold actual outbox storage, independently of network/renderer speed. A
+  // document can call the bridge during its first script, before a user click.
+  await page.evaluate(() => {
+    const request = navigator.locks.request.bind(navigator.locks)
+    let release
+    const ready = new Promise(resolve => { release = resolve })
+    window.interfaceStorage = {blocked: false, release}
+    navigator.locks.request = async (name, ...args) => {
+      if (name.startsWith('berry:ui-outbox:')) {
+        window.interfaceStorage.blocked = true
+        await ready
+      }
+      return request(name, ...args)
+    }
+  })
   await page.getByRole('button', {name: 'Open Notebook', exact: true}).click()
+  await page.waitForFunction(() => window.interfaceStorage.blocked)
+  await expect(page.locator('#workspace-dock iframe').or(page.getByText('Preparing interface…', {exact: true}))).toBeVisible()
+  await expect(page.locator('#workspace-dock iframe')).toHaveCount(0)
+  await page.evaluate(() => window.interfaceStorage.release())
   const open = async () => {
     await expect(page.locator('iframe[title="Instance notes"]')).toBeVisible()
     return page.frameLocator('iframe[title="Instance notes"]')

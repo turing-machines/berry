@@ -7,7 +7,7 @@ import {History} from '../machine/history/history.ts'
 import {State} from '../machine/history/state.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {Usage} from '../machine/usage.ts'
-import {modelCost, addUSD, atLeastUSD, sessionReserve} from '../machine/models/cost.ts'
+import {modelCost, addUSD, atLeastUSD, sessionReserve, finiteReserve} from '../machine/models/cost.ts'
 import {ModelCatalog} from '../machine/models/catalog.ts'
 import {describeModels} from '../composition/models.ts'
 import type {Tool} from '../machine/control/tool.ts'
@@ -21,6 +21,25 @@ const descriptor = catalog.models.find(d => d.connection === 'openrouter-gpt-6-l
 const call = (id: string) => ({id, signal: new AbortController().signal})
 const response = {isError: false, content: {usage: {prompt_tokens: 1000000, completion_tokens: 0}}}
 const operation: Tool = {definition: {name: 'generate', description: 'Usage fixture'}, execute: async () => response}
+
+test('a qualified failed finite inference retains its maximum original exposure and permits affordable later work', async t => {
+  const history = await History.open(new MemoryStore(), () => 'finite-exposure'), state = new State(history)
+  t.after(() => history.close())
+  const usage = new Usage(state, 0, '10')
+  const failure = {isError: true, content: {error: {type: 'api_error', message: 'Temporarily unavailable',
+    status: 503, retryable: true, retry_after_ms: 0}}}
+  await usage.bind(descriptor, {...operation, execute: async () => failure}).execute({}, call('failed'))
+  const before = await usage.read() as any
+  assert.equal(before.unknown, 1); assert.equal(before.uncovered, 0)
+  assert.equal(before.provisional_usd, finiteReserve(descriptor)); assert.equal(before.stopped, false)
+  assert.equal((await usage.bind(descriptor, operation).execute({}, {...call('failed'), attempt: {id: 'failed/attempt/1', number: 1}})).isError, false)
+  const after = await usage.read() as any
+  assert.equal(after.unknown, 1); assert.equal(after.usd, '0.2')
+  assert.equal(after.provisional_usd, before.provisional_usd, 'Later success cannot manufacture the earlier charge')
+  const saved = (await state.get('model-usage', address('failed'))).value as any
+  assert.deepEqual(saved.evidence, failure.content)
+  assert.equal(saved.cost.usd, null); assert.equal(saved.covered, true)
+})
 const audio: TranscriptionDescriptor = {connection: 'controlled.audio', provider: 'controlled', id: 'speech', version: 'one', operation: 'transcription',
   input_modalities: ['audio'], output_modalities: ['text'], interaction: 'request',
   audio: {encoding: 'pcm_s16le', sample_rate: 16000, channels: 1, max_samples: 240000},

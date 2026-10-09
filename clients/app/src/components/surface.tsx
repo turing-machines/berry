@@ -168,7 +168,10 @@ export function Surface({api, source, identity, onInstance, autoOpen, conversati
       </View>
     </View>)}
     {!!result && !input && <Text selectable style={{color: color.ink}}>{result}</Text>}
-    {!unavailable && value?.url && <View style={viewport?{flex:1,minHeight:0}:{height}}><SiteView url={value.url} name={value.title} format={value.format} initial={value.initial} bridge={bridge} onResize={viewport?undefined:setHeight} inline={inline} /></View>}
+    {!unavailable && value?.url && !outbox && !error && <Text style={{color: color.secondary}}>Preparing interface…</Text>}
+    {/* A document may call its bridge immediately on load. Its scoped durable
+        outbox must be ready before executing any of that document's scripts. */}
+    {!unavailable && value?.url && outbox && <View style={viewport?{flex:1,minHeight:0}:{height}}><SiteView url={value.url} name={value.title} format={value.format} initial={value.initial} bridge={bridge} onResize={viewport?undefined:setHeight} inline={inline} /></View>}
     {!unavailable && !viewport && value?.current && !inputResponse && !(inline && opened) && <Button label={input ? opened ? 'Hide answer controls' : 'Answer question'
       : opened ? 'Close interface' : `Open interface: ${value.title}`} icon={opened ? 'close-outline' : 'open-outline'} onPress={() => setOpened(!opened)} />}
   </View>

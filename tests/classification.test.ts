@@ -111,7 +111,7 @@ test('classification adapters make one attempt, sanitize error bodies and reject
     }).resolve(selection, needs)
     assert.deepEqual(await selected.classification.execute(selected.classification.prepare({ state: '', questions }, {}), call),
       { isError: true, content: { error: { type: 'api_error', message: `OpenRouter classification request failed with HTTP ${status}`,
-        status, retryable: true, retry_after_ms: null } } })
+        status, retryable: true, retry_after_ms: null } }, retry: {kind: status === 429 ? 'rate_limit' : 'transient'} })
   }
   assert.equal(requests, 2)
   const invalid = models(declaration, { openrouter: 'fixture-key' }, async () => Response.json({ ...classification, answers: { problem: answers.problem } })).resolve(selection, needs)
