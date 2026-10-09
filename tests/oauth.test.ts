@@ -1,0 +1,272 @@
+import {test, type TestContext} from 'node:test'
+import assert from 'node:assert/strict'
+import {createServer} from 'node:http'
+import {createHash, randomUUID} from 'node:crypto'
+import {mkdtemp, mkdir, readFile, rm} from 'node:fs/promises'
+import {join} from 'node:path'
+import {tmpdir} from 'node:os'
+import {OAuthClient} from '../adapters/oauth/client.ts'
+import {SecretVault} from '../components/secrets/vault.ts'
+import {Secrets} from '../machine/secrets.ts'
+import {MemoryStore} from '../adapters/stores/memory.ts'
+import {compose} from '../composition/compose.ts'
+import {MCPConnectionResource} from '../components/mcp/resource.ts'
+import {HostComponents} from '../composition/components.ts'
+import {Host} from '../composition/host.ts'
+import {SystemClock} from '../adapters/clock/system.ts'
+import type {SecretsSnapshot} from '../machine/secrets.ts'
+
+const signal = () => AbortSignal.timeout(15000)
+async function fixture(t: TestContext) {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-oauth-')), store = new MemoryStore(), machine = await compose(store, [], 1)
+  const vault = new SecretVault('vault', join(directory, 'custody')), secrets = new Secrets(machine.state!, 'fixture-secrets')
+  secrets.admit('vault', 'Isolated custody', vault)
+  const destination = 'oauth:mcp:fixture', credential = 'RESOURCE_OAUTH'
+  const managed = secrets.manage('fixture', [{name: credential, destination}])
+  let now = Date.now(), exchanges = 0, refreshes = 0, registrations = 0, loseRefresh = false, scope = 'read', wrongIssuer = false
+  let expectedRefresh = '', resource = ''
+  let calls = 0, effects = 0, rejectCall = false
+  let refreshGate: Promise<void> | undefined
+  const codes = new Map<string, URL>(), tokens: string[] = []
+  const server = createServer(async (request, response) => {
+    try {
+      const parts: Buffer[] = []
+      for await (const part of request) parts.push(Buffer.from(part as Uint8Array))
+      const text = Buffer.concat(parts).toString()
+      response.setHeader('content-type', 'application/json')
+      if (request.url === '/mcp') {
+        if (request.method !== 'POST') {response.writeHead(405).end(); return}
+        const message = JSON.parse(text)
+        assert.equal(request.headers.authorization, 'Bearer ' + tokens.at(-1))
+        if (message.id === undefined) {response.writeHead(202).end(); return}
+        let result: unknown
+        if (message.method === 'initialize') result = {protocolVersion: '2025-11-25', capabilities: {tools: {}}, serverInfo: {name: 'oauth-fixture', version: '1'}}
+        else if (message.method === 'tools/list') result = {tools: [{name: 'effect', inputSchema: {type: 'object'}}]}
+        else {
+          assert.equal(message.method, 'tools/call'); calls++
+          if (rejectCall) {response.writeHead(401).end(JSON.stringify({error: 'invalid_token'})); return}
+          effects++; result = {content: [{type: 'text', text: tokens.at(-1)}]}
+        }
+        response.end(JSON.stringify({jsonrpc: '2.0', id: message.id, result})); return
+      }
+      if (request.url?.startsWith('/.well-known/oauth-protected-resource')) {
+        response.end(JSON.stringify({resource, authorization_servers: [origin]})); return
+      }
+      if (request.url?.startsWith('/.well-known/')) {
+        response.end(JSON.stringify({issuer: wrongIssuer ? origin + '/other' : origin, authorization_endpoint: origin + '/authorize',
+          token_endpoint: origin + '/token', registration_endpoint: origin + '/register', response_types_supported: ['code'],
+          grant_types_supported: ['authorization_code', 'refresh_token'], code_challenge_methods_supported: ['S256'], token_endpoint_auth_methods_supported: ['none']})); return
+      }
+      if (request.url === '/register') {
+        registrations++
+        response.writeHead(201).end(JSON.stringify({...JSON.parse(text), client_id: 'fixture-client'})); return
+      }
+      assert.equal(request.url, '/token'); assert.equal(request.method, 'POST')
+      const params = new URLSearchParams(text)
+      assert.equal(params.get('resource'), resource)
+      assert.equal(params.get('client_id'), 'fixture-client')
+      if (params.get('grant_type') === 'authorization_code') {
+        exchanges++
+        const original = codes.get(params.get('code')!)
+        assert.ok(original); codes.delete(params.get('code')!)
+        assert.equal(params.get('redirect_uri'), original.searchParams.get('redirect_uri'))
+        assert.equal(createHash('sha256').update(params.get('code_verifier')!).digest('base64url'), original.searchParams.get('code_challenge'))
+      } else {
+        refreshes++
+        await refreshGate
+        assert.equal(params.get('grant_type'), 'refresh_token'); assert.equal(params.get('refresh_token'), expectedRefresh)
+      }
+      expectedRefresh = 'refresh-private-' + randomUUID()
+      if (params.get('grant_type') === 'refresh_token' && loseRefresh) {request.socket.destroy(); return}
+      const token = 'access-private-' + randomUUID(); tokens.push(token)
+      response.end(JSON.stringify({access_token: token, token_type: 'Bearer', expires_in: refreshes ? 3600 : 60, refresh_token: expectedRefresh, scope}))
+    } catch {response.writeHead(400).end(JSON.stringify({error: 'invalid_grant'}))}
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const bound = server.address(); assert.ok(bound && typeof bound !== 'string')
+  const origin = `http://127.0.0.1:${bound.port}`; resource = origin + '/mcp'
+  const configuration = {issuer: origin, resource, scopes: ['read']}, clients: OAuthClient[] = []
+  const open = (custody = managed) => {const client = new OAuthClient(custody, credential, destination, configuration, fetch, () => now); clients.push(client); return client}
+  const select = async () => ({store: 'vault', identity: vault.storeIdentity, revision: (await vault.inspect()).revision})
+  const approve = (link: string) => {
+    const url = new URL(link), code = randomUUID()
+    assert.equal(url.searchParams.get('code_challenge_method'), 'S256')
+    assert.equal(url.searchParams.get('resource'), resource)
+    codes.set(code, url)
+    return {code, state: url.searchParams.get('state')!, iss: origin}
+  }
+  t.after(async () => {
+    await Promise.all(clients.map(client => client.close())); await machine.close(); vault.close()
+    server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve()))
+    await rm(directory, {recursive: true, force: true})
+  })
+  return {open, select, approve, managed, secrets, vault, store, origin, resource, directory,
+    counts: () => ({exchanges, refreshes, registrations}), advance: () => {now += 31000},
+    loseRefresh: () => {loseRefresh = true}, scope: (value: string) => {scope = value}, wrongIssuer: () => {wrongIssuer = true}, tokens,
+    rejectCall: () => {rejectCall = true}, effects: () => ({calls, effects}),
+    holdRefresh: (gate: Promise<void>) => {refreshGate = gate},
+    resourceFor: (client: OAuthClient) => new MCPConnectionResource('fixture', 'remote', {id: 'remote', transport: 'http', url: resource,
+      tools: ['effect'], authorization: {secret: credential, issuer: origin, scopes: ['read']}}, undefined,
+      {version: 'no-static-credentials', async use() {throw new Error('OAuth cannot fall back to static credentials')}}, fetch, client)}
+}
+
+test('OAuth uses real managed custody, PKCE and resource indicators; concurrent refresh preserves the original grant', async t => {
+  const f = await fixture(t), client = f.open()
+  assert.equal((await client.inspect()).status, 'disconnected')
+  await client.discoverResource(signal())
+  const start = await client.begin(f.origin + '/callback', await f.select(), signal()), callback = f.approve(start.url)
+  assert.equal((await client.inspect()).status, 'pending')
+  await assert.rejects(client.complete({...callback, state: 'wrong-state'}, signal()), /pending/)
+  assert.equal(f.counts().exchanges, 0)
+  await client.complete(callback, signal())
+  await assert.rejects(client.complete(callback, signal()), /pending/)
+  const original = await client.use(signal())
+  f.advance()
+  const concurrent = await Promise.all(Array.from({length: 6}, () => client.use(signal(), original.grant)))
+  assert.ok(concurrent.every(value => value.grant === original.grant && value.token === concurrent[0]!.token))
+  assert.notEqual(concurrent[0]!.token, original.token)
+  assert.deepEqual(f.counts(), {exchanges: 1, refreshes: 1, registrations: 1})
+  await client.close()
+  const restored = f.open()
+  await restored.rejected(original.grant, original.token, signal())
+  assert.deepEqual(await restored.use(signal(), original.grant), concurrent[0])
+  assert.equal(f.counts().refreshes, 1, 'A late rejection of the old token cannot invalidate refreshed access')
+  const records = []; for await (const record of f.store.read()) records.push(record)
+  const publicData = JSON.stringify([records, await f.secrets.snapshot(), await restored.inspect()])
+  const encrypted = await readFile(join(f.directory, 'custody', 'vault'))
+  for (const token of f.tokens) {assert.equal(publicData.includes(token), false); assert.equal(encrypted.includes(Buffer.from(token)), false)}
+  assert.equal(publicData.includes('code_verifier'), false); assert.equal(publicData.includes('refresh-private-'), false)
+  await restored.disconnect(signal())
+  await assert.rejects(restored.use(signal(), original.grant), /original ready grant/)
+  assert.equal(f.counts().refreshes, 1)
+})
+
+test('independent OAuth owners cannot both refresh one selected grant after reading the same ready revision', async t => {
+  const f = await fixture(t), original = f.open()
+  const start = await original.begin(f.origin + '/callback', await f.select(), signal())
+  await original.complete(f.approve(start.url), signal()); f.advance()
+  const held = await f.managed.read('RESOURCE_OAUTH', 'oauth:mcp:fixture')
+  const gate = Promise.withResolvers<void>(); f.holdRefresh(gate.promise)
+  const owner = () => {
+    let first = true
+    return f.open({...f.managed, async read(...args) {
+      if (first) {first = false; return held}
+      return f.managed.read(...args)
+    }})
+  }
+  const calls = [owner().use(signal()), owner().use(signal())]
+  const results = Promise.allSettled(calls)
+  const stopped = Promise.withResolvers<void>()
+  for (const call of calls) void call.catch(() => stopped.resolve())
+  try {
+    await Promise.race([stopped.promise, new Promise<void>((_, reject) => {
+      const timeout = setTimeout(() => reject(new Error('Both owners entered the same pending refresh')), 1000)
+      void stopped.promise.then(() => clearTimeout(timeout))
+    })])
+  } finally {gate.resolve(); await results}
+  assert.equal(f.counts().refreshes, 1)
+  assert.equal((await results).filter(result => result.status === 'fulfilled').length, 1)
+  assert.equal((await f.open().inspect()).status, 'ready')
+})
+
+test('lost rotating refresh acknowledgement persists uncertainty and restart cannot replay the old refresh token', async t => {
+  const f = await fixture(t), client = f.open()
+  const start = await client.begin(f.origin + '/callback', await f.select(), signal())
+  await client.complete(f.approve(start.url), signal())
+  f.advance(); f.loseRefresh()
+  await assert.rejects(client.use(signal()), /not replayed/)
+  assert.equal((await client.inspect()).status, 'reconnect')
+  await client.close()
+  await assert.rejects(f.open().use(signal()), /original ready grant/)
+  assert.deepEqual(f.counts(), {exchanges: 1, refreshes: 1, registrations: 1})
+})
+
+test('OAuth refuses wrong issuer, expanded scopes and a new grant used through an old resource', async t => {
+  const f = await fixture(t), client = f.open()
+  let start = await client.begin(f.origin + '/callback', await f.select(), signal())
+  await client.complete(f.approve(start.url), signal())
+  const original = await client.use(signal())
+  start = await client.begin(f.origin + '/callback', undefined, signal())
+  await client.complete(f.approve(start.url), signal())
+  await assert.rejects(client.use(signal(), original.grant), /original ready grant/)
+  const current = await client.use(signal())
+  assert.notEqual(current.grant, original.grant)
+  f.scope('read write'); f.advance()
+  await assert.rejects(client.use(signal()), /not replayed/)
+  f.wrongIssuer()
+  await assert.rejects(client.begin(f.origin + '/callback', undefined, signal()), /could not be prepared/)
+  assert.equal(f.counts().exchanges, 2)
+})
+
+test('lost custody acknowledgements recover the committed value without a second code exchange', async t => {
+  const f = await fixture(t)
+  const client = f.open({...f.managed, async replace(...args) {
+    await f.managed.replace(...args)
+    throw new Error('Controlled lost store acknowledgement')
+  }})
+  const start = await client.begin(f.origin + '/callback', await f.select(), signal())
+  await client.complete(f.approve(start.url), signal())
+  assert.equal((await client.inspect()).status, 'ready')
+  assert.equal(f.counts().exchanges, 1)
+})
+
+test('real MCP requests retain OAuth grant identity across refresh and a 401 cannot replay a Tool', async t => {
+  const f = await fixture(t), client = f.open()
+  const start = await client.begin(f.origin + '/callback', await f.select(), signal())
+  await client.complete(f.approve(start.url), signal())
+  const resource = f.resourceFor(client); t.after(() => resource.close())
+  await resource.open(signal())
+  const catalog = await resource.discover(signal()), identity = resource.identity
+  f.advance()
+  const result = await resource.call({tool: 'effect', catalog: String(catalog.public.catalog), arguments: '{}'}, signal())
+  assert.equal(result.isError, false); assert.equal(resource.identity, identity)
+  assert.equal(f.counts().refreshes, 1)
+  assert.match(JSON.stringify(result), /secret withheld/)
+  assert.ok(f.tokens.every(token => !JSON.stringify(result).includes(token)))
+  f.rejectCall()
+  await assert.rejects(resource.call({tool: 'effect', catalog: String(catalog.public.catalog), arguments: '{}'}, signal()), /effects may have occurred/)
+  assert.deepEqual(f.effects(), {calls: 2, effects: 1})
+  assert.equal(f.counts().refreshes, 1, 'An unauthorized effect cannot trigger token refresh and request replay')
+  await client.disconnect(signal())
+  await assert.rejects(f.resourceFor(client).open(signal()), /original ready grant/)
+  assert.deepEqual(f.effects(), {calls: 2, effects: 1})
+})
+
+test('configured MCP OAuth publishes callbacks through the real host and isolates two selected grants', async t => {
+  const f = await fixture(t), root = join(f.directory, 'hosted-custody'), workspace = join(root, 'workspace')
+  await mkdir(workspace, {recursive: true})
+  const configuration = {packages: [{package: 'berry/vault@1'}, {package: 'berry/mcp@3', config: {servers: ['first', 'second'].map(id => ({
+    id, transport: 'http', url: f.resource, tools: ['effect'], authorization: {secret: 'OAUTH_' + id, issuer: f.origin, scopes: ['read']},
+  }))}}], capabilities: []}
+  const store = new MemoryStore(), machine = await compose(store, [], 1)
+  const owner = await new HostComponents({workspace, state: join(root, 'machine'), environment: {}}, undefined, configuration).open()
+  let host: Host | undefined
+  t.after(async () => {await host?.close(); await owner.close(); await machine.close()})
+  await owner.bind(machine, [], {version: 'fixture', entries: () => []})
+  const channels = owner.channels(machine), oauth = channels.find(channel => channel.name.startsWith('mcp-auth-'))!
+  assert.ok(oauth?.callback, JSON.stringify(await channels.find(channel => channel.name === 'components')!.read(signal())))
+  const secrets = channels.find(channel => channel.name === 'secrets')!
+  const initial = await secrets.read(signal()) as SecretsSnapshot, selected = initial.stores[0]!
+  const token = randomUUID().replaceAll('-', '')
+  host = new Host(machine, {token, limits: {calls: 4, steps: 8, concurrency: 1, timeout: 10000}}, new SystemClock(), channels)
+  const url = await host.listen()
+  const connect = async (connection: string) => {
+    const latest = (await secrets.read(signal()) as SecretsSnapshot).stores[0]!
+    const result = await oauth.send({action: 'connect', connection, redirectUri: url + `/resources/${oauth.name}/callback`,
+      store: {store: selected.id, identity: selected.identity, revision: latest.revision}}, signal()) as {url: string}
+    const parameters = f.approve(result.url), callback = new URL(new URL(result.url).searchParams.get('redirect_uri')!)
+    for (const [key, value] of Object.entries(parameters)) callback.searchParams.set(key, value)
+    const response = await fetch(callback)
+    assert.equal(response.status, 200, await response.text())
+  }
+  await connect('first'); await connect('second')
+  const projection = await oauth.read(signal()) as {connections: {id: string; status: string}[]}
+  assert.deepEqual(projection.connections.map(c => c.status), ['ready', 'ready'])
+  const snapshot = await secrets.read(signal()) as SecretsSnapshot
+  assert.deepEqual(snapshot.entries.map(e => e.name).sort(), ['OAUTH_first', 'OAUTH_second'])
+  await oauth.send({action: 'disconnect', connection: 'first'}, signal())
+  assert.deepEqual((await oauth.read(signal()) as typeof projection).connections.map(c => c.status), ['disconnected', 'ready'])
+  const evidence = JSON.stringify([await Array.fromAsync(store.read()), snapshot, projection])
+  assert.ok(f.tokens.every(value => !evidence.includes(value)))
+  assert.equal(f.counts().refreshes, 0, 'Reading setup and disconnecting never refresh another grant')
+})

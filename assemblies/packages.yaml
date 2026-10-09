@@ -16,6 +16,8 @@
   module: ../components/mcp/component.ts#MCPComponent
   profiles:
     - ../components/mcp/profile.ts#MCPProfile
+- package: berry/mcp@3
+  module: ../components/mcp/component.ts#MCPAuthorizedComponent
 - package: berry/acp@1
   module: ../components/acp/component.ts#ACPComponent
 - package: berry/harness@1

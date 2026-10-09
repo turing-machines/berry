@@ -15,6 +15,7 @@ import {ProcessTransport} from './transport.ts'
 import {modelJson} from '../../adapters/models/json-text.ts'
 import {mcpConfiguration, type MCPConfiguration} from './configuration.ts'
 import {Resource, type ResourceInterface} from '../../machine/resource.ts'
+import type {OAuthClient} from '../../adapters/oauth/client.ts'
 
 export type MCPCatalog = {tools: MCPTool[]; public: Record<string, Json> & {catalog: string}}
 const interfaces = Object.freeze([Object.freeze({name: 'berry.mcp.tools', version: 1})])
@@ -44,19 +45,22 @@ export class MCPConnectionResource extends Resource {
   readonly #secrets: SecretResolver
   readonly #send: typeof fetch
   readonly #credentials = new Map<string, string>()
+  readonly #authorization: OAuthClient | undefined
+  #grant: string | undefined
   #revision = 0
   #connected = false
   #closed = false
   #opening: Promise<this> | undefined
   #closing: Promise<void> | undefined
   readonly #lifetime = new AbortController()
-  constructor(component: string, id: string, configuration: MCPConfiguration, computer: ProcessExecutor | undefined, secrets: SecretResolver, send: typeof fetch) {
+  constructor(component: string, id: string, configuration: MCPConfiguration, computer: ProcessExecutor | undefined, secrets: SecretResolver, send: typeof fetch, authorization?: OAuthClient) {
     super(randomUUID())
     if (!component.trim() || !id.trim()) throw new Error('MCP resource requires its supplying component and local ID')
     this.#component = component
     this.#id = id
-    this.configuration = mcpConfiguration(configuration)
+    this.configuration = mcpConfiguration(configuration, true)
     this.#computer = computer; this.#secrets = secrets; this.#send = send
+    this.#authorization = authorization
     this.#client.setNotificationHandler(ToolListChangedNotificationSchema, () => {this.#revision++})
     this.#client.onclose = () => {this.#connected = false; this.#closed = true; this.#lifetime.abort()}
   }
@@ -65,9 +69,14 @@ export class MCPConnectionResource extends Resource {
   get interfaces(): readonly ResourceInterface[] {return interfaces}
   get connected(): boolean {return this.#connected && !this.#closed}
 
-  async #authorize(capture = false): Promise<void> {
+  async #authorize(capture = false, signal = this.#lifetime.signal): Promise<void> {
     const server = this.configuration, environment = server.transport === 'stdio' ? server.environment : server.headers
     const destination = server.transport === 'stdio' ? 'process' : 'mcp:' + new URL(server.url).href
+    if (server.transport === 'http' && server.authorization) {
+      if (!this.#authorization) throw new Error('OAuth access is unavailable; connect this resource in component settings')
+      const access = await this.#authorization.use(signal, capture ? undefined : this.#grant)
+      if (capture) this.#grant = access.grant
+    }
     for (const entry of environment ?? []) if (entry.secret !== undefined) {
       const selected = await this.#secrets.use(entry.secret, destination)
       if (capture) this.#credentials.set(entry.secret, selected.version)
@@ -83,7 +92,7 @@ export class MCPConnectionResource extends Resource {
     signal.throwIfAborted()
     const server = this.configuration
     if (server.transport === 'stdio' && !this.#computer?.directory) throw new Error('MCP stdio requires a process supplier with an explicit working-directory policy; no process was launched')
-    await this.#authorize(true)
+    await this.#authorize(true, signal)
     const transport = server.transport === 'stdio'
       ? new ProcessTransport(this.#computer!, {command: server.command, ...(server.args ? {args: server.args} : {}),
         cwd: await this.#computer!.directory!(server.cwd ?? '.'), timeout: null, bytes: 1048576, inputBytes: 1048576}, server.environment ?? [], signal)
@@ -91,7 +100,7 @@ export class MCPConnectionResource extends Resource {
         fetch: (url, init) => this.#http(server, url, init)})
     try {
       await this.#client.connect(transport, {signal, timeout: 15000, maxTotalTimeout: 15000})
-      await this.#authorize()
+      await this.#authorize(false, signal)
       signal.throwIfAborted()
       if (this.#closed) throw new Error('MCP transport closed during initialization')
       this.#connected = true
@@ -103,7 +112,7 @@ export class MCPConnectionResource extends Resource {
     signal = AbortSignal.any([signal, this.#lifetime.signal])
     signal.throwIfAborted()
     if (!this.connected) throw new Error('MCP connection is not open; no discovery was dispatched')
-    await this.#authorize()
+    await this.#authorize(false, signal)
     const server = this.configuration, revision = this.#revision, tools: MCPTool[] = [], cursors = new Set<string>()
     let cursor: string | undefined
     do {
@@ -144,7 +153,7 @@ export class MCPConnectionResource extends Resource {
     if (selected.execution?.taskSupport === 'required') return this.#refuse('This MCP Tool requires task execution, which is not supported by the finite call contract')
     signal = AbortSignal.any([signal, this.#lifetime.signal])
     signal.throwIfAborted()
-    try {await this.#authorize()}
+    try {await this.#authorize(false, signal)}
     catch (error) {return this.#refuse((error instanceof Error ? error.message : 'MCP credential is unavailable') + '; no Tool was dispatched')}
     try {
       const result = immutable(await this.#client.request({method: 'tools/call', params: {name: selected.name, arguments: argument}}, ResultSchema, {signal, timeout: 60000, maxTotalTimeout: 60000})) as Json
@@ -169,6 +178,14 @@ export class MCPConnectionResource extends Resource {
     const target = new URL(server.url)
     if (new URL(url).href !== target.href) throw new Error('MCP request leaves its configured endpoint')
     const headers = new Headers(init?.headers), values: string[] = []
+    let oauthToken: string | undefined
+    const signal = AbortSignal.any([...(init?.signal ? [init.signal] : []), this.#lifetime.signal, AbortSignal.timeout(60000)])
+    if (server.authorization) {
+      if (!this.#authorization || !this.#grant) throw new Error('Original OAuth grant is unavailable')
+      const selected = await this.#authorization.use(signal, this.#grant)
+      oauthToken = selected.token
+      headers.set('authorization', 'Bearer ' + selected.token); values.push(selected.token)
+    }
     for (const entry of server.headers ?? []) {
       const selected = entry.secret === undefined ? undefined : await this.#secrets.use(entry.secret, 'mcp:' + target.href)
       if (selected && selected.version !== this.#credentials.get(entry.secret!)) throw new Error('Selected MCP credential changed; no HTTP request was dispatched')
@@ -177,7 +194,9 @@ export class MCPConnectionResource extends Resource {
       if (entry.secret !== undefined) values.push(value)
     }
     this.#lifetime.signal.throwIfAborted()
-    const response = await this.#send(url, {...init, headers, redirect: 'error', signal: AbortSignal.any([...(init?.signal ? [init.signal] : []), this.#lifetime.signal, AbortSignal.timeout(60000)])})
+    const response = await this.#send(url, {...init, headers, redirect: 'error', signal})
+    if (response.status === 401 && this.#authorization && this.#grant && oauthToken)
+      await this.#authorization.rejected(this.#grant, oauthToken, signal)
     if (!response.body) return response
     const guard = new SecretGuard(values).stream(), decoder = new TextDecoder('utf-8', {fatal: true}), encoder = new TextEncoder()
     let bytes = 0

@@ -157,6 +157,20 @@ export class Server {
     try {
       if (this.#stopping || this.#resetting || !this.#machine.available) throw new HTTPError(503, 'Machine is unavailable')
       if (this.#origin(request, response)) return
+      const callback = /^\/resources\/([a-z][a-z0-9-]{0,63})\/callback\?/.exec(request.url ?? '')
+      if (request.method === 'GET' && callback && this.#resources.get(callback[1]!)?.callback) {
+        if (request.url!.length > 8192) throw new HTTPError(400, 'Authorization callback exceeds its allowance')
+        const parameters = new URL(request.url!, 'http://localhost').searchParams
+        if ([...parameters.keys()].some(key => !['connection', 'state', 'code', 'iss', 'error', 'error_description'].includes(key) || parameters.getAll(key).length !== 1)) {
+          throw new HTTPError(400, 'Unsupported authorization callback')
+        }
+        try {await this.#resources.get(callback[1]!)!.callback!(Object.fromEntries(parameters), lifetime.signal)}
+        catch {throw new HTTPError(400, 'Authorization was not completed. Return to Berry and inspect the connection.')}
+        response.writeHead(200, {'content-type': 'text/plain; charset=utf-8', 'referrer-policy': 'no-referrer',
+          'content-security-policy': "default-src 'none'; frame-ancestors 'none'"})
+        response.end('Connected. Return to Berry to continue.')
+        return
+      }
       this.#authenticate(request)
       if (!request.url?.startsWith('/') || request.url.startsWith('//') || request.url.length > 4096) throw new HTTPError(400, 'Invalid request URL')
       const url = new URL(request.url, 'http://localhost')

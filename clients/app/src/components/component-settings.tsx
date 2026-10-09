@@ -13,6 +13,7 @@ import {useTheme} from '../theme.tsx'
 import {Button, type IconName} from './button.tsx'
 import {BrowserPane} from './browser.tsx'
 import {RetrievalPane} from './retrieval.tsx'
+import {AuthorizationPane} from './authorization.tsx'
 import type {Environment} from '../platform/contracts.ts'
 import {ComponentCredentialField} from './secret-settings.tsx'
 import {credentialName} from '../../../../machine/secret-names.ts'
@@ -360,7 +361,7 @@ function ComponentSetting({api, record, packages, candidate, connected, observat
           credential={(path, value, onChange) => {
             const field = selectedPackage?.credentials?.find(field => field.path.length === path.length && field.path.every((key, index) => key === '*' || key === path[index]))
             return field ? <ComponentCredentialField api={api} snapshot={secrets.value} connected={connected && secrets.connected} value={typeof value === 'string' ? value : ''}
-              destination={field.destination.replaceAll('{id}', record.id)} suggestedName={credentialName(field.environment, record.id, selectedPackage!.id)} onChange={onChange} /> : undefined
+              destination={field.destination.replaceAll('{id}', record.id)} suggestedName={credentialName(field.environment, record.id, selectedPackage!.id)} managed={field.managed} onChange={onChange} /> : undefined
           }}
           label={`${record.id} configuration`} disabled={busy || !connected} onChange={value => update(JSON.stringify(value))} />
           : <Text style={{color: color.secondary}}>This component uses its default settings. No configuration is needed.</Text>}
@@ -452,6 +453,7 @@ export function ComponentViewPane({api, view, environment, close, resizing = fal
   const {color} = useTheme(), observation = useResource(api, view.resource, view.available && view.profile === 'json', immutable)
   if (view.available && view.profile === 'browser') return <BrowserPane api={api} resource={view.resource} resizing={resizing} close={close} />
   if (view.available && view.profile === 'retrieval-v2') return <RetrievalPane api={api} view={view} environment={environment} close={close} />
+  if (view.available && view.profile === 'oauth-connections-v1') return <AuthorizationPane api={api} view={view} close={close} />
   return <ScrollView style={{flex: 1}} contentContainerStyle={{padding: 24, gap: 12}}>
     <Text style={{color: color.ink, fontSize: 20}}>{view.title}</Text><Button label="Close component view" onPress={close} />
     <Text selectable style={{color: color.secondary}}>{view.available && view.profile === 'json'

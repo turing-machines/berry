@@ -60,6 +60,28 @@ test('explicit private-host IPv4 binding preserves the canonical Host, Origin an
   assert.equal((await w.request('/machine', undefined, {origin: 'https://tenant.example'})).status, 403)
 })
 
+test('only declared OAuth callbacks bypass bearer admission and callback diagnostics cannot expose code material', async t => {
+  let callbacks = 0, actions = 0
+  const channel: HostChannel = {name: 'provider-auth', read: async () => ({}), send: async () => {actions++; return {}},
+    async *subscribe() {}, async callback(parameters) {
+      callbacks++
+      if (parameters.state !== 'pending-state' || parameters.code !== 'one-use-code') throw new Error('Private callback detail: ' + parameters.code)
+    }}
+  const w = await fixture(t, undefined, undefined, [channel])
+  const callback = '/resources/provider-auth/callback'
+  const completed = await fetch(w.url + callback + '?state=pending-state&code=one-use-code')
+  assert.equal(completed.status, 200); assert.match(await completed.text(), /Return to Berry/)
+  assert.equal(completed.headers.get('referrer-policy'), 'no-referrer')
+  const refused = await fetch(w.url + callback + '?state=wrong&code=private-code')
+  assert.equal(refused.status, 400); assert.equal((await refused.text()).includes('private-code'), false)
+  for (const path of ['/resources/provider-auth', '/resources/unknown/callback?state=x&code=y', '/machine']) {
+    assert.equal((await fetch(w.url + path)).status, 401)
+  }
+  assert.equal((await fetch(w.url + callback + '?state=x&state=y&code=z')).status, 400)
+  assert.equal((await fetch(w.url + callback + '?state=x&code=z', {method: 'POST'})).status, 401)
+  assert.equal(callbacks, 2); assert.equal(actions, 0)
+})
+
 test('unresolved nested input references refuse admission without closing the host or consuming the request identity', async t => {
   const w = await fixture(t)
   const revision = w.history.revision

@@ -6,7 +6,7 @@ import type {Environment} from '../../machine/secrets.ts'
 
 export type MCPConfiguration = Readonly<{id: string; tools: readonly string[]}> & (
   Readonly<{transport: 'stdio'; command: string; args?: readonly string[]; cwd?: string; environment?: Environment}>
-  | Readonly<{transport: 'http'; url: string; headers?: Environment}>)
+  | Readonly<{transport: 'http'; url: string; headers?: Environment; authorization?: Readonly<{secret: string; issuer: string; clientId?: string; scopes: readonly string[]}>}>)
 export type MCPConnectPolicy = Readonly<{transports: readonly ('stdio' | 'http')[]; tools: readonly string[]}>
 export type MCPOptions = Readonly<{servers?: readonly MCPConfiguration[]; connect?: MCPConnectPolicy}>
 
@@ -19,7 +19,9 @@ export function mcpPolicy(input: MCPOptions): MCPOptions {
   if (!isObject(input) || Object.keys(input).some(key => !['servers', 'connect'].includes(key))) throw new Error('MCP options accept servers and connect only')
   const servers = input.servers ?? []
   if (!Array.isArray(servers) || servers.length > 16) throw new Error('Configure at most 16 MCP servers')
-  for (const server of servers) mcpConfiguration(server)
+  for (const server of servers) mcpConfiguration(server, true)
+  const credentials = servers.flatMap(server => server.transport === 'http' && server.authorization ? [server.authorization.secret] : [])
+  if (new Set(credentials).size !== credentials.length) throw new Error('Each configured OAuth connection requires its own explicit credential reference')
   if (new Set(servers.map(server => server.id)).size !== servers.length) throw new Error('Duplicate MCP server ID')
   const policy = input.connect
   if (policy !== undefined && (!isObject(policy) || Object.keys(policy).some(key => !['transports', 'tools'].includes(key))
@@ -29,7 +31,7 @@ export function mcpPolicy(input: MCPOptions): MCPOptions {
   return immutable(input)
 }
 
-export function mcpConfiguration(input: unknown): MCPConfiguration {
+export function mcpConfiguration(input: unknown, configured = false): MCPConfiguration {
   if (!isObject(input) || Buffer.byteLength(JSON.stringify(input)) > 65536 || typeof input.id !== 'string' || !/^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$/.test(input.id)
     || !names(input.tools)) throw new Error('MCP requires a server ID, explicit permitted tools and at most 64 KiB of configuration')
   const server = input as unknown as MCPConfiguration
@@ -40,7 +42,7 @@ export function mcpConfiguration(input: unknown): MCPConfiguration {
       || server.cwd !== undefined && (typeof server.cwd !== 'string' || server.cwd.includes('\0'))) throw new Error('Invalid MCP stdio configuration')
     validateEnvironment(server.environment ?? [])
   } else if (server.transport === 'http') {
-    if (Object.keys(server).some(key => !['id', 'tools', 'transport', 'url', 'headers'].includes(key)) || typeof server.url !== 'string') throw new Error('Invalid MCP HTTP configuration')
+    if (Object.keys(server).some(key => !['id', 'tools', 'transport', 'url', 'headers', ...(configured ? ['authorization'] : [])].includes(key)) || typeof server.url !== 'string') throw new Error('Invalid MCP HTTP configuration')
     const url = new URL(server.url)
     if (url.username || url.password || url.hash || url.search || url.protocol !== 'https:' && !(url.protocol === 'http:' && ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname)))
       throw new Error('MCP HTTP requires HTTPS or loopback HTTP, without URL credentials, fragments or query secrets')
@@ -52,6 +54,13 @@ export function mcpConfiguration(input: unknown): MCPConfiguration {
         || header.value !== undefined && (typeof header.value !== 'string' || /[\r\n\0]/.test(header.value))
         || header.secret !== undefined && (typeof header.secret !== 'string' || !header.secret)) throw new Error('Each MCP header needs a unique name and exactly one value or secret reference')
       used.add(header.name.toLowerCase())
+    }
+    if (server.authorization !== undefined) {
+      const a = server.authorization
+      if (!isObject(a) || Object.keys(a).some(key => !['secret', 'issuer', 'clientId', 'scopes'].includes(key))
+        || typeof a.secret !== 'string' || !a.secret || typeof a.issuer !== 'string' || !a.issuer
+        || a.clientId !== undefined && (typeof a.clientId !== 'string' || !a.clientId || a.clientId.length > 1024)
+        || !names(a.scopes) || a.scopes.length > 64 || used.has('authorization')) throw new Error('Configured OAuth requires issuer, scopes and its managed credential, without an Authorization header')
     }
   } else throw new Error('MCP transport must be stdio or http')
   return immutable(server)
@@ -66,3 +75,9 @@ export const mcpConfigurationSchema: Schema = {type: 'object', properties: {
   environment, url: {type: 'string', description: 'http: exact HTTPS endpoint or loopback HTTP URL without query, fragment or embedded credentials.'}, headers: environment,
 }, required: ['id', 'transport', 'tools'], additionalProperties: false,
 description: 'Exact MCP server configuration. Use secret handles for credentials, never literal values in command, args, URL, environment or headers. stdio environment secrets require the process destination; HTTP header secrets require mcp:<canonical URL>.'}
+
+// OAuth setup is host management. It is deliberately absent from the agent's
+// dynamic connect schema, so an MCP Tool grant cannot initiate provider login.
+export const mcpAuthorizedConfigurationSchema: Schema = {...mcpConfigurationSchema, properties: {...mcpConfigurationSchema.properties,
+  authorization: {type: 'object', properties: {secret: {type: 'string'}, issuer: {type: 'string'}, clientId: {type: 'string'},
+    scopes: {type: 'array', maxItems: 64, items: {type: 'string'}}}, required: ['secret', 'issuer', 'scopes'], additionalProperties: false}}}

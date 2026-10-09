@@ -111,11 +111,18 @@ export function SecretEditor({api, snapshot, connected, initial, suggestedName, 
   </View>
 }
 
-export function ComponentCredentialField({api, snapshot, connected, value, destination, suggestedName, onChange}: {
-  api: Api; snapshot: SecretsSnapshot | undefined; connected: boolean; value: string; destination: string; suggestedName?: string | undefined; onChange(name: string): void;
+export function ComponentCredentialField({api, snapshot, connected, value, destination, suggestedName, managed, onChange}: {
+  api: Api; snapshot: SecretsSnapshot | undefined; connected: boolean; value: string; destination: string; suggestedName?: string | undefined; managed?: boolean | undefined; onChange(name: string): void;
 }) {
   const {color} = useTheme(), [adding, setAdding] = useState(false)
   const selected = snapshot?.entries.find(entry => entry.id === value)
+  if (managed) return <View style={{gap: 8}}>
+    <Text style={{color: color.secondary}}>Choose a unique credential name. The component stores and updates its value when you connect.</Text>
+    <TextInput accessibilityLabel="Managed credential reference" value={value} onChangeText={onChange} editable={connected}
+      placeholder={suggestedName ?? 'CONNECTION_CREDENTIAL'} placeholderTextColor={color.muted}
+      style={{color: color.ink, borderColor: color.border, borderWidth: 1, borderRadius: 10, padding: 12}} />
+    {selected && <Text style={{color: color.secondary}}>Saved credential: {selected.name}</Text>}
+  </View>
   return <View style={{gap: 8}}>
     <Text style={{color: color.secondary}}>Saved key{value ? ': ' + (selected?.name ?? 'Unavailable') : ' · Choose a key'}</Text>
     <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 6}}>{snapshot?.entries.filter(entry => entry.available && entry.uses.includes(destination)).map(entry =>

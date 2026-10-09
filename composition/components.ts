@@ -103,9 +103,11 @@ class BorrowedChannel implements HostChannel {
   readonly #resource: HostChannel
   #opening: Promise<void> | undefined
   readonly stream?: NonNullable<HostChannel['stream']>
+  readonly callback?: NonNullable<HostChannel['callback']>
   constructor(resource: HostChannel) {
     this.#resource = resource; this.name = resource.name
     if (resource.stream) this.stream = resource.stream.bind(resource)
+    if (resource.callback) this.callback = resource.callback.bind(resource)
   }
   open(): Promise<void> {return this.#opening ??= Promise.resolve().then(() => this.#resource.open?.())}
   read(signal: AbortSignal) {return this.#resource.read(signal)}
@@ -201,7 +203,7 @@ export class HostComponents implements MachineComponents {
           if (offered.has(name)) throw new Error('Scoped capability shadows an existing contribution: ' + name)
           if (!this.#packages.some(item => item.id === scope.component)) throw new Error('Connection access names an unavailable component: ' + scope.component)
         }
-        if (new Set(this.#packages.map(item => item.id)).size !== this.#packages.length) throw new Error('Duplicate component package identity')
+        if (new Set(this.#packages.map(item => address([item.id, item.revision]))).size !== this.#packages.length) throw new Error('Duplicate component package revision')
         this.#host = new ComponentScope(this.#registered.map(item => item.component))
         return this
       } catch (error) {

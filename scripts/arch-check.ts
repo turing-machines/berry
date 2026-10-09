@@ -109,6 +109,7 @@ function allowed(from: string, to: string): boolean {
     || from.startsWith('components/browser/') && (['@playwright/mcp', 'playwright-core'].includes(to) || to.startsWith('@modelcontextprotocol/sdk/'))
     || (to.startsWith('machine/') && !['machine/machine.ts', 'machine/control/control.ts', 'machine/control/execution.ts', 'machine/history/history.ts'].includes(to))
   if (from.startsWith('adapters/')) return to.startsWith('node:') || to.startsWith('adapters/')
+    || from === 'adapters/oauth/client.ts' && ['@modelcontextprotocol/sdk/client/auth.js', '@modelcontextprotocol/sdk/shared/auth.js'].includes(to)
     || from === 'adapters/packages/archive.ts' && to === 'yauzl'
     || from.startsWith('adapters/code/') && to === 'quickjs-emscripten'
     || from.startsWith('adapters/mcp-app/') && to === '@modelcontextprotocol/sdk/types.js'

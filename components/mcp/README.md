@@ -1,0 +1,51 @@
+# MCP connections and provider authorization
+
+MCP supplies resources through existing component contributions and scoped
+Control Tools. Package revision 2 remains selectable with its original schema,
+descriptor and key/process behavior. Revision 3 explicitly adds configured HTTP
+OAuth and managed credential custody. Merely updating the distribution does not
+select that revision or change an installation, agent grant or retained Target.
+
+An HTTP server can declare `authorization: {secret, issuer, clientId?, scopes}`.
+`secret` names a managed Secrets reference; it never contains a token. Supply
+`clientId` when the provider requires a registered public client. Otherwise its
+advertised dynamic client registration is used. Authorization headers and OAuth
+cannot be configured together. Agent-created connections cannot initiate login
+or declare their own managed credentials.
+
+The installation contributes its ordinary **Resource connections** view through
+HostChannel. Opening it reads metadata only. Explicit connect discovers the
+protected resource, checks the selected issuer, prepares S256 PKCE and offers a
+browser link. The public callback verifies the original connection, state,
+deadline and issuer before one code exchange. Other machine routes still require
+ordinary authorization. Callback responses never echo codes or private errors.
+Direct machine HTTP is the implemented callback route; hosted relay and mobile
+redirect delivery require their own qualification.
+
+`adapters/oauth/client.ts` uses the pinned official MCP SDK protocol functions.
+Its one encrypted Secrets record retains the grant, pending exchange and token
+rotation. It has no State copy, account registry or background refresh service.
+Configuration, subscriptions, History and exports contain no token, verifier or
+private client credential. Existing custody limits apply. Multiple configured
+connections use separate exact references and grants.
+
+A resource captures a grant identity. Refresh rotates its token within that
+grant; reconnect creates a different grant and refuses use through the old
+resource. Opaque token continuity means continuity of this selected grant, not
+independent attestation of an upstream account subject. Expired access can
+refresh once before a new use. Exchange/refresh intent is saved before its POST;
+an uncertain response requires explicit reconnect, including after restart.
+Each pending exchange also carries its own intent nonce. Independent reconstructed
+owners therefore cannot mistake another owner's saved refresh for their own lost
+custody acknowledgment; only one CAS winner may send it.
+HTTP 401 invalidates access for the next use and does not replay the original
+MCP effect. SDK transport auth retries are disabled. Local disconnect removes
+the usable tokens; it does not claim provider-side revocation or undo sent work.
+
+Controlled tests use actual SDK HTTP and the machine's real vault, assembly and
+callback route. They cover concurrent refresh, lost custody/refresh replies,
+issuer/scope refusal, two independent connections, old-grant refusal and secret
+exclusion. The packaged evaluation is `resource-authorization`; its observer
+follows a controlled browser handoff without opening a user's browser profile.
+Real-provider OAuth compatibility, OS browser launch and upstream commercial
+rights remain separate gates. No Higgsfield account or paid request is used.
