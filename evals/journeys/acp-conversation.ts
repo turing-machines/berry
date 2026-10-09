@@ -67,7 +67,7 @@ export default async function run(session: DesktopSession) {
   await a2ui.getByRole('button',{name:'Send native note',exact:true}).click()
   await expect(page.getByText('Reply 11: Submitted by A2UI',{exact:true})).toBeVisible({timeout:30000})
   await send('permission-large')
-  const permission=page.getByTestId('interaction-request').filter({has:page.getByRole('button',{name:'Reject once: Do not write',exact:true,disabled:false})})
+  const permission=page.getByTestId('interaction-request').filter({has:page.getByRole('button',{name:/^Reject once: Do not write(?: · Selected)?$/,disabled:false})})
   await permission.getByRole('button',{name:'Details',exact:true}).click()
   await expect(permission).toContainText('Exact proposed content: '+'🍓'.repeat(1500)+' end-of-operation')
   await session.evidence.save('large-permission.png',await page.screenshot(),'image/png')

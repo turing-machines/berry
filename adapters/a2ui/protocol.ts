@@ -35,8 +35,12 @@ export class A2UI {
   apply(input: Json): void {
     if (++this.#messages > 256) throw new Error('A2UI message allowance exceeded')
     const message = immutable(input); bound(message)
+    if (!object(message) || message.version !== 'v0.9.1')
+      throw new Error('Each A2UI protocol message requires version:"v0.9.1" and its operation in the same object; a separate version header is not supported')
     const envelope = message as Record<string,Json>
     const creating=envelope?.createSurface
+    if (!this.#surface && !object(creating ?? null))
+      throw new Error('The first A2UI message must create its surface: {"version":"v0.9.1","createSurface":{"surfaceId":"form","catalogId":"' + [...this.#catalogs.keys()][0] + '"}}. Follow it with updateComponents and updateDataModel messages using the same surfaceId. componentUpdate, dataModelUpdate and beginRendering are not this protocol.')
     const requested=object(creating ?? null) ? (creating as Record<string,Json>).catalogId : this.#surface?.catalogId
     const selected=typeof requested==='string' ? this.#catalogs.get(requested) : undefined
     if(!selected)throw Error('Unsupported A2UI catalog; supported: '+[...this.#catalogs.keys()].join(', '))

@@ -10,6 +10,15 @@ import type {Json} from '../machine/memory/value.ts'
 const create=()=>{const protocol=new A2UI();protocol.apply(messages[0]!);return protocol}
 const components=(items:Json[])=>({version:'v0.9.1',updateComponents:{surfaceId:'notes',components:items}})
 
+test('A2UI reports malformed protocol envelopes separately from an unsupported catalog',()=>{
+  for(const message of [null,[],{version:'0.9.1',catalogId},{version:'0.9.1',componentUpdate:{}}])
+    assert.throws(()=>new A2UI().apply(message),/Each A2UI protocol message requires version:"v0.9.1"/)
+  for(const message of [{version:'v0.9.1'}, {version:'v0.9.1',componentUpdate:{}},components([])])
+    assert.throws(()=>new A2UI().apply(message),/first A2UI message must create its surface.*createSurface.*updateComponents.*updateDataModel/)
+  assert.throws(()=>new A2UI().apply({version:'v0.9.1',createSurface:{surfaceId:'form',catalogId:'uninstalled'}}),/Unsupported A2UI catalog/)
+  assert.equal(parseA2UI(documentBytes()).catalogId,catalogId)
+})
+
 test('A2UI validates official envelopes and the declared finite catalog before publication',()=>{
   const result=parseA2UI(documentBytes())
   assert.equal(result.surfaceId,'notes');assert.equal(result.components.length,8)

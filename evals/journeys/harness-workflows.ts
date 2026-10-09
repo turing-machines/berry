@@ -36,6 +36,8 @@ export default async function run(session: DesktopSession, input: {title: string
   const catalogDescription = (await session.api.targets(session.signal)).find(item=>item.id==='show_ui')?.definition.description ?? ''
   const catalogAddresses = [...catalogDescription.matchAll(/[a-z][\w.-]*: load\(\{from:"([^"]+)"\}\)/g)].map(match=>match[1]!)
   assert.ok(catalogAddresses.length, 'The installed catalogs must be advertised by their existing Tool')
+  const catalogIndex = /Optional full format index: (sha256:[a-f0-9]{64})/.exec(catalogDescription)?.[1]
+  if(catalogIndex)catalogAddresses.push(catalogIndex)
   if(input.catalog)assert.ok([...catalogDescription.matchAll(/([a-z][\w.-]*): load\(/g)].some(match=>match[1]===input.catalog))
   const current = async () => (await session.api.instances(session.signal)).find(item => item.id === instance)!
   const nativeCalls = async (execution?: string) => {
@@ -44,6 +46,12 @@ export default async function run(session: DesktopSession, input: {title: string
     return calls.filter((_, index) => (inputs[index] as {operation?:string}).operation === 'prompt')
   }
   const answerPermission = async () => {
+    const latest=session.page.getByRole('button',{name:'Latest messages',exact:true})
+    if(await latest.count())await latest.click()
+    // Reading long details can virtualize another question. Restored rows stay
+    // inert, so use the same explicit opening as a person before answering.
+    const open=session.page.getByRole('button',{name:'Answer question',exact:true})
+    if(await open.count())await open.last().click()
     const choices = session.page.getByRole('button', {name: /^Allow once: /, disabled: false})
     if (!await choices.count()) return
     assert.ok(++permissionCount <= 16, 'Permission count exceeded the bounded workflow')
