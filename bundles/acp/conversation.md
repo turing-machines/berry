@@ -10,6 +10,7 @@ tools:
   - cancel_call
   - request_user_input: {output: true}
   - request_user_interaction: {output: true}
+  - request_user_terminal: {output: true}
   - unpublish_ui
 port:
   input: true
@@ -114,7 +115,7 @@ export default async function(_, tools, context) {
           flush();
           const interaction = event.type === 'acp.interaction';
           let source, options;
-          if (interaction) source = await tools.request_user_interaction(event.presentation);
+          if (interaction) source = await tools[event.presentation.kind==='terminal' ? 'request_user_terminal' : 'request_user_interaction'](event.presentation);
           else {
             const question = 'Native harness permission (one operation only):\n' + JSON.stringify(event.native.toolCall, null, 2);
             if (question.length > 2000 || event.options.some(option => option.name.length > 200))

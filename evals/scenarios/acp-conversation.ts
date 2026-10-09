@@ -17,19 +17,20 @@ import {discoverRuntimes, inspectRuntime} from '../../adapters/discovery/executa
 import {buildComposition} from '../../native/build.ts'
 import {packageBundle} from '../../machine/package.ts'
 
-export default scenario({id: 'acp-conversation', version: '3', boundary: 'desktop', modelMode: 'controlled', timeoutMs: 300000,
+export default scenario({id: 'acp-conversation', version: '4', boundary: 'desktop', modelMode: 'controlled', timeoutMs: 300000,
   evidenceBytes: 134217728,
   description: 'Packaged Conversation renders a real process ACP session, native once permission, retained draft and uncertain-turn refusal. Independent controlled peer; no external harness or inference quality claim.',
   async run(context) {
     const desktop = await DesktopDriver.open(context, {credentials: []}), clock = new SystemClock()
     const home = join(context.directory, 'native-profile'), script = join(context.directory, 'controlled-acp.mjs')
     await mkdir(home)
+    await writeFile(join(home,'require-login'),'true');await writeFile(join(home,'terminal-login'),'true')
     await writeFile(script, await readFile('tests/fixtures/acp-peer.mjs', 'utf8'))
     const scope = {platform: process.platform, paths: [dirname(process.execPath)], workspace: context.workspace}
     const profiles = [{id: 'controlled', title: 'Independent ACP peer', commands: {[process.platform]: [basename(process.execPath)]}, args: [script]}]
     const discovered = await discoverRuntimes(profiles, scope, context.signal)
     const runtime = await inspectRuntime(discovered.candidates[0]!, scope, profiles, context.signal)
-    const permissions = ['acp.interact', 'read_call', 'send_call', 'cancel_call', 'request_user_input', 'request_user_interaction', 'unpublish_ui']
+    const permissions = ['acp.connect', 'read_call', 'send_call', 'cancel_call', 'request_user_input', 'request_user_interaction', 'request_user_terminal', 'unpublish_ui']
     const declaration = join(context.workspace, 'assembly.yaml')
     await writeFile(declaration, stringify({packages: [{package: 'berry/vault@1'}, {package: 'berry/local-computer@2'},
       {package: 'berry/acp@1', dependencies: {computer: 'computer'}, config: {runtime, cwd: context.workspace, home, seconds: 60}}], entry: null, permissions,
@@ -59,7 +60,7 @@ export default scenario({id: 'acp-conversation', version: '3', boundary: 'deskto
     const {machine, components} = owner, channels = components.channels(machine)
     const root = await machine.prepare(packageBundle(buildComposition([{path:'conversation.md',content:await readFile('bundles/acp/conversation.md','utf8')}],
       'conversation',[],['acp.session',...permissions]),{name:'test/acp-conversation',version:'1'},
-      {conversation:{title:'Harness conversation',description:'Independent controlled ACP peer',entry:'conversation'}}),permissions,{'acp.session':'acp.interact'})
+      {conversation:{title:'Harness conversation',description:'Independent controlled ACP peer',entry:'conversation'}}),permissions,{'acp.session':'acp.connect'})
     await machine.selectInstallation('acp-conversation',0,root)
     const account = channels.find(channel => channel.name === 'account')!
     assert.equal((await account.send({action: 'signin', email: peer.email, password}, context.signal) as {phase: string}).phase, 'connected')
@@ -79,6 +80,8 @@ export default scenario({id: 'acp-conversation', version: '3', boundary: 'deskto
     return {status: result.sameInstance && result.restoredDraft && result.blocked && result.form
       && JSON.stringify(prompts.map(event => event.text)) === JSON.stringify(['First', 'permission', 'Third', 'form', 'loss'])
       && new Set(prompts.map(event => event.native)).size === 1
+      && trace.filter(event=>event.type==='terminal-login').length===1
+      && trace.filter(event=>event.type==='authenticate').length===0
       && trace.filter(event=>event.type==='elicitation').length===1
       && isDeepStrictEqual(trace.find(event=>event.type==='elicitation')?.result,{action:'accept',content:{count:2,enabled:false,style:'brief',title:'Reviewed in desktop',tags:['code']}})
       && decisions.length === 1 && decisions[0]!.outcome?.optionId === 'no' ? 'pass' : 'fail',

@@ -31,7 +31,7 @@ import {Agents} from '../../machine/agents.ts'
 import {address} from '../../machine/memory/value.ts'
 import {Api} from '../../clients/shared/api.ts'
 
-export default scenario({id: 'acp-client-projection', version: '3', boundary: 'contract', modelMode: 'controlled', timeoutMs: 240000,
+export default scenario({id: 'acp-client-projection', version: '4', boundary: 'contract', modelMode: 'controlled', timeoutMs: 240000,
   evidenceBytes: 33554432,
   description: 'The shipped ACP composition and actual shared browser client project an independent protocol peer through normal account admission, streaming, reports, commands, loss and inert reload.',
   async run(context) {
@@ -47,25 +47,26 @@ export default scenario({id: 'acp-client-projection', version: '3', boundary: 'c
     await Promise.all([mkdir(home), mkdir(bin)])
     // Model the native adapters that keep selectors only in their live process.
     await writeFile(join(home, 'transient-config'), '')
+    await writeFile(join(home,'require-login'),'true');await writeFile(join(home,'terminal-login'),'true')
     const command = join(bin, 'independent-agent')
     await writeFile(command, '#!' + process.execPath + '\n' + await readFile(new URL('../../tests/fixtures/acp-peer.mjs', import.meta.url), 'utf8'), {mode: 0o700})
     const profiles = [{id: 'independent', title: 'Independent protocol peer', commands: {[process.platform]: ['independent-agent']}, args: []}]
     const scope = {platform: process.platform, paths: [bin], workspace: context.workspace}
     const discovery = await discoverRuntimes(profiles, scope, context.signal)
     const reviewed = await inspectRuntime(discovery.candidates[0]!, scope, profiles, context.signal)
-    const configuration = readACPConfiguration({runtime: reviewed, cwd: context.workspace, home, seconds: 30})
+    const configuration = readACPConfiguration({runtime: reviewed, cwd: context.workspace, home, seconds: 60})
     const computer = new LocalComputerResource('computer', {PATH: process.env.PATH ?? ''}, clock, undefined, undefined, join(context.directory, 'processes'), workspace)
-    const permissions = ['acp.interact', 'read_call', 'send_call', 'cancel_call', 'request_user_input', 'request_user_interaction', 'unpublish_ui']
+    const permissions = ['acp.connect', 'read_call', 'send_call', 'cancel_call', 'request_user_input', 'request_user_interaction', 'request_user_terminal', 'unpublish_ui']
     let resource!: ACPResource, ui!: UIHost
     const machine = await compose(join(context.directory, 'history'), machine => {
-      resource = new ACPResource('acp', computer, configuration, context.workspace, new ComponentAccess(machine, clock, 'acp').state)
+      resource = new ACPResource('acp', computer, configuration, context.workspace, new ComponentAccess(machine, clock, 'acp').state,undefined,clock)
       ui = new UIHost(machine, clock)
-      return [resource.interactiveBinding, ...new Communication(machine, clock, permissions).bindings, ...ui.bindings, ...instanceTools(machine, ui.instanceScope)]
+      return [resource.connectedBinding, ...new Communication(machine, clock, permissions).bindings, ...ui.bindings, ...instanceTools(machine, ui.instanceScope)]
     }, 4, {clock, load: compositionLoader(new ModelCatalog([]), permissions, code)})
     context.defer('runtime', async () => {await resource.close(); await machine.close(); await ui.close(); await code.close(); await computer.close(); await workspace.close()})
     const root = await machine.prepare(packageBundle(buildComposition([{path: 'conversation.md',
       content: await readFile(new URL('../../bundles/acp/conversation.md', import.meta.url), 'utf8')}], 'conversation', [], ['acp.session',...permissions]),
-    {name: 'test/acp-client', version: '1'}, {conversation: {title: 'Independent agent', description: 'Controlled ACP peer', entry: 'conversation'}}), permissions,{'acp.session':'acp.interact'})
+    {name: 'test/acp-client', version: '1'}, {conversation: {title: 'Independent agent', description: 'Controlled ACP peer', entry: 'conversation'}}), permissions,{'acp.session':'acp.connect'})
     await machine.selectInstallation('acp-client', 0, root)
     const entry = machine.installations.find(item => item.root === root)!.installation.exports[0]!
     const limits = {calls: 512, steps: 4096, concurrency: 4, timeout: 120000}
@@ -82,7 +83,7 @@ export default scenario({id: 'acp-client-projection', version: '3', boundary: 'c
     {id: 'cloud', origin: service.origin, secret: 'BERRY_CLOUD'})
     await account.start()
     context.defer('account', async () => {await account.close(); await vault.close()})
-    const token = randomBytes(32).toString('hex'), host = new Host(machine, {token, entry, executionId, limits, clientOrigin: assets.url}, clock, [ui.resource, account])
+    const token = randomBytes(32).toString('hex'), host = new Host(machine, {token, entry, executionId, limits, clientOrigin: assets.url}, clock, [ui.resource, account, resource.terminalChannel])
     context.defer('host', () => host.close())
     const connection = {url: await host.listen(), token}, api = new Api(connection, fetch)
     context.collect('history', async signal => {await context.evidence.save('history.bundle', api.export(undefined, signal), 'application/json')})
@@ -112,6 +113,18 @@ export default scenario({id: 'acp-client-projection', version: '3', boundary: 'c
     await page.getByRole('button', {name: 'Sign in', exact: true}).click()
     const input = page.getByRole('textbox', {name: 'Message', exact: true})
     await input.waitFor()
+    await page.getByText('Sign in to Independent peer',{exact:true}).first().waitFor()
+    const question=page.getByRole('button',{name:'Answer question',exact:true})
+    if(await question.count())await question.last().click()
+    await page.getByRole('button',{name:'Native subscription',exact:true}).click()
+    await page.getByRole('button',{name:'Send answers',exact:true}).click()
+    await page.getByRole('button',{name:'Take terminal control',exact:true}).click()
+    await page.getByLabel('Terminal input',{exact:true}).fill('controlled-authorization')
+    await page.getByRole('button',{name:'Send to terminal',exact:true}).click()
+    await page.getByText('Sign-in process finished. Continue below.',{exact:true}).waitFor()
+    await context.evidence.save('native-login.png',await page.screenshot({fullPage:true}),'image/png')
+    await page.getByRole('button',{name:'Continue after sign-in',exact:true}).click()
+    assert.equal((await trace()).filter(event=>event.type==='terminal-login').length,1)
     await input.fill('Keep this settings draft')
     await page.getByRole('button', {name: 'Session settings', exact: true}).click()
     assert.equal((await trace()).filter(event => event.type === 'prompt').length, 0, 'Inspect is not inference')
@@ -236,12 +249,13 @@ export default scenario({id: 'acp-client-projection', version: '3', boundary: 'c
     await page.getByText('Partial before loss', {exact: true}).waitFor()
     assert.deepEqual((await trace()).filter(event => event.type === 'prompt').map(event => event.text), ['Attachment check', 'rich', 'form', 'link', 'loss'])
     assert.equal(errors.length, 0)
-    await context.evidence.json('result', {settings: true, attachments: true, interactions:true, formDraft:true, formConflict:true, linkConsent:true, streaming: true, reports: true, commandsEditOnly: true, draft: true, inertReload: true, partialLoss: true, narrow: true})
+    assert.equal((await trace()).filter(event=>event.type==='terminal-login').length,1,'History reload cannot repeat login')
+    await context.evidence.json('result', {nativeLogin:true,settings: true, attachments: true, interactions:true, formDraft:true, formConflict:true, linkConsent:true, streaming: true, reports: true, commandsEditOnly: true, draft: true, inertReload: true, partialLoss: true, narrow: true})
   },
   graders: [{id: 'shared-conversation', version: '3', required: true, async assess(evidence) {
     const result = await evidence.json<Record<string, boolean>>('result'), errors = await evidence.json<string[]>('page-errors')
     const trace = await evidence.json<{type: string; text?: string; settings?: {currentValue: unknown}[]}[]>('native-trace')
-    return {status: ['settings', 'attachments', 'interactions','formDraft','formConflict','linkConsent','streaming', 'reports', 'commandsEditOnly', 'draft', 'inertReload', 'partialLoss', 'narrow'].every(key => result[key])
+    return {status: ['nativeLogin','settings', 'attachments', 'interactions','formDraft','formConflict','linkConsent','streaming', 'reports', 'commandsEditOnly', 'draft', 'inertReload', 'partialLoss', 'narrow'].every(key => result[key])
       && errors.length === 0 && JSON.stringify(trace.filter(event => event.type === 'prompt').map(event => event.text)) === '["Attachment check","rich","form","link","loss"]'
       && trace.filter(event => event.type === 'configure').length === 13
       && trace.filter(event => event.type === 'prompt').every(event => JSON.stringify(event.settings?.map(option => option.currentValue)) === '["careful",true]') ? 'pass' : 'fail',

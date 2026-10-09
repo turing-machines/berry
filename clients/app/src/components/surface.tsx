@@ -150,7 +150,7 @@ export function Surface({api, source, identity, onInstance, autoOpen, conversati
         catch(error){setError(error instanceof Error ? error.message : 'Answer delivery is unconfirmed')}
       }} /></View>}
     {value?.interactionRequest && outbox && <View style={inline?{paddingHorizontal:14,paddingVertical:12,borderRadius:18,borderBottomLeftRadius:5,backgroundColor:color.bubbleIn}:undefined}>
-      <InteractionView key={source.surface+':'+source.revision+':'+attempt} request={value.interactionRequest} answer={value.interactionResponse?.answer} draft={bridge}
+      <InteractionView key={source.surface+':'+source.revision+':'+attempt} api={api} request={value.interactionRequest} answer={value.interactionResponse?.answer} draft={bridge}
         disabled={!opened || !value.current || !outbox || pending.length>0}
         submit={async answer=>{await bridge({operation:'submit',action:'answer',input:answer,requestId:identity()});setError('')}} />
     </View>}

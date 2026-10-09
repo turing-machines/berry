@@ -45,7 +45,7 @@ function configuration(input: Json): HarnessConfiguration {
 }
 
 export class HarnessComponent extends Component<ComponentContribution> {
-  static readonly package = {id: 'harness', revision: '3', dependencies: ['computer'], capabilities: ['{id}.prompt', '{id}.session', '{id}.interact'],
+  static readonly package = {id: 'harness', revision: '4', dependencies: ['computer'], capabilities: ['{id}.prompt', '{id}.session', '{id}.interact', '{id}.connect'],
     presentation: {name: 'Installed harness', description: 'Use an existing agent in its original host environment and native account.',
       publisher: 'Berry', version: '1', family: 'harness'}, configuration: harnessConfiguration}
   readonly #host: ComponentHost
@@ -94,8 +94,8 @@ export class HarnessComponent extends Component<ComponentContribution> {
           ]}),
         }
         const {location: _location, bridge: _bridge, ...acp} = config
-        const resource = new ACPResource(this.id, computer, acp, config.cwd, state, execution)
-        return {value: {resources: [resource], bindings: [resource.binding, resource.sessionBinding, resource.interactiveBinding]}, close: () => resource.close()}
+        const resource = new ACPResource(this.id, computer, acp, config.cwd, state, execution, host.clock)
+        return {value: {resources: [resource], bindings: [resource.binding, resource.sessionBinding, resource.interactiveBinding, resource.connectedBinding], channels: [resource.terminalChannel]}, close: () => resource.close()}
       }
     }}
   }

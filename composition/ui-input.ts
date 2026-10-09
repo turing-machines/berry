@@ -16,6 +16,7 @@ const request: ToolDefinition = {name:'request_user_input',description:'Display 
 const answer: ToolDefinition = {name:'submit_user_input',description:'Deliver the single answer of an admitted input publication to its bound instance. Host action only; no recipient argument.',input:inputAnswerSchema,output:{type:'object'}}
 const interaction: ToolDefinition = {name:'request_user_interaction',description:'Publish one host-owned form or external HTTPS consent request. Supply kind, title, message, and fields or url. Forms collect non-sensitive values only; never ask for passwords, keys or payment credentials. The user reviews all fields and explicitly accepts, declines or cancels. Link acceptance records consent to navigate, not authentication success. Requires an explicitly forwarded output Port. The answer returns only to the requesting instance.',input:{type:'object'},output:{type:'object'}}
 const respond: ToolDefinition = {name:'submit_user_interaction',description:'Deliver one answer of its admitted host-owned interaction. Host action only; no recipient argument.',input:{type:'object'},output:{type:'object'}}
+const terminal: ToolDefinition = {name:'request_user_terminal',description:'Present an already admitted, task-scoped interactive terminal for the user. Supply kind: terminal, title, message, channel and use. The host channel owns the original process and input lease; this document cannot launch or replay a process. Terminal input goes directly to its host, never through this conversation or saved form drafts. The user may finish, decline or cancel.',input:{type:'object'},output:{type:'object'}}
 
 // An input request is an ordinary retained publication with one bounded action.
 // No waiting Promise, question registry, agent build or separate continuation.
@@ -25,18 +26,19 @@ export class UIInputs {
   readonly #surfaces: Surfaces
   constructor(machine: Machine, surfaces: Surfaces, actions: UIActions, clock: Clock) {
     this.#machine=machine;this.#surfaces=surfaces
-    this.bindings=[request,answer,interaction,respond].map(definition=>({id:definition.name,version:address({implementation:'ui-input-v1',definition}),
-      ...([request.name,interaction.name].includes(definition.name)?{port:{input:false,output:true,limits:{messages:1,bytes:65536,pending:1}}}:{}),tool:{definition,execute:async(input,call)=>{
+    this.bindings=[request,answer,interaction,respond,terminal].map(definition=>({id:definition.name,version:address({implementation:'ui-input-v1',definition}),
+      ...([request.name,interaction.name,terminal.name].includes(definition.name)?{port:{input:false,output:true,limits:{messages:1,bytes:65536,pending:1}}}:{}),tool:{definition,execute:async(input,call)=>{
       validateInput(definition,input);call.signal.throwIfAborted()
       try {
         const accepted=await machine.queries.atCall(call.id), caller=machine.inspect(accepted.id)
         const receipt=caller.calls.find(item=>item.id===call.id)
         if (!receipt?.dispatched || receipt.outcome || caller.outcome || receipt.target?.id!==definition.name) throw new UIRefusal('Input requires an active admitted call')
         const owner=machine.queries.first(caller.rootId), root=machine.inspect(owner)
-        if (definition.name===request.name || definition.name===interaction.name) {
+        if ([request.name,interaction.name,terminal.name].includes(definition.name)) {
           if (!root.target.port?.input || root.requestId?.startsWith('ui:')) throw new UIRefusal('Request input from an agent instance with an input port')
           if(!call.port || !receipt.output)throw new UIRefusal('Input controls require an explicitly connected output port')
-          const question=definition.name===request.name ? readInputRequest(input) : readInteractionRequest(input), memory=new Memory()
+          const question=definition.name===request.name ? readInputRequest(input) : readInteractionRequest(input,definition.name===terminal.name), memory=new Memory()
+          if(definition.name===terminal.name && (!('kind' in question) || question.kind!=='terminal'))throw new UIRefusal('Terminal publication requires an existing terminal reference')
           const {deadline,...budget}=root.limits
           const limits={...budget,timeout:Math.max(1,deadline-clock.now())}
           // This capability delegates only one answer to the requesting instance.
@@ -47,7 +49,7 @@ export class UIInputs {
           await machine.admit(exportBundle(memory,memory.put([action.root])))
           const title='question' in question ? question.question.slice(0,200) : question.title
           const publication=await surfaces.publish(owner,call.id,{title,fallback:'question' in question ? question.question : question.message,
-            document:{format:'input',content:{version:definition.name===request.name ? 'input-v1' : 'interaction-v1',request:question}},actions:[action],active:true,instanceId:owner},undefined,call.signal)
+            document:{format:'input',content:{version:definition.name===request.name ? 'input-v1' : definition.name===terminal.name ? 'terminal-v1' : 'interaction-v1',request:question}},actions:[action],active:true,instanceId:owner},undefined,call.signal)
           const source={surface:publication.surface,revision:publication.revision}
           await call.port.emit({id:call.id,kind:'message',content:{presentation:[source]}})
           return {isError:false,content:source}
@@ -82,15 +84,17 @@ export class UIInputs {
 
   interaction(publication: Publication) {
     const content=publication.document.content
-    if (publication.document.format!=='input' || !isObject(content) || !hasKeys(content,['version','request']) || content.version!=='interaction-v1') throw new UIRefusal('Interaction document contract is unavailable')
-    return readInteractionRequest(content.request)
+    if (publication.document.format!=='input' || !isObject(content) || !hasKeys(content,['version','request']) || !['interaction-v1','terminal-v1'].includes(String(content.version))) throw new UIRefusal('Interaction document contract is unavailable')
+    const question=readInteractionRequest(content.request,content.version==='terminal-v1')
+    if(content.version==='terminal-v1' && question.kind!=='terminal')throw new UIRefusal('Invalid terminal publication')
+    return question
   }
 
   validate(publication: Publication, action: string, input: Json): void {
     if (publication.document.format!=='input') return
     if (action!=='answer') throw new UIRefusal('Input publication only accepts an answer')
     try {
-      if (isObject(publication.document.content) && publication.document.content.version==='interaction-v1') readInteractionAnswer(this.interaction(publication),input)
+      if (isObject(publication.document.content) && ['interaction-v1','terminal-v1'].includes(String(publication.document.content.version))) readInteractionAnswer(this.interaction(publication),input)
       else readInputAnswer(this.read(publication),input)
     } catch(error) {throw new UIRefusal(error instanceof Error ? error.message : 'Invalid answer')}
   }
@@ -99,7 +103,7 @@ export class UIInputs {
     const source: SurfaceReference={surface:publication.surface,revision:publication.revision}
     const response=(await this.#surfaces.interactions(source,'')).items[0]
     const observed=response ? {answer:response.input,outcome:response.executionId ? this.#machine.inspect(response.executionId).outcome : null} : undefined
-    return isObject(publication.document.content) && publication.document.content.version==='interaction-v1'
+    return isObject(publication.document.content) && ['interaction-v1','terminal-v1'].includes(String(publication.document.content.version))
       ? {interactionRequest:this.interaction(publication),...(observed ? {interactionResponse:observed} : {})}
       : {inputRequest:this.read(publication),...(observed ? {inputResponse:observed} : {})}
   }

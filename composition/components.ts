@@ -65,7 +65,7 @@ export type HostOptions = Readonly<{workspace: string; environment: Readonly<Rec
 export type ComponentRegistration = Readonly<{targets: readonly string[]; component: Component<ComponentContribution>;
   revision?: string; steps?: readonly string[]}>
 
-const uiNames = ['show_ui', 'unpublish_ui', 'update_ui', 'send_instance_input', 'ui_action', 'request_user_input', 'submit_user_input', 'request_user_interaction', 'submit_user_interaction']
+const uiNames = ['show_ui', 'unpublish_ui', 'update_ui', 'send_instance_input', 'ui_action', 'request_user_input', 'submit_user_input', 'request_user_interaction', 'submit_user_interaction', 'request_user_terminal']
 const instanceNames = ['get_instance_context', 'get_instance_state', 'set_instance_state']
 const hostingNames = ['serve', 'start_service', 'replace_service', 'connect_service', 'write_service', 'inspect_services', 'stop_service', 'create_schedule', 'inspect_schedules', 'pause_schedule', 'authorize_schedule']
 const internalNames = [...uiNames, ...instanceNames, ...hostingNames, ...communicationNames, 'notify', 'get_state', 'set_state', 'get_context', 'list_secrets', 'word-count', 'text-report']

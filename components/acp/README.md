@@ -2,9 +2,9 @@
 
 `berry/acp@1` is an optional configured component, not a default installation.
 `berry/acp-conversation@1` supplies an ordinary deterministic code Conversation.
-Its abstract `acp.session` connection maps to the selected `.interact` binding,
+Its abstract `acp.session` connection maps to the selected `.connect` binding,
 alongside `read_call`, `send_call`, `cancel_call`, `request_user_input`,
-`request_user_interaction` and `unpublish_ui` grants. The exact connection is
+`request_user_interaction`, `request_user_terminal` and `unpublish_ui` grants. The exact connection is
 captured at preparation; another installation needs its own reviewed mapping,
 not an alias or a vendor branch in the shared client.
 
@@ -12,7 +12,7 @@ This is a bounded ACP v1 integration. `berry/harness@1` adds reviewed adoption o
 installed runtimes through the ordinary Agents screen. The native account remains
 owned by that runtime; Berry neither imports its login nor supplies ambient API
 keys. Real OpenCode/Gemini qualification, filesystem/terminal callbacks,
-request-scoped elicitation, authentication UI and same-session terminal presentation remain
+scoped Berry MCP tools and same-session terminal presentation remain
 separate H2/H3 gates.
 
 The shipped conversation now projects retained text chunks, plans, tool reports,
@@ -56,7 +56,50 @@ opener. Answer-delivery recovery never repeats navigation. Acceptance records
 consent, not authentication or external completion. Completion notifications are
 retained only for a known outstanding URL ID on that connection; unknown,
 declined, cancelled and duplicate IDs cannot complete another interaction.
-Interactive terminal authentication remains a separate host-owned journey.
+Interactive terminal authentication uses the separate host-owned journey below.
+
+## Native sign-in
+
+Revision 4 adds `.connect`, keeping all three preceding bindings exact. Newly
+reviewed discovery maps the composition to this profile. Exact package migration
+changes no saved permission ceiling or accepted composition. The additional
+`request_user_terminal` grant publishes only an already opened terminal reference.
+It cannot launch a command, choose another native program or grant an agent the
+user's keystrokes. Older form/link grants do not accept terminal requests.
+
+An existing authenticated profile opens normally. An explicit authentication
+refusal from initial `session/new`, before a native session or prompt exists,
+offers the agent's advertised sign-in choices. Agent methods use `authenticate`.
+Terminal methods append their arguments and override declared environment on the
+exact reviewed base invocation, then use Computer's PTY/ConPTY. No command can
+come from the authentication descriptor. Successful terminal exit and joined
+cleanup precede a new ACP connection, initialization and session creation.
+Prompt-time authentication errors never retry inference or replace its session.
+Declining sign-in or ending a login terminal refuses the pending input and allows
+a later explicit attempt after confirmed cleanup. No logout is issued.
+
+The shared terminal control owns one expiring human input lease. The existing
+service terminal and task-scoped sign-in presentation use the same implementation.
+The common client reads its live VT screen through an authenticated host channel;
+input bypasses conversation messages, form drafts and model context. An uncertain
+write is not repeated. Leaving the view releases input control, not the account.
+Historical terminal references cannot reopen a process. Native process journals
+remain Computer-owned; terminal screen output may be retained there. Declared
+authentication environment values cross private process admission and are withheld
+from ordinary initialization observations.
+
+Request-scoped elicitation matches the actual SDK request ID on this connection,
+and only a still-pending authentication or initial session-opening request. No
+second JSON-RPC parser or request ID generator exists. Foreign and completed IDs,
+unsupported constraints and concurrent questions refuse. A peer that returns
+before resolving its question cannot cause Berry to proceed to inference.
+
+The independent peer tests both auth modes, user cancellation, exact environment
+and executable selection, no duplicate prompts, and absence of terminal input in
+the call Port. The browser and packaged Windows scenarios additionally exercise
+the shared terminal controls. Their current run receipts, and separate real
+native-account qualifications, belong in the dated acceptance ledger; source
+support alone does not establish those results.
 
 ## Declared settings and content
 

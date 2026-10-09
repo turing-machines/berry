@@ -79,7 +79,7 @@ export function readResolvedSurface(value: unknown, source: SurfaceReference): R
   ensure(item.inputResponse === undefined || item.inputRequest !== undefined, 'input response request')
   ensure(item.interactionResponse === undefined || item.interactionRequest !== undefined, 'interaction response request')
   if (item.interactionRequest !== undefined) {
-    const request=readInteractionRequest(item.interactionRequest)
+    const request=readInteractionRequest(item.interactionRequest,true)
     if (item.interactionResponse !== undefined) {
       const response=record(item.interactionResponse, 'interaction response')
       readInteractionAnswer(request,response.answer)

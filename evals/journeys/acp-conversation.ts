@@ -10,6 +10,17 @@ export default async function run(session: DesktopSession) {
     await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable()
   }
   await open()
+  await expect(page.getByText('Sign in to Independent peer',{exact:true}).first()).toBeVisible()
+  const question=page.getByRole('button',{name:'Answer question',exact:true})
+  if(await question.count())await question.last().click()
+  await page.getByRole('button',{name:'Native subscription',exact:true}).click()
+  await page.getByRole('button',{name:'Send answers',exact:true}).click()
+  await page.getByRole('button',{name:'Take terminal control',exact:true}).click()
+  await page.getByLabel('Terminal input',{exact:true}).fill('controlled-authorization')
+  await page.getByRole('button',{name:'Send to terminal',exact:true}).click()
+  await expect(page.getByText('Sign-in process finished. Continue below.',{exact:true})).toBeVisible()
+  await session.evidence.save('native-login.png',await page.screenshot(),'image/png')
+  await page.getByRole('button',{name:'Continue after sign-in',exact:true}).click()
   const send = async (text: string, reply?: string) => {
     await page.getByRole('textbox', {name: 'Message', exact: true}).fill(text)
     await page.getByRole('button', {name: 'Send', exact: true}).click()

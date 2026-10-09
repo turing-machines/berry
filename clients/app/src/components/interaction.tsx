@@ -6,10 +6,13 @@ import {Button} from './button.tsx'
 import {useTheme} from '../theme.tsx'
 import type {Json} from '../../../../machine/memory/value.ts'
 import {isObject} from '../../../../utils/object.ts'
+import type {Api} from '../../../shared/api.ts'
+import {TerminalInput} from './terminal-input.tsx'
 
 const unconfirmedDraft = 'We could not confirm that your edits were saved. Reload the saved draft before sending.'
 
-export function InteractionView({request, answer, disabled, submit, draft}: {
+export function InteractionView({request, answer, disabled, submit, draft, api}: {
+  api:Api;
   request: InteractionRequest; answer?: InteractionAnswer | undefined; disabled: boolean; submit(answer: InteractionAnswer): Promise<void>; draft(command:unknown):Promise<Json>
 }) {
   const {color}=useTheme()
@@ -91,7 +94,9 @@ export function InteractionView({request, answer, disabled, submit, draft}: {
       <Text style={{color:color.ink,fontWeight:'600'}}>Continue to {new URL(request.url).hostname}</Text>
       <Text selectable style={{color:color.secondary}}>{request.url}</Text>
       <Text style={{color:color.secondary}}>Opens in your browser. Continuing does not confirm that sign-in or the external task has finished.</Text>
-    </> : request.fields.map(field=>{
+    </> : request.kind==='terminal' ? !answer && !disabled ? <TerminalInput api={api} channel={request.channel} use={request.use} enabled={!locked} completed={setReady} />
+      : <Text style={{color:color.secondary}}>The terminal is shown only while this request is active. Reopening history does not start sign-in.</Text>
+      : request.fields.map(field=>{
       const value=answer?.action==='accept' ? answer.values?.[field.id] : values[field.id]
       const choices=field.type==='string' || field.type==='multiple' ? field.choices : undefined
       return <View key={field.id} style={{gap:6}}>
@@ -118,7 +123,7 @@ export function InteractionView({request, answer, disabled, submit, draft}: {
     {request.kind==='form' && !answer && ready && !saved.current.failed && <Text accessibilityLiveRegion="polite" style={{color:color.muted}}>{saving ? 'Saving draft…' : saved.current.version ? 'Draft saved' : 'Review your answers before sending.'}</Text>}
     {answer ? <Text style={{color:color.secondary}}>{answer.action==='accept' ? request.kind==='link' ? 'Navigation consent recorded' : 'Answer submitted' : answer.action==='decline' ? 'Declined' : 'Cancelled'}</Text>
       : <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>
-        <Button primary label={request.kind==='link' ? 'Continue in browser' : 'Send answers'} disabled={fieldsLocked} onPress={()=>{void send('accept')}} />
+        <Button primary label={request.kind==='link' ? 'Continue in browser' : request.kind==='terminal' ? 'Continue after sign-in' : 'Send answers'} disabled={fieldsLocked} onPress={()=>{void send('accept')}} />
         <Button label="Decline" disabled={locked} onPress={()=>{void send('decline')}} />
         <Button label="Cancel" disabled={locked} onPress={()=>{void send('cancel')}} />
       </View>}

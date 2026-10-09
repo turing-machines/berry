@@ -12,6 +12,17 @@ const report = update => send({method: 'session/update', params: {sessionId: nat
 const commands = () => [{name: 'review', description: 'Review the input', input: {hint: 'scope'}},
   ...Array.from({length: 10}, (_, index) => ({name: 'extra-' + index, description: 'Additional declared command ' + index}))]
 let native, prompt, modern = false, cancelQuestion = false
+let authentication
+const loginRequired = () => existsSync(join(process.env.HOME,'require-login')) && !existsSync(join(process.env.HOME,'logged-in'))
+if(process.argv.includes('--native-login')) {
+  log({type:'terminal-login',args:process.argv.slice(2),environment:process.env.CONTROLLED_LOGIN,tty:!!process.stdin.isTTY})
+  process.stdout.write('Native sign-in. Enter controlled authorization:\r\n')
+  for await(const line of createInterface({input:process.stdin})) {
+    if(line==='controlled-authorization') {writeFileSync(join(process.env.HOME,'logged-in'),'true');process.stdout.write('Signed in.\r\n');process.exit(0)}
+    process.exit(7)
+  }
+  process.exit(8)
+}
 const defaults = () => [
   {id: 'engine', name: 'Model', category: 'model', type: 'select', currentValue: 'fast', options: [
     {group: 'fixture', name: 'Controlled models', options: [{value: 'fast', name: 'Fast'}, {value: 'careful', name: 'Careful'}]}]},
@@ -32,14 +43,35 @@ for await (const line of createInterface({input: process.stdin})) {
     const file = join(process.env.HOME, 'capabilities.json')
     const promptCapabilities = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {image: true, audio: true, embeddedContext: true}
     result(message.id, {protocolVersion: 1,agentInfo:{name:'Independent peer',version:'1'},
-      agentCapabilities: existsSync(join(process.env.HOME, 'no-resume')) ? {} : {loadSession: true, promptCapabilities}, authMethods: []})
+      agentCapabilities: existsSync(join(process.env.HOME, 'no-resume')) ? {} : {loadSession: true, promptCapabilities},
+      authMethods: existsSync(join(process.env.HOME,'require-login')) ? existsSync(join(process.env.HOME,'terminal-login'))
+        ? message.params.clientCapabilities.auth?.terminal ? [{id:'native-account',name:'Native subscription',type:'terminal',args:['--native-login'],env:{CONTROLLED_LOGIN:'declared'}}] : []
+        : [{id:'native-account',name:'Native subscription'}] : []})
   }
   else if (message.method === 'session/new') {
+    if (loginRequired()) {
+      log({type:'new-auth-required'});send({id:message.id,error:{code:-32000,message:'Sign in before opening a session'}});continue
+    }
     native = randomUUID()
     writeFileSync(join(process.env.HOME, native + '.json'), JSON.stringify([]))
     writeFileSync(join(process.env.HOME, native + '.settings.json'), JSON.stringify(defaults()))
     report({sessionUpdate: 'available_commands_update', availableCommands: commands()})
     log({type: 'new', native}); result(message.id, {sessionId: native, ...metadata()})
+  } else if (message.method === 'authenticate') {
+    authentication=message.id
+    log({type:'authenticate',params:message.params})
+    send({id:'auth-foreign',method:'elicitation/create',params:{requestId:'foreign',mode:'url',elicitationId:'foreign',message:'Foreign login',url:'https://example.invalid/foreign'}})
+  } else if (message.id === 'auth-foreign' && !message.method) {
+    log({type:'auth-foreign',error:message.error})
+    send({id:'auth-consent',method:'elicitation/create',params:{requestId:authentication,mode:'url',elicitationId:'native-login',message:'Continue signing in.',url:'https://example.invalid/login'}})
+  } else if (message.id === 'auth-consent' && !message.method) {
+    log({type:'auth-consent',result:message.result,error:message.error})
+    if (message.result?.action==='accept') {
+      writeFileSync(join(process.env.HOME,'logged-in'),'true');result(authentication,{})
+      send({id:'auth-stale',method:'elicitation/create',params:{requestId:authentication,mode:'url',elicitationId:'stale',message:'Expired login',url:'https://example.invalid/stale'}})
+    } else send({id:authentication,error:{code:-32000,message:'Sign in cancelled'}})
+  } else if (message.id === 'auth-stale' && !message.method) {
+    log({type:'auth-stale',error:message.error})
   } else if (message.method === 'session/load') {
     native = message.params.sessionId
     if (existsSync(join(process.env.HOME, 'transient-config'))) writeFileSync(join(process.env.HOME, native + '.settings.json'), JSON.stringify(defaults()))

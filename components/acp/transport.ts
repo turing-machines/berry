@@ -1,4 +1,4 @@
-import {ndJsonStream, type Stream} from '@agentclientprotocol/sdk'
+import {ndJsonStream, type Stream, type AnyMessage} from '@agentclientprotocol/sdk'
 import type {ProcessHandle} from '../../machine/computer.ts'
 
 // Protocol framing uses the official SDK. Computer remains the process owner;
@@ -12,7 +12,9 @@ export class ACPTransport {
   #bytes = 0
   #frames = 0
   #closing: Promise<void> | undefined
-  constructor(process: ProcessHandle, signal: AbortSignal, limits = {frameBytes: 262144, outputBytes: 262145, totalBytes: 4 * 1048576}) {
+  readonly #requests = new Map<string | number | null, string>()
+  pendingRequest(id: string | number | null): string | undefined { return this.#requests.get(id) }
+  constructor(process: ProcessHandle, signal: AbortSignal, limits = {frameBytes: 262144, outputBytes: 262145, totalBytes: 4 * 1048576}, correlate = false) {
     this.#process = process
     this.#signal = AbortSignal.any([signal, this.#lifetime.signal])
     const encoder = new TextEncoder(), decoder = new TextDecoder('utf-8', {fatal: true})
@@ -51,10 +53,33 @@ export class ACPTransport {
         offset = end
       }
     }}, {highWaterMark: 1})
-    this.stream = ndJsonStream(output, input, {maxMessageBytes: limits.frameBytes})
+    const stream = ndJsonStream(output, input, {maxMessageBytes: limits.frameBytes})
+    if (!correlate) this.stream = stream
+    else {
+      // Observe the SDK's actual envelopes, not invented IDs or another JSON
+      // parser. Only this live connection owns request-scoped interactions.
+      const writer = stream.writable.getWriter()
+      this.stream = {
+        writable: new WritableStream<AnyMessage>({write: async message => {
+          if ('method' in message && 'id' in message) {
+            if (this.#requests.size >= 32 || this.#requests.has(message.id)) throw new Error('ACP pending request allowance exceeded')
+            this.#requests.set(message.id, message.method)
+          }
+          try {await writer.write(message)} catch (error) {
+            if ('method' in message && 'id' in message) this.#requests.delete(message.id)
+            throw error
+          }
+        }, close: () => writer.close(), abort: reason => writer.abort(reason)}),
+        readable: stream.readable.pipeThrough(new TransformStream<AnyMessage, AnyMessage>({transform: (message, controller) => {
+          if (!('method' in message)) this.#requests.delete(message.id)
+          controller.enqueue(message)
+        }})),
+      }
+    }
   }
   close(): Promise<void> {
     this.#lifetime.abort()
+    this.#requests.clear()
     return this.#closing ??= (async () => {
       await this.#process.stop()
       await this.#process.done

@@ -54,7 +54,7 @@ async function fixture(t: TestContext) {
   const workspace = new Workspace(directory), store = new MemoryStore(), history = await History.open(store, () => 'acp-controlled'), state = new State(history)
   const computer = new LocalComputerResource('computer', {...environment, ACP_TEST_SECRET: 'never-inherit', NODE_OPTIONS: '--no-warnings'}, clock, undefined, undefined, join(root, 'owners'), workspace)
   const resources: ACPResource[] = []
-  const open = (owner: ComponentState = state) => {const resource = new ACPResource('acp', computer, configuration, directory, owner); resources.push(resource); return resource}
+  const open = (owner: ComponentState = state) => {const resource = new ACPResource('acp', computer, configuration, directory, owner, undefined, clock); resources.push(resource); return resource}
   const resource = open()
   t.after(async () => {for (const item of resources) await item.close(); await computer.close(); await workspace.close(); await history.close(); await rm(root, {recursive: true, force: true})})
   const trace = async () => (await readFile(join(home, 'native.log'), 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).map(line => JSON.parse(line))
@@ -90,6 +90,99 @@ test('the captured text Tool keeps its complete definition, version law and Port
   assert.equal(session.version,address({implementation:'acp-session-v1-sdk-1.7.0',resource:f.resource.identity,computer:f.computer.version}))
   assert.deepEqual(session.port,{input:true,output:true,limits:{messages:1024,bytes:12*1048576,pending:32}})
   assert.notEqual(session.version,f.resource.interactiveBinding.version)
+})
+
+test('native sign-in uses declared methods and exact pending RPC correlation without replaying a prompt',linux,async t=>{
+  const f=await fixture(t),binding=f.resource.connectedBinding,signal=new AbortController().signal
+  assert.ok('tool' in binding)
+  await writeFile(join(f.home,'require-login'),'true')
+  const channel=port(signal,event=>{
+    const value=event as {type:string;request:string;presentation:{kind:string;title:string}}
+    if(value.type==='acp.interaction') channel.send({type:'acp.interaction',request:value.request,answer:{action:'accept',
+      ...(value.presentation.kind==='form' ? {values:{method:'native-account'}} : {})}})
+  })
+  const result=await binding.tool.execute({operation:'prompt',content:'Hello after login'},{id:'login',signal,port:channel.io})
+  assert.equal(result.isError,false)
+  const trace=await f.trace()
+  assert.equal(trace.filter(item=>item.type==='new-auth-required').length,1)
+  assert.deepEqual(trace.filter(item=>item.type==='authenticate').map(item=>item.params),[{methodId:'native-account'}])
+  assert.equal(trace.filter(item=>item.type==='prompt').length,1)
+  assert.equal(trace.find(item=>item.type==='auth-foreign')?.error.code,-32602)
+  assert.equal(trace.find(item=>item.type==='auth-stale')?.error.code,-32602)
+  assert.equal(channel.events.filter(item=>(item.content as {type:string}).type==='acp.interaction').length,2)
+})
+
+test('declining initial native login keeps the account untouched and permits a later explicit attempt',linux,async t=>{
+  const f=await fixture(t),binding=f.resource.connectedBinding,signal=new AbortController().signal
+  assert.ok('tool' in binding)
+  await writeFile(join(f.home,'require-login'),'true')
+  let session:string|undefined
+  for(const action of ['decline','cancel']) {
+    const channel=port(signal,event=>{
+      const value=event as {type:string;request:string}
+      if(value.type==='acp.interaction')channel.send({type:'acp.interaction',request:value.request,answer:{action}})
+    })
+    const result=(await binding.tool.execute({operation:'inspect',...(session ? {session} : {})},{id:'login-'+action,signal,port:channel.io})).content as {session:string;status:string}
+    assert.equal(result.status,'refused');session=result.session
+    assert.equal((await f.state.get('sessions',session)).value && ((await f.state.get('sessions',session)).value as {pending:unknown}).pending,null)
+  }
+  assert.equal((await f.trace()).some(item=>['authenticate','prompt','new'].includes(item.type)),false)
+})
+
+test('terminal sign-in reuses the reviewed executable, obtains human input outside the Port and reinitializes before its one prompt',linux,async t=>{
+  const f=await fixture(t),binding=f.resource.connectedBinding,signal=new AbortController().signal
+  assert.ok('tool' in binding)
+  await writeFile(join(f.home,'require-login'),'true');await writeFile(join(f.home,'terminal-login'),'true')
+  let human:Promise<void>|undefined
+  const channel=port(signal,event=>{
+    const value=event as {type:string;request:string;presentation:{kind:string;use:string}}
+    if(value.type!=='acp.interaction')return
+    if(value.presentation.kind==='form') {channel.send({type:'acp.interaction',request:value.request,answer:{action:'accept',values:{method:'native-account'}}});return}
+    human=(async()=>{
+      const send=(command:Json)=>f.resource.terminalChannel.send({use:value.presentation.use,command},signal)
+      const control=await send({operation:'claim',client:'independent-user'}) as {token:string;sequence:number}
+      await send({operation:'write',token:control.token,sequence:control.sequence+1,chars:'controlled-authorization\r'})
+      const until=Date.now()+5000
+      for(;;) {
+        const view=await send({operation:'read'}) as {state:string;exitCode:number}
+        if(view.state==='exited'){assert.equal(view.exitCode,0);break}
+        assert.ok(Date.now()<until,'native login should exit');await delay(20)
+      }
+      channel.send({type:'acp.interaction',request:value.request,answer:{action:'accept'}})
+    })()
+    void human.catch(()=>{})
+  })
+  const outcome=await binding.tool.execute({operation:'prompt',content:'Terminal authenticated'},{id:'terminal-auth',signal,port:channel.io})
+  await human
+  assert.equal(outcome.isError,false)
+  const trace=await f.trace()
+  assert.deepEqual(trace.filter(item=>item.type==='terminal-login').map(({args,environment,tty})=>({args,environment,tty})),
+    [{args:['--native-login'],environment:'declared',tty:true}])
+  assert.equal(trace.some(item=>item.type==='authenticate'),false)
+  assert.equal(trace.filter(item=>item.type==='initialize').length,2)
+  assert.equal(trace.filter(item=>item.type==='prompt').length,1)
+  assert.equal(JSON.stringify(channel.events).includes('controlled-authorization'),false)
+  await assert.rejects(f.resource.terminalChannel.send({use:'terminal-auth',command:{operation:'read'}},signal),/no longer available/)
+})
+
+test('cancelled and prematurely confirmed sign-in terminals stop their original process and leave an explicit later attempt possible',linux,async t=>{
+  const f=await fixture(t),binding=f.resource.connectedBinding,signal=new AbortController().signal
+  assert.ok('tool' in binding)
+  await writeFile(join(f.home,'require-login'),'true');await writeFile(join(f.home,'terminal-login'),'true')
+  let session:string|undefined
+  for(const action of ['cancel','accept']) {
+    const channel=port(signal,event=>{
+      const value=event as {type:string;request:string;presentation:{kind:string}}
+      if(value.type==='acp.interaction')channel.send({type:'acp.interaction',request:value.request,answer:value.presentation.kind==='form'
+        ? {action:'accept',values:{method:'native-account'}} : {action}})
+    })
+    const result=(await binding.tool.execute({operation:'inspect',...(session ? {session} : {})},{id:'terminal-'+action,signal,port:channel.io})).content as {session:string;status:string}
+    session=result.session;assert.equal(result.status,'refused')
+    const login=await f.computer.attach('terminal-'+action+':login');await login.done
+    assert.equal(login.finished,true);assert.equal(login.cleanupFailure,undefined)
+    assert.equal(((await f.state.get('sessions',session)).value as {pending:unknown}).pending,null)
+  }
+  assert.equal((await f.trace()).some(item=>['new','prompt','authenticate'].includes(item.type)),false)
 })
 
 test('interactive ACP validates current-session forms and explicit URL consent while retaining original answers',linux,async t=>{
@@ -300,7 +393,7 @@ for (const revision of ['1','2']) test(`only exact revision-${revision} componen
   const next = new ComponentManager(state, [ACPComponent.package, HarnessComponent.package])
   await migrateComponentSelections(next, false, [], false)
   const migrated = await next.list()
-  assert.deepEqual(migrated.filter(item => item.id !== 'custom').map(item => item.selection?.package.revision), ['3', '3'])
+  assert.deepEqual(migrated.filter(item => item.id !== 'custom').map(item => item.selection?.package.revision), ['4', '4'])
   assert.equal(migrated.find(item => item.id === 'custom')?.selection?.package.revision, revision)
   assert.deepEqual(migrated.map(item => item.selection?.enabled), original.map(item => item.selection?.enabled))
   assert.deepEqual(migrated.map(item => item.selection?.dependencies), original.map(item => item.selection?.dependencies))
@@ -412,23 +505,23 @@ test('competing continuation cannot overlap the original native claim; cancellat
   assert.equal((await f.trace()).filter(event => event.type === 'cancel').length, 1)
 })
 
-for (const contract of ['text predecessor', 'session predecessor', 'interactive'] as const) test(`ACP ${contract} conversation uses actual Control, UI permission actions and retained Agents across restart`, linux, async t => {
+for (const contract of ['text predecessor', 'session predecessor', 'interactive', 'connected'] as const) test(`ACP ${contract} conversation uses actual Control, UI permission actions and retained Agents across restart`, linux, async t => {
   const f = await fixture(t), code = new JavaScript(), runs: Promise<unknown>[] = []
-  const permissions = [contract === 'text predecessor' ? 'acp.prompt' : contract === 'session predecessor' ? 'acp.session' : 'acp.interact', 'read_call', 'send_call', 'cancel_call', 'request_user_input', ...(contract === 'interactive' ? ['request_user_interaction','unpublish_ui'] : [])]
+  const permissions = [contract === 'text predecessor' ? 'acp.prompt' : contract === 'session predecessor' ? 'acp.session' : contract==='interactive' ? 'acp.interact' : 'acp.connect', 'read_call', 'send_call', 'cancel_call', 'request_user_input', ...(['interactive','connected'].includes(contract) ? ['request_user_interaction','unpublish_ui',...(contract==='connected' ? ['request_user_terminal'] : [])] : [])]
   let store = new MemoryStore(), ui!: UIHost, resource!: ACPResource
   const open = () => compose(store, machine => {
     resource = f.open({get: (collection, key) => machine.state!.get('acp-' + collection, key),
       set: (collection, key, version, value, signal) => machine.state!.set('acp-' + collection, key, version, value, signal),
       keys: (collection, ...args) => machine.state!.keys('acp-' + collection, ...args)})
     ui = new UIHost(machine, clock)
-    return [resource.binding, resource.sessionBinding, resource.interactiveBinding, ...new Communication(machine, clock, permissions).bindings, ...ui.bindings, ...instanceTools(machine, ui.instanceScope)]
+    return [resource.binding, resource.sessionBinding, resource.interactiveBinding, resource.connectedBinding, ...new Communication(machine, clock, permissions).bindings, ...ui.bindings, ...instanceTools(machine, ui.instanceScope)]
   }, 4, {clock, load: compositionLoader(new ModelCatalog([]), permissions, code)})
   let machine = await open()
   t.after(async () => {await resource.close(); await machine.close(); await Promise.allSettled(runs); await ui.close(); await code.close()})
-  const source = await readFile(new URL(contract === 'interactive' ? '../bundles/acp/conversation.md' : contract === 'session predecessor' ? './fixtures/acp-session-conversation.md' : './fixtures/acp-text-conversation.md', import.meta.url), 'utf8')
-  const bundle = packageBundle(buildComposition([{path: 'conversation.md', content: source}], 'conversation', [], contract==='interactive' ? ['acp.session',...permissions] : permissions),
+  const source = await readFile(new URL(contract === 'connected' ? '../bundles/acp/conversation.md' : contract === 'interactive' ? './fixtures/acp-interactive-conversation.md' : contract === 'session predecessor' ? './fixtures/acp-session-conversation.md' : './fixtures/acp-text-conversation.md', import.meta.url), 'utf8')
+  const bundle = packageBundle(buildComposition([{path: 'conversation.md', content: source}], 'conversation', [], ['interactive','connected'].includes(contract) ? ['acp.session',...permissions] : permissions),
     {name: 'test/acp-conversation', version: '1'}, {conversation: {title: 'Harness', description: 'Controlled ACP conversation', entry: 'conversation'}})
-  const root = await machine.prepare(bundle, permissions,contract==='interactive' ? {'acp.session':'acp.interact'} : undefined)
+  const root = await machine.prepare(bundle, permissions,['interactive','connected'].includes(contract) ? {'acp.session':contract==='interactive' ? 'acp.interact' : 'acp.connect'} : undefined)
   await machine.selectInstallation('acp-conversation', 0, root)
   const limits = {calls: 256, steps: 2048, concurrency: 4, timeout: 60000}
   let agents = new Agents(machine, {limits}, clock)

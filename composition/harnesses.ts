@@ -20,7 +20,7 @@ import {bridgeIdentity, HarnessComponent, type HarnessConfiguration} from '../co
 import {distribution} from './distribution.ts'
 import {buildFile} from './build.ts'
 
-const communication = ['read_call', 'send_call', 'cancel_call', 'request_user_input', 'request_user_interaction', 'unpublish_ui']
+const communication = ['read_call', 'send_call', 'cancel_call', 'request_user_input', 'request_user_interaction', 'request_user_terminal', 'unpublish_ui']
 type Observed = {source: ExecutableSource; runtime: RuntimeCandidate; profile: HarnessProfile; component: string; installation: string}
 type Sources = Awaited<ReturnType<typeof executableSources>>
 
@@ -129,7 +129,7 @@ export class HarnessDiscovery implements HostChannel {
       bridge: bridgeIdentity(profile), location: source instanceof HostExecutableSource ? source.endpoint : {kind: 'local'}}
     const componentWrite = await this.#components.selectionWrite(component, previous.version, {package: HarnessComponent.package.id,
       revision: HarnessComponent.package.revision, enabled: true, configuration: config, dependencies: {computer}})
-    const permissions = [component + '.interact', ...communication]
+    const permissions = [component + '.connect', ...communication]
     const permissionWrite = this.#authority.selectionWrite(ceiling.version, [...new Set([...ceiling.permissions, ...permissions])])
     const bytes = await buildFile(distribution.manifest('berry/acp-conversation@1')!, ['acp.session', ...communication], signal)
     const {memory, root} = importBundle(bytes), packaged = readPackage(memory.get(root))
@@ -137,7 +137,7 @@ export class HarnessDiscovery implements HostChannel {
       {conversation: {title: profile.title, description: profile.title + ' on ' + source.location.label + '. Uses its existing native account and workspace.', entry: 'conversation'}})
     const content = await machine.admit(bundle)
     const request = {id: installation, version: selected?.version ?? 0, root: content, permissions,
-      connections: {'acp.session': component + '.interact'}}
+      connections: {'acp.session': component + '.connect'}}
     related.push(componentWrite, permissionWrite)
     const evidence = {candidate: id, runtime: runtimeReview, configuration: config, related, request}
     if (conditions.some(condition => machine.state!.version(condition.namespace) !== condition.version))

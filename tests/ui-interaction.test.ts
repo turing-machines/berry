@@ -66,3 +66,19 @@ test('host-owned forms route one validated answer to the exact publication, incl
   const forged=await restored.machine.start('ui_action',{target:target as Json,value:answer},['submit_user_interaction'],limits())
   assert.equal((await restored.machine.run(forged)).status,'failed')
 })
+
+test('terminal presentation needs its distinct grant and retains only the reference and one completion answer',async t=>{
+  const terminal={kind:'terminal',title:'Native sign-in',message:'Continue in the existing terminal.',channel:'terminal-controlled',use:'original-call'}
+  assert.throws(()=>readInteractionRequest(terminal))
+  assert.deepEqual(readInteractionRequest(terminal,true),terminal)
+  assert.throws(()=>readInteractionAnswer(readInteractionRequest(terminal,true),{action:'accept',values:{password:'never-a-draft'}}))
+  const f=await inputFixture(new MemoryStore(),'terminal');t.after(f.close)
+  const a=await f.ask(terminal)
+  const view=readResolvedSurface(await f.ui.resource.send!({operation:'resolve',source:a.source},new AbortController().signal),a.source)
+  assert.deepEqual(view.interactionRequest,terminal)
+  const receipt=await f.act(a.source,{action:'accept'}) as {executionId:string}
+  assert.equal((await f.machine.run(receipt.executionId)).status,'completed')
+  const continuation=f.machine.executions.find(item=>item.previousExecutionId===a.id)!
+  assert.deepEqual((await f.machine.run(continuation.id)).content,{interactionResponse:{source:a.source,action:'accept'}})
+  await assert.rejects(f.ui.resource.send!({operation:'renew_actions',source:a.source,requestId:'repeat'},new AbortController().signal),/one answer/)
+})
