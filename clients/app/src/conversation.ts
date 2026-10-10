@@ -507,7 +507,10 @@ export class Conversation {
         && (!record.source || record.source.execution === executionId) && readConversationActivity(record.content)
       if (record.direction === 'input') {
         if (settings) settings = {...settings, revision: null}
-        if (!readConversationConfigure(record.content) && !readConversationRestart(record.content)) messages.push({ id: record.id, at: record.at, position, role: 'user', content: record.content })
+        const notification = record.source && record.correlation?.startsWith('observe:')
+          && record.content && typeof record.content === 'object' && 'type' in record.content
+          && ['execution.output', 'execution.completed'].includes(String(record.content.type))
+        if (!notification && !readConversationConfigure(record.content) && !readConversationRestart(record.content)) messages.push({ id: record.id, at: record.at, position, role: 'user', content: record.content })
         if (this.#saved.pending?.id === record.id) {
           this.#saved = { ...this.#saved, pending: undefined }
           void this.#save().catch(error => this.#publish({ error: errorText(error) }))
