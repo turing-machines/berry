@@ -12,7 +12,8 @@ export class MediaType {
 
   get textual(): boolean {
     return this.type === 'text' || this.subtype === 'json' || this.subtype.endsWith('+json')
-      || this.subtype === 'xml' || this.subtype.endsWith('+xml') || this.essence === 'application/yaml'
+      || this.subtype === 'xml' || this.subtype.endsWith('+xml')
+      || ['application/yaml', 'application/javascript'].includes(this.essence)
   }
 
   constructor(value: unknown, path = 'mediaType') {

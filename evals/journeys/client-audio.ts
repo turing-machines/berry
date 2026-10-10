@@ -35,7 +35,7 @@ export default async function run(session: DesktopSession, input: {diagnose?: bo
     assert.deepEqual(original, installed, 'Captured media source must match the manifest-pinned distribution: ' + path)
     production[path] = createHash('sha256').update(installed).digest('hex')
   }
-  for (const path of ['utils/webrtc.ts']) {
+  for (const path of ['adapters/webrtc/gathering.ts']) {
     const original = await readFile(join(subject, path)), installed = await readFile(join(packaged, path))
     assert.deepEqual(original, installed, 'Captured ICE source must match the pinned distribution: ' + path)
     production[path] = createHash('sha256').update(installed).digest('hex')

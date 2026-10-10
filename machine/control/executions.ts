@@ -1,3 +1,4 @@
+import {utf8Length} from '../../utils/utf8.ts'
 import { History } from '../history/history.ts'
 import { encode, immutable, type Json } from '../memory/value.ts'
 import type {PortRecord} from '../ports/port.ts'
@@ -98,7 +99,7 @@ export class Executions {
       let left = anchor, right = anchor + 1, budget = 0
       const take = async (position: number, maximumBytes: number) => {
         const content = await this.#history.value(items[position]!.record.content)
-        const size = new TextEncoder().encode(encode(content)).length
+        const size = utf8Length(encode(content))
         if (loaded.size && budget + size > maximumBytes) return false
         loaded.set(position, content); budget += size; return true
       }
@@ -113,7 +114,7 @@ export class Executions {
     let cursor = start, bytes = 0
     while (cursor < end && records.length < limit) {
       const item = items[cursor]!, content = loaded.get(cursor) ?? await this.#history.value(item.record.content)
-      const size = new TextEncoder().encode(encode(content)).length
+      const size = utf8Length(encode(content))
       // One original record is indivisible and retains its admitted allowance.
       if (records.length && bytes + size > 1_048_576) break
       records.push({...item.record, content, at: item.at, executionId: item.executionId, position: cursor})

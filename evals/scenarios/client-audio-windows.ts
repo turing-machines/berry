@@ -39,7 +39,7 @@ export default scenario({id: 'client-audio-windows', version: '5', boundary: 'de
       assert.equal(artifact.nativeImplementation, '@roamhq/wrtc@0.10.0+berry.source-tls.' + artifact.binary)
     } else assert.equal(artifact.binary, '3b907070a8cb78aaf1f7a2c5cb63332bd6a8c4fe717e3e922f81da76851721ac')
     assert.equal(Object.keys(artifact.production).length, 7)
-    assert.match(artifact.production['utils/webrtc.ts'], /^[a-f0-9]{64}$/)
+    assert.match(artifact.production['adapters/webrtc/gathering.ts'], /^[a-f0-9]{64}$/)
     if (result.externalRelay) {
       const selected = result.connected.candidates
       assert.equal(selected.local, 'relay'); assert.equal(selected.remote, 'relay')

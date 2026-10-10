@@ -1,3 +1,4 @@
+import {utf8Length} from '../../utils/utf8.ts'
 import { immutable, type Json } from '../memory/value.ts'
 import { executionPermissions, type ExecutionView } from './execution.ts'
 import type { Call, Target } from './call.ts'
@@ -27,7 +28,7 @@ export function executionObservation(execution: ExecutionView, resolve: (target:
       const result = observe(call.id)
       if (result === undefined) continue
       value = immutable(result)
-      if (new TextEncoder().encode(JSON.stringify(value)).length > 2048) throw new Error('Observation exceeds its bound')
+      if (utf8Length(JSON.stringify(value)) > 2048) throw new Error('Observation exceeds its bound')
     } catch {
       // A broken observer cannot turn absence of evidence into a healthy status,
       // leak its exception, or prevent unrelated work from making progress.

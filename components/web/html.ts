@@ -20,7 +20,6 @@ export function decodeText(response: WebResponse): string {
 }
 
 export const isHTML = (type: string): boolean => ['text/html', 'application/xhtml+xml'].includes(type)
-export const isText = (type: string): boolean => type.startsWith('text/') || /(?:\/|\+)(?:json|xml)$/.test(type)
 
 export function readableHTML(html: string, url: string): string {
   // Decode with a parser, never regex. Active content is neither executed nor

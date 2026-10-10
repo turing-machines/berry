@@ -11,6 +11,7 @@ import type {Clock} from '../../machine/control/clock.ts'
 import type {BindingContext} from '../contracts.ts'
 import {retainFile} from '../../machine/files.ts'
 import {isObject} from '../../utils/object.ts'
+import {MediaType} from '../../utils/media-type.ts'
 
 export const endpoint = 'https://api.higgsfield.ai'
 export const implementation = address([readFileSync(new URL('./media.ts', import.meta.url), 'utf8'),
@@ -166,14 +167,18 @@ export class HiggsfieldMedia extends MediaGenerationResource {
         if (url.protocol !== 'https:' || url.username || url.password || url.hash) throw new Error('Invalid output destination')
         const signal = AbortSignal.any([call.signal, AbortSignal.timeout(60000)])
         const response = await this.#send(url, {signal, redirect: 'error', credentials: 'omit'})
-        const mediaType = response.headers.get('content-type')?.split(';')[0]
+        const mediaType = response.headers.get('content-type') ?? ''
         const allowed = this.descriptor.operation === 'image-generation' ? ['image/png', 'image/jpeg', 'image/webp'] : ['video/mp4']
-        if (!response.ok || !response.body || !mediaType || !allowed.includes(mediaType)) {await response.body?.cancel(); throw new Error('Unsupported output response')}
+        let mime: MediaType
+        try {
+          mime = new MediaType(mediaType)
+          if (!response.ok || !response.body || !allowed.includes(mime.essence)) throw new Error('Unsupported output response')
+        } catch {await response.body?.cancel(); throw new Error('Unsupported output response')}
         const source = async function* () {let bytes = 0; for await (const chunk of response.body!) {
           signal.throwIfAborted(); bytes += chunk.length; if (bytes > 256 * 1024 * 1024) throw new Error('Output exceeds 256 MiB'); yield chunk
         }}
         const {file, manifest} = await retainFile(this.#storage().content.retain!.bind(this.#storage().content), source(),
-          {mediaType, filename: `higgsfield-${files.length + 1}.${mediaType === 'image/jpeg' ? 'jpg' : mediaType.split('/')[1]}`}, signal)
+          {mediaType, filename: `higgsfield-${files.length + 1}.${mime.essence === 'image/jpeg' ? 'jpg' : mime.subtype}`}, signal)
         files.push({file, bytes: manifest.bytes, mediaType, sha256: manifest.sha256})
       }
       const result: ToolResult = {isError: false, content: {files, ...(files.length === 1 ? files[0] as object : {}), model: this.descriptor.id,

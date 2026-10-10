@@ -1,3 +1,4 @@
+import {utf8Length} from '../../utils/utf8.ts'
 import { hasKeys, isObject } from '../../utils/object.ts'
 import { address, encode, immutable, type Json } from '../memory/value.ts'
 import { isReference, reference, type Reference } from '../memory/memory.ts'
@@ -158,7 +159,7 @@ export class State {
       if (names.has(name)) throw new Error('Duplicate state location in transaction')
       names.add(name)
       if (!Number.isSafeInteger(write.version) || write.version < 0) throw new Error('Invalid state version')
-      const bytes = new TextEncoder().encode(encode(write.value)).byteLength
+      const bytes = utf8Length(encode(write.value))
       if (bytes > this.maxBytes) throw new Error(`State value exceeds byte limit: received ${bytes} canonical UTF-8 JSON bytes; maximum ${this.maxBytes}. No write was accepted. Use bounded records or store large data separately and retain references.`)
       const current = this.#heads.get(name)?.version ?? 0
       if (current !== write.version) throw new Error(`State version conflict: received ${write.version}, current ${current}; read current state before writing. Versions are observed tokens, not revision counters to increment.`)

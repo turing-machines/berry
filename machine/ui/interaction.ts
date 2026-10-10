@@ -1,3 +1,4 @@
+import {utf8Length} from '../../utils/utf8.ts'
 import {jsonCodec} from '../memory/json.ts'
 import {hasKeys, isObject} from '../../utils/object.ts'
 
@@ -16,7 +17,7 @@ export type InteractionAnswer = Readonly<{action: 'accept'; values?: Readonly<Re
 
 const text = (value: unknown, maximum: number, empty = false): value is string => typeof value === 'string' && (empty || !!value.trim()) && value.length <= maximum
 const {immutable}=jsonCodec()
-const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength
+const bytes = (value: unknown) => utf8Length(JSON.stringify(value))
 const bound = (value: unknown) => value === undefined || Number.isSafeInteger(value) && Number(value) >= 0 && Number(value) <= 8192
 const fail = (): never => {throw new Error('The interaction exceeds the supported form or link contract')}
 const calendarDate = (value: string) => {

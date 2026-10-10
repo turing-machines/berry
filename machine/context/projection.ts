@@ -1,7 +1,8 @@
+import {utf8Length} from '../../utils/utf8.ts'
 import {address, encode, immutable, type Json} from '../memory/value.ts'
 import {ModelConstraintError} from '../models/constraints.ts'
 
-export const jsonBytes = (value: Json): number => new TextEncoder().encode(encode(value)).length
+export const jsonBytes = (value: Json): number => utf8Length(encode(value))
 
 // A preview is a derived view, never a substitute for accepted input. Its digest
 // identifies the source value; it does not grant a read or claim content storage.

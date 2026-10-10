@@ -1,3 +1,4 @@
+import {utf8Length} from '../../utils/utf8.ts'
 import {readFileSync} from 'node:fs'
 import {Ajv2020} from 'ajv/dist/2020.js'
 import {fullFormats} from 'ajv-formats/dist/formats.js'
@@ -20,7 +21,7 @@ export type A2UISnapshot = Readonly<{catalogId:string;surfaceId:string;sendDataM
 export type A2UICatalog = Readonly<{id:string;schema:Json;validate(snapshot:A2UISnapshot):void}>
 export const formsCatalog:A2UICatalog={id:catalogId,schema:catalog,validate:validateForms}
 const maxBytes = 262144
-const bound = (value: Json) => {if (new TextEncoder().encode(encode(value)).length > maxBytes) throw new Error('A2UI document exceeds 256 KiB')}
+const bound = (value: Json) => {if (utf8Length(encode(value)) > maxBytes) throw new Error('A2UI document exceeds 256 KiB')}
 const object = (value: Json): value is Record<string,Json> => !!value && typeof value==='object' && !Array.isArray(value)
 
 // This adapter owns protocol interpretation only. Berry owns publication,

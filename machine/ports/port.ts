@@ -1,3 +1,4 @@
+import {utf8Length} from '../../utils/utf8.ts'
 import { hasKeys, isObject } from '../../utils/object.ts'
 import { encode, immutable, type Json } from '../memory/value.ts'
 
@@ -81,7 +82,7 @@ export function appendMessage(state: PortState, definition: PortDefinition, reco
     || (replay ? replay.has(`${record.direction}/${record.id}`)
       : state.records.some(prior => prior.direction === record.direction && prior.id === record.id))) throw new Error('Invalid port record or sequence')
   validateProvenance(record)
-  const bytes = state.bytes + new TextEncoder().encode(encode({ ...record, content })).length
+  const bytes = state.bytes + utf8Length(encode({ ...record, content }))
   if (state.records.length >= definition.limits.messages || bytes > definition.limits.bytes
     || record.direction === 'input' && state.pending.length >= definition.limits.pending) throw new Error('Port allowance exceeded')
   const records = replay ? state.records as PortRecord[] : [...state.records]

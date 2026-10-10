@@ -46,7 +46,7 @@ async function setup(t: TestContext) {
     assert.equal(String(url), 'https://media.higgsfield.test/result.mp4')
     assert.equal(new Headers(init?.headers).has('authorization'), false); assert.equal(init?.redirect, 'error'); downloads++
     if (downloadLoss) {downloadLoss = false; throw Error('Lost original download')}
-    return new Response('exact-original-video', {headers: {'content-type': 'video/mp4'}})
+    return new Response('exact-original-video', {headers: {'content-type': 'Video/MP4; profile="original"'}})
   }
   const clock = new SystemClock(), stopped = new AbortController(), running = new Set<Promise<unknown>>()
   const descriptor = new HiggsfieldAPIComponent().describe().models.find(m => m.connection.endsWith('-seedance-2.5'))!
@@ -71,6 +71,7 @@ test('official Higgsfield SDK preserves one accepted intent across lost reply, r
   const result = await f.resource().recover(input, f.call())
   assert.equal(result?.isError, false, JSON.stringify({result, counts: f.counts()})); assert.equal(f.counts().received, 2); assert.equal(f.counts().polls, 1)
   const output = result!.content as any, manifest = readFile(await f.machine.value(output.file.$ref))
+  assert.equal(manifest.mediaType, 'Video/MP4; profile="original"')
   assert.equal(Buffer.concat(await Array.fromAsync(fileBytes({get: f.machine.value.bind(f.machine)}, manifest))).toString(), 'exact-original-video')
   assert.equal(output.accounting.charge, 'not reported')
   assert.equal((modelCost(f.descriptor, null) as {basis?: string}).basis, 'account-quota')

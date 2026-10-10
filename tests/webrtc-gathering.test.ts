@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {gatherIce} from '../utils/webrtc.ts'
+import {gatherIce} from '../adapters/webrtc/gathering.ts'
 
 const candidate = 'a=candidate:1 1 udp 1 192.0.2.10 50000 typ relay\r\n'
 class Peer extends EventTarget {

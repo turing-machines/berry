@@ -1,5 +1,23 @@
 # AGENTS.md
 
+Utility and representation drift audit (2026-10-10): use `utils/utf8.ts` for
+allocation-free UTF-8 length and `utils/html.ts` for JSON embedded in HTML script
+elements. Canonical JSON stays in machine/memory; UIOutbox consumes that codec
+through the public protocol, refusing sparse arrays, hidden fields and accessors
+before retention or dispatch. UI still owns its narrower depth/size allowances.
+MediaType owns MIME interpretation across HTTP, provider downloads, web reading,
+event streams and client previews. Retain original MIME parameters with original
+bytes; response owners retain their allowed formats and cancellation duties.
+Finite ICE gathering lives in adapters/webrtc/gathering.ts, shared by the two
+existing protocol owners; it is not a pure utility. No compatibility generation
+was added. The 150 focused checks, nine separate embedding/boundary checks, both
+typechecks and 512-file architecture check pass. Eight strengthened negative
+controls fail on the predecessor. Initial fixture/setup failures are retained.
+No live runtime, Cloud implementation or paid operation was exercised. The prior
+thermally cancelled full check was not replayed. Automatic historical agent and
+credential conversions remain a separate open audit gate. See the entity audit
+follow-up and artifacts/utils-drift-2026-10-10/qualification.json.
+
 Architecture refactor correction (2026-10-10): the user requires one canonical
 implementation while developing the platform from scratch. Refactor in place and
 remove superseded implementation forms; do not create v2/v3 files, parallel

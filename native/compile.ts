@@ -1,3 +1,4 @@
+import {utf8Length} from '../utils/utf8.ts'
 import {bindReferences, type SourceReference} from './references.ts'
 import {toolNames, nextNames, mapNext, mapTools} from './links.ts'
 import { resolveName } from './names.ts'
@@ -45,7 +46,7 @@ export class Compiler {
       else omitted++
     }
     for (const source of sources) {
-      bytes += new TextEncoder().encode(source.content).length
+      bytes += utf8Length(source.content)
       if (bytes > bundleLimits.bytes || this.#sources.size >= bundleLimits.values) throw new Error('Source limit exceeded')
       if (/\.(?:m?js)$/.test(source.path)) continue
       let definition: SourceDefinition
@@ -102,7 +103,7 @@ export class Compiler {
       const parts: Part[] = []
       let size = 0, fence: { character: string; length: number } | undefined
       const append = (part: Part) => {
-        size += typeof part === 'string' ? new TextEncoder().encode(part).length : part.name.length
+        size += typeof part === 'string' ? utf8Length(part) : part.name.length
         if (size > bundleLimits.bytes) throw new Error(`Expanded instructions exceed bundle byte limit: ${name}`)
         parts.push(part)
       }
@@ -190,7 +191,7 @@ export class Compiler {
             ? imported.source?.definition ?? {name: part.name, description: 'Retained content', title: undefined} : source(part.name).definition
           const text = typeof part === 'string' ? part
             : `${metadata!.name}${metadata!.title ? ` (${metadata!.title})` : ''} — ${metadata!.description.replace(/\s+/g, ' ')} (reference: ${imported?.ref ?? addresses.get(part.name)!})`
-          size += new TextEncoder().encode(text).length
+          size += utf8Length(text)
           if (size > bundleLimits.bytes) throw new Error(`Expanded instructions exceed bundle byte limit: ${name}`)
           return text
         }).join('')

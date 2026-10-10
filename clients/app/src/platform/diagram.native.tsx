@@ -7,7 +7,7 @@ import {Button} from '../components/button.tsx'
 import {setStringAsync} from './clipboard.ts'
 import {Dialog} from './dialog'
 import {randomUUID} from 'expo-crypto'
-import {scriptValue} from './native-document.ts'
+import {scriptValue} from '../../../../utils/html.ts'
 
 function Preview({source, dismiss}: {source: string; dismiss?: () => void}) {
   const {scheme, color} = useTheme(), [html, setHTML] = useState(''), [height, setHeight] = useState(280), [error, setError] = useState('')

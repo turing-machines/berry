@@ -1,3 +1,4 @@
+import {utf8Length} from '../utils/utf8.ts'
 import {Resource, type ResourceInterface} from './resource.ts'
 import {address, immutable, type Json} from './memory/value.ts'
 import type {Binding} from './control/step.ts'
@@ -54,7 +55,7 @@ const querySchema: Schema = {type: 'object', properties: {version,
 
 export function validatePassage(input: unknown): asserts input is Passage {
   validateValue(input, passageSchema)
-  const value = input as Passage, bytes = new TextEncoder().encode(value.text).byteLength
+  const value = input as Passage, bytes = utf8Length(value.text)
   if (!value.id.trim() || value.id.length > 256) throw new Error('Passage ID must be nonempty within 256 characters')
   if (!value.text.trim() || !value.text.isWellFormed() || bytes > retrievalLimits.passageBytes) throw new Error('Passage text must be nonempty well-formed Unicode within the UTF-8 byte bound; segment the source explicitly')
   if (value.origin !== undefined && value.origin.length > 1024) throw new Error('Passage origin must be within 1024 characters')

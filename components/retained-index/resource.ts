@@ -1,3 +1,4 @@
+import {utf8Length} from '../../utils/utf8.ts'
 import {RetrievalResource, RetrievalRefusal, validateCorpusUpdate, validatePassage, validateRetrievalSpace, validateRetrievalVector, retrievalLimits,
   type CorpusUpdate, type CorpusView, type CorpusPage, type CorpusPageRequest, type Passage, type RetrievalQuery, type RetrievalResult, type RetrievalSpace} from '../../machine/retrieval.ts'
 import {address, immutable, type Json} from '../../machine/memory/value.ts'
@@ -14,7 +15,7 @@ type Snapshot = Readonly<{format: 'berry.retained-index/2'; scope: string; space
 type VectorRecord = Readonly<{format: 'berry.retained-vector/1'; contentHash: string; space: RetrievalSpace; purpose: 'document'; vector: readonly number[]}>
 type Row = {passage: Passage; source: Reference; vector?: readonly number[]; vectorRef?: Reference}
 type Loaded = {view: CorpusView; rows: Row[]; predecessor: boolean}
-const bytes = (text: string) => new TextEncoder().encode(text).byteLength
+const bytes = (text: string) => utf8Length(text)
 
 // One State head selects retained sources and vector records. No mutable index,
 // background derivation, source authority or second acceptance mechanism exists.

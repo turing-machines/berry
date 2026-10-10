@@ -1,3 +1,4 @@
+import {utf8Length} from '../../utils/utf8.ts'
 import {address, encode, type Json} from '../memory/value.ts'
 import { exceededConstraints } from './constraints.ts'
 
@@ -7,7 +8,7 @@ import { exceededConstraints } from './constraints.ts'
 export const textInputPolicy = Object.freeze({unit: 'utf8_bytes', representation: 'prepared_json', estimated: true, bytes_per_token: 2})
 export const textInputCapacity = (contextLength: number, outputTokens = 0) => Math.max(0, contextLength - outputTokens) * textInputPolicy.bytes_per_token
 export function inputLimit(value: Json, contextLength: number, outputTokens = 0, scope = 'request') {
-  const bytes = new TextEncoder().encode(encode(value)).length
+  const bytes = utf8Length(encode(value))
   const maximum = textInputCapacity(contextLength, outputTokens)
   const constraints = exceededConstraints([{name: 'context', scope, unit: 'utf8_bytes',
     value: bytes, maximum, estimated: true}])
@@ -20,12 +21,12 @@ function largestFields(value: Json) {
   const fields: {path: string; bytes: number}[] = []
   const size = (value: Json, path: string, depth: number): number => {
     let bytes: number
-    if (value === null || typeof value !== 'object') bytes = new TextEncoder().encode(encode(value)).length
+    if (value === null || typeof value !== 'object') bytes = utf8Length(encode(value))
     else {
       const entries = Object.entries(value)
       bytes = 2 + Math.max(0, entries.length - 1)
       for (const [key, item] of entries) {
-        if (!Array.isArray(value)) bytes += new TextEncoder().encode(encode(key)).length + 1
+        if (!Array.isArray(value)) bytes += utf8Length(encode(key)) + 1
         bytes += size(item, `${path}/${key.replaceAll('~', '~0').replaceAll('/', '~1')}`, depth + 1)
       }
     }

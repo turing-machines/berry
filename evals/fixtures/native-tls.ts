@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import {createRequire} from 'node:module'
 import {resolve} from 'node:path'
-import {gatherIce} from '../../utils/webrtc.ts'
+import {gatherIce} from '../../adapters/webrtc/gathering.ts'
 
 const input = JSON.parse(readFileSync(0, 'utf8')) as {
   sdk: string; binary: string; sha256: string; iceServers: RTCIceServer[]

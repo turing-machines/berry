@@ -1,3 +1,4 @@
+import {utf8Length} from '../../utils/utf8.ts'
 import type {Tool} from '../control/tool.ts'
 import {validateValue} from '../control/tool-definition.ts'
 import {immutable, type Json} from '../memory/value.ts'
@@ -35,7 +36,7 @@ export function prepareEmbeddingInput(input: EmbeddingInput, spec: EmbeddingSpec
     : !spec.purposes.includes(input.purpose) ? 'This resource does not support the requested input purpose.'
     : !input.texts.length || input.texts.length > spec.max_inputs ? 'The batch is empty or exceeds max_inputs. Partition it explicitly in the composition.'
     : input.texts.some(text => !text.length) ? 'Every embedding input must be nonempty.'
-    : new TextEncoder().encode(input.texts.join('')).byteLength > spec.max_input_bytes ? 'The batch exceeds max_input_bytes. Segment it explicitly; input is never truncated.' : undefined
+    : utf8Length(input.texts.join('')) > spec.max_input_bytes ? 'The batch exceeds max_input_bytes. Segment it explicitly; input is never truncated.' : undefined
   if (problem) throw new ModelConstraintError({error: {type: 'embedding_constraints', message: problem + ' No model request was dispatched.',
     expected: spec, observed: {space: input.space, purpose: input.purpose, inputs: input.texts.length}}})
   return immutable(input)

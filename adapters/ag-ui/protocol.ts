@@ -1,3 +1,4 @@
+import {utf8Length} from '../../utils/utf8.ts'
 import {RunAgentInputSchema, EventSchema} from '@ag-ui/core/schemas'
 import {immutable,encode,type Json} from '../../machine/memory/value.ts'
 import {isObject} from '../../utils/object.ts'
@@ -6,7 +7,7 @@ import {isObject} from '../../utils/object.ts'
 // context and tool declarations are data; none become machine authority.
 export function runInput(value:Json) {
   const held=immutable(value)
-  if(new TextEncoder().encode(encode(held)).length>1048576)throw Error('AG-UI input exceeds 1 MiB')
+  if(utf8Length(encode(held))>1048576)throw Error('AG-UI input exceeds 1 MiB')
   const parsed=RunAgentInputSchema.safeParse(held)
   if(!parsed.success)throw Error('Invalid AG-UI RunAgentInput: '+parsed.error.message.slice(0,2048))
   if(!isObject(held) || Object.keys(held).some(key=>!['threadId','runId','protocolVersion','parentRunId','state','messages','tools','context','forwardedProps','resume'].includes(key)))throw Error('Unknown AG-UI input field')
@@ -20,7 +21,7 @@ export function runInput(value:Json) {
 export function event(value:Json):Json {
   const checked=EventSchema.safeParse(value)
   if(!checked.success)throw Error('Invalid AG-UI output: '+checked.error.message.slice(0,1024))
-  if(new TextEncoder().encode(encode(value)).length>1048576)throw Error('AG-UI event exceeds 1 MiB')
+  if(utf8Length(encode(value))>1048576)throw Error('AG-UI event exceeds 1 MiB')
   return immutable(value)
 }
 export function textEvents(id:string,content:Json):Json[] {

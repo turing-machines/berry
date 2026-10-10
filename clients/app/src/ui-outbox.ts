@@ -1,6 +1,8 @@
+import {utf8Length} from '../../../utils/utf8.ts'
 import type { Json } from '../../../machine/memory/value.ts'
 import { readSurface, type SurfaceReference } from '../../../machine/ui/content.ts'
 import { hasKeys, isObject } from '../../../utils/object.ts'
+import {immutable} from '../../../server/protocol.ts'
 
 export type UIReceipt = {interactionId: string; executionId: string} | {refused: string}
 export type UIRequest = {requestId: string; action: string; input: Json; receipt?: UIReceipt}
@@ -10,24 +12,28 @@ export interface UIStorage {
 }
 export type UIScope = {machineId: string; generation: number; source: SurfaceReference}
 const requestId = (value: unknown): value is string => typeof value === 'string' && /^[a-zA-Z0-9._:-]{1,128}$/.test(value)
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+const same = (a: unknown, b: unknown) => JSON.stringify(immutable(a)) === JSON.stringify(immutable(b))
 function receipt(value: unknown): UIReceipt {
   if (isObject(value) && (hasKeys(value, ['refused']) && typeof value.refused === 'string'
     || hasKeys(value, ['interactionId', 'executionId']) && typeof value.interactionId === 'string' && typeof value.executionId === 'string')) return value as UIReceipt
   throw new Error('Invalid UI acknowledgement; keep the pending request')
 }
-function input(value: unknown, depth = 0): Json {
-  if (depth > 64) throw new Error('UI input is too deeply nested')
-  if (value === null || typeof value === 'string' || typeof value === 'boolean' || typeof value === 'number' && Number.isFinite(value)) return value
-  if (Array.isArray(value)) return value.map(item => input(item, depth + 1))
-  if (isObject(value) && Object.getPrototypeOf(value) === Object.prototype) return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => [key, input(item, depth + 1)]))
-  throw new Error('UI input must be JSON')
+function input(value: unknown): Json {
+  const held = immutable(value) as Json
+  // JSON shape and snapshots belong to the shared codec. This owner only
+  // narrows the nesting allowance for its UI command profile.
+  const bound = (item: Json, depth: number): void => {
+    if (depth > 64) throw new Error('UI input is too deeply nested')
+    if (item !== null && typeof item === 'object') for (const child of Object.values(item)) bound(child, depth + 1)
+  }
+  bound(held, 0)
+  return held
 }
 function request(value: unknown): UIRequest {
   if (!isObject(value) || !hasKeys(value, ['requestId', 'action', 'input', ...(value.receipt === undefined ? [] : ['receipt'])])
     || !requestId(value.requestId) || typeof value.action !== 'string' || !/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(value.action)) throw new Error('Invalid saved UI request')
   const held = input(value.input)
-  if (new TextEncoder().encode(JSON.stringify(held)).length > 65536) throw new Error('UI input exceeds 64 KiB')
+  if (utf8Length(JSON.stringify(held)) > 65536) throw new Error('UI input exceeds 64 KiB')
   return {requestId: value.requestId, action: value.action, input: held, ...(value.receipt === undefined ? {} : {receipt: receipt(value.receipt)})}
 }
 
@@ -51,7 +57,7 @@ export class UIOutbox {
       const items = data.map(request)
       if (new Set(items.map(item => item.requestId)).size !== items.length) throw new Error('Duplicate saved UI request')
       const next = update(items), encoded = JSON.stringify(next)
-      if (next.length > 128 || new TextEncoder().encode(encoded).length > 1048576) throw new Error('UI outbox capacity reached; inspect pending results first')
+      if (next.length > 128 || utf8Length(encoded) > 1048576) throw new Error('UI outbox capacity reached; inspect pending results first')
       return encoded
     })
     return JSON.parse(saved) as UIRequest[]
@@ -104,8 +110,7 @@ export class UIOutbox {
       || value.operation === 'write_draft' && hasKeys(value, ['operation', 'name', 'version', 'value']) && typeof value.name === 'string' && Number.isSafeInteger(value.version)
       || value.operation === 'interactions' && hasKeys(value, ['operation', 'after']) && typeof value.after === 'string'
       || value.operation === 'inspect_interaction' && hasKeys(value, ['operation', 'interactionId']) && typeof value.interactionId === 'string') {
-      const command = input(value) as Record<string, Json>
-      if (value.operation === 'inspect_interaction') command.operation = 'inspect'
+      const command = {...input(value) as Record<string, Json>, ...(value.operation === 'inspect_interaction' ? {operation: 'inspect'} : {})}
       return input(await this.#send({...command, ...this.#scope}))
     }
     if (value.operation === 'pending' && hasKeys(value, ['operation'])) return this.list()
