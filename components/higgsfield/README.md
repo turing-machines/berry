@@ -41,6 +41,32 @@ was last observed queued. See
 `artifacts/higgsfield-more-tools-2026-10-10/qualification.json`; these observations
 do not qualify full-tool stability, all provider models or the user's desktop.
 
+The explicitly authorized follow-up completed its restart and sealed History
+checks. The original outpaint file decoded at 3168×1344; the original SAM 3 GLB
+passed Khronos glTF Validator with zero errors and warnings. Its first bounded
+curl read stopped early; a range read finished that same file, without another
+generation. The initial partial-file validation failure remains retained. Two
+new GPT Image 2.5 Flare batch images decoded and survived restart for an observed
+one-credit debit. Reframe quotes with duration `3.041667` failed both with and
+without media, while both corresponding four-second quotes passed. The published
+schema accepts fractional seconds; Berry does not silently round that input.
+The second Marketplace word-reel render again reported `invalid_output_duration`.
+The original video analysis remained queued after more than forty minutes.
+
+The first audio batch lost its reply after dispatch; subsequent reads and image
+downloads still worked. Its outcome remains unknown: no matching jobs or debit
+were observed, but those reads do not prove nonacceptance. A distinct audio batch
+with new text subsequently passed all 27 probes, including two retained/decoded
+24-kHz stereo WAVs (3.03025 and 4.8 seconds), a 0.7-credit debit and inert restart.
+No uncertain batch was resubmitted. The failed 60-probe follow-up and the passing
+audio diagnostic are retained separately under
+`artifacts/higgsfield-more-tools-2026-10-10/{retry,audio-recovery}/qualification.json`.
+Neither success erases the original failure or establishes its transport cause.
+The evaluation's optional `observeHTTP` records bounded response evidence for
+up to eight selected Tool names; it records no request headers, request bodies or
+OAuth traffic and changes no production resource contract. An aborted SSE tail
+after a consumed reply is recorded separately from the completed Tool outcome.
+
 The vendor-specific component is implemented in [`component.ts`](component.ts).
 It owns the provider endpoint, issuer, scopes, package configuration and presentation.
 It reuses the shared MCP/OAuth implementation and pinned official MCP SDK without

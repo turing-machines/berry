@@ -17,12 +17,63 @@ import {isObject} from '../../utils/object.ts'
 // Finite operator-selected provider probes. The files are an evaluation handoff,
 // not a product queue. Every operation uses ordinary preparation and Control.
 type Probe = {id: string; tool: 'higgsfield.mcp' | 'download_file' | 'exec'; input: Json; expect?: 'refused'}
-export default scenario({id: 'higgsfield-tools', version: '3', boundary: 'api', modelMode: 'none',
+export default scenario({id: 'higgsfield-tools', version: '4', boundary: 'api', modelMode: 'none',
   description: 'Selected real Higgsfield tools through an isolated machine, with original results, retained media and inert restart.',
   timeoutMs: 3600000, evidenceBytes: 536870912,
   async run(context) {
     const signal = context.signal
     await delay(20000, undefined, {signal})
+    // Optional wire evidence for selected probes in this isolated worker only.
+    // Never record request headers, credentials, OAuth traffic or request bodies.
+    const observed = context.input.observeHTTP ?? []
+    assert.ok(Array.isArray(observed) && observed.length <= 8 && observed.every(name => typeof name === 'string'))
+    if (observed.length) {
+      const send = globalThis.fetch
+      let sequence = 0
+      const pending: Promise<void>[] = []
+      context.collect('http-observations', async () => {await Promise.all(pending)})
+      context.defer('restore-fetch-observer', async () => {globalThis.fetch = send})
+      globalThis.fetch = async (url, init) => {
+        let tool: string | undefined
+        if (init?.method === 'POST' && typeof init.body === 'string') {
+          try {
+            const message = JSON.parse(init.body)
+            if (message.method === 'tools/call' && observed.includes(message.params?.name)) tool = message.params.name
+          } catch { /* Other protocols and non-JSON bodies are not observed. */ }
+        }
+        if (!tool) return send(url, init)
+        const name = 'http/' + sequence++, started = Date.now()
+        let response: Response
+        try {response = await send(url, init)}
+        catch (error) {
+          await context.evidence.json(name, {tool, started, error: error instanceof Error ? error.name : 'unknown'})
+          throw error
+        }
+        const reader = response.clone().body?.getReader()
+        const observation = (async () => {
+          const chunks: Uint8Array[] = []
+          let bytes = 0, complete = false, failure: string | undefined
+          try {
+            if (reader) for (;;) {
+              const next = await reader.read()
+              if (next.done) {complete = true; break}
+              bytes += next.value.byteLength
+              if (bytes > 65536) break
+              chunks.push(next.value)
+            }
+          } catch (error) {failure = error instanceof Error ? error.name : 'unknown'}
+          finally {
+            if (reader && !complete) void reader.cancel().catch(() => {})
+            reader?.releaseLock()
+          }
+          await context.evidence.json(name, {tool, started, status: response.status, complete,
+            ...(failure ? {failure} : {}), body: Buffer.concat(chunks).toString('utf8')})
+        })()
+        pending.push(observation)
+        void observation.catch(() => {}) // The collector retains any observation failure.
+        return response
+      }
+    }
     const assembly = join(context.directory, 'assembly.yaml'), authorization = 'trial-higgsfield-tools'
     const tools: Probe['tool'][] = ['higgsfield.mcp', 'download_file', ...(context.input.localUpload === true ? ['exec' as const] : [])]
     await writeFile(assembly, JSON.stringify({entry: null, permissions: tools,
