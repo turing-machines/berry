@@ -118,7 +118,7 @@ type Attachment = {
   retainedBindings: Map<string, Binding>
   harnesses?: HarnessDiscovery
   audio?: AudioAttachments
-  secrets: Secrets; manager: ComponentManager; channels: HostChannel[]; owners: {close(): Promise<void>}[];
+  secrets: Secrets; manager: ComponentManager; channels: HostChannel[];
   authority: MachinePermissions; permissions: PermissionSelection;
   providers: readonly ModelProvider[]; unavailable: string[];
   catalog?: ModelCatalog
@@ -126,12 +126,74 @@ type Attachment = {
   observations(signal: AbortSignal, details?: boolean): Promise<readonly ComponentObservation[]>
   refreshResources(id: string, signal: AbortSignal): Promise<void>
   activate(ids: readonly string[], signal: AbortSignal): Promise<void>
-  activating?: Promise<void>
   administration?: readonly HostChannel[]
   models(): readonly ModelOperationResource[]
   services?: Services
   scope: ComponentScope
   views: InstalledComponentView[]
+}
+
+// One machine attachment owns construction, publication and joined release.
+// A withdrawn attachment remains owned until cleanup is confirmed; an uncertain
+// cleanup cannot become a successful release or authorize a replacement.
+class ComponentAttachment {
+  readonly #lifetime = new AbortController()
+  readonly #owners: (() => Promise<void>)[] = []
+  #opening: Promise<readonly Binding[]> | undefined
+  #activating: Promise<void> = Promise.resolve()
+  #closing: Promise<void> | undefined
+  #value: Attachment | undefined
+  #status: 'binding' | 'ready' | 'closing' | 'closed' | 'unknown' = 'binding'
+
+  get signal(): AbortSignal {return this.#lifetime.signal}
+  get status() {return this.#status}
+  get current(): Attachment | undefined {return this.#status === 'ready' ? this.#value : undefined}
+  get scope(): ComponentScope | undefined {return this.#value?.scope}
+  own(owner: {close(): Promise<void>}): void {
+    if (this.#status === 'closed' || this.#status === 'unknown') throw new Error('Machine attachment is closed')
+    this.#owners.push(owner.close.bind(owner))
+  }
+  capture(value: Attachment): void {
+    if (this.#value) throw new Error('Machine contributions are already captured')
+    this.#value = value
+  }
+  open(build: () => Promise<readonly Binding[]>): Promise<readonly Binding[]> {
+    if (this.#opening) throw new Error('Machine attachment is already binding')
+    this.#opening = Promise.resolve().then(build)
+    return this.#opening.then(bindings => {
+      this.signal.throwIfAborted()
+      if (!this.#value) throw new Error('Machine contributions were not captured')
+      this.#status = 'ready'
+      return bindings
+    }).catch(async error => {
+      try {await this.close()}
+      catch (cleanup) {throw new AggregateError([error, cleanup], 'Component bootstrap failed and cleanup is unconfirmed')}
+      throw error
+    })
+  }
+  activate(ids: readonly string[], signal: AbortSignal): Promise<void> {
+    if (!this.current) return Promise.reject(new Error('Machine components are unavailable'))
+    const selected = Object.freeze([...ids]), lifetime = AbortSignal.any([signal, this.signal])
+    return this.#activating = this.#activating.catch(() => {}).then(() => {
+      lifetime.throwIfAborted()
+      if (!this.current) throw new Error('Machine components are unavailable')
+      return this.current.activate(selected, lifetime)
+    })
+  }
+  close(): Promise<void> {
+    if (this.#closing) return this.#closing
+    this.#status = 'closing'
+    this.#lifetime.abort(new Error('Machine components are closing'))
+    return this.#closing = Promise.resolve().then(async () => {
+      // Join raw construction, not its public failure/cleanup continuation.
+      await this.#opening?.catch(() => {})
+      await this.#activating.catch(() => {})
+      const errors: unknown[] = []
+      for (const close of [...this.#owners].reverse()) try {await close()} catch (error) {errors.push(error)}
+      this.#status = errors.length ? 'unknown' : 'closed'
+      if (errors.length) throw new AggregateError(errors, 'Machine attachment cleanup is unconfirmed')
+    })
+  }
 }
 
 // Host assembly connects machine modules and installed capabilities. It never
@@ -145,7 +207,7 @@ export class HostComponents implements MachineComponents {
   readonly #extensions: readonly ComponentRegistration[]
   readonly #profiles: readonly ComponentProfile[]
   readonly #shared = new Map<HostChannel, BorrowedChannel>()
-  readonly #attachments = new Map<Machine, Attachment>()
+  readonly #attachments = new Map<Machine, ComponentAttachment>()
   #registered: readonly ComponentRegistration[] = []
   #packages: readonly ComponentPackage[] = []
   #host: ComponentScope | undefined
@@ -159,7 +221,7 @@ export class HostComponents implements MachineComponents {
 
   constructor(options?: HostOptions, renderers: readonly UIRenderer[] = [htmlRenderer, a2uiRenderer, mcpAppRenderer, jsonRenderer],
     configuration: HostConfiguration = {packages: defaultConfiguration.packages}, registrations: readonly ComponentRegistration[] = [], profiles: readonly ComponentProfile[] = distribution.profiles, types: readonly ComponentType[] = []) {
-    this.#configuration = configuration
+    this.#configuration = immutable(configuration)
     this.#options = options; this.#renderers = renderers
     this.#access = readConnectionAccess(options?.access ?? {})
     this.#extensions = Object.freeze([...registrations])
@@ -240,13 +302,29 @@ export class HostComponents implements MachineComponents {
   }
 
   async bind(machine: Machine, grants: readonly string[], configured: ConfiguredExecutions, configuration = this.#configuration): Promise<readonly Binding[]> {
-    const wants = (names: readonly string[]) => configuration.capabilities === undefined || names.some(name => configuration.capabilities!.includes(name))
-    const connectionScopes = (id: string) => this.#scoped(id).filter(([name]) => wants([name]))
-    await this.open()
+    grants = immutable(grants)
+    configuration = immutable(configuration)
     if (this.#closing) throw new Error('Host components are closing')
     if (this.#attachments.has(machine)) throw new Error('Machine components are already bound')
+    const attachment = new ComponentAttachment()
+    this.#attachments.set(machine, attachment)
+    try {return await attachment.open(async () => {
+      await this.open()
+      return this.#bind(attachment, machine, grants, configured, configuration)
+    })}
+    catch (error) {
+      if (attachment.status === 'closed' && this.#attachments.get(machine) === attachment) this.#attachments.delete(machine)
+      throw error
+    }
+  }
+
+  async #bind(attachment: ComponentAttachment, machine: Machine, grants: readonly string[], configured: ConfiguredExecutions, configuration: HostConfiguration): Promise<readonly Binding[]> {
+    const wants = (names: readonly string[]) => configuration.capabilities === undefined || names.some(name => configuration.capabilities!.includes(name))
+    const connectionScopes = (id: string) => this.#scoped(id).filter(([name]) => wants([name]))
+    attachment.signal.throwIfAborted()
     const authority = new MachinePermissions(machine.state!)
     const permissions = await authority.initialize(grants)
+    attachment.signal.throwIfAborted()
     grants = permissions.permissions
     const manager = await new ComponentManager(machine.state!, this.#packages).open()
     const initialization = await machine.state!.get('machine.configuration', 'components')
@@ -270,11 +348,15 @@ export class HostComponents implements MachineComponents {
         ...(request.trusted === undefined ? {} : {trusted: request.trusted})}}]
     }))
     const secrets = await Secrets.open(machine.state!, this.#context?.state ?? machine.id)
+    attachment.own(secrets)
+    attachment.signal.throwIfAborted()
     let account: Awaited<ReturnType<typeof openCloudAccount>> | undefined
     let accountFailure: string | undefined
     try {account = await openCloudAccount(machine, secrets, manager, this.#clock, authority, this.#options?.hostedAccount,
       this.#options?.accountModelsAvailable)}
     catch (error) {accountFailure = error instanceof Error ? error.message : 'Account access could not be opened'}
+    if (account) attachment.own(account)
+    attachment.signal.throwIfAborted()
     let plan = await manager.plan()
     const observations: ComponentObservation[] = [...plan].map(([id, entry]) => ({id, revision: entry.record.selection?.package.revision ?? null,
       appliedVersion: entry.record.version, status: entry.available ? 'pending' : 'unavailable', ...(entry.reason ? {reason: entry.reason} : {})}))
@@ -284,15 +366,16 @@ export class HostComponents implements MachineComponents {
       observation.status = 'failed'; observation.reason = error instanceof Error ? error.message : 'Component activation failed'
     }
     const instances = new Map<string, Component<ComponentContribution>>()
-    const modules: ComponentModule[] = [], implementations = new Map<string, ComponentConstructor>()
-    const attachments: {close(): Promise<void>}[] = account ? [account] : []
+    const implementations = new Map<string, ComponentConstructor>()
     const scope = new ComponentScope([])
-    try {
+    {
       for (const [id, entry] of plan) if (entry.available && entry.record.selection?.package.execution === 'host-module-v1') {
         const module = new ComponentModule(new ComponentAccess(machine, this.#clock, id, grants).content, entry.record)
-        modules.push(module)
-        try {implementations.set(id, await module.open(new AbortController().signal))} catch (error) {failed(id, error)}
+        attachment.own(module)
+        try {implementations.set(id, await module.open(attachment.signal))} catch (error) {failed(id, error)}
+        attachment.signal.throwIfAborted()
       }
+      attachment.own(scope)
       const storage = (id: string) => plan.get(id)?.record.selection?.package.contracts?.includes('secret-store-v1') === true
       const construct = async (stores: boolean) => {
         for (const [id, entry] of plan) if (entry.available && (implementations.has(id) || this.#types.some(type => type.package.id === entry.record.selection?.package.id)) && storage(id) === stores) {
@@ -306,6 +389,7 @@ export class HostComponents implements MachineComponents {
       const driverNames = new Set(['http']), providerNames = new Set<string>(account ? [account.id] : []), bindingNames = new Set(internalNames), environmentNames = new Set<string>()
       const activated = new Set<string>()
       const activate = async (registration: ComponentRegistration, live = false) => {
+        attachment.signal.throwIfAborted()
         if (activated.has(registration.component.id) || !available(registration.component.id)) return
         activated.add(registration.component.id)
         const owner = instances.has(registration.component.id) ? scope : this.#host!
@@ -315,15 +399,17 @@ export class HostComponents implements MachineComponents {
           if (!instances.has(registration.component.id) && plan.get(registration.component.id)?.record.selection?.configuration !== undefined)
             throw new Error('A shared host contribution has no installation configuration contract')
           const supplied = await owner.activate(registration.component)
+          attachment.signal.throwIfAborted()
           const bind = supplied.bind
-          const attachment = await bind?.call(supplied, new ComponentAccess(machine, this.#clock, registration.component.id, grants))
-          const close = attachment?.close?.bind(attachment)
+          const boundInstance = await bind?.call(supplied, new ComponentAccess(machine, this.#clock, registration.component.id, grants))
+          const close = boundInstance?.close?.bind(boundInstance)
           if (close) {
             let closing: Promise<void> | undefined
             release = () => closing ??= Promise.resolve().then(close)
-            attachments.push({close: release})
+            attachment.own({close: release})
           }
-          const bound = attachment?.value
+          attachment.signal.throwIfAborted()
+          const bound = boundInstance?.value
           const contributedScope = supplied.scope, boundScope = bound?.scope, suppliedSecrets = supplied.secrets
           const suppliedRefresh = supplied.refreshResources, boundRefresh = bound?.refreshResources
           const suppliedObserve = supplied.observe, boundObserve = bound?.observe
@@ -440,11 +526,11 @@ export class HostComponents implements MachineComponents {
           .filter((value): value is ResourceObservation => !!value)
       }
       const held: Attachment = {secrets, manager, authority, permissions, scope, retainedBindings: new Map(),
-        channels: [new MachineConfiguration(machine, manager, this.#clock, configuration.limits)], views: [], owners: [...modules, secrets, scope, ...attachments], providers: contributions.flatMap(({value}) => value.providers ?? []),
+        channels: [new MachineConfiguration(machine, manager, this.#clock, configuration.limits)], views: [], providers: contributions.flatMap(({value}) => value.providers ?? []),
         unavailable: [], environment: new Map(contributions.flatMap(({value}) => Object.entries(value.environment ?? {}))),
         activate: async (ids, signal) => {
           signal.throwIfAborted()
-          if (this.#closing || this.#attachments.get(machine) !== held || !machine.available) throw new Error('Machine components are closing')
+          if (this.#closing || this.#attachments.get(machine) !== attachment || !machine.available) throw new Error('Machine components are closing')
           const current = await authority.read(), next = await manager.plan()
           if (held.permissions.permissions.some(id => !current.permissions.includes(id)))
             throw new Error('Host permissions changed; reopen before applying this selection')
@@ -469,7 +555,7 @@ export class HostComponents implements MachineComponents {
             observations.push({id, revision: entry.record.selection!.package.revision,
               appliedVersion: entry.record.version, status: 'pending'})
           }
-          const before = contributions.length, releases = attachments.length
+          const before = contributions.length
           let published = false
           try {
             for (const id of fresh) await this.#construct(id, plan, instances, machine, grants, implementations, secrets, account?.accountConnection.bind(account))
@@ -482,7 +568,7 @@ export class HostComponents implements MachineComponents {
             const channels = added.flatMap(item => [...item.value.channels ?? [], ...item.attached?.value.channels ?? []])
             for (const channel of channels) await channel.open?.()
             signal.throwIfAborted()
-            if (this.#closing || this.#attachments.get(machine) !== held || !machine.available) throw new Error('Machine components are closing')
+            if (this.#closing || this.#attachments.get(machine) !== attachment || !machine.available) throw new Error('Machine components are closing')
             machine.supply(added.flatMap(item => [...item.value.bindings ?? [], ...item.attached?.value.bindings ?? [], ...item.scoped]))
             published = true
             held.channels.push(...channels)
@@ -515,7 +601,7 @@ export class HostComponents implements MachineComponents {
               if (errors.length > 1) throw new AggregateError(errors, 'Live component admission failed and cleanup is unconfirmed')
             }
             throw error
-          } finally {held.owners.push(...attachments.slice(releases))}
+          }
         },
         models: () => Object.freeze([...contributions.flatMap(item => item.models), ...[...packages]
           .filter(([id]) => observations.find(item => item.id === id)?.status === 'ready')
@@ -552,7 +638,7 @@ export class HostComponents implements MachineComponents {
             return {...publicObservation, resourceError: error instanceof Error ? error.message : 'Supplied resources could not be described'}
           }
         }))}
-      this.#attachments.set(machine, held)
+      attachment.capture(held)
       if (account) {held.providers = [...held.providers, account]; held.channels.push(account)}
       else {
         const read = async () => ({contract: 'berry-cloud-account-v1', phase: 'unavailable', message: accountFailure ?? 'Account unavailable', busy: false})
@@ -579,7 +665,7 @@ export class HostComponents implements MachineComponents {
         const key = address(targetOf(binding))
         if (expectedUI.has(key)) held.retainedBindings.set(key, binding)
       }
-      held.owners.push(ui)
+      attachment.own(ui)
       // The live UI owner publishes its current catalog, including operations
       // introduced after this machine's retained initialization. Availability
       // grants nothing; explicit permission review still owns new access.
@@ -592,7 +678,7 @@ export class HostComponents implements MachineComponents {
         hosting = new Hosting(machine, this.#clock,
           [new HttpServiceDriver(machine, this.#clock), ...drivers], grants, ui?.instanceScope,
           owner => available(owner.id) && plan.get(owner.id)?.record.version === owner.version)
-        held.owners.push(hosting)
+        attachment.own(hosting)
         held.services = hosting.services
         // The installed owner publishes its current catalog. A retained initial
         // capability list must not hide new operations from explicit permission
@@ -607,7 +693,7 @@ export class HostComponents implements MachineComponents {
       }
       if (wants(communicationNames)) {
         const communication = new Communication(machine, this.#clock, grants, configured)
-        held.owners.push(communication.observations)
+        attachment.own(communication.observations)
         for (const [key, binding] of await retainDelegatedBindings(machine, grants, values => communication.delegated(values)))
           held.retainedBindings.set(key, binding)
         bindings.push(...communication.bindings); held.channels.push(communication.resource)
@@ -647,7 +733,7 @@ export class HostComponents implements MachineComponents {
         packages.set(id, new PackageComponent(new ComponentAccess(machine, this.#clock, id, grants), entry.record, this.#profiles, uses => secrets.scoped(uses), this.#clock, hosting?.services))
       }
       const packageScope = new ComponentScope([...packages.values()])
-      held.owners.push(packageScope)
+      attachment.own(packageScope)
       for (const [id, component] of packages) {
         const entry = plan.get(id)!
         if (!entry.available || !entry.record.selection?.package.release || entry.record.selection.package.execution) continue
@@ -680,15 +766,8 @@ export class HostComponents implements MachineComponents {
         if (declaration) held.unavailable.push(...componentCapabilities(declaration, id))
       }
       if (!drivers.some(driver => driver.definition?.name === 'start_service')) held.unavailable.push('start_service')
+      attachment.signal.throwIfAborted()
       return bindings
-    } catch (error) {
-      if (this.#attachments.has(machine)) await this.release(machine)
-      else {
-        const failures: unknown[] = []
-        for (const owner of [...modules, secrets, scope, ...attachments].reverse()) try {await owner.close()} catch (failure) {failures.push(failure)}
-        if (failures.length) throw new AggregateError([error, ...failures], 'Component bootstrap failed and cleanup is unconfirmed')
-      }
-      throw error
     }
   }
 
@@ -697,25 +776,30 @@ export class HostComponents implements MachineComponents {
     // in assembly preparation, never against an empty distribution catalog.
     if (entry !== undefined && entry !== 'text-report' && !this.#registered.some(item => item.steps?.includes(entry))) throw new Error('Assembly entry must name an installation or configured step')
   }
-  activeProviders(machine: Machine) {return this.#attachments.get(machine)!.providers}
-  admittedModels(machine: Machine) {return this.#attachments.get(machine)!.models()}
-  audioAttachments(machine: Machine) {return this.#attachments.get(machine)!.audio}
-  observeModels(machine: Machine, catalog: ModelCatalog): void {
-    const held = this.#attachments.get(machine)
+  #attached(machine: Machine): Attachment {
+    const held = this.#attachments.get(machine)?.current
     if (!held || this.#closing) throw new Error('Machine components are unavailable')
+    return held
+  }
+  activeProviders(machine: Machine) {return this.#attached(machine).providers}
+  admittedModels(machine: Machine) {return this.#attached(machine).models()}
+  audioAttachments(machine: Machine) {return this.#attached(machine).audio}
+  observeModels(machine: Machine, catalog: ModelCatalog): void {
+    const held = this.#attached(machine)
     if (held.catalog) throw new Error('The admitted model catalog is already attached')
     held.catalog = catalog
   }
-  unavailable(machine: Machine) {return this.#attachments.get(machine)!.unavailable}
-  environment(machine: Machine) {return this.#attachments.get(machine)!.environment}
-  permissions(machine: Machine) {return this.#attachments.get(machine)!.permissions.permissions}
+  unavailable(machine: Machine) {return this.#attached(machine).unavailable}
+  environment(machine: Machine) {return this.#attached(machine).environment}
+  permissions(machine: Machine) {return this.#attached(machine).permissions.permissions}
   activate(machine: Machine, ids: readonly string[], signal: AbortSignal): Promise<void> {
-    const held = this.#attachments.get(machine)!
-    return held.activating = (held.activating ?? Promise.resolve()).catch(() => {}).then(() => held.activate(ids, signal))
+    const held = this.#attachments.get(machine)
+    if (!held || this.#closing) return Promise.reject(new Error('Machine components are unavailable'))
+    return held.activate(ids, signal)
   }
   bindingsFor(machine: Machine, bindings: readonly Binding[], expected: readonly Target[]): readonly Binding[] {
     const targets = new Map(expected.map(target => [target.id, target]))
-    const retained = this.#attachments.get(machine)!.retainedBindings
+    const retained = this.#attached(machine).retainedBindings
     return bindings.map(binding => {
       const target = targets.get(binding.id)
       return target ? retained.get(address(target)) ?? binding : binding
@@ -724,20 +808,16 @@ export class HostComponents implements MachineComponents {
   async release(machine: Machine): Promise<void> {
     const held = this.#attachments.get(machine)
     if (!held) return
-    this.#attachments.delete(machine)
-    await held.activating?.catch(() => {})
-    const errors: unknown[] = []
-    for (const owner of [...held.owners].reverse()) try {await owner.close()} catch (error) {errors.push(error)}
-    if (errors.length) throw new AggregateError(errors, 'Machine attachment cleanup is unconfirmed')
+    await held.close()
+    if (this.#attachments.get(machine) === held) this.#attachments.delete(machine)
   }
   channels(machine: Machine): readonly HostChannel[] {
-    const held = this.#attachments.get(machine)
-    if (!held || this.#closing) throw new Error('Machine components are unavailable')
+    const held = this.#attached(machine)
     if (this.#options && !this.#options.sandbox && !this.#options.hostedAccount && !held.channels.some(channel => channel.name === 'harnesses')) {
       const discovery = new HarnessDiscovery(machine, held.manager, held.authority, this.#clock, this.#workspace!.root, this.#context!.environment,
         undefined, (ids, signal) => this.activate(machine, ids, signal))
       held.harnesses = discovery
-      held.channels.push(discovery); held.owners.push(discovery)
+      held.channels.push(discovery); this.#attachments.get(machine)!.own(discovery)
     }
     held.administration ??= [new ComponentAdministration(held.manager, machine, this.#clock, this.#profiles, held.authority, () => held.permissions, async (signal, refresh) => {
       signal.throwIfAborted()
@@ -747,8 +827,9 @@ export class HostComponents implements MachineComponents {
     return [...held.administration, ...held.channels]
   }
   async inspect(signal = new AbortController().signal) {
-    return {host: [...this.#host?.inspect() ?? [], ...[...this.#attachments.values()].flatMap(held => held.scope.inspect())].filter(item => item.status !== 'configured'),
-      machines: await Promise.all([...this.#attachments].map(async ([machine, held]) => ({machine: machine.id, installations: await held.observations(signal)})))}
+    return {host: [...this.#host?.inspect() ?? [], ...[...this.#attachments.values()].flatMap(held => held.scope?.inspect() ?? [])].filter(item => item.status !== 'configured'),
+      machines: await Promise.all([...this.#attachments].map(async ([machine, held]) => ({machine: machine.id, status: held.status,
+        installations: await held.current?.observations(signal) ?? []})))}
   }
   close(): Promise<void> {
     return this.#closing ??= (async () => {

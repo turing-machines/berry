@@ -75,7 +75,7 @@ export class Services {
   #opening: Promise<void> | undefined
   #tail: Promise<unknown> = Promise.resolve()
   #queued = 0
-  #closed = false
+  #closing: Promise<void> | undefined
   #fault: string | undefined
 
   get error(): string | undefined { return this.#fault }
@@ -263,27 +263,33 @@ export class Services {
   async io(id: string): Promise<Readonly<{ io: ServiceIO; signal: AbortSignal }>> {
     await this.open()
     const record = this.#records.find(item => item.id === id), live = this.#live.get(id)
-    if (this.#closed || this.#fault || record?.desired !== 'running' || record.status !== 'running'
+    if (this.#closing || this.#fault || record?.desired !== 'running' || record.status !== 'running'
       || !live?.handle.io || live.lifetime.signal.aborted) throw new ServiceRefusal('Service IO is unavailable')
     return { io: live.handle.io, signal: live.lifetime.signal }
   }
 
-  async close(): Promise<void> {
-    if (this.#closed) return
-    this.#closed = true
-    await this.#tail.catch(() => {})
-    const owned = new Map(this.#live)
-    const results = await Promise.allSettled([...owned].map(async ([id, live]) => {
-      live.lifetime.abort()
-      await live.handle.close()
-      this.#live.delete(id)
-    }))
-    // Physical cleanup always runs, even if durable storage became unavailable.
-    for (const record of this.#records) if (!this.#live.has(record.id) && record.status === 'running') {
-      await this.#save({ ...record, ...this.#result(owned.get(record.id)?.handle), status: owned.get(record.id)?.ended ?? 'stopped' })
-    }
-    const failed = results.find(result => result.status === 'rejected')
-    if (failed?.status === 'rejected') throw failed.reason
+  close(): Promise<void> {
+    return this.#closing ??= Promise.resolve().then(async () => {
+      await this.#tail.catch(() => {})
+      const owned = new Map(this.#live), failures = new Map<string, unknown>()
+      await Promise.all([...owned].map(async ([id, live]) => {
+        live.lifetime.abort()
+        try {await live.handle.close(); this.#live.delete(id)} catch (error) {failures.set(id, error)}
+      }))
+      // Physical cleanup always runs, even when storage is unavailable. Failed
+      // release remains unknown in the same intent record, never a new registry.
+      const errors: unknown[] = [...failures.values()]
+      for (const record of this.#records) {
+        const live = owned.get(record.id), failure = failures.get(record.id)
+        if (!live) continue
+        try {
+          if (failures.has(record.id)) await this.#save({...record, ...this.#result(live.handle), status: 'unknown',
+            reason: failure instanceof Error ? failure.message : 'Service termination is unconfirmed'})
+          else if (record.status === 'running') await this.#save({...record, ...this.#result(live.handle), status: live.ended ?? 'stopped'})
+        } catch (error) {errors.push(error)}
+      }
+      if (errors.length) throw new AggregateError(errors, 'Service cleanup is unconfirmed')
+    })
   }
 
   async #start(record: Service, driver: ServiceDriver, recovery = false): Promise<Service> {
@@ -299,7 +305,7 @@ export class Services {
         const live = this.#live.get(record.id)
         const status = error === undefined ? 'completed' : error instanceof ServiceUncertain ? 'unknown' : 'failed'
         if (live) live.ended = status
-        if (this.#closed) return
+        if (this.#closing) return
         void this.#serialize(async () => {
           const current = this.#records.find(item => item.id === record.id)!
           if (current.desired !== 'running') return
@@ -337,7 +343,7 @@ export class Services {
   }
 
   #serialize<T>(operation: () => Promise<T>): Promise<T> {
-    if (this.#closed || this.#fault || this.#queued >= 64) return Promise.reject(new Error('Service admission is unavailable'))
+    if (this.#closing || this.#fault || this.#queued >= 64) return Promise.reject(new Error('Service admission is unavailable'))
     this.#queued++
     const result = this.#tail.then(operation)
     this.#tail = result.finally(() => { this.#queued-- }).catch(() => {})

@@ -1,39 +1,48 @@
-import {Component} from '../../machine/component.ts'
+import {Component, type ComponentContext} from '../../machine/component.ts'
 import {ProcessServiceDriver} from './service.ts'
 import type {ComponentContribution, BindingContext} from '../contracts.ts'
 import type {ComponentHost} from '../host.ts'
 import type {ComponentRecord} from '../../machine/components.ts'
 import {LocalComputerResource} from './resource.ts'
-import {DockerSandboxComponent} from '../sandbox/component.ts'
+import {DockerSandboxResource} from '../sandbox/resource.ts'
 import {sandboxConfiguration} from '../sandbox/contract.ts'
 import {isObject} from '../../utils/object.ts'
-import {address} from '../../machine/memory/value.ts'
+import {address, immutable} from '../../machine/memory/value.ts'
 
 export const computerNames = ['exec', 'write_stdin', 'create_directory', 'delete_path', 'list_directory', 'read_text_file', 'read_media_file', 'write_file', 'edit_file', 'import_directory', 'export_directory']
 
 export class LocalComputerComponent extends Component<ComponentContribution> {
   static readonly package = {secretUses: ['process'], id: 'computer', revision: '2', optionalDependencies: ['docker-process-sandbox-v1'],
     presentation: {name: 'Berry Local Computer', description: 'Local command execution, persistent terminals and workspace access.', publisher: 'Berry', version: '2', family: 'computer'}, dependencies: [], capabilities: computerNames}
-  readonly resource: LocalComputerResource | undefined
   readonly #host: ComponentHost
+  readonly #sandbox: Component<ComponentContribution> | undefined
+  readonly #requiredSandbox: ReturnType<typeof sandboxConfiguration> | undefined
+  #resource: LocalComputerResource | undefined
   constructor(host: ComponentHost, installation: ComponentRecord, dependencies: ReadonlyMap<string, Component<ComponentContribution>> = new Map()) {
     super(installation.id, [...dependencies.values()])
-    const sandbox = dependencies.get('docker-process-sandbox-v1')
-    if (sandbox && !(sandbox instanceof DockerSandboxComponent)) throw new Error('Local Computer requires the Docker durable-owner sandbox contract; remote providers supply their own Computer/service driver')
-    const boundary = (sandbox as DockerSandboxComponent | undefined)?.resource
-    if (host.sandbox && (!boundary || address(boundary.configuration) !== address(sandboxConfiguration(host.sandbox))))
-      throw new Error('Local Computer must retain the sandbox constraints required by its host')
+    this.#sandbox = dependencies.get('docker-process-sandbox-v1')
+    this.#requiredSandbox = host.sandbox ? sandboxConfiguration(host.sandbox) : undefined
     const configuration = installation.selection?.configuration ?? {}
     if (!isObject(configuration) || Object.keys(configuration).length) throw new Error('Computer has no mutable installation settings; execution constraints belong to the host')
-    this.#host = host
-    this.resource = host.state ? new LocalComputerResource(installation.id, host.environment, host.clock, host.secrets, boundary, host.state + '.processes', host.workspace) : undefined
+    this.#host = {...host, environment: immutable(host.environment),
+      ...(host.permissions === undefined ? {} : {permissions: immutable(host.permissions)})}
   }
-  async start(): Promise<ComponentContribution> {
-    const resource = this.resource, {workspace, access, clock, permissions} = this.#host
+  async start(context: ComponentContext): Promise<ComponentContribution> {
+    const {workspace, access, clock, permissions, state, environment, secrets} = this.#host
+    let boundary: DockerSandboxResource | undefined
+    if (this.#sandbox) {
+      const resources = (context.get(this.#sandbox).resources ?? []).filter((resource): resource is DockerSandboxResource => resource instanceof DockerSandboxResource)
+      if (resources.length !== 1 || resources[0]!.component !== this.#sandbox.id)
+        throw new Error('Docker sandbox dependency must supply exactly one owned sandbox resource: ' + this.#sandbox.id)
+      boundary = resources[0]
+    }
+    if (this.#requiredSandbox && (!boundary || address(boundary.configuration) !== address(this.#requiredSandbox)))
+      throw new Error('Local Computer must retain the sandbox constraints required by its host')
+    const resource = this.#resource = state ? new LocalComputerResource(this.id, environment, clock, secrets, boundary, state + '.processes', workspace) : undefined
     if (!resource) return {bindings: []}
     return {resources: [resource], environment: workspace ? {'host.platform': resource.platform, 'host.runtime': resource.runtime, 'composition.workspace': workspace.root} : {},
       drivers: workspace && access ? [new ProcessServiceDriver(access.content, clock, workspace, resource, permissions)] : [],
       bindings: resource.bindings, bind: ({content}: BindingContext) => ({value: resource.bind(content)})}
   }
-  override async close(): Promise<void> {await this.resource?.close()}
+  override async close(): Promise<void> {await this.#resource?.close()}
 }

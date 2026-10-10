@@ -14,6 +14,7 @@ import {SystemClock} from '../../adapters/clock/system.ts'
 import {ModelCatalog} from '../../machine/models/catalog.ts'
 import {retainFile, fileBytes, readFile as manifest} from '../../machine/files.ts'
 import {LocalComputerComponent} from '../../components/computer/component.ts'
+import {computerResource} from '../../components/computer/contract.ts'
 import {FFmpegComponent} from '../../components/ffmpeg/component.ts'
 import {ComponentScope} from '../../machine/component.ts'
 import type {Binding} from '../../machine/control/step.ts'
@@ -32,8 +33,9 @@ export async function videoStudioProcessing(directory: string, ffmpeg: string, f
   const scope = new ComponentScope([processing])
   await scope.open()
   const contribution = scope.get(processing)
+  const executor = computerResource(scope, computer)
   const commands = async (args: string[]) => {
-    const child = await computer.resource!.start({command: ffmpeg, args: ['-hide_banner', '-loglevel', 'error', '-nostdin', '-n', ...args],
+    const child = await executor.start({command: ffmpeg, args: ['-hide_banner', '-loglevel', 'error', '-nostdin', '-n', ...args],
       cwd: directory, timeout: 90000, bytes: 65536, inheritEnvironment: []})
     await child.done
     const observation = await child.read()
@@ -70,7 +72,7 @@ export async function videoStudioProcessing(directory: string, ffmpeg: string, f
     // Tree termination must retain host authority even when a child receives no
     // SystemRoot, or supplies its own unrelated value.
     if (process.platform === 'win32') for (const root of [undefined, 'C:\\not-a-host-root']) {
-      const child = await computer.resource!.start({command: root ? join(environment.SystemRoot!, 'System32', 'cmd.exe') : process.execPath,
+      const child = await executor.start({command: root ? join(environment.SystemRoot!, 'System32', 'cmd.exe') : process.execPath,
         args: root ? ['/d', '/c', 'echo %SystemRoot%&set /p hold='] : ['-e', 'process.stdout.write(JSON.stringify({root:process.env.SystemRoot??null}));process.stdin.resume()'],
         cwd: directory, timeout: 15000, bytes: 4096, inheritEnvironment: []}, root ? [{name: 'SystemRoot', value: root}] : [])
       try {

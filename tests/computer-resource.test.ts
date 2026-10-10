@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {Resource} from '../machine/resource.ts'
 import {ProcessResource} from '../machine/computer.ts'
+import {TestComponent} from './fixtures/component.ts'
 import {Component, ComponentScope} from '../machine/component.ts'
 import {LocalComputerResource} from '../components/computer/resource.ts'
 import {LocalComputerComponent} from '../components/computer/component.ts'
@@ -67,16 +68,21 @@ test('sandbox normalization preserves accepted identity and the computer host ce
   const configuration = {memoryMB: 512, cpus: 1, pids: 64, temporaryMB: 64, fileMB: 64, processes: 4, image}
   const sandbox = new DockerSandboxComponent({environment: {}, workspace: {root: directory}},
     {id: 'sandbox', version: 1, selection: {package: DockerSandboxComponent.package, enabled: true, dependencies: {}, configuration: {image}}})
-  const dependencies = new Map([['docker-process-sandbox-v1', sandbox]])
+  const supplier = new TestComponent('sandbox', [], () => ({value: {resources: [sandbox.resource]}}))
+  const dependencies = new Map([['docker-process-sandbox-v1', supplier]])
   const resource = sandbox.resource
   assert.deepEqual(resource.configuration, configuration)
   assert.equal(resource.identity, address({component: 'sandbox', configuration, workspace: directory, environment: {}}))
   assert.equal(resource.version, address({implementation: 'docker-sandbox-v2', resource: resource.identity}))
   const installed = {id: 'computer', version: 0, selection: null}
-  for (const required of [{image}, configuration])
-    assert.doesNotThrow(() => new LocalComputerComponent({environment: {}, clock, sandbox: required}, installed, dependencies))
-  assert.throws(() => new LocalComputerComponent({environment: {}, clock, sandbox: {...configuration, processes: 1}}, installed, dependencies), /retain the sandbox constraints/)
-  assert.throws(() => new LocalComputerComponent({environment: {}, clock, sandbox: {image}}, installed), /retain the sandbox constraints/)
+  const activate = async (required: typeof configuration | {image: string}, selected = dependencies) => {
+    const scope = new ComponentScope([new LocalComputerComponent({environment: {}, clock, sandbox: required}, installed, selected)])
+    t.after(() => scope.close())
+    await scope.open()
+  }
+  for (const required of [{image}, configuration]) await activate(required)
+  await assert.rejects(activate({...configuration, processes: 1}), /retain the sandbox constraints/)
+  await assert.rejects(activate({image}, new Map()), /retain the sandbox constraints/)
 })
 
 test('computer resources pin the supplying installation, execution environment, workspace and durable owner scope', async t => {
@@ -118,11 +124,11 @@ test('a component publishes its actual computer and closing it releases commands
   const directory = await mkdtemp(join(tmpdir(), 'berry-computer-component-')), workspace = new Workspace(directory)
   const component = new LocalComputerComponent({workspace, state: join(directory, 'state'), environment, clock},
     {id: 'local', version: 1, selection: {package: LocalComputerComponent.package, enabled: true, dependencies: {}, configuration: {}}})
-  const scope = new ComponentScope([component]), resource = component.resource!
+  const scope = new ComponentScope([component])
   t.after(async () => {await scope.close(); await workspace.close(); await rm(directory, {recursive: true, force: true})})
   await scope.open()
-  const contribution = scope.get(component)
-  assert.deepEqual(contribution.resources, [resource])
+  const contribution = scope.get(component), resource = contribution.resources![0] as LocalComputerResource
+  assert.ok(resource instanceof LocalComputerResource)
   const binding = contribution.bindings!.find(binding => binding.id === 'exec')!
   assert.ok('tool' in binding)
   const tool = binding.tool

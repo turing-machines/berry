@@ -20,8 +20,9 @@ export default async function run(session: DesktopSession, options: {observe?: (
     }
     const initial = await session.api.resource('components', session.signal) as ComponentSnapshot
     const previous = initial.selections.find(item => item.id === 'mcp')!
-    assert.equal(previous.selection!.package.revision, '2')
-    const selected = {package: 'mcp', revision: '3', enabled: true, configuration: {servers: [{id: 'resource', transport: 'http',
+    const descriptor = previous.selection!.package
+    assert.equal(descriptor.id, 'mcp')
+    const selected = {package: descriptor.id, revision: descriptor.revision, enabled: true, configuration: {servers: [{id: 'resource', transport: 'http',
       url: peer.origin + '/mcp', tools: [], authorization: {secret: 'RESOURCE_OAUTH', issuer: peer.origin, scopes: ['read']}}]}}
     await session.api.resource('components', session.signal, {id: 'mcp', version: previous.version, selection: selected})
     await session.close(); await session.launch(); await session.attachLocal()

@@ -14,6 +14,8 @@ import {Processes} from '../components/computer/processes.ts'
 import {Workspace} from '../adapters/workspace/workspace.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {SecretVault} from './fixtures/secrets.ts'
+import {ComponentScope} from '../machine/component.ts'
+import {TestComponent} from './fixtures/component.ts'
 import {LocalComputerComponent} from '../components/computer/component.ts'
 import {address} from '../machine/memory/value.ts'
 import {realpath} from 'node:fs/promises'
@@ -36,12 +38,18 @@ test('sandbox identity and host admission share normalization without changing a
   assert.equal(boundary.resource.identity, identity)
   assert.equal(boundary.resource.version, address({implementation: 'docker-sandbox-v2', resource: identity}))
   const installation = {id: 'computer', version: 1, selection: {package: LocalComputerComponent.package, enabled: true, dependencies: {}, configuration: {}}}
-  const dependencies = new Map([['docker-process-sandbox-v1', boundary]])
-  assert.doesNotThrow(() => new LocalComputerComponent(host, installation, dependencies))
-  assert.throws(() => new LocalComputerComponent({...host, sandbox: {...input, pids: 32}}, installation, dependencies), /must retain/)
+  const supplier = new TestComponent('sandbox', [], () => ({value: {resources: [boundary.resource]}}))
+  const dependencies = new Map([['docker-process-sandbox-v1', supplier]])
+  const activate = async (selected: ConstructorParameters<typeof LocalComputerComponent>[0]) => {
+    const scope = new ComponentScope([new LocalComputerComponent(selected, installation, dependencies)])
+    t.after(() => scope.close())
+    await scope.open()
+  }
+  await activate(host)
+  await assert.rejects(activate({...host, sandbox: {...input, pids: 32}}), /must retain/)
   input.cpus = 1
   assert.equal(boundary.resource.configuration.cpus, 0.5, 'The accepted boundary does not alias caller-owned settings')
-  assert.throws(() => new LocalComputerComponent(host, installation, dependencies), /must retain/)
+  await assert.rejects(activate(host), /must retain/)
 })
 
 // Explicit local infrastructure witness, never downloads images or changes an

@@ -12,9 +12,11 @@ export class Host {
   readonly closed: Promise<void>
   readonly #machine: Machine
   readonly #resources: () => readonly HostChannel[]
-  readonly #listeners = new Set<Pick<Server, 'closed' | 'close'>>()
+  readonly #channels = new Map<HostChannel, {open: HostChannel['open']; close: HostChannel['close']}>()
+  readonly #listeners = new Map<Pick<Server, 'closed' | 'close'>, Server['close']>()
   readonly #unwatch: () => void
   readonly #settle: (error?: unknown) => void
+  #opening: Promise<string> | undefined
   #running: Promise<void> | undefined
   #ready = false
   #closing: Promise<void> | undefined
@@ -27,8 +29,14 @@ export class Host {
       ...(configuration.entrySelection ? {entrySelection: configuration.entrySelection} : {}),
       ...(configuration.startup ? {startup: configuration.startup} : {}),
       ...(configuration.executionId ? { executionId: configuration.executionId } : {}) }, clock)
-    const source = typeof resources === 'function' ? resources : () => resources, channel = agUI(machine, agents)
-    this.#resources = () => [...source(), channel]
+    const supplied = typeof resources === 'function' ? resources : [...resources]
+    const channel = agUI(machine, agents)
+    this.#resources = () => {
+      const current = [...(typeof supplied === 'function' ? supplied() : supplied), channel]
+      for (const resource of current) if (!this.#channels.has(resource)) this.#channels.set(resource,
+        {open: resource.open?.bind(resource), close: resource.close?.bind(resource)})
+      return current
+    }
     this.server = new Server(machine, agents, { token: configuration.token, limits: configuration.limits,
       ...(configuration.bind === undefined ? {} : {bind: configuration.bind}),
       ...(configuration.clientOrigin ? { clientOrigin: configuration.clientOrigin } : {}) }, clock, this.#resources,
@@ -43,16 +51,25 @@ export class Host {
 
   attach(listener: Pick<Server, 'closed' | 'close'>): void {
     if (this.#stopping) throw new Error('Host is closing')
-    this.#listeners.add(listener)
+    if (this.#listeners.has(listener)) return
+    this.#listeners.set(listener, listener.close.bind(listener))
     void listener.closed.then(() => { this.#listeners.delete(listener) }, error => this.#fail(error))
   }
 
-  async listen(port = 0): Promise<string> {
-    for (const resource of this.#resources()) await resource.open?.()
-    const url = await this.server.listen(port)
-    this.#ready = true
-    this.#drive()
-    return url
+  listen(port = 0): Promise<string> {
+    if (this.#opening || this.#stopping) return Promise.reject(new Error('Host is already opening or closing; cannot listen'))
+    return this.#opening = Promise.resolve().then(async () => {
+      for (const resource of this.#resources()) {
+        if (this.#stopping) throw new Error('Host is closing')
+        await this.#channels.get(resource)!.open?.()
+      }
+      if (this.#stopping) throw new Error('Host is closing')
+      const url = await this.server.listen(port)
+      if (this.#stopping) throw new Error('Host is closing')
+      this.#ready = true
+      this.#drive()
+      return url
+    })
   }
 
   #drive(): void {
@@ -81,10 +98,14 @@ export class Host {
     this.#stopping = true
     this.#unwatch()
     this.#closing = (async () => {
-      const stopped = await Promise.allSettled([...this.#listeners].map(listener => listener.close()))
+      await this.#opening?.catch(() => {})
+      const stopped = await Promise.allSettled([...this.#listeners.values()].map(close => close()))
       for (const result of stopped) if (result.status === 'rejected') this.#fault ??= result.reason
-      for (const resource of [...this.#resources()].reverse()) {
-        try { await resource.close?.() } catch (error) { this.#fault ??= error }
+      // Current discovery may omit previously opened channels. It cannot replace
+      // their original cleanup authority; newly supplied channels are owned too.
+      try {this.#resources()} catch (error) {this.#fault ??= error}
+      for (const {close} of [...this.#channels.values()].reverse()) {
+        try { await close?.() } catch (error) { this.#fault ??= error }
       }
       try { await this.#machine.close() } catch (error) { this.#fault ??= error }
       await this.#running

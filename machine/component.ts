@@ -17,60 +17,115 @@ export abstract class Component<T> {
 }
 
 type Status = 'configured' | 'opening' | 'ready' | 'failed' | 'closing' | 'closed' | 'unknown'
-type CapturedComponent = Readonly<{key: Component<unknown>; id: string; dependencies: readonly Component<unknown>[]; start: Component<unknown>['start']; close: Component<unknown>['close']}>
 
-// One scope owns one dependency closure. Construction happens once in dependency
-// order; cleanup happens once in reverse order, including after partial failure.
-// Closing cannot recreate a failed component or retry an uncertain external effect.
-export class ComponentScope {
-  readonly #order: CapturedComponent[] = []
-  readonly #values = new Map<Component<unknown>, unknown>()
-  readonly #pending = new Map<Component<unknown>, Promise<unknown>>()
-  readonly #started = new Set<Component<unknown>>()
-  readonly #status = new Map<Component<unknown>, Status>()
+// The captured use owns one component's activation and joined release. Its
+// identity and callbacks cannot change after admission; a rejected or uncertain
+// use cannot publish a late value, restart, or report a second successful close.
+class ComponentActivation {
+  readonly id: string
+  readonly dependencies: readonly Component<unknown>[]
+  readonly #start: Component<unknown>['start']
+  readonly #close: Component<unknown>['close']
   readonly #lifetime = new AbortController()
-  readonly #cleanupErrors: unknown[] = []
+  #status: Status = 'configured'
+  #value: unknown
+  #started = false
+  #opening: Promise<unknown> | undefined
+  #activation: Promise<unknown> | undefined
+  #closing: Promise<void> | undefined
+
+  constructor(component: Component<unknown>, id: string) {
+    this.id = id; this.dependencies = Object.freeze([...component.dependencies])
+    this.#start = component.start.bind(component); this.#close = component.close.bind(component)
+  }
+  get status(): Status {return this.#status}
+  get value(): unknown {
+    if (this.#status !== 'ready') throw new Error('Component is unavailable: ' + this.id)
+    return this.#value
+  }
+  activate(context: () => Promise<ComponentContext>, signal: AbortSignal): Promise<unknown> {
+    if (this.#closing) return Promise.reject(new Error('Component is unavailable: ' + this.id))
+    if (this.#activation) return this.#activation
+    const lifetime = AbortSignal.any([signal, this.#lifetime.signal])
+    this.#status = 'opening'
+    this.#opening = Promise.resolve().then(async () => {
+      lifetime.throwIfAborted()
+      const dependencies = await context()
+      lifetime.throwIfAborted()
+      this.#started = true
+      return this.#start(dependencies, lifetime)
+    })
+    return this.#activation = this.#opening.then(value => {
+      lifetime.throwIfAborted()
+      this.#value = value; this.#status = 'ready'
+      return value
+    }).catch(async error => {
+      try {await this.close(true)}
+      catch (cleanup) {throw new AggregateError([error, cleanup], 'Component initialization and cleanup failed')}
+      throw error
+    })
+  }
+  async settle(): Promise<void> {await this.#activation?.catch(() => {})}
+  close(rejected = false): Promise<void> {
+    if (this.#closing) return this.#closing
+    this.#status = 'closing'; this.#value = undefined
+    this.#lifetime.abort(new Error('Component is unavailable: ' + this.id))
+    return this.#closing = Promise.resolve().then(async () => {
+      // Construction may still return an allocation after withdrawal. Join its
+      // raw result, never the public continuation that itself joins this close.
+      await this.#opening?.catch(() => {})
+      try {
+        if (this.#started) await this.#close()
+        this.#status = rejected ? 'failed' : 'closed'
+      } catch (error) {this.#status = 'unknown'; throw error}
+    })
+  }
+}
+
+// One scope owns one dependency closure. Each captured activation owns its
+// lifetime; this graph orders construction and reverse cleanup of those uses.
+export class ComponentScope {
+  readonly #entries = new Map<Component<unknown>, ComponentActivation>()
+  readonly #lifetime = new AbortController()
   #opening: Promise<void> | undefined
   #closing: Promise<void> | undefined
 
   constructor(roots: readonly Component<unknown>[]) {this.add(roots)}
 
-  // Extend the same owner after bootstrap storage has made consumer settings
-  // available. Existing objects keep their captured lifecycle and identity.
+  // Admit the complete extension atomically. Existing objects retain their
+  // original identity, factory and dependency edges even if the source mutates.
   add(roots: readonly Component<unknown>[]): void {
     if (this.#lifetime.signal.aborted) throw new Error('Component scope is closing')
-    const names = new Map(this.#order.map(item => [item.id, item.key])), visiting = new Set<Component<unknown>>(), order: CapturedComponent[] = []
-    const visit = (item: Component<unknown>) => {
-      if (!item.id.trim() || typeof item.start !== 'function' || typeof item.close !== 'function') throw new Error('Invalid component declaration')
-      if (names.has(item.id) && names.get(item.id) !== item) throw new Error('Duplicate component identity: ' + item.id)
-      if (visiting.has(item)) throw new Error('Cyclic component dependency: ' + item.id)
-      if (names.has(item.id)) return
-      names.set(item.id, item)
-      visiting.add(item)
-      const dependencies = Object.freeze([...item.dependencies])
-      for (const dependency of dependencies) visit(dependency)
-      visiting.delete(item)
-      order.push({key: item, id: item.id, dependencies, start: item.start.bind(item), close: item.close.bind(item)})
-      this.#status.set(item, 'configured')
+    const names = new Set([...this.#entries.values()].map(item => item.id))
+    const visiting = new Set<Component<unknown>>(), entries = new Map<Component<unknown>, ComponentActivation>()
+    const visit = (component: Component<unknown>) => {
+      if (visiting.has(component)) throw new Error('Cyclic component dependency: ' + component.id)
+      if (this.#entries.has(component) || entries.has(component)) return
+      const id = component.id
+      if (typeof id !== 'string' || !id.trim() || typeof component.start !== 'function' || typeof component.close !== 'function')
+        throw new Error('Invalid component declaration')
+      if (names.has(id)) throw new Error('Duplicate component identity: ' + id)
+      names.add(id); visiting.add(component)
+      const entry = new ComponentActivation(component, id)
+      for (const dependency of entry.dependencies) visit(dependency)
+      visiting.delete(component); entries.set(component, entry)
     }
     for (const root of roots) visit(root)
-    this.#order.push(...order)
+    for (const [component, entry] of entries) this.#entries.set(component, entry)
   }
 
   open(): Promise<void> {
     if (this.#closing) return Promise.reject(new Error('Component scope is closing'))
     return this.#opening ??= (async () => {
       try {
-        for (const item of this.#order) {
+        for (const component of this.#entries.keys()) {
           this.#lifetime.signal.throwIfAborted()
-          await this.activate(item.key)
+          await this.activate(component)
         }
         this.#lifetime.signal.throwIfAborted()
       } catch (error) {
-        // Failed construction ends this scope's lifetime too. Join every
-        // admitted opening before releasing dependencies or reporting failure.
         this.#lifetime.abort()
-        await Promise.allSettled(this.#pending.values())
+        await Promise.all([...this.#entries.values()].map(entry => entry.settle()))
         try {await this.#dispose()}
         catch (cleanup) {throw new AggregateError([error, cleanup], 'Component construction and cleanup failed')}
         throw error
@@ -78,87 +133,55 @@ export class ComponentScope {
     })()
   }
 
-  // Installation selection can activate independent roots in this captured
-  // graph. A failed optional root remains failed; its peers can still be opened.
-  // Shared dependencies belong to this scope until its final reverse cleanup.
-  activate<T>(key: Component<T>): Promise<T> {
+  // Optional roots share their declared dependencies. A failed root stays
+  // unavailable without withdrawing an independent peer's accepted use.
+  activate<T>(component: Component<T>): Promise<T> {
     if (this.#lifetime.signal.aborted) return Promise.reject(new Error('Component scope is closing'))
-    if (['failed', 'unknown'].includes(this.#status.get(key) ?? '')) return Promise.reject(new Error('Component activation failed: ' + key.id))
-    const item = this.#order.find(item => item.key === key)
-    if (!item) return Promise.reject(new Error('Component is outside this scope: ' + key.id))
-    let opening = this.#pending.get(key)
-    if (!opening) {
-      opening = Promise.resolve().then(async () => {
-        this.#lifetime.signal.throwIfAborted()
-        this.#status.set(key, 'opening')
-        for (const dependency of item.dependencies) await this.activate(dependency)
-        this.#lifetime.signal.throwIfAborted()
-        const context: ComponentContext = {get: <V>(dependency: Component<V>): V => {
-          if (!item.dependencies.includes(dependency)) throw new Error('Undeclared component dependency: ' + dependency.id)
-          return this.get(dependency)
-        }}
-        this.#started.add(key)
-        const value = await item.start(context, this.#lifetime.signal)
-        this.#values.set(key, value)
-        this.#status.set(key, 'ready')
-        return value
-      }).catch(async error => {
-        this.#status.set(key, 'failed')
-        if (this.#started.delete(key)) {
-          this.#values.delete(key)
-          try {await item.close()}
-          catch (cleanup) {
-            this.#status.set(key, 'unknown'); this.#cleanupErrors.push(cleanup)
-            throw new AggregateError([error, cleanup], 'Component initialization and cleanup failed')
-          }
-        }
-        throw error
-      })
-      this.#pending.set(key, opening)
-    }
-    return opening as Promise<T>
+    const entry = this.#entries.get(component)
+    if (!entry) return Promise.reject(new Error('Component is outside this scope: ' + component.id))
+    return entry.activate(async () => {
+      for (const dependency of entry.dependencies) await this.activate(dependency)
+      return {get: <V>(dependency: Component<V>): V => {
+        if (!entry.dependencies.includes(dependency)) throw new Error('Undeclared component dependency: ' + dependency.id)
+        return this.get(dependency)
+      }}
+    }, this.#lifetime.signal) as Promise<T>
   }
 
-  get<T>(item: Component<T>): T {
-    if (this.#lifetime.signal.aborted || this.#status.get(item) !== 'ready') throw new Error('Component is unavailable: ' + item.id)
-    return this.#values.get(item) as T
+  get<T>(component: Component<T>): T {
+    const entry = this.#entries.get(component)
+    if (this.#lifetime.signal.aborted || !entry) throw new Error('Component is unavailable: ' + component.id)
+    return entry.value as T
   }
 
-  // Admission can reject a constructed contribution before publication. Release
-  // that owner once; retain its dependencies for other accepted consumers.
-  async reject(key: Component<unknown>): Promise<void> {
-    const item = this.#order.find(item => item.key === key)
-    if (!item) throw new Error('Component is outside this scope: ' + key.id)
-    await this.#pending.get(key)?.catch(() => {})
-    if (!this.#started.delete(key)) return
-    this.#values.delete(key)
-    this.#status.set(key, 'failed')
-    try {await item.close()}
-    catch (error) {this.#status.set(key, 'unknown'); this.#cleanupErrors.push(error); throw error}
+  // Rejection withdraws this provisional use immediately, but retains ownership
+  // until its original construction and cleanup settle. Every caller joins it.
+  reject(component: Component<unknown>): Promise<void> {
+    const entry = this.#entries.get(component)
+    if (!entry) return Promise.reject(new Error('Component is outside this scope: ' + component.id))
+    if ([...this.#entries.values()].some(dependent => dependent.dependencies.includes(component)
+      && ['opening', 'ready', 'closing', 'unknown'].includes(dependent.status)))
+      return Promise.reject(new Error('Component is still used by an admitted dependent: ' + entry.id))
+    return entry.close(true)
   }
 
   inspect() {
-    const names = new Map(this.#order.map(item => [item.key, item.id]))
-    return this.#order.map(item => ({id: item.id, dependencies: item.dependencies.map(dependency => names.get(dependency)!), status: this.#status.get(item.key)!}))
+    return [...this.#entries.values()].map(entry => ({id: entry.id,
+      dependencies: entry.dependencies.map(dependency => this.#entries.get(dependency)!.id), status: entry.status}))
   }
 
   close(): Promise<void> {
     this.#lifetime.abort()
     return this.#closing ??= (async () => {
       await this.#opening?.catch(() => {})
-      await Promise.allSettled(this.#pending.values())
+      await Promise.all([...this.#entries.values()].map(entry => entry.settle()))
       await this.#dispose()
     })()
   }
 
   async #dispose(): Promise<void> {
-    for (const item of [...this.#order].reverse()) {
-      if (!this.#started.delete(item.key)) continue
-      this.#values.delete(item.key)
-      this.#status.set(item.key, 'closing')
-      try {await item.close(); this.#status.set(item.key, 'closed')}
-      catch (error) {this.#status.set(item.key, 'unknown'); this.#cleanupErrors.push(error)}
-    }
-    if (this.#cleanupErrors.length) throw new AggregateError(this.#cleanupErrors, 'Component cleanup is unconfirmed')
+    const errors: unknown[] = []
+    for (const entry of [...this.#entries.values()].reverse()) try {await entry.close()} catch (error) {errors.push(error)}
+    if (errors.length) throw new AggregateError(errors, 'Component cleanup is unconfirmed')
   }
 }
