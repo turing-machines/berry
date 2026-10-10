@@ -58,6 +58,16 @@ lost storage acknowledgements and cancellation. `tests/resource-retry.test.ts`
 qualifies the same Control mechanism for local resources. This is bounded fault
 coverage, not an availability guarantee for arbitrary providers.
 
+The 2026-10-10 isolated live qualification retained thirteen real Higgsfield
+probes, one quoted image submission, its decoded output and a previously created
+video. Reopening preserved every original call and both file digests. An
+independent audit of the sealed History confirmed one paid submission and the
+0.5-credit balance change. The controlled faults and the live provider journey
+are separate evidence; no paid provider fault was injected. Original failed
+trials and setup failures remain in
+`artifacts/resource-access-recovery-2026-10-10/qualification.json`. This does not
+qualify the full provider catalog, desktop delivery or long-term availability.
+
 The canonical component supplies bounded catalog summaries, text search, cursor pages and `describe`
 for one complete original Tool schema. The complete discovered catalog still owns
 its token, schema validation and permission intersection. Pages are projections,

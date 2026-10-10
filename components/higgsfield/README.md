@@ -17,6 +17,14 @@ and marketplace execution are not qualified for replay. Original dispatch and
 replies use scoped State/Content. The current component has one implementation. Changed binding identities require
 ordinary agent preparation; accepted Targets and recorded work are not rewritten.
 
+The final 2026-10-10 recovery witness used an isolated ordinary machine to make
+one GPT Image 2.5 Flare image after its 0.5-credit quote, read the original Kling
+video job, retain/decode both files and reopen without repeated calls. All
+thirteen probes passed; an independent sealed-History audit confirmed the single
+submission and exact balance decrease. Its source and thermal evidence are in
+`artifacts/resource-access-recovery-2026-10-10/qualification.json`. The video was
+not regenerated, and this is not a full Video Studio or entire-catalog test.
+
 The vendor-specific component is implemented in [`component.ts`](component.ts).
 It owns the provider endpoint, issuer, scopes, package configuration and presentation.
 It reuses the shared MCP/OAuth implementation and pinned official MCP SDK without
