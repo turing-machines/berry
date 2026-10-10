@@ -191,7 +191,7 @@ test('reset validates its machine before cleanup and releases the discarded data
   await reopened.close()
 })
 
-test('reset preserves uncertain process journals and erases only confirmed completed owners', async t => {
+test('reset retires unreachable process evidence without blocking a fresh generation or inventing termination', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'berry-reset-owners-')), state = join(directory, 'machine.sqlite')
   t.after(() => rmSync(directory, {recursive: true, force: true}))
   const history = await History.open(new FileStore(state), () => 'owner-reset')
@@ -206,12 +206,17 @@ test('reset preserves uncertain process journals and erases only confirmed compl
   writeFileSync(join(owner, 'journal.json'), JSON.stringify(journal))
   const reset = new Reset(directory)
   reset.request('owner-reset', 0)
-  await assert.rejects(reset.complete(), /unconfirmed process owner/)
-  assert.equal(reset.pending, true)
-  assert.equal(readdirSync(owners).length, 1)
-  writeFileSync(join(owner, 'journal.json'), JSON.stringify({...journal, finished: true, observation: {...journal.observation, state: 'exited'}}))
   await reset.complete()
+  assert.equal(reset.pending, false)
+  const retired = join(directory, 'reset-discard', '0', 'processes', 'a'.repeat(64))
+  assert.deepEqual(JSON.parse(readFileSync(join(retired, 'owner.json'), 'utf8')), identity)
+  assert.deepEqual(JSON.parse(readFileSync(join(retired, 'journal.json'), 'utf8')), journal)
+  assert.match(readFileSync(join(directory, 'reset-discard', '0', 'process-cleanup.json'), 'utf8'), /unconfirmed/)
   assert.equal(readdirSync(directory).includes('machine.sqlite.processes'), false)
+  const fresh = await History.open(new FileStore(state), () => assert.fail('Keep machine identity'))
+  assert.equal(fresh.machineId, 'owner-reset'); assert.equal(fresh.generation, 2)
+  assert.equal(fresh.has(address('keep until ownership settles')), false)
+  await fresh.close()
 })
 
 test('prepared reset refuses an advanced original head before cleanup without scanning old payloads', async t => {
@@ -319,8 +324,11 @@ test('client reconciles a lost reset acknowledgement, clears its draft, and reje
     if (String(input).endsWith('/reset')) { posts++; await response.text(); throw new Error('Injected lost acknowledgement') }
     return response
   }
-  const client = new Client(new Api({ url: address, token }, request),
-    { read: async key => values.get(key) ?? null, write: async (key, value) => { values.set(key, value) } }, () => 'input')
+  const api = new Api({url: address, token}, request)
+  const before = await api.info(AbortSignal.timeout(5000)), initial = (await api.instances(AbortSignal.timeout(5000)))[0]!
+  const client = new Client(api,
+    { read: async key => values.get(key) ?? null, write: async (key, value) => { values.set(key, value) } }, () => 'input', 'main',
+    {kind: 'execution', id: initial.executionId, machineId: before.machineId, generation: before.generation})
   t.after(async () => { restarting = false; client.close(); await restarted; await server!.close(); rmSync(directory, { recursive: true, force: true }) })
   await client.connect()
   const previous = client.snapshot().executionId

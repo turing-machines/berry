@@ -16,9 +16,9 @@ export class FileStore implements Store {
   #closing: Promise<void> | undefined
   #stopped: Promise<number> | undefined
 
-  constructor(path: string, options: Readonly<{readOnly?: boolean}> = {}) {
+  constructor(path: string, options: Readonly<{readOnly?: boolean; erasing?: boolean}> = {}) {
     if (!path || path === ':memory:') throw new Error('FileStore requires a persistent file path')
-    this.#worker = new Worker(new URL('./worker.ts', import.meta.url), { workerData: { path, readOnly: options.readOnly === true } })
+    this.#worker = new Worker(new URL('./worker.ts', import.meta.url), { workerData: { path, readOnly: options.readOnly === true, erasing: options.erasing === true } })
     this.#worker.on('message', (reply: Reply) => {
       const pending = this.#pending.get(reply.id)
       if (!pending) { this.#fail(new Error('Unexpected storage acknowledgement')); return }

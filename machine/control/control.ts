@@ -465,13 +465,15 @@ export class Control {
     })
   }
 
-  close(): Promise<void> {
+  close(finalize?: () => Promise<void>): Promise<void> {
     if (this.#closing) return this.#closing
     this.#closed = true
     this.#computing.clear()
     this.#subscriptions.close(new Error('Machine closed during port subscription'))
     for (const controller of this.#inFlight.values()) controller.abort()
-    this.#closing = this.#history.close()
+    // Admission is closed before an owner captures its final durable setup.
+    // The capture runs behind accepted writes, while addressed reads remain live.
+    this.#closing = this.#history.close(finalize)
     return this.#closing
   }
 

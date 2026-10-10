@@ -354,10 +354,12 @@ export class Client {
       for (const key of keys) await this.#storage.write(key, JSON.stringify({draft: {text: '', attachments: []}}))
       await this.#storage.write(`${scope}/selected-agent`, '')
       this.#selected = undefined
+      this.#work = undefined
+      this.#destination = undefined
       signal.throwIfAborted()
       await this.connect()
     } catch (error) {
-      if (!lifetime.signal.aborted) this.#publish({ status: 'offline', error: `Reset could not be confirmed. Reconnect to check the machine: ${errorText(error)}` })
+      if (!lifetime.signal.aborted) this.#publish({ status: 'offline', error: `The machine could not finish resetting: ${errorText(error)}` })
     } finally { this.#resetWait = undefined; this.#publish({ resetting: false, resetPhase: undefined }) }
   }
 

@@ -3,9 +3,9 @@ import assert from 'node:assert/strict'
 import {mkdtemp, mkdir, rm, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {Reset, retainMachineSetup} from '../composition/reset.ts'
+import {Reset} from '../composition/reset.ts'
 import {HostComponents} from '../composition/components.ts'
-import {assemblyConfiguration, openAssembly} from '../composition/assembly.ts'
+import {assemblyConfiguration, openAssembly, buildAssembly} from '../composition/assembly.ts'
 import {FileStore} from '../adapters/stores/file.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {History} from '../machine/history/history.ts'
@@ -21,6 +21,32 @@ import {Agents} from '../machine/agents.ts'
 const initialLimits = {calls: 16, steps: 32, concurrency: 2, timeout: 30000}
 const reviewedLimits = {calls: 24, steps: 72, concurrency: 3, timeout: 60000}
 const signal = () => AbortSignal.timeout(10000)
+
+test('reset preserves every Tool captured by the actual Assistant and its dynamic reader', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-reset-assistant-')), file = join(directory, 'machine.sqlite')
+  const bytes = await buildAssembly('assemblies/assistant.yaml')
+  let host: HostComponents | undefined, opened: Awaited<ReturnType<typeof openAssembly>> | undefined
+  const close = async (finalize?: () => Promise<void>) => {await host?.close(); await opened?.machine.close(finalize); host = undefined; opened = undefined}
+  t.after(async () => {await close(); await rm(directory, {recursive: true, force: true})})
+  const open = async () => {
+    await mkdir(join(directory, 'workspace'), {recursive: true})
+    host = await new HostComponents({workspace: join(directory, 'workspace'), state: file, environment: {},
+      credentialEnvironment: {OPENROUTER_API_KEY: 'controlled-unused-reset-key'}}, undefined, assemblyConfiguration(bytes)).open()
+    opened = await openAssembly(file, bytes, host, {}, async () => {throw Error('No provider dispatch is needed')}, host.code)
+    return opened.machine
+  }
+  const machine = await open(), before = machine.installations.filter(item => item.available)
+  assert.ok(before.some(item => item.package?.agents?.home || Object.keys(item.agents).includes('assistant')))
+  const original = new Map(machine.targets.map(target => [target.id, target]))
+  const reset = new Reset(directory)
+  reset.request(machine.id, machine.generation)
+  await close(() => reset.capture(machine)); await reset.complete()
+  const after = await open(), current = new Map(after.targets.map(target => [target.id, target]))
+  const changed = before.flatMap(item => item.installation.bindings.filter(target => target.kind === 'tool'
+    && address(current.get(target.id) ?? null) !== address(original.get(target.id) ?? null)).map(target => target.id))
+  const unavailable = after.installations.filter(item => before.some(previous => previous.root === item.root) && !item.available)
+  assert.deepEqual(unavailable.map(item => ({reason: item.reason, changed})), [])
+})
 const bundle = (name: string, result: string, publicAgent: boolean) => packageBundle(buildComposition([{path: 'entry.md', content: `---
 name: entry
 description: Controlled reset configuration witness.
@@ -47,7 +73,7 @@ function assembly(limits = initialLimits, changed = false) {
 test('actual reset rebuilds the selected machine configuration, including agents and removals, while erasing activity', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-reset-configuration-')), file = join(directory, 'machine.sqlite')
   let host: HostComponents | undefined, opened: Awaited<ReturnType<typeof openAssembly>> | undefined
-  const close = async () => {await host?.close(); await opened?.machine.close(); host = undefined; opened = undefined}
+  const close = async (finalize?: () => Promise<void>) => {await host?.close(); await opened?.machine.close(finalize); host = undefined; opened = undefined}
   t.after(async () => {await close(); await rm(directory, {recursive: true, force: true})})
   const open = async (bytes: Uint8Array) => {
     host = await new HostComponents(undefined, undefined, assemblyConfiguration(bytes)).open()
@@ -86,10 +112,11 @@ export default async (input, tools) => tools.read({key: "project"})`}], 'entry',
   const source = await machine.state!.get('machine.configuration', 'source'), sourceRoot = (source.value as {$ref: string}).$ref
   const sourceBytes = await machine.export(sourceRoot)
   const ceiling = (await new MachinePermissions(machine.state!).read()).permissions
-  await close()
+  const reset = new Reset(directory, async () => {throw Error('Live reset must not reopen discarded History to capture configuration')})
+  reset.request(id, generation)
+  await close(() => reset.capture(machine))
   await mkdir(join(directory, 'workspace')); await writeFile(join(directory, 'workspace', 'erase.txt'), 'Private workspace data')
-  const reset = new Reset(directory, retainMachineSetup)
-  reset.request(id, generation); await reset.complete()
+  await reset.complete()
   assert.equal(reset.pending, false)
 
   // Inspect the erased generation before assembly is allowed to reconstruct any

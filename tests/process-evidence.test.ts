@@ -143,7 +143,7 @@ test('process evidence refuses a symlink substituted after metadata inspection',
 })
 
 for(const fault of ['version','token','missing','shape','unfinished','unknown','cleanup','oversized','record-symlink','directory-symlink','unknown-field','invalid-page','invalid-identity','pending-start'])
-test(`reset preserves process evidence and workspace when termination cannot be established: ${fault}`,
+test(`reset retains invalid original process evidence outside the fresh generation: ${fault}`,
   {skip: process.platform === 'win32' && fault === 'record-symlink' ? 'File symlinks require Windows privilege; directory junctions are checked separately' : false},async t=>{
   const directory=await mkdtemp(join(tmpdir(),'berry-process-evidence-')),state=join(directory,'machine.sqlite')
   t.after(()=>rm(directory,{recursive:true,force:true}))
@@ -165,12 +165,14 @@ test(`reset preserves process evidence and workspace when termination cannot be 
   if(fault==='record-symlink'){const external=join(directory,'external');await writeFile(external,JSON.stringify(journal()));await unlink(record);await symlink(external,record)}
   if(fault==='directory-symlink'){await rm(root,{recursive:true});const external=join(directory,'external');await mkdir(external);await writeFile(join(external,'owner.json'),JSON.stringify(identity(directory)));await writeFile(join(external,'journal.json'),JSON.stringify(journal()));await symlink(external,root,process.platform === 'win32' ? 'junction' : 'dir')}
   const reset=new Reset(directory);reset.request('evidence-machine',0)
-  await assert.rejects(reset.complete())
-  assert.equal(reset.pending,true)
-  assert.equal(await readFile(join(directory,'workspace','keep'),'utf8'),'original workspace')
-  assert.ok((await readdir(owners)).includes(address(id).slice(7)))
+  await reset.complete()
+  assert.equal(reset.pending,false)
+  assert.deepEqual(await readdir(join(directory,'workspace')),[])
+  assert.ok((await readdir(join(directory,'reset-discard','0','processes'))).includes(address(id).slice(7)))
+  if(fault==='record-symlink')assert.equal(await readFile(join(directory,'external'),'utf8'),JSON.stringify(journal()))
+  if(fault==='directory-symlink')assert.equal(await readFile(join(directory,'external','journal.json'),'utf8'),JSON.stringify(journal()))
   const retained=await History.open(new FileStore(state),()=>assert.fail('Must retain original history'))
-  assert.equal(retained.generation,0);assert.equal(await retained.value(address('original history')),'original history');await retained.close()
+  assert.equal(retained.generation,2);assert.equal(retained.has(address('original history')),false);await retained.close()
 })
 
 test('conflicting completed records remain active and cannot be replaced or pruned',async t=>{
