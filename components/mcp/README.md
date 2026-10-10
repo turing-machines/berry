@@ -67,6 +67,11 @@ are separate evidence; no paid provider fault was injected. Original failed
 trials and setup failures remain in
 `artifacts/resource-access-recovery-2026-10-10/qualification.json`. This does not
 qualify the full provider catalog, desktop delivery or long-term availability.
+After integrating the subsequent assembly/Secrets opening refactor, eighty
+focused tests and both typechecks passed. A fresh machine then passed eight real
+read/download probes, preserved the same media digests across restart and left
+the provider balance unchanged. The paid-witness MCP/provider implementation
+files remained identical; the evidence records both source snapshots separately.
 
 The canonical component supplies bounded catalog summaries, text search, cursor pages and `describe`
 for one complete original Tool schema. The complete discovered catalog still owns
