@@ -85,5 +85,5 @@ test('Web publishes document and retained download operations through one compon
   const contribution = new WebComponent(host, record).start()
   assert.deepEqual(contribution.bindings?.map(binding => binding.id), ['web_fetch', 'web_preview'])
   assert.ok(contribution.bind)
-  assert.deepEqual(WebComponent.package.capabilities, ['web_fetch', 'web_preview', 'download_file'])
+  assert.deepEqual(WebComponent.package.capabilities, ['web_fetch', 'web_preview', 'download_file', 'upload_file'])
 })

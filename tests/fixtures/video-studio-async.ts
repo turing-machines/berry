@@ -62,6 +62,8 @@ export async function videoStudioAsyncFixture(fail = false) {
       components: async () => [], observations: () => [], harnesses: async () => undefined, now: () => Date.now()}),
       ...instanceTools(machine), contextTool({atCall: machine.queries.atCall.bind(machine.queries),
       value: machine.value.bind(machine), describeState: machine.describeState.bind(machine)}),
+      tool('higgsfield_clip', () => {throw Error('Unexpected video provider change')}),
+      tool('higgsfield_preflight', () => {throw Error('Unexpected provider preflight')}),
       tool('plan_film', () => plan), tool('restore_project', () => {throw Error('Unexpected restore')}), tool('open_review', () => ({})),
       tool('inspect_file', () => {throw Error('Unexpected attachment read in production-only witness')}),
       tool('video.music', () => {media.push('music'); return asset('music')}), tool('prepare_image', () => {throw Error('Unexpected image selection')}), tool('generate_image', () => {throw Error('Unexpected image')}),

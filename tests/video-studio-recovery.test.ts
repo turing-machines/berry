@@ -43,7 +43,9 @@ export default async function (input, tools) {
       }}})
     const asset = async (kind: string) => ({assets: [{file: {$ref: await machine.retain(kind + calls.length)}}],
       receipt: {$ref: await machine.retain({kind, original: true})}, ...(kind === 'image' ? {billingUnknown: true} : {})})
-    const bindings = [...instanceTools(machine), tool('plan_film', () => plan),
+    const bindings = [...instanceTools(machine), tool('higgsfield_clip', () => {throw Error('Unexpected video provider change')}),
+      tool('higgsfield_preflight', () => {throw Error('Unexpected provider preflight')}),
+      tool('plan_film', () => plan),
       tool('video.music', () => asset('music')), tool('prepare_image', input => ({profile: 'sunburst_final', request: {prompt: input.prompt, ...(input.reference ? {reference: input.reference} : {})}})),
       tool('generate_image', async input => {imagePrompts.push(input.request.prompt); const result = await asset('image'); return {...result, file: result.assets[0]!.file}}),
       tool('video.clip', () => asset('clip')), tool('video.probe', () => ({streams: [{codec_type: 'audio'}], format: {duration: '62.484833'}})),

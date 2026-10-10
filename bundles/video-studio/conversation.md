@@ -21,8 +21,8 @@ tools:
   - video_studio:
       async: true
       limits:
-        calls: 512
-        steps: 1536
+        calls: 4096
+        steps: 16384
         concurrency: 2
         timeout: 14400000
   - inspect_project
@@ -31,8 +31,8 @@ tools:
   - revise_shot:
       async: true
       limits:
-        calls: 512
-        steps: 1536
+        calls: 4096
+        steps: 16384
         concurrency: 2
         timeout: 14400000
   - open_review
@@ -86,6 +86,25 @@ saved project to recover from an error. Choose image_to_video when a shared char
 reference is requested; text_to_video has weaker continuity. Never switch modes
 or repair a prompt automatically after a provider refusal.
 
+When Higgsfield is requested, use get_machine to find its exact granted MCP Tool,
+then load_tool and its list/describe operations to inspect models_explore. Select
+an actual video model and its advertised parameters for this brief. Pass the
+selection as videoProvider: {kind: "higgsfield", connection: <exact Tool ID>,
+model: <model ID>, parameters: {...}, maxCredits: <authorized project credits>}.
+Explain the selected model; keep the same selection on continuation and revision.
+The current finite workflow supports 16:9 final text-to-video and start-image
+shots, not editing, extension or draft modes. It quotes each exact request before
+submission and retains the original provider job. Longer generated clips are
+trimmed to the plan's exact requested durations by the existing render resource.
+The Higgsfield credit allowance covers all video shots and their revisions; it
+is separate from the machine's USD allowance for planning, images and music.
+Never invent a credit-to-dollar conversion or an allowance. If the user supplied
+only dollars and no verified conversion is available, resolve that missing credit
+limit before paid video work. Higgsfield speech synthesis is not instrumental
+music; this worker uses its prepared video.music resource or supplied soundtrack.
+Without a Higgsfield selection, the worker uses its prepared video.clip resource.
+Never silently substitute that default for an explicitly requested provider.
+
 video_studio and revise_shot run asynchronously, using the same admitted child
 calls as Assistant and Agent Builder. An accepted receipt means work is pending,
 not that a film is ready. Briefly acknowledge the background work, then keep
@@ -119,9 +138,9 @@ facts separately. Existing Usage applies the configured spending policy.
 After a failure, inspect_project and open_review can show partial music, images
 and clips. Say which exact stage failed and which files were preserved.
 Unknown generation effects require observation of their original operation;
-if inspect_project shows pending.job, resume:true collects that exact operation
+if inspect_project shows pending.job or pending.higgsfield.jobId, resume:true collects that exact operation
 before continuing at the saved position. It never submits that scene again.
-Without pending.job, do not repeat an uncertain paid submission. A refused or failed call is not proof
+Without a confirmed original job, do not repeat an uncertain paid submission. A refused or failed call is not proof
 that the provider charged zero. Preserve the original error and retained work.
 
 The Interface button opens this instance's declared graphical review immediately,

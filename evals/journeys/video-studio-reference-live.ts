@@ -13,7 +13,8 @@ import {isObject} from '../../utils/object.ts'
 import {allAgents} from '../../tests/fixtures/client-navigation.ts'
 
 export type ReferenceTrial = {reference: {path: string; filename: string; bytes: number; sha256: string};
-  ffmpeg: string; ffprobe: string; request: string; durationSeconds: number; budgetUSD: string; retainedMediaRoot?: string}
+  ffmpeg: string; ffprobe: string; request: string; durationSeconds: number; budgetUSD: string; retainedMediaRoot?: string;
+  higgsfield?: {model: string; parameters: Record<string, string | number | boolean>; maxCredits: number}}
 export type ReferenceResult = {reference: {sha256: string; bytes: number}; expected: {sha256: string; bytes: number};
   seconds: number; requestedSeconds: number; playbackSeconds: number; samples: number; imageDelivered: boolean;
   statusWhilePending: boolean; workers: number; restoredWithoutGeneration: boolean; uploads: number;
@@ -28,6 +29,12 @@ export function validateInput(input: ReferenceTrial) {
   assert.ok(Number(input.budgetUSD) > 0 && Number(input.budgetUSD) <= 50, 'This finite live witness requires an explicit budget of at most USD 50')
   for (const path of [input.ffmpeg, input.ffprobe]) assert.match(path, /^[a-zA-Z]:\\/)
   if (input.retainedMediaRoot !== undefined) assert.match(input.retainedMediaRoot, /^sha256:[a-f0-9]{64}$/)
+  if (input.higgsfield) {
+    assert.ok(input.higgsfield.model.trim())
+    assert.ok(Number.isFinite(input.higgsfield.maxCredits) && input.higgsfield.maxCredits > 0)
+    assert.ok(isObject(input.higgsfield.parameters))
+    assert.equal(input.retainedMediaRoot, undefined, 'The current Higgsfield film witness uses current resource components')
+  }
 }
 const digest = async (bytes: AsyncIterable<Uint8Array>) => {
   const hash = createHash('sha256')
@@ -63,6 +70,10 @@ export async function configureReferenceMachine(session: DesktopSession, input: 
     ['ffmpeg', {dependencies: {computer: 'computer'}, configuration: {ffmpeg: input.ffmpeg, ffprobe: input.ffprobe}}],
   ] as const) await api.resource('components', signal, {id, version: 0, selection: {
     package: id, revision: components.packages.find(item => item.id === id)!.revision, enabled: true, ...extra}})
+  if (input.higgsfield) await api.resource('components', signal, {id: 'higgsfield', version: 0, selection: {
+    package: 'higgsfield', revision: components.packages.find(item => item.id === 'higgsfield')!.revision, enabled: true,
+    configuration: {authorization: 'evaluation-higgsfield', authentication: 'cli',
+      tools: ['balance', 'models_explore', 'generate_video', 'job_status', 'media_upload', 'media_confirm']}}})
   if (input.retainedMediaRoot) {
     // Qualify the user's exact retained implementation using the existing frozen
     // predecessor fixture and ordinary component admission, with isolated keys.
@@ -81,7 +92,18 @@ export async function configureReferenceMachine(session: DesktopSession, input: 
   await session.close(); await session.launch(undefined, {credentials: false}); await session.attachLocal()
   api = session.api
   components = await api.resource('components', signal) as ComponentSnapshot
-  const permissions = [...new Set([...components.permissions.selected.permissions, 'read_file', 'openrouter-jev', ...Object.values(connections)])]
+  if (input.higgsfield) {
+    const view = components.activation.views.find(item => item.owner === 'higgsfield' && item.profile === 'oauth-connections-v1')!
+    assert.ok(view?.available)
+    const custody = await api.resource('secrets', signal) as SecretsSnapshot
+    const vault = custody.stores.find(item => item.id === 'vault')!
+    await api.resource(view.resource, signal, {action: 'import', connection: 'higgsfield', credential: session.credential('HIGGSFIELD_CLI_SECRET'),
+      version: null, store: {store: vault.id, identity: vault.identity, revision: vault.revision}})
+    const authorization = await api.resource(view.resource, signal) as {connections: {status: string}[]}
+    assert.equal(authorization.connections[0]?.status, 'ready')
+  }
+  const permissions = [...new Set([...components.permissions.selected.permissions, 'read_file', 'openrouter-jev', ...Object.values(connections),
+    ...(input.higgsfield ? ['higgsfield.mcp', 'upload_file', 'download_file'] : [])])]
   await api.resource('components', signal, {action: 'permissions', version: components.permissions.selected.version, permissions})
   await session.close(); await session.launch(undefined, {credentials: false}); await session.attachLocal()
   api = session.api
@@ -115,6 +137,19 @@ export default async function run(session: DesktopSession, input: ReferenceTrial
   await expect(page.getByRole('button', {name: 'Interface', exact: true})).toBeVisible()
   if (!(await page.locator('#workspace-dock').isVisible())) await page.getByRole('button', {name: 'Interface', exact: true}).click()
   await expect(frame.getByText('No project yet. Describe the film you want in the conversation.', {exact: true})).toBeVisible({timeout: 30000})
+  if (input.higgsfield) {
+    // This is an explicit earlier user decision in the same conversation. The
+    // subsequent original creative request and reference stay byte-for-byte exact.
+    const selection = {kind: 'higgsfield', connection: 'higgsfield.mcp', ...input.higgsfield}
+    await composer.fill('For my next film use this videoProvider selection: ' + JSON.stringify(selection)
+      + '. This is the authorized total Higgsfield credit allowance including revisions. Keep the separate USD limit for other resources. Do not generate anything yet; wait for my reference and creative request.')
+    await composer.press('Enter')
+    const opened = (await session.wait(async () => (await api.instances(signal)).find(item => item.title === 'Video Studio'), Boolean))!
+    await session.wait(() => api.inspect(opened.executionId, signal), view => view.waitingInput && view.calls.every(call => call.outcome))
+    const prior = await api.calls(opened.executionId, signal)
+    assert.ok(!prior.calls.some(call => call.name === 'video_studio' || call.name === 'generate_image'), 'Profile selection cannot start a film')
+    await session.evidence.json('provider-selection', selection)
+  }
   let uploads = 0
   page.on('request', request => {if (request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/files')) uploads++})
   const uploading = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/files'), {timeout: 180000})
@@ -157,6 +192,7 @@ export default async function run(session: DesktopSession, input: ReferenceTrial
     assert.equal(args.brief, input.request)
     assert.deepEqual(args.references, [attachment.file])
     assert.equal(args.reference, undefined, 'A style video is not a character image')
+    if (input.higgsfield) assert.deepEqual(args.videoProvider, {kind: 'higgsfield', connection: 'higgsfield.mcp', ...input.higgsfield})
     assert.equal((await api.inspect(worker.childId, signal)).outcome, null)
     await session.wait(() => api.inspect(instance.executionId, signal), view => view.waitingInput)
     const beforeStatus = await api.history(instance.id, signal)
@@ -184,6 +220,21 @@ export default async function run(session: DesktopSession, input: ReferenceTrial
     await session.evidence.json('trace', trace)
     assert.equal(production(trace.calls).length, 1)
     assert.ok(Array.isArray(project.generations))
+    if (input.higgsfield) {
+      assert.deepEqual(project.videoProvider, {kind: 'higgsfield', connection: 'higgsfield.mcp', ...input.higgsfield})
+      const generated = project.generations.filter(value => isObject(value) && ['clip', 'revision-clip'].includes(String(value.role)))
+      assert.ok(generated.length > 0)
+      const jobs = generated.map(value => {
+        const provider = object(object(object(value).result).provider)
+        assert.equal(provider.kind, 'higgsfield'); assert.equal(provider.model, input.higgsfield!.model)
+        assert.equal(typeof provider.jobId, 'string')
+        return provider.jobId
+      })
+      assert.equal(new Set(jobs).size, jobs.length)
+      assert.ok(typeof project.higgsfieldCredits === 'number' && project.higgsfieldCredits <= input.higgsfield.maxCredits)
+      assert.ok(!trace.calls.some(call => call.name !== null && ['video.clip', 'gemini-media.clip'].includes(call.name)))
+      await session.evidence.json('higgsfield-film', {model: input.higgsfield.model, jobs, quotedCredits: project.higgsfieldCredits})
+    }
     const imageSelections = project.generations.flatMap(value => {
       const generation = object(value)
       if (!isObject(generation.result) || !isObject(generation.result.imageSelection)) return []

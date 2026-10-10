@@ -8,6 +8,7 @@ The agent owns the brief, timeline, creative choices, progress and revisions.
 | --- | --- | --- |
 | `image.sunburst`, `image.flare` | OpenRouter Sunburst and Flare model resources | Optional OpenRouter component, existing ModelCatalog |
 | `video.clip`, `video.music`, `video.collect` | `gemini-media.clip`, `.music`, `.collect` | Optional Gemini Media component |
+| Explicit `videoProvider` for Higgsfield clips | Captured `<component>.mcp`, `upload_file`, `download_file` | Higgsfield and Web components; authored shot policy in this bundle |
 | `video.probe`, `video.sample`, `video.render` | `ffmpeg.probe`, `.sample`, `.render` | Optional FFmpeg component using Computer |
 | Instance State, Content readers | Existing same-named Tools | Existing machine mechanisms |
 | Declared review interface | Packaged HTML and `open_review` action | Existing UIHost, Surfaces and Content |
@@ -18,6 +19,30 @@ are authored dependency names, not global aliases or a second registry. Other
 agents can bind their own names to the same installed Tools; compatible alternate
 Tools can be selected without rewriting Video Studio. Changes create an explicit
 new preparation and never redirect an accepted Target.
+
+## Higgsfield video selection
+
+For an explicitly selected Higgsfield video model, the worker validates the live
+model contract, all planned shot durations and captured Tool permissions before
+any paid media dispatch. It retains that model contract in the original project.
+The authored `higgsfield.mjs` module transfers retained starting images through
+Web, confirms the provider media, quotes each exact video request, reserves the
+selected project credit allowance and saves the original job ID before polling.
+Provider-specific payloads stay here; generic MCP has no Higgsfield branch.
+
+Collection advances through ordinary Native checkpoints in the asynchronous
+worker. Status failures can continue from the original job; unknown submissions
+and unknown uploads never authorize duplicate effects. A completed download is
+retained as Content and follows the existing FFmpeg montage/review path. A scene
+revision keeps the same provider/model, all other scenes and the soundtrack.
+Higgsfield credits are separate from USD accounting. The allowance is a conservative
+quote reservation, not an invoice or a guaranteed hard cap on provider billing.
+Music remains a separate prepared resource or an explicitly supplied retained file.
+
+The controlled Native integration in `tests/video-studio-higgsfield.test.ts`
+checks text/image paths, model preflight, missing grants, exact timeline trimming,
+one-shot revision, status recovery, unknown dispatch and credit refusal. These
+checks do not establish real-provider completion or final film quality.
 
 ## Image selection
 

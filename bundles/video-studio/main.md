@@ -37,6 +37,17 @@ input:
     visualMode:
       type: string
       enum: [image_to_video, text_to_video]
+    videoProvider:
+      type: object
+      description: Explicit Higgsfield video selection from the machine and provider catalogs. Omit to use the prepared video.clip resource. The credit allowance applies to all original and revised video shots; it is separate from USD and music/image charges.
+      properties:
+        kind: {type: string, const: higgsfield}
+        connection: {type: string}
+        model: {type: string}
+        parameters: {type: object}
+        maxCredits: {type: number, minimum: 0}
+      required: [kind, connection, model, maxCredits]
+      additionalProperties: false
     shots:
       type: array
       items:
@@ -49,6 +60,8 @@ tools:
   - inspect_edit
   - prepare_image
   - generate_image
+  - higgsfield_clip
+  - higgsfield_preflight
   - video.clip
   - video.collect
   - video.music
@@ -67,11 +80,11 @@ export default async function (input, tools) {
   const saved = await tools.get_instance_state({key: 'project'})
   if (input.resume && !saved.value) throw new Error('There is no saved project to continue')
   if (!input.resume && saved.value) throw new Error('This conversation already has a project; continue it with resume:true or start a new conversation')
-  if (input.resume && saved.value.pending && (saved.value.pending.kind !== 'clip' || !saved.value.pending.job?.$ref))
+  if (input.resume && saved.value.pending && (saved.value.pending.kind !== 'clip' || !saved.value.pending.job?.$ref && !saved.value.pending.higgsfield))
     throw new Error('The original generation has no adopted outcome; inspect that call before continuing. Do not repeat it.')
   if (input.resume) input = {...input, brief: saved.value.brief, plan: saved.value.plan, durationSeconds: saved.value.seconds,
     music: saved.value.music ?? undefined, reference: saved.value.character ?? input.reference,
-    visualMode: saved.value.visualMode, musicMode: saved.value.musicMode, shots: saved.value.shots}
+    visualMode: saved.value.visualMode, musicMode: saved.value.musicMode, shots: saved.value.shots, videoProvider: saved.value.videoProvider}
   if (input.reference && !input.resume) {
     const metadata = await tools.read_file({file: input.reference})
     if (!metadata.mediaType?.startsWith('image/')) throw new Error('The character reference must be an image. Pass style videos in references instead.')
@@ -89,12 +102,12 @@ export default async function (input, tools) {
   const seconds = plan.shots.reduce((sum, shot) => sum + shot.seconds, 0)
   if (!Number.isSafeInteger(seconds) || input.durationSeconds !== undefined && seconds !== input.durationSeconds)
     throw new Error('The shot timeline must match the requested duration exactly')
-  const generationSeconds = shot => [4, 6, 8].find(duration => duration >= shot.seconds)
+  const generationSeconds = shot => input.videoProvider ? shot.seconds : [4, 6, 8].find(duration => duration >= shot.seconds)
   const supplied = input.shots ?? []
   if (!Array.isArray(supplied) || supplied.length > plan.shots.length || supplied.some((shot, index) => shot.index !== index || shot.seconds !== plan.shots[index].seconds || typeof shot.file?.$ref !== 'string'))
     throw new Error('Supplied shots must be a complete source-ordered prefix with retained file operands')
   const musicMode = input.musicMode ?? 'once'
-  const project = input.resume ? saved.value : {format: 'video-studio/2', brief: input.brief, seconds, plan, visualMode: input.visualMode ?? 'image_to_video', character: input.reference ?? null, music: null, musicMode, shots: supplied, edits: [], reviews: [], generations: [], pending: null}
+  const project = input.resume ? saved.value : {format: 'video-studio/2', brief: input.brief, seconds, plan, visualMode: input.visualMode ?? 'image_to_video', ...(input.videoProvider ? {videoProvider: input.videoProvider} : {}), character: input.reference ?? null, music: null, musicMode, shots: supplied, edits: [], reviews: [], generations: [], pending: null}
   let version = saved.version
   project.generations ??= []
   const save = async () => {
@@ -103,13 +116,24 @@ export default async function (input, tools) {
   }
   const checkpoint = () => ({decision: 'continue', request: {brief: project.brief, resume: true}})
   const generate = async (kind, args, role, index) => {
+    const higgsfield = kind === 'clip' && project.videoProvider?.kind === 'higgsfield'
     const original = project.pending?.job
     const image = kind === 'image' ? await tools.prepare_image({...args, context: {brief: project.brief, role}}) : null
-    project.pending = {kind, role, ...(index === undefined ? {} : {index}), ...(original ? {job: original} : {}), ...(image ? {image} : {})}
-    await save()
+    if (!higgsfield) {
+      project.pending = {kind, role, ...(index === undefined ? {} : {index}), ...(original ? {job: original} : {}), ...(image ? {image} : {})}
+      await save()
+    }
     let result
-    try {result = await tools[original ? 'video.collect' : image ? 'generate_image' : 'video.' + kind](original ? {job: original} : image ?? args)}
+    try {
+      if (higgsfield) {
+        const advanced = await tools.higgsfield_clip({...args, role, index})
+        version = advanced.version; project.pending = advanced.pending; project.higgsfieldCredits = advanced.credits
+        result = advanced.result
+        if (result.pending) return null
+      } else result = await tools[original ? 'video.collect' : image ? 'generate_image' : 'video.' + kind](original ? {job: original} : image ?? args)
+    }
     catch (error) {
+      if (higgsfield) throw error
       if (error.outcome) {
         project.generations.push({role, ...(index === undefined ? {} : {index}), outcome: error.outcome})
         if (kind === 'clip' && error.outcome.content?.job?.$ref) project.pending.job = error.outcome.content.job
@@ -140,7 +164,7 @@ export default async function (input, tools) {
     await save()
     return file
   }
-  if (project.pending?.job) {
+  if (project.pending?.job || project.pending?.higgsfield) {
     const pending = project.pending
     if (!['clip', 'revision-clip'].includes(pending.role) || !Number.isInteger(pending.index)
       || pending.index < 0 || pending.index >= plan.shots.length
@@ -148,6 +172,9 @@ export default async function (input, tools) {
       throw new Error('The retained operation does not match the pending project position')
     await generate('clip', {}, pending.role, pending.index)
     return checkpoint()
+  }
+  if (project.videoProvider && !project.higgsfieldModel) {
+    project.higgsfieldModel = await tools.higgsfield_preflight({profile: project.videoProvider, shots: plan.shots, images})
   }
   await save()
   if (!project.music) {
