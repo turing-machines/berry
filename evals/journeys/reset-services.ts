@@ -56,6 +56,7 @@ export default async function run(session: DesktopSession) {
   const before = await session.api.info(signal), account = await session.api.resource('account', signal)
   const configuration = await session.api.resource('components', signal) as ComponentSnapshot
   const secrets = await session.api.resource('secrets', signal) as SecretsSnapshot
+  const initialWorkspace = (await readdir(join(machine, 'workspace'))).sort()
   const counts = () => ({signins: session.account.state.signins, logouts: session.account.state.logouts, rotations: session.account.state.rotations})
   const auth = counts()
   await mkdir(join(machine, 'workspace', 'discard'), {recursive: true})
@@ -87,7 +88,9 @@ export default async function run(session: DesktopSession) {
     assert.deepEqual(retained.selections.map(({id, selection}) => ({id, selection})), configuration.selections.map(({id, selection}) => ({id, selection})))
     assert.deepEqual(retained.permissions.selected.permissions, configuration.permissions.selected.permissions)
     assert.deepEqual((await session.api.resource('secrets', signal) as SecretsSnapshot).entries, secrets.entries)
-    assert.deepEqual(await readdir(join(machine, 'workspace')), [])
+    await assert.rejects(stat(join(machine, 'workspace', 'discard', 'private.txt')), {code: 'ENOENT'})
+    assert.deepEqual((await readdir(join(machine, 'workspace'))).sort(), initialWorkspace,
+      'Fresh component-owned directories may be recreated, but old workspace files must be gone')
   }
   const retired = join(machine, 'reset-discard', String(before.generation), 'processes', address(service.id).slice(7), 'journal.json')
   assert.deepEqual(JSON.parse(await readFile(retired, 'utf8')), uncertain)
