@@ -12,7 +12,7 @@ import {ComponentAccess} from '../composition/component-access.ts'
 import {SecretVault} from '../components/secrets/vault.ts'
 import {Secrets} from '../machine/secrets.ts'
 import {readAccount} from '../server/account.ts'
-import {isObject} from '../machine/memory/value.ts'
+import {isObject} from '../utils/object.ts'
 
 // Explicit real sandbox acceptance. No user profile, default dev instance or staging.
 await guardWorkload()
