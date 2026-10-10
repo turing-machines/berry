@@ -128,6 +128,35 @@ capture a custody value revision and recheck its current destination grant.
 Credential revision is not proof of the provider's upstream account identity.
 Local implementations need neither API keys nor an authorization callback.
 
+### Resource access and payment choices
+
+Keep supported choices in the component's existing configuration schema. Use
+ordinary `oneOf` alternatives with clear descriptions such as “Your provider
+account”, “Berry account quota” and “Run on this machine” only when the component
+actually implements those modes. The shared configuration form already renders
+these descriptions and validates the saved choice against the package schema.
+Do not add a second machine-wide payer selection or infer a mode from available
+keys, URL locality, package names or a failed request.
+
+Provider-key fields retain ordinary Secrets references; OAuth fields use managed
+custody and the component's declared connection view. A funded implementation
+uses `ComponentHost.accountConnection`, the public Cloud client and explicit
+`Tool.metering` account-quota metadata (or its existing model descriptor).
+Control and Usage own machine admission; Cloud Catalog/Ledger own service access
+and charging. An owned deployment uses the existing Services and process/container
+driver; an external endpoint remains borrowed. These are independent choices,
+not three new component families.
+
+An offer grants consumption; it neither installs software nor widens agent Tool
+permissions. Show configuration, connection readiness and commercial allowance
+at their existing settings/account owners. Reopening is observational. Changing
+a payer is an explicit new selection and cannot migrate accepted operations.
+Subscription loss must not revoke unrelated eligible local or provider-funded
+resources, retained Content or original accounting. The controlled
+`resource-foundation` evaluation composes an ordinary component and native agent
+with real Cloud admission, operation files and settlement; it is not a published
+vendor integration.
+
 Mail retains its existing correspondence namespace while pinning the selected
 resource in State after validated discovery and before retaining a delivery or
 admitting input. A credential refusal cannot reserve an empty correspondence

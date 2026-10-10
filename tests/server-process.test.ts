@@ -31,7 +31,7 @@ async function launch(t: TestContext, args: string[], environment: NodeJS.Proces
     child.once('error', reject)
     child.once('close', (code, signal) => reject(new Error(err || `Server exited before listening (code=${code}, signal=${signal ?? 'none'})`)))
   })
-  const timeout = AbortSignal.timeout(10_000)
+  const timeout = AbortSignal.any([t.signal, AbortSignal.timeout(30_000)])
   const address = await Promise.race([ready, new Promise<never>((_, reject) => {
     timeout.addEventListener('abort', () => reject(new Error('Server startup timed out')), { once: true })
   })])

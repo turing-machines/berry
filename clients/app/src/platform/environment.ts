@@ -10,6 +10,7 @@ declare global {
     savedConnection(): Promise<Connection | null>
     saveConnection(connection: Connection | null, identity?: {machineId: string; generation: number}): Promise<void>
     open(target: Destination): Promise<PresentationResult>
+    openExternal(url: string): Promise<void>
     shortcut(target: Destination): Promise<PresentationResult>
     close(): Promise<void>
     notify(notice: {title: string; text: string}): Promise<boolean>

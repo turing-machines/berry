@@ -21,6 +21,52 @@ const binding = (execute: Tool['execute'] = async () => result, overrides: Parti
   tool: {definition: {name: 'custom.process', description: 'Controlled metered operation'}, metering, execute, ...overrides}})
 const tool = (usage: Usage, value = binding()) => (usage.bindTool(value) as {tool: Tool}).tool
 
+test('account-funded Tools retain native quantities without local pricing or blocking unrelated monetary work', async t => {
+  const history = await History.open(new MemoryStore(), () => 'account-tool'), state = new State(history)
+  t.after(() => history.close())
+  const usage = new Usage(state, 0, '0'), evidence = {accountId: 'original-account', operationId: 'original-operation', phase: 'settled'}
+  const metering: ToolMetering = {descriptor: {funding: 'account-quota', source: 'Controlled account', observed_at: '2026-10-10', meters: ['seconds', 'images']},
+    estimate: () => ({seconds: '8', images: '1'}), measure: () => ({quantities: {seconds: '6', images: '1'}, evidence})}
+  let effects = 0
+  const original = binding(async () => {effects++; return result}, {metering})
+  await tool(usage, original).execute({}, call('account-call'))
+  const receipt = (await state.get('model-usage', address('account-call'))).value as any
+  assert.equal(receipt.funding, 'account-quota'); assert.equal(receipt.cost.usd, null)
+  assert.equal(receipt.reservation, undefined); assert.deepEqual(receipt.evidence, evidence)
+  assert.deepEqual(receipt.cost.quantities, {seconds: '6', images: '1'})
+  assert.deepEqual(await tool(new Usage(state, 0, '0'), original).recover!({}, call('account-call')), result)
+  assert.equal(effects, 1)
+  const totals = await usage.read() as any
+  assert.equal(totals.usd, '0'); assert.equal(totals.account_quota_completed, 1)
+  assert.equal(totals.account_quota_outstanding, 0); assert.equal(totals.uncovered, 0)
+  assert.equal((await tool(usage).execute({}, call('local-call'))).isError, true, 'Account funding cannot pay a locally priced Tool')
+})
+
+test('account-funded Tool loss stays at its original funding and exact meter contract across restart', async t => {
+  const history = await History.open(new MemoryStore(), () => 'account-tool-loss'), state = new State(history)
+  t.after(() => history.close())
+  const usage = new Usage(state, 0, '1')
+  let effects = 0, recoveries = 0
+  const metering: ToolMetering = {descriptor: {funding: 'account-quota', source: 'Original account', observed_at: '2026-10-10', meters: []},
+    estimate: () => ({}), measure: () => ({quantities: {}, evidence: {operationId: 'access-only'}})}
+  const original = binding(async () => {effects++; throw new Error('Acknowledgement lost')}, {metering,
+    recover: async () => {recoveries++; return result}})
+  await assert.rejects(tool(usage, original).execute({}, call('lost-account')), /Acknowledgement/)
+  const next = new Usage(state, 0, '1'), unknown = await next.read() as any
+  assert.equal(unknown.account_quota_unknown, 1); assert.equal(unknown.uncovered, 0)
+  assert.equal((await tool(next).execute({}, call('local-after-loss'))).isError, false)
+  const changed = binding(undefined, {metering: {...metering, descriptor: {...metering.descriptor, meters: ['new-meter']}}})
+  assert.equal(await tool(next, changed).recover!({}, call('lost-account')), undefined)
+  assert.equal(await tool(next).recover!({}, call('lost-account')), undefined, 'Recovery cannot switch the original payer to USD')
+  assert.deepEqual(await tool(next, original).recover!({}, call('lost-account')), result)
+  assert.equal(effects, 1); assert.equal(recoveries, 1)
+  assert.equal((await next.read() as any).account_quota_outstanding, 0)
+  assert.equal((await next.read() as any).account_quota_completed, 1)
+  const invalid = binding(async () => {effects++; return result}, {metering: {...metering, estimate: () => ({extra: '1'})}})
+  await assert.rejects(tool(next, invalid).execute({}, call('invalid')), /every declared unit/)
+  assert.equal(effects, 1)
+})
+
 test('custom Tools share serialized reservations with model usage and retain precise original evidence', async t => {
   const history = await History.open(new MemoryStore(), () => 'shared-usage'), state = new State(history)
   t.after(() => history.close())

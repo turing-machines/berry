@@ -5,12 +5,13 @@ import {createHash, randomUUID} from 'node:crypto'
 /** Controlled upstream only. Machine custody, configuration, HTTP callbacks
  * and the packaged client remain real subjects of the journey. */
 export async function oauthFixture() {
-  const codes = new Map<string, URL>(), tokens: string[] = []
-  let exchanges = 0, registrations = 0
+  const codes = new Map<string, URL>(), tokens: string[] = [], browsers: string[] = []
+  let exchanges = 0, registrations = 0, browserReady = false
   const server = createServer(async (request, response) => {
     try {
       const url = new URL(request.url!, origin)
       response.setHeader('content-type', 'application/json')
+      if (url.pathname === '/browser-ready') {browserReady = true; response.end(JSON.stringify({ready: true})); return}
       if (url.pathname.startsWith('/.well-known/oauth-protected-resource')) {
         response.end(JSON.stringify({resource: origin + '/mcp', authorization_servers: [origin]})); return
       }
@@ -20,6 +21,7 @@ export async function oauthFixture() {
           code_challenge_methods_supported: ['S256'], token_endpoint_auth_methods_supported: ['none']})); return
       }
       if (url.pathname === '/authorize') {
+        browsers.push(request.headers['user-agent'] ?? '')
         assert.equal(url.searchParams.get('resource'), origin + '/mcp')
         assert.equal(url.searchParams.get('code_challenge_method'), 'S256')
         const code = randomUUID(), redirect = new URL(url.searchParams.get('redirect_uri')!)
@@ -48,7 +50,7 @@ export async function oauthFixture() {
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const address = server.address(); assert.ok(address && typeof address !== 'string')
   const origin = `http://127.0.0.1:${address.port}`
-  return {origin, tokens, counts: () => ({exchanges, registrations}), async close() {
+  return {origin, tokens, browsers, get browserReady() {return browserReady}, counts: () => ({exchanges, registrations}), async close() {
     server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve()))
   }}
 }
