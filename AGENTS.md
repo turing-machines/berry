@@ -1,5 +1,37 @@
 # AGENTS.md
 
+Harness opening and continuity correction (2026-10-10): Control execution status
+is authoritative even when no new Port output arrives; the shared Conversation
+merges same-execution observations and reads generic root conversation.activity.
+Independent new harness components activate through the existing Bindings and
+HostComponents owners, without replacing the desktop document. ACP retains bounded
+confirmed idle connections behind its original State CAS claim. Losing claimants,
+lost release acknowledgments and old Port closure cannot close a later admitted
+use. Slow durable output admission uses the operation lifetime, not a two-second
+cutoff. Keep the original finite MCP worker and full predecessor Tool Targets;
+a turn that uses Berry MCP retires its native connection before the next use.
+Version 5 offers explicit fresh native continuity inside the same Berry instance,
+without repeating an interrupted operation. Accepted older programs stay exact.
+Artifact `168d968ec6b0375fab781b97d54415ad6557612be7be09f6a7cb8ce886cc54f7`
+passed complete isolated Windows desktop journeys for Codex WSL, Claude WSL and
+Claude Windows, including Add/idle, files, reopening, attachments, catalog forms,
+native permissions, cancellation and continuation. All final feed rows and answers
+were inspected alongside original user and older evaluation traces. The artifact
+was delivered to `C:\Berry`, retaining all 177 previous Targets, 28 models and four
+instances. The installed Claude selection was ordinarily updated to version 5;
+its three new Targets preserve every predecessor. Existing instances retain their
+original code; new conversations use the new selection. No native account/runtime
+change, new grant, user-machine inference or Usage charge occurred. Empty Usage's
+construction revision advanced from 12208 to 12210; no stored totals were reset.
+The full check is not green: the first had 1,865 passes, ten failures and twelve
+skips; seven own regressions were repaired and checked, while native Node faults
+and a host-attachment timeout remain recorded. Later full checks were thermally
+interrupted; both typechecks, architecture and focused ownership/client checks
+passed. Thermal cancellations and incomplete trials remain failures. Short passing
+runs do not qualify hardware safety, and Windows-launched WSL owners are outside
+proven parent-cgroup containment. See
+`artifacts/harness-opening-2026-10-10/qualification.json` and both ACP READMEs.
+
 Resource access foundation (2026-10-10): configured MCP revision 3 adds explicit
 provider OAuth through managed Secrets and an ordinary component HostChannel/view.
 Revision 2 and existing selections remain exact. Pending exchange/refresh intent
