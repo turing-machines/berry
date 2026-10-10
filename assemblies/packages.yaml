@@ -22,6 +22,8 @@
   module: ../components/mcp/component.ts#MCPAuthorizedComponent
 - package: berry/mcp@4
   module: ../components/mcp/component.ts#MCPCompactComponent
+- package: berry/mcp@5
+  module: ../components/mcp/component.ts#MCPRecoverableComponent
 - package: berry/acp@1
   module: ../components/acp/component.ts#ACPComponent
 - package: berry/harness@1
@@ -90,6 +92,8 @@
   module: ../components/higgsfield/component.ts#HiggsfieldComponent
 - package: berry/higgsfield@2
   module: ../components/higgsfield/component.ts#HiggsfieldCompactComponent
+- package: berry/higgsfield@3
+  module: ../components/higgsfield/component.ts#HiggsfieldRecoverableComponent
 - package: berry/higgsfield-api@1
   module: ../components/higgsfield/api-component.ts#HiggsfieldAPIComponent
 - package: berry/ffmpeg@1

@@ -5,7 +5,7 @@ import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {compose} from '../composition/compose.ts'
 import {HostComponents} from '../composition/components.ts'
-import {HiggsfieldComponent, HiggsfieldCompactComponent, higgsfieldWebsite} from '../components/higgsfield/component.ts'
+import {HiggsfieldComponent, HiggsfieldCompactComponent, HiggsfieldRecoverableComponent, higgsfieldWebsite} from '../components/higgsfield/component.ts'
 import {higgsfieldCredentialImport} from '../components/higgsfield/authorization.ts'
 
 const signal = () => AbortSignal.timeout(10000)
@@ -18,7 +18,8 @@ test('Higgsfield website installations coexist with ordinary MCP without grants,
   const packages = [{package: 'berry/vault@1'}, {package: 'berry/mcp@2'},
     {id: 'first', package: 'berry/higgsfield@1', config: {authorization: 'FIRST', tools: []}},
     {id: 'second', package: 'berry/higgsfield@1', config: {authorization: 'SECOND', tools: ['*']}},
-    {id: 'imported', package: 'berry/higgsfield@2', config: {authorization: 'IMPORTED', authentication: 'cli', tools: []}}]
+    {id: 'imported', package: 'berry/higgsfield@2', config: {authorization: 'IMPORTED', authentication: 'cli', tools: []}},
+    {id: 'recoverable', package: 'berry/higgsfield@3', config: {authorization: 'RECOVERABLE', authentication: 'cli', tools: []}}]
   const open = async () => {
     owner = await new HostComponents({workspace, state: join(directory, 'machine'), environment: {}, credentialEnvironment: {}}, undefined,
       {packages, capabilities: []}).open()
@@ -37,7 +38,7 @@ test('Higgsfield website installations coexist with ordinary MCP without grants,
     assert.equal(outside.isError, true)
   }
   const channels = owner!.channels(machine), connections = channels.filter(c => c.name.startsWith('mcp-auth-'))
-  assert.equal(connections.length, 3)
+  assert.equal(connections.length, 4)
   for (const connection of connections) {
     const observation = await connection.read(signal()) as any
     assert.equal(observation.connections[0].status, 'disconnected')
@@ -46,13 +47,16 @@ test('Higgsfield website installations coexist with ordinary MCP without grants,
   }
   const importChannels = []
   for (const connection of connections) if ((await connection.read(signal()) as any).connections[0].import) importChannels.push(connection)
-  assert.equal(importChannels.length, 1)
+  assert.equal(importChannels.length, 2)
   assert.equal((await importChannels[0]!.read(signal()) as any).connections[0].import.version, null)
   await assert.rejects(importChannels[0]!.send!({action: 'connect', connection: 'higgsfield', redirectUri: 'http://127.0.0.1/callback'}, signal()), /configured login method/)
   await assert.rejects(importChannels[0]!.send!({action: 'import', connection: 'higgsfield', credential: '{"secret":"fixture-private-value"}', version: null}, signal()), /selected import format/)
   const importedBinding = bindings.find(b => b.id === 'imported.mcp')!
   assert.ok(importedBinding && 'tool' in importedBinding)
   assert.ok(importedBinding.tool.definition.input!.properties!.action!.enum!.includes('describe'))
+  const recoverable = bindings.find(b => b.id === 'recoverable.mcp')!
+  assert.ok(recoverable && 'tool' in recoverable && recoverable.tool.recover)
+  assert.equal(importedBinding.tool.recover, undefined, 'The accepted predecessor remains exact')
   const components = await channels.find(c => c.name === 'components')!.read(signal()) as any
   for (const id of ['first', 'second']) {
     const row = components.activation.bindings.find((row: any) => row.id === id)
@@ -73,6 +77,7 @@ test('Higgsfield website installations coexist with ordinary MCP without grants,
   assert.equal((await owner!.channels(machine).find(c => c.name === 'secrets')!.read(signal()) as any).entries.length, 0)
   assert.equal(HiggsfieldComponent.package.defaults.tools.length, 0)
   assert.equal(HiggsfieldCompactComponent.package.defaults.tools.length, 0)
+  assert.equal(HiggsfieldRecoverableComponent.package.defaults.tools.length, 0)
 })
 
 test('Higgsfield CLI import decodes the explicit vendor export without accepting endpoint or client overrides', () => {

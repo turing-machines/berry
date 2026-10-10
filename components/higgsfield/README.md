@@ -6,6 +6,17 @@ or falls back to another payer when access fails.
 
 ## Website account: `berry/higgsfield@1`
 
+Revision 3 explicitly selects the shared recoverable MCP profile. Discovery and
+the verified read operations `balance`, `job_status`, `show_generation_by_ids`,
+`transactions`, `models_explore`, `list_workspaces`, `list_voices`,
+`get_preferences`, `animation_actions`, `apps_search` and `apps_describe` can
+request bounded Control retries after transient transport failures. This vendor
+qualification stays in this component, participates in the binding identity and
+grants no Tool permissions. Generation, workspace selection, uploads, purchases
+and marketplace execution are not qualified for replay. Original dispatch and
+replies use scoped State/Content. Existing revisions 1/2 remain exact; selecting
+revision 3 is an ordinary reviewed component/agent update.
+
 The vendor-specific component is implemented in [`component.ts`](component.ts).
 It owns the provider endpoint, issuer, scopes, package configuration and presentation.
 It reuses the shared MCP/OAuth implementation and pinned official MCP SDK without

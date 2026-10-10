@@ -15,6 +15,7 @@ export const higgsfieldWebsite = Object.freeze({resource: 'https://mcp.higgsfiel
 export class HiggsfieldComponent extends Component<ComponentContribution> {
   protected get catalogProfile(): 'full' | 'compact' {return 'full'}
   protected get packageConfiguration() {return HiggsfieldComponent.package.configuration}
+  protected get recoverable(): boolean {return false}
   static readonly package = {id: 'higgsfield', revision: '1', dependencies: [], capabilities: ['{id}.mcp'],
     credentials: [{path: ['authorization'], destination: 'oauth:mcp:{id}', managed: true}],
     configuration: {type: 'object' as const, properties: {
@@ -37,7 +38,10 @@ export class HiggsfieldComponent extends Component<ComponentContribution> {
         ...(authentication === 'cli' ? higgsfieldCLI : {scopes: higgsfieldWebsite.scopes})}}]}
     this.#authorization = mcpAuthorization(this.id, options, host.credentials, host.clock,
       authentication === 'cli' ? new Map([['higgsfield', higgsfieldCredentialImport]]) : undefined)
-    this.#connections = new MCPConnections({component: this.id}, options, undefined, host.secrets, fetch, this.#authorization.clients, this.catalogProfile)
+    if (this.recoverable && !host.access) throw new Error('Higgsfield recovery requires component State and Content')
+    this.#connections = new MCPConnections({component: this.id}, options, undefined, host.secrets, fetch, this.#authorization.clients, this.catalogProfile,
+      this.recoverable ? {access: host.access!, readOnly: {higgsfield: ['balance', 'job_status', 'show_generation_by_ids', 'transactions',
+        'models_explore', 'list_workspaces', 'list_voices', 'get_preferences', 'animation_actions', 'apps_search', 'apps_describe']}} : undefined)
   }
   start(): ComponentContribution {
     const connections = this.#connections
@@ -59,4 +63,10 @@ export class HiggsfieldCompactComponent extends HiggsfieldComponent {
     presentation: {...HiggsfieldComponent.package.presentation, version: '2', description: 'Use your Higgsfield account through browser OAuth or imported CLI credentials, bounded Tool discovery and existing account credits.'}}
   protected override get catalogProfile(): 'compact' {return 'compact'}
   protected override get packageConfiguration() {return HiggsfieldCompactComponent.package.configuration}
+}
+
+export class HiggsfieldRecoverableComponent extends HiggsfieldCompactComponent {
+  static override readonly package = {...HiggsfieldCompactComponent.package, revision: '3',
+    presentation: {...HiggsfieldCompactComponent.package.presentation, version: '3', description: 'Higgsfield browser/CLI access with machine-owned retries for discovery and qualified account/job reads, and retained original generation replies.'}}
+  protected override get recoverable(): boolean {return true}
 }

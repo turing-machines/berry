@@ -14,6 +14,50 @@ execution owners retain their responsibilities.
 
 ## Connection and authorization contract
 
+Revision 5 adds recovery through the existing Control retry contract. Transient
+discovery failures (connection loss, interrupted response body, request timeout,
+HTTP 408/429/5xx and rejected OAuth access) return trusted top-level retry metadata.
+Control alone owns delays, bounded attempts, shared allowance, deadline,
+cancellation and retained failed outcomes. `Retry-After` is honored within the
+existing finite range. Permanent errors, invalid schemas, changed credentials
+and unsupported contracts do not become retryable.
+
+Configured stateless HTTP access can initialize again, including after machine
+restart. Its catalog token pins the supplying installation, configuration,
+original OAuth grant/static credential revisions, implementation and complete
+Tool contracts. It excludes the replaceable local connection UUID. An explicit
+HTTP session ID still participates in the token; replacement of a stateful
+session requires a fresh caller choice. A live stdio connection can retry safe
+discovery, but restarting a process or a dynamic connection is not inferred from
+a lost request. These access semantics are an explicit component update;
+revisions 2–4 retain their original definitions and connection-pinned tokens.
+
+Before `tools/call`, scoped State admits a unique dispatch claim under the
+original Control operation ID. Content retains the returned result, and State
+retains its reference. Recovery returns that result without opening a connection.
+A missing claim proves that this implementation had not sent the Tool. An
+unresolved claim fences effect replay, including after restart; lost State
+acknowledgements can confirm only their exact nonce and value. Competing owners
+cannot mistake each other's accepted claims for their own. Cancellation aborts
+the actual HTTP request as well as the SDK waiter. This does not cancel a job
+already accepted by the provider.
+
+Concrete supplying components may qualify specific read-only provider Tools
+for safe repetition through the same Control path. That policy is part of the
+binding version, supplied by trusted implementation code, and cannot be set by
+an agent or inferred from remote annotations/error text. MCP contains no vendor
+names. Unknown effects, generation, purchases and arbitrary MCP calls never
+gain replay permission from a network/HTTP error. Receipt loss without a provider
+idempotency or original-operation recovery contract remains an unknown outcome;
+it does not disable later independent operations.
+
+`tests/mcp-recovery.test.ts` exercises the actual SDK HTTP transport, ordinary
+Control and persistent machine State/Content, including request/body loss,
+backoff exhaustion, retained waits, restart, original results, competing claims,
+lost storage acknowledgements and cancellation. `tests/resource-retry.test.ts`
+qualifies the same Control mechanism for local resources. This is bounded fault
+coverage, not an availability guarantee for arbitrary providers.
+
 Revision 4 adds bounded catalog summaries, text search, cursor pages and `describe`
 for one complete original Tool schema. The complete discovered catalog still owns
 its token, schema validation and permission intersection. Pages are projections,

@@ -16,7 +16,7 @@ import {readFile as readManifest} from '../../machine/files.ts'
 // Finite operator-selected provider probes. The files are an evaluation handoff,
 // not a product queue. Every operation uses ordinary preparation and Control.
 type Probe = {id: string; tool: 'higgsfield.mcp' | 'download_file'; input: Json; expect?: 'refused'}
-export default scenario({id: 'higgsfield-tools', version: '1', boundary: 'api', modelMode: 'none',
+export default scenario({id: 'higgsfield-tools', version: '2', boundary: 'api', modelMode: 'none',
   description: 'Selected real Higgsfield tools through an isolated machine, with original results, retained media and inert restart.',
   timeoutMs: 3600000, evidenceBytes: 536870912,
   async run(context) {
@@ -24,9 +24,9 @@ export default scenario({id: 'higgsfield-tools', version: '1', boundary: 'api', 
     await delay(20000, undefined, {signal})
     const assembly = join(context.directory, 'assembly.yaml'), authorization = 'trial-higgsfield-tools'
     await writeFile(assembly, JSON.stringify({entry: null, permissions: ['higgsfield.mcp', 'download_file'],
-      capabilities: ['higgsfield.mcp', 'download_file'], limits: {calls: 8, steps: 32, concurrency: 1, timeout: 120000},
+      capabilities: ['higgsfield.mcp', 'download_file'], limits: {calls: 12, steps: 32, concurrency: 1, timeout: 300000},
       packages: [{package: 'berry/vault@1'}, {package: 'berry/web@3'},
-        {package: 'berry/higgsfield@2', config: {authorization, authentication: 'cli', tools: []}}]}))
+        {package: 'berry/higgsfield@3', config: {authorization, authentication: 'cli', tools: []}}]}))
     const driver = await MachineDriver.open(context, assembly)
     const components = await driver.api.resource('components', signal) as ComponentSnapshot
     const view = components.activation.views.find(item => item.owner === 'higgsfield' && item.profile === 'oauth-connections-v1')
@@ -68,7 +68,7 @@ export default scenario({id: 'higgsfield-tools', version: '1', boundary: 'api', 
     await context.evidence.json('policy', policy)
     const selected = components.selections.find(item => item.id === 'higgsfield')!
     await driver.api.resource('components', signal, {id: selected.id, version: selected.version,
-      selection: {package: 'higgsfield', revision: '2', enabled: true,
+      selection: {package: 'higgsfield', revision: '3', enabled: true,
         configuration: {authorization, authentication: 'cli', tools: policy.tools}}})
     await driver.reopen()
     mcp = await prepare('higgsfield.mcp')
