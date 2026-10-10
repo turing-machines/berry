@@ -209,6 +209,24 @@ resume the original purchase. Opening a payment or receiving its completion call
 does not grant quota: only reconciled funding can do that. Payment observations
 poll at five-second intervals for at most twelve attempts per unchanged state.
 
+Subscription changes use that same account channel. The shared application sends
+`subscription` with an original `id`, `subscriptionId`, observed `expected`
+fingerprint, and `change` (`plan`, `cancel`, or `keep`); plan selection also names
+its offered `priceId`. The machine retains that exact proposal in account-scoped
+State before dispatch. Browser custody retains it under the selected Cloud and
+account. A lost response exposes Resume; reconstruction never creates a new
+identity. A definitive conflict clears the local proposal so the user can refresh
+the original subscription. Cloud owns acceptance, bounded reconciliation and
+durable uncertainty, not the renderer or machine.
+
+The common account screen shows the current allowance and next selected plan,
+with an explicit confirmation dialog for changes and cancellation. Refresh
+billing schedules the existing Cloud readers; it never submits payment. Secure
+card and invoice management opens a restricted Stripe portal through a second
+user gesture after the short-lived link is received. The plan-switch and funded
+period laws belong to the [Cloud subscription contract](../cloud/docs/STRIPE.md)
+and its [research and acceptance record](../cloud/docs/research/2026-10-10-subscription-lifecycle.md).
+
 The desktop/web payment adapter presents an isolated Stripe document, passing
 only the current payment's client secret. No account bearer or machine bridge is
 available to Stripe scripts. Purchases require the server's publishable-key
