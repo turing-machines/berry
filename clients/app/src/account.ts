@@ -12,6 +12,7 @@ export function useAccount(api: Api, enabled: boolean) {
   const [working, setWorking] = useState(false), [error, setError] = useState('')
   const [signingOut, setSigningOut] = useState(false), [, tick] = useState(0)
   const alive = useRef(true), lock = useRef(false)
+  const savedRefresh = useRef<Api | undefined>(undefined)
   useEffect(() => {alive.current = true; return () => {alive.current = false}}, [])
   const act = useCallback(async (input: Json) => {
     if (lock.current) return
@@ -30,9 +31,19 @@ export function useAccount(api: Api, enabled: boolean) {
     return () => clearTimeout(timer)
   }, [value?.access?.until])
   useEffect(() => {
-    if (!enabled || !observation.connected || !value) return
-    if (value.phase === 'saved') {void act({action: 'refresh'}); return}
-  }, [enabled, observation.connected, value?.phase, act])
+    if (!enabled || !observation.connected || value?.phase !== 'saved') {
+      savedRefresh.current = undefined
+      return
+    }
+    // A new host can report its saved session while the previous host's
+    // account request is still settling. Wait for that request to release the
+    // action lock; otherwise this one phase transition silently loses refresh.
+    // Remember admission until the observation changes so a delayed poll cannot
+    // turn a completed refresh into a loop of additional requests.
+    if (working || value.busy || lock.current || savedRefresh.current === api) return
+    savedRefresh.current = api
+    void act({action: 'refresh'})
+  }, [api, enabled, observation.connected, value?.phase, value?.busy, working, act])
   useBillingRefresh(value, enabled && observation.connected, act, billingRefresh)
   return {...observation, scope: 'machine' as const, act, error: error || observation.error, working, signingOut,
     authenticated: enabled && !signingOut && !!value?.access && value.access.until > Date.now(),
