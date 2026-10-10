@@ -159,3 +159,27 @@ desktop photo-diary product gate.
 Upstream: [catalog and registry](https://json-render.dev/docs/catalog),
 [shadcn components](https://json-render.dev/docs/api/shadcn),
 [React renderer](https://json-render.dev/docs/api/react).
+
+## Updating a catalog
+
+One validator and renderer implementation consumes immutable catalog artifacts.
+The current catalog supplies newly prepared agents. A trusted distribution may
+also carry captured catalog artifacts under `dist/captured/<version>/`; those
+snapshots do not become current-name selections. `UIHost` reconstructs their
+complete `show_ui` Targets, and HostComponents offers a retained binding only
+when the whole original Target occurs in an accepted preparation. Publications,
+completed inline responses and inert previews select their original renderer.
+Removing its artifacts refuses that renderer; it does not substitute the current
+catalog or rewrite a preparation. Changed stream implementations are unsupported
+unless their protocol is separately qualified.
+
+`npm run desktop` carries the installed catalog resources during its build and
+refuses a prebuilt candidate that omits one. For a separate distribution build,
+set `BERRY_UI_CATALOG_SOURCE` to the verified prior
+runtime's `adapters/json-render/dist` directory. `scripts/ui-catalogs.ts` carries
+its original and already captured resources into the candidate and verifies their
+catalog digest. This copies only packaged renderer resources, never machine data,
+grants, provider credentials or old host implementations. A distribution update
+must qualify the actual retained preparations and preserve these resources.
+Changed assistant instructions take effect in explicitly selected new
+preparations and new conversations; existing programs retain their accepted code.

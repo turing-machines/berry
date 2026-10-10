@@ -1,4 +1,4 @@
-import {readFileSync} from 'node:fs'
+import {readFileSync,existsSync,readdirSync} from 'node:fs'
 import {createHash} from 'node:crypto'
 import {Ajv2020} from 'ajv/dist/2020.js'
 import {fullFormats} from 'ajv-formats/dist/formats.js'
@@ -7,20 +7,26 @@ import {isReference} from '../../machine/memory/memory.ts'
 import {isObject, hasKeys} from '../../utils/object.ts'
 
 type Component = {description:string;slots:string[];events:string[];schema:Record<string,Json>}
-export const descriptor=immutable(JSON.parse(readFileSync(new URL('./dist/catalog.json',import.meta.url),'utf8'))) as {
-  id:string;version:string;title:string;components:Record<string,Component>
+export type CatalogSpec = {root:string;elements:Record<string,{type:string;props:Record<string,Json>;children?:string[];on?:Record<string,Json>;visible?:Json}>;state:Record<string,Json>}
+export type CatalogArtifacts = Readonly<{descriptor:string;client:Uint8Array;style:Uint8Array;stream:Uint8Array}>
+export function readCatalogArtifacts(directory=new URL('./dist/',import.meta.url)):CatalogArtifacts {
+  return {descriptor:readFileSync(new URL('catalog.json',directory),'utf8'),client:readFileSync(new URL('client.js',directory)),
+    style:readFileSync(new URL('style.css',directory)),stream:readFileSync(new URL('stream.js',directory))}
 }
-export const clientBytes=readFileSync(new URL('./dist/client.js',import.meta.url))
-export const styleBytes=readFileSync(new URL('./dist/style.css',import.meta.url))
-const original=JSON.parse(readFileSync(new URL('./dist/catalog.json',import.meta.url),'utf8')) as Record<string,Json>
+const streamRuntime=readFileSync(new URL('./dist/stream.js',import.meta.url))
+export function createCatalog(artifacts:CatalogArtifacts) {
+if(!Buffer.from(artifacts.stream).equals(streamRuntime))throw Error('UI catalog requires a different stream protocol implementation')
+const original=JSON.parse(artifacts.descriptor) as Record<string,Json>
 const {version,...definition}=original
-if(createHash('sha256').update(JSON.stringify(definition)).update(clientBytes).update(styleBytes).update(readFileSync(new URL('./dist/stream.js',import.meta.url))).digest('hex')!==version)throw Error('Installed UI catalog artifacts do not match their version; rebuild the UI kit')
+const clientBytes=Buffer.from(artifacts.client),styleBytes=Buffer.from(artifacts.style)
+if(createHash('sha256').update(JSON.stringify(definition)).update(clientBytes).update(styleBytes).update(artifacts.stream).digest('hex')!==version)throw Error('Installed UI catalog artifacts do not match their version; rebuild the UI kit')
+const descriptor=immutable(original) as {id:string;version:string;title:string;components:Record<string,Component>}
 const ajv=new Ajv2020({strict:false,allErrors:false})
 ajv.addFormat('uri',fullFormats.uri)
 ajv.addFormat('email',fullFormats.email)
 const validators=new Map(Object.entries(descriptor.components).map(([name,value])=>[name,ajv.compile(value.schema)]))
-export type CatalogSpec = {root:string;elements:Record<string,{type:string;props:Record<string,Json>;children?:string[];on?:Record<string,Json>;visible?:Json}>;state:Record<string,Json>}
-export const instructions=`Installed catalog
+
+const instructions=`Installed catalog
 Catalog ID: ${descriptor.id}
 Catalog version: ${descriptor.version}
 All component schemas are included here. Select props, slots and events from the matching component definition; no further schema loads are necessary. Omitted props use library defaults.
@@ -63,7 +69,7 @@ const actionSchema:Json={oneOf:[
   actionVariant('removeState',objectSchema({statePath:pathSchema,index:{type:'integer',minimum:0}})),
   actionVariant('validateForm',objectSchema({statePath:pathSchema})),
 ],description:'Machine actions always use action:"submit", params:{action:<bound UI action name>,input:<exact Tool input>}. Other actions only edit local state.'}
-export const documentSchema:Json=objectSchema({catalogId:{const:descriptor.id},catalogVersion:{const:descriptor.version},
+const documentSchema:Json=objectSchema({catalogId:{const:descriptor.id},catalogVersion:{const:descriptor.version},
   spec:objectSchema({root:{type:'string'},state:{type:'object'},elements:{type:'object',maxProperties:256,additionalProperties:objectSchema({
     type:{enum:Object.keys(descriptor.components)},props:{type:'object',description:'Use the props schema included for this exact component type in the installed catalog. Bind only fields that accept state references; initialize their values with the required type.'},
     children:{type:'array',items:{type:'string'}},
@@ -86,7 +92,7 @@ function lookup(state:Json,path:unknown):Json {
   }
   return current
 }
-export function readDocument(bytes:Uint8Array):{spec:CatalogSpec;actions:string[]} {
+function readDocument(bytes:Uint8Array):{spec:CatalogSpec;actions:string[]} {
   if(bytes.length>262144)fail('document exceeds 256 KiB')
   const value:unknown=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes))
   if(!envelope(value))fail('invalid catalog, version or document: '+ajv.errorsText(envelope.errors))
@@ -153,4 +159,22 @@ export function readDocument(bytes:Uint8Array):{spec:CatalogSpec;actions:string[
   visit(spec.root,[])
   for(const element of Object.values(spec.elements))for(const child of element.children ?? [])if(!spec.elements[child])fail('missing child')
   return {spec,actions:[...actions]}
+}
+
+return {descriptor,clientBytes,styleBytes,instructions,documentSchema,readDocument}
+}
+export type JsonRenderCatalog=ReturnType<typeof createCatalog>
+export const catalog=createCatalog(readCatalogArtifacts())
+export const {descriptor,clientBytes,styleBytes,instructions,documentSchema,readDocument}=catalog
+
+// Trusted distribution resources only. Documents and remote catalogs cannot
+// register renderer bytes. Every snapshot uses this same admission code.
+export function readCapturedCatalogs(directory=new URL('./dist/captured/',import.meta.url)):JsonRenderCatalog[] {
+  if(!existsSync(directory))return []
+  return readdirSync(directory,{withFileTypes:true}).sort((a,b)=>a.name.localeCompare(b.name)).map(entry=>{
+    if(!entry.isDirectory() || !/^[a-f0-9]{64}$/.test(entry.name))throw Error('Invalid captured UI catalog resource')
+    const selected=createCatalog(readCatalogArtifacts(new URL(entry.name+'/',directory)))
+    if(selected.descriptor.version!==entry.name)throw Error('Captured UI catalog identity differs from its resource name')
+    return selected
+  })
 }

@@ -48,6 +48,7 @@ const mountLeaseMs = 90000
 export class UIHost {
   readonly surfaces: Surfaces
   readonly bindings: readonly Binding[]
+  readonly retainedBindings: readonly Binding[]
   readonly instanceScope: InstanceScope
   readonly resource: HostChannel
   readonly #machine: Machine
@@ -55,19 +56,26 @@ export class UIHost {
   readonly #previews = new Map<string,Promise<{site:Site;url:string}>>()
   readonly #clock: Clock
   readonly #renderers: ReadonlyMap<string, UIRenderer>
+  readonly #versions = new Map<string, UIRenderer>()
+  readonly #contracts = new Map<string, ReadonlyMap<string,UIRenderer>>()
   readonly #actions: UIActions
   readonly #inputs: UIInputs
   #closed = false
 
-  constructor(machine: Machine, clock: Clock, renderers: readonly UIRenderer[] = [htmlRenderer]) {
-    if (renderers.some(item => item.format === 'input' || !/^[a-z][a-z0-9.-]{0,63}$/.test(item.format) || !item.version) || new Set(renderers.map(item => item.format)).size !== renderers.length) throw new Error('Invalid, reserved or duplicate UI renderer contract')
-    this.#renderers = new Map(renderers.map(item => [item.format, Object.freeze({format: item.format, version: item.version, prepare: item.prepare.bind(item),
-      ...(item.response ? {response:Object.freeze({...item.response})} : {}),
-      ...(item.document ? {document:Object.freeze({...item.document})} : {})})]))
-    const catalogContent=uiCatalogContent(renderers)
-    const catalogIndex=catalogContent.get(catalogContent.root) as {formats:{format:string;catalogs:{content:{$ref:string}}[]}[]}
-    const guides=catalogIndex.formats.flatMap(format=>format.catalogs.map(catalog=>`${format.format}: load({from:"${catalog.content.$ref}"})`)).join('; ')
-    const showWithCatalogs={...show,description:show.description+' This grant also enables the installed inline response contract; json-render specs can be returned directly without calling this Tool. Read ONE selected catalog guide (includes component schemas): '+guides+'. Optional full format index: '+catalogContent.root}
+  constructor(machine: Machine, clock: Clock, renderers: readonly UIRenderer[] = [htmlRenderer], captured: readonly (readonly UIRenderer[])[] = []) {
+    const profiles=[renderers,...captured].map(items=>{
+      if (items.some(item => item.format === 'input' || !/^[a-z][a-z0-9.-]{0,63}$/.test(item.format) || !item.version) || new Set(items.map(item => item.format)).size !== items.length) throw new Error('Invalid, reserved or duplicate UI renderer contract')
+      const selected=new Map(items.map(item=>[item.format,Object.freeze({format:item.format,version:item.version,prepare:item.prepare.bind(item),
+        ...(item.response?{response:Object.freeze({...item.response})}:{}),...(item.document?{document:Object.freeze({...item.document})}:{})})]))
+      for(const item of selected.values())this.#versions.set(item.format+':'+item.version,item)
+      const content=uiCatalogContent(items)
+      const index=content.get(content.root) as {formats:{format:string;catalogs:{content:{$ref:string}}[]}[]}
+      const guides=index.formats.flatMap(format=>format.catalogs.map(catalog=>`${format.format}: load({from:"${catalog.content.$ref}"})`)).join('; ')
+      const definition={...show,description:show.description+' This grant also enables the installed inline response contract; json-render specs can be returned directly without calling this Tool. Read ONE selected catalog guide (includes component schemas): '+guides+'. Optional full format index: '+content.root}
+      return {selected,content,definition}
+    })
+    const current=profiles[0]!
+    this.#renderers=current.selected
     if (!machine.state) throw new Error('UIHost requires persistent state')
     this.#machine = machine
     this.#clock = clock
@@ -93,8 +101,8 @@ export class UIHost {
         throw error
       }
     }})
-    this.bindings = [showWithCatalogs, unpublish, update, sendInstance].map<Binding>(definition => ({id: definition.name,
-      version: address({implementation: 'ui-publication-v1', definition}), ...(definition.name === show.name ? {port:outputPort} : {}), tool: {definition, ...(definition.name===show.name ? {content:catalogContent} : {}), execute: async (input, call) => {
+    const bind = (definition:ToolDefinition, profile= current):Binding => ({id: definition.name,
+      version: address({implementation: 'ui-publication-v1', definition}), ...(definition.name === show.name ? {port:outputPort} : {}), tool: {definition, ...(definition.name===show.name ? {content:profile.content} : {}), execute: async (input, call) => {
         validateInput(definition, input)
         call.signal.throwIfAborted()
         try {
@@ -104,7 +112,7 @@ export class UIHost {
           const owner = machine.queries.first(caller.rootId)
           if (definition.name === show.name) {
             if (!call.port || !receipt.output) throw new UIRefusal('UI output requires an explicitly connected output port')
-            const result=await this.#publish(owner,call.id,input as PublicationInput,accepted.position?.permissions ?? accepted.permissions,call.signal)
+            const result=await this.#publish(owner,call.id,input as PublicationInput,accepted.position?.permissions ?? accepted.permissions,call.signal,profile.selected.get((input as PublicationInput).format))
             const source={surface:result.surface,revision:result.revision}
             await call.port.emit({id:call.id,kind:'message',content:{presentation:[source]}})
             return {isError:false,content:source}
@@ -118,7 +126,7 @@ export class UIHost {
               if (!context || action?.access?.publication !== 'document' || args.source !== undefined && address(args.source) !== address(context.interaction.source)
                 || !context.publication.active) throw new UIRefusal('This action has no document authority for this source')
               if (context.publication.document.format === 'input') throw new UIRefusal('Input requests are immutable; publish a new question')
-              const memory=new Memory(), document=await this.#prepareDocument(args,memory,context.publication.actions)
+              const memory=new Memory(), document=await this.#prepareDocument(args,memory,context.publication.actions,args.format===context.publication.document.format?this.#renderer(context.publication.document):this.#renderers.get(args.format))
               await this.#retain(memory,document)
               const previous = context.publication
               const result = await this.surfaces.publish(previous.owner, call.id, {...previous, document, title: args.title, fallback: args.fallback,
@@ -143,8 +151,15 @@ export class UIHost {
           if (error instanceof UIRefusal) return {isError: true, content: {error: error.message}}
           throw error
         }
-    }}})).concat(this.#actions.binding, ...this.#inputs.bindings)
-    const responses=new UIResponses(machine,targetOf(this.bindings.find(binding=>binding.id===show.name)!))
+    }}})
+    const catalogBindings=profiles.map(profile=>{
+      const binding=bind(profile.definition,profile)
+      this.#contracts.set(address(targetOf(binding)),profile.selected)
+      return binding
+    })
+    this.bindings=[catalogBindings[0]!,...([unpublish,update,sendInstance].map(definition=>bind(definition))),this.#actions.binding,...this.#inputs.bindings]
+    this.retainedBindings=catalogBindings.slice(1)
+    const responses=new UIResponses(machine,catalogBindings.map(targetOf))
     const summary = (p: Publication) => ({surface: p.surface, revision: p.revision, title: p.title, fallback: p.fallback, active: p.active, format: p.document.format,
       ...(p.instanceId ? {instanceId: p.instanceId} : {})})
     let pending: readonly {id: string; error: string}[] = []
@@ -154,23 +169,24 @@ export class UIHost {
           error: pending.find(previous => previous.id === item.id)?.error ?? 'Action admission acknowledgement is unresolved'}))}),
       send: async (value, signal) => {
         signal.throwIfAborted()
-        if(isObject(value) && value.operation==='preview_template' && hasKeys(value,['operation','format']) && typeof value.format==='string'){
-          const renderer=this.#renderers.get(value.format)
+        if(isObject(value) && value.operation==='preview_template' && hasKeys(value,['operation','format',...(value.renderer===undefined?[]:['renderer'])]) && typeof value.format==='string'){
+          const renderer=value.renderer===undefined?this.#renderers.get(value.format):this.#versions.get(value.format+':'+String(value.renderer))
           if(!renderer?.response)throw new UIRefusal('Inline UI renderer is not installed')
           if(this.#closed)throw new UIRefusal('UI host is closed')
-          let preview=this.#previews.get(value.format)
+          const previewKey=renderer.format+':'+renderer.version
+          let preview=this.#previews.get(previewKey)
           if(!preview){
             const site=new Site({...renderer.response.preview(),policy:'embedded',clientScript:uiContext,
               call:async()=>{throw new UIRefusal('Previews cannot invoke actions')},inspect:()=>{throw new UIRefusal('Previews have no action receipts')}})
             preview=site.listen().then(url=>({site,url}),async error=>{await site.close();throw error})
-            this.#previews.set(value.format,preview)
+            this.#previews.set(previewKey,preview)
           }
           return {url:(await preview).url}
         }
         if(isObject(value) && value.operation==='response' && hasKeys(value,['operation','format','executionId','recordId']) && typeof value.format==='string'
           && typeof value.executionId==='string' && typeof value.recordId==='string'){
           const response=await responses.read({executionId:value.executionId,recordId:value.recordId})
-          const renderer=this.#renderers.get(value.format)
+          const renderer=(this.#contracts.get(address(response.capability))??this.#renderers).get(value.format)
           if(!renderer?.response)throw new UIRefusal('Inline UI renderer is not installed')
           const parsed=renderer.response.read(response.text,response.complete && response.available)
           if(!parsed)throw new UIRefusal('Response has no explicit inline UI spec')
@@ -179,7 +195,7 @@ export class UIHost {
           // No preview, publication, action rebinding or allowance renewal occurs.
           if(!response.available)return {...prose,complete:response.complete,
             unavailable:'The renderer used by this response is no longer installed. Ask the agent to show the interface again.'}
-          if(!response.complete)return {...prose,complete:false,...(parsed.preview?{spec:parsed.preview}:{})}
+          if(!response.complete)return {...prose,complete:false,renderer:renderer.version,...(parsed.preview?{spec:parsed.preview}:{})}
           const actions=(parsed.actions??[]).map(name=>{
             const target=response.targets.find(item=>item.kind==='tool' && (item.id===name || item.definition.name===name))
             if(!target || !machine.hasTarget(target))throw new UIRefusal('Inline UI action capability is unavailable or changed: '+name)
@@ -188,7 +204,7 @@ export class UIHost {
           })
           if(parsed.document===undefined)throw new UIRefusal('Inline UI response has no complete document')
           const publication=await this.#publish(response.owner,response.id,{format:value.format,document:parsed.document,
-            title:parsed.title ?? 'Generated interface',fallback:parsed.before.slice(0,512) || 'Generated component interface',actions},response.permissions,signal)
+            title:parsed.title ?? 'Generated interface',fallback:parsed.before.slice(0,512) || 'Generated component interface',actions},response.permissions,signal,renderer)
           return {...prose,complete:true,source:{surface:publication.surface,revision:publication.revision}}
         }
         if (isObject(value) && value.operation === 'offers' && hasKeys(value, ['operation', 'instanceId']) && typeof value.instanceId === 'string') {
@@ -338,7 +354,7 @@ export class UIHost {
     if (added.length) await this.#machine.admit(exportBundle(memory,memory.put(added)))
   }
 
-  async #publish(owner:string, id:string, args:PublicationInput, permissions:readonly string[], signal:AbortSignal) {
+  async #publish(owner:string, id:string, args:PublicationInput, permissions:readonly string[], signal:AbortSignal, renderer:UIRenderer|undefined) {
     const memory=new Memory()
     if (args.previous && (await this.surfaces.resolve(args.previous)).document.format === 'input') throw new UIRefusal('Input requests are immutable; publish a new question')
     let actions:readonly UIAction[]
@@ -352,16 +368,15 @@ export class UIHost {
       return bindInterfaceActions(root,this.#installed(root),[{name:item.name,entry:item.entry,uses:item.uses,limits:item.limits,...(item.access?{access:item.access}:{})}],permissions)[0]!
     }) }catch(error){throw new UIRefusal(error instanceof Error?error.message:'Invalid UI actions')}
     if(actions.some(action=>action.access?.input) && !this.#machine.inspect(owner).target.port?.input)throw new UIRefusal('UI input access requires a publishing instance with an input port')
-    const document=await this.#prepareDocument(args,memory,actions)
+    const document=await this.#prepareDocument(args,memory,actions,renderer)
     await this.#retain(memory,{document,actions})
     const instanceId=args.previous ? (await this.surfaces.resolve(args.previous)).instanceId : owner
     return this.surfaces.publish(owner,id,{title:args.title,fallback:args.fallback,document,actions,active:true,
       ...(instanceId?{instanceId}:{})},args.previous,signal)
   }
 
-  async #prepareDocument(input: DocumentInput, memory: Memory, actions:readonly UIAction[]): Promise<Publication['document']> {
-    const renderer=this.#renderers.get(input.format)
-    if(!renderer?.document)throw new UIRefusal('UI renderer has no structured document contract: '+input.format)
+  async #prepareDocument(input: DocumentInput, memory: Memory, actions:readonly UIAction[],renderer:UIRenderer|undefined): Promise<Publication['document']> {
+    if(!renderer?.document || renderer.format!==input.format)throw new UIRefusal('UI renderer has no structured document contract: '+input.format)
     try {
       const index='ui://document/index'
       const resources:ContentResourceData[]=[{uri:index,mimeType:renderer.document.mimeType,
@@ -373,8 +388,13 @@ export class UIHost {
     }catch(error){throw new UIRefusal(error instanceof Error?error.message:'Invalid UI document')}
   }
 
+  #renderer(document:Publication['document']) {
+    const value=document.content
+    return isObject(value)?this.#versions.get(document.format+':'+String(value.renderer ?? (document.format==='html'?'html-v1':''))):undefined
+  }
+
   async #files(document: Publication['document']) {
-    const value = document.content, renderer = this.#renderers.get(document.format)
+    const value = document.content, renderer = this.#renderer(document)
     const direct=isObject(value) && value.resources !== undefined, key=direct ? 'resources' : 'root'
     if (!renderer || !isObject(value) || !hasKeys(value, [key, 'index', ...(value.renderer === undefined ? [] : ['renderer'])])
       || !isReference(value[key]!) || typeof value.index !== 'string'

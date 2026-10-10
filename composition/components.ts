@@ -1,4 +1,4 @@
-import {type Binding} from '../machine/control/step.ts'
+import {targetOf,type Binding} from '../machine/control/step.ts'
 import {Bindings} from '../machine/control/bindings.ts'
 import {Resource, type ResourceDescription, type ResourceObservation} from '../machine/resource.ts'
 import {RealtimeAudioResource} from '../machine/realtime-audio.ts'
@@ -20,8 +20,9 @@ import {existsSync, realpathSync, statSync} from 'node:fs'
 import {resolve, dirname, basename, relative, sep} from 'node:path'
 import {workspaceBuildInput} from './build.ts'
 import {HttpServiceDriver} from './http-service.ts'
-import {htmlRenderer, a2uiRenderer, mcpAppRenderer, jsonRenderer, type UIRenderer} from './ui-renderers.ts'
+import {htmlRenderer, a2uiRenderer, mcpAppRenderer, jsonRenderer, createJsonRenderer, type UIRenderer} from './ui-renderers.ts'
 import {UIHost} from './ui-host.ts'
+import {readCapturedCatalogs} from '../adapters/json-render/catalog.ts'
 import {Hosting} from './hosting.ts'
 import {retainDelegatedBindings} from './delegated-bindings.ts'
 import type {Target} from '../machine/control/call.ts'
@@ -570,7 +571,14 @@ export class HostComponents implements MachineComponents {
       // selection on older machines. Availability does not grant invocation.
       bindings.push(machineTool(machine, machineSources))
       add([{id: 'list_secrets', version: secrets.version, tool: secrets.tool}])
-      const ui = new UIHost(machine, this.#clock, this.#renderers)
+      const captured = this.#renderers.includes(jsonRenderer) ? readCapturedCatalogs().map(catalog =>
+        this.#renderers.map(renderer => renderer === jsonRenderer ? createJsonRenderer(catalog) : renderer)) : []
+      const ui = new UIHost(machine, this.#clock, this.#renderers, captured)
+      const expectedUI = new Set(machine.installations.flatMap(item => item.installation.bindings).map(address))
+      for (const binding of ui.retainedBindings) {
+        const key = address(targetOf(binding))
+        if (expectedUI.has(key)) held.retainedBindings.set(key, binding)
+      }
       held.owners.push(ui)
       // The live UI owner publishes its current catalog, including operations
       // introduced after this machine's retained initialization. Availability

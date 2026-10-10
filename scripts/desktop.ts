@@ -2,19 +2,23 @@ import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import {resolve, join} from 'node:path'
 import {inspectDesktop} from './desktop-deploy.ts'
+import {verifyUICatalogs} from './ui-catalogs.ts'
 
-function run(command: string, args: string[], timeout = 600_000): void {
-  const result = spawnSync(command, args, { stdio: 'inherit', timeout, env: { ...process.env, CSC_IDENTITY_AUTO_DISCOVERY: 'false' } })
+function run(command: string, args: string[], timeout = 600_000, environment: NodeJS.ProcessEnv = {}): void {
+  const result = spawnSync(command, args, { stdio: 'inherit', timeout, env: { ...process.env, ...environment, CSC_IDENTITY_AUTO_DISCOVERY: 'false' } })
   if (result.status !== 0) throw new Error(`${command} failed: ${result.error?.message ?? result.status}`)
 }
 
 const args = process.argv.slice(2)
 if (args.length && (args.length !== 2 || args[0] !== '--source')) throw new Error('Usage: npm run desktop -- [--source <verified-distribution>]')
 if (!process.env.npm_execpath) throw new Error('Use npm run desktop')
-if (!args.length) run(process.execPath, [process.env.npm_execpath, 'run', 'desktop:build', '--', 'win32', 'x64'])
+const windows = process.platform === 'win32'
+const installedCatalog = windows ? 'C:/Berry/resources/runtime/host/adapters/json-render/dist' : '/mnt/c/Berry/resources/runtime/host/adapters/json-render/dist'
+if (!args.length) run(process.execPath, [process.env.npm_execpath, 'run', 'desktop:build', '--', 'win32', 'x64'], 600_000,
+  existsSync(join(installedCatalog,'catalog.json')) ? {BERRY_UI_CATALOG_SOURCE: installedCatalog} : {})
 const source = resolve(args[1] ?? 'clients/desktop/release/win-unpacked')
 inspectDesktop(source)
-const windows = process.platform === 'win32'
+if (existsSync(join(installedCatalog,'catalog.json'))) verifyUICatalogs(installedCatalog,join(source,'resources/runtime/host/adapters/json-render/dist'))
 if (!windows && !existsSync('/mnt/c')) throw new Error('Windows deployment needs the C: drive mounted at /mnt/c')
 const powershell = windows ? 'powershell.exe' : '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe'
 const nativePath = (path: string) => {

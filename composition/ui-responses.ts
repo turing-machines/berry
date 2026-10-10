@@ -15,8 +15,8 @@ export type ResponseSource=Readonly<{executionId:string;recordId:string}>
 // authority. The bound producer describes its state; Control never interprets it.
 export class UIResponses {
   readonly machine:Machine
-  readonly capability:Target
-  constructor(machine:Machine,capability:Target){this.machine=machine;this.capability=capability}
+  readonly capabilities:readonly Target[]
+  constructor(machine:Machine,capabilities:Target|readonly Target[]){this.machine=machine;this.capabilities=Array.isArray(capabilities)?capabilities:[capabilities as Target]}
 
   async read(source:ResponseSource) {
     const {executionId,record}=await recordedOutput(this.machine, source, message => new UIRefusal(message))
@@ -36,9 +36,9 @@ export class UIResponses {
     if(!call?.dispatched || call.target?.kind!=='tool' || complete && caller.id!==executionId)throw new UIRefusal('UI response is outside its recorded producer')
     const permissions=executionPermissions(accepted)
     const generation=readModelGeneration(await this.machine.describeState(accepted))
-    const capability=generation.tools.find(item=>item.kind==='tool' && item.id===this.capability.id)
-    if(call.target.id!==generation.connection || !capability || !permissions.includes(this.capability.id))throw new UIRefusal('This response has no matching installed UI output contract')
-    const available=address(capability)===address(this.capability)
+    const capability=generation.tools.find(item=>item.kind==='tool' && item.id==='show_ui')
+    if(call.target.id!==generation.connection || !capability || !permissions.includes('show_ui'))throw new UIRefusal('This response has no matching installed UI output contract')
+    const available=this.capabilities.some(item=>address(capability)===address(item))
     if(!complete && call.outcome?.status==='completed' && caller.outcome?.status==='completed' && caller.calls.at(-1)?.id===callId){
       const response=readGeneration(call.outcome.content)
       if(caller.outcome.content===response.text){text=response.text;complete=true}
@@ -48,7 +48,7 @@ export class UIResponses {
       const response=readGeneration(call.outcome.content)
       if(!['completed','tool_calls'].includes(response.status) || response.error || response.text!==text)throw new UIRefusal('UI response differs from its accepted generation')
     }
-    return {text,complete,available,owner:this.machine.queries.first(caller.rootId),id:`response:${callId}`,permissions,
+    return {text,complete,available,capability,owner:this.machine.queries.first(caller.rootId),id:`response:${callId}`,permissions,
       targets:generation.tools}
   }
 

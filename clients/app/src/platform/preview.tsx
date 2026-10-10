@@ -8,7 +8,7 @@ import {record} from '../../../../server/protocol.ts'
 
 // Opaque origin, no action bridge. A preview cannot read storage or execute an
 // action, even if a patch already contains a valid-looking submit binding.
-export function Preview({api,spec}:{api:Api;spec:Json}){
+export function Preview({api,spec,renderer}:{api:Api;spec:Json;renderer?:string}){
   const frame=useRef<HTMLIFrameElement>(null),latest=useRef(spec)
   latest.current=spec
   const appearance=useUIAppearance(true)
@@ -22,7 +22,7 @@ export function Preview({api,spec}:{api:Api;spec:Json}){
     const controller=new AbortController()
     setURL('');setError('')
     if(unavailable)return
-    void api.resource('ui',controller.signal,{operation:'preview_template',format:'json-render'}).then(value=>{
+    void api.resource('ui',controller.signal,{operation:'preview_template',format:'json-render',...(renderer?{renderer}:{})}).then(value=>{
       const {url}=record(value,'interface preview')
       if(typeof url!=='string')throw new Error('Interface preview address is unavailable.')
       const reason=siteUnavailable(url,api.sameHost)
@@ -30,7 +30,7 @@ export function Preview({api,spec}:{api:Api;spec:Json}){
       if(!controller.signal.aborted)setURL(url)
     }).catch(error=>{if(!controller.signal.aborted)setError(error instanceof Error?error.message:'Preview unavailable')})
     return()=>controller.abort()
-  },[api,unavailable])
+  },[api,unavailable,renderer])
   useEffect(send,[spec,appearance])
   useEffect(()=>{
     const resize=(event:MessageEvent)=>{

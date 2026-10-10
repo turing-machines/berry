@@ -1,4 +1,5 @@
 import {guardWorkload} from './workload.ts'
+import {retainUICatalogs} from './ui-catalogs.ts'
 import { createHash } from 'node:crypto'
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
@@ -48,6 +49,7 @@ for (const path of ['machine', 'server', 'adapters', 'components', 'native', 'ut
   cpSync(resolve(path), join(host, path), { recursive: true, filter: path => path !== historicalBuilder && !path.endsWith('.test.ts')
     && path.split(/[\\/]/).at(-1) !== 'node_modules' && path !== resolve('components/computer/runtime') })
 }
+if (process.env.BERRY_UI_CATALOG_SOURCE) retainUICatalogs(resolve(process.env.BERRY_UI_CATALOG_SOURCE),join(host,'adapters/json-render/dist'))
 if (platform === 'win32') buildWindowsAudio(join(host, 'components/audio/wasapi.exe'))
 const npm = process.env.npm_execpath
 // The immutable public client archive is part of the pinned npm closure.

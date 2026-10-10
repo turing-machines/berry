@@ -8,7 +8,7 @@ import {htmlFiles} from '../server/files.ts'
 import type {ContentResourceData} from '../machine/content-resources.ts'
 import type {UICatalog} from './ui-catalogs.ts'
 import {catalog, catalogId} from '../adapters/a2ui/catalog.ts'
-import {descriptor,documentSchema,instructions} from '../adapters/json-render/catalog.ts'
+import {catalog as jsonCatalog, type JsonRenderCatalog} from '../adapters/json-render/catalog.ts'
 import {jsonRenderFiles,jsonRenderPreviewFiles} from '../adapters/json-render/html.ts'
 import {readInlineSpec,inlineDocument} from '../adapters/json-render/stream.ts'
 
@@ -35,23 +35,28 @@ export const htmlRenderer: UIRenderer = {format:'html',version:'html-v1',prepare
     return value
   }}}
 
-export const jsonRenderer: UIRenderer = {
+export function createJsonRenderer(selected:JsonRenderCatalog):UIRenderer {
+  const {descriptor,documentSchema,instructions}=selected
+  return {
   format:'json-render',version:descriptor.version,
   document:{mimeType:'application/json',encode:JSON.stringify},
   catalogs:[{id:descriptor.id,version:descriptor.version,title:descriptor.title,instructions,schema:documentSchema,components:descriptor.components}],
-  response:{preview:jsonRenderPreviewFiles,read(text,complete){
-    const parsed=readInlineSpec(text,complete)
+  response:{preview:()=>jsonRenderPreviewFiles(selected),read(text,complete){
+    const parsed=readInlineSpec(text,complete,selected)
     if(!parsed)return undefined
     const title=parsed.spec?.elements[parsed.spec.root]?.props.title
-    return {before:parsed.before,after:parsed.after,...(parsed.spec?{document:inlineDocument(parsed.spec),preview:parsed.spec as Json}:{}),
+    return {before:parsed.before,after:parsed.after,...(parsed.spec?{document:inlineDocument(parsed.spec,selected),preview:parsed.spec as Json}:{}),
       ...(typeof title==='string' && title?{title}:{}),...(parsed.actions?{actions:parsed.actions}:{})}
   }},
   prepare(resources,index){
     const entry=resources.find(resource=>resource.uri===index)
     if(!entry || new MediaType(entry.mimeType).essence!=='application/json')throw Error('JSON-render index must be a packaged JSON resource')
-    return jsonRenderFiles(Buffer.from(entry.blob,'base64'))
+    return jsonRenderFiles(Buffer.from(entry.blob,'base64'),selected)
   },
 }
+
+}
+export const jsonRenderer=createJsonRenderer(jsonCatalog)
 
 export type InstalledA2UICatalog = UICatalog & A2UICatalog & Readonly<{render(snapshot:A2UISnapshot):string}>
 export const berryForms:InstalledA2UICatalog={...formsCatalog,id:catalogId,version:'a2ui-0.9.1-berry-forms-1',title:'Berry A2UI forms',

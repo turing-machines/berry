@@ -69,6 +69,26 @@ witness pass. The original failing run remains in the qualification evidence.
 See docs/ENTITY_ARCHITECTURE_AUDIT_2026_10_10.md and
 artifacts/entity-audit-2026-10-10/qualification.json for exact source and limits.
 
+Captured UI catalogs (2026-10-10): the canonical json-render validator, parser
+and renderer now consume immutable catalog artifacts. UIHost owns current and
+retained selections in its existing lifecycle. HostComponents reconstructs only
+whole exact show_ui Targets found in retained preparations; current-name lookup
+keeps the current catalog. Publications and model output, including inert
+previews, select their original renderer. Missing artifacts and different stream
+implementations refuse; no aliases, History rewrites or remote renderer loading.
+Desktop builds carry installed catalog resources and prebuilt delivery refuses
+catalog loss. For separate packaging use BERRY_UI_CATALOG_SOURCE pointing at the
+verified predecessor's adapters/json-render/dist. See that adapter's README.
+The frozen task source passes both typechecks, architecture checks, sixty focused
+checks and the chronological browser journey. The original observed show_ui Target
+is reproduced exactly; a Native preparation also publishes after runtime reopening.
+Windows packaging is being qualified. The user confirmed Reset is being repaired
+in another task; do not replace that work with this earlier-base candidate.
+Existing conversations retain accepted instructions. New assistant instructions
+require an explicitly selected new preparation and a new conversation. Evidence:
+artifacts/agent-workspace-delivery-2026-10-10/capture-*. This task has not changed
+or restarted the user's runtime.
+
 Gen UI reference correction (2026-10-10): ReferenceChip belongs to the installed
 json-render catalog. Model spec output and explicit show_ui publication follow
 the same UIHost/Surfaces/ConversationFeed path, at the output's chronological

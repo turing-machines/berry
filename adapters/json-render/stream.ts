@@ -1,12 +1,13 @@
 import {parseSpecStreamLine,applySpecStreamPatch} from './dist/stream.js'
-import {descriptor,readDocument,type CatalogSpec} from './catalog.ts'
+import {catalog as installedCatalog,type JsonRenderCatalog,type CatalogSpec} from './catalog.ts'
 import type {Json} from '../../machine/memory/value.ts'
 
 export type InlineSpec = {before:string;after:string;closed:boolean;spec?:CatalogSpec;actions?:string[]}
 
 // Explicit upstream inline fences only. Ordinary JSON and quoted code examples
 // remain text. Bad operations never disappear into a partially accepted form.
-export function readInlineSpec(text:string,complete:boolean):InlineSpec|undefined {
+export function readInlineSpec(text:string,complete:boolean,catalog:JsonRenderCatalog=installedCatalog):InlineSpec|undefined {
+  const {descriptor,readDocument}=catalog
   if(Buffer.byteLength(text)>524288)throw Error('Inline UI response exceeds 512 KiB')
   const lines=text.split('\n')
   let start=-1,end=-1,fence=''
@@ -50,6 +51,7 @@ export function readInlineSpec(text:string,complete:boolean):InlineSpec|undefine
     ...(admitted ? {spec:admitted.spec,actions:admitted.actions} : {})}
 }
 
-export function inlineDocument(spec:CatalogSpec):Json {
+export function inlineDocument(spec:CatalogSpec,catalog:JsonRenderCatalog=installedCatalog):Json {
+  const {descriptor}=catalog
   return {catalogId:descriptor.id,catalogVersion:descriptor.version,spec} as Json
 }
