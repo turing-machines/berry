@@ -2,17 +2,93 @@ import type { Machine } from './machine.ts'
 import type { Clock } from './control/clock.ts'
 import type { Limits } from './control/limits.ts'
 import type { ExecutionView } from './control/execution.ts'
-import { address, immutable, type Json } from './memory/value.ts'
+import { address, encode, immutable, type Json } from './memory/value.ts'
 import { isObject } from '../utils/object.ts'
 import { reference } from './memory/memory.ts'
 import type { AgentDeclaration } from './package.ts'
-import {retainedExports} from './installations.ts'
+import {retainedExports, type Entry} from './installations.ts'
+import {textEvidence} from './context/evidence.ts'
+import type {ExecutionQuery} from './control/executions.ts'
 import {reviewUpdate, requireUpdateReview} from './updates.ts'
 import {validateInput} from './control/tool-definition.ts'
 
 type PublicEntry = Readonly<{ target: string; permissions: readonly string[]; conversation?: true; origin?: Json }>
 export const agentId = (installation: string, name: string): string => `installation:${address([installation, name]).slice(7)}`
 type ListedEntry = PublicEntry & AgentDeclaration & Readonly<{name: string; origin: Json; available: boolean; acceptsEmptyInput: boolean; reason?: string; selection: Machine['selections'][number]}>
+
+// All readers project the same selected declarations. This is neither a second
+// installation registry nor authority to invoke an observed agent.
+export function selectedAgentEntries(machine: Machine): ReadonlyMap<string, ListedEntry> {
+  const entries = new Map<string, ListedEntry>()
+  for (const selection of machine.selections) {
+    const selected = machine.installations.find(item => item.root === selection.preparation)
+    if (!selected) continue
+    const {installation, available, reason} = selected
+    for (const [name, agent] of Object.entries(selected.agents)) {
+      const entry = installation.exports.find(entry => entry.name === agent.entry)!
+      const binding = installation.bindings.find(binding => binding.id === entry.target)!
+      let acceptsEmptyInput = false
+      try {validateInput(binding.definition, undefined); acceptsEmptyInput = true} catch { /* Explicit input is required. */ }
+      entries.set(agentId(selection.id, name), {...entry, ...agent, name, selection,
+        origin: {preparation: reference(selected.root), agent: name, selection: selection.id}, available, acceptsEmptyInput,
+        ...(reason === undefined ? {} : {reason})})
+    }
+  }
+  return entries
+}
+
+export type WorkScope = Readonly<{caller: ExecutionView; grants: readonly string[]; configured?: readonly Entry[] | undefined}>
+export function visibleExecution(machine: Machine, view: ExecutionView, scope: WorkScope): boolean {
+  if (machine.queries.first(view.rootId) === machine.queries.first(scope.caller.rootId)) return true
+  let root = machine.inspect(view.rootId)
+  for (;;) {
+    const origin = machine.executionOrigin(root.id)
+    const configured = scope.configured?.some(entry => scope.grants.includes(entry.target) && entry.target === root.target.id
+      && root.permissions.every(permission => scope.grants.includes(permission) || entry.permissions.includes(permission)))
+    if (!configured && !retainedExports(machine.installations, {...root, ...(origin === undefined ? {} : {origin})})
+      .some(({prepared}) => prepared.installation.permissions.every(permission => scope.grants.includes(permission)))) return false
+    // Context includes earlier public exchanges. Narrowing a later preparation
+    // must not disclose the earlier instance's more privileged history.
+    if (!root.previousExecutionId) return true
+    root = machine.inspect(root.previousExecutionId)
+  }
+}
+
+export function executionEvidence(value: Json, limit = 1024) {
+  const text = encode(textEvidence(value))
+  const preview = new TextDecoder().decode(new TextEncoder().encode(text.slice(0, limit)).subarray(0, limit), {stream: true})
+  return {value: reference(address(value)), preview, truncated: preview.length < text.length}
+}
+
+// Work context comes from accepted input/output and exact opening provenance.
+// A new selection cannot relabel old work; private child traces stay private.
+export async function describeExecution(machine: Machine, view: ExecutionView, context = true, configured?: readonly Entry[]) {
+  const instance = machine.queries.first(view.rootId), activity = machine.queries.activity(view.id)
+  const input = view.parentCallId === null ? activity.input : view.input
+  const root = machine.inspect(view.rootId), origin = machine.executionOrigin(root.id)
+  const retained = retainedExports(machine.installations, {...root, ...(origin === undefined ? {} : {origin})})[0]
+  const agent = retained?.agent
+  const recent = context && view.parentCallId === null ? machine.queries.recentMessages(view.id) : []
+  return {executionId: view.id, instance, parentCallId: view.parentCallId,
+    target: view.target.id, description: view.target.definition.description, status: machine.inspect(view.id).status,
+    input: !!view.target.port?.input, output: !!view.target.port?.output,
+    conversation: retained?.entry.conversation === true || configured?.some(entry => entry.target === root.target.id && entry.conversation === true) === true,
+    acceptsInput: machine.hasTarget(view.target) && (view.outcome ? machine.canResume(view.id) : !!view.target.port?.input),
+    latest: machine.queries.latest(view.id), updatedAt: activity.updatedAt,
+    ...(agent ? {agent: {name: agent.id, title: agent.title, description: agent.description,
+      ...(isObject(origin) && typeof origin.selection === 'string' ? {id: agentId(origin.selection, agent.id)} : {})}} : {}),
+    ...(!context || input === null ? {} : {request: executionEvidence(await machine.value(input))}),
+    recent: await Promise.all(recent.map(async item => ({executionId: item.executionId, sequence: item.record.sequence,
+      direction: item.record.direction, at: item.at, ...executionEvidence(await machine.value(item.record.content))}))),
+    ...(view.outcome ? {outcome: {status: view.outcome.status, ...(context ? executionEvidence(view.outcome) : {})}} : {})}
+}
+
+export async function describeWork(machine: Machine, scope: WorkScope, query: ExecutionQuery = {}, context = true) {
+  const page = machine.queries.list({roots: true, reverse: true, limit: 32, ...query})
+  return {...page, items: await Promise.all(page.items.filter(view => visibleExecution(machine, view, scope))
+    .map(view => describeExecution(machine, view, context, scope.configured))),
+    caller: {execution: scope.caller.id, instance: machine.queries.first(scope.caller.rootId), target: machine.inspect(scope.caller.rootId).target.id}}
+}
 export type Configuration = Readonly<{
   entry?: PublicEntry | undefined
   entrySelection?: Readonly<{id: string; agent?: string}> | undefined
@@ -70,7 +146,7 @@ export class Agents {
   readonly #configuration: Configuration
   #installations: Machine['installations'] | undefined
   #selections: Machine['selections'] | undefined
-  #entries = new Map<string, ListedEntry>()
+  #entries: ReadonlyMap<string, ListedEntry> = new Map()
   readonly #previews = new Map<string, Promise<string>>()
   #startupRevision = -1
   #startupId: string | undefined
@@ -129,21 +205,7 @@ export class Agents {
   #public() {
     const installed = this.#machine.installations, selections = this.#machine.selections
     if (this.#installations === installed && this.#selections === selections) return this.#entries
-    const entries = new Map<string, ListedEntry>()
-    for (const selection of selections) {
-      const selected = installed.find(item => item.root === selection.preparation)
-      if (!selected) continue
-      const {installation, available, reason} = selected
-      for (const [name, agent] of Object.entries(selected.agents)) {
-        const entry = installation.exports.find(entry => entry.name === agent.entry)!
-        const binding = installation.bindings.find(binding => binding.id === entry.target)!
-        let acceptsEmptyInput = false
-        try {validateInput(binding.definition, undefined); acceptsEmptyInput = true} catch { /* The declared input requires an explicit value. */ }
-        entries.set(agentId(selection.id, name), {...entry, ...agent, name, selection,
-          origin: {preparation: reference(selected.root), agent: name, selection: selection.id}, available, acceptsEmptyInput,
-          ...(reason === undefined ? {} : { reason })})
-      }
-    }
+    const entries = selectedAgentEntries(this.#machine)
     this.#installations = installed
     this.#selections = selections
     this.#entries = entries

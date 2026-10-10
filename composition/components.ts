@@ -1,4 +1,4 @@
-import type {Binding} from '../machine/control/step.ts'
+import {targetOf, type Binding} from '../machine/control/step.ts'
 import {Bindings} from '../machine/control/bindings.ts'
 import {Resource, type ResourceDescription, type ResourceObservation} from '../machine/resource.ts'
 import {RealtimeAudioResource} from '../machine/realtime-audio.ts'
@@ -526,9 +526,14 @@ export class HostComponents implements MachineComponents {
       add([{id: 'word-count', version: '1', tool: new WordCount()}, {id: 'text-report', version: '1', definition: reportDefinition, step: report}])
       add(stateTools(machine.state!, 'user'))
       add([contextTool({atCall: machine.queries.atCall.bind(machine.queries), value: machine.value.bind(machine), describeState: machine.describeState.bind(machine)})])
-      add([machineTool(machine, {host: {platform: process.platform, architecture: process.arch, mode: this.#options?.hostedAccount ? 'hosted' : 'local'},
+      const machineSources: Parameters<typeof machineTool>[1] = {host: {platform: process.platform, architecture: process.arch, mode: this.#options?.hostedAccount ? 'hosted' : 'local'},
         environment: held.environment, components: () => manager.list(), observations: held.observations,
-        harnesses: signal => held.harnesses?.snapshot(signal) ?? Promise.resolve(undefined), now: () => this.#clock.now()})])
+        ...(configured ? {configured: () => configured.entries()} : {}),
+        harnesses: signal => held.harnesses?.snapshot(signal) ?? Promise.resolve(undefined), now: () => this.#clock.now()}
+      add([machineTool(machine, machineSources)])
+      const priorReader = machineTool(machine, machineSources, 2), priorTarget = targetOf(priorReader)
+      if (machine.installations.some(item => item.installation.bindings.some(target => address(target) === address(priorTarget))))
+        held.retainedBindings.set(address(priorTarget), priorReader)
       add([{id: 'list_secrets', version: secrets.version, tool: secrets.tool}])
       const ui = new UIHost(machine, this.#clock, this.#renderers)
       held.owners.push(ui)

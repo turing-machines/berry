@@ -16,11 +16,17 @@ this bundle, connecting its abstract `acp.session` name to the exact `acp.delega
 binding. Select the public conversation
 through Installations. Discovered installations use the existing Agents Add flow
 with `berry/harness@1` and a captured binding for that exact installation.
-New Add reviews include these capabilities. The explicit version-1/2/3/4 to version-5
+New Add reviews include these capabilities. The explicit version-1/2/3/4/5 to version-6
 conversation update shows its UI access before changing the selected package and
 ceiling atomically. Existing preparations, native associations and conversations
 remain exact; only a new conversation uses the reviewed package. Revoked existing
 permissions refuse the update. Passive discovery never grants access.
+
+Version 6 retains a public invocation's initial input in the ordinary conversation
+queue. After the settings inspection it sends that input once through the same
+native prompt path as subsequent Port messages. Opening an empty conversation
+still performs no inference. This lets ordinary `start_execution` deliver the
+first routed request without a second send or a harness-specific routing branch.
 
 The native session receives its captured `load` and UI Tool definitions over the
 same scoped MCP bridge as other Berry Tools. `load` reads the immutable installed

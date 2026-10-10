@@ -80,17 +80,19 @@ test('machine templates share one snapshot, refresh new decisions and retain acc
     if (count === 2) return invoke('set_instance_state', {key: 'note', version: 0, value: 'continue'})
     return answer()
   })
-  const source = model('main', 'PLATFORM={{ $.machine.environments.execution.platform }}\nALL={{ $.machine.environments }}', 'tools:\n  - set_instance_state\n')
+  const source = model('main', 'PLATFORM={{ $.machine.environments.execution.platform }}\nALL={{ $.machine.environments }}\nAGENTS={{ $.machine.agents.total }}\nWORK={{ $.machine.work.items[0].request.preview }}', 'tools:\n  - set_instance_state\n')
   const template = new InstructionTemplate(source.content)
   assert.deepEqual(template.dependencies, ['get_machine'])
   assert.equal(template.reads.length, 1)
   assert.equal(template.dynamic, true)
   await assert.rejects(f.prepare([source], 'main', f.grants.filter(id => id !== 'get_machine')), /granted/)
-  const root = await f.prepare([source], 'main'), {id, outcome} = await f.run(root, 'main', {})
+  const root = await f.prepare([source], 'main'), {id, outcome} = await f.run(root, 'main', 'Retained task')
   assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
   assert.equal(f.requests.length, 3)
   assert.deepEqual(f.requests[0], f.requests[1], 'A changed supplier cannot change an accepted retry')
   assert.match(system(f.requests[0]), /PLATFORM=linux/)
+  assert.match(system(f.requests[0]), /AGENTS=0/)
+  assert.match(system(f.requests[0]), /WORK="Retained task"/)
   assert.match(system(f.requests[2]), /PLATFORM=darwin/)
   assert.equal(f.machine.inspect(id).calls.filter(call => call.target?.id === 'get_machine').length, 2)
   assert.ok(!f.requests[0].tools.some((tool: any) => tool.function.name === 'get_machine'))
@@ -101,6 +103,32 @@ test('machine templates share one snapshot, refresh new decisions and retain acc
   assert.equal(f.requests.length, 3, 'Completed restoration performs no new observation or inference')
   const literal = new InstructionTemplate('{{ $.machine.resources }}')
   assert.equal(literal.render(literal.bind(new Map()), {}, [{values: {'$.machine.resources': '{{ $.input.secret }}'}}]), '{{ $.input.secret }}')
+})
+
+test('unchanged machine summary preserves Tool continuation while actual host changes use public replay', async t => {
+  let count = 0
+  const f = await fixture(t, async () => {
+    count++
+    await new Promise(resolve => setTimeout(resolve, 5))
+    if (count === 1) return invoke('set_instance_state', {key: 'note', version: 0, value: 'first'})
+    if (count === 2) {
+      f.environment.set('host.platform', 'darwin')
+      return invoke('set_instance_state', {key: 'note', version: 1, value: 'second'})
+    }
+    return answer()
+  })
+  const root = await f.prepare([model('main', 'MACHINE={{ $.machine.summary }}', 'tools:\n  - set_instance_state\n')], 'main')
+  const {id, outcome} = await f.run(root, 'main', 'Keep the machine observation current')
+  assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
+  assert.equal(f.requests.length, 3)
+  assert.equal(system(f.requests[0]), system(f.requests[1]), 'A later read alone must not replace the instruction prefix')
+  assert.ok(f.requests[1].messages.some((message: any) => message.role === 'tool'), 'The completed Tool keeps its native result role')
+  assert.match(JSON.stringify(f.requests[1]), /opaque-original-prefix/)
+  assert.notEqual(system(f.requests[1]), system(f.requests[2]), 'Changed supplied facts must remain visible')
+  assert.match(system(f.requests[2]), /darwin/)
+  assert.doesNotMatch(JSON.stringify(f.requests[2]), /opaque-original-prefix/)
+  assert.equal(f.machine.inspect(id).calls.filter(call => call.target?.id === 'get_machine').length, 3,
+    'Every generation still records a fresh ordinary reader call')
 })
 
 test('concurrent children read exact caller inputs and completed outputs without copying them into arguments', async t => {

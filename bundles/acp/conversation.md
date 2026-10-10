@@ -24,7 +24,7 @@ port:
   output: true
   limits: {messages: 4096, bytes: 8388608, pending: 16}
 ---
-export default async function(_, tools, context) {
+export default async function(input, tools, context) {
   context.emit({type: 'conversation.activity', state: 'preparing'}, 'progress');
   const instance = await tools.get_instance_context({});
   const controls = new Set(['acp.session', 'read_call', 'send_call', 'cancel_call', 'request_user_input', 'request_user_interaction', 'request_user_terminal', 'unpublish_ui', 'get_instance_context']);
@@ -34,7 +34,9 @@ export default async function(_, tools, context) {
     : item);
   const offered = new Set(catalog.map(item => item.name));
   let session, configuration, blocked = false, pending, opening = true;
-  const queued = [];
+  // Public invocation can carry its first request in the accepted arguments.
+  // Ordinary chat opening has no input and waits for its first Port message.
+  const queued = input === undefined ? [] : [{id: 'invocation-input', content: input}];
   const receive = () => pending ??= context.receive();
   const take = async () => {const value = await receive(); pending = undefined; return value;};
   const reply = (message, text) => context.emit({type: 'response.completed', response: {id: 'response:' + message.id, content: text}});

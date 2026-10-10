@@ -152,6 +152,34 @@ account but receive different captured catalogs: one file reader and one word
 counter. Each must complete exactly its own Control call with independently
 chosen arguments and results. This checks delegation separation, not OS isolation.
 
+`routing-journeys` exercises the shipped Assistant, Agent Builder and Video Studio
+alongside one or both discovered native harnesses. Input accepts `harnesses`, an
+array of distinct `profile`/`executable`/`nativeHome` selections, plus exact `ffmpeg`
+and `ffprobe` paths. Its `modelProviders: ["openrouter", "gemini"]` explicitly
+admits only those provider credentials for the Berry agents; omission retains the
+native evaluator's no-host-credentials default. Native authentication still
+belongs to each selected account. The seventeen-case two-harness journey checks
+original delivery, fresh recipient replies, contextual continuation, switching
+between projects and restart, and compares permitted work through both existing
+readers. Ordinary self answers do not require a routing Tool call. These discussion
+cases do not qualify media generation, agent implementation or other operating
+systems. Use an isolated machine and retain any uncertain operation without replay.
+
+`machine-routing` checks every selected catalog generation connection against the
+shipped Assistant body, classifier and routing Tool. Public deterministic peers
+provide independently inspectable delivery receipts. Optional `connections`
+selects distinct catalog IDs; each connection has four cases, 24 provider requests
+and a 180-second deadline. Temperature is omitted, output is capped at 8,192
+tokens, and low effort is used only where supported. This is a routing compatibility
+matrix, not recipient-quality acceptance. Keep original per-connection failures.
+
+`routing-desktop` runs three real Agent Builder discussions through the packaged
+Assistant UI: separate projects and return to the first after desktop restart.
+It checks original delivery, fresh replies, visible output and matching permitted
+work from get_machine and Communication. Use an exact completed `--desktop`
+distribution. The scenario receives only the OpenRouter credential and does not
+run native accounts, implementation work or media generation.
+
 `harness-upgrade` takes an exact `title`, `location`, `executable`, completed
 `previous` distribution and `previousIdentity` manifest digest. It creates a live
 conversation on that predecessor and switches the isolated desktop profile to

@@ -66,15 +66,74 @@ Linux checks retain Node SIGSEGV and isolated-checkout setup failures; focused
 passing checks do not establish native-fault repair or a fully green suite. See
 `artifacts/resource-foundation-2026-10-10/verified.json` and original logs.
 
+Machine work context and routing (2026-10-10): observable machine state projects
+Installations, Control and History; do not add a mutable routing-context registry.
+`$.machine.agents` describes selected public agents; `$.machine.work` provides
+bounded permitted work, original requests and latest public input/output evidence.
+Templates and code use get_machine; Communication pages the same work query under
+its captured delegation ceiling. These scopes need not expose identical rows.
+The classifier selects from the user's observed declarations and retained work;
+no built-in agent-name branch belongs in route_request. Keep the default prompt
+at `$.machine.summary` (4 KiB); detailed work is read on demand. Original opening
+provenance and exact export grants determine retained-work access, even when
+several preparations share a callable Target. See Templates and Messaging.
+
+Live routing qualification (2026-10-10): the assistant offers route_request for
+delivery; repeated calls reuse the first retained Call receipt, and explicit
+execution-ID messages use the same policy. Native conversation activity is
+progress, so it cannot displace the latest public answer in machine.work. Real
+Assistant/Agent Builder and Claude Code/Codex restart/readers passed in isolated
+Linux profiles. Only eight of twenty generation connections passed the complete
+strict routing matrix; retain schema, loop, deadline, direct-clarification and
+HTTP failures. Media catalog presence and pending Voice Call are not execution
+qualification. See `artifacts/machine-routing-live-2026-10-10/verified.json` and
+Messaging for frozen revisions, thermal interruptions and exact coverage.
+
+Real recipient follow-up (2026-10-10): routing remains a Tool; correct direct
+answers or necessary clarification do not require a classifier call. The new
+seventeen-case actual Assistant/AB/VS/Codex/Claude journey completed five AB/VS
+and self-answer cases before the host guard cancelled it at 100 C, 02:03:47 UTC.
+Native delivery had not started; do not claim complete end-to-end coverage or
+automatically replay the pending classification. Read-only inspection preserved
+History byte-for-byte. A controlled regression fixed dropped initial native
+invocation input using the existing conversation queue. Discovered conversation
+version 6 requires ordinary review; prior preparations stay exact. Upgrade checks
+from versions 1–5, root typecheck and architecture check pass. See
+`artifacts/routing-journeys-2026-10-10/verified.json` and Messaging for full limits.
+
+Agent description path correction (2026-10-10): agents are a root section,
+`$.machine.agents`, with no software nesting or alias. Templates owns the
+version-3 reader contract. The prompt still uses the compact `$.machine.summary`.
+Earlier version-2 artifact evidence below does not qualify this path correction.
+
+Routing release follow-up (2026-10-10): v3 machine.summary omits per-read time;
+observation.at retains it. Unchanged facts must preserve the Native/provider Tool
+continuation, while real changes still refresh through ordinary reader calls.
+Exact accepted v2 readers remain available only through retained bindings; fresh
+preparations use root agents and work. Routing preflight errors cannot claim an
+input before classification/delivery, but valid pending, failed or unknown calls
+keep their first receipt. No second dispatch, registry or agent-name branch.
+Agent Builder handles forwarded discussion itself; actual implementation still
+uses develop. The newly authorized four-case AB cohort passed at 51–54 C. VS and
+both native harnesses have separate successful discussion/restart cohorts. Latest
+per-connection results pass 18/20; Gemini Flash Lite remains noncompliant and the
+direct Anthropic API remains unqualified. Earlier local worker deadline failures
+remain evidence; later passing trials do not establish their cause or repair.
+The root check passed 1,887 tests with twelve skips before subsequent focused
+fixes; final focused Linux checks and twenty packaged Windows runtime checks pass.
+Packaged UI acceptance and delivery are still pending. Read
+`artifacts/routing-release-2026-10-10/verified.json` and Messaging for distinct
+frozen revisions and original failures; do not infer universal production readiness.
+
 Machine vocabulary and prompt correction (2026-10-09): Assistant, Agent Builder
 and Video Studio are agents, not applications. Application means classical
 software without an agentic component; a UI does not change that classification.
-The resource description uses `software.agents` for individual public declarations,
+The resource description uses `agents` for individual public declarations,
 with existing installation provenance; packages and libraries are not agents.
 The assistant uses `$.machine.summary`, a compact orientation capped at 4 KiB,
 and reads detailed sections only as needed. Do not inject the entire model/Tool
 catalog, internal routines, hashes or repeated Tool schemas into its prompt.
-See Templates for the version-2 reader contract. Earlier deployment evidence
+See Templates for the current reader contract. Earlier deployment evidence
 below describes its original artifact, not qualification of this correction.
 The correction candidate `7c92073043df2a90edd40374a7d6acd4ffb84b3d5cfcccf0c09a906206f40f56`
 passed isolated Windows reader and desktop checks; its summary measured 1,531

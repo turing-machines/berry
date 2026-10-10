@@ -47,24 +47,38 @@ export type RunOptions = Readonly<{
   browserDirectory?: string
   docker?: Readonly<{socket: string; device: number; inode: number}>
   ssh?: Readonly<Record<'identity' | 'knownHosts', Readonly<{path: string; device: number; inode: number}>>>
-  nativeHarness?: Readonly<{read: readonly string[]; write: readonly string[]; executable: string; device: number; inode: number}>
+  nativeHarness?: Readonly<{read: readonly string[]; write: readonly string[];
+    runtimes: readonly Readonly<{profile: string; executable: string; device: number; inode: number}>[];
+    modelProviders: readonly string[]}>
 }>
 
 // Native sign-in belongs to the selected harness. This explicit live resource
-// admits only its installation and account directory, never the whole home or
+// admits only the named installations and account directories, never the whole home or
 // a Berry profile. The evaluator observes paths/metadata, not credential bytes.
 export async function prepareNativeHarness(input: Readonly<Record<string, unknown>>): Promise<NonNullable<RunOptions['nativeHarness']>> {
-  if (process.platform !== 'linux' || !['codex', 'claude'].includes(String(input.profile))
-    || input.nativeHome !== homedir() || typeof input.executable !== 'string' || resolve(input.executable) !== input.executable)
-    throw new Error('Native harness evaluation requires the current account and an exact selected Linux executable')
-  const executable = await realpath(input.executable), info = await stat(executable)
-  if (!info.isFile() || !(info.mode & 0o111)) throw new Error('The selected native harness is not executable')
-  const account = join(homedir(), input.profile === 'codex' ? '.codex' : '.claude')
-  if (await realpath(account) !== account || !(await stat(account)).isDirectory()) throw new Error('The native account directory is unavailable or aliased')
-  const read = [dirname(input.executable), dirname(executable)]
-  const config = join(homedir(), '.claude.json')
-  if (input.profile === 'claude' && await stat(config).catch(() => undefined)) read.push(config)
-  return {read, write: [account], executable, device: info.dev, inode: info.ino}
+  const providers = input.modelProviders ?? []
+  if (!Array.isArray(providers) || providers.some(value => typeof value !== 'string' || !['openrouter', 'anthropic', 'gemini'].includes(value))
+    || new Set(providers).size !== providers.length) throw new Error('Select distinct native-trial model providers explicitly')
+  const requested = input.harnesses ?? [input]
+  if (!Array.isArray(requested) || !requested.length || requested.length > 2
+    || requested.some(value => !value || typeof value !== 'object' || Array.isArray(value))
+    || new Set(requested.map(value => value.profile)).size !== requested.length) throw new Error('Select one or two distinct native accounts')
+  const read: string[] = [], write: string[] = [], runtimes: {profile: string; executable: string; device: number; inode: number}[] = []
+  for (const input of requested) {
+    if (process.platform !== 'linux' || typeof input.profile !== 'string' || !['codex', 'claude'].includes(input.profile)
+      || input.nativeHome !== homedir() || typeof input.executable !== 'string' || resolve(input.executable) !== input.executable)
+      throw new Error('Native harness evaluation requires the current account and an exact selected Linux executable')
+    const executable = await realpath(input.executable), info = await stat(executable)
+    if (!info.isFile() || !(info.mode & 0o111)) throw new Error('The selected native harness is not executable')
+    const account = join(homedir(), input.profile === 'codex' ? '.codex' : '.claude')
+    if (await realpath(account) !== account || !(await stat(account)).isDirectory()) throw new Error('The native account directory is unavailable or aliased')
+    read.push(dirname(input.executable), dirname(executable))
+    const config = join(homedir(), '.claude.json')
+    if (input.profile === 'claude' && await stat(config).catch(() => undefined)) read.push(config)
+    write.push(account)
+    runtimes.push({profile: input.profile, executable, device: info.dev, inode: info.ino})
+  }
+  return {read: [...new Set(read)], write: [...new Set(write)], runtimes, modelProviders: providers}
 }
 
 // Infrastructure evaluators receive one explicitly captured local daemon socket.
@@ -111,7 +125,11 @@ export async function runTrial(source: Snapshot, directory: string, options: Omi
   if (resources.includes('native-harness')) {
     if (!nativeHarness || JSON.stringify(await prepareNativeHarness(input)) !== JSON.stringify(nativeHarness))
       throw new Error('The selected native harness resource is missing or changed')
-    options = {...options, environment: {}}
+    // A mixed Assistant/native journey explicitly nominates its model providers.
+    // Ordinary native-only trials still receive no Berry model credentials.
+    const names = nativeHarness.modelProviders.flatMap(provider => provider === 'openrouter' ? ['OPENROUTER_API_KEY']
+      : provider === 'anthropic' ? ['ANTHROPIC_API_KEY'] : ['GEMINI_API_KEY', 'GOOGLE_API_KEY'])
+    options = {...options, environment: Object.fromEntries(names.flatMap(name => options.environment?.[name] ? [[name, options.environment[name]!]] : []))}
   }
   if (resources.includes('docker')) {
     if (!docker) throw new Error('The infrastructure scenario requires a prepared Docker resource')

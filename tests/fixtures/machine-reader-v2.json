@@ -1,0 +1,26 @@
+{
+  "id": "get_machine",
+  "version": "sha256:4198e96ca75194f0a0e12ec052fce8a4edd48845f0f4db5aac15e352ca754051",
+  "kind": "tool",
+  "definition": {
+    "name": "get_machine",
+    "description": "Read cached public machine metadata. Default: $.machine.summary, a compact orientation capped at 4 KiB with environments, declared agents, caller-granted operation counts, device/harness hints and observed resource counts. Select $.machine.software.agents, $.machine.resources.devices, $.machine.resources.models or $.machine.tools for details; $.machine explicitly selects the full bounded catalog. select accepts 1-128 singular JSONPaths rooted at $.machine. Lists disclose omissions. No scan, connection or use is started. Metadata and granted names do not replace exact accepted Targets or authorize operations. Missing fields are returned under unavailable.",
+    "input": {
+      "type": "object",
+      "properties": {
+        "select": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 128
+        }
+      },
+      "additionalProperties": false
+    },
+    "output": {
+      "type": "object"
+    }
+  }
+}

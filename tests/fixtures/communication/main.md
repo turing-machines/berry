@@ -12,7 +12,6 @@ tools:
   - route_request
   - list_executions
   - inspect_execution
-  - send_message
   - subscribe_execution
   - unsubscribe_execution
 port:

@@ -247,7 +247,7 @@ test('the personal assistant continues after SIGKILL with retained context, medi
       assert.equal(body.stream, true)
       const count = requests.length
       assert.ok(count <= 3, 'No repeated inference')
-      assert.match(body.messages[0].content, /machine-description-v2/, 'The authored assistant receives the recorded machine summary')
+      assert.match(body.messages[0].content, /machine-description-v3/, 'The authored assistant receives the recorded machine summary')
       assert.doesNotMatch(body.messages[0].content, /"rowBytesLimit"|"projectionComplete"/, 'The full machine catalog is not inserted into the assistant prompt')
       if (count === 1) t.diagnostic('Assistant instruction bytes including the compact machine summary: ' + Buffer.byteLength(body.messages[0].content))
       let delta: object, reason = 'stop'

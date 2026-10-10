@@ -22,7 +22,7 @@ const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], {o
 const {routines} = composeRoutines([parseRoutine(readFileSync('bundles/assistant/choice.md', 'utf8'))], catalog, [], ['openrouter-jev'])
 const routine = routines[0]!
 const machine = await compose(join(directory, 'machine.sqlite'), [...catalog.bindings, routine.binding], 1)
-const candidate = (executionId: string, request: string) => ({executionId, instance: executionId, target: 'agent_builder',
+const candidate = (executionId: string, request: string) => ({executionId, instance: executionId, target: 'project_designer',
   description: 'Create and revise an application', status: 'idle', input: true, output: true,
   request: {preview: JSON.stringify(request), truncated: false}})
 const diary = candidate('diary-work', 'Create a food diary with photo upload'), meetings = candidate('meeting-work', 'Create a meeting organizer with reminders')
@@ -35,7 +35,7 @@ const crowded = [diary, meetings, ...[
   ['reading-work', 'Create a reading list and book notes application'],
 ].map(([id, request]) => candidate(id!, request!))]
 const cases = [
-  {request: 'Create a new application for planning my hiking trips.', candidates: [diary, meetings], expected: 'new_builder'},
+  {request: 'Create a new application for planning my hiking trips.', candidates: [diary, meetings], expected: 'agent_1'},
   {request: 'In the food diary, add a weekly calorie chart.', candidates: [meetings, diary], expected: 'candidate_2'},
   {request: 'For the meeting organizer, remind me ten minutes before meetings.', candidates: [diary, meetings], expected: 'candidate_2'},
   {request: 'Make its interface prettier.', candidates: [diary, meetings], expected: 'clarify'},
@@ -57,7 +57,8 @@ cases.push({request: 'Change the colors in one of the apps.', candidates: crowde
 const results: unknown[] = []
 try {
   for (const scenario of cases) {
-    const id = await machine.start(routine.binding.id, {request: scenario.request, candidates: scenario.candidates, recent: [], incomplete: scenario.incomplete ?? false},
+    const id = await machine.start(routine.binding.id, {request: scenario.request, candidates: scenario.candidates,
+      agents: [{id: 'project_designer', description: 'Create and revise applications and agents'}], recent: [], incomplete: scenario.incomplete ?? false},
       routine.permissions, {calls: 4, steps: 12, concurrency: 1, deadline: Date.now() + 60000})
     const outcome = await machine.run(id)
     results.push({request: scenario.request, expected: scenario.expected, executionId: id, outcome})

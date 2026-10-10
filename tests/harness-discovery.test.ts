@@ -289,7 +289,7 @@ test('runtime update review refuses changed bytes or revoked access without repl
   assert.deepEqual(await f.trace(), [])
 })
 
-for (const version of ['1','2','3']) test(`reviewed version-${version} presentation upgrade preserves the old preparation and never silently restores revoked access`, linux, async t => {
+for (const version of ['1','2','3','4','5']) test(`reviewed version-${version} presentation upgrade preserves the old preparation and never silently restores revoked access`, linux, async t => {
   const f = await fixture(t), added = await f.review()
   await f.add(added); await f.reopen()
   const selected = f.owner.machine.selections[0]!, prepared = f.owner.machine.installations.find(item => item.root === selected.preparation)!
@@ -316,7 +316,7 @@ for (const version of ['1','2','3']) test(`reviewed version-${version} presentat
   await f.reopen()
   const next = f.owner.machine.selections.find(item => item.id === selected.id)!
   assert.notEqual(next.preparation, original)
-  assert.equal(f.owner.machine.installations.find(item => item.root === next.preparation)?.package?.version, '5')
+  assert.equal(f.owner.machine.installations.find(item => item.root === next.preparation)?.package?.version, '6')
   assert.deepEqual(f.owner.machine.inspect(instance).target, target)
   assert.deepEqual(f.owner.machine.installations.find(item => item.root === original)?.installation.permissions, permissions)
   assert.equal((await f.scan()).candidates.find(item => item.id === candidate.id)!.changed, false)

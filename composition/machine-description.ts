@@ -3,7 +3,8 @@ import type {ComponentRecord, ComponentObservation} from '../machine/components.
 import type {Binding} from '../machine/control/step.ts'
 import type {Tool} from '../machine/control/tool.ts'
 import {executionPermissions} from '../machine/control/execution.ts'
-import {agentId} from '../machine/agents.ts'
+import {agentId, selectedAgentEntries, describeWork, type WorkScope} from '../machine/agents.ts'
+import type {Entry} from '../machine/installations.ts'
 import {validateInput} from '../machine/control/tool-definition.ts'
 import {address, encode, immutable, type Json} from '../machine/memory/value.ts'
 import type {HarnessSnapshot} from '../server/harnesses.ts'
@@ -15,6 +16,7 @@ type Sources = Readonly<{
   environment: ReadonlyMap<string, string>
   components(): Promise<readonly ComponentRecord[]>
   observations(): readonly ComponentObservation[]
+  configured?(): readonly Entry[]
   harnesses(signal: AbortSignal): Promise<HarnessSnapshot | undefined>
   now(): number
 }>
@@ -43,7 +45,8 @@ function lists(groups: readonly (readonly Json[])[], allowance: number, rowLimit
   return result
 }
 
-async function describe(machine: Machine, sources: Sources, grants: readonly string[], signal: AbortSignal) {
+async function describe(machine: Machine, sources: Sources, scope: WorkScope, signal: AbortSignal, workContext: boolean, revision: 2 | 3) {
+  const {grants} = scope
   const records = await sources.components(), harnesses = await sources.harnesses(signal)
   signal.throwIfAborted()
   const at = sources.now(), observations = sources.observations()
@@ -59,6 +62,7 @@ async function describe(machine: Machine, sources: Sources, grants: readonly str
       scope: 'objects supplied by this component; not an inventory of the host or provider',
       refreshable: observation?.refreshableResources === true, observations: observation?.resourceObservations ?? []}}
   })
+  const entries = selectedAgentEntries(machine)
   const agents = [...machine.selections].sort((a, b) => compare(a.id, b.id)).filter(item => item.root).flatMap(selection => {
     const prepared = machine.installations.find(item => item.root === selection.preparation)
     const declarations = prepared?.agents ?? machine.pendingInstallations.find(item => item.selection.id === selection.id)?.agents ?? {}
@@ -66,9 +70,12 @@ async function describe(machine: Machine, sources: Sources, grants: readonly str
       id: agentId(selection.id, name), installation: selection.id, name, title: agent.title, description: agent.description,
       version: selection.version, preparation: selection.preparation ?? null,
       status: !prepared ? 'pending' : prepared.available ? 'available' : 'unavailable',
+      ...(revision === 3 ? {target: entries.get(agentId(selection.id, name))?.target ?? null,
+        conversation: entries.get(agentId(selection.id, name))?.conversation === true} : {}),
       package: prepared?.package ? {name: prepared.package.name, version: prepared.package.version} : null,
     }))
   })
+  const work = revision === 3 ? await describeWork(machine, scope, {}, workContext) : undefined
   const resources: Record<string, Json[]> = {models: [], devices: [], execution: [], browsers: [], connections: [], retrieval: [], other: []}
   for (const owner of [...observations].sort((a, b) => compare(a.id, b.id))) {
     for (const resource of [...owner.resources ?? []].sort((a, b) => compare(a.id, b.id))) {
@@ -102,11 +109,11 @@ async function describe(machine: Machine, sources: Sources, grants: readonly str
     id: candidate.id, title: candidate.title, location: candidate.location, path: candidate.path,
     installed: candidate.installed ?? null, pending: candidate.pending === true, changed: candidate.changed === true,
   }))
-  const groups = [components, agents, candidates, ...Object.values(resources), tools].map(items => ({items, total: items.length, complete: true}))
-  const groupPaths = [['software', 'components'], ['software', 'agents'], ['software', 'harnesses'],
-    ...Object.keys(resources).map(key => ['resources', key]), ['tools']]
+  const groups = [components, agents, candidates, ...Object.values(resources), ...(work ? [work.items] : []), tools].map(items => ({items: items as Json[], total: items.length, complete: true}))
+  const groupPaths = [['software', 'components'], revision === 3 ? ['agents'] : ['software', 'agents'], ['software', 'harnesses'],
+    ...Object.keys(resources).map(key => ['resources', key]), ...(work ? [['work']] : []), ['tools']]
   const env = sources.environment
-  const observation = {contract: 'machine-description-v2', at, generation: machine.generation, revision: machine.revision,
+  const observation = {contract: `machine-description-v${revision}`, at, generation: machine.generation, revision: machine.revision,
     scope: 'public metadata of this machine; permission names belong to the reading execution',
     consistency: 'one projection of independently observed sources; not an atomic external snapshot',
     projectionComplete: true, bytesLimit: limit, rowBytesLimit: 0,
@@ -124,20 +131,35 @@ async function describe(machine: Machine, sources: Sources, grants: readonly str
     .sort((a, b) => compare(a.id, b.id)).flatMap(resource => 'device' in resource ? [{component: resource.component,
       name: resource.device.observation.name, location: resource.device.environment.kind, observedAt: resource.device.observation.at,
       presence: resource.device.observation.presence, permission: resource.device.observation.permission, withdrawn: resource.device.withdrawn}] : []))
-  const hints = lists([agents.map(({installation, name, title, status}) => ({installation, name, title, status})), operations, deviceHints,
+  const hintGroups = [agents.map(({installation, name, title, description, status}) => ({installation, name, title, status,
+    ...(revision === 3 ? {description: description.slice(0, 160), ...(description.length > 160 ? {descriptionTruncated: true} : {})} : {})})), operations, deviceHints,
     [...harnesses?.candidates ?? []].sort((a, b) => compare(a.id, b.id)).map(candidate => ({title: candidate.title, location: candidate.location,
-      installedAgent: candidate.installed !== undefined}))], 2048, 512)
+      installedAgent: candidate.installed !== undefined}))]
+  const hints = lists(hintGroups, revision === 2 ? 2048 : 0, 512)
   const environmentFits = bytes(environments) <= 1024
-  const summary = {contract: observation.contract, at, bytesLimit: 4096,
+  // Read time belongs to the observation receipt, not prompt orientation. An
+  // otherwise unchanged read must not invalidate every provider continuation.
+  // Supplier observation times below still describe actual source freshness.
+  const summary = {contract: observation.contract, ...(revision === 2 ? {at} : {}), bytesLimit: 4096,
     complete: environmentFits && hints.every(list => list.complete),
     environments: environmentFits ? environments : {omitted: true, details: '$.machine.environments'},
     agents: hints[0]!, operations: hints[1]!, devices: hints[2]!, harnesses: Object.assign(hints[3]!, {
       observedAt: harnesses?.observedAt ?? null, discoveryComplete: harnesses ? !harnesses.incomplete : false}),
     observedResources: Object.fromEntries(Object.entries(resources).map(([group, rows]) => [group, rows.length])),
+    ...(work ? {work: {observed: work.items.filter(item => item.latest === item.executionId).length,
+      running: work.items.filter(item => item.latest === item.executionId && item.status === 'running').length,
+      more: work.more, details: '$.machine.work'}} : {}),
     scope: 'Cached observations, not an exhaustive inventory. Operation counts use caller-granted names, not exact admission. Tool schemas define callable operations.',
     details: '$.machine'}
-  const result: Json = {observation, summary, environments,
-  software: {components: groups[0]!, agents: groups[1]!, harnesses: Object.assign(groups[2]!, {
+  if (revision === 3) {
+    const populated = lists(hintGroups, Math.min(2048, Math.max(0, 4096 - bytes(summary))), 512)
+    hints.forEach((hint, index) => Object.assign(hint, populated[index]))
+  }
+  summary.complete = environmentFits && hints.every(list => list.complete)
+  const result: Json = {observation, summary, environments, ...(revision === 3 ? {agents: groups[1]!} : {}),
+  ...(work ? {work: Object.assign(groups.at(-2)!, {cursor: work.cursor, more: work.more, caller: work.caller,
+    scope: 'permitted work in reverse admission order; total counts this page only; more means traversal is incomplete; list_executions pages the same owners under its captured communication ceiling'})} : {}),
+  software: {components: groups[0]!, ...(revision === 2 ? {agents: groups[1]!} : {}), harnesses: Object.assign(groups[2]!, {
     source: {status: !harnesses ? 'unavailable' : harnesses.observedAt === null ? harnesses.attemptedAt === null ? 'unobserved' : 'failed' : harnesses.incomplete ? 'incomplete' : 'observed',
       at: harnesses?.observedAt ?? null, ageMs: harnesses?.observedAt == null ? null : Math.max(0, at - harnesses.observedAt),
       attemptedAt: harnesses?.attemptedAt ?? null,
@@ -150,9 +172,13 @@ async function describe(machine: Machine, sources: Sources, grants: readonly str
 
 // The call receipt chooses the execution and its active grants. Reader arguments
 // cannot name another tenant, ancestor, machine, instance or privileged scope.
-export function machineTool(machine: Machine, sources: Sources): Binding {
+// Revision 2 is reconstructed only for exact accepted preparations. It is not
+// an alias in the current reader or another source of machine state.
+export function machineTool(machine: Machine, sources: Sources, revision: 2 | 3 = 3): Binding {
   const definition = immutable({name: 'get_machine',
-    description: 'Read cached public machine metadata. Default: $.machine.summary, a compact orientation capped at 4 KiB with environments, declared agents, caller-granted operation counts, device/harness hints and observed resource counts. Select $.machine.software.agents, $.machine.resources.devices, $.machine.resources.models or $.machine.tools for details; $.machine explicitly selects the full bounded catalog. select accepts 1-128 singular JSONPaths rooted at $.machine. Lists disclose omissions. No scan, connection or use is started. Metadata and granted names do not replace exact accepted Targets or authorize operations. Missing fields are returned under unavailable.',
+    description: revision === 2
+      ? 'Read cached public machine metadata. Default: $.machine.summary, a compact orientation capped at 4 KiB with environments, declared agents, caller-granted operation counts, device/harness hints and observed resource counts. Select $.machine.software.agents, $.machine.resources.devices, $.machine.resources.models or $.machine.tools for details; $.machine explicitly selects the full bounded catalog. select accepts 1-128 singular JSONPaths rooted at $.machine. Lists disclose omissions. No scan, connection or use is started. Metadata and granted names do not replace exact accepted Targets or authorize operations. Missing fields are returned under unavailable.'
+      : 'Read current machine observations. Default: $.machine.summary, a compact orientation capped at 4 KiB. Select $.machine.agents for declarations, $.machine.work for permitted work with original request and latest public input/output previews, $.machine.resources.devices, $.machine.resources.models or $.machine.tools for details. $.machine explicitly selects the full bounded projection. select accepts 1-128 singular JSONPaths rooted at $.machine. Lists disclose omissions; work.more reports incomplete traversal. No scan, connection or use is started. Metadata and granted names do not replace exact accepted Targets or authorize operations. Missing fields are returned under unavailable.',
     input: {type: 'object' as const, properties: {select: {type: 'array' as const, items: {type: 'string' as const}, minItems: 1, maxItems: 128}}, additionalProperties: false},
     output: {type: 'object' as const}})
   const execute: Tool['execute'] = async (args, call) => {
@@ -167,7 +193,8 @@ export function machineTool(machine: Machine, sources: Sources): Binding {
       })
       if (paths.some(path => path.keys[0] !== 'machine')) throw new DescriptionError('Machine selections must begin with $.machine')
       const caller = await machine.queries.atCall(call.id)
-      const snapshot = await describe(machine, sources, executionPermissions(caller), call.signal)
+      const snapshot = await describe(machine, sources, {caller, grants: executionPermissions(caller), configured: sources.configured?.()}, call.signal,
+        paths.some(path => path.keys.length === 1 || path.keys[1] === 'work'), revision)
       const values: Record<string, Json> = Object.create(null), unavailable: Record<string, string> = Object.create(null)
       paths.forEach((path, index) => {
         const value = path.select(snapshot.value, 1), expression = expressions[index]!
@@ -202,5 +229,5 @@ export function machineTool(machine: Machine, sources: Sources): Binding {
       return {isError: true, content: error instanceof DescriptionError ? error.message : 'Machine metadata is unavailable'}
     }
   }
-  return {id: definition.name, version: address({implementation: 'machine-description-v2', definition}), tool: {definition, execute}}
+  return {id: definition.name, version: address({implementation: `machine-description-v${revision}`, definition}), tool: {definition, execute}}
 }

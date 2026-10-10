@@ -5,6 +5,7 @@ import {readFileSync} from 'node:fs'
 import {setTimeout as delay} from 'node:timers/promises'
 import {Communication, communicationNames} from '../composition/communication.ts'
 import {contextTool} from '../composition/context.ts'
+import {machineTool} from '../composition/machine-description.ts'
 import {buildComposition} from '../native/build.ts'
 import {loadComposition} from '../composition/native.ts'
 import {JavaScript} from '../adapters/code/javascript.ts'
@@ -21,6 +22,10 @@ import {History} from '../machine/history/history.ts'
 import {State} from '../machine/history/state.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {TestClock} from './helpers.ts'
+import {Installations} from '../machine/installations.ts'
+import {Memory} from '../machine/memory/memory.ts'
+import {exportBundle} from '../machine/memory/bundle.ts'
+import {packageBundle} from '../machine/package.ts'
 
 const common = {version: '1', provider: 'test', input_modalities: ['text'], output_modalities: ['text'],
   interaction: 'request' as const, context_length: 100000, settings: {type: 'object' as const, additionalProperties: false}, defaults: {},
@@ -30,26 +35,59 @@ const descriptor: GenerationDescriptor = {...common, connection: 'generation', i
 const classifier: ClassificationDescriptor = {...common, connection: 'classification', id: 'selector', operation: 'classification'}
 const answer = (text: string): GenerationResult => ({status: 'completed', text, calls: [], continuation: null, usage: null, metadata: null})
 
-test('ordinary native router preserves requests, selects one of parallel instances and refuses ambiguity', async () => {
+for (const installed of [false, true]) test(`ordinary native router preserves requests, selects parallel instances and refuses ambiguity (${installed ? 'selected package' : 'configured target'})`, async () => {
   const script = new JavaScript(), clock = new TestClock()
   const history = await History.open(new MemoryStore(), () => 'native-routing-test'), bindings = new Bindings([])
-  const control = await Control.open(history, bindings, clock, 1), machine = new Machine(control, undefined, new State(history))
-  const communication = new Communication(machine, clock, [...communicationNames, 'agent_builder'], {version: 'test', entries: () => [{name: 'agent_builder', target: 'agent_builder', permissions: []}]})
+  const state = new State(history), installations = await Installations.open(history, bindings, state)
+  const control = await Control.open(history, bindings, clock, 1), machine = new Machine(control, installations, state)
+  const peerId = installed ? 'controlled-preparation/project_designer' : 'project_designer'
+  const translatorId = installed ? 'controlled-preparation/translator' : 'translator'
+  const communication = new Communication(machine, clock, [...communicationNames, peerId, translatorId],
+    installed ? undefined : {version: 'test', entries: () => [
+      {name: 'project_designer', target: peerId, permissions: []}, {name: 'translator', target: translatorId, permissions: []},
+    ]})
   const received: {id: string; value: Json}[] = [], decisions: string[] = [], evidencePages: {incomplete: boolean; candidates: unknown[]}[] = []
+  let explicitRecipient = '', retryRefusal = false
   const generator: Generation = {definition: {name: 'generate', description: 'Controlled conversation'}, prepare: input => input,
     async execute(args) {
       const input = args as GenerationInput
+      if (input.messages?.some(message => message.content === 'Exercise original routing failure')) {
+        retryRefusal = true
+        return {isError: false, content: {...answer('Route'), status: 'tool_calls', calls: [{id: 'original-refusal', name: 'route_request', args: {}}]}}
+      }
+      if (retryRefusal) {
+        retryRefusal = false
+        return {isError: false, content: {...answer('Read the original failure'), status: 'tool_calls', calls: [{id: 'repeated-refusal', name: 'route_request', args: {}}]}}
+      }
       return {isError: false, content: input.messages?.some(message => !message.source)
-        ? {...answer('Routing'), status: 'tool_calls', calls: [{id: 'route', name: 'route_request', args: {}}]}
+        ? {...answer('Routing'), status: 'tool_calls', calls: [
+          ...(input.messages.some(message => message.content === 'Create a food diary') ? [{id: 'invalid-route', name: 'route_request',
+            args: {execution: 'not-supplied-by-user', content: 'MUTATED REQUEST'}},
+            {id: 'incomplete-explicit-route', name: 'route_request', args: {content: 'MUTATED REQUEST'}}] : []),
+          {id: 'route', name: 'route_request', args: input.messages.some(message => String(message.content).startsWith('Send exactly'))
+            ? {execution: explicitRecipient, content: 'Keep the original tone'} : {}},
+          ...(input.messages.some(message => message.content === 'Create a food diary') ? [{id: 'repeated-route', name: 'route_request', args: {}}] : []),
+        ]}
         : answer('Observed')}
     }}
   const choose: Classification = {definition: {name: 'classify', description: 'Controlled referent selection'}, prepare: input => input,
     async execute(args) {
       const input = args as ClassificationInput
-      const evidence = (input.state as {input: {request: string; incomplete: boolean; candidates: {request?: {preview: string}}[]}}).input
+      const evidence = (input.state as {input: {request: string; incomplete: boolean;
+        agents: {description: string}[]; candidates: {request?: {preview: string}; recent: {preview: string}[]}[]}}).input
       evidencePages.push(evidence)
+      if (evidence.request === 'Exercise original routing failure') {
+        decisions.push('failed')
+        throw new Error('Controlled classifier failure after valid routing admission')
+      }
       const index = evidence.candidates.findIndex(item => item.request?.preview.includes('diary'))
-      const choice = evidence.request.startsWith('Create') ? 'new_builder'
+      const creator = evidence.agents.findIndex(agent => /Design/.test(agent.description))
+      const translator = evidence.agents.findIndex(agent => /Translate/.test(agent.description))
+      const revised = evidence.candidates.findIndex(item => item.recent.some(message => message.preview.includes('public translation')))
+      const choice = evidence.request.startsWith('Send exactly') ? 'candidate_1'
+        : evidence.request.startsWith('Create') ? `agent_${creator + 1}`
+        : evidence.request.startsWith('Translate') ? `agent_${translator + 1}`
+        : evidence.request.startsWith('Improve') ? `candidate_${revised + 1}`
         : evidence.request.startsWith('In the diary') ? `candidate_${index + 1}` : 'clarify'
       decisions.push(choice)
       return {isError: false, content: {answers: Object.fromEntries(Object.entries(input.questions).map(([name, question]) => {
@@ -59,7 +97,10 @@ test('ordinary native router preserves requests, selects one of parallel instanc
     }}
   const catalog = new ModelCatalog([new ControlledGeneration(descriptor, generator, {identity: 'controlled-model'}), new ControlledClassification(classifier, choose, {identity: 'controlled-model'})])
   const context = contextTool({atCall: id => machine.queries.atCall(id), value: ref => machine.value(ref), describeState: view => machine.describeState(view)})
-  const peer: Binding = {id: 'agent_builder', version: '1', definition: {name: 'agent_builder', description: 'Controlled second consumer'},
+  const metadata = machineTool(machine, {host: {platform: 'linux', architecture: 'x64', mode: 'local'}, environment: new Map(),
+    components: async () => [], observations: () => [], harnesses: async () => undefined, now: () => clock.now()})
+  const peerName = installed ? 'work' : 'project_designer'
+  const peer: Binding = {id: peerId, version: '1', definition: {name: peerName, description: 'Design and revise projects'},
     port: {input: true, output: true, limits: {messages: 64, bytes: 65536, pending: 8}},
     step: ({state, input, messages}) => {
       // No IO inside a Step: the returned state records exact input evidence.
@@ -68,6 +109,10 @@ test('ordinary native router preserves requests, selects one of parallel instanc
         consumeMessages: messages.map(message => message.id), wait: true}
     },
   }
+  const translator: Binding = {...peer, id: translatorId, definition: {name: 'translator', description: 'Translate text into other languages'},
+    step: ({state, input, messages}) => ({state: state === null ? [input ?? null] : [...state as Json[], ...messages.map(message => message.content)],
+      consume: [], calls: [], consumeMessages: messages.map(message => message.id),
+      updates: [{kind: 'message', content: {type: 'translation.result', text: 'public translation'}}], wait: true})}
   const main = `---
 name: main
 description: Test conversation
@@ -86,13 +131,24 @@ port:
     pending: 16
 ---
 Route user requests through the supplied composition.`
-  const bytes = buildComposition([{path: 'main.md', content: main}, ...['route', 'choice'].map(name => ({path: `${name}.md`, content: readFileSync(`bundles/assistant/${name}.md`, 'utf8')}))], 'main', [], [...communicationNames, 'get_context'])
+  const bytes = buildComposition([{path: 'main.md', content: main}, ...['route', 'choice'].map(name => ({path: `${name}.md`, content: readFileSync(`bundles/assistant/${name}.md`, 'utf8')}))], 'main', [], [...communicationNames, 'get_context', 'get_machine'])
   const root = await machine.admit(bytes)
   const {importBundle} = await import('../machine/memory/bundle.ts')
   const graph = importBundle(bytes)
-  const native = loadComposition(ref => graph.memory.get(ref), root, catalog, [...communication.bindings, context],
-    [...communicationNames, 'get_context', 'generation', 'classification', 'route_request', 'route_choice'], script, false)
-  bindings.prepare([...catalog.bindings, ...communication.bindings, context, peer, ...native.bindings.filter(item => item.id !== 'generation' && item.id !== 'classification' && item.id !== 'get_context' && !communicationNames.includes(item.id as typeof communicationNames[number]))])()
+  const native = loadComposition(ref => graph.memory.get(ref), root, catalog, [...communication.bindings, context, metadata],
+    [...communicationNames, 'get_context', 'get_machine', 'generation', 'classification', 'route_request', 'route_choice'], script, false)
+  bindings.prepare([...catalog.bindings, ...communication.bindings, context, metadata, peer, translator, ...native.bindings.filter(item => item.id !== 'generation' && item.id !== 'classification' && item.id !== 'get_context' && item.id !== 'get_machine' && !communicationNames.includes(item.id as typeof communicationNames[number]))])()
+  if (installed) {
+    await installations.bind(() => ({bindings: [peer, translator], exports: [
+      {name: peerName, target: peerId, permissions: []}, {name: 'translator', target: translatorId, permissions: []},
+    ]}))
+    const memory = new Memory(), content = exportBundle(memory, memory.put({worker: true}))
+    const prepared = await machine.prepare(packageBundle(content, {name: 'test/builder', version: '1'}, {
+      project_designer: {entry: peerName, title: 'Project Designer', description: 'Design and revise projects'},
+      translator: {entry: 'translator', title: 'Translator', description: 'Translate text into other languages'},
+    }), [])
+    await machine.selectInstallation('builder', 0, prepared)
+  }
   const limits = {calls: 400, steps: 1000, concurrency: 1, deadline: 100000}
   const id = await machine.start('main', undefined, native.exports[0]!.permissions, limits)
   const send = async (request: string, expected: number, alongsideNotice = false) => {
@@ -109,7 +165,11 @@ Route user requests through the supplied composition.`
       if (i === 299) assert.fail(JSON.stringify(view.calls.map(call => ({name: call.target?.id, outcome: call.outcome}))))
     }
     const failures = machine.executions.flatMap(view => view.calls).filter(call => call.outcome && call.outcome.status !== 'completed')
-    assert.deepEqual(failures.map(call => ({target: call.target?.id, outcome: call.outcome})), [])
+    assert.equal(failures.length, 2, 'Only the intentionally invalid preflights are rejected')
+    for (const failure of failures) {
+      assert.equal(failure.target?.definition.name, 'route_request')
+      assert.match(JSON.stringify(failure.outcome), /An explicit delivery requires/)
+    }
   }
   try {
     await communication.observations.open()
@@ -119,7 +179,7 @@ Route user requests through the supplied composition.`
     await send('Change the color there', 4)
     for (const [index, name] of ['invoices', 'hiking', 'gardening', 'vocabulary', 'maintenance', 'reading'].entries()) await send(`Create ${name}`, index + 5)
     await send('In the diary, add a chart', 11, true)
-    for (const view of machine.queries.list({target: 'agent_builder'}).items) received.push({id: view.id, value: await machine.value(view.state!)})
+    for (const view of machine.queries.list({target: peerId}).items) received.push({id: view.id, value: await machine.value(view.state!)})
     assert.equal(received.length, 8)
     assert.deepEqual(received.find(item => JSON.stringify(item.value).includes('diary'))!.value, ['Create a food diary', 'In the diary, add breakfast reminders', 'In the diary, add a chart'])
     assert.deepEqual(received.find(item => JSON.stringify(item.value).includes('meeting'))!.value, ['Create a meeting organizer'])
@@ -129,5 +189,30 @@ Route user requests through the supplied composition.`
     await send('Continue an older project outside the page', 13)
     assert.equal(evidencePages.at(-1)!.candidates.length, 8)
     assert.equal(evidencePages.at(-1)!.incomplete, true, 'Trimming candidates must disclose an incomplete search')
+    await send('Translate this sentence', 14)
+    await send('Improve the public translation', 15)
+    const translated = machine.queries.list({target: translatorId}).items
+    assert.equal(translated.length, 1, 'Different user agent selected by purpose, with no built-in name')
+    assert.deepEqual(await machine.value(translated[0]!.state!), ['Translate this sentence', 'Improve the public translation'])
+    explicitRecipient = translated[0]!.id
+    await send(`Send exactly "Keep the original tone" to execution ${explicitRecipient}.`, 16)
+    assert.deepEqual(await machine.value(machine.inspect(explicitRecipient).state!),
+      ['Translate this sentence', 'Improve the public translation', 'Keep the original tone'])
+    assert.match(JSON.stringify(await machine.read(id)), /execution.output/, 'A foreign agent public output is observable without a native response envelope')
+    if (installed) assert.equal((machine.executionOrigin(translated[0]!.id) as {agent: string}).agent, 'translator')
+    const previousCalls = machine.inspect(id).calls.length, previousPeers = machine.queries.list({target: peerId}).items.length
+    await machine.send(id, {id: 'valid-refusal', content: 'Exercise original routing failure'})
+    for (let i = 0; i < 300; i++) {
+      await control.pump(); await delay(2)
+      if (machine.inspect(id).status === 'idle' && decisions.length === 17) break
+      if (i === 299) assert.fail('The retained original routing failure did not finish')
+    }
+    const refusals = machine.inspect(id).calls.slice(previousCalls).filter(call => call.target?.definition.name === 'route_request')
+    assert.equal(refusals.length, 2)
+    assert.equal(refusals[0]!.outcome?.status, 'unknown', 'An unobserved classifier failure retains uncertainty')
+    assert.deepEqual(refusals[1]!.outcome, {status: 'completed', content: {decision: 'failed', callId: refusals[0]!.id,
+      reason: 'Use the original routing result; this request was not dispatched again.'}})
+    assert.equal(decisions.filter(item => item === 'failed').length, 1, 'Valid failed admission is never reclassified')
+    assert.equal(machine.queries.list({target: peerId}).items.length, previousPeers, 'No second delivery follows the failure')
   } finally { await communication.observations.close(); await machine.close(); await script.close() }
 })

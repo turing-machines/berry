@@ -10,6 +10,7 @@ import {compose} from '../composition/compose.ts'
 import {Host} from '../composition/host.ts'
 import {Communication, communicationNames} from '../composition/communication.ts'
 import {contextTool} from '../composition/context.ts'
+import {machineTool} from '../composition/machine-description.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {JavaScript} from '../adapters/code/javascript.ts'
 import {buildComposition} from '../native/build.ts'
@@ -42,9 +43,9 @@ const catalog = models([new OpenRouterComponent(), new AnthropicComponent()], {o
 }, selected)
 const paths = ['tests/fixtures/communication/main.md', 'tests/fixtures/communication/developer.md',
   ...['route', 'choice', 'messaging'].map(name => `bundles/assistant/${name}.md`)]
-const bytes = buildComposition(paths.map(path => ({path, content: readFileSync(path, 'utf8')})), 'coordinator', ['developer'], [...communicationNames, 'get_context'])
+const bytes = buildComposition(paths.map(path => ({path, content: readFileSync(path, 'utf8')})), 'coordinator', ['developer'], [...communicationNames, 'get_context', 'get_machine'])
 writeFileSync(join(directory, 'composition.bundle'), bytes)
-const graph = importBundle(bytes), grants = [...communicationNames, 'get_context', ...selected, 'coordinator', 'developer', 'route_request', 'route_choice']
+const graph = importBundle(bytes), grants = [...communicationNames, 'get_context', 'get_machine', ...selected, 'coordinator', 'developer', 'route_request', 'route_choice']
 const limits = {calls: 512, steps: 2048, concurrency: 4, deadline: Date.now() + 3600000}
 let machine!: Machine, communication!: Communication, native!: BoundComposition, host: Host | undefined, api!: Api, coordinator!: string
 const results: Record<string, unknown>[] = []
@@ -54,7 +55,9 @@ const open = async () => {
   machine = await compose(join(directory, 'machine.sqlite'), owner => {
     communication = new Communication(owner, clock, grants, {version: graph.root, entries: () => native.exports})
     const context = contextTool({atCall: id => owner.queries.atCall(id), value: ref => owner.value(ref), describeState: view => owner.describeState(view)})
-    native = loadComposition(ref => graph.memory.get(ref), graph.root, catalog, [...communication.bindings, context], grants, code, false)
+    const metadata = machineTool(owner, {host: {platform: process.platform, architecture: process.arch, mode: 'local'}, environment: new Map(),
+      components: async () => [], observations: () => [], harnesses: async () => undefined, now: () => clock.now()})
+    native = loadComposition(ref => graph.memory.get(ref), graph.root, catalog, [...communication.bindings, context, metadata], grants, code, false)
     return native.bindings
   }, 4)
   await machine.admit(bytes)

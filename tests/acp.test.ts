@@ -458,8 +458,12 @@ test('the shipped conversation delegates only its captured tools across simultan
     await machine.selectInstallation(name,0,root)
   }
   const agents=new Agents(machine,{limits:{calls:128,steps:1024,concurrency:4,timeout:30000}},clock)
-  const ids=await Promise.all(agents.list().map(agent=>agents.open(agent.id)))
-  for(const id of ids){runs.push(machine.run(id).catch(()=>{}));await machine.send(id,{id:'tool-'+id,content:'berry-tool'})}
+  const ids=await Promise.all(agents.list().map((agent,index)=>index===0
+    ? agents.start(agent.id,'berry-tool','native-invocation-input') : agents.open(agent.id)))
+  for(const [index,id] of ids.entries()){
+    runs.push(machine.run(id).catch(()=>{}))
+    if(index!==0)await machine.send(id,{id:'tool-'+id,content:'berry-tool'})
+  }
   let responses:string[]=[]
   for(let i=0;i<1500;i++){
     responses=(await Promise.all(ids.map(async id=>(await machine.read(id,0,100)).records.filter(record=>record.direction==='output')
@@ -470,6 +474,8 @@ test('the shipped conversation delegates only its captured tools across simultan
   assert.equal(responses.length,2,JSON.stringify(ids.map(id=>machine.inspect(id))))
   assert.ok(responses.includes('Berry tool refused'));assert.ok(responses.some(text=>text.startsWith('Berry tool: ')))
   assert.deepEqual(invocations,['echo'])
+  assert.equal((await f.trace()).filter(event=>event.type==='prompt' && event.text==='berry-tool').length,2,
+    'Invocation input and later Port input each reach their original native session exactly once')
   const offered=(await f.trace()).filter(event=>event.type==='mcp-tools').map(event=>event.names)
   assert.equal(offered.length,2,'Each opened conversation keeps its original scoped MCP connection for its next turn')
   for(const names of offered){

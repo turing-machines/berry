@@ -56,6 +56,17 @@ export class Executions {
     return item ? {executionId: item.executionId, sequence: item.record.sequence, content: item.record.content} : null
   }
 
+  // Two retained references, irrespective of conversation length. The existing
+  // journal index owns ordering across continuations; readers choose previews.
+  recentMessages(id: string) {
+    const items = this.#messages.get(this.first(id)) ?? []
+    const accepted = new Set<string>()
+    for (let current: string | undefined = id; current !== undefined; current = this.view(current).previousExecutionId) accepted.add(current)
+    const input = items.findLastIndex(item => accepted.has(item.executionId) && item.record.direction === 'input')
+    const output = items.findLastIndex(item => accepted.has(item.executionId) && item.record.direction === 'output' && item.record.kind === 'message')
+    return immutable([input, output].filter(index => index >= 0).sort((a, b) => a - b).map(index => items[index]!))
+  }
+
   // Append-stable positions in the initial root's own port, across explicit
   // continuations. Input boundaries keep a streamed reply with its beginning;
   // they do not interpret response envelopes or decide model context.

@@ -12,6 +12,12 @@ import type {Binding} from '../machine/control/step.ts'
 import type {Json} from '../machine/memory/value.ts'
 import {portMessage} from '../adapters/models/format.ts'
 import type {Store} from '../machine/history/store.ts'
+import {compose} from '../composition/compose.ts'
+import {Memory, reference} from '../machine/memory/memory.ts'
+import {exportBundle} from '../machine/memory/bundle.ts'
+import {packageBundle} from '../machine/package.ts'
+import type {CompositionLoader} from '../machine/installations.ts'
+import {agentId} from '../machine/agents.ts'
 
 const port = {input: true, output: true, limits: {messages: 64, bytes: 65536, pending: 8}}
 const controls = new WeakMap<Machine, Control>()
@@ -94,6 +100,91 @@ test('separate consumers discover, send media, retain provenance and correlate e
     const observed = await call(machine, 'inspect_execution', {execution: peer})
     assert.equal(observed.result.status, 'completed')
   } finally { await communication.observations.close(); await machine.close() }
+})
+
+test('a less privileged preparation sharing a target cannot expose another preparation\'s execution', async t => {
+  const clock = new TestClock(), granted = [...communicationNames]
+  const secret: Binding = {id: 'secret', version: '1', tool: {definition: {name: 'secret', description: 'Private capability'},
+    execute: async () => ({isError: false, content: 'private'})}}
+  const load: CompositionLoader = (_read, _root, permissions, resources) => ({
+    bindings: [...resources.filter(binding => permissions.includes(binding.id)), worker],
+    exports: [{name: 'worker', target: worker.id, permissions}],
+  })
+  let communication: Communication
+  const machine = await compose(new MemoryStore(), machine => {
+    communication = new Communication(machine, clock, granted)
+    return [driver, secret, ...communication.bindings]
+  }, 1, {clock, load})
+  t.after(async () => {await communication.observations.close(); await machine.close()})
+  const memory = new Memory(), bytes = packageBundle(exportBundle(memory, memory.put({worker: true})),
+    {name: 'test/worker', version: '1'}, {worker: {entry: 'worker', title: 'Worker', description: 'Controlled work'}})
+  const broad = await machine.prepare(bytes, ['secret']), narrow = await machine.prepare(bytes, [])
+  await machine.selectInstallation('narrow', 0, narrow)
+  const hidden = await machine.invoke(broad, 'worker', 'private task', limits, undefined,
+    {preparation: reference(broad), agent: 'worker', selection: 'broad'})
+  const visible = await machine.invoke(narrow, 'worker', 'public task', limits)
+  const invoke = async (tool: string, args: Json) => {
+    const id = await machine.start('driver', {tool, args}, granted, limits)
+    await machine.run(id)
+    return machine.inspect(id).calls[0]!.outcome!
+  }
+  const listed = await invoke('list_executions', {})
+  assert.equal(listed.status, 'completed')
+  assert.doesNotMatch(JSON.stringify(listed.content), /private task/)
+  assert.match(JSON.stringify(listed.content), /public task/)
+  for (const [tool, args] of [
+    ['inspect_execution', {execution: hidden}],
+    ['send_message', {execution: hidden, content: 'injected'}],
+    ['subscribe_execution', {execution: hidden}],
+  ] as const) {
+    assert.equal((await invoke(tool, args)).status, 'failed', tool)
+  }
+  assert.equal((await invoke('send_message', {execution: visible, content: 'permitted'})).status, 'completed')
+  assert.equal((await machine.read(hidden)).records.length, 0)
+  await machine.send(hidden, {id: 'owner-finish', content: 'finish'})
+  await machine.run(hidden)
+  const continued = await machine.sendInstance(hidden, {id: 'owner-continue', content: 'continue'}, limits)
+  assert.notEqual(continued.executionId, hidden)
+  assert.equal((await invoke('inspect_execution', {execution: continued.executionId})).status, 'failed', 'Continuation inherits the original preparation boundary')
+  assert.equal((await invoke('send_message', {execution: hidden, instance: true, content: 'injected'})).status, 'failed')
+})
+
+test('starting a shared target refuses conflicting selected export grants instead of choosing a preparation by order', async t => {
+  const clock = new TestClock(), grants = [...communicationNames, 'secret']
+  const secret: Binding = {id: 'secret', version: '1', tool: {definition: {name: 'secret', description: 'Additional capability'},
+    execute: async () => ({isError: false, content: null})}}
+  const load: CompositionLoader = (_read, _root, permissions, resources) => ({
+    bindings: [...resources.filter(binding => permissions.includes(binding.id)), worker],
+    exports: [{name: 'worker', target: worker.id, permissions}],
+  })
+  const machine = await compose(new MemoryStore(), machine => [driver, secret, ...new Communication(machine, clock, grants).bindings], 1, {clock, load})
+  t.after(() => machine.close())
+  const memory = new Memory(), bytes = packageBundle(exportBundle(memory, memory.put({worker: true})),
+    {name: 'test/shared-worker', version: '1'}, {worker: {entry: 'worker', title: 'Worker', description: 'Shared callable'}})
+  const broad = await machine.prepare(bytes, ['secret']), narrow = await machine.prepare(bytes, [])
+  await machine.selectInstallation('broad', 0, broad)
+  await machine.selectInstallation('narrow', 0, narrow)
+  const id = await machine.start('driver', {tool: 'start_execution', args: {target: worker.id, input: 'new work'}}, grants, limits)
+  await machine.run(id)
+  const outcome = machine.inspect(id).calls[0]!.outcome!
+  assert.equal(outcome.status, 'failed')
+  assert.match(JSON.stringify(outcome.content), /multiple selected delegations/)
+  assert.equal(machine.queries.list({target: worker.id}).items.length, 0)
+  const listId = await machine.start('driver', {tool: 'list_executions', args: {}}, grants, limits)
+  await machine.run(listId)
+  const targets = (machine.inspect(listId).calls[0]!.outcome!.content as {targets: {id: string; target: string}[]}).targets
+  assert.deepEqual(targets.map(target => target.id).sort(), [agentId('broad', 'worker'), agentId('narrow', 'worker')].sort())
+  for (const [selection, preparation, permissions] of [['broad', broad, ['secret']], ['narrow', narrow, []]] as const) {
+    const destination = targets.find(target => target.id === agentId(selection, 'worker'))!
+    assert.equal(destination.target, worker.id)
+    const sender = await machine.start('driver', {tool: 'start_execution', args: {target: destination.id, input: selection}}, grants, limits)
+    await machine.run(sender)
+    const receipt = machine.inspect(sender).calls[0]!.outcome!
+    assert.equal(receipt.status, 'completed', JSON.stringify(receipt))
+    const opened = machine.inspect((receipt.content as {executionId: string}).executionId)
+    assert.deepEqual(opened.permissions, permissions)
+    assert.deepEqual(opened.origin, {preparation: reference(preparation), agent: 'worker', selection})
+  }
 })
 
 test('same accepted sender call recovers one receipt across recipient continuation', async () => {

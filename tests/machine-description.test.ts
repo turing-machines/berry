@@ -9,10 +9,10 @@ import type {Json} from '../machine/memory/value.ts'
 import type {CompositionLoader} from '../machine/installations.ts'
 import {agentId} from '../machine/agents.ts'
 import {packageBundle} from '../machine/package.ts'
-import {Memory} from '../machine/memory/memory.ts'
+import {Memory, reference} from '../machine/memory/memory.ts'
 import {exportBundle} from '../machine/memory/bundle.ts'
 
-async function fixture(t: TestContext, platform = 'linux', mode: 'local' | 'hosted' = 'local', load?: CompositionLoader) {
+async function fixture(t: TestContext, platform = 'linux', mode: 'local' | 'hosted' = 'local', load?: CompositionLoader, bundle?: Uint8Array) {
   let observations: ComponentObservation[] = [], selections: ComponentRecord[] = [], reads = 0, fault = false
   const environment = new Map([['host.platform', platform], ['host.runtime', '/runtime/node'],
     ['composition.workspace', '/work'], ['SECRET', 'do-not-disclose']])
@@ -24,7 +24,7 @@ async function fixture(t: TestContext, platform = 'linux', mode: 'local' | 'host
     components: async () => {reads++; if (fault) throw new Error('private-source-secret'); return selections},
     observations: () => observations, harnesses: async () => undefined, now: () => 1000,
   }), {id: 'dangerous', version: '1', tool: {definition: {name: 'dangerous', description: 'Does work'},
-    execute: async () => {throw new Error('Metadata must not execute capabilities')}}}], 2, load ? {load} : {})
+    execute: async () => {throw new Error('Metadata must not execute capabilities')}}}], 2, {...(load ? {load} : {}), ...(bundle ? {bundle} : {})})
   t.after(() => machine.close())
   return {machine, environment, get reads() {return reads}, set observations(value: ComponentObservation[]) {observations = value},
     set selections(value: ComponentRecord[]) {selections = value}, set fault(value: boolean) {fault = value},
@@ -57,7 +57,7 @@ test('one recorded projection serves all selected paths and never lends host gra
   assert.equal(f.reads, 2, 'Denied reads perform no metadata IO')
 })
 
-test('software lists individual declared agents, including pending selections, without classifying packages as applications', async t => {
+test('agents are a root section of individual declarations, including pending selections, rather than packages', async t => {
   const load: CompositionLoader = (read, root) => {
     const {names} = read(root) as {names: string[]}
     return {bindings: names.map(name => ({id: root + '/' + name, version: '1', definition: {name, description: 'Declared entry'},
@@ -74,15 +74,16 @@ test('software lists individual declared agents, including pending selections, w
   await f.machine.selectInstallation('library', 0, library)
   const pending = await f.machine.admit(packageBundle(content, {name: 'test/pending', version: '1'}, declarations))
   await f.machine.selectInstallation('pending', 0, pending, [])
-  const {outcome} = await f.run({select: ['$.machine.software.agents', '$.machine.software.applications']})
+  const {outcome} = await f.run({select: ['$.machine.agents', '$.machine.software.agents', '$.machine.software.applications']})
   assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
-  const result = outcome.content as any, agents = result.values['$.machine.software.agents']
+  const result = outcome.content as any, agents = result.values['$.machine.agents']
   assert.equal(agents.total, 6, 'Count declarations rather than packages; a library adds no agents')
   assert.deepEqual(agents.items.map((item: any) => [item.installation, item.name, item.status]), [
     ['other-team', 'alpha', 'available'], ['other-team', 'beta', 'available'],
     ['pending', 'alpha', 'pending'], ['pending', 'beta', 'pending'], ['team', 'alpha', 'available'], ['team', 'beta', 'available'],
   ])
   assert.equal(agents.items[0].id, agentId('other-team', 'alpha'))
+  assert.match(result.unavailable['$.machine.software.agents'], /unavailable/, 'Agents have one root path, with no software alias')
   assert.match(result.unavailable['$.machine.software.applications'], /unavailable/, 'No alias or invented application inventory')
   const summary = (await f.run({})).outcome.content as any
   assert.equal(summary.values['$.machine.summary'].agents.total, 6)
@@ -150,6 +151,12 @@ test('summary bounds disclose omitted device hints and oversized environments wh
   assert.equal(summary.devices.items[0].observedAt, 900, 'Read time cannot make device evidence younger')
   const detail = await f.run({select: ['$.machine.environments.workspace.root']})
   assert.equal((detail.outcome.content as any).values['$.machine.environments.workspace.root'], f.environment.get('composition.workspace'))
+  f.environment.set('composition.workspace', '')
+  const base = (await f.run({select: ['$.machine.environments']})).outcome.content as any
+  f.environment.set('composition.workspace', 'x'.repeat(1024 - Buffer.byteLength(JSON.stringify(base.values['$.machine.environments']))))
+  const edge = ((await f.run({})).outcome.content as any).values['$.machine.summary']
+  assert.equal(Buffer.byteLength(JSON.stringify(edge.environments)), 1024)
+  assert.ok(Buffer.byteLength(JSON.stringify(edge)) <= 4096, 'The largest fitting environment and populated hints share the entire summary allowance')
 })
 
 test('selected configuration is distinct from applied objects and incomplete inventories stay incomplete', async t => {
@@ -200,4 +207,65 @@ test('invalid scopes refuse before observing sources', async t => {
   const failed = await f.run()
   assert.equal(failed.outcome.status, 'failed')
   assert.doesNotMatch(JSON.stringify(failed.outcome), /private-source-secret/)
+})
+
+test('machine work context follows accepted history, exact grants and continuations, including after removal and reopening', async t => {
+  const worker: Binding = {id: 'writer', version: '1', definition: {name: 'writer', description: 'Write and revise text'},
+    port: {input: true, output: true, limits: {messages: 64, bytes: 65536, pending: 8}},
+    step: ({input, messages, state}) => ({state, consume: [], calls: [], consumeMessages: messages.map(message => message.id),
+      updates: [{kind: 'message', content: {text: messages.at(-1)?.content ?? input ?? null}},
+        {kind: 'progress', content: {type: 'conversation.activity', state: 'waiting'}}],
+      result: {status: 'completed', content: 'Done'}}), resume: ({state}) => state}
+  const load: CompositionLoader = (_read, _root, permissions, resources) => ({
+    bindings: [...resources.filter(binding => permissions.includes(binding.id)), worker],
+    exports: [{name: 'writer', target: worker.id, permissions}]})
+  const f = await fixture(t, 'linux', 'local', load), memory = new Memory()
+  const content = exportBundle(memory, memory.put({worker: true}))
+  const bundle = packageBundle(content, {name: 'test/writer', version: '1'}, {
+    writer: {entry: 'writer', title: 'Author', description: 'Write and revise text'},
+  })
+  const preparation = await f.machine.prepare(bundle, []), privatePreparation = await f.machine.prepare(bundle, ['dangerous'])
+  await f.machine.selectInstallation('team', 0, preparation)
+  const limits = {calls: 10, steps: 20, concurrency: 2, deadline: Date.now() + 20000}
+  const id = await f.machine.start('writer', 'Draft Cedar', [], limits, undefined,
+    {preparation: reference(preparation), agent: 'writer', selection: 'team'})
+  const hidden = await f.machine.start('writer', 'PRIVATE REQUEST', ['dangerous'], limits, undefined,
+    {preparation: reference(privatePreparation), agent: 'writer', selection: 'private-team'})
+  await f.machine.run(id); await f.machine.run(hidden)
+  const read = async (reader = f) => {
+    const {outcome} = await reader.run({select: ['$.machine.work', '$.machine.agents']})
+    assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
+    const values = (outcome.content as any).values
+    assert.doesNotMatch(JSON.stringify(values), /PRIVATE REQUEST/)
+    return values
+  }
+  const before = await read(), observed = before['$.machine.work'].items.find((item: any) => item.executionId === id)
+  assert.equal(observed.agent.id, agentId('team', 'writer'))
+  assert.equal(observed.request.preview, JSON.stringify('Draft Cedar'))
+  assert.equal(observed.acceptsInput, true)
+  assert.equal(observed.recent.at(-1).direction, 'output')
+  assert.match(observed.recent.at(-1).preview, /Draft Cedar/)
+  assert.doesNotMatch(observed.recent.at(-1).preview, /conversation.activity/)
+  const original = JSON.stringify(before)
+  const revision = 'Переработай заключение. '.repeat(200)
+  const receipt = await f.machine.sendInstance(id, {id: 'revision', content: revision}, limits)
+  await f.machine.run(receipt.executionId)
+  await f.machine.selectInstallation('team', f.machine.selections.find(selection => selection.id === 'team')!.version, null)
+  const after = await read(), current = after['$.machine.work'].items.find((item: any) => item.executionId === receipt.executionId)
+  assert.deepEqual(after['$.machine.work'].items.find((item: any) => item.executionId === id).recent, observed.recent,
+    'An older execution observation cannot expose messages from a later continuation')
+  assert.equal(after['$.machine.agents'].total, 0, 'Removing a selection updates declarations without deleting retained work')
+  assert.equal(current.instance, id)
+  assert.equal(current.agent.title, 'Author', 'Original preparation identifies old work after removal')
+  assert.equal(current.request.preview, JSON.stringify('Draft Cedar'))
+  assert.equal(current.recent.length, 2)
+  assert.ok(current.recent.every((item: any) => Buffer.byteLength(item.preview) <= 1024 && item.truncated))
+  assert.equal(JSON.stringify(before), original, 'Recorded observations are immutable')
+  const restored = await fixture(t, 'linux', 'local', load, await f.machine.export())
+  const reopened = await read(restored)
+  assert.deepEqual(reopened['$.machine.work'].items.find((item: any) => item.executionId === receipt.executionId), current,
+    'History rebuilds the same context without an extra context store or inference')
+  const summary = (await restored.run({})).outcome.content as any
+  assert.ok(Buffer.byteLength(JSON.stringify(summary.values['$.machine.summary'])) <= 4096)
+  assert.doesNotMatch(JSON.stringify(summary), /Draft Cedar|Переработай|PRIVATE REQUEST/)
 })

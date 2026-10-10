@@ -30,8 +30,8 @@ export default scenario({id: 'harness-native', version: '3', boundary: 'api', mo
     const scopes = context.input.scopes === true, extra = scopes ? ['read_text_file', 'word-count'] : ['read_text_file']
     await writeFile(declaration, 'packages: [{package: berry/local-computer@2}]\ncapabilities: ' + JSON.stringify([...extra,
       'read_call','send_call','cancel_call','request_user_input','request_user_interaction','request_user_terminal','submit_user_input','unpublish_ui',
-      'show_ui','send_instance_input','get_instance_state','set_instance_state'])
-      + '\nentry: null\npermissions: ' + JSON.stringify(extra) + '\nlimits: {calls: 256, steps: 2048, concurrency: 4, timeout: 300000}\n')
+      'show_ui','send_instance_input','get_instance_context','get_instance_state','set_instance_state','get_machine','list_executions'])
+      + '\nentry: null\npermissions: ' + JSON.stringify([...extra,'get_machine','list_executions']) + '\nlimits: {calls: 256, steps: 2048, concurrency: 4, timeout: 300000}\n')
     const bytes = await buildAssembly(declaration), configuration = assemblyConfiguration(bytes)
     const path = dirname(executable) + (process.platform === 'win32' ? ';' : ':') + (process.env.PATH ?? '')
     let storage = new MemoryStore()
@@ -68,6 +68,31 @@ export default scenario({id: 'harness-native', version: '3', boundary: 'api', mo
     await writeFile(join(context.workspace, file), marker + '\n')
     const replies: string[] = []
     const answered = new Set<string>()
+    const observationPermissions = [...new Set([...original.permissions, ...extra, 'get_machine', 'list_executions'])]
+    const observationRoot = await (async () => {
+      const source = '---\nname: observe\ndescription: Read the common native work observation.\nlanguage: javascript\ntools: [get_machine, list_executions]\n---\n'
+        + 'export default async function (_, tools) { return {machine: await tools.get_machine({select:["$.machine.summary","$.machine.agents","$.machine.work"]}), communication: await tools.list_executions({limit:32})} }'
+      return owner.machine.prepare(buildComposition([{path:'observe.md',content:source}], 'observe', [], observationPermissions), observationPermissions)
+    })()
+    const observeWork = async (executions: string[], label: string) => {
+      const entry = owner.machine.installations.find(item=>item.root===observationRoot)!.installation.exports[0]!
+      const probe = await owner.machine.start(entry.target, undefined, observationPermissions,
+        {calls:8,steps:24,concurrency:1,deadline:Date.now()+30000})
+      const outcome = await owner.machine.run(probe)
+      assert.equal(outcome.status,'completed')
+      const data = outcome.content as {machine:{values:Record<string,unknown>};communication:{items:{executionId:string}[]}}
+      const summary = data.machine.values['$.machine.summary']
+      assert.ok(Buffer.byteLength(JSON.stringify(summary))<=4096)
+      const work = data.machine.values['$.machine.work'] as {items:{executionId:string;request?:{preview:string};recent:unknown[]}[]}
+      for (const execution of executions) {
+        const item = work.items.find(item=>item.executionId===execution)
+        assert.ok(item?.request && item.recent.length, 'Machine work must expose the native original request and public result')
+        assert.ok(JSON.stringify(item.recent).includes(execution === id ? marker : '5'), 'Advisory activity must not replace the native public answer')
+        assert.deepEqual(data.communication.items.find(item=>item.executionId===execution), item,
+          'Both readers must project identical native work evidence when their scopes allow the same execution')
+      }
+      await context.evidence.json('machine-work-' + label, data)
+    }
     const answerPermissions = async (execution: string, tool: string, scope: string) => {
       const machine = owner.machine
       for (const call of machine.inspect(execution).calls) {
@@ -125,7 +150,8 @@ export default scenario({id: 'harness-native', version: '3', boundary: 'api', mo
         else assert.ok(JSON.stringify(calls[0]!.outcome).includes(marker))
         results.push({instance:job.id,tool:job.tool,call:calls[0]!.id,args,outcome:calls[0]!.outcome,reply:completed.get(job.id)})
       }
-      await context.evidence.json('result',{scopes:true,profile,sameWorkspace:true,results})
+      await observeWork(jobs.map(job=>job.id),'scopes')
+      await context.evidence.json('result',{scopes:true,profile,sameWorkspace:true,results,observed:true})
       return
     }
     let completedCount = 0
@@ -160,6 +186,7 @@ export default scenario({id: 'harness-native', version: '3', boundary: 'api', mo
       assert.equal(delegated[0]!.outcome?.status, 'completed')
       assert.ok(JSON.stringify(delegated[0]!.outcome).includes(marker))
       await context.evidence.json('delegated-' + index, {call:delegated[0]!.id,outcome:delegated[0]!.outcome})
+      await observeWork([id],String(index))
       await reopen(); await running.catch(() => {})
       agents = new Agents(owner.machine, {limits: owner.assembly.limits}, clock)
       assert.equal(await agents.open(receipt.agent), id)
