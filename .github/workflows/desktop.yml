@@ -134,9 +134,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $manifest = Get-FileHash clients/desktop/release/win-unpacked/.berry-desktop-files.json -Algorithm SHA256
           $archive = Get-FileHash artifacts/release/berry-windows-x64.zip -Algorithm SHA256
+          $cloudClient = Get-FileHash vendor/berry-cloud-client-0.1.0.tgz -Algorithm SHA256
           @{
             machine = (git rev-parse HEAD)
-            cloud = '${{ steps.cloud.outputs.revision }}'
+            cloudClientSha256 = $cloudClient.Hash.ToLowerInvariant()
             platform = 'win32'
             arch = 'x64'
             manifest = $manifest.Hash.ToLowerInvariant()

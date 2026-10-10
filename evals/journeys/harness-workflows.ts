@@ -55,7 +55,10 @@ export default async function run(session: DesktopSession, input: {title: string
   }
   const answerPermission = async () => {
     const latest=session.page.getByRole('button',{name:'Latest messages',exact:true})
-    if(await latest.count())try {await latest.click({timeout:1500})} catch(error) {
+    // Restoring a long permission form and publishing its result can span
+    // several layout frames under the bounded desktop CPU budget. Use the
+    // same finite action allowance as ordinary UI interactions.
+    if(await latest.count())try {await latest.click({timeout:10000})} catch(error) {
       // Appending output can finish the scroll and remove this affordance
       // between observation and click. No pending approval was answered here.
       if(await latest.isVisible())throw error
