@@ -8,6 +8,7 @@ import {setTimeout} from 'node:timers/promises'
 import {compose} from '../composition/compose.ts'
 import {ComponentAccess} from '../composition/component-access.ts'
 import {MCPConnections} from '../components/mcp/connections.ts'
+import {MCPProfile} from '../components/mcp/profile.ts'
 import {SecretVault} from './fixtures/secrets.ts'
 import {RetryClock, TestClock} from './helpers.ts'
 import type {Machine} from '../machine/machine.ts'
@@ -88,6 +89,28 @@ async function fixture(t: TestContext, clock = new RetryClock()) {
 }
 
 const invocation = (catalog: string, tool = 'generate') => ({action: 'call', server: 'remote', catalog, tool, arguments: '{}'})
+
+test('packaged MCP recovery gates provider IO on service readiness while retained replies stay inert', async t => {
+  const f = await fixture(t)
+  let ready = true, checks = 0
+  const profile = new MCPProfile().bind({component: 'packaged', id: 'resource'}, {connection: 'remote', tools: ['generate']},
+    {remote: {url: f.url}}, f.vault, async () => {checks++; if (!ready) throw new Error('Original service is unavailable')},
+    new ComponentAccess(f.machine, new RetryClock(), 'packaged'))
+  t.after(() => profile.close())
+  const tool = profile.value.tool, call = {id: 'profile-original', signal: t.signal}
+  const catalog = payload(await tool.execute({action: 'list', server: 'server'}, {...call, id: 'profile-list'})).catalog
+  const input = {...invocation(catalog), server: 'server'}
+  const result = await tool.execute(input, call)
+  assert.equal(result.isError, false)
+  ready = false
+  const previousChecks = checks, requests = {...f.observed}
+  assert.deepEqual(await tool.recover!(input, call), result)
+  assert.equal(checks, previousChecks, 'Retained result recovery cannot activate a service')
+  const unavailable = await tool.recover!(input, {...call, id: 'profile-new-original'})
+  assert.equal(unavailable!.isError, true)
+  assert.ok(checks > previousChecks, 'Unsent recovery must check the original service before network IO')
+  assert.deepEqual(f.observed, requests)
+})
 
 test('Control recovers transient metadata failure without rediscovery by the agent or a duplicate effect', async t => {
   for (const failure of ['socket', 'body', '503', '429'] as const) await t.test(failure, async t => {

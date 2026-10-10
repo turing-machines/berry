@@ -30,12 +30,10 @@ export class MCPProfile implements ComponentProfile {
     const selected = definition(value), connection = connections[selected.connection]
     if (!isObject(connection) || !hasKeys(connection, ['url', ...('headers' in connection ? ['headers'] : [])])) throw new Error('MCP HTTP connection requires url and optional credential-referenced headers')
     const configuration = mcpConfiguration({id: 'server', transport: 'http', ...connection, tools: selected.tools})
-    const client = new MCPConnections(owner, {servers: [configuration]}, undefined, secrets, fetch, access)
+    const client = new MCPConnections({...owner, ready}, {servers: [configuration]}, undefined, secrets, fetch, access)
     const name = owner.component + '.' + owner.id
     const binding = client.scope(name, ['server'])
     if (!('tool' in binding)) throw new Error('MCP requires a Tool binding')
-    const tool = binding.tool
-    return {value: {...binding, tool: {...tool, execute: async (input: Parameters<typeof tool.execute>[0], call: Parameters<typeof tool.execute>[1]) => {await ready(); return tool.execute(input, call)}}},
-      get resources() {return client.resources}, close: () => client.close()}
+    return {value: binding, get resources() {return client.resources}, close: () => client.close()}
   }
 }

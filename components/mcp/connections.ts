@@ -91,7 +91,7 @@ export class MCPConnections {
       }}}
   }
 
-  constructor(owner: Readonly<{component: string; id?: string}>, options: MCPOptions, computer: ProcessExecutor | undefined, secrets: SecretResolver, send: typeof fetch,
+  constructor(owner: Readonly<{component: string; id?: string; ready?: () => Promise<void>}>, options: MCPOptions, computer: ProcessExecutor | undefined, secrets: SecretResolver, send: typeof fetch,
     access: Pick<BindingContext, 'state' | 'content'>, authorization: ReadonlyMap<string, OAuthClient> = new Map(), readOnly: Readonly<Record<string, readonly string[]>> = {}) {
     const {component} = owner
     if (!component.trim()) throw new Error('MCP connections require their supplying component')
@@ -154,6 +154,10 @@ export class MCPConnections {
           if (input.action === 'call' && !connection.resource?.connected && !(!connection.dynamic && connection.configuration.transport === 'http')) return this.#refuse('MCP connection is no longer open; no server was restarted and no Tool was dispatched. Rediscover a configured server, or explicitly disconnect and connect a dynamic server, before selecting a new catalog.')
           let resource: MCPConnectionResource
           try {
+            // Check a supplying profile's service before external access. A
+            // retained original reply bypasses this path without activation.
+            await owner.ready?.()
+            signal.throwIfAborted()
             resource = await this.#connect(connection, signal)
             if (input.action === 'list' || input.action === 'connect' || input.action === 'describe') {
               const catalog = await resource.discover(signal)
