@@ -1,7 +1,7 @@
 import {test, type TestContext} from 'node:test'
 import assert from 'node:assert/strict'
 import {once} from 'node:events'
-import {setTimeout as delay} from 'node:timers/promises'
+import {setTimeout as delay, setImmediate as yieldIO} from 'node:timers/promises'
 import {WebSocketServer} from 'ws'
 import {GeminiLiveResource} from '../components/gemini-live/resource.ts'
 import {geminiLiveDescriptor, GeminiLiveComponent} from '../components/gemini-live/component.ts'
@@ -275,11 +275,18 @@ test('closing on an exact segment boundary joins the last Content admission afte
 for (const mode of ['stall', 'response', 'pressure']) test(mode === 'pressure' ? 'exhausted input retention stops once and preserves its original bounded tail'
   : `a bounded multi-second storage stall preserves continuous input${mode === 'response' ? ' while publishing a response' : ''}`, async t => {
   const pressure = mode === 'pressure'
+  const lifetime = new AbortController(), signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(20000)])
+  t.after(() => lifetime.abort())
+  const source = new EventTarget(), buffered = once(source, 'buffered', {signal})
+  void buffered.catch(() => {})
   let sequence = 0, delayed = false, advanced = false
   const io = livePort(() => {})
   const f = await fixture(t, mode === 'response' ? 'conversation-storage-response' : 'conversation-storage', geminiLiveDescriptor('gemini-live', 'conversation'), async (scope, signal) => new AudioAttachment(scope,
     {writable: async () => {}, drain: async () => {}, done: new Promise(() => {}), generation: 0, receive: async stopped => {
-      await clock.wait(pressure ? 1 : 5, stopped)
+      // Exercise input/storage overlap independently of the host's timer rate.
+      // Three complete segments must arrive while the first admission is held.
+      if (sequence === 300) source.dispatchEvent(new Event('buffered'))
+      await yieldIO(undefined, {signal: stopped})
       const current = sequence++
       return {track: 'audio', sequence: current, epoch: 0, position: current * 480, receivedAt: current * 10,
         format: {encoding: 'pcm_s16le', sampleRate: 48000, channels: 1}, samples: new Int16Array(480).fill(current)}
@@ -289,14 +296,14 @@ for (const mode of ['stall', 'response', 'pressure']) test(mode === 'pressure' ?
     if (!delayed) {
       delayed = true
       if (pressure) await f.disconnected
-      else await clock.wait(2300, new AbortController().signal)
+      else await Promise.all([clock.wait(2300, signal), buffered])
       advanced = sequence >= 300
     }
     return admit(bytes)
   }
   io.send(command('listen', {type: 'listen', audio: {call: 'transport', milliseconds: pressure ? 15000 : 7000}}))
   const result = await f.selected.session.execute(f.selected.session.prepare(request(), f.selected.settings),
-    {id: 'session-call', port: io.io, signal: AbortSignal.timeout(8000)})
+    {id: 'session-call', port: io.io, signal})
   assert.equal(result.isError, pressure, JSON.stringify(result)); assert.equal(advanced, true)
   const observation = pressure ? (result.content as any).observation : (result.content as any).result.observation
   assert.ok(observation.input_retention_peak_segments >= 3 && observation.input_retention_peak_segments <= 8)

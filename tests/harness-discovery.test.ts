@@ -74,11 +74,21 @@ test('adding a discovered agent activates its new dependency closure without reo
   assert.equal(agent?.available,true,JSON.stringify(agents.pending()))
   assert.deepEqual(await f.trace(),[],'Adding an agent cannot submit a native prompt')
   const id=await agents.open(receipt.agent)
-  void machine.run(id).catch(()=>{})
-  for(let i=0;i<400 && !machine.inspect(id).waitingInput;i++)await delay(10)
+  const running=machine.run(id), opening=signal()
+  void running.catch(()=>{})
+  try {
+    while(!machine.inspect(id).waitingInput) {
+      const execution=machine.inspect(id)
+      assert.equal(execution.outcome,null,JSON.stringify(execution))
+      await delay(10,undefined,{signal:opening})
+    }
+  } catch(error) {
+    t.diagnostic(JSON.stringify({execution:machine.inspect(id),native:await f.trace()}))
+    throw error
+  }
   assert.equal(machine.inspect(id).waitingInput,true)
   assert.equal((await f.trace()).filter(event=>event.type==='prompt').length,0)
-  await machine.cancel(id)
+  await machine.cancel(id);await running
 })
 
 test('native agent access is explicitly reviewed within the saved machine ceiling and retained conversations keep their grants', linux, async t => {
