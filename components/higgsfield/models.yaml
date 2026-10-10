@@ -1,0 +1,337 @@
+{
+  "models": [
+    {
+      "connection": "soul-2",
+      "version": "1",
+      "id": "higgsfield-ai/soul/v2/standard",
+      "operation": "image-generation",
+      "interaction": "request",
+      "input_modalities": [
+        "text"
+      ],
+      "output_modalities": [
+        "image"
+      ],
+      "settings": {
+        "type": "object",
+        "properties": {
+          "seed": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "resolution": {
+            "type": "string",
+            "enum": [
+              "720p",
+              "1080p"
+            ]
+          },
+          "aspect_ratio": {
+            "type": "string",
+            "enum": [
+              "9:16",
+              "16:9",
+              "4:3",
+              "3:4",
+              "1:1",
+              "2:3",
+              "3:2"
+            ]
+          },
+          "batch_size": {
+            "type": "integer",
+            "enum": [
+              1,
+              4
+            ]
+          },
+          "enhance_prompt": {
+            "type": "boolean"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "input": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string"
+          },
+          "settings": {
+            "type": "object",
+            "properties": {
+              "seed": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1000000
+              },
+              "resolution": {
+                "type": "string",
+                "enum": [
+                  "720p",
+                  "1080p"
+                ]
+              },
+              "aspect_ratio": {
+                "type": "string",
+                "enum": [
+                  "9:16",
+                  "16:9",
+                  "4:3",
+                  "3:4",
+                  "1:1",
+                  "2:3",
+                  "3:2"
+                ]
+              },
+              "batch_size": {
+                "type": "integer",
+                "enum": [
+                  1,
+                  4
+                ]
+              },
+              "enhance_prompt": {
+                "type": "boolean"
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "prompt"
+        ],
+        "additionalProperties": false
+      },
+      "defaults": {
+        "resolution": "720p",
+        "aspect_ratio": "4:3",
+        "batch_size": 1,
+        "enhance_prompt": false
+      },
+      "pricing": null,
+      "funding": "account-quota",
+      "source": "https://open.higgsfield.ai/models/higgsfield-ai/soul/v2/standard/api-reference",
+      "observed_at": "2026-10-10"
+    },
+    {
+      "connection": "seedance-2.5",
+      "version": "1",
+      "id": "bytedance/seedance-2.5/text-to-video",
+      "operation": "video-generation",
+      "interaction": "request",
+      "input_modalities": [
+        "text"
+      ],
+      "output_modalities": [
+        "video"
+      ],
+      "settings": {
+        "type": "object",
+        "properties": {
+          "duration": {
+            "type": "integer",
+            "minimum": 4,
+            "maximum": 30
+          },
+          "resolution": {
+            "type": "string",
+            "enum": [
+              "480p",
+              "720p",
+              "1080p"
+            ]
+          },
+          "aspect_ratio": {
+            "type": "string",
+            "enum": [
+              "16:9",
+              "4:3",
+              "1:1",
+              "3:4",
+              "9:16",
+              "21:9"
+            ]
+          },
+          "output_format": {
+            "type": "string",
+            "enum": [
+              "mp4"
+            ]
+          },
+          "generate_audio": {
+            "type": "boolean"
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "input": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string"
+          },
+          "settings": {
+            "type": "object",
+            "properties": {
+              "duration": {
+                "type": "integer",
+                "minimum": 4,
+                "maximum": 30
+              },
+              "resolution": {
+                "type": "string",
+                "enum": [
+                  "480p",
+                  "720p",
+                  "1080p"
+                ]
+              },
+              "aspect_ratio": {
+                "type": "string",
+                "enum": [
+                  "16:9",
+                  "4:3",
+                  "1:1",
+                  "3:4",
+                  "9:16",
+                  "21:9"
+                ]
+              },
+              "output_format": {
+                "type": "string",
+                "enum": [
+                  "mp4"
+                ]
+              },
+              "generate_audio": {
+                "type": "boolean"
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "prompt"
+        ],
+        "additionalProperties": false
+      },
+      "defaults": {
+        "duration": 5,
+        "resolution": "720p",
+        "aspect_ratio": "16:9",
+        "output_format": "mp4",
+        "generate_audio": true
+      },
+      "pricing": null,
+      "funding": "account-quota",
+      "source": "https://open.higgsfield.ai/models/bytedance/seedance-2.5/text-to-video/api-reference",
+      "observed_at": "2026-10-10"
+    },
+    {
+      "connection": "kling-3-standard",
+      "version": "1",
+      "id": "kling-video/v3.0/std/text-to-video",
+      "operation": "video-generation",
+      "interaction": "request",
+      "input_modalities": [
+        "text"
+      ],
+      "output_modalities": [
+        "video"
+      ],
+      "settings": {
+        "type": "object",
+        "properties": {
+          "duration": {
+            "type": "integer",
+            "minimum": 3,
+            "maximum": 15
+          },
+          "aspect_ratio": {
+            "type": "string",
+            "enum": [
+              "16:9",
+              "9:16",
+              "1:1"
+            ]
+          },
+          "sound": {
+            "type": "string",
+            "enum": [
+              "on",
+              "off"
+            ]
+          },
+          "cfg_scale": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "input": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string"
+          },
+          "settings": {
+            "type": "object",
+            "properties": {
+              "duration": {
+                "type": "integer",
+                "minimum": 3,
+                "maximum": 15
+              },
+              "aspect_ratio": {
+                "type": "string",
+                "enum": [
+                  "16:9",
+                  "9:16",
+                  "1:1"
+                ]
+              },
+              "sound": {
+                "type": "string",
+                "enum": [
+                  "on",
+                  "off"
+                ]
+              },
+              "cfg_scale": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "prompt"
+        ],
+        "additionalProperties": false
+      },
+      "defaults": {
+        "duration": 5,
+        "aspect_ratio": "16:9",
+        "sound": "on",
+        "cfg_scale": 0.5
+      },
+      "pricing": null,
+      "funding": "account-quota",
+      "source": "https://open.higgsfield.ai/models/kling-video/v3.0/std/text-to-video/api-reference",
+      "observed_at": "2026-10-10"
+    }
+  ],
+  "preference": []
+}

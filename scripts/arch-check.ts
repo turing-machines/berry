@@ -98,6 +98,7 @@ function allowed(from: string, to: string): boolean {
     || from.startsWith('components/openrouter/') && ['components/anthropic/dialect.ts', 'components/anthropic/output.ts'].includes(to)
     || from.startsWith('components/openrouter/') && ['openai', '@typesafe-ai/sdk'].includes(to)
     || from.startsWith('components/tei/') && to === 'openai'
+    || from.startsWith('components/higgsfield/') && to === '@higgsfield/client/v2'
     || from.startsWith('components/openai-realtime/') && ['openai/realtime/ws', 'openai/resources/realtime/realtime'].includes(to)
     || (from.startsWith('components/gemini-live/') || from.startsWith('components/gemini-media/')) && to === '@google/genai'
     || from.startsWith('components/anthropic/') && to === '@anthropic-ai/sdk'
