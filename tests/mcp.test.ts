@@ -16,6 +16,8 @@ import {SecretVault} from './fixtures/secrets.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {Memory, references} from '../machine/memory/memory.ts'
 import type {ToolResult} from '../machine/control/tool.ts'
+import {compose} from '../composition/compose.ts'
+import {ComponentAccess} from '../composition/component-access.ts'
 
 const signal = new AbortController().signal
 const payload = (result: ToolResult) => JSON.parse((result.content as {parts: {text: string}[]}).parts[0]!.text)
@@ -24,10 +26,12 @@ async function fixture(t: TestContext, servers: readonly MCPConfiguration[], con
   await mkdir(root)
   const workspace = new Workspace(root), vault = new SecretVault(join(path, 'custody'))
   const computer = new LocalComputerResource('computer', {PATH: process.env.PATH ?? '', ...(process.env.SystemRoot ? {SystemRoot: process.env.SystemRoot} : {})}, new SystemClock(), vault, undefined, undefined, workspace)
-  const mcp = new MCPConnections({component: 'mcp'}, {servers, ...(connect ? {connect} : {})}, computer, vault, fetch)
-  t.after(async () => {await mcp.close(); await computer.close(); await workspace.close(); await rm(path, {recursive: true, force: true})})
+  const machine = await compose(join(path, 'history.sqlite'), [], 1)
+  const access = new ComponentAccess(machine, new SystemClock(), 'mcp')
+  const mcp = new MCPConnections({component: 'mcp'}, {servers, ...(connect ? {connect} : {})}, computer, vault, fetch, access)
+  t.after(async () => {await mcp.close(); await machine.close(); await computer.close(); await workspace.close(); await rm(path, {recursive: true, force: true})})
   let id = 0
-  return {mcp, root, vault, call: (input: unknown) => mcp.tool.execute(input, {id: 'mcp-' + ++id, signal})}
+  return {mcp, root, vault, access, call: (input: unknown) => mcp.tool.execute(input, {id: 'mcp-' + ++id, signal})}
 }
 
 test('stdio MCP preserves schemas, enforces grants and catalog identity, and never repeats an uncertain effect', {timeout: 30000}, async t => {
@@ -79,6 +83,27 @@ test('stdio MCP preserves schemas, enforces grants and catalog identity, and nev
   assert.equal(await readFile(join(f.root, 'effects'), 'utf8'), 'echo\nbad_output\nchange\nuncertain\n')
   await f.call({action: 'list', server: 'fixture'})
   assert.equal(await readFile(join(f.root, 'effects'), 'utf8'), 'echo\nbad_output\nchange\nuncertain\n')
+})
+
+test('a retained stdio attempt reply survives process closure without launching a replacement', async t => {
+  const server: MCPConfiguration = {id: 'fixture', transport: 'stdio', command: process.execPath,
+    args: [fileURLToPath(new URL('./fixtures/mcp-server.mjs', import.meta.url))], tools: ['echo']}
+  const f = await fixture(t, [server])
+  const catalog = payload(await f.call({action: 'list', server: 'fixture'})).catalog
+  const input = {action: 'call', server: 'fixture', catalog, tool: 'echo', arguments: '{"value":12}'}
+  const call = {id: 'original', attempt: {id: 'original-attempt-1', number: 1}, signal: t.signal}
+  const result = await f.mcp.tool.execute(input, call)
+  assert.equal(result.isError, false, JSON.stringify(result))
+  const [resource] = f.mcp.resources
+  await resource!.close()
+  assert.deepEqual(await f.mcp.tool.recover!(input, call), result)
+  assert.equal(resource!.connected, false)
+  assert.deepEqual(f.mcp.resources, [resource])
+  assert.equal(await readFile(join(f.root, 'effects'), 'utf8'), 'echo\n')
+  const next = await f.mcp.tool.execute(input, {...call, attempt: {id: 'original-attempt-2', number: 2}})
+  assert.equal(next.isError, true)
+  assert.match(JSON.stringify(next.content), /retry cannot launch its replacement/)
+  assert.equal(await readFile(join(f.root, 'effects'), 'utf8'), 'echo\n')
 })
 
 async function listen(t: TestContext, handler: (request: IncomingMessage, response: ServerResponse) => void) {
@@ -330,10 +355,11 @@ test('closing an MCP process transport joins an in-flight launch before releasin
 })
 
 test('MCP stdio uses its process supplier directory policy and refuses an unsupported scope', async t => {
+  const {access} = await fixture(t, [])
   const configuration = {...dynamic(), cwd: 'project'}, paths: string[] = [], launches: string[] = []
   const custody = {version: 'fixture-custody', async use() {throw new Error('No credential requested by this fixture')}}
   const computer: ProcessExecutor = {version: 'remote-fixture', async start(launch) {launches.push(launch.cwd); throw new Error('Controlled launch refusal')}}
-  const unsupported = new MCPConnections({component: 'mcp'}, {servers: [configuration]}, computer, custody, fetch)
+  const unsupported = new MCPConnections({component: 'mcp'}, {servers: [configuration]}, computer, custody, fetch, access)
   t.after(() => unsupported.close())
   const call = {id: 'directory-fixture', signal}
   const refused = await unsupported.tool.execute({action: 'list', server: 'dynamic'}, call)
@@ -341,13 +367,17 @@ test('MCP stdio uses its process supplier directory policy and refuses an unsupp
   assert.match(JSON.stringify(refused.content), /explicit working-directory policy/)
   assert.deepEqual(launches, [])
   const remote: ProcessExecutor = {...computer, async directory(path) {paths.push(path); return '/remote/workspaces/selected-project'}}
-  const supported = new MCPConnections({component: 'mcp'}, {servers: [configuration]}, remote, custody, fetch)
+  const supported = new MCPConnections({component: 'mcp'}, {servers: [configuration]}, remote, custody, fetch, access)
   t.after(() => supported.close())
   const attempted = await supported.tool.execute({action: 'list', server: 'dynamic'}, call)
   assert.equal(attempted.isError, true)
   assert.match(JSON.stringify(attempted.content), /Controlled launch refusal/)
   assert.deepEqual(paths, ['project'])
   assert.deepEqual(launches, ['/remote/workspaces/selected-project'], 'No host workspace path is inferred or substituted')
+  const resumed = await supported.tool.execute({action: 'list', server: 'dynamic'}, {...call, attempt: {id: 'retry', number: 1}})
+  assert.equal(resumed.isError, true)
+  assert.match(JSON.stringify(resumed.content), /retry cannot launch its replacement/)
+  assert.equal(launches.length, 1)
 })
 
 test('dynamic HTTP configuration, credentials and grants pin the connection despite identical remote schemas', async t => {

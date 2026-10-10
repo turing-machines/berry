@@ -53,6 +53,7 @@ test('Higgsfield website installations coexist with ordinary MCP without grants,
   const importedBinding = bindings.find(b => b.id === 'imported.mcp')!
   assert.ok(importedBinding && 'tool' in importedBinding)
   assert.ok(importedBinding.tool.definition.input!.properties!.action!.enum!.includes('describe'))
+  assert.equal(typeof importedBinding.tool.recover, 'function')
   const components = await channels.find(c => c.name === 'components')!.read(signal()) as any
   for (const id of ['first', 'second']) {
     const row = components.activation.bindings.find((row: any) => row.id === id)

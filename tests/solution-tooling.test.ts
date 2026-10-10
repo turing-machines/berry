@@ -39,7 +39,7 @@ export default class Solution extends Component {
   }
   start() {
     this.client = new MCPConnections({component: this.id}, {servers: [{id: 'helper', transport: 'stdio', command: process.execPath,
-      args: [fileURLToPath(new URL('./server.mjs', import.meta.url))], tools: ['process']}]}, this.computer, this.host.secrets, fetch);
+      args: [fileURLToPath(new URL('./server.mjs', import.meta.url))], tools: ['process']}]}, this.computer, this.host.secrets, fetch, this.host.access);
     const operation = this.client.tool;
     return {bindings: [{id: 'solution.run', version: 'solution-operation', tool: {
       definition: {name: 'solution.run', description: 'Invoke the packaged solution helper', input: {type: 'object', properties: {value: {type: 'string'}}, required: ['value'], additionalProperties: false}},

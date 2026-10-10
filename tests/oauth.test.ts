@@ -16,6 +16,7 @@ import {Host} from '../composition/host.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import type {SecretsSnapshot} from '../machine/secrets.ts'
 import {MCPConnections} from '../components/mcp/connections.ts'
+import {ComponentAccess} from '../composition/component-access.ts'
 import {mcpAuthorization} from '../components/mcp/authorization.ts'
 import {discoverRuntimes, inspectRuntime} from '../adapters/discovery/executables.ts'
 import {Workspace} from '../adapters/workspace/workspace.ts'
@@ -43,7 +44,7 @@ async function fixture(t: TestContext, publicResult = false) {
   const managed = secrets.manage('fixture', [{name: credential, destination}])
   let now = Date.now(), exchanges = 0, refreshes = 0, registrations = 0, loseRefresh = false, scope = 'read', wrongIssuer = false
   let expectedRefresh = '', resource = '', rotateRefresh = true
-  let calls = 0, effects = 0, rejectCall = false
+  let calls = 0, effects = 0, rejectCall = false, rejectList = false
   let refreshGate: Promise<void> | undefined
   let exchangeGate: Promise<void> | undefined
   const codes = new Map<string, URL>(), tokens: string[] = []
@@ -60,7 +61,10 @@ async function fixture(t: TestContext, publicResult = false) {
         if (message.id === undefined) {response.writeHead(202).end(); return}
         let result: unknown
         if (message.method === 'initialize') result = {protocolVersion: '2025-11-25', capabilities: {tools: {}}, serverInfo: {name: 'oauth-fixture', version: '1'}}
-        else if (message.method === 'tools/list') result = {tools: [{name: 'effect', inputSchema: {type: 'object'}}]}
+        else if (message.method === 'tools/list') {
+          if (rejectList) {rejectList = false; response.writeHead(401).end(); return}
+          result = {tools: [{name: 'effect', inputSchema: {type: 'object'}}]}
+        }
         else {
           assert.equal(message.method, 'tools/call'); calls++
           if (rejectCall) {response.writeHead(401).end(JSON.stringify({error: 'invalid_token'})); return}
@@ -127,10 +131,11 @@ async function fixture(t: TestContext, publicResult = false) {
       {...configuration, clientId: 'fixture-client'}, fetch, () => now)
     clients.push(client); return client
   }
-  return {open, openImported, select, approve, managed, secrets, vault, store, origin, resource, directory,
+  return {open, openImported, select, approve, managed, secrets, vault, store, origin, resource, directory, machine,
     counts: () => ({exchanges, refreshes, registrations}), advance: () => {now += 31000},
     loseRefresh: () => {loseRefresh = true}, scope: (value: string) => {scope = value}, wrongIssuer: () => {wrongIssuer = true}, tokens,
     rejectCall: () => {rejectCall = true}, effects: () => ({calls, effects}),
+    rejectList: () => {rejectList = true},
     holdRefresh: (gate: Promise<void>) => {refreshGate = gate},
     retainRefresh: () => {rotateRefresh = false},
     holdExchange: (gate: Promise<void>) => {exchangeGate = gate},
@@ -256,7 +261,7 @@ test('two ACP conversations reuse a connected OAuth service through captured Ber
   await client.complete(f.approve(pending.url), signal())
   const connections = new MCPConnections({component: 'creative'}, {servers: [{id: 'remote', transport: 'http', url: f.resource,
     tools: ['effect'], authorization: {secret: 'RESOURCE_OAUTH', issuer: f.origin, scopes: ['read']}}]}, undefined,
-    {version: 'no-fallback', async use() {throw Error('No credential handoff')}}, fetch, new Map([['remote', client]]))
+    {version: 'no-fallback', async use() {throw Error('No credential handoff')}}, fetch, new ComponentAccess(f.machine, clock, 'creative'), new Map([['remote', client]]))
   const directory = join(f.directory, 'workspace'), home = join(f.directory, 'native-home'), bin = join(f.directory, 'bin')
   await Promise.all([mkdir(directory), mkdir(home), mkdir(bin)])
   const workspace = new Workspace(directory)
@@ -352,7 +357,7 @@ test('public connection observations follow the original OAuth owner without ref
   const connections = new MCPConnections({component: 'fixture'}, {servers: [{id: 'remote', transport: 'http', url: f.resource,
     tools: [], authorization: {secret: 'RESOURCE_OAUTH', issuer: f.origin, scopes: ['read']}}]}, undefined,
   {version: 'fixture', async use() {throw new Error('Public reads cannot obtain credentials')}},
-  async () => {throw new Error('Public reads cannot contact the provider')}, new Map([['remote', client]]))
+  async () => {throw new Error('Public reads cannot contact the provider')}, new ComponentAccess(f.machine, new SystemClock(), 'fixture'), new Map([['remote', client]]))
   t.after(() => connections.close())
   const read = async () => (await connections.observe(signal()) as any).connections[0]
   assert.equal((await read()).authorization.status, 'disconnected')
@@ -464,6 +469,29 @@ test('real MCP requests retain OAuth grant identity across refresh and a 401 can
   await client.disconnect(signal())
   await assert.rejects(f.resourceFor(client).open(signal()), /original ready grant/)
   assert.deepEqual(f.effects(), {calls: 2, effects: 1})
+})
+
+test('Control retries rejected OAuth discovery after one refresh of the same grant', async t => {
+  const f = await fixture(t), client = f.open(), clock = new SystemClock()
+  const start = await client.begin(f.origin + '/callback', await f.select(), signal())
+  await client.complete(f.approve(start.url), signal())
+  const connections = new MCPConnections({component: 'fixture'}, {servers: [{id: 'remote', transport: 'http', url: f.resource,
+    tools: ['effect'], authorization: {secret: 'RESOURCE_OAUTH', issuer: f.origin, scopes: ['read']}}]}, undefined,
+    {version: 'no-static-credentials', async use() {throw new Error('No static fallback')}}, fetch, new ComponentAccess(f.machine, clock, 'fixture'), new Map([['remote', client]]))
+  t.after(() => connections.close())
+  const result = await connections.tool.execute({action: 'list', server: 'remote'}, {id: 'list', signal: signal()})
+  const catalog = JSON.parse((result.content as any).parts[0].text).catalog
+  f.rejectList()
+  f.machine.supply([connections.scope('resource', ['remote']), {id: 'main', version: '1', definition: {name: 'main', description: 'One original effect'},
+    step: ({state, results}) => state === null ? {state: true, consume: [], calls: [{target: 'resource',
+      args: {action: 'call', server: 'remote', catalog, tool: 'effect', arguments: '{}'}}]}
+      : {state, consume: results.map(r => r.id), calls: [], result: results[0]!.outcome}}])
+  const id = await f.machine.start('main', undefined, ['resource'], {calls: 8, steps: 8, concurrency: 1, deadline: Date.now() + 20000})
+  assert.equal((await f.machine.run(id)).status, 'completed')
+  assert.deepEqual(f.effects(), {calls: 1, effects: 1})
+  assert.equal(f.counts().refreshes, 1)
+  assert.equal(f.machine.inspect(id).calls[0]!.attempts!.length, 1)
+  assert.ok(f.tokens.every(token => !JSON.stringify(f.machine.inspect(id)).includes(token)))
 })
 
 test('configured MCP OAuth publishes callbacks through the real host and isolates two selected grants', async t => {

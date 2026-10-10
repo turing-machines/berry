@@ -36,7 +36,10 @@ export class HiggsfieldComponent extends Component<ComponentContribution> {
         ...(authentication === 'cli' ? higgsfieldCLI : {scopes: higgsfieldWebsite.scopes})}}]}
     this.#authorization = mcpAuthorization(this.id, options, host.credentials, host.clock,
       authentication === 'cli' ? new Map([['higgsfield', higgsfieldCredentialImport]]) : undefined)
-    this.#connections = new MCPConnections({component: this.id}, options, undefined, host.secrets, fetch, this.#authorization.clients)
+    if (!host.access) throw new Error('Higgsfield requires component State and Content')
+    this.#connections = new MCPConnections({component: this.id}, options, undefined, host.secrets, fetch, host.access, this.#authorization.clients,
+      {higgsfield: ['balance', 'job_status', 'show_generation_by_ids', 'transactions', 'models_explore', 'list_workspaces',
+        'list_voices', 'get_preferences', 'animation_actions', 'apps_search', 'apps_describe']})
   }
   start(): ComponentContribution {
     const connections = this.#connections

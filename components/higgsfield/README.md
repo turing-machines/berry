@@ -6,6 +6,25 @@ or falls back to another payer when access fails.
 
 ## Website account: `berry/higgsfield@2`
 
+The component uses the shared recoverable MCP implementation. Discovery and
+the verified read operations `balance`, `job_status`, `show_generation_by_ids`,
+`transactions`, `models_explore`, `list_workspaces`, `list_voices`,
+`get_preferences`, `animation_actions`, `apps_search` and `apps_describe` can
+request bounded Control retries after transient transport failures. This vendor
+qualification stays in this component, participates in the binding identity and
+grants no Tool permissions. Generation, workspace selection, uploads, purchases
+and marketplace execution are not qualified for replay. Original dispatch and
+replies use scoped State/Content. The current component has one implementation. Changed binding identities require
+ordinary agent preparation; accepted Targets and recorded work are not rewritten.
+
+The final 2026-10-10 recovery witness used an isolated ordinary machine to make
+one GPT Image 2.5 Flare image after its 0.5-credit quote, read the original Kling
+video job, retain/decode both files and reopen without repeated calls. All
+thirteen probes passed; an independent sealed-History audit confirmed the single
+submission and exact balance decrease. Its source and thermal evidence are in
+`artifacts/resource-access-recovery-2026-10-10/qualification.json`. The video was
+not regenerated, and this is not a full Video Studio or entire-catalog test.
+
 The vendor-specific component is implemented in [`component.ts`](component.ts).
 It owns the provider endpoint, issuer, scopes, package configuration and presentation.
 It reuses the shared MCP/OAuth implementation and pinned official MCP SDK without
@@ -48,7 +67,8 @@ against that provider, a paid operation, or another CLI credential version.
 [Official CLI](https://github.com/higgsfield-ai/cli).
 
 Revision 2 also uses bounded catalog discovery: list/search summaries, then
-`describe` the chosen Tool before calling it. Revision 1's interface remains exact.
+`describe` the chosen Tool before calling it. Removed selections are not silently
+upgraded, and their recorded work remains unchanged.
 Account readiness, selected workspace, available credits and permitted Tools are
 separate observations. Use the provider's current workspace/balance operations;
 never infer a payer from a token name or silently select another account.

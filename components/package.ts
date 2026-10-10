@@ -1,4 +1,4 @@
-import type {ComponentContent} from './contracts.ts'
+import type {ComponentContent, BindingContext} from './contracts.ts'
 import {ComponentManager, readComponentDescriptor, componentMeaning, type ComponentPackage, type ComponentRecord, type ComponentPresentation, type ComponentCredential} from '../machine/components.ts'
 import {packageContent} from '../machine/package.ts'
 import {importBundle, exportBundle} from '../machine/memory/bundle.ts'
@@ -113,15 +113,16 @@ export class PackageComponent extends Component<PackageCapabilities> {
   #views: readonly ComponentView[] = []
   get views(): readonly ComponentView[] {return this.#views}
   readonly #machine: ComponentContent
+  readonly #access: BindingContext
   readonly #record: ComponentRecord
   readonly #profiles: readonly ComponentProfile[]
   readonly #secrets: (uses: readonly Readonly<{name: string; destination: string}>[]) => SecretResolver
   readonly #clock: Clock
   readonly #services: Services | undefined
-  constructor(machine: ComponentContent, record: ComponentRecord, profiles: readonly ComponentProfile[],
+  constructor(access: BindingContext, record: ComponentRecord, profiles: readonly ComponentProfile[],
     secrets: (uses: readonly Readonly<{name: string; destination: string}>[]) => SecretResolver, clock: Clock, services?: Services) {
     super(record.id)
-    this.#machine = machine; this.#record = record; this.#profiles = profiles
+    this.#access = access; this.#machine = access.content; this.#record = record; this.#profiles = profiles
     this.#secrets = secrets; this.#clock = clock; this.#services = services
   }
   async start(): Promise<PackageCapabilities> {
@@ -168,7 +169,7 @@ export class PackageComponent extends Component<PackageCapabilities> {
           const observation = (await services!.list()).find(item => isObject(item) && item.id === owner.service)
           if (!isObject(observation) || observation.desired !== 'running' || observation.status !== 'running') throw new Error('Component service is not running; no replacement was started')
         }
-      }, configuration)
+      }, this.#access, configuration)
       this.#capabilities.push(instance)
       const binding = instance.value
       if (binding.id !== record.id + '.' + name) throw new Error('Capability profile returned a different identity')

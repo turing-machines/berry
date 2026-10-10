@@ -42,7 +42,7 @@ async function fixture(t: TestContext) {
   const scope = new ComponentScope([])
   const unavailable = async (): Promise<never> => {throw new Error('Unexpected admission during construction')}
   const binding: BindingContext = {machineId: 'dependency-witness',
-    content: {admit: unavailable, export: unavailable, value: unavailable},
+    content: {admit: unavailable, retain: unavailable, export: unavailable, value: unavailable},
     state: {get: unavailable, set: unavailable, keys: () => []},
     inputs: {authorize: unavailable, accept: unavailable}}
   t.after(async () => {await scope.close(); await workspace.close(); await rm(root, {recursive: true, force: true})})
@@ -51,7 +51,7 @@ async function fixture(t: TestContext) {
 
 test('MCP borrows its declared process contribution without requiring supplier inheritance', async t => {
   const f = await fixture(t)
-  const component = new MCPComponent(f.host, {id: 'mcp', version: 1, selection: {package: MCPComponent.package,
+  const component = new MCPComponent({...f.host, access: f.binding}, {id: 'mcp', version: 1, selection: {package: MCPComponent.package,
     enabled: true, dependencies: {computer: f.supplier.id}, configuration: {servers: [{id: 'fixture', transport: 'stdio',
       command: process.execPath, args: [fileURLToPath(new URL('./fixtures/mcp-server.mjs', import.meta.url))], tools: ['echo']}]}}}, f.dependencies)
   f.scope.add([component]); await f.scope.open()
@@ -106,7 +106,7 @@ test('a dependency cannot choose an ambiguous process scope or lend another supp
       constructor() {super('supplier')}
       start() {return {resources}}
     }
-    const supplier = new Supplier(), component = new MCPComponent(f.host,
+    const supplier = new Supplier(), component = new MCPComponent({...f.host, access: f.binding},
       {id: 'mcp', version: 1, selection: {package: MCPComponent.package, enabled: true, dependencies: {computer: supplier.id}}},
       new Map([['computer', supplier]])), scope = new ComponentScope([component])
     await assert.rejects(scope.open(), /exactly one owned process resource/)

@@ -10,6 +10,7 @@ import {Secrets, type SecretsSnapshot} from '../machine/secrets.ts'
 import {compose} from '../composition/compose.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {HostComponents} from '../composition/components.ts'
+import {ComponentAccess} from '../composition/component-access.ts'
 import {OpenRouterComponent} from '../components/openrouter/component.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {SecretVault} from './fixtures/secrets.ts'
@@ -161,8 +162,9 @@ test('sandbox is an independently selected dependency and host isolation cannot 
 test('HTTP-only MCP activates without Computer while a process transport refuses the missing executor', async t => {
   const {MCPComponent} = await import('../components/mcp/component.ts')
   const directory = await mkdtemp(join(tmpdir(), 'berry-http-mcp-'))
-  t.after(() => rm(directory, {recursive: true, force: true}))
-  const host = {clock: new SystemClock(), environment: {}, secrets: new SecretVault(join(directory, 'custody'))}
+  const machine = await compose(new MemoryStore(), [], 1), clock = new SystemClock()
+  t.after(async () => {await machine.close(); await rm(directory, {recursive: true, force: true})})
+  const host = {clock, environment: {}, secrets: new SecretVault(join(directory, 'custody')), access: new ComponentAccess(machine, clock, 'mcp')}
   const http = new MCPComponent(host, {id: 'remote-mcp', version: 1, selection: {package: MCPComponent.package, enabled: true, dependencies: {},
     configuration: {connect: {transports: ['http'], tools: []}}}}, new Map())
   const httpScope = new ComponentScope([http])

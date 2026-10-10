@@ -636,7 +636,7 @@ export class HostComponents implements MachineComponents {
       }
       for (const [id, entry] of plan) {
         if (!entry.available || !entry.record.selection?.package.release || entry.record.selection.package.execution) continue
-        packages.set(id, new PackageComponent(new ComponentAccess(machine, this.#clock, id, grants).content, entry.record, this.#profiles, uses => secrets.scoped(uses), this.#clock, hosting?.services))
+        packages.set(id, new PackageComponent(new ComponentAccess(machine, this.#clock, id, grants), entry.record, this.#profiles, uses => secrets.scoped(uses), this.#clock, hosting?.services))
       }
       const packageScope = new ComponentScope([...packages.values()])
       held.owners.push(packageScope)

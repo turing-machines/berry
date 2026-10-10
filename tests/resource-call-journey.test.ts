@@ -42,8 +42,8 @@ test('a prepared agent loads a component connection, uses its MCP catalog and re
     }
     return Response.json({jsonrpc: '2.0', id: message.id, result})
   }
-  const provider = () => new MCPConnections({component: 'creative'}, {servers: [{id: 'account', transport: 'http', url: providerURL, tools: ['create_media']}]}, undefined, custody, send)
-  let mcp = provider()
+  const provider = (access: ComponentAccess) => new MCPConnections({component: 'creative'}, {servers: [{id: 'account', transport: 'http', url: providerURL, tools: ['create_media']}]}, undefined, custody, send, access)
+  let mcp!: MCPConnections
   const descriptor: GenerationDescriptor = {connection: 'model', version: '1', provider: 'controlled', id: 'reader', operation: 'generation',
     input_modalities: ['text'], output_modalities: ['text'], interaction: 'request', tools: true, structured_output: true,
     context_length: 32000, max_output_tokens: 1000, settings: {type: 'object', properties: {max_output_tokens: {type: 'integer'}}, additionalProperties: false}, defaults: {max_output_tokens: 500},
@@ -75,10 +75,12 @@ test('a prepared agent loads a component connection, uses its MCP catalog and re
     },
   })])
   const grants = ['model', 'creative.mcp', 'download_file']
-  const open = () => compose(path, machine => [mcp.scope('creative.mcp', ['account']), downloadTool({read: async url => {
+  const open = () => compose(path, machine => {
+    mcp = provider(new ComponentAccess(machine, clock, 'creative'))
+    return [mcp.scope('creative.mcp', ['account']), downloadTool({read: async url => {
     downloads++; assert.equal(url, 'https://assets.example.com/original.mp4')
     return {url, status: 200, headers: {'content-type': 'video/mp4'}, bytes}
-  }}, new ComponentAccess(machine, clock, 'web'))], 4, {load: compositionLoader(catalog, grants)})
+  }}, new ComponentAccess(machine, clock, 'web'))]}, 4, {load: compositionLoader(catalog, grants)})
   let machine = await open()
   t.after(async () => {await mcp.close(); await machine.close(); await rm(directory, {recursive: true, force: true})})
   const source = {path: 'create.md', content: '---\nname: create\ndescription: Use a configured resource.\nmodel:\n  select:\n    operation: generation\ntools: [load_tool]\n---\nCreate media from the user request through a permitted component.'}
@@ -93,7 +95,7 @@ test('a prepared agent loads a component connection, uses its MCP catalog and re
   const calls = machine.inspect(id).calls
   assert.equal(calls.filter(call => call.target?.id === 'creative.mcp').length, 2)
   assert.equal(calls.filter(call => call.target?.id === 'download_file').length, 1)
-  await machine.close(); await mcp.close(); mcp = provider(); machine = await open()
+  await machine.close(); await mcp.close(); machine = await open()
   assert.deepEqual(await machine.run(id), outcome)
   assert.equal(generations, 1); assert.equal(downloads, 1); assert.equal(connections, 1)
   assert.ok(machine.installations.some(preparation => preparation.root === root && preparation.available))

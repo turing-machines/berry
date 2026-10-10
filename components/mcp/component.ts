@@ -1,5 +1,5 @@
 import {Component, type ComponentContext} from '../../machine/component.ts'
-import type {ComponentContribution} from '../contracts.ts'
+import type {ComponentContribution, BindingContext} from '../contracts.ts'
 import type {SecretResolver} from '../../machine/secrets.ts'
 import {computerResource} from '../computer/contract.ts'
 import {MCPConnections, type MCPOptions} from './connections.ts'
@@ -22,10 +22,13 @@ export class MCPComponent extends Component<ComponentContribution> {
   readonly #configuration: MCPOptions
   #connections: MCPConnections | undefined
   readonly #authorization: ReturnType<typeof mcpAuthorization> | undefined
+  readonly #access: BindingContext
   constructor(host: ComponentHost, installation: ComponentRecord, dependencies: ReadonlyMap<string, Component<ComponentContribution>>) {
     const computer = dependencies.get('computer')
     super(installation.id, computer ? [computer] : [])
     this.#custody = host.secrets; this.#computer = computer
+    if (!host.access) throw new Error('MCP requires component State and Content')
+    this.#access = host.access
     this.#configuration = mcpPolicy((installation.selection?.configuration ?? {}) as MCPOptions)
     if (this.#configuration.servers?.some(server => server.transport === 'http' && server.authorization)) {
       if (!host.credentials) throw new Error('OAuth requires managed credential storage')
@@ -34,7 +37,7 @@ export class MCPComponent extends Component<ComponentContribution> {
   }
   start(context: ComponentContext): ComponentContribution {
     const custody = this.#custody, computer = this.#computer ? computerResource(context, this.#computer) : undefined
-    const connections = this.#connections = custody ? new MCPConnections({component: this.id}, this.#configuration, computer, custody, fetch, this.#authorization?.clients) : undefined
+    const connections = this.#connections = custody ? new MCPConnections({component: this.id}, this.#configuration, computer, custody, fetch, this.#access, this.#authorization?.clients) : undefined
     return {bindings: connections ? [{id: 'mcp', version: connections.version, tool: connections.tool}] : [],
       ...(this.#authorization ? {channels: [this.#authorization.channel], views: [{id: 'authorization', title: 'Resource connections',
         profile: 'oauth-connections-v1', resource: this.#authorization.channel.name}]} : {}),
