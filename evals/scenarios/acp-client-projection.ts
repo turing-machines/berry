@@ -99,9 +99,25 @@ export default scenario({id: 'acp-client-projection', version: '13', boundary: '
     const profile = await browser.newContext({viewport: {width: 1200, height: 900}}), page = await profile.newPage()
     page.setDefaultTimeout(15000)
     const errors: string[] = []
+    const actions: unknown[] = [], gestures: unknown[] = []
+    page.on('request', request => {
+      if(request.method()!=='POST' || !request.url().endsWith('/resources/ui'))return
+      try {const {operation,action,requestId}=request.postDataJSON();if(operation==='act')actions.push({operation,action,requestId})}catch{}
+    })
+    await page.exposeFunction('recordReviewGesture',(event:unknown)=>{if(gestures.length<1024)gestures.push(event)})
+    await page.addInitScript(()=>{
+      for(const type of ['mousedown','mouseup','click'])document.addEventListener(type,event=>{
+        const target=event.target instanceof Element ? event.target.closest('button,[role="button"]') : null
+        if(!target)return
+        const {top,left,width,height}=target.getBoundingClientRect()
+        void (window as unknown as {recordReviewGesture(event:unknown):Promise<void>}).recordReviewGesture({type,at:Date.now(),label:target.getAttribute('aria-label')??target.textContent,top,left,width,height})
+      },true)
+    })
     page.on('pageerror', error => errors.push(error.message))
     context.collect('client', async () => {
       await context.evidence.json('page-errors', errors)
+      await context.evidence.json('review-actions',{actions,gestures})
+      await context.evidence.text('visible-client',await page.locator('body').innerText())
       await context.evidence.save('client.png', await page.screenshot({fullPage: true}), 'image/png')
     })
     await page.goto(assets.url)

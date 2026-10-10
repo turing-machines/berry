@@ -179,6 +179,11 @@ loads only confirmed native history and never resends a prompt. The predecessor
 non-delegated profiles retain their finite process-per-use behavior. Explicit load
 or resume support is required; optional methods are not inferred from runtime names.
 
+The same connection retains its last admitted command advertisement and projects
+it into each new use, including an explicit empty replacement. Peers that only
+advertise commands during session creation therefore keep their command menu on
+later turns without another native process or a separate client command registry.
+
 The resource stores its native association in installation-scoped State/History.
 It claims the original call with CAS before launch/load and retains a newly
 acknowledged native ID before prompt dispatch. That claim is an external session
