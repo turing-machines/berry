@@ -20,7 +20,7 @@ type Receipt = {connection: string; descriptor: string; threshold: string | null
   reservation?: {usd: string; valid: boolean};
   observations?: readonly Readonly<{id: string; evidence: Json; cost: Cost; provisional_usd?: string}>[]}
 type ToolReceipt = {kind: 'tool'; connection: string; descriptor: string; tariff: ToolMetering['descriptor'];
-  estimate: Readonly<Record<string, string>>; reservation: {usd: string}; threshold: string | null;
+  estimate: Readonly<Record<string, string>>; reservation?: {usd: string}; threshold: string | null; funding?: 'account-quota';
   cost: {usd: string | null; reason?: string; quantities?: Readonly<Record<string, string>>} | null;
   result?: ToolResult; evidence?: Json}
 
@@ -51,7 +51,7 @@ export class Usage implements ModelAccounting {
         stopped: !this.#allowed(totals.value),
         stopped_scope: 'local-monetary-dispatch',
         scope: 'Model and explicitly metered Tool dispatches recorded since the accounting revision in this machine generation. Earlier history and unmediated external spending are not included.',
-        policy: 'The USD threshold stops locally rated monetary dispatches after its estimated limit or uncovered unknown charge. Explicit account-quota models retain separate external accounting, never zero cost; their supplying account admits and settles quota. Conservative sessions hold catalog capacity reservations and retain provisional amounts separately. Loss remains unknown. In-flight work may exceed the threshold. This is not an invoice or a hard spending cap.'}
+        policy: 'The USD threshold stops locally rated monetary dispatches after its estimated limit or uncovered unknown charge. Explicit account-quota operations retain separate external accounting, never zero cost; their supplying account admits and settles quota. Conservative sessions hold catalog capacity reservations and retain provisional amounts separately. Loss remains unknown. In-flight work may exceed the threshold. This is not an invoice or a hard spending cap.'}
     })
   }
 
@@ -61,20 +61,28 @@ export class Usage implements ModelAccounting {
     if (!('tool' in binding) || !binding.tool.metering) return binding
     const {metering, ...operation} = binding.tool
     const tariff = immutable(metering.descriptor)
-    if (!hasKeys(tariff, ['currency', 'source', 'observed_at', 'rates'], ['reservation']) || tariff.currency !== 'USD'
+    const funded = 'funding' in tariff
+    if (funded ? tariff.funding !== 'account-quota' || !hasKeys(tariff, ['funding', 'source', 'observed_at', 'meters'])
+      || !Array.isArray(tariff.meters) || tariff.meters.length > 16 || new Set(tariff.meters).size !== tariff.meters.length
+      || tariff.meters.some(meter => typeof meter !== 'string' || !meter || meter.length > 256)
+      : !hasKeys(tariff, ['currency', 'source', 'observed_at', 'rates'], ['reservation']) || tariff.currency !== 'USD'
       || tariff.reservation !== undefined && tariff.reservation !== 'ceiling'
-      || typeof tariff.source !== 'string' || !tariff.source || tariff.source.length > 2048
-      || typeof tariff.observed_at !== 'string' || !tariff.observed_at || tariff.observed_at.length > 128
       || !isObject(tariff.rates) || !Object.keys(tariff.rates).length || Object.keys(tariff.rates).length > 32
       || Object.keys(tariff.rates).some(unit => !/^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$/.test(unit))) throw new Error('Invalid Tool tariff')
-    for (const amount of Object.values(tariff.rates)) addUSD(amount, '0')
+    if (typeof tariff.source !== 'string' || !tariff.source || tariff.source.length > 2048
+      || typeof tariff.observed_at !== 'string' || !tariff.observed_at || tariff.observed_at.length > 128) throw new Error('Invalid Tool tariff source')
+    const rates = funded ? undefined : tariff.rates
+    if (rates) for (const amount of Object.values(rates)) addUSD(amount, '0')
+    const units = funded ? tariff.meters : Object.keys(tariff.rates)
+    const ceiling = !funded && tariff.reservation === 'ceiling'
     const version = address({implementation: binding.version, metering: tariff}), descriptor = address({connection: binding.id, version})
     const estimate = metering.estimate.bind(metering), measure = metering.measure.bind(metering)
     const execute = binding.tool.execute.bind(binding.tool), recover = binding.tool.recover?.bind(binding.tool)
-    const price = (quantities: Readonly<Record<string, string>>, rates = tariff.rates) => {
-      if (!isObject(quantities) || Object.keys(quantities).length !== Object.keys(rates).length
-        || Object.keys(quantities).some(unit => !Object.hasOwn(rates, unit))) throw new Error('Tool usage requires every declared unit exactly once')
-      return Object.entries(rates).reduce((usd, [unit, amount]) => addUSD(usd, multiplyUSD(amount, quantities[unit]!)), '0')
+    const price = (quantities: Readonly<Record<string, string>>) => {
+      if (!isObject(quantities) || Object.keys(quantities).length !== units.length
+        || Object.keys(quantities).some(unit => !units.includes(unit))) throw new Error('Tool usage requires every declared unit exactly once')
+      for (const quantity of Object.values(quantities)) addUSD(quantity, '0')
+      return rates ? Object.entries(rates).reduce((usd, [unit, amount]) => addUSD(usd, multiplyUSD(amount, quantities[unit]!)), '0') : undefined
     }
     const settle = (id: string, result: ToolResult) => this.#serial(async () => {
       const held = await this.#state.get(namespace, address(id)), receipt = held.value as ToolReceipt
@@ -85,22 +93,24 @@ export class Usage implements ModelAccounting {
         observation = measure(result)
         if (observation) {
           if (hasKeys(observation, ['quantities', 'evidence']))
-            cost = {usd: price(observation.quantities!, receipt.tariff.rates), quantities: immutable(observation.quantities!)}
-          else if (hasKeys(observation, ['ceiling', 'evidence'])) {
-            provisional = price(observation.ceiling!, receipt.tariff.rates)
+            cost = {usd: price(observation.quantities!) ?? null, quantities: immutable(observation.quantities!),
+              ...(funded ? {reason: 'The supplying account owns quota admission and settlement; this machine does not price it in USD'} : {})}
+          else if (!funded && hasKeys(observation, ['ceiling', 'evidence'])) {
+            provisional = price(observation.ceiling!)
             cost = {usd: null, reason: 'The integration supplied only a bounded charge observation'}
           } else throw new Error('Invalid Tool usage observation')
           observation = immutable(observation)
         } else cost = {usd: null, reason: 'The integration supplied no complete usage receipt'}
       } catch {cost = {usd: null, reason: 'The integration supplied invalid or incomplete usage evidence'}; observation = undefined}
       const totals = await this.#totals()
-      const ceiling = receipt.tariff.reservation === 'ceiling'
-      provisional = observation && provisional !== undefined ? provisional : ceiling && cost.usd === null ? receipt.reservation.usd : undefined
+      provisional = observation && provisional !== undefined ? provisional : ceiling && cost.usd === null ? receipt.reservation!.usd : undefined
       const covered = provisional !== undefined && cost.usd === null
       await this.#state.setBatch([
         {namespace, key: 'total', version: totals.version, value: {...totals.value,
           usd: addUSD(totals.value.usd, cost.usd ?? '0'), outstanding: totals.value.outstanding - 1, completed: totals.value.completed + 1,
-          reserved_usd: subtractUSD(totals.value.reserved_usd ?? '0', receipt.reservation.usd),
+          ...(receipt.reservation ? {reserved_usd: subtractUSD(totals.value.reserved_usd ?? '0', receipt.reservation.usd)} : {}),
+          ...(funded ? {account_quota_completed: (totals.value.account_quota_completed ?? 0) + 1,
+            account_quota_outstanding: (totals.value.account_quota_outstanding ?? 0) - 1} : {}),
           ...(ceiling ? {covered_outstanding: (totals.value.covered_outstanding ?? 0) - 1} : {}),
           ...(covered ? {covered: (totals.value.covered ?? 0) + 1,
             provisional_usd: addUSD(totals.value.provisional_usd ?? '0', provisional!)} : {}),
@@ -116,8 +126,8 @@ export class Usage implements ModelAccounting {
       const id = call.attempt?.id ?? call.id
       const quantities = immutable(estimate(args)), reserve = price(quantities)
       const receipt: ToolReceipt = {kind: 'tool', connection: binding.id, descriptor, tariff, estimate: quantities,
-        reservation: {usd: reserve}, threshold: this.#budget, cost: null}
-      const refused = await this.#admit({...call, id}, receipt, reserve, false, tariff.reservation === 'ceiling')
+        ...(reserve !== undefined ? {reservation: {usd: reserve}} : {}), ...(funded ? {funding: 'account-quota'} : {}), threshold: this.#budget, cost: null}
+      const refused = await this.#admit({...call, id}, receipt, reserve, funded, ceiling)
       if (refused) return refused
       try {
         const result = await execute(args, call)

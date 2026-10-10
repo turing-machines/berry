@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('berry', Object.freeze({
   savedConnection: () => ipcRenderer.invoke('view:connection'),
   saveConnection: (connection, identity) => ipcRenderer.invoke('view:save', connection, identity),
   open: target => ipcRenderer.invoke('view:open', target),
+  openExternal: url => ipcRenderer.invoke('view:external', url),
   shortcut: target => ipcRenderer.invoke('view:shortcut', target),
   close: () => ipcRenderer.invoke('view:close'),
   notify: notice => ipcRenderer.invoke('notifications:show', notice),

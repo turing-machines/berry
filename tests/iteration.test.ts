@@ -10,11 +10,11 @@ import {importBundle} from '../machine/memory/bundle.ts'
 import {buildFile} from '../composition/build.ts'
 import {stringify} from 'yaml'
 
-test('external author iterates uninstalled revisions through one running machine, then reopens exact accepted work', async t => {
+test('external author iterates uninstalled revisions through one running machine, then reopens exact accepted work', {timeout: 180000}, async t => {
   const directory = mkdtempSync(join(tmpdir(), 'berry-iteration-'))
   t.after(() => rmSync(directory, {recursive: true, force: true}))
   const state = join(directory, 'machine.sqlite')
-  const first = await machineClient(t, state), signal = AbortSignal.timeout(60000)
+  const first = await machineClient(t, state), signal = () => AbortSignal.any([t.signal, AbortSignal.timeout(15000)])
   const conversation = new Client(first.api, {async read() {return null}, async write() {}}, () => 'message')
   t.after(() => conversation.close())
   await conversation.connect()
@@ -35,7 +35,7 @@ test('external author iterates uninstalled revisions through one running machine
   assert.equal(prepared.available, true)
   assert.deepEqual((await first.run('info')).agents, [])
   assert.deepEqual(await first.run('installations'), [])
-  await assert.rejects(first.api.prepare(built.root, ['unavailable'], signal), /grant|permission/i)
+  await assert.rejects(first.api.prepare(built.root, ['unavailable'], signal()), /grant|permission/i)
   const invocation = ['invoke', prepared.root, 'echo', '--request-id', 'greeting', '--input', '{"name":"Ada"}']
   let lost = false
   const interrupted = new Api({url: first.url, token: 'server-test-owner-token-32-characters'}, async (url, options) => {
@@ -47,13 +47,13 @@ test('external author iterates uninstalled revisions through one running machine
     }
     return response
   })
-  await assert.rejects(interrupted.invoke(prepared.root, 'echo', 'greeting', signal, {name: 'Ada'}), error =>
+  await assert.rejects(interrupted.invoke(prepared.root, 'echo', 'greeting', signal(), {name: 'Ada'}), error =>
     error instanceof TransportError && error.cause instanceof TypeError && /lost acknowledgement/.test(error.cause.message))
   const receipt = await first.run(...invocation)
   const outcome = await first.run('wait', receipt.executionId)
   assert.deepEqual(outcome.outcome, {status: 'completed', content: {message: 'Hello, Ada!'}})
   assert.deepEqual(await first.run(...invocation), receipt)
-  await assert.rejects(first.api.invoke(prepared.root, 'echo', 'greeting', signal, {name: 'different'}), /Conflicting start request identity/)
+  await assert.rejects(first.api.invoke(prepared.root, 'echo', 'greeting', signal(), {name: 'different'}), /Conflicting start request identity/)
   assert.equal(first.machine.executions.length, 1)
   assert.equal((await first.run('instances')).length, 1)
   writeFileSync(source, original.replace('Hello,', 'Welcome,'))
@@ -66,7 +66,7 @@ test('external author iterates uninstalled revisions through one running machine
   const selection = await first.run('select', 'greeting', '0', prepared.root)
   assert.equal((await first.run('info')).agents.length, 1)
   const updated = await first.run('select', 'greeting', String(selection.version), next.root)
-  await assert.rejects(first.api.selectInstallation('greeting', selection.version, prepared.root, signal))
+  await assert.rejects(first.api.selectInstallation('greeting', selection.version, prepared.root, signal()))
   await first.run('select', 'greeting', String(updated.version), 'null')
   assert.deepEqual((await first.run('info')).agents, [])
   const exported = join(directory, 'export.bundle')
@@ -80,13 +80,13 @@ test('external author iterates uninstalled revisions through one running machine
   assert.equal((await reopened.run('preparations')).length, 2)
   assert.equal(reopened.machine.executions.length, 2)
   const unauthorized = new Api({url: reopened.url, token: 'x'.repeat(32)}, fetch)
-  await assert.rejects(unauthorized.admit(readFileSync(bundle), signal), (error: unknown) => error instanceof ApiError && error.status === 401)
+  await assert.rejects(unauthorized.admit(readFileSync(bundle), signal()), (error: unknown) => error instanceof ApiError && error.status === 401)
   const invalid = join(directory, 'invalid.bundle')
   writeFileSync(invalid, '[]')
   await assert.rejects(reopened.run('admit', invalid))
   const before = reopened.machine.revision
   const raw = await buildFile(manifest)
-  await assert.rejects(reopened.api.admit(Buffer.from(new TextDecoder().decode(raw) + '\n'), signal))
+  await assert.rejects(reopened.api.admit(Buffer.from(new TextDecoder().decode(raw) + '\n'), signal()))
   assert.equal(reopened.machine.revision, before)
   const consumer = join(directory, 'consumer')
   const selectionsBeforeImport = await reopened.run('installations')

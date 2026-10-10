@@ -131,6 +131,13 @@ else {
       return result
     })
     ipcMain.handle('view:close', event => {const view = presentations.trusted(event); if (view.target) view.window.close()})
+    ipcMain.handle('view:external', async (event, value) => {
+      presentations.trusted(event)
+      if (typeof value !== 'string' || value.length > 8192) throw new Error('Select a bounded external web address')
+      const url = new URL(value)
+      if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) throw new Error('External links require a web address without credentials')
+      await shell.openExternal(url.href)
+    })
     const notices = new Set()
     ipcMain.handle('notifications:show', (event, value) => {
       presentations.trusted(event)

@@ -14,7 +14,7 @@ export type ToolMetering = Readonly<{
   descriptor: Readonly<{currency: 'USD'; source: string; observed_at: string; rates: Readonly<Record<string, string>>;
     // The integration qualifies estimate() as a per-operation charge ceiling.
     // Unknown actual charges remain reserved, including after owner loss.
-    reservation?: 'ceiling'}>
+    reservation?: 'ceiling'} | {funding: 'account-quota'; source: string; observed_at: string; meters: readonly string[]}>
   estimate(args: unknown): Readonly<Record<string, string>>
   // A bounded observation may cover unknown cost without inventing quantities.
   // Its ceiling is priced with the original tariff and retained as provisional.

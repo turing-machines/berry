@@ -4,11 +4,20 @@ import type {ComponentSnapshot} from '../../machine/components.ts'
 import type {SecretsSnapshot} from '../../machine/secrets.ts'
 import {settings, history} from '../../tests/fixtures/client-navigation.ts'
 import {oauthFixture} from '../fixtures/oauth.ts'
+import {systemBrowser} from '../fixtures/system-browser.ts'
 
 export default async function run(session: DesktopSession) {
   const peer = await oauthFixture()
+  let browser: Awaited<ReturnType<typeof systemBrowser>> | undefined
   try {
     await session.connectLocal()
+    assert.equal(await session.page.evaluate(() => typeof (window as unknown as {berry: {openExternal?: unknown}}).berry.openExternal), 'function')
+    for (const url of ['file:///C:/Windows', 'javascript:alert(1)', 'https://user:secret@example.invalid']) {
+      const refused = await session.page.evaluate(async url => {
+        try {await (window as unknown as {berry: {openExternal(url: string): Promise<void>}}).berry.openExternal(url); return false} catch {return true}
+      }, url)
+      assert.equal(refused, true, 'External navigation must not open local files, scripts or credential-bearing URLs')
+    }
     const initial = await session.api.resource('components', session.signal) as ComponentSnapshot
     const previous = initial.selections.find(item => item.id === 'mcp')!
     assert.equal(previous.selection!.package.revision, '2')
@@ -27,17 +36,19 @@ export default async function run(session: DesktopSession) {
     }
     await open()
     await session.expect(session.page.getByText('Not connected', {exact: true})).toBeVisible()
+    // Initialize the trial's fresh Chrome profile before testing the external
+    // handoff. The user's browser profile is outside this witness.
+    browser = await systemBrowser(session.profile, peer.origin + '/browser-ready')
+    await session.wait(async () => peer.browserReady, ready => ready)
     assert.deepEqual(peer.counts(), {exchanges: 0, registrations: 0})
-    const reply = session.page.waitForResponse(response => response.request().method() === 'POST'
-      && new URL(response.url()).pathname === '/resources/' + view.resource)
     await session.page.getByRole('button', {name: 'Connect account', exact: true}).click()
-    const authorization = await (await reply).json() as {url: string}
     await session.expect(session.page.getByRole('button', {name: 'Continue in browser', exact: true})).toBeVisible()
-    // The isolated observer follows the offered handoff; it never opens the
-    // user's default browser profile or supplies a token to machine settings.
-    const callback = await fetch(authorization.url, {signal: session.signal})
-    assert.equal(callback.status, 200); assert.match(await callback.text(), /Return to Berry/)
-    await session.expect(session.page.getByText('Connected', {exact: true})).toBeVisible()
+    await session.page.getByRole('button', {name: 'Continue in browser', exact: true}).click()
+    await session.expect(session.page.getByText('Connected', {exact: true})).toBeVisible({timeout: 60000})
+    assert.equal(peer.browsers.length, 1)
+    assert.match(peer.browsers[0]!, /Mozilla\//)
+    assert.ok(!peer.browsers[0]!.includes('Electron/'))
+    await session.evidence.json('system-browser', {executable: browser.executable, browser: peer.browsers[0], profile: 'isolated; initialized before the OS handoff'})
     const before = await session.api.resource('secrets', session.signal) as SecretsSnapshot
     const credential = before.entries.find(entry => entry.id === 'RESOURCE_OAUTH')!
     assert.ok(credential.available)
@@ -67,6 +78,10 @@ export default async function run(session: DesktopSession) {
     await session.expect(session.page.getByText('Not connected', {exact: true})).toBeVisible()
     assert.deepEqual(peer.counts(), {exchanges: 1, registrations: 1})
     await session.evidence.json('result', {connected: true, restarted: true, resetRetained: true, disconnected: true,
-      secretsExcluded: true, permissionsUnchanged: true, ...peer.counts(), handoff: 'isolated-observer-http'})
-  } finally {await peer.close()}
+      secretsExcluded: true, permissionsUnchanged: true, ...peer.counts(), browsers: peer.browsers, handoff: 'desktop-system-browser'})
+  } finally {
+    await session.evidence.json('oauth-peer', {...peer.counts(), browsers: peer.browsers})
+    await browser?.close()
+    await peer.close()
+  }
 }

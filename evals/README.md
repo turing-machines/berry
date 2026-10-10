@@ -1592,3 +1592,31 @@ duration, low-energy windows and tone coherence, plus ordinary connection cleanu
 No model inference or physical microphone is used. This detects playout pacing
 faults that RTP counters miss; physical speech quality remains a separate
 participant-assisted `gemini-call-windows` acceptance.
+
+### Resource access foundation
+
+`resource-foundation` composes a real Native routine, evaluation-only Component,
+Control, Usage, scoped State and Content with the public Cloud client. Start the
+isolated peer with Cloud's `node scripts/test.ts --resource-agent`, then pass its
+private `input.json` to `npm run eval -- run evals/scenarios/resource-foundation.ts
+--input <input.json>`. The peer has a finite lifetime and the scenario joins its
+cleanup. Never substitute an existing account or machine database. The supplier
+is controlled; no provider credentials or paid inference participate.
+
+The witness uploads 100 MiB, loses the original dispatch response and recovers
+read-only through ordinary Control. Its grader independently checks the exact
+9 MiB output, both native charged quantities, one supplier effect and the
+machine's external-funding receipt. Reopening retained work makes no Cloud
+request. A foreign enrollment is refused and Cloud payload expiry cannot erase
+the machine's retained Content. A passing grade does not install a concrete
+vendor adapter or establish artistic quality.
+
+`resource-authorization` version 2 requires a packaged Windows desktop and the
+registered default Chrome browser. The fixture prepares only the trial's fresh
+browser profile; the actual UI button reaches it through Electron's
+`shell.openExternal` and the Windows URL association. No CDP interception replaces
+that handoff. The controlled provider records the browser and one code exchange;
+restart, Reset and disconnect verify ordinary configuration and Secrets custody.
+Real-provider compatibility, hosted browser sessions and mobile callbacks remain
+separate boundaries. Both scenarios permit reassessment of retained evidence
+without repeating external operations.
