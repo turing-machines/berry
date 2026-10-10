@@ -11,6 +11,7 @@ import {address, type Json} from '../../machine/memory/value.ts'
 import type {Service} from '../../machine/services.ts'
 import type {ComponentSnapshot} from '../../machine/components.ts'
 import type {SecretsSnapshot} from '../../machine/secrets.ts'
+import type {Account} from '../../server/account.ts'
 
 export default async function run(session: DesktopSession) {
   await session.connectLocal()
@@ -53,7 +54,9 @@ export default async function run(session: DesktopSession) {
   await session.wait(services, items => items.find(item => item.id === service.id)?.status === 'unknown')
   await expect(session.page.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable()
   await session.page.getByRole('textbox', {name: 'Message', exact: true}).fill('Draft that Reset must erase')
-  const before = await session.api.info(signal), account = await session.api.resource('account', signal)
+  const connectedAccount = () => session.wait(() => session.api.resource('account', signal) as Promise<Account>,
+    value => value.phase === 'connected' && !!value.access && !value.busy)
+  const before = await session.api.info(signal), account = await connectedAccount()
   const configuration = await session.api.resource('components', signal) as ComponentSnapshot
   const secrets = await session.api.resource('secrets', signal) as SecretsSnapshot
   const initialWorkspace = (await readdir(join(machine, 'workspace'))).sort()
@@ -82,7 +85,10 @@ export default async function run(session: DesktopSession) {
     assert.equal(after.machineId, before.machineId); assert.notEqual(after.home!.instanceId, before.home!.instanceId)
     assert.equal((await services()).length, 0)
     assert.deepEqual(counts(), auth)
-    const held = await session.api.resource('account', signal) as Record<string, unknown>, prior = account as typeof held
+    // Session validation makes Home available before the account's independent
+    // catalog/billing refresh settles. Observe that refresh; do not issue one
+    // from the fixture or mistake its intermediate phase for a lost login.
+    const held = await connectedAccount(), prior = account
     for (const key of ['accountId', 'enrollmentId', 'revision', 'phase']) assert.deepEqual(held[key], prior[key])
     const retained = await session.api.resource('components', signal) as ComponentSnapshot
     assert.deepEqual(retained.selections.map(({id, selection}) => ({id, selection})), configuration.selections.map(({id, selection}) => ({id, selection})))
@@ -100,6 +106,7 @@ export default async function run(session: DesktopSession) {
   const home = (await session.api.info(signal)).home!.instanceId
   await session.close(); await session.launch(undefined, {credentials: false}); await session.attachLocal(false)
   await expect(session.page.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable()
+  await connectedAccount()
   assert.equal((await session.api.info(signal)).home!.instanceId, home); assert.deepEqual(counts(), auth)
   await session.evidence.save('fresh-home.png', await session.page.screenshot(), 'image/png')
   await session.evidence.json('result', {durations, failedServiceCloseExercised: true, accountRetained: true, configurationRetained: true,
