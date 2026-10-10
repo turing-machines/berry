@@ -64,7 +64,11 @@ export async function journey(config, record) {
         }
         return false
       }, {timeout: 45000}).toBe(true)
-      await challenge.click(); await record('sandbox-3ds-authenticated')
+      // Keyboard submission does not race the outer account scroll while the
+      // issuer frame enters. A submitted gesture is not proof of completion.
+      await challenge.focus(); await page.keyboard.press('Enter')
+      await expect.poll(async () => await challenge.isVisible().catch(() => false), {timeout: 45000}).toBe(false)
+      await record('sandbox-3ds-authenticated')
     }
     await expect(page.getByText(/1,000,000 token available/)).toBeVisible({timeout: 90000}); await record('paid')
     for (const name of ['Plus', 'Power', 'Personal']) {
