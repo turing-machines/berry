@@ -33,7 +33,7 @@ import {address} from '../../machine/memory/value.ts'
 import {Api} from '../../clients/shared/api.ts'
 import {inspectConversationFeed} from '../journeys/conversation-feed.ts'
 
-export default scenario({id: 'acp-client-projection', version: '12', boundary: 'contract', modelMode: 'controlled', timeoutMs: 300000,
+export default scenario({id: 'acp-client-projection', version: '13', boundary: 'contract', modelMode: 'controlled', timeoutMs: 300000,
   evidenceBytes: 33554432,
   description: 'The shipped ACP composition and actual shared browser client project an independent protocol peer through normal account admission, streaming, reports, commands, loss and inert reload.',
   async run(context) {
@@ -142,7 +142,8 @@ export default scenario({id: 'acp-client-projection', version: '12', boundary: '
     await page.getByRole('button', {name: 'Model: Careful (selected)', exact: true}).waitFor()
     await page.getByRole('button', {name: 'Focus: On', exact: true}).waitFor()
     await page.getByRole('button', {name: 'Close session settings', exact: true}).click()
-    assert.equal((await trace()).filter(event => event.type === 'configure').length, 3)
+    assert.deepEqual((await trace()).filter(event => event.type === 'configure').map(event => [event.params.configId, event.params.value]),
+      [['engine', 'careful'], ['focus', true]], 'The retained connection applies each explicit settings change once')
     assert.equal((await trace()).filter(event => event.type === 'prompt').length, 0, 'Restoring settings does not reapply them or send the draft')
     const chooser = page.waitForEvent('filechooser')
     await page.getByRole('button', {name: 'Attach files', exact: true}).click()
@@ -320,13 +321,18 @@ export default scenario({id: 'acp-client-projection', version: '12', boundary: '
     assert.equal((await trace()).filter(event=>event.type==='terminal-login').length,1,'History reload cannot repeat login')
     await context.evidence.json('result', {largePermission:true,catalogUI:true,hostOperations:true,nativeLogin:true,settings: true, attachments: true, interactions:true, formDraft:true, formConflict:true, linkConsent:true, streaming: true, reports: true, commandsEditOnly: true, draft: true, inertReload: true, partialLoss: true, narrow: true})
   },
-  graders: [{id: 'shared-conversation', version: '7', required: true, async assess(evidence) {
+  graders: [{id: 'shared-conversation', version: '8', required: true, async assess(evidence) {
     const feed=await evidence.json<{answers:unknown[];windows:number}>('conversation-feed')
     const result = await evidence.json<Record<string, boolean>>('result'), errors = await evidence.json<string[]>('page-errors')
-    const trace = await evidence.json<{type: string; text?: string; settings?: {currentValue: unknown}[]}[]>('native-trace')
+    const trace = await evidence.json<{type: string; text?: string; params?: {configId: string; value: unknown}; settings?: {currentValue: unknown}[]}[]>('native-trace')
     return {status: ['largePermission','catalogUI','hostOperations','nativeLogin','settings', 'attachments', 'interactions','formDraft','formConflict','linkConsent','streaming', 'reports', 'commandsEditOnly', 'draft', 'inertReload', 'partialLoss', 'narrow'].every(key => result[key])
       && feed.answers.length===6 && feed.windows>0 && errors.length === 0 && JSON.stringify(trace.filter(event => event.type === 'prompt').map(event => event.text)) === '["Attachment check","rich","form","link","file-edit","terminal-tail","berry-tool","berry-ui","Submitted from the native form","permission-large","permission","loss"]'
-      && trace.filter(event => event.type === 'configure').length === 27
+      // Only turns that use Berry MCP retire the native connection. Restoring
+      // its transient selectors after those two turns is distinct from the
+      // two explicit edits; ordinary prompts and renderer reloads reuse it.
+      && trace.filter(event => event.type === 'load').length === 2
+      && JSON.stringify(trace.filter(event => event.type === 'configure').map(event => [event.params?.configId, event.params?.value]))
+        === JSON.stringify(Array.from({length: 3}, () => [['engine', 'careful'], ['focus', true]]).flat())
       && trace.filter(event => event.type === 'prompt').every(event => JSON.stringify(event.settings?.map(option => option.currentValue)) === '["careful",true]') ? 'pass' : 'fail',
     explanation: 'Actual ACP resource, shipped composition and shared web client against an independent line-protocol peer. No real model, installed CLI, packaged Windows or native mobile qualification.',
     evidence: ['result', 'page-errors', 'native-trace', 'history.bundle', 'settings.png', 'streaming.png', 'narrow.png', 'narrow-settings.png', 'form.png','form-conflict.png','catalog-ui.png','client.png','conversation-feed']}
