@@ -25,6 +25,22 @@ submission and exact balance decrease. Its source and thermal evidence are in
 `artifacts/resource-access-recovery-2026-10-10/qualification.json`. The video was
 not regenerated, and this is not a full Video Studio or entire-catalog test.
 
+The subsequent expanded live trial retained 75 completed probes across 24
+provider tools, including 19 not called in the earlier tool trial. Local
+`media_upload` → ordinary Computer `exec` PUT → `media_confirm` → `show_medias`
+passed, and the downloaded upload matched the original bytes. URL import,
+presets/workflow readers and original-settings reads also passed. The provider
+reported the original outpaint and SAM 3 3D jobs completed after a combined
+3-credit debit. Their output download/validation and post-work restart were
+not completed: the host cancelled the trial at an observed 103 C. No paid work
+was replayed, and the separate batch trial was cancelled before admission.
+The original report remains `interrupted`. A richer reframe cost request failed
+although its minimal quote succeeded; the Marketplace word-reel job failed with
+`invalid_output_duration`, despite a successful MCP status read. Video analysis
+was last observed queued. See
+`artifacts/higgsfield-more-tools-2026-10-10/qualification.json`; these observations
+do not qualify full-tool stability, all provider models or the user's desktop.
+
 The vendor-specific component is implemented in [`component.ts`](component.ts).
 It owns the provider endpoint, issuer, scopes, package configuration and presentation.
 It reuses the shared MCP/OAuth implementation and pinned official MCP SDK without
