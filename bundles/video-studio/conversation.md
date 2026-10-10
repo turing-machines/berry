@@ -10,6 +10,7 @@ model:
   max_output_tokens: 4096
 tools:
   - get_machine
+  - load_tool
   - plan_film:
       async: true
       limits:

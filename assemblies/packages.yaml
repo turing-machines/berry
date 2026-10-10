@@ -40,6 +40,8 @@
   module: ../components/webrtc/component.ts#WebRTCAudioComponent
 - package: berry/web@2
   module: ../components/web/component.ts#WebComponent
+- package: berry/web@3
+  module: ../components/web/component.ts#WebContentComponent
 - package: berry/serper@1
   module: ../components/web/search-component.ts#SerperComponent
 - package: berry/duckduckgo@1
@@ -83,7 +85,7 @@
 - package: berry/gemini-media@2
   module: ../components/gemini-media/component.ts#GeminiMediaComponent
 - package: berry/higgsfield@1
-  module: ../components/mcp/higgsfield.ts#HiggsfieldComponent
+  module: ../components/higgsfield/component.ts#HiggsfieldComponent
 - package: berry/higgsfield-api@1
   module: ../components/higgsfield/api-component.ts#HiggsfieldAPIComponent
 - package: berry/ffmpeg@1

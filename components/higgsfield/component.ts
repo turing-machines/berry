@@ -2,8 +2,8 @@ import {Component} from '../../machine/component.ts'
 import type {ComponentRecord} from '../../machine/components.ts'
 import type {ComponentHost} from '../host.ts'
 import type {ComponentContribution} from '../contracts.ts'
-import {MCPConnections} from './connections.ts'
-import {mcpAuthorization} from './authorization.ts'
+import {MCPConnections} from '../mcp/connections.ts'
+import {mcpAuthorization} from '../mcp/authorization.ts'
 import {validateValue} from '../../machine/control/tool-definition.ts'
 
 export const higgsfieldWebsite = Object.freeze({resource: 'https://mcp.higgsfield.ai/mcp', issuer: 'https://clerk.higgsfield.ai',

@@ -90,7 +90,10 @@ function allowed(from: string, to: string): boolean {
   if (from.startsWith('components/computer/') && ['components/sandbox/component.ts', 'components/sandbox/contract.ts', 'components/sandbox/resource.ts'].includes(to)) return true
   if (from === 'components/ffmpeg/component.ts' && to === 'components/computer/contract.ts') return true
   if (from === 'components/sandbox/component.ts' && to === 'components/computer/contract.ts') return true
-  if (from === 'components/sdk.ts' && ['components/computer/contract.ts', 'components/mail/component.ts', 'components/web/search-component.ts', 'components/mcp/connections.ts'].includes(to)) return true
+  if (from === 'components/sdk.ts' && ['components/computer/contract.ts', 'components/mail/component.ts', 'components/web/search-component.ts'].includes(to)) return true
+  // Integrations reuse the protocol owners; the generic MCP component does not
+  // import concrete consumers or acquire their vendor configuration.
+  if (from.startsWith('components/') && ['components/mcp/connections.ts', 'components/mcp/authorization.ts'].includes(to)) return true
   if (from.startsWith('components/')) return to.startsWith('node:') || to.startsWith('adapters/') || to.startsWith('server/')
     || to.startsWith('components/' + from.split('/')[1] + '/')
     || ['components/contracts.ts', 'components/host.ts', 'components/profile.ts', 'components/models/provider.ts', 'components/models/credential.ts', 'components/models/descriptions.ts'].includes(to)

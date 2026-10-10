@@ -14,6 +14,7 @@ model:
   max_output_tokens: 16384
 tools:
   - get_machine
+  - load_tool
   - web_search
   - web_fetch
   - web_preview

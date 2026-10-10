@@ -5,7 +5,7 @@ import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {compose} from '../composition/compose.ts'
 import {HostComponents} from '../composition/components.ts'
-import {HiggsfieldComponent, higgsfieldWebsite} from '../components/mcp/higgsfield.ts'
+import {HiggsfieldComponent, higgsfieldWebsite} from '../components/higgsfield/component.ts'
 
 const signal = () => AbortSignal.timeout(10000)
 test('Higgsfield website installations coexist with ordinary MCP without grants, login or a second inventory', async t => {

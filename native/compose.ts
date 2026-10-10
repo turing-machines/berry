@@ -135,6 +135,8 @@ export function composeRoutines(management: ContextManagement, definitions: read
       : catalog.resolve(source.model, needs, grants)
     if ('session' in model && (templates.get(source.definition.name)!.paths.size || policies.has(source.definition.name)))
       throw new Error('The bounded session profile requires instructions resolved at preparation and provider-owned context without compaction')
+    if ('session' in model && content?.readers.has(imports.get('load_tool')?.binding.id ?? '') && toolNames(source).includes('load_tool'))
+      throw new UnavailableBinding('On-demand Tool interfaces require a request/stream generation routine, not a model session')
     for (const id of 'session' in model ? sessionConnections(model.descriptor) : []) if (names.has(id) || imports.has(id) || targets.get(id)?.kind !== 'tool')
       throw new UnavailableBinding('Model session requires its granted external connection: ' + id)
     if (names.has(model.descriptor.connection) || imports.has(model.descriptor.connection)) throw new UnavailableBinding('Selected model resource collides with a local definition; use distinct explicit names')

@@ -6,9 +6,11 @@ or falls back to another payer when access fails.
 
 ## Website account: `berry/higgsfield@1`
 
-The vendor-specific MCP configuration is implemented in
-[`../mcp/higgsfield.ts`](../mcp/higgsfield.ts), beside the MCP connection owner.
-It uses the pinned official MCP SDK through the existing MCP/OAuth implementation.
+The vendor-specific component is implemented in [`component.ts`](component.ts).
+It owns the provider endpoint, issuer, scopes, package configuration and presentation.
+It reuses the shared MCP/OAuth implementation and pinned official MCP SDK without
+depending on an installed generic MCP component. Vendor policy stays here; the
+[MCP implementation boundary](../mcp/README.md#implementation-boundary) is generic.
 There is no second token store, callback server, retry manager or model inventory.
 
 Select **Higgsfield** in component settings. Its configuration contains the managed
@@ -31,6 +33,34 @@ supplies the current tool catalog after login; Berry does not pretend that its
 catalog equals the developer API catalog. Discovery does not dispatch generation.
 Lost effect responses are not automatically replayed. See the
 [MCP contract](../mcp/README.md) for refresh, reconnect and exact-grant boundaries.
+
+### Agent operation path
+
+An OAuth connection alone is not the callable workflow. The machine configuration
+must select eligible provider Tools and grant `<installation>.mcp`; a new or
+explicitly reviewed agent preparation must capture that permission. `tools: []`
+continues to mean discovery only. Do not silently rewrite that saved policy.
+
+Native request/stream agents can declare `load_tool`, discover the installed Tool
+through `get_machine`, and load its exact already-permitted interface. They then
+call `list`, read the provider's actual catalog and permitted names, and invoke
+the chosen operation with its exact catalog token and JSON arguments. Slow calls
+can use the ordinary asynchronous receipt/notification path. MCP is still a
+protocol implementation; no Higgsfield knowledge belongs in its component.
+
+The website catalog controls supported models, parameters, input media and result
+formats. Reference uploads are separate provider operations; a Berry attachment
+does not automatically become a provider upload. A completed result's direct
+public media URL can be retained through Web revision 3's `download_file`, then
+used with the existing file/media Tools. An unresolved provider job or lost MCP
+effect response does not authorize a replacement generation or API-account fallback.
+Adding this connection does not replace Video Studio's authored production plan.
+
+Official website-MCP references, inspected 2026-10-10:
+[product boundary](https://higgsfield.ai/creator-hub/help-center/integrations/what-is-higgsfield-mcp)
+and [agent connection, references and usage](https://higgsfield.ai/creator-hub/help-center/integrations/how-do-i-connect-higgsfield-to-ai-agent).
+Website credits have no enforced Berry USD cap in this connection. No real paid
+website operation is qualified by the controlled resource-call journey.
 
 ## Developer API: `berry/higgsfield-api@1`
 

@@ -1,0 +1,100 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {mkdtemp, rm} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {compose} from '../composition/compose.ts'
+import {compositionLoader} from '../composition/native.ts'
+import {ComponentAccess} from '../composition/component-access.ts'
+import {SystemClock} from '../adapters/clock/system.ts'
+import {ModelCatalog} from '../machine/models/catalog.ts'
+import type {GenerationDescriptor} from '../machine/models/descriptor.ts'
+import type {GenerationInput, GenerationResult} from '../machine/models/generation.ts'
+import type {Json} from '../machine/memory/value.ts'
+import {fileBytes, readFile} from '../machine/files.ts'
+import {MCPConnections} from '../components/mcp/connections.ts'
+import {downloadTool} from '../components/web/download.ts'
+import {buildComposition} from '../native/build.ts'
+import {ControlledGeneration} from './fixtures/model-resource.ts'
+import {SecretVault} from './fixtures/secrets.ts'
+
+test('a prepared agent loads a component connection, uses its MCP catalog and retains media through ordinary calls', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-resource-journey-')), path = join(directory, 'history.sqlite')
+  const clock = new SystemClock(), custody = new SecretVault(join(directory, 'vault'))
+  let generations = 0, downloads = 0, connections = 0, requests = 0, mediaURL = ''
+  const bytes = Buffer.from('controlled-original-media'), providerURL = 'https://provider.example.com/mcp'
+  const send: typeof fetch = async (url, options) => {
+    assert.equal(String(url), providerURL)
+    if (options?.method !== 'POST') return new Response(null, {status: 405})
+    const message = JSON.parse(String(options.body))
+    if (message.id === undefined) return new Response(null, {status: 202})
+    let result
+    if (message.method === 'initialize') {
+      connections++
+      result = {protocolVersion: '2025-11-25', capabilities: {tools: {}}, serverInfo: {name: 'controlled-provider', version: '1'}}
+    } else if (message.method === 'tools/list') result = {tools: [{name: 'create_media', description: 'Controlled media operation',
+      inputSchema: {type: 'object', properties: {prompt: {type: 'string'}}, required: ['prompt'], additionalProperties: false}}]}
+    else {
+      assert.equal(message.method, 'tools/call')
+      assert.deepEqual(message.params, {name: 'create_media', arguments: {prompt: 'Original user request'}})
+      generations++
+      result = {content: [{type: 'text', text: JSON.stringify({url: 'https://assets.example.com/original.mp4'})}]}
+    }
+    return Response.json({jsonrpc: '2.0', id: message.id, result})
+  }
+  const provider = () => new MCPConnections({component: 'creative'}, {servers: [{id: 'account', transport: 'http', url: providerURL, tools: ['create_media']}]}, undefined, custody, send)
+  let mcp = provider()
+  const descriptor: GenerationDescriptor = {connection: 'model', version: '1', provider: 'controlled', id: 'reader', operation: 'generation',
+    input_modalities: ['text'], output_modalities: ['text'], interaction: 'request', tools: true, structured_output: true,
+    context_length: 32000, max_output_tokens: 1000, settings: {type: 'object', properties: {max_output_tokens: {type: 'integer'}}, additionalProperties: false}, defaults: {max_output_tokens: 500},
+    pricing: null, source: 'Controlled resource journey', observed_at: '2026-10-10'}
+  const answer = (text: string): GenerationResult => ({status: 'completed', text, calls: [], continuation: null, usage: {total_tokens: 100}, metadata: null})
+  const call = (name: string, args: Json): GenerationResult => ({...answer(''), status: 'tool_calls', calls: [{id: 'request-' + requests, name, args}]})
+  const catalog = new ModelCatalog([new ControlledGeneration(descriptor, {
+    definition: {name: 'generate', description: 'Controlled decisions', input: {type: 'object'}, output: {type: 'object'}},
+    prepare: input => input,
+    execute: async args => {
+      const input = args as GenerationInput, index = requests++
+      const prior = input.turns.at(-1)?.results[0]?.outcome.content as any
+      const name = (description: string) => input.tools.find(tool => tool.description.startsWith(description))!.name
+      let result: GenerationResult
+      if (index === 0) {
+        assert.deepEqual(input.tools.map(tool => tool.name), ['load_tool'])
+        result = call('load_tool', {id: 'creative.mcp'})
+      } else if (index === 1) result = call(prior.value.name, {action: 'list', server: 'account'})
+      else if (index === 2) {
+        const listed = JSON.parse(prior.parts[0].text)
+        assert.deepEqual(listed.permitted, ['create_media'])
+        result = call(name('Use only'), {action: 'call', server: 'account', catalog: listed.catalog, tool: 'create_media', arguments: JSON.stringify({prompt: 'Original user request'})})
+      } else if (index === 3) {
+        mediaURL = JSON.parse(JSON.parse(prior.parts[0].text).result.content[0].text).url
+        result = call('load_tool', {id: 'download_file'})
+      } else if (index === 4) result = call(prior.value.name, {url: mediaURL, filename: 'original.mp4'})
+      else {assert.equal(index, 5); result = answer(JSON.stringify(prior))}
+      return {isError: false, content: result}
+    },
+  })])
+  const grants = ['model', 'creative.mcp', 'download_file']
+  const open = () => compose(path, machine => [mcp.scope('creative.mcp', ['account']), downloadTool({read: async url => {
+    downloads++; assert.equal(url, 'https://assets.example.com/original.mp4')
+    return {url, status: 200, headers: {'content-type': 'video/mp4'}, bytes}
+  }}, new ComponentAccess(machine, clock, 'web'))], 4, {load: compositionLoader(catalog, grants)})
+  let machine = await open()
+  t.after(async () => {await mcp.close(); await machine.close(); await rm(directory, {recursive: true, force: true})})
+  const source = {path: 'create.md', content: '---\nname: create\ndescription: Use a configured resource.\nmodel:\n  select:\n    operation: generation\ntools: [load_tool]\n---\nCreate media from the user request through a permitted component.'}
+  const root = await machine.prepare(buildComposition([source], 'create'), grants)
+  assert.equal(connections, 0, 'Preparing/disclosing the resource does not connect or generate')
+  const id = await machine.invoke(root, 'create', 'Original user request', {calls: 32, steps: 120, concurrency: 4, deadline: Date.now() + 30000})
+  const outcome = await machine.run(id)
+  assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
+  const saved = JSON.parse(String(outcome.content)), manifest = readFile(await machine.value(saved.file.$ref))
+  assert.deepEqual(Buffer.concat(await Array.fromAsync(fileBytes({get: machine.value.bind(machine)}, manifest))), bytes)
+  assert.equal(generations, 1); assert.equal(downloads, 1)
+  const calls = machine.inspect(id).calls
+  assert.equal(calls.filter(call => call.target?.id === 'creative.mcp').length, 2)
+  assert.equal(calls.filter(call => call.target?.id === 'download_file').length, 1)
+  await machine.close(); await mcp.close(); mcp = provider(); machine = await open()
+  assert.deepEqual(await machine.run(id), outcome)
+  assert.equal(generations, 1); assert.equal(downloads, 1); assert.equal(connections, 1)
+  assert.ok(machine.installations.some(preparation => preparation.root === root && preparation.available))
+})

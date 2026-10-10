@@ -1,5 +1,19 @@
 # MCP connections and provider authorization
 
+## Implementation boundary
+
+This directory contains the reusable MCP connection/authorization implementation
+and the optional generic MCP Connections component for user-configured servers.
+It must not contain vendor components, fixed provider endpoints, account presets,
+provider-specific OAuth scopes or branches on vendor names. Concrete integrations
+belong in their own component directories and may reuse `MCPConnections` and
+`mcpAuthorization`; they do not require an installed generic MCP component.
+The generic implementation must not import its concrete consumers. Configuration
+comes from the supplying component, while the existing protocol, custody and
+execution owners retain their responsibilities.
+
+## Connection and authorization contract
+
 MCP supplies resources through existing component contributions and scoped
 Control Tools. Package revision 2 remains selectable with its original schema,
 descriptor and key/process behavior. Revision 3 explicitly adds configured HTTP
@@ -48,7 +62,7 @@ issuer/scope refusal, two independent connections, old-grant refusal and secret
 exclusion. The packaged evaluation is `resource-authorization`; its observer
 follows a controlled browser handoff without opening a user's browser profile.
 Real-provider OAuth compatibility, OS browser launch and upstream commercial
-rights remain separate gates. No Higgsfield account or paid request is used.
+rights remain separate gates. No real provider account or paid request is used.
 
 The public component observation reads `MCPConnections.observe` without opening
 a connection. It reports configured IDs, transport, retained transport state,
