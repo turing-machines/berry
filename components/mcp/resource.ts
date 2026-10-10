@@ -118,7 +118,7 @@ export class MCPConnectionResource extends Resource {
     do {
       const result = await this.#client.request({method: 'tools/list', params: cursor ? {cursor} : {}}, ListToolsResultSchema, {signal, timeout: 15000, maxTotalTimeout: 15000})
       tools.push(...result.tools)
-      if (tools.length > 128 || cursors.size >= 32) throw new Error('MCP catalog exceeds its bounded discovery allowance')
+      if (tools.length > 1024 || cursors.size >= 32) throw new Error('MCP catalog exceeds its bounded discovery allowance (1024 Tools, 32 pages)')
       cursor = result.nextCursor
       if (cursor !== undefined) {if (cursors.has(cursor)) throw new Error('MCP catalog repeats a cursor'); cursors.add(cursor)}
     } while (cursor !== undefined)

@@ -14,6 +14,25 @@ execution owners retain their responsibilities.
 
 ## Connection and authorization contract
 
+Revision 4 adds bounded catalog summaries, text search, cursor pages and `describe`
+for one complete original Tool schema. The complete discovered catalog still owns
+its token, schema validation and permission intersection. Pages are projections,
+not a second registry. Defaults are 16 summaries, at most 32 per page, with a
+64 KiB page bound. A cursor is tied to the original catalog and search; a changed
+catalog refuses old pages, descriptions and calls. Revisions 2/3 remain selectable
+with their exact original Tool definitions.
+
+Concrete components can declare an explicit credential-export decoder and original
+public OAuth client. The same host connection view then offers an import form.
+Normalized tokens are admitted by the shared OAuth client directly into managed
+Secrets, using the observed credential version; values never enter agent input,
+History or saved UI drafts. Import creates a new grant; token refresh keeps it.
+A lost import response cannot overwrite a later rotation with the original export.
+Provider-specific formats, client IDs and scopes belong to their own components.
+An imported credential must have one refresh owner; running two clients with a
+copied rotating refresh token is not a supported shared-session contract. No new
+credential store, automatic account fallback or resource-call replay is added.
+
 MCP supplies resources through existing component contributions and scoped
 Control Tools. Package revision 2 remains selectable with its original schema,
 descriptor and key/process behavior. Revision 3 explicitly adds configured HTTP
@@ -52,6 +71,10 @@ an uncertain response requires explicit reconnect, including after restart.
 Each pending exchange also carries its own intent nonce. Independent reconstructed
 owners therefore cannot mistake another owner's saved refresh for their own lost
 custody acknowledgment; only one CAS winner may send it.
+The live owner reports its own in-flight exchange/refresh as `pending`, matching
+the exact intent nonce. A reconstructed owner reports that unresolved intent as
+`reconnect`; observation never retries it. This keeps a callback's active exchange
+distinct from abandoned work without adding another durable grant owner.
 HTTP 401 invalidates access for the next use and does not replay the original
 MCP effect. SDK transport auth retries are disabled. Local disconnect removes
 the usable tokens; it does not claim provider-side revocation or undo sent work.
@@ -72,3 +95,9 @@ quota or an agent's permission. Static credential values and configuration are
 not read or published; their authorization remains unobserved. This is the same
 component observation consumed by management and the machine reader. Discovery
 still requires an ordinary granted MCP Tool; status reads do not call `list`.
+
+Discovery admits at most 1,024 Tools, 32 pages and a 1 MiB complete catalog. These
+are protocol bounds independent of the provider. The complete original schemas,
+connection identity and permitted names still determine the catalog token; a large
+catalog cannot broaden the configured Tool policy. Per-response HTTP bytes and
+the original finite operation lifetime remain bounded independently.

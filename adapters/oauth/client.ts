@@ -14,6 +14,7 @@ type Grant = {contract: 'oauth-pkce-v1'; configuration: string; id: string;
   redirectUri?: string; state?: string; verifier?: string; deadline?: number;
   tokens?: OAuthTokens; expiresAt?: number | null}
 export type OAuthObservation = Readonly<{status: 'disconnected' | 'pending' | 'ready' | 'reconnect'; issuer: string; resource: string; scopes: readonly string[]}>
+export type OAuthImport = Readonly<{tokens: OAuthTokens; expiresAt: number | null}>
 
 export function oauthURL(value: string): URL {
   const url = new URL(value)
@@ -38,6 +39,7 @@ export class OAuthClient {
   readonly #stop = new AbortController()
   #tail: Promise<unknown> = Promise.resolve()
   #queued = 0
+  #attempt: string | undefined
 
   constructor(credentials: ManagedCredentials, name: string, destination: string, configuration: OAuthConfiguration, send: typeof fetch = fetch, now = Date.now) {
     const issuer = oauthURL(configuration.issuer), resource = oauthURL(configuration.resource)
@@ -81,7 +83,7 @@ export class OAuthClient {
     if (this.#queued >= 8) return Promise.reject(new Error('OAuth connection is busy; no additional exchange was admitted'))
     this.#queued++
     const lifetime = AbortSignal.any([signal, this.#stop.signal, AbortSignal.timeout(30000)])
-    const result = this.#tail.then(() => {lifetime.throwIfAborted(); return work(lifetime)})
+    const result = this.#tail.then(() => {lifetime.throwIfAborted(); return work(lifetime)}).finally(() => {this.#attempt = undefined})
     this.#tail = result.catch(() => {}).finally(() => {this.#queued--})
     return result
   }
@@ -111,10 +113,43 @@ export class OAuthClient {
   }
 
   async inspect(): Promise<OAuthObservation> {
+    const attempt = this.#attempt
     const grant = (await this.#read())?.grant
+    // An admitted exchange is pending on its original live owner. A reconstructed
+    // owner cannot mistake the durable intent for a still-running request.
+    const exchanging = grant?.attempt !== undefined && [attempt, this.#attempt].includes(grant.attempt)
+      && (grant.phase === 'exchanging' || grant.phase === 'refreshing')
     const status = !grant || grant.phase === 'disconnected' ? 'disconnected' : grant.phase === 'ready' ? 'ready'
-      : grant.phase === 'authorizing' && (grant.deadline ?? 0) > this.#now() ? 'pending' : 'reconnect'
+      : exchanging || grant.phase === 'authorizing' && (grant.deadline ?? 0) > this.#now() ? 'pending' : 'reconnect'
     return {status, issuer: this.#configuration.issuer, resource: this.#configuration.resource, scopes: this.#configuration.scopes}
+  }
+
+  async importVersion(): Promise<string | null> {return (await this.#read())?.held.version ?? null}
+
+  // Explicit host setup transfers a known public client's grant into existing
+  // managed custody. The observed version prevents a lost import reply from
+  // overwriting a subsequently refreshed credential with the original tokens.
+  import(value: OAuthImport, version: string | null, store: CredentialStoreSelection | undefined, signal: AbortSignal): Promise<void> {
+    return this.#run(signal, async signal => {
+      const c = this.#configuration
+      if (!c.clientId) throw new Error('Credential import requires an explicitly configured original OAuth client')
+      const tokens = this.#tokens(value.tokens)
+      if (value.expiresAt !== null && (!Number.isSafeInteger(value.expiresAt) || value.expiresAt <= 0)) throw new Error('Invalid imported OAuth expiry')
+      if (value.expiresAt !== null && value.expiresAt <= this.#now() + 30000 && !tokens.refresh_token) throw new Error('Expired OAuth access requires a refresh token or a new login')
+      const prior = await this.#read()
+      if ((prior?.held.version ?? null) !== version) throw new Error('OAuth custody changed; inspect before importing again')
+      const metadata = await discoverAuthorizationServerMetadata(c.issuer, {fetchFn: this.#fetch(signal, url => url.origin === new URL(c.issuer).origin)})
+      if (!metadata || metadata.issuer !== c.issuer || !metadata.token_endpoint) throw new Error('Issuer metadata does not establish the configured OAuth token endpoint')
+      oauthURL(metadata.token_endpoint)
+      const grant: Grant = {contract: 'oauth-pkce-v1', configuration: this.#identity, id: randomUUID(), phase: 'ready',
+        client: {client_id: c.clientId, redirect_uris: []}, metadata, tokens, expiresAt: value.expiresAt}
+      signal.throwIfAborted()
+      if (prior) await this.#save(prior.held, grant)
+      else {
+        if (!store) throw new Error('Select credential storage before importing this resource')
+        await this.#credentials.create(this.#name, this.#destination, store, JSON.stringify(grant))
+      }
+    })
   }
 
   async discoverResource(signal: AbortSignal): Promise<void> {
@@ -163,6 +198,7 @@ export class OAuthClient {
         || (grant.deadline ?? 0) <= this.#now() || parameters.error || parameters.iss !== undefined && parameters.iss !== this.#configuration.issuer
         || !grant.client || !grant.metadata || !grant.verifier || !grant.redirectUri) throw new Error('OAuth callback does not match an unexpired pending connection')
       const exchanging: Grant = {...grant, phase: 'exchanging', attempt: randomUUID()}
+      this.#attempt = exchanging.attempt
       await this.#save(current.held, exchanging)
       const held = (await this.#read())!.held
       try {
@@ -174,14 +210,22 @@ export class OAuthClient {
     })
   }
 
-  async #ready(held: ManagedCredential, grant: Grant, tokens: OAuthTokens): Promise<void> {
-    tokens = OAuthTokensSchema.parse(tokens)
-    if (tokens.token_type.toLowerCase() !== 'bearer' || /[\r\n\0]/.test(tokens.access_token)
+  #tokens(tokens: OAuthTokens): OAuthTokens {
+    const parsed = OAuthTokensSchema.safeParse(tokens)
+    if (!parsed.success) throw new Error('Unsupported OAuth token response')
+    tokens = parsed.data
+    if (tokens.token_type.toLowerCase() !== 'bearer' || !tokens.access_token || tokens.access_token.length > 8192 || /[\r\n\0]/.test(tokens.access_token)
+      || tokens.refresh_token !== undefined && (!tokens.refresh_token || tokens.refresh_token.length > 8192 || /[\r\n\0]/.test(tokens.refresh_token))
       || tokens.scope !== undefined && (tokens.scope.split(' ').length !== this.#configuration.scopes.length
         || tokens.scope.split(' ').some(scope => !this.#configuration.scopes.includes(scope)))
       || tokens.expires_in !== undefined && (!Number.isSafeInteger(tokens.expires_in) || tokens.expires_in <= 0 || tokens.expires_in > 31536000)) {
       throw new Error('OAuth token response changed the selected scope or has unsupported expiry')
     }
+    return tokens
+  }
+
+  async #ready(held: ManagedCredential, grant: Grant, tokens: OAuthTokens): Promise<void> {
+    tokens = this.#tokens(tokens)
     await this.#save(held, {contract: grant.contract, configuration: grant.configuration, id: grant.id, phase: 'ready',
       client: grant.client!, metadata: grant.metadata!, tokens, expiresAt: tokens.expires_in === undefined ? null : this.#now() + tokens.expires_in * 1000})
   }
@@ -197,13 +241,16 @@ export class OAuthClient {
         // Independently reconstructed owners can read the same ready grant.
         // Distinct intent prevents a winner's saved phase from being mistaken
         // for another owner's lost custody acknowledgement.
-        await this.#save(current.held, {...grant, phase: 'refreshing', attempt: randomUUID()})
+        this.#attempt = randomUUID()
+        await this.#save(current.held, {...grant, phase: 'refreshing', attempt: this.#attempt})
         const held = (await this.#read())!.held
         try {
           const tokens = await refreshAuthorization(this.#configuration.issuer, {metadata: grant.metadata, clientInformation: grant.client,
             refreshToken: grant.tokens.refresh_token, resource: this.#configuration.resource,
             fetchFn: this.#fetch(signal, url => url.href === grant.metadata!.token_endpoint)})
-          await this.#ready(held, grant, tokens)
+          // A refresh response may retain the original refresh token by omitting
+          // its replacement. Only a supplied replacement rotates that credential.
+          await this.#ready(held, grant, {...tokens, refresh_token: tokens.refresh_token ?? grant.tokens.refresh_token})
         } catch {throw new Error('OAuth refresh is unconfirmed or refused. Reconnect explicitly; the original refresh token was not replayed.')}
       }
       const ready = await this.#read()

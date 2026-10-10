@@ -5,6 +5,7 @@ import type {ComponentContribution} from '../contracts.ts'
 import {MCPConnections} from '../mcp/connections.ts'
 import {mcpAuthorization} from '../mcp/authorization.ts'
 import {validateValue} from '../../machine/control/tool-definition.ts'
+import {higgsfieldCLI, higgsfieldCredentialImport} from './authorization.ts'
 
 export const higgsfieldWebsite = Object.freeze({resource: 'https://mcp.higgsfield.ai/mcp', issuer: 'https://clerk.higgsfield.ai',
   scopes: ['openid', 'email', 'offline_access']})
@@ -12,6 +13,8 @@ export const higgsfieldWebsite = Object.freeze({resource: 'https://mcp.higgsfiel
 // Higgsfield website access is an OAuth MCP resource, not developer API access.
 // Reuse the existing MCP connection/custody owners with a vendor configuration.
 export class HiggsfieldComponent extends Component<ComponentContribution> {
+  protected get catalogProfile(): 'full' | 'compact' {return 'full'}
+  protected get packageConfiguration() {return HiggsfieldComponent.package.configuration}
   static readonly package = {id: 'higgsfield', revision: '1', dependencies: [], capabilities: ['{id}.mcp'],
     credentials: [{path: ['authorization'], destination: 'oauth:mcp:{id}', managed: true}],
     configuration: {type: 'object' as const, properties: {
@@ -26,13 +29,15 @@ export class HiggsfieldComponent extends Component<ComponentContribution> {
   constructor(host: ComponentHost, record: ComponentRecord) {
     super(record.id)
     const configuration = record.selection?.configuration ?? HiggsfieldComponent.package.defaults
-    validateValue(configuration, HiggsfieldComponent.package.configuration)
-    const {authorization, tools} = configuration as {authorization: string; tools: string[]}
+    validateValue(configuration, this.packageConfiguration)
+    const {authorization, tools, authentication = 'browser'} = configuration as {authorization: string; tools: string[]; authentication?: 'browser' | 'cli'}
     if (!authorization.trim() || !host.credentials || !host.secrets) throw new Error('Higgsfield requires managed credential storage')
     const options = {servers: [{id: 'higgsfield', transport: 'http' as const, url: higgsfieldWebsite.resource, tools,
-      authorization: {secret: authorization, issuer: higgsfieldWebsite.issuer, scopes: higgsfieldWebsite.scopes}}]}
-    this.#authorization = mcpAuthorization(this.id, options, host.credentials, host.clock)
-    this.#connections = new MCPConnections({component: this.id}, options, undefined, host.secrets, fetch, this.#authorization.clients)
+      authorization: {secret: authorization, issuer: higgsfieldWebsite.issuer,
+        ...(authentication === 'cli' ? higgsfieldCLI : {scopes: higgsfieldWebsite.scopes})}}]}
+    this.#authorization = mcpAuthorization(this.id, options, host.credentials, host.clock,
+      authentication === 'cli' ? new Map([['higgsfield', higgsfieldCredentialImport]]) : undefined)
+    this.#connections = new MCPConnections({component: this.id}, options, undefined, host.secrets, fetch, this.#authorization.clients, this.catalogProfile)
   }
   start(): ComponentContribution {
     const connections = this.#connections
@@ -45,4 +50,13 @@ export class HiggsfieldComponent extends Component<ComponentContribution> {
     await this.#authorization.channel.close?.()
     await this.#connections.close()
   }
+}
+
+export class HiggsfieldCompactComponent extends HiggsfieldComponent {
+  static override readonly package = {...HiggsfieldComponent.package, revision: '2',
+    configuration: {...HiggsfieldComponent.package.configuration, properties: {...HiggsfieldComponent.package.configuration.properties,
+      authentication: {type: 'string' as const, enum: ['browser', 'cli'], description: 'browser: sign in through Berry (default). cli: import official CLI credentials in Higgsfield account. Use a distinct credential name when changing methods or accounts.'}}},
+    presentation: {...HiggsfieldComponent.package.presentation, version: '2', description: 'Use your Higgsfield account through browser OAuth or imported CLI credentials, bounded Tool discovery and existing account credits.'}}
+  protected override get catalogProfile(): 'compact' {return 'compact'}
+  protected override get packageConfiguration() {return HiggsfieldCompactComponent.package.configuration}
 }

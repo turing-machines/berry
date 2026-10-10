@@ -27,6 +27,34 @@ Explicit connect performs resource discovery and public-client registration;
 opening/reopening the view does neither. Credentials stay in managed Secrets.
 The provider's OAuth grant does not grant machine or agent operations.
 
+Revision 2 retains browser OAuth and adds `authentication: cli` for an explicit
+import of the official CLI's `credentials.json` (`auth_version: 2`). Choose a new
+managed credential name for a different method/account, then open **Higgsfield
+account** and paste the JSON into **Import Higgsfield CLI credentials**. The
+shared OAuth owner retains and refreshes it through Secrets; the CLI executable
+is not required by the Berry component. Do not continue using the copied export
+in another refresh owner. The input is transient and is cleared on submission.
+The supplied expiry is absolute Unix seconds, not a new lifetime starting at import.
+The original CLI public client/scopes are declared in this component, never MCP.
+The importer refuses other versions, extra endpoints and client overrides.
+
+The CLI v1.1.26 release and checksum were inspected on 2026-10-10. Its login uses
+the same Clerk issuer, public client `sRGCQJvvJkPrrtRj` and scopes
+`email profile offline_access user:org:read`. Real CLI refresh and MCP discovery
+with that access token succeeded. This does not by itself qualify Berry refresh
+against that provider, a paid operation, or another CLI credential version.
+[Official CLI](https://github.com/higgsfield-ai/cli).
+
+Revision 2 also uses bounded catalog discovery: list/search summaries, then
+`describe` the chosen Tool before calling it. Revision 1's interface remains exact.
+Account readiness, selected workspace, available credits and permitted Tools are
+separate observations. Use the provider's current workspace/balance operations;
+never infer a payer from a token name or silently select another account.
+The current MCP `select_workspace` contract changes a provider-side selection
+shared across sessions and clients. This connection does not establish a per-call
+workspace pin or protect that selection from another client. A task must identify
+its authorized payer before spending; discovery-only access cannot select one.
+
 Website credits fund MCP calls. Website Unlimited/free-generation benefits do not
 apply to automation. Website login is not a developer API credential. The provider
 supplies the current tool catalog after login; Berry does not pretend that its
@@ -61,6 +89,20 @@ Official website-MCP references, inspected 2026-10-10:
 and [agent connection, references and usage](https://higgsfield.ai/creator-hub/help-center/integrations/how-do-i-connect-higgsfield-to-ai-agent).
 Website credits have no enforced Berry USD cap in this connection. No real paid
 website operation is qualified by the controlled resource-call journey.
+
+The separate 2026-10-10 live CLI-import witness submitted one Seedance 2.5 job
+after a 48-credit quote. It retained and decoded the original 1920×1080 MP4
+(4.05 seconds), observed a 48-credit balance decrease, and reopened the same
+execution and bytes without another submission. The isolated agent's model usage
+was USD 0.04984959; website credits are not converted into an invented USD charge.
+The media grader passed. The overall report remains inconclusive because the
+evidence redactor masked two public OAuth observations. A read-only audit of the
+original History independently confirmed one submission, four status reads and
+no credential values. Both the original report and supplemental audit are retained
+in `artifacts/higgsfield-production-2026-10-10/live-cli-result/`. This does not
+qualify a full Video Studio production, account isolation from other provider
+clients, artistic quality, actual Berry refresh against Higgsfield, or desktop
+delivery of this revision.
 
 ## Developer API: `berry/higgsfield-api@1`
 

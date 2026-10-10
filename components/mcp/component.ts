@@ -9,6 +9,7 @@ import {mcpConfigurationSchema, mcpAuthorizedConfigurationSchema, mcpPolicy} fro
 import {mcpAuthorization} from './authorization.ts'
 
 export class MCPComponent extends Component<ComponentContribution> {
+  protected get catalogProfile(): 'full' | 'compact' {return 'full'}
   static readonly package = {secretUses: ['mcp:*', 'process'], id: 'mcp', revision: '2',
     presentation: {name: 'Berry MCP Connections', description: 'Connect configured MCP servers over HTTP or a managed process.', publisher: 'Berry', version: '2', family: 'integration'}, dependencies: [], optionalDependencies: ['computer'], capabilities: ['mcp'], defaults: {}, configuration: {
     type: 'object' as const, description: 'Configured MCP connections and the explicit policy for adding connections. Credential values stay in custody.', properties: {
@@ -34,7 +35,7 @@ export class MCPComponent extends Component<ComponentContribution> {
   }
   start(): ComponentContribution {
     const custody = this.#custody, computer = this.#computer?.resource
-    const connections = this.#connections = custody ? new MCPConnections({component: this.id}, this.#configuration, computer, custody, fetch, this.#authorization?.clients) : undefined
+    const connections = this.#connections = custody ? new MCPConnections({component: this.id}, this.#configuration, computer, custody, fetch, this.#authorization?.clients, this.catalogProfile) : undefined
     return {bindings: connections ? [{id: 'mcp', version: connections.version, tool: connections.tool}] : [],
       ...(this.#authorization ? {channels: [this.#authorization.channel], views: [{id: 'authorization', title: 'Resource connections',
         profile: 'oauth-connections-v1', resource: this.#authorization.channel.name}]} : {}),
@@ -51,4 +52,10 @@ export class MCPAuthorizedComponent extends MCPComponent {
     credentials: [{path: ['servers', '*', 'authorization', 'secret'], destination: 'oauth:mcp:{id}', managed: true}],
     configuration: {...MCPComponent.package.configuration, properties: {...MCPComponent.package.configuration.properties,
       servers: {type: 'array' as const, maxItems: 16, items: mcpAuthorizedConfigurationSchema}}}}
+}
+
+export class MCPCompactComponent extends MCPAuthorizedComponent {
+  static override readonly package = {...MCPAuthorizedComponent.package, revision: '4',
+    presentation: {...MCPAuthorizedComponent.package.presentation, version: '4', description: 'Connect MCP resources with OAuth or configured credentials, bounded catalog search and individual Tool schemas.'}}
+  protected override get catalogProfile(): 'compact' {return 'compact'}
 }

@@ -16,6 +16,7 @@ import {Host} from '../composition/host.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import type {SecretsSnapshot} from '../machine/secrets.ts'
 import {MCPConnections} from '../components/mcp/connections.ts'
+import {mcpAuthorization} from '../components/mcp/authorization.ts'
 
 const signal = () => AbortSignal.timeout(15000)
 async function fixture(t: TestContext) {
@@ -25,9 +26,10 @@ async function fixture(t: TestContext) {
   const destination = 'oauth:mcp:fixture', credential = 'RESOURCE_OAUTH'
   const managed = secrets.manage('fixture', [{name: credential, destination}])
   let now = Date.now(), exchanges = 0, refreshes = 0, registrations = 0, loseRefresh = false, scope = 'read', wrongIssuer = false
-  let expectedRefresh = '', resource = ''
+  let expectedRefresh = '', resource = '', rotateRefresh = true
   let calls = 0, effects = 0, rejectCall = false
   let refreshGate: Promise<void> | undefined
+  let exchangeGate: Promise<void> | undefined
   const codes = new Map<string, URL>(), tokens: string[] = []
   const server = createServer(async (request, response) => {
     try {
@@ -68,6 +70,7 @@ async function fixture(t: TestContext) {
       assert.equal(params.get('client_id'), 'fixture-client')
       if (params.get('grant_type') === 'authorization_code') {
         exchanges++
+        await exchangeGate
         const original = codes.get(params.get('code')!)
         assert.ok(original); codes.delete(params.get('code')!)
         assert.equal(params.get('redirect_uri'), original.searchParams.get('redirect_uri'))
@@ -77,10 +80,12 @@ async function fixture(t: TestContext) {
         await refreshGate
         assert.equal(params.get('grant_type'), 'refresh_token'); assert.equal(params.get('refresh_token'), expectedRefresh)
       }
-      expectedRefresh = 'refresh-private-' + randomUUID()
+      const rotating = params.get('grant_type') === 'authorization_code' || rotateRefresh
+      if (rotating) expectedRefresh = 'refresh-private-' + randomUUID()
       if (params.get('grant_type') === 'refresh_token' && loseRefresh) {request.socket.destroy(); return}
       const token = 'access-private-' + randomUUID(); tokens.push(token)
-      response.end(JSON.stringify({access_token: token, token_type: 'Bearer', expires_in: refreshes ? 3600 : 60, refresh_token: expectedRefresh, scope}))
+      response.end(JSON.stringify({access_token: token, token_type: 'Bearer', expires_in: refreshes ? 3600 : 60,
+        ...(rotating ? {refresh_token: expectedRefresh} : {}), scope}))
     } catch {response.writeHead(400).end(JSON.stringify({error: 'invalid_grant'}))}
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -101,15 +106,133 @@ async function fixture(t: TestContext) {
     server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve()))
     await rm(directory, {recursive: true, force: true})
   })
-  return {open, select, approve, managed, secrets, vault, store, origin, resource, directory,
+  const openImported = (name = 'IMPORTED') => {
+    const client = new OAuthClient(secrets.manage('fixture', [{name, destination}]), name, destination,
+      {...configuration, clientId: 'fixture-client'}, fetch, () => now)
+    clients.push(client); return client
+  }
+  return {open, openImported, select, approve, managed, secrets, vault, store, origin, resource, directory,
     counts: () => ({exchanges, refreshes, registrations}), advance: () => {now += 31000},
     loseRefresh: () => {loseRefresh = true}, scope: (value: string) => {scope = value}, wrongIssuer: () => {wrongIssuer = true}, tokens,
     rejectCall: () => {rejectCall = true}, effects: () => ({calls, effects}),
     holdRefresh: (gate: Promise<void>) => {refreshGate = gate},
+    retainRefresh: () => {rotateRefresh = false},
+    holdExchange: (gate: Promise<void>) => {exchangeGate = gate},
     resourceFor: (client: OAuthClient) => new MCPConnectionResource('fixture', 'remote', {id: 'remote', transport: 'http', url: resource,
       tools: ['effect'], authorization: {secret: credential, issuer: origin, scopes: ['read']}}, undefined,
       {version: 'no-static-credentials', async use() {throw new Error('OAuth cannot fall back to static credentials')}}, fetch, client)}
 }
+
+test('OAuth observation distinguishes an owned exchange from an abandoned durable intent', {timeout: 20000}, async t => {
+  const f = await fixture(t), client = f.open(), gate = Promise.withResolvers<void>()
+  t.after(() => gate.resolve())
+  f.holdExchange(gate.promise)
+  const start = await client.begin(f.origin + '/callback', await f.select(), signal())
+  const completion = client.complete(f.approve(start.url), signal())
+  while (!f.counts().exchanges) {t.signal.throwIfAborted(); await new Promise(resolve => setTimeout(resolve, 5))}
+  assert.equal((await client.inspect()).status, 'pending')
+  assert.equal((await f.open().inspect()).status, 'reconnect')
+  gate.resolve(); await completion
+  assert.equal((await client.inspect()).status, 'ready')
+  assert.deepEqual(f.counts(), {exchanges: 1, refreshes: 0, registrations: 1})
+
+  const refresh = Promise.withResolvers<void>()
+  t.after(() => refresh.resolve())
+  f.holdRefresh(refresh.promise); f.loseRefresh(); f.advance()
+  const access = client.use(signal())
+  const refused = assert.rejects(access, /refresh is unconfirmed/)
+  while (!f.counts().refreshes) {t.signal.throwIfAborted(); await new Promise(resolve => setTimeout(resolve, 5))}
+  assert.equal((await client.inspect()).status, 'pending')
+  assert.equal((await f.open().inspect()).status, 'reconnect')
+  refresh.resolve(); await refused
+  assert.equal((await client.inspect()).status, 'reconnect')
+  assert.deepEqual(f.counts(), {exchanges: 1, refreshes: 1, registrations: 1})
+})
+
+test('OAuth import transfers a known client grant through custody CAS without login, replay or public tokens', async t => {
+  const f = await fixture(t), source = f.open()
+  const start = await source.begin(f.origin + '/callback', await f.select(), signal())
+  await source.complete(f.approve(start.url), signal())
+  const original = JSON.parse((await f.managed.read('RESOURCE_OAUTH', 'oauth:mcp:fixture'))!.value)
+  const value = {tokens: original.tokens, expiresAt: original.expiresAt}
+  const imported = f.openImported()
+  assert.equal(await imported.importVersion(), null)
+  await assert.rejects(source.import(value, await source.importVersion(), undefined, signal()), /original OAuth client/)
+  await imported.import(value, null, await f.select(), signal())
+  assert.equal((await imported.inspect()).status, 'ready')
+  assert.deepEqual(f.counts(), {exchanges: 1, refreshes: 0, registrations: 1})
+  const admitted = await imported.use(signal()), firstVersion = await imported.importVersion()
+  assert.equal(admitted.token, original.tokens.access_token)
+  assert.notEqual(admitted.grant, original.id)
+  await assert.rejects(imported.import(value, null, undefined, signal()), /custody changed/)
+  f.advance()
+  const refreshed = await imported.use(signal(), admitted.grant)
+  assert.equal(refreshed.grant, admitted.grant)
+  assert.notEqual(refreshed.token, admitted.token)
+  await assert.rejects(imported.import(value, firstVersion, undefined, signal()), /custody changed/)
+  assert.deepEqual(await f.openImported().use(signal(), admitted.grant), refreshed)
+  assert.deepEqual(f.counts(), {exchanges: 1, refreshes: 1, registrations: 1})
+  const observation = JSON.stringify([await imported.inspect(), await f.secrets.snapshot()])
+  for (const token of f.tokens) assert.equal(observation.includes(token), false)
+  await imported.disconnect(signal())
+  await assert.rejects(imported.use(signal(), admitted.grant), /original ready grant/)
+
+  const rejected = f.openImported('REFUSED')
+  for (const invalid of [
+    {...value, expiresAt: NaN},
+    {...value, tokens: {...value.tokens, scope: 'write'}},
+    {...value, tokens: {...value.tokens, access_token: 'private-token\nheader'}},
+    {tokens: {access_token: 'private-token', token_type: 'Bearer', scope: 'read'}, expiresAt: 1},
+  ]) {
+    await assert.rejects(rejected.import(invalid, null, await f.select(), signal()), error => {
+      assert.ok(error instanceof Error); assert.doesNotMatch(error.message, /private-token/); return true
+    })
+    assert.equal(await rejected.importVersion(), null)
+  }
+  assert.deepEqual(f.counts(), {exchanges: 1, refreshes: 1, registrations: 1})
+})
+
+test('Confirmed refresh without a replacement retains the original credential across restart', async t => {
+  const f = await fixture(t), client = f.open()
+  const start = await client.begin(f.origin + '/callback', await f.select(), signal())
+  await client.complete(f.approve(start.url), signal())
+  const original = await client.use(signal())
+  f.retainRefresh(); f.advance()
+  const refreshed = await client.use(signal(), original.grant)
+  assert.notEqual(refreshed.token, original.token)
+  const reopened = f.open()
+  await reopened.rejected(refreshed.grant, refreshed.token, signal())
+  const second = await reopened.use(signal(), original.grant)
+  assert.notEqual(second.token, refreshed.token)
+  assert.equal(second.grant, original.grant)
+  assert.deepEqual(f.counts(), {exchanges: 1, refreshes: 2, registrations: 1})
+})
+
+test('The shared resource channel imports only the configured format and does not expose token values', async t => {
+  const f = await fixture(t), source = f.open()
+  const start = await source.begin(f.origin + '/callback', await f.select(), signal())
+  await source.complete(f.approve(start.url), signal())
+  const original = JSON.parse((await f.managed.read('RESOURCE_OAUTH', 'oauth:mcp:fixture'))!.value)
+  const name = 'CHANNEL_IMPORT', destination = 'oauth:mcp:fixture'
+  const owner = mcpAuthorization('fixture', {servers: [{id: 'remote', transport: 'http', url: f.resource, tools: [],
+    authorization: {secret: name, issuer: f.origin, clientId: 'fixture-client', scopes: ['read']}}]},
+    f.secrets.manage('fixture', [{name, destination}]), new SystemClock(), new Map([['remote', {label: 'Import fixture', description: 'Explicit fixture export',
+      decode(value) {return JSON.parse(value)}}]]))
+  t.after(() => owner.channel.close!())
+  const observation = await owner.channel.read(signal()) as any
+  assert.equal(observation.connections[0].import.version, null)
+  const value = {action: 'import', connection: 'remote', credential: JSON.stringify({tokens: original.tokens, expiresAt: original.expiresAt}),
+    version: null, store: await f.select()}
+  const result = await owner.channel.send!(value, signal()) as any
+  assert.equal(result.connections[0].status, 'ready')
+  assert.ok(result.connections[0].import.version)
+  assert.doesNotMatch(JSON.stringify(result), /access_token|refresh_token|fixture-client|private-/)
+  await assert.rejects(owner.channel.send!(value, signal()), /custody changed/)
+  assert.equal((await owner.clients.get('remote')!.use(signal())).token, original.tokens.access_token)
+  await owner.channel.send!({action: 'disconnect', connection: 'remote'}, signal())
+  assert.equal((await owner.channel.read(signal()) as any).connections[0].status, 'disconnected')
+  assert.deepEqual(f.counts(), {exchanges: 1, refreshes: 0, registrations: 1})
+})
 
 test('OAuth uses real managed custody, PKCE and resource indicators; concurrent refresh preserves the original grant', async t => {
   const f = await fixture(t), client = f.open()

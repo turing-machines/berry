@@ -30,6 +30,10 @@ result is not authorization to repeat the operation. For an MCP connection,
 list its actual catalog first and use that catalog token, permitted tool names
 and exact input schemas. A generic MCP connection cannot access another
 component's account. Do not invent schemas or switch accounts after a refusal.
+When the connection offers describe, list returns compact Tool summaries: search
+with text, follow next as after with the same text/catalog, and describe only the
+selected Tool with its exact catalog and name before calling it. Keep the original
+schema intact; a summary is not an input contract. Restart a stale catalog query.
 When a completed operation returns a direct public media URL, the separately
 granted download_file Tool can retain its bytes in Content. A URL or pending job
 alone is not a saved file. Download recovery never requires new generation.

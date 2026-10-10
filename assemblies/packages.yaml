@@ -20,6 +20,8 @@
     - ../components/mcp/profile.ts#MCPProfile
 - package: berry/mcp@3
   module: ../components/mcp/component.ts#MCPAuthorizedComponent
+- package: berry/mcp@4
+  module: ../components/mcp/component.ts#MCPCompactComponent
 - package: berry/acp@1
   module: ../components/acp/component.ts#ACPComponent
 - package: berry/harness@1
@@ -86,6 +88,8 @@
   module: ../components/gemini-media/component.ts#GeminiMediaComponent
 - package: berry/higgsfield@1
   module: ../components/higgsfield/component.ts#HiggsfieldComponent
+- package: berry/higgsfield@2
+  module: ../components/higgsfield/component.ts#HiggsfieldCompactComponent
 - package: berry/higgsfield-api@1
   module: ../components/higgsfield/api-component.ts#HiggsfieldAPIComponent
 - package: berry/ffmpeg@1

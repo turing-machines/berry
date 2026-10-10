@@ -19,12 +19,12 @@ import type {ToolResult} from '../machine/control/tool.ts'
 
 const signal = new AbortController().signal
 const payload = (result: ToolResult) => JSON.parse((result.content as {parts: {text: string}[]}).parts[0]!.text)
-async function fixture(t: TestContext, servers: readonly MCPConfiguration[], connect?: MCPOptions['connect']) {
+async function fixture(t: TestContext, servers: readonly MCPConfiguration[], connect?: MCPOptions['connect'], catalog: 'full' | 'compact' = 'full') {
   const path = await mkdtemp(join(tmpdir(), 'berry-mcp-')), root = join(path, 'workspace')
   await mkdir(root)
   const workspace = new Workspace(root), vault = new SecretVault(join(path, 'custody'))
   const computer = new LocalComputerResource('computer', {PATH: process.env.PATH ?? '', ...(process.env.SystemRoot ? {SystemRoot: process.env.SystemRoot} : {})}, new SystemClock(), vault, undefined, undefined, workspace)
-  const mcp = new MCPConnections({component: 'mcp'}, {servers, ...(connect ? {connect} : {})}, computer, vault, fetch)
+  const mcp = new MCPConnections({component: 'mcp'}, {servers, ...(connect ? {connect} : {})}, computer, vault, fetch, undefined, catalog)
   t.after(async () => {await mcp.close(); await computer.close(); await workspace.close(); await rm(path, {recursive: true, force: true})})
   let id = 0
   return {mcp, root, vault, call: (input: unknown) => mcp.tool.execute(input, {id: 'mcp-' + ++id, signal})}
@@ -88,6 +88,84 @@ async function listen(t: TestContext, handler: (request: IncomingMessage, respon
   assert.ok(address && typeof address !== 'string')
   return `http://127.0.0.1:${address.port}/mcp`
 }
+
+test('large MCP catalogs retain exact contracts and grants within finite discovery bounds', {timeout: 15000}, async t => {
+  let count = 257, description = '', effects = 0
+  const url = await listen(t, (request, response) => {
+    if (request.method !== 'POST') {response.writeHead(405).end(); return}
+    let body = ''
+    request.on('data', chunk => {body += chunk})
+    request.on('end', () => {
+      const message = JSON.parse(body)
+      if (message.id === undefined) {response.writeHead(202).end(); return}
+      let result: unknown
+      if (message.method === 'initialize') result = {protocolVersion: '2025-11-25', capabilities: {tools: {}}, serverInfo: {name: 'large-catalog', version: '1'}}
+      else if (message.method === 'tools/list') result = {tools: Array.from({length: count}, (_, index) =>
+        ({name: 'operation_' + index, description, inputSchema: {type: 'object', additionalProperties: false}}))}
+      else {effects++; result = {content: [{type: 'text', text: 'accepted'}]}}
+      response.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({jsonrpc: '2.0', id: message.id, result}))
+    })
+  })
+  const f = await fixture(t, [{id: 'large', transport: 'http', url, tools: ['operation_256']}])
+  const discovered = await f.call({action: 'list', server: 'large'})
+  assert.equal(discovered.isError, false)
+  const catalog = payload(discovered)
+  assert.equal(catalog.tools.length, 257)
+  assert.deepEqual(catalog.permitted, ['operation_256'])
+  const call = (tool: string) => f.call({action: 'call', server: 'large', catalog: catalog.catalog, tool, arguments: '{}'})
+  assert.equal((await call('operation_0')).isError, true)
+  assert.equal((await call('operation_256')).isError, false)
+  count = 1025
+  assert.match(JSON.stringify((await f.call({action: 'list', server: 'large'})).content), /1024 Tools/)
+  count = 1; description = 'x'.repeat(1048576)
+  assert.match(JSON.stringify((await f.call({action: 'list', server: 'large'})).content), /1 MiB/)
+  assert.equal(effects, 1, 'Oversized catalogs and unavailable permissions cannot dispatch work')
+})
+
+test('compact MCP discovery pages summaries and describes exact schemas without changing dispatch authority', {timeout: 15000}, async t => {
+  let effects = 0, changed = false
+  const schema = {type: 'object', properties: {value: {$ref: '#/$defs/value'}}, $defs: {value: {const: 'accepted'}}, required: ['value'], additionalProperties: false}
+  const url = await listen(t, (request, response) => {
+    if (request.method !== 'POST') {response.writeHead(405).end(); return}
+    let body = ''
+    request.on('data', chunk => {body += chunk})
+    request.on('end', () => {
+      const message = JSON.parse(body)
+      if (message.id === undefined) {response.writeHead(202).end(); return}
+      let result: unknown
+      if (message.method === 'initialize') result = {protocolVersion: '2025-11-25', capabilities: {tools: {}}, serverInfo: {name: 'paged-catalog', version: '1'}}
+      else if (message.method === 'tools/list') result = {tools: Array.from({length: 257}, (_, index) =>
+        ({name: 'operation_' + String(index).padStart(3, '0'), description: 'Find media. ' + 'x'.repeat(1024) + (changed ? ' changed' : ''), inputSchema: schema}))}
+      else {effects++; result = {content: [{type: 'text', text: 'accepted'}]}}
+      response.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({jsonrpc: '2.0', id: message.id, result}))
+    })
+  })
+  const f = await fixture(t, [{id: 'paged', transport: 'http', url, tools: ['operation_256']}], undefined, 'compact')
+  const query = {action: 'list', server: 'paged', text: 'media', limit: 2}
+  const first = payload(await f.call(query))
+  assert.equal(first.total, 257); assert.equal(first.tools.length, 2)
+  assert.equal(first.tools[0].inputSchema, undefined)
+  assert.equal(first.tools[0].descriptionTruncated, true)
+  assert.equal(first.tools[0].description.length, 512)
+  assert.equal(first.tools[0].permitted, false)
+  const second = payload(await f.call({...query, after: first.next, catalog: first.catalog}))
+  assert.deepEqual(second.tools.map((tool: {name: string}) => tool.name), ['operation_002', 'operation_003'])
+  assert.equal((await f.call({...query, text: 'other', after: first.next, catalog: first.catalog})).isError, true)
+  const last = payload(await f.call({...query, text: 'operation_256'}))
+  assert.equal(last.tools[0].permitted, true); assert.equal(last.next, null)
+  const described = payload(await f.call({action: 'describe', server: 'paged', tool: 'operation_256', catalog: first.catalog}))
+  assert.deepEqual(described.tool.inputSchema, schema)
+  assert.equal(described.tool.description.length, 1036)
+  const call = (tool: string, value: string) => f.call({action: 'call', server: 'paged', tool, catalog: first.catalog, arguments: JSON.stringify({value})})
+  assert.equal((await call('operation_000', 'accepted')).isError, true)
+  assert.equal((await call('operation_256', 'invalid')).isError, true)
+  assert.equal((await call('operation_256', 'accepted')).isError, false)
+  changed = true
+  assert.equal((await f.call({...query, after: first.next, catalog: first.catalog})).isError, true)
+  assert.equal((await f.call({action: 'describe', server: 'paged', tool: 'operation_256', catalog: first.catalog})).isError, true)
+  assert.equal((await call('operation_256', 'accepted')).isError, true)
+  assert.equal(effects, 1)
+})
 
 test('Streamable HTTP pins credential revisions and refuses invalid arguments without a remote call', {timeout: 15000}, async t => {
   let effects = 0, lastHeader = ''
