@@ -26,8 +26,8 @@ for (const [name, count, bytes] of [['small', 256, 65536], ['large', 2048, 65536
     const memory = new MemoryStore(), history = await History.open(memory, () => 'reset-stress')
     await new State(history).set('machine.permissions', 'grants', 0, ['fixture:retained'])
     await new State(history).set('machine.components', 'removed', 0, null)
-    for (let index = 0; index < count; index++) await history.commit(history.revision, [{type: 'fixture.message', index}],
-      [{index, text: 'discarded-history:'.repeat(Math.ceil(bytes / 18)).slice(0, bytes)}])
+    for (let index = 0; index < count; index++) await new State(history).set('fixture.messages', String(index), 0,
+      {index, text: 'discarded-history:'.repeat(Math.ceil(bytes / 18)).slice(0, bytes)})
     const records = await Array.fromAsync(memory.read()), store = new FileStore(seed)
     try {await store.initialize(records.map((record, sequence) => ({sequence, record})))} finally {await store.close(); await history.close()}
   }
