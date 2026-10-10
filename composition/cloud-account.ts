@@ -717,6 +717,25 @@ export class CloudAccount implements HostChannel, ModelProvider {
     if (input.action === 'profile') {
       if (!hasKeys(input, ['action', 'name']) || typeof input.name !== 'string' || !input.name.trim() || input.name.length > 128) throw new ConnectionRefusal('Enter a profile name with 1–128 characters')
       await this.#request('/api/auth/update-user', held.value.session, 'POST', {name: input.name.trim()})
+    } else if (input.action === 'billing-refresh') {
+      if (!hasKeys(input, ['action'])) throw new ConnectionRefusal('Refresh billing without additional fields')
+      await this.#request('/api/billing/refresh', held.value.session, 'POST', {})
+    } else if (input.action === 'subscription') {
+      if (!hasKeys(input, input.change === 'plan' ? ['action', 'id', 'subscriptionId', 'expected', 'change', 'priceId'] : ['action', 'id', 'subscriptionId', 'expected', 'change']) ||
+        !uuid(input.id) || typeof input.subscriptionId !== 'string' || typeof input.expected !== 'string' ||
+        !['plan', 'cancel', 'keep'].includes(String(input.change)) || input.change === 'plan' && typeof input.priceId !== 'string') throw new ConnectionRefusal('Select an observed subscription action')
+      const identity = (await this.#identity()).value, key = `subscription-change/${identity.accountId}`
+      const previous = await this.#host.state.get('account', key)
+      const proposal = {id: input.id, subscriptionId: input.subscriptionId, expected: input.expected, change: input.change!, ...(input.priceId ? {priceId: input.priceId} : {})}
+      if (previous.value !== null && encode(previous.value) !== encode(proposal)) throw new ConnectionRefusal('Resume the original saved subscription request first')
+      const saved = previous.value === null ? await this.#host.state.set('account', key, previous.version, proposal) : previous
+      const {change, ...terms} = proposal
+      try {await this.#request('/api/billing/changes', held.value.session, 'POST', {...terms, action: change})}
+      catch (error) {
+        if (error instanceof CloudFailure && error.status === 409) await this.#host.state.set('account', key, saved.version, null)
+        throw error
+      }
+      await this.#host.state.set('account', key, saved.version, null)
     } else if (input.action === 'checkout') {
       if (!hasKeys(input, ['action', 'id', 'priceId']) || !uuid(input.id) || typeof input.priceId !== 'string' || !/^price_[A-Za-z0-9]{1,128}$/.test(input.priceId)) throw new ConnectionRefusal('Choose an available plan from the current catalog')
       const previous = await this.#host.state.get('account', 'purchase')
@@ -873,6 +892,7 @@ export class CloudAccount implements HostChannel, ModelProvider {
     const models = (await this.#readModels(identity)).value
     const review = await this.#modelReview(identity)
     const pendingPurchase = (await this.#host.state.get('account', 'purchase')).value
+    const pendingSubscription = phase === 'connected' ? (await this.#host.state.get('account', `subscription-change/${identity.accountId}`)).value : null
     const pendingHosting = (await this.#host.state.get('account', 'hosting-request')).value
     const pendingMail = (await this.#host.state.get('account', 'mail-request')).value
     return {contract: 'berry-cloud-account-v1', origin: this.#origin, secret: this.#secret, machineId: this.#host.machineId,
@@ -888,7 +908,7 @@ export class CloudAccount implements HostChannel, ModelProvider {
       billing: phase === 'connected' ? this.#billing : null,
       hosting: phase === 'connected' ? {data: this.#hosting, fresh: this.#hostingFresh, message: this.#hostingMessage, pending: pendingHosting} : null,
       mail: phase === 'connected' ? {data: this.#mail, fresh: this.#mailFresh, message: this.#mailMessage, pending: pendingMail} : null,
-      periods: phase === 'connected' ? this.#periods : [], pendingPurchase,
+      periods: phase === 'connected' ? this.#periods : [], pendingPurchase, pendingSubscription,
       quotas: phase === 'connected' ? this.#quotas : []}
   }
   async send(input: Json, signal: AbortSignal): Promise<Json> {
@@ -932,10 +952,18 @@ export class CloudAccount implements HostChannel, ModelProvider {
       if (!isObject(payment) || !hasKeys(payment, ['clientSecret', 'publishableKey']) || typeof payment.clientSecret !== 'string' || typeof payment.publishableKey !== 'string') throw new CloudFailure(0)
       return {origin: this.#origin, clientSecret: payment.clientSecret, publishableKey: payment.publishableKey}
     }
+    if (input.action === 'billing-portal') {
+      if (!hasKeys(input, ['action', 'id']) || !uuid(input.id)) throw new ConnectionRefusal('Select a billing management request')
+      const held = await this.#load()
+      if (!held?.value.session || held.value.disconnecting) throw new ConnectionRefusal('Sign in before managing payment')
+      const result = await this.#request('/api/billing/portal', held.value.session, 'POST', {id: input.id})
+      if (!isObject(result) || typeof result.url !== 'string' || new URL(result.url).origin !== 'https://billing.stripe.com') throw new CloudFailure(0)
+      return {url: result.url}
+    }
     if (['signin', 'signup', 'verify', 'reset'].includes(input.action)) {
       const fields = input.action === 'signup' ? ['action', 'email', 'password', 'name'] : input.action === 'signin' ? ['action', 'email', 'password'] : ['action', 'email']
       if (!hasKeys(input, fields)) throw new ConnectionRefusal('Unsupported account form fields')
-    } else if (!['profile', 'checkout', 'cancel-checkout', 'catalog', 'machines-refresh', 'machines-create', 'machines-desire', 'machines-resume', 'machines-dismiss', 'mail-refresh', 'mail-activity', 'mail-default', 'mail-create', 'mail-rename', 'mail-access', 'mail-resume', 'mail-dismiss'].includes(input.action)
+    } else if (!['profile', 'checkout', 'cancel-checkout', 'catalog', 'subscription', 'billing-refresh', 'machines-refresh', 'machines-create', 'machines-desire', 'machines-resume', 'machines-dismiss', 'mail-refresh', 'mail-activity', 'mail-default', 'mail-create', 'mail-rename', 'mail-access', 'mail-resume', 'mail-dismiss'].includes(input.action)
       && (!['session', 'resume', 'refresh', 'models', 'rotate', 'disconnect'].includes(input.action) || !hasKeys(input, ['action']))) throw new ConnectionRefusal('Unsupported Cloud connection action')
     // Retain the observed entry state while a form is in flight. A fresh owner
     // can have no session even though its initial internal phase is "saved".
@@ -944,7 +972,7 @@ export class CloudAccount implements HostChannel, ModelProvider {
     this.#phase = previousPhase; this.#busy = true; this.#feedback = 'info'
     try {
       if (['signin', 'signup', 'verify', 'reset'].includes(input.action)) await this.#authenticate(input)
-      else if (['profile', 'checkout', 'cancel-checkout', 'catalog'].includes(input.action)) await this.#accountAction(input)
+      else if (['profile', 'checkout', 'cancel-checkout', 'catalog', 'subscription', 'billing-refresh'].includes(input.action)) await this.#accountAction(input)
       else if (input.action.startsWith('machines-')) {this.#hostingMessage = ''; await this.#hostingAction(input)}
       else if (input.action.startsWith('mail-')) {this.#mailMessage = ''; await this.#mailAction(input)}
       else if (input.action === 'disconnect') await this.#disconnect()
@@ -960,7 +988,7 @@ export class CloudAccount implements HostChannel, ModelProvider {
       this.#feedback = 'error'; this.#phase = error instanceof CloudFailure && error.status === 401 ? 'expired'
       : ['signin', 'signup', 'verify', 'reset'].includes(input.action) && ['signed-out', 'expired'].includes(this.#phase) ? this.#phase
       : ['session', 'refresh', 'models'].includes(input.action) ? 'unavailable'
-      : previousPhase === 'connected' && (['profile', 'checkout', 'cancel-checkout', 'catalog'].includes(input.action) || input.action.startsWith('mail-') || input.action.startsWith('machines-')) ? 'connected' : 'pending'
+      : previousPhase === 'connected' && (['profile', 'checkout', 'cancel-checkout', 'catalog', 'subscription', 'billing-refresh'].includes(input.action) || input.action.startsWith('mail-') || input.action.startsWith('machines-')) ? 'connected' : 'pending'
       this.#message = error instanceof CloudFailure || error instanceof ConnectionRefusal ? error.message : input.action.startsWith('machines-')
         ? 'Machine request could not be confirmed. Refresh the inventory or resume the exact saved request.' : input.action.startsWith('mail-')
         ? 'Email settings could not be confirmed. Refresh to inspect the current state; any saved request remains available.'

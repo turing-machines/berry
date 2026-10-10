@@ -195,6 +195,11 @@ async function fixture(t: {after(fn: () => Promise<void>): void}, hosted = false
     }
     if (url.pathname === '/api/catalog') {reply({offers: [], meters: {}, checkout: [], next: null}); return}
     if (url.pathname === '/api/billing') {reply({purchases: [], mode: 'test', portal: false}); return}
+    if (url.pathname === '/api/billing/changes') {
+      if (state.drop === 'subscription') {state.drop = ''; res.destroy(); return}
+      reply({phase: 'prepared'}); return
+    }
+    if (url.pathname === '/api/billing/refresh') {reply({scheduled: true}); return}
     if (url.pathname === '/api/auth/update-user') {state.profileName = input.name; reply({status: true}); return}
     if (url.pathname === '/api/billing/checkouts') {
       const saved = await machine.state!.get('component:' + address(['cloud', 'account']).slice(7), 'purchase')
@@ -715,6 +720,20 @@ test('server selection fences old access, isolates origin custody and restores o
   assert.deepEqual(returned.pendingPurchase, purchase)
   assert.equal(modelBindingVersion(restored.connect(originalModel, undefined, fetch, f.host.clock)), binding)
   assert.deepEqual(await f.store.read('BERRY_CLOUD'), custody)
+})
+
+test('machine subscription requests survive lost replies and reconstruction with their exact original identity', async t => {
+  const f = await fixture(t); await f.login()
+  const proposal = {id: randomUUID(), subscriptionId: 'sub_fixture', expected: `sha256:${'a'.repeat(64)}`, change: 'cancel' as const}
+  f.state.drop = 'subscription'
+  await f.send({action: 'subscription', ...proposal})
+  assert.deepEqual(readAccount(await f.channel().read(signal())).pendingSubscription, proposal)
+  await f.reopen()
+  await f.send({action: 'refresh'})
+  assert.deepEqual(readAccount(await f.channel().read(signal())).pendingSubscription, proposal)
+  assert.match((await f.send({action: 'subscription', ...proposal, id: randomUUID()})).message, /original saved subscription/)
+  await f.send({action: 'subscription', ...proposal})
+  assert.equal(readAccount(await f.channel().read(signal())).pendingSubscription, null)
 })
 
 test('native forms retain no password and signup allocates no machine; profile and purchase recovery share the account', async t => {

@@ -5,7 +5,7 @@ import type {Connection} from '../../../shared/api.ts'
 import type {Destination} from '../../../shared/destination.ts'
 import {hostedConnection} from '../../../shared/connection.ts'
 import {BrowserAccount, type BrowserAccountSnapshot} from '../browser-account.ts'
-import type {AccountController} from '../account.ts'
+import {useBillingRefresh, type AccountController} from '../account.ts'
 import type {Environment} from '../platform/contracts.ts'
 import {AccountGate} from './account-gate.tsx'
 import {AccountSettings} from './cloud-server.tsx'
@@ -22,6 +22,7 @@ export function BrowserAccountView({environment, connect, open, forget, connecti
   const owner = useRef<BrowserAccount | undefined>(undefined)
   const controls = useRef({open, forget}); controls.current = {open, forget}
   const [admitted, setAdmitted] = useState<Connection>()
+  const [billingRefresh, setBillingRefresh] = useState(0)
   const [state, setState] = useState<BrowserAccountSnapshot>()
   const [entryError, setEntryError] = useState(''), [attempt, setAttempt] = useState(0), [profile, setProfile] = useState(false)
   const entering = useRef<string | undefined>(undefined), entryGeneration = useRef(0)
@@ -38,6 +39,7 @@ export function BrowserAccountView({environment, connect, open, forget, connecti
     return () => {entryGeneration.current++; remove(); resume(); clearInterval(timer); account.close(); if (owner.current === account) owner.current = undefined}
   }, [selected, environment])
   const act = useCallback(async (input: Json) => {
+    if (isObject(input) && input.action === 'billing-refresh') setBillingRefresh(value => value + 1)
     if (isObject(input) && input.action === 'disconnect') {
       entryGeneration.current++; entering.current = undefined; setAdmitted(undefined); controls.current.forget()
     }
@@ -47,6 +49,7 @@ export function BrowserAccountView({environment, connect, open, forget, connecti
   const account: AccountController = {value: state?.value, scope: 'browser', canSelectServer: owner.current?.canSelectServer() ?? false, connected: state?.connected ?? false, error: state?.error ?? '',
     working: state?.working ?? false, signingOut: state?.signingOut ?? false, authenticated: state?.authenticated ?? false,
     disabled: !state || state.working, act}
+  useBillingRefresh(state?.value, !!state?.connected, act, billingRefresh)
   const openHosted = async (id: string) => {
     const scope = account.value
     if (!scope?.accountId) throw new Error('Sign in before opening a machine')

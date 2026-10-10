@@ -17,6 +17,9 @@ export type Purchase = {id: string; product: string; kind: string; offerRevision
   fulfillment: {state: string} | null}
 export type Offer = {product: string; revision: string; offer: {kind: string; name: string; price: {amountMinor: string; currency: string; intervalMonths: number} | null;
   grants: {meter: string; amount: string}[]}}
+export type SubscriptionChange = {id: string; subscriptionId: string; expected: string; change: 'plan' | 'cancel' | 'keep'; priceId?: string}
+export type Subscription = {id: string; status: string; expected: string; observedAt: string; offerRevision: string | null;
+  product: string | null; kind: string | null; periodEnd: string | null; cancelAtPeriodEnd: boolean; manageable: boolean}
 export type Account = {contract: 'berry-cloud-account-v1'; origin: string; phase: string; message: string; busy: boolean;
   hosted?: HostedAccount;
   machineId?: string; server?: {version: number; origin: string; reopenRequired: boolean; choices: {label: string; origin: string}[]};
@@ -26,7 +29,9 @@ export type Account = {contract: 'berry-cloud-account-v1'; origin: string; phase
   models?: {available: number; applied: number; reopenRequired: boolean};
   periods?: {offerRevision: string; startsAt: string; endsAt: string}[];
   catalog?: {offers: Offer[]; meters: Record<string, {unit: string}>; checkout: {offerRevision: string; priceId: string}[]; next: string | null} | null;
-  billing?: {mode: string | null; embedded?: boolean; purchases: Purchase[]} | null;
+  billing?: {mode: string | null; embedded?: boolean; portal?: boolean; purchases: Purchase[]; subscriptions?: Subscription[];
+    changes?: {id: string; subscriptionId: string; phase: string; detail: string | null}[]} | null;
+  pendingSubscription?: SubscriptionChange | null;
   pendingPurchase?: {id: string; priceId: string} | null;
   mail?: MailSettings | null; hosting?: HostingSettings | null}
 
@@ -86,12 +91,29 @@ export function readAccount(value: unknown): Account {
     const billing = record(item.billing, 'account billing')
     if (billing.mode !== null && typeof billing.mode !== 'string' || billing.embedded !== undefined && typeof billing.embedded !== 'boolean'
       || !Array.isArray(billing.purchases)) throw new Error('Invalid account billing')
+    if (billing.portal !== undefined && typeof billing.portal !== 'boolean') throw new Error('Invalid billing management')
+    if (billing.subscriptions !== undefined) {
+      if (!Array.isArray(billing.subscriptions) || billing.subscriptions.length > 50) throw new Error('Invalid subscriptions')
+      for (const value of billing.subscriptions) {
+        const sub = record(value, 'subscription')
+        if (!['id', 'status', 'expected', 'observedAt'].every(key => typeof sub[key] === 'string') ||
+          !['offerRevision', 'product', 'kind', 'periodEnd'].every(key => sub[key] === null || typeof sub[key] === 'string') ||
+          typeof sub.cancelAtPeriodEnd !== 'boolean' || typeof sub.manageable !== 'boolean') throw new Error('Invalid subscription')
+      }
+    }
+    if (billing.changes !== undefined && (!Array.isArray(billing.changes) || billing.changes.length > 50 || billing.changes.some(value =>
+      !value || !['id', 'subscriptionId', 'phase'].every(key => typeof value[key] === 'string') || value.detail !== null && typeof value.detail !== 'string'))) throw new Error('Invalid subscription changes')
     for (const value of billing.purchases) {
       const purchase = record(value, 'purchase')
       if (!['id', 'product', 'kind', 'offerRevision', 'phase'].every(key => typeof purchase[key] === 'string')
         || typeof purchase.blocking !== 'boolean' || typeof purchase.cancelRequested !== 'boolean'
         || purchase.fulfillment !== null && typeof record(purchase.fulfillment, 'fulfillment').state !== 'string') throw new Error('Invalid purchase')
     }
+  }
+  if (item.pendingSubscription != null) {
+    const pending = record(item.pendingSubscription, 'pending subscription')
+    if (!['id', 'subscriptionId', 'expected'].every(key => typeof pending[key] === 'string') || !['plan', 'cancel', 'keep'].includes(String(pending.change)) ||
+      (pending.change === 'plan' ? typeof pending.priceId !== 'string' : pending.priceId !== undefined)) throw new Error('Invalid pending subscription')
   }
   if (item.pendingPurchase != null) {
     const pending = record(item.pendingPurchase, 'pending purchase')

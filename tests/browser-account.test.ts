@@ -8,7 +8,7 @@ const cloud = 'https://account.example.test', web = 'https://app.example.test'
 function fixture() {
   const stored = new Map<string, string>(), requests: {path: string; method: string; data: unknown; session: string | null}[] = []
   const id = randomUUID(), sessionId = randomUUID(), secret = 'must-never-be-stored-or-published', price = 'price_fixture'
-  let signedIn = false, lost = false, changed = false, lostSignout = false
+  let signedIn = false, lost = false, changed = false, lostSignout = false, refusedChange = false
   let machines: readonly Machine[] = [], detail: HostedMachine | undefined
   const storage = {read: async (key: string) => stored.get(key) ?? null, write: async (key: string, value: string) => {stored.set(key, value)}}
   const request = (async (url, init) => {
@@ -28,6 +28,8 @@ function fixture() {
     if (path === '/api/catalog') return Response.json({offers: [], meters: {}, checkout: [], next: null})
     if (path === '/api/billing') return Response.json({purchases: [], mode: 'test', embedded: true})
     if (path === '/api/billing/checkouts') {if (lost) throw new TypeError('unknown effect'); return Response.json({id: data.id})}
+    if (path === '/api/billing/changes') {if (refusedChange) return Response.json({error: 'stale'}, {status: 409}); if (lost) throw new TypeError('unknown subscription effect'); return Response.json({id: data.id, phase: 'prepared'})}
+    if (path === '/api/billing/refresh') return Response.json({scheduled: true})
     if (path === '/api/hosting') return Response.json({profile: null})
     if (path === '/api/machines') return Response.json(machines)
     if (path === '/api/application') return detail ? Response.json(detail, {status: 202}) : Response.json({}, {status: 409})
@@ -40,7 +42,7 @@ function fixture() {
   const account = new BrowserAccount(cloud, web, storage, request)
   return {account, storage, stored, requests, id, secret, price, request,
     setMachines: (value: readonly Machine[], selected?: HostedMachine) => {machines = value; detail = selected},
-    setLost: () => {lost = true}, setChanged: () => {changed = true}, setLostSignout: (value: boolean) => {lostSignout = value}}
+    refuseChange: () => {refusedChange = true}, setLost: (value = true) => {lost = value}, setChanged: () => {changed = true}, setLostSignout: (value: boolean) => {lostSignout = value}}
 }
 const signin = (account: BrowserAccount) => account.act({action: 'signin', email: 'person@example.test', password: 'isolated-password'})
 
@@ -86,6 +88,23 @@ test('browser uses cookie custody and existing account data without creating a m
   await f.account.act({action: 'disconnect'})
   assert.equal(f.account.snapshot().authenticated, false)
   assert.equal(f.account.snapshot().value.phase, 'signed-out')
+})
+
+test('subscription changes retain their account-scoped identity across lost replies and reload without automatic redispatch', async t => {
+  const f = fixture(); t.after(() => f.account.close()); await signin(f.account)
+  const proposal = {id: randomUUID(), subscriptionId: 'sub_fixture', expected: `sha256:${'a'.repeat(64)}`, change: 'cancel' as const}
+  f.setLost(); await f.account.act({action: 'subscription', ...proposal})
+  assert.deepEqual(f.account.snapshot().value.pendingSubscription, proposal)
+  const second = new BrowserAccount(cloud, web, f.storage, f.request); t.after(() => second.close())
+  await second.act({action: 'session'}); assert.deepEqual(second.snapshot().value.pendingSubscription, proposal)
+  await second.act({action: 'subscription', ...proposal, id: randomUUID()})
+  assert.equal(f.requests.filter(r => r.path === '/api/billing/changes').length, 1)
+  f.setLost(false); await second.act({action: 'subscription', ...proposal})
+  assert.equal(second.snapshot().value.pendingSubscription, null)
+  const requests = f.requests.filter(r => r.path === '/api/billing/changes')
+  assert.equal(requests.length, 2); assert.deepEqual(requests[0]!.data, requests[1]!.data)
+  await second.act({action: 'billing-refresh'})
+  assert.equal(f.requests.filter(r => r.path === '/api/billing/changes').length, 2)
 })
 
 test('lost purchase retains its original account-scoped intent across reload and observation never replays it', async t => {
@@ -175,4 +194,13 @@ test('an unavailable developer origin can be corrected without forgetting a know
   await signin(account); assert.equal(account.canSelectServer(), false)
   await account.act({action: 'select-server', origin: absent, version: 2})
   assert.equal(account.snapshot().value.origin, cloud)
+})
+
+test('a definitive stale subscription refusal clears only that saved proposal and lets the user choose again', async t => {
+  const f = fixture(); t.after(() => f.account.close()); await signin(f.account); f.refuseChange()
+  for (let i = 0; i < 2; i++) {
+    await f.account.act({action: 'subscription', id: randomUUID(), subscriptionId: 'sub_fixture', expected: `sha256:${'a'.repeat(64)}`, change: 'cancel'})
+    assert.equal(f.account.snapshot().value.pendingSubscription, null)
+  }
+  assert.equal(f.requests.filter(r => r.path === '/api/billing/changes').length, 2)
 })

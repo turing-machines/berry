@@ -104,12 +104,13 @@ export class BrowserAccount {
     const current = this.#readSession(await this.#http('/api/auth/get-session?disableRefresh=true&disableCookieCache=true'))
     if (!current || current.id !== session.id || current.subject !== session.subject) throw new Failure(401)
     const pending = JSON.parse(await this.#storage.read(this.#key('purchase', account.id)) ?? 'null') as unknown
+    const pendingSubscription = JSON.parse(await this.#storage.read(this.#key('subscription', account.id)) ?? 'null') as unknown
     const hosting = JSON.parse(await this.#storage.read(this.#key('hosting', account.id)) ?? 'null') as unknown
     const previous = this.#value.value
     const observedMachines = previous.origin === this.#origin && previous.accountId === account.id ? previous.hosting?.data ?? null : null
     const value = readAccount({...this.#empty('connected'), message: 'Your account is connected.', accountId: account.id, email: current.profile.email,
       profile: current.profile, verifiedAt: new Date().toISOString(), quotas: data.quotas, periods: data.periods, catalog, billing,
-      pendingPurchase: pending, hosting: {data: observedMachines, fresh: false, message: '', pending: hosting}})
+      pendingPurchase: pending, pendingSubscription, hosting: {data: observedMachines, fresh: false, message: '', pending: hosting}})
     this.#publish({value, connected: true, authenticated: true, signingOut: false})
   }
   async #machines(input: Record<string, Json>): Promise<void> {
@@ -176,6 +177,33 @@ export class BrowserAccount {
       if (typeof input.after !== 'string' || !input.after || input.after.length > 256) throw new Error('Select the current catalog page')
       const catalog = await this.#http('/api/catalog?after=' + encodeURIComponent(input.after))
       this.#publish({value: readAccount({...this.#value.value, catalog})}); return
+    }
+    if (action === 'billing-refresh') {
+      await this.#http('/api/billing/refresh', 'POST', {}); await this.#refresh(); return
+    }
+    if (action === 'billing-portal') {
+      if (!uuid(input.id)) throw new Error('Select a billing management request')
+      const result = record(await this.#http('/api/billing/portal', 'POST', {id: input.id}), 'billing management')
+      if (typeof result.url !== 'string' || new URL(result.url).origin !== 'https://billing.stripe.com') throw new Error('Invalid payment management destination')
+      return {url: result.url}
+    }
+    if (action === 'subscription') {
+      if (!uuid(input.id) || typeof input.subscriptionId !== 'string' || typeof input.expected !== 'string' ||
+        !['plan', 'cancel', 'keep'].includes(String(input.change)) || (input.change === 'plan' ? typeof input.priceId !== 'string' : input.priceId !== undefined)) throw new Error('Select an observed subscription action')
+      const proposal = {id: input.id, subscriptionId: input.subscriptionId, expected: input.expected, change: input.change,
+        ...(input.priceId ? {priceId: input.priceId} : {})}, key = this.#key('subscription'), saved = await this.#storage.read(key)
+      if (saved && saved !== 'null' && saved !== JSON.stringify(proposal)) throw new Error('Resume the original saved subscription request first')
+      if (!saved || saved === 'null') await this.#storage.write(key, JSON.stringify(proposal))
+      this.#publish({value: readAccount({...this.#value.value, pendingSubscription: proposal})})
+      const {change, ...terms} = proposal
+      try {await this.#http('/api/billing/changes', 'POST', {...terms, action: change!})}
+      catch (error) {
+        if (error instanceof Failure && error.status === 409) {
+          await this.#storage.write(key, 'null'); this.#publish({value: {...this.#value.value, pendingSubscription: null}})
+        }
+        throw error
+      }
+      await this.#storage.write(key, 'null'); await this.#refresh(); return
     }
     if (action === 'checkout') {
       if (!uuid(input.id) || typeof input.priceId !== 'string' || !/^price_[A-Za-z0-9_]+$/.test(input.priceId)) throw new Error('Select an offered price')
