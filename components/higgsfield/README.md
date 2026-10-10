@@ -6,9 +6,11 @@ or falls back to another payer when access fails.
 
 ## Website account: `berry/higgsfield@1`
 
-The vendor-specific MCP configuration is implemented in
-[`../mcp/higgsfield.ts`](../mcp/higgsfield.ts), beside the MCP connection owner.
-It uses the pinned official MCP SDK through the existing MCP/OAuth implementation.
+The vendor-specific component is implemented in [`component.ts`](component.ts).
+It owns the provider endpoint, issuer, scopes, package configuration and presentation.
+It reuses the shared MCP/OAuth implementation and pinned official MCP SDK without
+depending on an installed generic MCP component. Vendor policy stays here; the
+[MCP implementation boundary](../mcp/README.md#implementation-boundary) is generic.
 There is no second token store, callback server, retry manager or model inventory.
 
 Select **Higgsfield** in component settings. Its configuration contains the managed
