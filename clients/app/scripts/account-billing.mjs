@@ -58,7 +58,8 @@ export async function journey(config, record) {
       let challenge
       await expect.poll(async () => {
         for (const frame of page.frames()) {
-          const button = frame.getByRole('button', {name: /Complete authentication/i})
+          if (!frame.url().startsWith('https://testmode-acs.stripe.com/')) continue
+          const button = frame.getByRole('button', {name: 'Complete', exact: true})
           if (await button.isVisible().catch(() => false)) {challenge = button; return true}
         }
         return false
