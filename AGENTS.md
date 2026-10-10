@@ -136,10 +136,25 @@ per-connection results pass 18/20; Gemini Flash Lite remains noncompliant and th
 direct Anthropic API remains unqualified. Earlier local worker deadline failures
 remain evidence; later passing trials do not establish their cause or repair.
 The root check passed 1,887 tests with twelve skips before subsequent focused
-fixes; final focused Linux checks and twenty packaged Windows runtime checks pass.
-Packaged UI acceptance and delivery are still pending. Read
+fixes. Final focused checks, 21 packaged Windows runtime checks and 29 client
+checks pass. The final three-case Windows UI journey verifies separate projects,
+exact continuation after restart, visible answers and hidden observation envelopes.
+These envelopes remain in History and model input. Independent projects are a
+generic classifier policy; no name branch or coded project matcher is added.
+The host publishes get_machine independently of its saved grant; ordinary explicit
+authorization is still required. Adding that grant changed 19 current delegation
+Targets through their captured ceiling, while all five earlier preparations kept
+exact Targets and permissions. Fresh Assistant, Agent Builder and existing Claude
+package selections were updated; existing conversations retain their old code.
+Artifact `77062a623fa644707b6bcf9f93049b33c6ce2211585847ac2c208943891ed937`
+was delivered to `C:\Berry`. Its final UI-only delivery preserved all 208 current
+Targets, eight preparations, four conversations, 28 models, settings, grants,
+secret references and Usage. No inference ran on the user machine. The renderer
+was rebuilt from qualified predecessor sources with one presentation correction;
+its runtime is byte-identical to the 21-test Windows candidate. Read
 `artifacts/routing-release-2026-10-10/verified.json` and Messaging for distinct
-frozen revisions and original failures; do not infer universal production readiness.
+frozen revisions, original failures and thermal records. This does not qualify
+all models, macOS or separate native attachment/permission work.
 
 Machine vocabulary and prompt correction (2026-10-09): Assistant, Agent Builder
 and Video Studio are agents, not applications. Application means classical
