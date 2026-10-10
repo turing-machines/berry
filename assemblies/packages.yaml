@@ -40,6 +40,8 @@
   module: ../components/webrtc/component.ts#WebRTCAudioComponent
 - package: berry/web@2
   module: ../components/web/component.ts#WebComponent
+- package: berry/web@3
+  module: ../components/web/component.ts#WebContentComponent
 - package: berry/serper@1
   module: ../components/web/search-component.ts#SerperComponent
 - package: berry/duckduckgo@1

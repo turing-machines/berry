@@ -30,6 +30,7 @@ permissions:
   - web_search
   - web_fetch
   - web_preview
+  - download_file
   - openrouter-opus-5.5
   - openrouter-opus-5.5-stream
   - list_executions
@@ -129,6 +130,7 @@ capabilities:
   - web_search
   - web_fetch
   - web_preview
+  - download_file
   - list_executions
   - inspect_execution
   - start_execution
@@ -219,7 +221,7 @@ packages:
     platforms: [win32]
   - package: berry/alsa-audio@2
     platforms: [linux]
-  - package: berry/web@2
+  - package: berry/web@3
   - package: berry/serper@1
   - package: berry/anthropic@2
   - package: berry/openrouter@2

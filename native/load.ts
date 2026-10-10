@@ -16,6 +16,16 @@ import { UnavailableBinding } from '../machine/control/bindings.ts'
 import {contextManagement, type ContextManagement} from '../machine/context/policy.ts'
 import {isObject} from '../utils/object.ts'
 import {sessionConnections} from './session.ts'
+import {toolReader} from './tool-reader.ts'
+import {toolNames} from './links.ts'
+import {compare} from '../utils/string.ts'
+
+function requestsToolReader(source: ReturnType<typeof readComposition>): boolean {
+  return !source.definition.requirements.includes('load_tool')
+    && !source.definition.imports?.some(item => item.name === 'load_tool')
+    && ![...source.sources.values()].some(item => item.source.definition.name === 'load_tool')
+    && [...source.sources.values()].some(item => toolNames(item.source).includes('load_tool'))
+}
 
 // One preparation selects external dependencies across its complete import
 // closure. Names remain authored names; authority always names actual bindings.
@@ -88,6 +98,15 @@ export function compositionLoader(management: ContextManagement, catalog: ModelC
         permissions.set(id, {id, title: target?.definition.title ?? target?.definition.name ?? id,
           description: target?.definition.description ?? 'Required by this bundle.', available: reason === undefined, ...(reason ? {reason} : {})})
       }
+      if (requestsToolReader(source)) {
+        const modelIds = new Set(catalog.bindings.map(binding => binding.id))
+        for (const binding of resources) if ('tool' in binding && allowed.has(binding.id) && !modelIds.has(binding.id) && !permissions.has(binding.id)) {
+          const {definition, unavailable} = binding.tool
+          permissions.set(binding.id, {id: binding.id, title: definition.title ?? definition.name,
+            description: 'Eligible for on-demand selection only when included in this preparation’s permissions. ' + definition.description,
+            available: unavailable === undefined, ...(unavailable ? {reason: unavailable} : {})})
+        }
+      }
       for (const routine of source.routines) if ('model' in routine) {
         try {
           const needs = {tools: routine.tools.length > 0, structured_output: routine.definition.output !== undefined}
@@ -137,20 +156,32 @@ export function loadComposition(management: ContextManagement, read: (ref: strin
     }
     const imports = new Map<string, ImportedBinding>(), dependencies = new Map<string, Binding>()
     const interfaces = new Map<string, readonly Dependency[]>()
+    const dynamic = requestsToolReader(source) ? toolReader(ref, tools, permissions, captures) : undefined
     // Installed Tool documentation is explicit immutable content, captured at
     // binding. No host lookup, live catalog fetch or new reader capability.
-    const documents = tools.flatMap(binding => 'tool' in binding && permissions.includes(binding.id) && binding.tool.content ? [binding.tool.content] : [])
+    const documented = dynamic?.permissions ?? permissions
+    const documentTools = dynamic ? [...tools].sort((a, b) => compare(a.id, b.id)) : tools
+    const documents = documentTools.flatMap(binding => 'tool' in binding && documented.includes(binding.id) && binding.tool.content ? [binding.tool.content] : [])
     const values = new Map<string, Json>()
+    if (dynamic) {
+      for (const [ref, value] of dynamic.values) capturedValues.set(ref, value)
+      capturedValues.set(address(dynamic.capture), dynamic.capture)
+      imports.set('load_tool', {binding: dynamic.binding, permissions: dynamic.permissions})
+      dependencies.set(dynamic.binding.id, dynamic.binding)
+      for (const [ref, value] of dynamic.values) values.set(ref, value)
+      for (const [ref, tools] of dynamic.interfaces) interfaces.set(ref, tools)
+    }
     for (const document of documents) for (const id of closure(document.root, id => references(document.get(id)), bundleLimits.values)) {
       const value = document.get(id)
       if (address(value) !== id) throw new Error('Tool documentation does not match its address')
       values.set(id, value)
     }
-    const roots = [reference(ref), ...documents.map(document => reference(document.root))]
-    const contentRoot = documents.length ? address(roots) : ref
-    if (documents.length) values.set(contentRoot, roots)
+    const roots = [reference(ref), ...documents.map(document => reference(document.root)), ...[...(dynamic?.values.keys() ?? [])].map(reference)]
+    const contentRoot = roots.length > 1 ? address(roots) : ref
+    if (roots.length > 1) values.set(contentRoot, roots)
     const reader = new Content(id => values.has(id) ? values.get(id)! : read(id), contentRoot)
     const readers = new Set([reader.binding.id])
+    if (dynamic) readers.add(dynamic.binding.id)
     imports.set('load', { binding: reader.binding, permissions: [] })
     if (source.definition.resources) {
       const binding = new ContentResourceReader(read, source.definition.resources).binding()

@@ -32,6 +32,8 @@ output:
     - blockers
   additionalProperties: false
 tools:
+  - get_machine
+  - load_tool
   - web_search
   - web_fetch
   - web_preview
@@ -66,6 +68,8 @@ do not merely write a plan when execution was requested. A separate classifier
 will decide whether the task is complete or needs another stage.
 
 {{environment}}
+
+{{machine_environment}}
 
 Inspect relevant files and applicable AGENTS.md before changing a project. Preserve
 unrelated work and use observed versions when editing. Verify actual outputs with

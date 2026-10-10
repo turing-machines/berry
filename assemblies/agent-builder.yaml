@@ -9,6 +9,7 @@ permissions:
   - web_search
   - web_fetch
   - web_preview
+  - download_file
   - request_user_input
   - get_state
   - set_state
@@ -82,6 +83,7 @@ capabilities:
   - web_search
   - web_fetch
   - web_preview
+  - download_file
   - get_state
   - set_state
   - serve
@@ -155,7 +157,7 @@ packages:
   - package: berry/resend@3
   - package: berry/account-mail@2
   - package: berry/playwright-browser@1
-  - package: berry/web@2
+  - package: berry/web@3
   - package: berry/serper@1
   - package: berry/openrouter@2
   - id: agent_builder

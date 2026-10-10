@@ -10,6 +10,34 @@ They return values; Control owns call admission, recording and recovery. They do
 not write directly to Memory, change an agent's context or introduce a scheduler.
 The assistant, task worker and Agent Builder declare these dependencies explicitly.
 
+## Retained downloads (revision 3)
+
+`berry/web@3` adds the ordinary granted `download_file` Tool. Revision 2 stays
+selectable with its exact fetch/preview Targets. New default assemblies select
+revision 3; existing machine configuration and preparation grants require the
+ordinary explicit update, including after Reset.
+
+The caller supplies a direct public URL and filename. PublicHttp owns anonymous
+GET, address pinning and redirect checks. One 120-second allowance bounds the
+complete body (at most 256 MiB, including decoded content); this finite profile
+buffers the bounded response before retaining chunks. It adds no credentials,
+cookies, upload endpoint or provider operation. A successful result contains an
+ordinary Content file reference, byte count, MIME metadata and digest. MIME
+metadata is not proof that the bytes decode or meet the creative brief.
+
+Scoped State stores only the original request digest and successful file result.
+Recovery returns that result after restart or lost State acknowledgement, without
+network IO. A failed anonymous GET may be retried by Control within its original
+allowance. An expired URL, failed download or cancellation cannot submit another
+generation. Existing `read_file`/`export_file` grants own later file access.
+
+`tests/web-download.test.ts` covers complete retained bytes, lost acknowledgement,
+restart, changed operands, refusal, cancellation and exact predecessor Targets.
+`tests/resource-call-journey.test.ts` runs Native → Control → configured MCP →
+public download → Content and reopens the original result on an isolated machine.
+Its provider and model decisions are controlled; it does not qualify a real
+vendor account, live generation or media quality.
+
 ## Boundaries
 
 `PublicHttp` owns anonymous public HTTP transport. Each DNS answer and redirect

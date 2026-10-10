@@ -68,7 +68,7 @@ test('general task performs real tool work, retains exact goals and observations
   assert.ok('model' in work)
   const sources = [...taskSources(), {path: 'task/execute.md', content: readFileSync('bundles/task/execute.md', 'utf8')},
     {path: 'work.md', content: readFileSync('bundles/task/work.md', 'utf8')
-      .replace(/tools:\n[\s\S]*?\n---\n/, 'tools:\n  - save\n  - read\n---\n').replace('{{environment}}', '')}]
+      .replace(/tools:\n[\s\S]*?\n---\n/, 'tools:\n  - save\n  - read\n---\n').replace('{{environment}}', '').replace('{{machine_environment}}', '')}]
   const root = await machine.prepare(buildComposition(sources, 'task', [], ['save', 'read', 'inspect_agent']), grants)
   const id = await machine.invoke(root, 'task', {goal: 'Retain exactly 42 and verify it.'}, {calls: 100, steps: 200, concurrency: 2, deadline: Date.now() + 30000})
   const outcome = await machine.run(id)

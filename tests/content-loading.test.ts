@@ -17,7 +17,7 @@ import { compositionLoader, loadComposition } from '../composition/native.ts'
 import { parseSource } from '../native/parse.ts'
 import { importBundle, exportBundle } from '../machine/memory/bundle.ts'
 import { compose } from '../composition/compose.ts'
-import type { Json } from '../machine/memory/value.ts'
+import {address, type Json} from '../machine/memory/value.ts'
 import { setup, limits, FaultStore, flush, tool, modelState } from './helpers.ts'
 import { contentToolName, contentMessages } from '../native/content.ts'
 import {Context} from '../machine/context/context.ts'
@@ -113,6 +113,123 @@ test('held content has one complete presentation and returns after window select
   const falseReceipt = {...receipt, value: {text: 'A different value'}}
   const falseCopy = {...input, turns: [], messages: [{id: 'wrong-content', content: falseReceipt}]}
   assert.deepEqual((contentMessages(context.references, falseCopy, bindings, [])[0]!.content as any).value, value)
+})
+
+test('on-demand Tool interfaces execute through Control under captured grants and remain exact after reconstruction', async () => {
+  let effects = 0
+  const local = tool(async args => {effects++; return {isError: false, content: args as Json}}, 'local.read')
+  const remote = tool(async () => {throw Error('Unpermitted resource was invoked')}, 'remote.generate')
+  const f = fixture((input, index) => {
+    const names = input.tools.map(tool => tool.name)
+    if (index === 0) {
+      assert.deepEqual(names, ['load_tool'])
+      return call({name: 'load_tool', args: {id: remote.id}})
+    }
+    if (index === 1) {
+      assert.deepEqual(names, ['load_tool'], 'A refusal does not expose a schema or interface')
+      return call({name: 'load_tool', args: {id: local.id}})
+    }
+    const name = contentToolName(targetOf(local))
+    assert.deepEqual(names, ['load_tool', name])
+    return index === 2 ? call({name, args: {text: 'Original request'}}) : answer('Done')
+  })
+  const bytes = buildComposition([main({tools: ['load_tool']}, 'Use the granted resource.')], 'main')
+  const decoded = importBundle(bytes), read = (ref: string) => decoded.memory.get(ref)
+  const review = compositionLoader(f.catalog, ['model', local.id]).inspect!(read, decoded.root, [local, remote])!
+  assert.deepEqual(review.permissions.map(item => item.id).sort(), [local.id, 'model'], 'Ordinary review discloses eligible permissions without proposing an ungranted resource')
+  const b = loadComposition(read, decoded.root, f.catalog, [local, remote], ['model', local.id])
+  const captures = new Map(b.captures!.map(value => [address(value), value]))
+  const restored = loadComposition(read, decoded.root, f.catalog, [remote, local], ['model', local.id, remote.id], undefined, true, new Map(), captures)
+  assert.deepEqual(restored.exports, b.exports, 'A new host permission cannot widen the accepted preparation')
+  assert.deepEqual(restored.captures, b.captures)
+  assert.throws(() => loadComposition(read, decoded.root, f.catalog, [{...local, version: '2'}], ['model', local.id], undefined, true, new Map(), captures), /exact granted implementations/)
+  assert.throws(() => loadComposition(read, decoded.root, f.catalog, [local], ['model'], undefined, true, new Map(), captures), /exact granted implementations/)
+  const {control, history} = await setup(restored.bindings)
+  try {
+    await history.admit(bytes)
+    for (const value of restored.captures!) await history.retain(value)
+    const entry = restored.exports[0]!, id = await control.start(entry.target, 'Task', entry.permissions, {...limits, steps: 80})
+    assert.deepEqual(await control.run(id), {status: 'completed', content: 'Done'})
+    assert.equal(effects, 1)
+    const calls = control.view(id).calls
+    assert.equal(calls.filter(call => call.target?.id === local.id).length, 1)
+    assert.equal(calls.some(call => call.target?.id === remote.id), false)
+  } finally {await control.close()}
+})
+
+test('an asynchronously loaded Tool keeps the conversation responsive and retains its original completion', async () => {
+  let finish!: () => void, effects = 0
+  const pending = new Promise<void>(resolve => {finish = resolve})
+  const resource = tool(async () => {effects++; await pending; return {isError: false, content: {file: 'retained-result'}}}, 'resource.generate')
+  const f = fixture((input, index) => {
+    if (index === 0) return call({name: 'load_tool', args: {id: resource.id, async: true}})
+    const name = contentToolName(targetOf(resource), true)
+    assert.ok(input.tools.some(tool => tool.name === name))
+    if (index === 1) return call({name})
+    return answer(index === 2 ? 'Accepted in background' : 'Original result received')
+  })
+  const bytes = buildComposition([main({tools: ['load_tool'], conversation: true,
+    port: {input: true, output: true, limits: {messages: 32, bytes: 16384, pending: 4}}}, 'Use the resource asynchronously.')], 'main')
+  const decoded = importBundle(bytes), b = loadComposition(ref => decoded.memory.get(ref), decoded.root, f.catalog, [resource], ['model', resource.id])
+  const {control, history} = await setup(b.bindings)
+  try {
+    await history.admit(bytes)
+    for (const value of b.captures!) await history.retain(value)
+    const entry = b.exports[0]!, id = await control.start(entry.target, undefined, entry.permissions, {...limits, steps: 120})
+    await control.send(id, {id: 'request', content: 'Create media'})
+    await until(control, () => f.requests.length === 3 && control.view(id).waitingInput)
+    assert.equal(effects, 1)
+    await control.send(id, {id: 'follow-up', content: 'Can we talk while it runs?'})
+    await until(control, () => f.requests.length === 4 && control.view(id).waitingInput)
+    assert.equal(effects, 1, 'A new message did not replay the pending effect')
+    finish()
+    await until(control, () => f.requests.length === 5 && control.view(id).waitingInput)
+    assert.match(JSON.stringify(f.requests[4]), /retained-result/)
+    assert.equal(effects, 1)
+  } finally {finish(); await control.close()}
+})
+
+test('an explicitly required legacy load_tool remains an external Tool, without a native reader or ambient interfaces', async () => {
+  let effects = 0
+  const legacy = tool(async () => {effects++; return {isError: false, content: 'Original external implementation'}}, 'load_tool')
+  const f = fixture((_input, index) => index === 0 ? call({name: 'load_tool'}) : answer('Done'))
+  const bytes = buildComposition([main({tools: ['load_tool']}, 'Use the original Tool.')], 'main', [], ['load_tool'])
+  const decoded = importBundle(bytes), b = loadComposition(ref => decoded.memory.get(ref), decoded.root, f.catalog, [legacy], ['model', 'load_tool'])
+  assert.equal(b.captures!.some(value => (value as any).implementation === 'tool-reader-v1'), false)
+  const {control, history} = await setup(b.bindings)
+  try {
+    await history.admit(bytes)
+    const entry = b.exports[0]!
+    assert.deepEqual(await control.run(await control.start(entry.target, 'Task', entry.permissions, limits)), {status: 'completed', content: 'Done'})
+    assert.equal(effects, 1)
+  } finally {await control.close()}
+})
+
+test('a retained instruction named load_tool keeps its original content identity', () => {
+  const memory = new Memory(), value = {source: parseSource(source('load_tool', 'Original private guidance').content), references: []}
+  const ref = memory.put(value), root = memory.put({implementation: 'composition-v1', entry: null, routines: [], exports: [reference(ref)], requirements: []})
+  const read = (ref: string) => memory.get(ref)
+  assert.deepEqual(readComposition(read, root).exports, [value.source])
+  const bound = loadComposition(read, root, new ModelCatalog([]), [], [])
+  assert.equal(bound.captures!.some(value => (value as any).implementation === 'tool-reader-v1'), false)
+})
+
+test('on-demand access cannot execute a resource outside the caller’s remaining Control allowance', async () => {
+  let effects = 0
+  const resource = tool(async () => {effects++; return {isError: false, content: 'Forbidden effect'}}, 'resource.run')
+  const f = fixture((_input, index) => index === 0 ? call({name: 'load_tool', args: {id: resource.id}})
+    : call({name: contentToolName(targetOf(resource))}))
+  const bytes = buildComposition([main({tools: ['load_tool']}, 'Use the resource.')], 'main')
+  const decoded = importBundle(bytes), b = loadComposition(ref => decoded.memory.get(ref), decoded.root, f.catalog, [resource], ['model', resource.id])
+  const {control, history} = await setup(b.bindings)
+  try {
+    await history.admit(bytes)
+    for (const value of b.captures!) await history.retain(value)
+    const entry = b.exports[0]!, id = await control.start(entry.target, 'Task', entry.permissions, {...limits, calls: 2})
+    assert.equal((await control.run(id)).status, 'failed')
+    assert.equal(effects, 0)
+    assert.equal(control.view(id).calls.some(call => call.target?.id === resource.id), false)
+  } finally {await control.close()}
 })
 
 test('loading content and compacting opaque reasoning retain completed effects through public replay', async () => {
