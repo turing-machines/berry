@@ -79,15 +79,23 @@ implementations refuse; no aliases, History rewrites or remote renderer loading.
 Desktop builds carry installed catalog resources and prebuilt delivery refuses
 catalog loss. For separate packaging use BERRY_UI_CATALOG_SOURCE pointing at the
 verified predecessor's adapters/json-render/dist. See that adapter's README.
-The frozen task source passes both typechecks, architecture checks, sixty focused
-checks and the chronological browser journey. The original observed show_ui Target
-is reproduced exactly; a Native preparation also publishes after runtime reopening.
-Windows packaging is being qualified. The user confirmed Reset is being repaired
-in another task; do not replace that work with this earlier-base candidate.
+The frozen task source passes both typechecks, the 512-file architecture check,
+sixty focused checks and the chronological browser journey. Windows passes 69
+checks and the packaged UI journey. The actual HostComponents upgrade reproduces
+the original full show_ui Target and publishes again from the retained preparation
+after reopening. Integration passes both typechecks, architecture and 23 tests.
+The first packaged UI attempt stopped before a trial on missing snapshot Git
+metadata; its original failure remains retained. The corrected remaining journey
+passes with one recipient start, one settled notice and zero model calls.
+The user confirmed Reset is being repaired in another task. The isolated candidate
+fe45b82dc66a1a56eb88b874164ce68d7c3052c676ba4a73b350f6104fdc5a82 predates that
+repair: qualify a combined release rather than replacing intervening work with it.
 Existing conversations retain accepted instructions. New assistant instructions
 require an explicitly selected new preparation and a new conversation. Evidence:
-artifacts/agent-workspace-delivery-2026-10-10/capture-*. This task has not changed
-or restarted the user's runtime.
+artifacts/agent-workspace-delivery-2026-10-10/capture-verified.json. The bounded
+shared-host journal contains 949 samples at 70–102 C with baseline/cooldown and
+concurrent workload evidence; this is not isolated heat attribution or sustained
+thermal qualification. This task has not changed or restarted the user's runtime.
 
 Gen UI reference correction (2026-10-10): ReferenceChip belongs to the installed
 json-render catalog. Model spec output and explicit show_ui publication follow
