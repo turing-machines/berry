@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {mkdtemp, mkdir, rm, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {Reset, retainMachineSetup} from '../composition/reset.ts'
+import {Reset} from '../composition/reset.ts'
 import {HostComponents} from '../composition/components.ts'
 import {assemblyConfiguration, openAssembly} from '../composition/assembly.ts'
 import {FileStore} from '../adapters/stores/file.ts'
@@ -47,7 +47,7 @@ function assembly(limits = initialLimits, changed = false) {
 test('actual reset rebuilds the selected machine configuration, including agents and removals, while erasing activity', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-reset-configuration-')), file = join(directory, 'machine.sqlite')
   let host: HostComponents | undefined, opened: Awaited<ReturnType<typeof openAssembly>> | undefined
-  const close = async () => {await host?.close(); await opened?.machine.close(); host = undefined; opened = undefined}
+  const close = async (finalize?: () => Promise<void>) => {await host?.close(); await opened?.machine.close(finalize); host = undefined; opened = undefined}
   t.after(async () => {await close(); await rm(directory, {recursive: true, force: true})})
   const open = async (bytes: Uint8Array) => {
     host = await new HostComponents(undefined, undefined, assemblyConfiguration(bytes)).open()
@@ -86,10 +86,11 @@ export default async (input, tools) => tools.read({key: "project"})`}], 'entry',
   const source = await machine.state!.get('machine.configuration', 'source'), sourceRoot = (source.value as {$ref: string}).$ref
   const sourceBytes = await machine.export(sourceRoot)
   const ceiling = (await new MachinePermissions(machine.state!).read()).permissions
-  await close()
+  const reset = new Reset(directory, async () => {throw Error('Live reset must not reopen discarded History to capture configuration')})
+  reset.request(id, generation)
+  await close(() => reset.capture(machine))
   await mkdir(join(directory, 'workspace')); await writeFile(join(directory, 'workspace', 'erase.txt'), 'Private workspace data')
-  const reset = new Reset(directory, retainMachineSetup)
-  reset.request(id, generation); await reset.complete()
+  await reset.complete()
   assert.equal(reset.pending, false)
 
   // Inspect the erased generation before assembly is allowed to reconstruct any

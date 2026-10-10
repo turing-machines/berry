@@ -14,10 +14,12 @@ export type Reply = Readonly<{ id: number; records?: readonly Readonly<{sequence
 
 if (!parentPort) throw new Error('Storage requires a worker port')
 const port = parentPort
-const store = new SqliteStore(workerData.path as string, {readOnly: workerData.readOnly === true})
+const store = new SqliteStore(workerData.path as string, {readOnly: workerData.readOnly === true, erasing: workerData.erasing === true})
 port.postMessage({ id: 0 } satisfies Reply)
 port.on('message', (request: Request) => {
   try {
+    if (workerData.erasing && !['boundaries', 'reset', 'close'].includes(request.operation))
+      throw new Error('Erasure storage cannot restore or append history')
     if (request.operation === 'boundaries') {
       port.postMessage({id: request.id, boundaries: store.boundaries()} satisfies Reply)
       return

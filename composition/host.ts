@@ -16,6 +16,7 @@ export class Host {
   readonly #listeners = new Map<Pick<Server, 'closed' | 'close'>, Server['close']>()
   readonly #unwatch: () => void
   readonly #settle: (error?: unknown) => void
+  readonly #finalize: (() => Promise<void>) | undefined
   #opening: Promise<string> | undefined
   #running: Promise<void> | undefined
   #ready = false
@@ -23,8 +24,9 @@ export class Host {
   #stopping = false
   #fault: unknown
 
-  constructor(machine: Machine, configuration: AgentConfiguration & ServerConfiguration, clock: Clock, resources: readonly HostChannel[] | (() => readonly HostChannel[]) = [], reset?: () => void) {
+  constructor(machine: Machine, configuration: AgentConfiguration & ServerConfiguration, clock: Clock, resources: readonly HostChannel[] | (() => readonly HostChannel[]) = [], reset?: () => void, finalize?: () => Promise<void>) {
     this.#machine = machine
+    this.#finalize = finalize
     const agents = new Agents(machine, { ...(configuration.entry ? {entry: configuration.entry} : {}), limits: configuration.limits,
       ...(configuration.entrySelection ? {entrySelection: configuration.entrySelection} : {}),
       ...(configuration.startup ? {startup: configuration.startup} : {}),
@@ -107,7 +109,7 @@ export class Host {
       for (const {close} of [...this.#channels.values()].reverse()) {
         try { await close?.() } catch (error) { this.#fault ??= error }
       }
-      try { await this.#machine.close() } catch (error) { this.#fault ??= error }
+      try { await this.#machine.close(this.#finalize) } catch (error) { this.#fault ??= error }
       await this.#running
       this.#settle(this.#fault)
     })()

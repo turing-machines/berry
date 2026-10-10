@@ -327,11 +327,14 @@ export class History {
       previous: reference(this.#hash!), events, values: Object.keys(added).sort().map(reference) }, added)
   }
 
-  close(): Promise<void> {
+  close(finalize?: () => Promise<void>): Promise<void> {
     this.#closing ??= this.#tail.then(async () => {
-      this.#closed = true
-      await Promise.allSettled(this.#reads.values())
-      await this.#store.close()
+      try {await finalize?.()}
+      finally {
+        this.#closed = true
+        await Promise.allSettled(this.#reads.values())
+        await this.#store.close()
+      }
     })
     return this.#closing
   }

@@ -350,7 +350,7 @@ export class Client {
       signal.throwIfAborted()
       await this.connect()
     } catch (error) {
-      if (!lifetime.signal.aborted) this.#publish({ status: 'offline', error: `Reset could not be confirmed. Reconnect to check the machine: ${errorText(error)}` })
+      if (!lifetime.signal.aborted) this.#publish({ status: 'offline', error: `The machine could not finish resetting: ${errorText(error)}` })
     } finally { this.#resetWait = undefined; this.#publish({ resetting: false, resetPhase: undefined }) }
   }
 

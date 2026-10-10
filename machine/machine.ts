@@ -103,7 +103,8 @@ export class Machine {
     const accepted = this.#installed().entry(root, entry)
     return this.start(accepted.target, input, accepted.permissions, limits, requestId, origin)
   }
-  close(): Promise<void> { return this.#control.close() }
+  retainedConfiguration() {return this.#installations?.retainConfiguration() ?? Promise.resolve({entries: [], values: []})}
+  close(finalize?: () => Promise<void>): Promise<void> { return this.#control.close(finalize) }
   #installed(): Installations {
     if (!this.available || !this.#installations) throw new Error('Machine installation is unavailable')
     return this.#installations

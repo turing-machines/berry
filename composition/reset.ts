@@ -1,5 +1,5 @@
-import { existsSync, lstatSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
-import {rm} from 'node:fs/promises'
+import { existsSync, lstatSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import {rm, mkdir, rename, lstat, writeFile} from 'node:fs/promises'
 import { join } from 'node:path'
 import { History } from '../machine/history/history.ts'
 import { FileStore } from '../adapters/stores/file.ts'
@@ -13,13 +13,15 @@ import {ProcessOwners} from '../components/computer/owner.ts'
 import {HostComputerResource} from '../components/computer/host-resource.ts'
 import {Installations} from '../machine/installations.ts'
 import {Bindings} from '../machine/control/bindings.ts'
+import type {Machine} from '../machine/machine.ts'
 
 export type ResetState = Omit<StateWrite, 'version'>
 type RetainedSetup = Readonly<{entries: readonly ResetState[]; values?: readonly Json[]}>
 type Request = {machineId: string; generation: number; retained?: {generation: number; entries: ResetState[]; values: Json[]}}
 
 /** Reset activity and workspace data without undoing the person's machine setup. */
-export async function retainMachineSetup(state: State, history: History): Promise<RetainedSetup> {
+export async function retainMachineSetup(state: State, history: Pick<History, 'value'>,
+  configuration?: () => Promise<RetainedSetup>): Promise<RetainedSetup> {
   const entries = new Map((await retainCloudAccount(state)).map(entry => [encode([entry.namespace, entry.key]), entry]))
   for (const namespace of ['machine.components', 'machine.component-packages', 'machine.permissions',
     'machine.secrets', 'machine.secret-references', credentialImports]) {
@@ -46,8 +48,9 @@ export async function retainMachineSetup(state: State, history: History): Promis
     {namespace: 'machine.configuration', key: 'source', value: source.value})
   // Read the same configuration owner used at ordinary opening, without binding
   // implementations or starting agents. No reset-only agent list is introduced.
-  const installations = await (await Installations.open(history, new Bindings([]), state)).retainConfiguration()
-  return {entries: [...entries.values(), ...installations.entries], values: installations.values}
+  if (!configuration && !(history instanceof History)) throw new Error('Offline configuration capture requires History')
+  const installations = await (configuration ? configuration() : (await Installations.open(history as History, new Bindings([]), state)).retainConfiguration())
+  return {entries: [...entries.values(), ...installations.entries], values: installations.values ?? []}
 }
 
 // Only a dedicated desktop machine directory is owned here. A server's arbitrary
@@ -66,13 +69,34 @@ export class Reset {
       { flag: 'wx', mode: 0o600, flush: true })
   }
 
+  async capture(machine: Machine): Promise<void> {
+    if (!this.pending) return
+    if (!machine.state) throw new Error('Reset requires configured machine State')
+    const file = join(this.#directory, 'reset-pending.json'), request = JSON.parse(readFileSync(file, 'utf8')) as Request
+    if (request.machineId !== machine.id || request.generation !== machine.generation) throw new Error('Reset does not match the closing machine')
+    if (request.retained) return
+    this.#progress('reset-settings')
+    const retained = await retainMachineSetup(machine.state, machine, () => machine.retainedConfiguration())
+    const values = new Map<string, Json>()
+    const visit = async (ref: string) => {
+      if (values.has(ref)) return
+      const value = await machine.value(ref); values.set(ref, value)
+      for (const child of references(value)) await visit(child)
+    }
+    for (const entry of retained.entries) for (const ref of references(entry.value)) await visit(ref)
+    for (const value of retained.values ?? []) await visit(address(value))
+    request.retained = {generation: machine.revision, entries: [...retained.entries], values: [...values.values()]}
+    writeFileSync(file + '.tmp', JSON.stringify(request), {mode: 0o600, flush: true})
+    renameSync(file + '.tmp', file)
+  }
+
   async complete(): Promise<void> {
     if (!this.pending) return
     const file = join(this.#directory, 'reset-pending.json')
     const request = JSON.parse(readFileSync(file, 'utf8')) as Request
     if (typeof request.machineId !== 'string' || !Number.isSafeInteger(request.generation) || request.generation < 0) throw new Error('Invalid pending reset')
     const state = join(this.#directory, 'machine.sqlite')
-    if (!existsSync(state)) throw new Error('Pending reset has no machine history')
+    if (!existsSync(state) && !existsSync(state + '.reset')) throw new Error('Pending reset has no machine history')
     // Capture after shutdown, under the same exclusive writer lock as erasure.
     // The existing reset intent carries only retained State and content, never
     // credential values. A crash cannot separate custody from its configured consumers.
@@ -84,9 +108,9 @@ export class Reset {
     if (request.retained) {
       if (!Number.isSafeInteger(request.retained.generation) || request.retained.generation <= request.generation
         || !Array.isArray(request.retained.entries) || !Array.isArray(request.retained.values)) throw new Error('Invalid retained reset preparation')
-      await History.erase(new FileStore(state), {machineId: request.machineId, generation: request.generation, revision: request.retained.generation}, async () => {
+      await History.erase(new FileStore(state, {erasing: true}), {machineId: request.machineId, generation: request.generation, revision: request.retained.generation}, async () => {
         this.#progress('reset-processes')
-        await this.#cleanup(state)
+        await this.#cleanup(state, request.generation)
         this.#progress('reset-erasing')
       })
     }
@@ -110,7 +134,7 @@ export class Reset {
           renameSync(file + '.tmp', file)
         }
         this.#progress('reset-processes')
-        await this.#cleanup(state)
+        await this.#cleanup(state, request.generation)
         this.#progress('reset-erasing')
         await history.reset(request.generation)
       }
@@ -132,24 +156,47 @@ export class Reset {
         }
       }
     } finally {await history.close()}
+    await mkdir(join(this.#directory, 'workspace'), {recursive: true})
     unlinkSync(file)
+    // Publication and UI readiness do not wait for traversal of discarded files.
+    // Unconfirmed native-owner journals remain private evidence; no stop is
+    // invented, no old program is replayed and no retired data is reopened.
+    const retired = join(this.#directory, 'reset-discard', String(request.generation))
+    void rm(join(retired, 'workspace'), {recursive: true, force: true, maxRetries: 3, retryDelay: 100})
+      .catch(error => writeFile(join(retired, 'cleanup-error.json'), JSON.stringify({phase: 'workspace', code: error?.code ?? 'unknown'}), {mode: 0o600}))
+      .catch(() => {})
   }
 
-  async #cleanup(state: string): Promise<void> {
+  async #cleanup(state: string, generation: number): Promise<void> {
     const workspace = join(this.#directory, 'workspace')
     if (existsSync(workspace) && (lstatSync(workspace).isSymbolicLink() || !lstatSync(workspace).isDirectory()))
       throw new Error('Reset workspace must be an owned directory')
-    await ProcessOwners.erase(state + '.processes')
-    await HostComputerResource.erase(state + '.host-processes')
-    this.#progress('reset-erasing')
-    if (existsSync(workspace)) {
-      const names = readdirSync(workspace)
-      for (let offset = 0; offset < names.length; offset += 4) {
-        const results = await Promise.allSettled(names.slice(offset, offset + 4)
-          .map(name => rm(join(workspace, name), {recursive: true, force: true})))
-        const failure = results.find(result => result.status === 'rejected')
-        if (failure?.status === 'rejected') throw failure.reason
+    const retired = join(this.#directory, 'reset-discard', String(generation))
+    await mkdir(retired, {recursive: true, mode: 0o700})
+    for (const directory of [join(this.#directory, 'reset-discard'), retired]) {
+      const info = await lstat(directory)
+      if (!info.isDirectory() || info.isSymbolicLink()) throw new Error('Reset disposal requires owned directories')
+    }
+    const retire = async (source: string, name: string) => {
+      if (!existsSync(source)) return
+      const info = await lstat(source)
+      if (!info.isDirectory() || info.isSymbolicLink()) throw new Error('Reset cannot retire an unowned directory')
+      const destination = join(retired, name)
+      if (existsSync(destination)) throw new Error('Reset disposal destination already exists')
+      await rename(source, destination)
+    }
+    const failures = []
+    for (const [suffix, erase] of [['.processes', ProcessOwners.erase], ['.host-processes', HostComputerResource.erase]] as const) {
+      try {await erase(state + suffix)}
+      catch (error) {
+        // Reset revokes this generation even if an old external process lost
+        // its owner. Move private evidence out of new admission's namespace.
+        failures.push({owner: suffix, error: error instanceof Error ? error.message : 'Original resource cleanup unconfirmed'})
+        await retire(state + suffix, suffix.slice(1))
       }
     }
+    if (failures.length) await writeFile(join(retired, 'process-cleanup.json'), JSON.stringify({generation, failures}), {mode: 0o600, flush: true})
+    this.#progress('reset-erasing')
+    await retire(workspace, 'workspace')
   }
 }

@@ -222,7 +222,6 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
           </> : <Button label="Reset machine" icon="trash-outline" disabled={state.status !== 'connected'} onPress={() => setConfirmReset(true)} />}
         </View>
         {!!state.error && <Text accessibilityRole="alert" style={{ color: color.danger }}>{state.error}</Text>}
-        {state.status === 'offline' && !!state.error && <Button label="Reconnect" onPress={() => { void client.connect() }} />}
       </View>}
       </Details>
       </>}

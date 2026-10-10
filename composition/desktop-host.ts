@@ -56,7 +56,7 @@ try {
       host = new Host(machine, { entry: assembly.entry, limits: assembly.limits, token, clientOrigin: origin,
         entrySelection: assembly.entrySelection, startup: assembly.startup,
         ...(executionId ? { executionId } : {}) }, new SystemClock(), () => [...installed!.channels(machine), usage],
-      () => reset.request(machine.id, machine.generation))
+      () => reset.request(machine.id, machine.generation), () => reset.capture(machine))
     } catch (error) { await machine.close(); throw error }
     progress('services')
     const url = await host.listen(port)
@@ -70,9 +70,16 @@ try {
       const imports = await installed.channels(machine).find(resource => resource.name === 'secrets')!.read(new AbortController().signal) as {imports: readonly unknown[]}
       process.send!({ type: 'ready', connection, credentialsImported: imports.imports.length === 0 })
     }
-    await host.closed
-    await installed.close()
+    const closed = await Promise.allSettled([host.closed])
+    try {await installed.close()} catch (reason) {closed.push({status: 'rejected', reason})}
+    const failures = closed.flatMap(result => result.status === 'rejected' ? [result.reason] : [])
+    if (failures.length) {
+      if (!reset.pending) throw new AggregateError(failures, 'Machine cleanup is unconfirmed')
+      writeFileSync(join(directory, 'reset-cleanup.json'), JSON.stringify({at: Date.now(),
+        errors: failures.map(error => error instanceof Error ? error.message : 'Resource cleanup unconfirmed')}), {mode: 0o600, flush: true})
+    }
     installed = undefined
+    host = undefined
   } while (!stopping && reset.pending)
 } catch (error) {
   if (process.connected) process.send!({ type: 'failed', message: error instanceof Error ? error.message : 'Local machine failed' })

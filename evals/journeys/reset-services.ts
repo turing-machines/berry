@@ -1,0 +1,99 @@
+import assert from 'node:assert/strict'
+import {readFile, writeFile, mkdir, stat, readdir} from 'node:fs/promises'
+import {join} from 'node:path'
+import {createHash} from 'node:crypto'
+import type {DesktopSession} from '../windows/session.ts'
+import {buildComposition} from '../../native/build.ts'
+import {History} from '../../machine/history/history.ts'
+import {State} from '../../machine/history/state.ts'
+import {FileStore} from '../../adapters/stores/file.ts'
+import {address, type Json} from '../../machine/memory/value.ts'
+import type {Service} from '../../machine/services.ts'
+
+export default async function run(session: DesktopSession) {
+  await session.connectLocal()
+  const {signal, expect} = session
+  const grants = ['start_service']
+  const source = `---\nname: reset_service\ndescription: Finite reset cleanup witness.\nlanguage: javascript\ninput: {type: object}\noutput: {type: object}\ntools: [start_service]\n---\nexport default (input, tools) => tools.start_service(input)`
+  const root = (await session.api.prepare(await session.api.admit(buildComposition([{path: 'reset_service.md', content: source}], 'reset_service', [], grants), signal), grants, signal)).root
+  const execution = await session.api.invoke(root, 'reset_service', 'reset-service-1', signal,
+    {name: 'Finite reset witness', command: process.execPath, args: ['-e', 'setTimeout(()=>console.log("completed once"),250)'], restore: false})
+  const completed = await session.wait(() => session.api.inspect(execution, signal), item => item.outcome !== null)
+  assert.equal(completed.outcome!.status, 'completed')
+  const service = completed.outcome!.content as unknown as Service
+  const services = async () => (await session.api.resource('services', signal) as {items: Service[]}).items
+  await session.wait(services, items => items.find(item => item.id === service.id)?.status === 'completed')
+  await session.evidence.save('before-fault.bundle', Buffer.concat(await Array.fromAsync(session.api.export(undefined, signal))), 'application/json')
+  const machine = join(session.profile, 'machine'), store = join(machine, 'machine.sqlite')
+  const owner = join(store + '.processes', address(service.id).slice(7)), journalPath = join(owner, 'journal.json')
+  const original = JSON.parse(await readFile(journalPath, 'utf8'))
+  assert.equal(original.finished, true); assert.equal(original.observation.state, 'exited')
+  await session.wait(async () => {
+    try {await fetch(`http://127.0.0.1:${original.port}/`, {signal: AbortSignal.timeout(500)}); return false}
+    catch {return true}
+  }, Boolean)
+  await session.close()
+  // Controlled lost-terminal-receipt fault in this disposable profile only.
+  // The actual process has exited and its endpoint has retired; no live work
+  // is killed, no unknown operation is replayed and no user profile is touched.
+  const history = await History.open(new FileStore(store), () => assert.fail('Existing identity required'))
+  try {
+    const state = new State(history), saved = await state.get('machine.services', 'entries')
+    const entries = (saved.value as unknown as Service[]).map(item => item.id === service.id
+      ? {...item, status: 'running', desired: 'running'} : item)
+    await state.set('machine.services', 'entries', saved.version, entries as unknown as Json)
+  } finally {await history.close()}
+  const uncertain = {...original, finished: false, observation: {...original.observation, state: 'running', exitCode: null}}
+  await writeFile(journalPath, JSON.stringify(uncertain))
+  await session.evidence.json('fault', {service: service.id, kind: 'lost-terminal-receipt', physicallyExited: true,
+    originalDigest: createHash('sha256').update(JSON.stringify(original)).digest('hex')})
+  await session.launch(undefined, {credentials: false}); await session.attachLocal(false)
+  await session.wait(services, items => items.find(item => item.id === service.id)?.status === 'unknown')
+  await expect(session.page.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable()
+  await session.page.getByRole('textbox', {name: 'Message', exact: true}).fill('Draft that Reset must erase')
+  const before = await session.api.info(signal), account = await session.api.resource('account', signal)
+  const configuration = await session.api.resource('components', signal), secrets = await session.api.resource('secrets', signal)
+  const counts = () => ({signins: session.account.state.signins, logouts: session.account.state.logouts, rotations: session.account.state.rotations})
+  const auth = counts()
+  await mkdir(join(machine, 'workspace', 'discard'), {recursive: true})
+  await writeFile(join(machine, 'workspace', 'discard', 'private.txt'), 'private reset witness')
+  await session.evidence.save('before-reset.bundle', Buffer.concat(await Array.fromAsync(session.api.export(undefined, signal))), 'application/json')
+  const durations: number[] = []
+  for (let round = 0; round < 2; round++) {
+    const generation = (await session.api.info(signal)).generation
+    await session.page.getByRole('button', {name: 'Account menu', exact: true}).click()
+    await session.page.getByRole('button', {name: 'Settings', exact: true}).click()
+    await session.page.getByRole('button', {name: 'General', exact: true}).click()
+    await session.page.getByRole('button', {name: 'Advanced settings', exact: true}).click()
+    await session.page.getByRole('button', {name: 'Reset machine', exact: true}).click()
+    const started = Date.now()
+    await session.page.getByRole('button', {name: 'Erase and restart', exact: true}).click()
+    await session.wait(async () => {try {return (await session.api.info(signal)).generation} catch {return generation}}, value => value > generation)
+    await expect(session.page.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable()
+    await expect(session.page.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('')
+    await expect(session.page.getByRole('button', {name: 'Reconnect', exact: true})).toHaveCount(0)
+    await expect(session.page.getByText('Berry couldn’t open', {exact: true})).toHaveCount(0)
+    durations.push(Date.now() - started)
+    const after = await session.api.info(signal)
+    assert.equal(after.machineId, before.machineId); assert.notEqual(after.home!.instanceId, before.home!.instanceId)
+    assert.equal((await services()).length, 0)
+    assert.deepEqual(counts(), auth)
+    const held = await session.api.resource('account', signal) as Record<string, unknown>, prior = account as typeof held
+    for (const key of ['accountId', 'enrollmentId', 'revision', 'phase']) assert.deepEqual(held[key], prior[key])
+    assert.deepEqual(await session.api.resource('components', signal), configuration)
+    assert.deepEqual(await session.api.resource('secrets', signal), secrets)
+    assert.deepEqual(await readdir(join(machine, 'workspace')), [])
+  }
+  const retired = join(machine, 'reset-discard', String(before.generation), 'processes', address(service.id).slice(7), 'journal.json')
+  assert.deepEqual(JSON.parse(await readFile(retired, 'utf8')), uncertain)
+  const cleanup = JSON.parse(await readFile(join(machine, 'reset-cleanup.json'), 'utf8'))
+  assert.ok(cleanup.errors.includes('Service cleanup is unconfirmed'), 'The original failing close path must actually be exercised')
+  await assert.rejects(stat(join(machine, 'reset-pending.json')), {code: 'ENOENT'})
+  const home = (await session.api.info(signal)).home!.instanceId
+  await session.close(); await session.launch(undefined, {credentials: false}); await session.attachLocal(false)
+  await expect(session.page.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable()
+  assert.equal((await session.api.info(signal)).home!.instanceId, home); assert.deepEqual(counts(), auth)
+  await session.evidence.save('fresh-home.png', await session.page.screenshot(), 'image/png')
+  await session.evidence.json('result', {durations, failedServiceCloseExercised: true, accountRetained: true, configurationRetained: true,
+    automaticHome: true, draftErased: true, workspaceErased: true, evidenceRetained: true, repeatedReset: true, restarted: true})
+}
