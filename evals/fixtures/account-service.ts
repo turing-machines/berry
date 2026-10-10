@@ -10,7 +10,7 @@ export async function accountService(options: {models?: readonly ModelProfile[];
   const accountId = randomUUID(), subject = randomUUID(), email = 'person@example.invalid'
   const mail = new MailDirectoryPeer(accountId)
   const state = {name: '', password: '', registered: false, verified: false, session: '', key: '', enrollment: null as Record<string, unknown> | null,
-    verification: '', reset: '', dropLogout: false, unavailable: '', sessionExpiresAt: new Date(Date.now() + 86400000).toISOString(),
+    verification: '', reset: '', dropLogout: false, unavailable: '', refuseMachine: false, sessionExpiresAt: new Date(Date.now() + 86400000).toISOString(),
     signups: 0, signins: 0, logouts: 0, rotations: 0, hosted: 0, errors: [] as string[],
     modelDiscoveries: 0, relayDiscoveries: 0, relayIssuances: 0}
   const server = createServer((request, response) => {void (async () => {
@@ -50,7 +50,7 @@ export async function accountService(options: {models?: readonly ModelProfile[];
       reply({success: true}); return
     }
     if (url.pathname === '/api/auth/get-session') {reply(session() ? {session: {expiresAt: state.sessionExpiresAt}, user: user()} : null); return}
-    if (url.pathname === '/api/device') {reply(device() ? state.enrollment : {}, device() ? 200 : 401); return}
+    if (url.pathname === '/api/device') {const accepted = device() && !state.refuseMachine; reply(accepted ? state.enrollment : {}, accepted ? 200 : 401); return}
     if (url.pathname === '/api/device/models') {
       if (!device()) {reply({}, 401); return}
       state.modelDiscoveries++

@@ -124,6 +124,21 @@ input, reported customer tokens and the unresolved supplier monetary reserve
 are separate evidence. A passing headless trial does not establish physical
 acoustics, an independent WAN route, production prices or invoice reconciliation.
 
+## Complete desktop Reset cycle
+
+`reset-cycle` exercises the packaged Windows client through email sign-in, a real
+Home reply, Reset, another reply, closing and reopening the same profile without
+environment credentials, and a third reply. An explicit sign-out and sign-in then
+must restore that conversation and the same machine enrollment. Reset must retain
+the human session, component selections, permissions and Secrets references while
+erasing the old conversation. Supply `OPENROUTER_API_KEY` through the runner's
+credential channel, never scenario input. `{"localDevelopment": true}` selects the
+local Dev Cloud preset and creates a separate random test account; otherwise the
+journey uses the controlled account fixture. Neither option uses the user's Berry
+profile. Original pre-reset and final History, Usage and screenshots are retained.
+`cloud-account` separately tests Cloud interruption, refused machine credentials,
+human session revocation, password reset and preservation of other machines.
+
 ## Account mail reliability
 
 `evals/scenarios/cloud-mail-agent.ts` uses the private Cloud repository's

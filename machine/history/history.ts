@@ -55,7 +55,7 @@ export class History {
     return history
   }
 
-  static async erase(store: ResetStore, expected: Readonly<{machineId: string; generation: number}>, cleanup: () => void | Promise<void>): Promise<void> {
+  static async erase(store: ResetStore, expected: Readonly<{machineId: string; generation: number; revision?: number}>, cleanup: () => void | Promise<void>): Promise<void> {
     try {
       const boundaries = await store.boundaries()
       if (boundaries.length < 1 || boundaries.length > 2) throw new Error('Pending reset has no machine history')
@@ -77,6 +77,8 @@ export class History {
         || !Number.isSafeInteger(last.sequence + 1)) throw new Error('Pending reset does not match this machine')
       // A lost acknowledgement must never erase work from the new generation.
       if (first.sequence > expected.generation) return
+      if (expected.revision !== undefined && expected.revision !== last.sequence + 1)
+        throw new Error('History changed after reset preparation')
       await cleanup()
       const commit: Commit = {version: 1, machineId: first.machineId, sequence: last.sequence + 1,
         previous: null, events: [], values: []}

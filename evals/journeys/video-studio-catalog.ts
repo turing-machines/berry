@@ -4,6 +4,9 @@ import {allAgents, settings} from '../../tests/fixtures/client-navigation.ts'
 import {videoStudioConnections} from '../../scripts/video-studio-package.ts'
 import type {ComponentSnapshot} from '../../machine/components.ts'
 import type {SecretsSnapshot} from '../../machine/secrets.ts'
+import {join} from 'node:path'
+import {pathToFileURL} from 'node:url'
+import {readFile} from 'node:fs/promises'
 
 export default async function run(session: DesktopSession) {
   let page = session.page
@@ -43,7 +46,7 @@ export default async function run(session: DesktopSession) {
   await api.resource('components', signal, {id: router.id, version: router.version,
     selection: {package: router.selection!.package.id, revision: router.selection!.package.revision, enabled: true, configuration: {secret: 'reset-evaluation'}}})
   for (const [id, selection] of [
-    ['files', {package: 'files', revision: '1', enabled: true}],
+    ['files', {package: 'files', revision: components.packages.find(item => item.id === 'files')!.revision, enabled: true}],
     ['gemini-media', {package: 'gemini-media', revision: components.packages.find(item => item.id === 'gemini-media')!.revision, enabled: true, configuration: {secret: 'reset-evaluation'}}],
     ['ffmpeg', {package: 'ffmpeg', revision: components.packages.find(item => item.id === 'ffmpeg')!.revision, enabled: true, dependencies: {computer: 'computer'}, configuration: {ffmpeg: process.execPath, ffprobe: process.execPath}}],
   ] as const) await api.resource('components', signal, {id, version: components.selections.find(item => item.id === id)?.version ?? 0, selection})
@@ -73,9 +76,24 @@ export default async function run(session: DesktopSession) {
   const before = await api.info(signal)
   const usageBefore = await api.resource('usage', signal) as {completed: number; unknown: number; outstanding: number}
   assert.equal(usageBefore.completed, 0); assert.equal(usageBefore.unknown, 0)
+  // Reproduce a process whose backend/connection has been lost: Reset receives
+  // only the original owner's private journal, never this evaluator's handle.
+  // Use the candidate's own native implementation and this disposable profile.
+  const runtime = await session.app.evaluate(() => (process as NodeJS.Process & {resourcesPath: string}).resourcesPath)
+  const {LocalComputerResource} = await import(pathToFileURL(join(runtime, 'runtime/host/components/computer/resource.ts')).href)
+  const {SystemClock} = await import(pathToFileURL(join(runtime, 'runtime/host/adapters/clock/system.ts')).href)
+  const marker = join(session.profile, 'reset-process-starts')
+  const environment = Object.fromEntries(['SystemRoot', 'TEMP', 'TMP', 'PATH'].flatMap(name => process.env[name] ? [[name, process.env[name]!]] : []))
+  const computer = new LocalComputerResource('reset-fixture', environment, new SystemClock(), undefined, undefined,
+    join(session.profile, 'machine/machine.sqlite.processes'))
+  const original = await computer.own('reset-fixture', {command: process.execPath, cwd: session.workspace, timeout: 120000, bytes: 4096,
+    args: ['-e', 'require("node:fs").appendFileSync(process.argv[1],"once\\n");setInterval(()=>{},1000)', marker]})
+  try {
+  await session.wait(() => readFile(marker, 'utf8').catch(() => ''), value => value === 'once\n')
   await settings(page)
   await page.getByRole('button', {name: 'Advanced settings', exact: true}).click()
   await page.getByRole('button', {name: 'Reset machine', exact: true}).click()
+  const resetStarted = Date.now()
   await page.getByRole('button', {name: 'Erase and restart', exact: true}).click()
   await session.wait(async () => {
     try {return (await api.info(signal)).generation} catch {return before.generation}
@@ -84,6 +102,11 @@ export default async function run(session: DesktopSession) {
   // Reset publishes the new generation before the reopened host and Home have
   // finished attaching. Wait for editable Home before navigating away from it.
   await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable()
+  const resetReadyMs = Date.now() - resetStarted
+  await original.done
+  assert.equal(original.cleanupFailure, undefined)
+  assert.equal((await original.read()).state, 'exited')
+  assert.equal(await readFile(marker, 'utf8'), 'once\n', 'Reset must stop the original process without launching it again')
   const after = await api.info(signal)
   const configurationAfter = await api.resource('configuration', signal) as {configuration: unknown}
   assert.deepEqual(configurationAfter.configuration, configurationBefore.configuration)
@@ -104,6 +127,7 @@ export default async function run(session: DesktopSession) {
   assert.equal(usageAfter.completed, 0); assert.equal(usageAfter.unknown, 0); assert.equal(usageAfter.outstanding, 0)
   assert.equal(first.root, second.root)
   await session.evidence.json('result', {before: first.root, after: second.root, reset: after.generation > before.generation,
-    sameMachine: before.machineId === after.machineId, noGeneration: true, requirements: second.requirements,
+    sameMachine: before.machineId === after.machineId, noGeneration: true, requirements: second.requirements, resetReadyMs, originalProcessStopped: true,
     configurationExact: true, agentAvailable: true, conversationEditable: true, removedAgentAbsent: true, oldWorkErased: true})
+  } finally {await original.stop().catch(() => {}); await original.done.catch(() => {})}
 }

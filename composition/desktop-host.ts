@@ -37,7 +37,7 @@ try {
   const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP', 'PATHEXT', 'LANG', 'LC_ALL'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : []))
   environment.PATH = dirname(process.execPath) + delimiter + (environment.PATH ?? '')
   const token = randomBytes(32).toString('hex')
-  const reset = new Reset(directory, retainMachineSetup)
+  const reset = new Reset(directory, retainMachineSetup, progress)
   let port = Number(process.env.BERRY_SERVER_PORT ?? '17890')
   do {
     await reset.complete()

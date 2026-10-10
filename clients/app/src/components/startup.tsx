@@ -5,7 +5,12 @@ import { useTheme } from '../theme.tsx'
 import { Button } from './button.tsx'
 import icon from '../../assets/icon.png'
 
-const phases: Readonly<Record<string, string>> = {
+export const startupPhases: Readonly<Record<string, string>> = {
+  'reset-history': 'Checking saved history',
+  'reset-settings': 'Keeping your settings and connections',
+  'reset-processes': 'Stopping running processes',
+  'reset-erasing': 'Clearing machine history and files',
+  'reset-restoring': 'Restoring your settings',
   connecting: 'Connecting',
   launching: 'Getting ready',
   components: 'Preparing your tools',
@@ -28,7 +33,7 @@ export function Startup({ state, error, retry, remote }: {
   }, [error])
   useEffect(() => setDetails(false), [error])
   const elapsed = Math.max(0, Math.floor((now - (state?.startedAt ?? now)) / 1000))
-  const label = state?.status === 'Running' ? 'Opening Home' : phases[state?.phase ?? 'connecting'] ?? 'Getting ready'
+  const label = state?.status === 'Running' ? 'Opening Home' : startupPhases[state?.phase ?? 'connecting'] ?? 'Getting ready'
   return <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32 }}>
     <View style={{ width: '100%', maxWidth: 420, alignItems: 'center', gap: 24 }}>
       <Image source={icon} accessibilityLabel="Berry" style={{ width: 88, height: 88, borderRadius: 22 }} />

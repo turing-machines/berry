@@ -258,6 +258,9 @@ export default async function run(session: DesktopSession) {
   await settings(page)
   await page.getByRole('button', {name: 'Advanced settings', exact: true}).click()
   await page.getByRole('button', {name: 'Reset machine', exact: true}).click()
+  // Restart revalidates the account and refreshes machine access separately.
+  // A refused machine credential must never become a request to sign in again.
+  service.state.refuseMachine = true
   await page.getByRole('button', {name: 'Erase and restart', exact: true}).click()
   await expect.poll(async () => {
     try {return (await session.api.info(session.signal)).generation}
@@ -276,6 +279,12 @@ export default async function run(session: DesktopSession) {
   assert.deepEqual(secretsAfterReset.imports, secretsBeforeReset.imports)
   await expect.poll(() => page.evaluate(() => Object.values(localStorage).some(value => value.includes('Retained account gate draft')))).toBe(false)
   await expect(page.getByTestId('account-entry')).toHaveCount(0)
+  const refusedMachine = await session.api.resource('account', session.signal, {action: 'refresh'}) as {phase: string; access: unknown}
+  assert.equal(refusedMachine.phase, 'pending'); assert.ok(refusedMachine.access)
+  await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable()
+  await expect(page.getByTestId('account-gate')).toHaveCount(0)
+  service.state.refuseMachine = false
+  await session.api.resource('account', session.signal, {action: 'refresh'})
   const afterReset = await read()
   assert.equal(afterReset.accountId, accountBeforeReset.accountId)
   assert.equal(afterReset.machineId, accountBeforeReset.machineId)
@@ -291,7 +300,7 @@ export default async function run(session: DesktopSession) {
     verification: true, signIn: true, profile: true, uncertainLogout: true, repeatLogin: true, reset: true,
     retained: true, noHostedAllocation: true, socialUnavailable: true, loginRequired: true, noProtectedFetch: true,
     independentWindow: true, deepLinkLocked: true, logoutHides: true, revokedSession: true, draftRetained: true,
-    serverSelection: true, devCloudPreset: true, originIsolation: true, returnToServer: true, developerSettings: true,
+    serverSelection: true, devCloudPreset: true, originIsolation: true, returnToServer: true, developerSettings: true, machineRefusalKeepsSignIn: true,
     machineResetKeepsAccount: true, machineResetKeepsSession: true, machineResetKeepsEnrollment: true,
     machineResetKeepsConnections: true, homeReadyWithoutEnvironment: true, temporaryCloudLoss: true, automaticSessionRecovery: true,
     compactHeader: true, contextualMenu: true, menuKeyboard: true, narrowMenu: true, clientTransportLoss: true, service: 'controlled-http-fixture'})

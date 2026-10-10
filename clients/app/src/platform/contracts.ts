@@ -6,7 +6,7 @@ import type {Part, RetainedPart} from '../../../../machine/ports/content.ts'
 export type PickedFile = Readonly<{file: Blob; filename: string; release?(): void}>
 export type MediaSource = Readonly<{part: Exclude<Part, {text: string} | RetainedPart>; release(): void}>
 
-export type Startup = Readonly<{status: string; phase: string; startedAt?: number}>
+export type Startup = Readonly<{status: string; phase: string; startedAt?: number; error?: string}>
 export type Presentation = Readonly<{
   viewId: string
   dedicated: boolean

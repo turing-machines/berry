@@ -88,8 +88,8 @@ export class HostComputerResource extends ProcessResource {
       return route
     }))
     for (const route of routes) {
-      const signal = AbortSignal.timeout(20000), bridge = await openHost(route.endpoint, signal)
-      try {await bridge.request({action: 'erase', scope: route.scope, directory: route.directory}, signal)}
+      const signal = AbortSignal.timeout(45000), bridge = await openHost(route.endpoint, signal)
+      try {await bridge.request({action: 'erase', scope: route.scope, directory: route.directory}, signal, 40000)}
       finally {await bridge.close()}
     }
     await rm(directory, {recursive: true})

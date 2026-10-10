@@ -803,6 +803,30 @@ test('client access requires a current verified human session after every restar
   assert.ok(!JSON.stringify(revoked).includes(f.state.active))
 })
 
+test('machine credential refusal after reopening does not expire the human session or replace its custody', async t => {
+  const f = await fixture(t)
+  await f.login()
+  const before = await f.store.read('BERRY_CLOUD'), session = f.state.active, enrollment = f.state.enrollment!.id
+  await f.reopen()
+  // The directory no longer accepts this machine key; the person's sign-in
+  // remains valid. A reset/restart must not turn this into a login screen.
+  f.state.machineKey = 'different-machine-key'
+  const result = await f.send({action: 'refresh'})
+  assert.equal(result.phase, 'pending'); assert.ok(result.access)
+  assert.match(result.message, /account is signed in/)
+  assert.deepEqual(await f.store.read('BERRY_CLOUD'), before)
+  assert.equal(f.state.active, session); assert.equal(f.state.logouts, 0)
+  assert.equal((await f.read()).phase, 'pending'); assert.ok((await f.read()).access)
+  const restored = await f.send({action: 'resume'})
+  assert.equal(restored.phase, 'connected'); assert.ok(restored.access)
+  assert.equal(restored.enrollmentId, enrollment); assert.equal(f.state.active, session)
+  assert.equal(f.state.logouts, 0)
+  // A real revocation of the human session still closes access immediately.
+  f.state.expires = true
+  const expired = await f.send({action: 'session'})
+  assert.equal(expired.phase, 'expired'); assert.equal(expired.access, null)
+})
+
 test('session revalidation observes revocation and the actual expiration bounds client access', async t => {
   const f = await fixture(t)
   await f.login()

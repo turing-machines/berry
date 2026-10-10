@@ -11,6 +11,7 @@ export type Snapshot = Readonly<{
   generation?: number
   resettable?: boolean
   resetting?: boolean
+  resetPhase?: string | undefined
   resources?: readonly string[]
   agents?: readonly Agent[]
   pending?: readonly PendingInstallation[]
@@ -58,6 +59,7 @@ export class Client {
   #selected: string | undefined
   #conversation: Conversation | undefined
   #unsubscribe: (() => void) | undefined
+  #resetWait: AbortController | undefined
 
   constructor(api: Api, storage: Storage, identity: () => string, viewId = 'main', initial?: Destination) {
     if (!/^[A-Za-z0-9._:-]{1,128}$/.test(viewId)) throw new Error('Invalid view identity')
@@ -66,6 +68,11 @@ export class Client {
     this.#expected = this.#destination
   }
   get conversation(): Conversation | undefined {return this.#conversation}
+  observeHost(state: {status: string; phase: string; error?: string}): void {
+    if (!this.#snapshot.resetting) return
+    if (state.status === 'Failed') this.#resetWait?.abort(new Error(state.error ?? 'Local machine stopped during reset'))
+    else this.#publish({resetPhase: state.phase})
+  }
   snapshot = (): Snapshot => this.#snapshot
   subscribe = (listener: () => void): (() => void) => {this.#listeners.add(listener); return () => {this.#listeners.delete(listener)}}
   #publish(change: Partial<Snapshot>): void {
@@ -313,8 +320,9 @@ export class Client {
     if (!resettable || resetting || generation === undefined) return
     this.#lifetime.abort()
     const lifetime = this.#lifetime = new AbortController()
-    const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(60_000)])
-    this.#publish({ status: 'connecting', resetting: true, error: undefined })
+    const waiting = this.#resetWait = new AbortController()
+    const signal = AbortSignal.any([lifetime.signal, waiting.signal, AbortSignal.timeout(60_000)])
+    this.#publish({ status: 'connecting', resetting: true, resetPhase: undefined, error: undefined })
     try {
       await this.#detach()
       try { await this.#api.reset(generation, signal) }
@@ -343,7 +351,7 @@ export class Client {
       await this.connect()
     } catch (error) {
       if (!lifetime.signal.aborted) this.#publish({ status: 'offline', error: `Reset could not be confirmed. Reconnect to check the machine: ${errorText(error)}` })
-    } finally { this.#publish({ resetting: false }) }
+    } finally { this.#resetWait = undefined; this.#publish({ resetting: false, resetPhase: undefined }) }
   }
 
   refresh(): void {

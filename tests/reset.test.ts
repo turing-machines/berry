@@ -214,6 +214,23 @@ test('reset preserves uncertain process journals and erases only confirmed compl
   assert.equal(readdirSync(directory).includes('machine.sqlite.processes'), false)
 })
 
+test('prepared reset refuses an advanced original head before cleanup without scanning old payloads', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'berry-reset-head-')), file = join(directory, 'machine.sqlite')
+  t.after(() => rmSync(directory, {recursive: true, force: true}))
+  const history = await History.open(new FileStore(file), () => 'head-reset')
+  t.after(() => history.close())
+  const prepared = history.revision
+  await history.commit(history.revision, [{type: 'fixture'}], ['new activity'])
+  await history.close()
+  mkdirSync(join(directory, 'workspace')); writeFileSync(join(directory, 'workspace', 'keep'), 'untouched')
+  writeFileSync(join(directory, 'reset-pending.json'), JSON.stringify({machineId: 'head-reset', generation: 0,
+    retained: {generation: prepared, entries: [], values: []}}))
+  t.mock.method(FileStore.prototype, 'read', () => {throw new Error('Old payloads must not be read during prepared erasure')})
+  await assert.rejects(new Reset(directory).complete(), /History changed after reset preparation/)
+  assert.equal(readFileSync(join(directory, 'workspace', 'keep'), 'utf8'), 'untouched')
+  assert.ok(new Reset(directory).pending)
+})
+
 test('reset retains identity, deletes values and files, and never reuses execution or revision identities', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'berry-reset-'))
   t.after(() => rmSync(directory, { recursive: true, force: true }))
@@ -324,4 +341,25 @@ test('client reconciles a lost reset acknowledgement, clears its draft, and reje
   await client.conversation!.edit({ text: 'new draft', attachments: [] })
   await client.connect()
   assert.equal(client.conversation!.snapshot().draft.text, 'new draft')
+
+  // The desktop still observes its backend after initial readiness. A terminal
+  // reset failure must end waiting immediately, without a second destructive
+  // request or clearing the draft before a new generation is confirmed.
+  const failedClient = new Client(new Api({url: address, token}, async (input, init) => {
+    if (String(input).endsWith('/reset')) {
+      posts++
+      queueMicrotask(() => failedClient.observeHost({status: 'Failed', phase: 'reset-processes', error: 'Original process cleanup was refused'}))
+      return new Response(JSON.stringify({resetting: true}), {status: 202})
+    }
+    return fetch(input, init)
+  }), {read: async key => values.get(key) ?? null, write: async (key, value) => {values.set(key, value)}}, () => 'input')
+  t.after(() => failedClient.close())
+  await failedClient.connect()
+  const started = Date.now()
+  await failedClient.reset()
+  assert.ok(Date.now() - started < 3000, 'Known host failure must not wait for the 60-second reconciliation timeout')
+  assert.match(failedClient.snapshot().error!, /Original process cleanup was refused/)
+  assert.equal(failedClient.snapshot().resetting, false)
+  assert.equal(posts, 2, 'Exactly one submission per explicit reset')
+  assert.ok([...values.values()].some(value => value.includes('new draft')), 'Unconfirmed reset preserves the draft')
 })

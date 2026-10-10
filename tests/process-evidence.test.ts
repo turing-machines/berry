@@ -14,11 +14,57 @@ import {SystemClock} from '../adapters/clock/system.ts'
 import {address} from '../machine/memory/value.ts'
 
 import {TestClock} from './helpers.ts'
+import {LocalComputerResource} from '../components/computer/resource.ts'
 
 const token='a'.repeat(64),version='accepted-version'
 const identity=(cwd:string)=>({token,version,context:{cwd,deadline:1000}})
 const observation={stdout:'retained output',stderr:'',cursor:1,more:false,state:'exited',exitCode:0,signal:null,timedOut:false,truncated:false}
 const journal=()=>({token,version,finished:true,offset:0,pages:[{after:0,value:observation}],observation})
+
+test('reset stops an original durable process left by another backend without relaunching it', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-reset-live-owner-')), owners = join(root, 'owners')
+  const environment = Object.fromEntries(['SystemRoot', 'TEMP', 'TMP', 'PATH'].flatMap(name => process.env[name] ? [[name, process.env[name]!]] : []))
+  const computer = new LocalComputerResource('computer', environment, new SystemClock(), undefined, undefined, owners)
+  const handle = await computer.own('original', {command: process.execPath,
+    args: ['-e', "require('fs').appendFileSync('starts', 'once\\n');setInterval(()=>{},1000)"], cwd: root, timeout: 15000, bytes: 4096})
+  t.after(async () => {await handle.stop().catch(() => {}); await handle.done.catch(() => {}); await rm(root, {recursive: true, force: true})})
+  for (let attempt = 0; ; attempt++) {
+    try {assert.equal(await readFile(join(root, 'starts'), 'utf8'), 'once\n'); break}
+    catch {assert.ok(attempt < 100); await delay(20)}
+  }
+  // No original runtime handle is handed to Reset. Only its private persisted
+  // identity can authorize recovery; an ordinary backend restart loses handles.
+  await ProcessOwners.erase(owners)
+  assert.equal(await readFile(join(root, 'starts'), 'utf8'), 'once\n')
+  await assert.rejects(readdir(owners), {code: 'ENOENT'})
+  await handle.done
+})
+
+test('reset joins independent original stops and preserves all evidence on a refused cleanup', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-reset-owner-stop-'))
+  let stops = 0, release!: () => void
+  const both = new Promise<void>(resolve => {release = resolve})
+  const server = createServer((request, response) => {void (async () => {
+    assert.equal(request.headers.authorization, 'Bearer ' + token)
+    const input = JSON.parse(Buffer.concat(await Array.fromAsync(request)).toString())
+    response.setHeader('x-berry-owner', token)
+    if (input.action === 'stop') {
+      if (++stops === 2) release()
+      await both
+      response.writeHead(503); response.end(JSON.stringify({error: 'controlled cleanup refusal'}))
+    } else response.end(JSON.stringify({value: {...journal(), finished: false, observation: {...observation, state: 'running'}}}))
+  })().catch(error => response.destroy(error))})
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(async () => {release(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); await rm(root, {recursive: true, force: true})})
+  for (const name of ['a', 'b']) {
+    const directory = join(root, name.repeat(64)); await mkdir(directory, {mode: 0o700})
+    await writeFile(join(directory, 'owner.json'), JSON.stringify({...identity(root), port: (server.address() as {port: number}).port}))
+    await writeFile(join(directory, 'journal.json'), JSON.stringify({...journal(), finished: false, observation: {...observation, state: 'running'}}))
+  }
+  await assert.rejects(ProcessOwners.erase(root), /unconfirmed process owner/)
+  assert.equal(stops, 2)
+  assert.equal((await readdir(root)).length, 2, 'Failure must retain every original journal')
+})
 
 test('process stop allows the original bounded cleanup to finish beyond the observation timeout', async t => {
   const root = await mkdtemp(join(tmpdir(), 'berry-owner-slow-stop-'))
@@ -97,7 +143,8 @@ test('process evidence refuses a symlink substituted after metadata inspection',
 })
 
 for(const fault of ['version','token','missing','shape','unfinished','unknown','cleanup','oversized','record-symlink','directory-symlink','unknown-field','invalid-page','invalid-identity','pending-start'])
-test(`reset preserves process evidence and workspace when termination cannot be established: ${fault}`,async t=>{
+test(`reset preserves process evidence and workspace when termination cannot be established: ${fault}`,
+  {skip: process.platform === 'win32' && fault === 'record-symlink' ? 'File symlinks require Windows privilege; directory junctions are checked separately' : false},async t=>{
   const directory=await mkdtemp(join(tmpdir(),'berry-process-evidence-')),state=join(directory,'machine.sqlite')
   t.after(()=>rm(directory,{recursive:true,force:true}))
   const history=await History.open(new FileStore(state),()=> 'evidence-machine')
@@ -116,7 +163,7 @@ test(`reset preserves process evidence and workspace when termination cannot be 
   if(fault==='missing')await unlink(record)
   if(fault==='oversized')await writeFile(record,' '.repeat(8*1024*1024+1))
   if(fault==='record-symlink'){const external=join(directory,'external');await writeFile(external,JSON.stringify(journal()));await unlink(record);await symlink(external,record)}
-  if(fault==='directory-symlink'){await rm(root,{recursive:true});const external=join(directory,'external');await mkdir(external);await writeFile(join(external,'owner.json'),JSON.stringify(identity(directory)));await writeFile(join(external,'journal.json'),JSON.stringify(journal()));await symlink(external,root,'dir')}
+  if(fault==='directory-symlink'){await rm(root,{recursive:true});const external=join(directory,'external');await mkdir(external);await writeFile(join(external,'owner.json'),JSON.stringify(identity(directory)));await writeFile(join(external,'journal.json'),JSON.stringify(journal()));await symlink(external,root,process.platform === 'win32' ? 'junction' : 'dir')}
   const reset=new Reset(directory);reset.request('evidence-machine',0)
   await assert.rejects(reset.complete())
   assert.equal(reset.pending,true)

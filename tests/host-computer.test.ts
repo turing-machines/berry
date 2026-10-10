@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtemp, mkdir, readFile, rm} from 'node:fs/promises'
+import {mkdtemp, mkdir, readFile, readdir, rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
@@ -62,7 +62,9 @@ test('host transport loss preserves one original process and attach confirms sto
   }
   assert.equal(await readFile(marker, 'utf8'), 'one\n')
   await first.close()
-  await assert.rejects(ProcessOwners.erase(owners), /unconfirmed/)
+  const [entry] = await readdir(owners)
+  assert.equal(JSON.parse(await readFile(join(owners, entry!, 'journal.json'), 'utf8')).finished, false,
+    'Losing a transport alone must preserve the original live process; explicit Reset now stops it')
   const restored = open()
   assert.deepEqual(await restored.request(configure, signal()), configuration)
   await restored.request({action: 'attach', call: 'original'}, signal())

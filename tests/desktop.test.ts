@@ -30,7 +30,8 @@ test('desktop deployment retires only manifest-owned files and rejects escaping 
   assert.equal(readFileSync(join(target, 'machine.sqlite'), 'utf8'), 'user history')
   assert.equal(readFileSync(join(target, 'Berry-Android-preview.apk'), 'utf8'), 'independent delivery')
   assert.equal(readFileSync(join(target, 'resources/app.asar'), 'utf8'), 'new application')
-  symlinkSync(join(directory, 'elsewhere'), join(source, 'link'))
+  mkdirSync(join(directory, 'elsewhere'))
+  symlinkSync(join(directory, 'elsewhere'), join(source, 'link'), process.platform === 'win32' ? 'junction' : 'dir')
   assert.throws(() => writeDesktopManifest(source), /symbolic/)
 })
 
@@ -185,7 +186,8 @@ test('a desktop backend failure retains bounded diagnostics with credentials red
   const bin = join(runtime, 'node', ...(process.platform === 'win32' ? [] : ['bin']))
   mkdirSync(bin, {recursive: true})
   mkdirSync(join(runtime, 'host/composition'), {recursive: true})
-  symlinkSync(process.execPath, join(bin, process.platform === 'win32' ? 'node.exe' : 'node'))
+  rmSync(bin, {recursive: true})
+  symlinkSync(join(process.execPath, '..'), bin, process.platform === 'win32' ? 'junction' : 'dir')
   writeFileSync(join(runtime, 'host/composition/desktop-host.ts'), `
     process.once('message', message => {
       process.send({type:'ready',connection:{url:'http://127.0.0.1:1',token:'x'.repeat(32),machineId:'fixture',pid:process.pid}})
@@ -227,6 +229,36 @@ test('desktop startup reports a missing runtime dependency instead of hiding its
   t.after(async () => {await machine.stop(); rmSync(directory, {recursive:true,force:true})})
   await assert.rejects(machine.ensure(), /ERR_MODULE_NOT_FOUND.*berry-missing-runtime-dependency/)
   assert.equal(machine.status, 'Failed')
+})
+
+test('desktop observes reset progress and failure after its first ready message', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'berry-desktop-reset-status-'))
+  const runtime = join(directory, 'runtime'), profile = join(directory, 'profile')
+  const bin = join(runtime, 'node', ...(process.platform === 'win32' ? [] : ['bin']))
+  mkdirSync(join(runtime, 'host/composition'), {recursive: true})
+  mkdirSync(join(bin, '..'), {recursive: true})
+  symlinkSync(join(process.execPath, '..'), bin, 'junction')
+  writeFileSync(join(runtime, 'host/composition/desktop-host.ts'), `
+    process.once('message', () => {
+      process.send({type:'ready',connection:{url:'http://127.0.0.1:1',token:'x'.repeat(32),machineId:'fixture',pid:process.pid}})
+      setTimeout(() => {
+        process.send({type:'progress',phase:'reset-processes'})
+        process.send({type:'failed',message:'Reset cleanup refused fixture-secret'}, () => process.exit(1))
+      }, 100)
+    })
+  `)
+  const {DesktopMachine} = await import(new URL('../clients/desktop/machine.mjs', import.meta.url).href)
+  const changes: {status: string; phase: string; error?: string}[] = []
+  const machine = new DesktopMachine({directory: profile, runtime, origin: 'http://127.0.0.1:1', environment: {},
+    credentials: async () => ({fixture: 'fixture-secret'}), changed: () => changes.push(machine.startup)})
+  t.after(async () => {await machine.stop(); rmSync(directory, {recursive: true, force: true})})
+  await machine.ensure()
+  const deadline = Date.now() + 5000
+  while (machine.status !== 'Failed') {assert.ok(Date.now() < deadline); await new Promise(resolve => setTimeout(resolve, 10))}
+  assert.ok(changes.some(state => state.status === 'Starting' && state.phase === 'reset-processes'))
+  assert.equal(machine.startup.error, 'Reset cleanup refused [redacted]')
+  await new Promise(resolve => setTimeout(resolve, 100))
+  assert.equal(machine.status, 'Failed', 'Exit must retain the reason instead of becoming an unexplained Stopped state')
 })
 
 test('desktop forwards host capability configuration without persisting it as the program environment', async t => {

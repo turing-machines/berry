@@ -168,7 +168,14 @@ class ConnectionRefusal extends Error {}
 class CloudFailure extends Error {
   readonly status: number
   readonly confirmedRefusal: boolean
-  constructor(status: number, detail?: string) {super(status === 401 ? 'Sign in again to restore account access.' : detail ?? 'Cloud did not confirm the request. The saved operation is retained; resume it when access returns.'); this.status = status; this.confirmedRefusal = detail !== undefined}
+  readonly sessionExpired: boolean
+  constructor(status: number, detail?: string, authority: 'session' | 'machine' = 'session') {
+    const sessionExpired = status === 401 && authority === 'session'
+    super(sessionExpired ? 'Sign in again to restore account access.' : status === 401
+      ? 'Your account is signed in. Reconnect this machine to restore its Cloud access.'
+      : detail ?? 'Cloud did not confirm the request. The saved operation is retained; resume it when access returns.')
+    this.status = status; this.confirmedRefusal = detail !== undefined; this.sessionExpired = sessionExpired
+  }
 }
 const uuid = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(value)
 const key = (value: unknown) => isObject(value) && typeof value.secret === 'string' && /^[A-Za-z0-9_-]{43}$/.test(value.secret)
@@ -384,11 +391,13 @@ export class CloudAccount implements HostChannel, ModelProvider {
   }
   async #request(path: string, session: string, method = 'GET', input?: Json, expected?: ManagedCredential): Promise<unknown> {
     await this.#assertServer()
+    let authority: 'session' | 'machine' = 'session'
     // Custody revocation is checked at every outbound use. Logout alone may
     // release a newly created, unsaved session after failed local custody.
     if (path !== '/api/auth/sign-out') {
       const held = await this.#load()
       if (!held || ![held.value.session, held.value.credential?.secret, held.value.pending?.secret].includes(session)) throw new ConnectionRefusal('Credential access changed. Inspect Secrets before resuming.')
+      if (session !== held.value.session) authority = 'machine'
       if (expected && held.observed.version !== expected.version) throw new ConnectionRefusal('The saved operation changed before dispatch. Inspect Secrets before resuming.')
     }
     let response: Response
@@ -405,7 +414,7 @@ export class CloudAccount implements HostChannel, ModelProvider {
             && typeof value.error.message === 'string' && value.error.message.length <= 512 && !/[\u0000-\u001f]/.test(value.error.message)) detail = value.error.message
         } catch { /* An unreadable refusal does not establish the result of a saved mutation. */ }
       } else await response.body?.cancel()
-      throw new CloudFailure(response.status, detail)
+      throw new CloudFailure(response.status, detail, authority)
     }
     return responseBody(response, path.startsWith('/api/mailboxes') ? 524288 : 262144)
   }
@@ -876,7 +885,7 @@ export class CloudAccount implements HostChannel, ModelProvider {
         && (this.#phase === 'unavailable' || !this.#access || this.#access.until <= this.#host.clock.now() + 15000) && this.#checkAfter <= this.#host.clock.now()) {
         try {await this.#checkSession(held)}
         catch (error) {
-          this.#phase = error instanceof CloudFailure && error.status === 401 ? 'expired' : 'unavailable'
+          this.#phase = error instanceof CloudFailure && error.sessionExpired ? 'expired' : 'unavailable'
           this.#message = error instanceof CloudFailure ? error.message : 'Your saved session could not be verified. Retry when account access returns.'
         }
       }
@@ -984,8 +993,9 @@ export class CloudAccount implements HostChannel, ModelProvider {
       else if (input.action === 'models') await this.#refreshModels()
       else await this.#resume(input.action === 'rotate')
       this.#feedback = 'success'
-    } catch (error) {if (error instanceof CloudFailure && error.status === 401) this.#access = undefined
-      this.#feedback = 'error'; this.#phase = error instanceof CloudFailure && error.status === 401 ? 'expired'
+    } catch (error) {if (error instanceof CloudFailure && error.sessionExpired) this.#access = undefined
+      this.#feedback = 'error'; this.#phase = error instanceof CloudFailure && error.sessionExpired ? 'expired'
+      : error instanceof CloudFailure && error.status === 401 ? 'pending'
       : ['signin', 'signup', 'verify', 'reset'].includes(input.action) && ['signed-out', 'expired'].includes(this.#phase) ? this.#phase
       : ['session', 'refresh', 'models'].includes(input.action) ? 'unavailable'
       : previousPhase === 'connected' && (['profile', 'checkout', 'cancel-checkout', 'catalog', 'subscription', 'billing-refresh'].includes(input.action) || input.action.startsWith('mail-') || input.action.startsWith('machines-')) ? 'connected' : 'pending'

@@ -20,6 +20,7 @@ function AuthorizedWorkspace({api, settings, account, presentationAccount, targe
   const [client, setClient] = useState<Client>()
   const [error, setError] = useState(''), [attempt, setAttempt] = useState(0), [presented, setPresented] = useState(0)
   const current = useRef<Client | undefined>(undefined)
+  useEffect(() => api.sameHost ? environment.local?.onStartup(state => current.current?.observeHost(state)) : undefined, [api])
   useEffect(() => environment.onResume(() => current.current?.refresh()), [])
   useEffect(() => environment.presentation.onDestination(value => {
     const next = current.current

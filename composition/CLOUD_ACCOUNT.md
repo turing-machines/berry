@@ -172,6 +172,14 @@ retains its intent and immediately withdraws client access, before remote logout
 Credential clearing waits until remote revocation is confirmed.
 Removing local custody alone cannot establish remote logout.
 
+Machine credential refusal is separate from human-session expiry. The account
+owner tags requests by the credential actually used: a 401 for the machine key
+retains verified client access and presents machine reconnection; a 401 for the
+human session closes access. Restart/Reset refresh cannot turn an expired or
+refused machine credential into a sign-in requirement. Reconnection retains the
+original enrollment and proposal; it never dispatches inference.
+
+
 The account owner projects `access.until` from the original verified human
 session, its current custody revision and the actual Better Auth expiration.
 This in-memory observation lasts at most sixty seconds and refreshes fifteen

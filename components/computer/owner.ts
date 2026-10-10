@@ -6,6 +6,7 @@ import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {address} from '../../machine/memory/value.ts'
 import type {Clock} from '../../machine/control/clock.ts'
+import {SystemClock} from '../../adapters/clock/system.ts'
 import type {Environment} from '../../machine/secrets.ts'
 import type {SandboxConfiguration} from '../sandbox/contract.ts'
 import type {Launch, ProcessHandle, ProcessObservation} from '../../machine/computer.ts'
@@ -134,14 +135,35 @@ export class ProcessOwners {
   constructor(directory: string, configuration: Omit<OwnerConfiguration, 'sandbox'>, clock: Clock) {
     this.#directory = directory; this.#configuration = configuration; this.#clock = clock
   }
-  // Offline erasure is owned by the same reader and completion law as live
-  // recovery. Validate the complete inventory before deleting any evidence.
+  // Reset can stop original owners that survived a previous backend. It has no
+  // launch authority. Validate the entire inventory before contacting any owner,
+  // authenticate its original endpoint, then require durable terminal evidence.
   static async erase(directory: string): Promise<void> {
     try {await ownerDirectory(directory)} catch (error) {if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; throw error}
+    const records: {directory: string; identity: OwnerIdentity; finished: boolean}[] = []
     for (const entry of await readdir(directory, {withFileTypes: true})) {
       if (!entry.isDirectory() || !/^[a-f0-9]{64}$/.test(entry.name)) throw new OwnerUnavailable('Unknown retained process owner entry')
-      const {journal} = await ownerRecords(join(directory, entry.name))
-      if (!ownerFinished(journal)) throw new OwnerUnavailable('Reset cannot erase an unconfirmed process owner')
+      const path = join(directory, entry.name)
+      const {identity, journal} = await ownerRecords(path)
+      records.push({directory: path, identity, finished: ownerFinished(journal)})
+    }
+    // Bounded parallel cleanup avoids paying one complete stop deadline for
+    // every independent owner. Join all accepted stops even when one refuses.
+    for (let offset = 0; offset < records.length; offset += 8) {
+      const results = await Promise.allSettled(records.slice(offset, offset + 8).map(async record => {
+        if (!record.finished) {
+          const process = new OwnedProcess(record.directory, record.identity, new SystemClock())
+          const deadline = setTimeout(() => {void process.release()}, 35000)
+          try {await process.ready; await process.stop(); await process.done}
+          catch (cause) {throw new OwnerUnavailable('Reset cannot erase an unconfirmed process owner; original termination could not be confirmed', {cause})}
+          finally {clearTimeout(deadline); await process.release()}
+        }
+        const current = await ownerRecords(record.directory)
+        if (address(current.identity) !== address(record.identity) || !ownerFinished(current.journal))
+          throw new OwnerUnavailable('Reset cannot erase an unconfirmed process owner')
+      }))
+      const failure = results.find(result => result.status === 'rejected')
+      if (failure?.status === 'rejected') throw failure.reason
     }
     await rm(directory, {recursive: true})
   }
@@ -254,6 +276,7 @@ class OwnedProcess implements ProcessHandle {
   readonly done: Promise<void>
   readonly #directory: string
   readonly #identity: OwnerIdentity
+  readonly #observing = new AbortController()
   #observation: ProcessObservation = {stdout: '', stderr: '', cursor: 0, more: false, state: 'unknown', exitCode: null, signal: null, timedOut: false, truncated: false}
   #finished = false
   #cleanupFailure: Error | undefined
@@ -265,7 +288,7 @@ class OwnedProcess implements ProcessHandle {
     this.#directory = directory; this.#identity = identity
     this.ready = this.#refresh()
     this.done = this.ready.then(async () => {
-      while (!this.#finished) {await clock.wait(250); await this.#refresh()}
+      while (!this.#finished) {await clock.wait(250, this.#observing.signal); await this.#refresh()}
       if (this.#unavailable) throw new OwnerUnavailable(this.#unavailable)
       if (this.#cleanupFailure) throw this.#cleanupFailure
     })
@@ -275,6 +298,8 @@ class OwnedProcess implements ProcessHandle {
   get context() {return this.#identity.context}
   get cleanupFailure() {return this.#cleanupFailure}
   get cursor() {return this.#offset}
+  // Releasing a temporary reset observer never kills or confirms an OS process.
+  async release(): Promise<void> {this.#observing.abort(); await this.done.catch(() => {})}
   async #refresh() {
     try {
       const value = ownerJournal(await this.#request({action: 'status'}), this.#identity)

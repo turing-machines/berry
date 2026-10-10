@@ -1,4 +1,5 @@
-import { existsSync, lstatSync, readFileSync, readdirSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import {rm} from 'node:fs/promises'
 import { join } from 'node:path'
 import { History } from '../machine/history/history.ts'
 import { FileStore } from '../adapters/stores/file.ts'
@@ -54,8 +55,9 @@ export async function retainMachineSetup(state: State, history: History): Promis
 export class Reset {
   readonly #directory: string
   readonly #retain: (state: State, history: History) => Promise<RetainedSetup>
-  constructor(directory: string, retain: (state: State, history: History) => Promise<RetainedSetup> = async () => ({entries: []})) {
-    this.#directory = directory; this.#retain = retain
+  readonly #progress: (phase: string) => void
+  constructor(directory: string, retain: (state: State, history: History) => Promise<RetainedSetup> = async () => ({entries: []}), progress: (phase: string) => void = () => {}) {
+    this.#directory = directory; this.#retain = retain; this.#progress = progress
   }
   get pending(): boolean { return existsSync(join(this.#directory, 'reset-pending.json')) }
 
@@ -74,12 +76,27 @@ export class Reset {
     // Capture after shutdown, under the same exclusive writer lock as erasure.
     // The existing reset intent carries only retained State and content, never
     // credential values. A crash cannot separate custody from its configured consumers.
+    this.#progress('reset-history')
+    // Once capture is durable, the original generation need not be decoded a
+    // second time on recovery. Its exact boundary is fenced under the writer
+    // lock; History.erase refuses stale preparation and never re-erases a newer
+    // generation. Reopen only the resulting small history for restoration.
+    if (request.retained) {
+      if (!Number.isSafeInteger(request.retained.generation) || request.retained.generation <= request.generation
+        || !Array.isArray(request.retained.entries) || !Array.isArray(request.retained.values)) throw new Error('Invalid retained reset preparation')
+      await History.erase(new FileStore(state), {machineId: request.machineId, generation: request.generation, revision: request.retained.generation}, async () => {
+        this.#progress('reset-processes')
+        await this.#cleanup(state)
+        this.#progress('reset-erasing')
+      })
+    }
     const history = await History.open(new FileStore(state), () => {throw new Error('Pending reset has no machine history')})
     try {
       if (history.machineId !== request.machineId || history.generation < request.generation) throw new Error('Reset does not match this machine generation')
       if (history.generation === request.generation) {
         if (request.retained && request.retained.generation !== history.revision) throw new Error('History changed after reset preparation')
         if (!request.retained) {
+          this.#progress('reset-settings')
           const retained = await this.#retain(new State(history), history), entries = [...retained.entries], values = new Map<string, Json>()
           const visit = async (ref: string) => {
             if (values.has(ref)) return
@@ -92,10 +109,13 @@ export class Reset {
           writeFileSync(file + '.tmp', JSON.stringify(request), {mode: 0o600, flush: true})
           renameSync(file + '.tmp', file)
         }
+        this.#progress('reset-processes')
         await this.#cleanup(state)
+        this.#progress('reset-erasing')
         await history.reset(request.generation)
       }
       if (request.retained) {
+        this.#progress('reset-restoring')
         const retained = request.retained
         if (retained.generation !== history.generation || !Array.isArray(retained.entries) || !Array.isArray(retained.values)) throw new Error('Reset retention does not match the new generation')
         const restored = new State(history)
@@ -121,8 +141,15 @@ export class Reset {
       throw new Error('Reset workspace must be an owned directory')
     await ProcessOwners.erase(state + '.processes')
     await HostComputerResource.erase(state + '.host-processes')
+    this.#progress('reset-erasing')
     if (existsSync(workspace)) {
-      for (const name of readdirSync(workspace)) rmSync(join(workspace, name), { recursive: true, force: true })
+      const names = readdirSync(workspace)
+      for (let offset = 0; offset < names.length; offset += 4) {
+        const results = await Promise.allSettled(names.slice(offset, offset + 4)
+          .map(name => rm(join(workspace, name), {recursive: true, force: true})))
+        const failure = results.find(result => result.status === 'rejected')
+        if (failure?.status === 'rejected') throw failure.reason
+      }
     }
   }
 }

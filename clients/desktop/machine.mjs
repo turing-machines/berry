@@ -48,11 +48,12 @@ export class DesktopMachine {
   #status = 'Stopped'
   #phase = 'connecting'
   #startedAt
+  #failure
   #epoch = 0
 
   constructor(options) { this.#options = options }
   get status() { return this.#status }
-  get startup() { return { status: this.#status, phase: this.#phase, startedAt: this.#startedAt } }
+  get startup() { return { status: this.#status, phase: this.#phase, startedAt: this.#startedAt, ...(this.#failure ? {error: this.#failure} : {}) } }
   owns(connection, machineId) {
     return this.#status === 'Running' && !!this.#connection && this.#connection.machineId === machineId
       && this.#connection.url === connection?.url && this.#connection.token === connection?.token
@@ -78,6 +79,7 @@ export class DesktopMachine {
   async #start(epoch) {
     const options = this.#options
     this.#startedAt = Date.now()
+    this.#failure = undefined
     this.#change('Starting', 'connecting')
     const active = () => { if (epoch !== this.#epoch) throw new Error('Local machine startup was cancelled') }
     let saved
@@ -134,7 +136,18 @@ export class DesktopMachine {
           if (child.connected) child.send({type: 'key-protection-result', id: message.id, ...(value ? {value: Buffer.from(value).toString('base64')} : {})}, () => {})
         }, () => {if (child.connected) child.send({type: 'key-protection-result', id: message.id}, () => {})})
       }
-      if (message?.type === 'failed' && typeof message.message === 'string') diagnostics = (diagnostics + '\n' + message.message).slice(-65536)
+      // Observe the entire child lifetime, including Reset's in-process boot.
+      // The one-shot ensure() listener is removed after the first ready message.
+      if (message?.type === 'failed' && typeof message.message === 'string') {
+        diagnostics = (diagnostics + '\n' + message.message).slice(-65536)
+        this.#failure = redact(message.message).slice(0, 2048)
+        this.#change('Failed')
+      } else if (message?.type === 'progress' && ['reset-history', 'reset-settings', 'reset-processes', 'reset-erasing', 'reset-restoring', 'components', 'assembly', 'history', 'restoring', 'services'].includes(message.phase)) {
+        this.#change('Starting', message.phase)
+      } else if (message?.type === 'ready' && this.#connection) {
+        try {this.#connection = connection(message.connection); this.#failure = undefined; this.#change('Running')}
+        catch (error) {this.#failure = error.message; this.#change('Failed')}
+      }
     })
     // Keep a bounded host failure after the process and its HTTP endpoint are
     // gone. This is diagnostic evidence, never another machine state owner.
@@ -144,7 +157,14 @@ export class DesktopMachine {
         diagnostics: redact(diagnostics)}), {mode: 0o600}).catch(() => {})
     })
     this.#exited = new Promise(resolve => {
-      const exited = () => { if (this.#child === child) { this.#child = undefined; this.#connection = undefined; this.#change('Stopped') }; resolve() }
+      const exited = () => {
+        if (this.#child === child) {
+          this.#child = undefined; this.#connection = undefined
+          if (!this.#stopping && (child.exitCode !== 0 || child.signalCode)) this.#failure ??= 'Local machine process stopped unexpectedly'
+          this.#change(this.#failure ? 'Failed' : 'Stopped')
+        }
+        resolve()
+      }
       child.once('exit', exited)
       child.once('error', exited)
     })
@@ -173,8 +193,6 @@ export class DesktopMachine {
               const connected = { url: this.#connection.url, token: this.#connection.token, sameHost: true }
               Promise.resolve(message.credentialsImported ? options.credentialsImported?.() : undefined).then(() => finish(undefined, connected), error => finish(error))
             } catch (error) { finish(error) }
-          } else if (message?.type === 'progress' && ['components', 'assembly', 'history', 'restoring', 'services'].includes(message.phase)) {
-            this.#change('Starting', message.phase)
           } else if (message?.type === 'failed') finish(new Error(redact(message.message)))
         }
         child.on('message', receive)

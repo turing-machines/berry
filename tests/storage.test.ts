@@ -5,23 +5,23 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
+import {fileURLToPath} from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 import { FileStore } from '../adapters/stores/file.ts'
 import { History } from '../machine/history/history.ts'
 
-const fixture = new URL('./fixtures/storage-process.ts', import.meta.url)
+const fixture = fileURLToPath(new URL('./fixtures/storage-process.ts', import.meta.url))
 
 test('a second process cannot acquire ownership; closing releases the file', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'berry-writer-'))
-  t.after(() => rmSync(directory, { recursive: true, force: true }))
   const path = join(directory, 'machine.sqlite')
   const history = await History.open(new FileStore(path), () => 'exclusive-test')
-  t.after(async () => await history.close())
-  const locked = spawnSync(process.execPath, [fixture.pathname, 'open', path], { encoding: 'utf8', timeout: 5_000 })
+  t.after(async () => {await history.close(); rmSync(directory, {recursive: true, force: true})})
+  const locked = spawnSync(process.execPath, [fixture, 'open', path], { encoding: 'utf8', timeout: 5_000 })
   assert.notEqual(locked.status, 0)
   assert.match(locked.stderr, /locked/)
   await history.close()
-  const reopened = spawnSync(process.execPath, [fixture.pathname, 'open', path], { encoding: 'utf8', timeout: 5_000 })
+  const reopened = spawnSync(process.execPath, [fixture, 'open', path], { encoding: 'utf8', timeout: 5_000 })
   assert.equal(reopened.status, 0, reopened.stderr)
 })
 
@@ -35,7 +35,7 @@ test('SIGKILL before, during and after the actual FileStore transaction preserve
       await initial.commit(1, [{ type: 'baseline' }], ['retained'])
       await initial.close()
       const beforeSize = statSync(path).size
-      const worker = spawn(process.execPath, [fixture.pathname, mode, path], { stdio: ['ignore', 'pipe', 'pipe'] })
+      const worker = spawn(process.execPath, [fixture, mode, path], { stdio: ['ignore', 'pipe', 'pipe'] })
       t.after(() => { worker.kill('SIGKILL') })
       let stderr = ''
       worker.stderr.on('data', chunk => { stderr += String(chunk) })
