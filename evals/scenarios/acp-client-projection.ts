@@ -33,7 +33,7 @@ import {address} from '../../machine/memory/value.ts'
 import {Api} from '../../clients/shared/api.ts'
 import {inspectConversationFeed} from '../journeys/conversation-feed.ts'
 
-export default scenario({id: 'acp-client-projection', version: '13', boundary: 'contract', modelMode: 'controlled', timeoutMs: 300000,
+export default scenario({id: 'acp-client-projection', version: '14', boundary: 'contract', modelMode: 'controlled', timeoutMs: 300000,
   evidenceBytes: 33554432,
   description: 'The shipped ACP composition and actual shared browser client project an independent protocol peer through normal account admission, streaming, reports, commands, loss and inert reload.',
   async run(context) {
@@ -58,17 +58,17 @@ export default scenario({id: 'acp-client-projection', version: '13', boundary: '
     const reviewed = await inspectRuntime(discovery.candidates[0]!, scope, profiles, context.signal)
     const configuration = readACPConfiguration({runtime: reviewed, cwd: context.workspace, home, seconds: 60})
     const computer = new LocalComputerResource('computer', {PATH: process.env.PATH ?? ''}, clock, undefined, undefined, join(context.directory, 'processes'), workspace)
-    const permissions = ['acp.delegate', 'read_text_file', 'read_call', 'send_call', 'cancel_call', 'request_user_input', 'request_user_interaction', 'request_user_terminal', 'unpublish_ui', 'show_ui', 'send_instance_input', 'get_instance_context', 'get_instance_state', 'set_instance_state']
+    const permissions = ['acp.converse', 'read_text_file', 'read_call', 'send_call', 'cancel_call', 'request_user_input', 'request_user_interaction', 'request_user_terminal', 'unpublish_ui', 'show_ui', 'send_instance_input', 'get_instance_context', 'get_instance_state', 'set_instance_state']
     let resource!: ACPResource, ui!: UIHost
     const machine = await compose(join(context.directory, 'history'), machine => {
-      resource = new ACPResource('acp', computer, configuration, context.workspace, new ComponentAccess(machine, clock, 'acp').state,undefined,clock)
+      resource = new ACPResource('acp', computer, configuration, context.workspace, new ComponentAccess(machine, clock, 'acp').state,undefined,clock,workspace,machine.retain.bind(machine))
       ui = new UIHost(machine, clock, [htmlRenderer, jsonRenderer])
-      return [resource.delegatedBinding, ...computer.bindings.filter(item=>item.id==='read_text_file'), ...new Communication(machine, clock, permissions).bindings, ...ui.bindings, ...instanceTools(machine, ui.instanceScope)]
+      return [resource.conversationBinding, ...computer.bindings.filter(item=>item.id==='read_text_file'), ...new Communication(machine, clock, permissions).bindings, ...ui.bindings, ...instanceTools(machine, ui.instanceScope)]
     }, 4, {clock, load: compositionLoader(new ModelCatalog([]), permissions, code)})
     context.defer('runtime', async () => {await resource.close(); await machine.close(); await ui.close(); await code.close(); await computer.close(); await workspace.close()})
     const root = await machine.prepare(packageBundle(buildComposition([{path: 'conversation.md',
       content: (await readFile(new URL('../../bundles/acp/conversation.md', import.meta.url), 'utf8')).replace('tools:\n','tools:\n  - read_text_file\n')}], 'conversation', [], ['acp.session',...permissions]),
-    {name: 'test/acp-client', version: '1'}, {conversation: {title: 'Independent agent', description: 'Controlled ACP peer', entry: 'conversation'}}), permissions,{'acp.session':'acp.delegate'})
+    {name: 'test/acp-client', version: '1'}, {conversation: {title: 'Independent agent', description: 'Controlled ACP peer', entry: 'conversation'}}), permissions,{'acp.session':'acp.converse'})
     await machine.selectInstallation('acp-client', 0, root)
     const entry = machine.installations.find(item => item.root === root)!.installation.exports[0]!
     const limits = {calls: 512, steps: 4096, concurrency: 4, timeout: 120000}
@@ -163,13 +163,18 @@ export default scenario({id: 'acp-client-projection', version: '13', boundary: '
     assert.equal((await trace()).filter(event => event.type === 'prompt').length, 0, 'Restoring settings does not reapply them or send the draft')
     const chooser = page.waitForEvent('filechooser')
     await page.getByRole('button', {name: 'Attach files', exact: true}).click()
-    await (await chooser).setFiles({name: 'note.pdf', mimeType: 'application/pdf', buffer: Buffer.from('Independent attachment bytes')})
+    const uploaded = Buffer.alloc(4 * 1048576, 0xe7)
+    await (await chooser).setFiles([{name: 'note.pdf', mimeType: 'application/pdf', buffer: Buffer.from('Independent attachment bytes')},
+      {name: 'large.pdf', mimeType: 'application/pdf', buffer: uploaded}])
+    await page.getByText('large.pdf', {exact: true}).waitFor()
     await page.getByText('note.pdf', {exact: true}).waitFor()
     await input.fill('Attachment check'); await page.getByRole('button', {name: 'Send', exact: true}).click()
     await page.getByText('Reply 1: Attachment check', {exact: true}).waitFor()
     const attached = (await trace()).find(event => event.type === 'prompt')
-    assert.equal(attached.parts[1].type, 'resource')
-    assert.equal(attached.parts[1].resource.blob, Buffer.from('Independent attachment bytes').toString('base64'))
+    assert.equal(attached.parts[1].type, 'resource_link')
+    assert.deepEqual(await readFile(new URL(attached.parts[1].uri)), Buffer.from('Independent attachment bytes'))
+    assert.equal(attached.parts[3].type, 'resource_link')
+    assert.deepEqual(await readFile(new URL(attached.parts[3].uri)), uploaded)
     assert.deepEqual(attached.settings.map((option: {currentValue: unknown}) => option.currentValue), ['careful', true])
     await writeFile(join(home, 'hold-rich'), '')
     await input.fill('rich'); await page.getByRole('button', {name: 'Send', exact: true}).click()
@@ -280,6 +285,9 @@ export default scenario({id: 'acp-client-projection', version: '13', boundary: '
     assert.equal(JSON.parse(nativeResult.content[0].text).content.content,'Updated through ACP\n')
     await input.fill('berry-ui');await page.getByRole('button',{name:'Send',exact:true}).click()
     await page.getByText('The native form is ready.',{exact:true}).waitFor()
+    // The peer's last text precedes its terminal receipt. Complete that turn
+    // before checking the independent form action and its next prompt.
+    await page.getByRole('button',{name:'Stop response',exact:true}).waitFor({state:'hidden'})
     // A row restored by the narrow viewport is inert, just like restored
     // history. Follow its explicit opening rather than expecting a new claim.
     const openForm=page.getByRole('button',{name:'Open interface: Native catalog form',exact:true})

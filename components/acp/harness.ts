@@ -49,7 +49,7 @@ function configuration(input: Json): HarnessConfiguration {
 }
 
 export class HarnessComponent extends Component<ComponentContribution> {
-  static readonly package = {id: 'harness', revision: '7', dependencies: ['computer'], capabilities: ['{id}.prompt', '{id}.session', '{id}.interact', '{id}.connect', '{id}.operate', '{id}.delegate'],
+  static readonly package = {id: 'harness', revision: '8', dependencies: ['computer'], capabilities: ['{id}.prompt', '{id}.session', '{id}.interact', '{id}.connect', '{id}.operate', '{id}.delegate', '{id}.converse'],
     presentation: {name: 'Installed harness', description: 'Use an existing agent in its original host environment and native account.',
       publisher: 'Berry', version: '1', family: 'harness'}, configuration: harnessConfiguration}
   readonly #host: ComponentHost
@@ -63,7 +63,7 @@ export class HarnessComponent extends Component<ComponentContribution> {
     this.#configuration = configuration(installation.selection?.configuration ?? {})
   }
   start(): ComponentContribution {
-    return {bind: async ({state}) => {
+    return {bind: async ({state, content}) => {
       const config = this.#configuration, host = this.#host, signal = AbortSignal.timeout(20000)
       const profile = harnessProfiles.find(profile => profile.id === config.runtime.candidate.profile)!
       {
@@ -79,6 +79,7 @@ export class HarnessComponent extends Component<ComponentContribution> {
         const execution: ACPExecution = {
           identity: config.bridge,
           embeddedResources: profile.embeddedResources,
+          file: async (value, signal) => remote ? remote.physicalPath(await remote.hostFile(value, signal), signal) : realpath(value),
           home: (value, signal) => remote ? remote.physicalPath(value, signal) : realpath(value),
           verify: async (configuration, signal) => {
             const profiles = [profile.discovery]
@@ -99,8 +100,8 @@ export class HarnessComponent extends Component<ComponentContribution> {
           ]}),
         }
         const {location: _location, bridge: _bridge, ...acp} = config
-        const resource = new ACPResource(this.id, computer, acp, config.cwd, state, execution, host.clock)
-        return {value: {resources: [resource], bindings: [resource.binding, resource.sessionBinding, resource.interactiveBinding, resource.connectedBinding, resource.operationalBinding, resource.delegatedBinding], channels: [resource.terminalChannel]}, close: () => resource.close()}
+        const resource = new ACPResource(this.id, computer, acp, config.cwd, state, execution, host.clock, host.workspace, content.retain?.bind(content))
+        return {value: {resources: [resource], bindings: [resource.binding, resource.sessionBinding, resource.interactiveBinding, resource.connectedBinding, resource.operationalBinding, resource.delegatedBinding, resource.conversationBinding], channels: [resource.terminalChannel]}, close: () => resource.close()}
       }
     }}
   }
