@@ -24,10 +24,13 @@ export default async function run(session: DesktopSession, input: {job: string; 
   for (const [id, selection] of [
     ['files', {package: 'files', revision: first.packages.find(item => item.id === 'files')!.revision, enabled: true}],
     ['gemini-media', {package: 'gemini-media', revision: '2', enabled: true, configuration: {secret: 'unused-studio-media'}}],
-    ['ffmpeg', {package: 'ffmpeg', revision: '1', enabled: true, dependencies: {computer: 'computer'}, configuration: {ffmpeg: process.execPath, ffprobe: process.execPath}}],
+    ['ffmpeg', {package: 'ffmpeg', revision: first.packages.find(item => item.id === 'ffmpeg')!.revision, enabled: true, dependencies: {computer: 'computer'}, configuration: {ffmpeg: process.execPath, ffprobe: process.execPath}}],
     ['higgsfield', {package: 'higgsfield', revision: '2', enabled: true,
       configuration: {authorization: 'studio-higgsfield', authentication: 'cli', tools: ['balance', 'job_status']}}],
-  ] as const) await api.resource('components', signal, {id, version: first.selections.find(item => item.id === id)?.version ?? 0, selection})
+  ] as const) {
+    await api.resource('components', signal, {id, version: first.selections.find(item => item.id === id)?.version ?? 0, selection})
+    await session.evidence.json('configured/' + id, {id, revision: selection.revision})
+  }
   await session.close(); await session.launch(); await session.attachLocal(); api = session.api
   let components = await api.resource('components', signal) as ComponentSnapshot
   const view = components.activation.views.find(item => item.owner === 'higgsfield' && item.profile === 'oauth-connections-v1')!
