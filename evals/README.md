@@ -1,5 +1,32 @@
 # Evaluation harness
 
+## Higgsfield tool probes
+
+`higgsfield-tools` is an opt-in, finite API witness on a fresh ordinary machine.
+Supply the official CLI export through `HIGGSFIELD_CLI_SECRET`, never scenario
+input, and include its values in the runner's private redaction set. Keep other
+refresh owners closed. This scenario uses no language model, but provider media
+operations can still spend website credits; inspect existing project spending
+and every exact quote before supplying a paid probe.
+
+The scenario writes `catalog.json` and `ready.json` in its trial directory. Supply
+`policy.json` with at most 32 explicit provider Tool names. It updates only this
+isolated machine, reopens it and admits a finite code routine. Each successive
+`probes/NNN.request.json` contains `{id, tool, input}`; `tool` is `higgsfield.mcp`
+or `download_file`. Use the returned catalog token and exact described schemas.
+Optional `expect: "refused"` marks a deliberate negative probe. Each request has
+one retained intent and a corresponding result; a failed or uncertain effect is
+never submitted again. A terminal `{finish: true}` checks all original receipts,
+calls and file bytes after reopening. There are at most 120 probes and one hour.
+
+Place explicit `ffmpeg` and `ffprobe` executables in `trial/decoder` before a
+download probe. Every retained media file is hashed and completely decoded. The
+report preserves unexpected refusals even when later discovery succeeds. Its
+transport grader does not establish semantic media quality, invoice settlement,
+all provider Tools, Marketplace execution or the user's desktop preparation.
+The workload guard retains session-only temperature evidence; the scenario adds
+a twenty-second baseline and cooldown.
+
 ## Original video reference
 
 `video-studio-reference-live` is an opt-in paid Windows journey through the
