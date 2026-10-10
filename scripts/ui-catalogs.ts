@@ -1,15 +1,12 @@
-import {cpSync,existsSync,mkdirSync,readdirSync} from 'node:fs'
+import {cpSync,existsSync,mkdirSync} from 'node:fs'
 import {resolve,join} from 'node:path'
 import {pathToFileURL,fileURLToPath} from 'node:url'
-import {createCatalog,readCatalogArtifacts} from '../adapters/json-render/catalog.ts'
+import {createCatalog,readCatalogArtifacts,readCapturedCatalogs} from '../adapters/json-render/catalog.ts'
 
 const directory=(path:string)=>pathToFileURL(path+'/')
-function catalogPaths(source:string) {
-  const captured=join(source,'captured')
-  return [source,...(existsSync(captured)?readdirSync(captured,{withFileTypes:true}).map(entry=>{
-    if(!entry.isDirectory() || !/^[a-f0-9]{64}$/.test(entry.name))throw Error('Invalid captured UI catalog directory')
-    return join(captured,entry.name)
-  }):[])]
+function catalogs(source:string) {
+  return [{path:source,catalog:createCatalog(readCatalogArtifacts(directory(source)))},
+    ...readCapturedCatalogs(directory(join(source,'captured'))).map(catalog=>({path:join(source,'captured',catalog.descriptor.version),catalog}))]
 }
 
 // Carry immutable renderer resources from an explicitly supplied distribution.
@@ -18,10 +15,9 @@ export function retainUICatalogs(source:string,destination:string) {
   source=resolve(source);destination=resolve(destination)
   if(source===destination)throw Error('UI catalog source and destination must differ')
   const selected=createCatalog(readCatalogArtifacts(directory(destination)))
-  const paths=catalogPaths(source)
+  const snapshots=catalogs(source)
   const retained:string[]=[]
-  for(const path of paths){
-    const artifacts=readCatalogArtifacts(directory(path)),catalog=createCatalog(artifacts)
+  for(const {path,catalog} of snapshots){
     if(catalog.descriptor.version===selected.descriptor.version)continue
     const target=join(destination,'captured',catalog.descriptor.version)
     if(existsSync(target)){
@@ -39,9 +35,8 @@ export function retainUICatalogs(source:string,destination:string) {
 // A prebuilt candidate is immutable. Refuse a lossy delivery instead of
 // patching an artifact after qualification or guessing which old UI is unused.
 export function verifyUICatalogs(source:string,destination:string) {
-  const current=new Set(catalogPaths(destination).map(path=>createCatalog(readCatalogArtifacts(directory(path))).descriptor.version))
-  for(const path of catalogPaths(source)){
-    const original=createCatalog(readCatalogArtifacts(directory(path)))
+  const current=new Set(catalogs(destination).map(({catalog})=>catalog.descriptor.version))
+  for(const {catalog:original} of catalogs(source)){
     if(!current.has(original.descriptor.version))throw Error('Desktop candidate omits an installed UI catalog: '+original.descriptor.version)
   }
 }

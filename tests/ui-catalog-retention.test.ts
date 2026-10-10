@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
-import {mkdtempSync,rmSync,writeFileSync,mkdirSync} from 'node:fs'
+import {mkdtempSync,rmSync,writeFileSync,mkdirSync,renameSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {pathToFileURL} from 'node:url'
@@ -109,6 +109,9 @@ test('distribution resource carry is repeatable and captures survive the next pa
   const restored=readCapturedCatalogs(pathToFileURL(join(later,'captured')+'/'))
   assert.equal(restored.length,1);assert.equal(restored[0]!.descriptor.version,catalog.descriptor.version)
   assert.deepEqual(restored[0]!.clientBytes,catalog.clientBytes)
+  renameSync(join(next,'captured',catalog.descriptor.version),join(next,'captured','0'.repeat(64)))
+  assert.throws(()=>verifyUICatalogs(next,later),/identity differs/)
+  assert.throws(()=>retainUICatalogs(next,later),/identity differs/)
 })
 
 
@@ -130,7 +133,7 @@ test('a retained Native preparation publishes through its exact catalog after ru
     })}}
   let store=new MemoryStore()
   let machine=(await openAssembly(store,assembly,host,{},async()=>{throw Error('No network in this witness')},runtime)).machine
-  t.after(async()=>{await ui.close();await machine.close()})
+  t.after(async()=>{await ui.close();await machine.close();await runtime.close()})
   const bytes=buildComposition([{path:'publish.md',content:`---
 name: publish
 description: Publish a retained catalog document.
