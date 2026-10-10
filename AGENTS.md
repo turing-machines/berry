@@ -1,5 +1,32 @@
 # AGENTS.md
 
+Platform architecture audit (2026-10-10): checkpoint `59caa7ab`; refactor
+`3320863f` unifies recipient visibility with original preparation authority,
+captures admission values and service methods, closes failed Component/model
+credential lifetimes, and retains one immutable source read per path. The full
+isolated root check passed 1,962 tests with twelve skips, both typechecks and the
+507-file architecture check; 53 focused, 66 merged-root and 96 Windows checks
+passed across the recorded cohorts. Earlier failures remain evidence. Cloud and
+protected legacy implementations were excluded. Read
+`docs/ARCHITECTURE_AUDIT_2026_10_10.md` and the existing domain contracts.
+Candidate `2eab9ae3d90f8fe23c2fcba12345f26064a4d42684aa05a31d09b865f32e0cdc`
+passed the isolated packaged OAuth/conversation/restart/Reset journey and was
+installed to `C:\Berry`, retaining the intervening delivery. Live idle preservation
+FAILED: the task observer mistook two idle visible instances for all Control work;
+a detached Agent Builder development was active. Delivery and the attempted
+rollback stop interrupted two model attempts, recorded with unknown charges.
+The rollback stop refused; no rollback installation occurred. The candidate
+remains installed and original work continued. All 183 original full Targets,
+five preparations, 28 models, original History, configuration and grants were
+retained; Usage changed and must never be reported unchanged. Do not interrupt
+that work again merely to repeat preservation checks. Before future delivery,
+inspect existing global Control calls and Usage outstanding work, not only visible
+instances; observation failure does not authorize an automatic rollback restart.
+The conservative task guard now refuses the original snapshot. Atomic runtime
+admission handoff remains an open gate in Updates, not a new registry/manager.
+See `artifacts/platform-audit-2026-10-10/qualification.json`, original delivery
+failure, read-only incident inspection and finite thermal evidence.
+
 Attachment routing corrections (2026-10-10): Retained Files revision 2 adds the
 separately granted `inspect_file` operation over existing scoped Content, with
 bounded strict UTF-8/hex reads and distinct retained-file/range digests. Revision
