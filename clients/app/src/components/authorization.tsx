@@ -73,7 +73,7 @@ export function AuthorizationPane({api, view, close}: {api: Api; view: Installed
       {connection.import && <View style={{gap: 8}}>
         <Text style={{color: color.secondary}}>{connection.import.description}</Text>
         <TextInput accessibilityLabel={connection.import.label} placeholder="Paste credential JSON" placeholderTextColor={color.muted}
-          secureTextEntry autoCapitalize="none" autoCorrect={false} maxLength={16384} value={credentials[connection.id] ?? ''}
+          secureTextEntry autoComplete="off" autoCapitalize="none" autoCorrect={false} maxLength={16384} value={credentials[connection.id] ?? ''}
           onChangeText={value => setCredentials(values => ({...values, [connection.id]: value}))} editable={!busy && observation.connected}
           style={{color: color.ink, backgroundColor: color.panel, borderColor: color.border, borderWidth: 1, borderRadius: 10, padding: 12}} />
         <Button label={connection.import.label} disabled={busy || !observation.connected || !credentials[connection.id]}

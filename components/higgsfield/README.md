@@ -101,8 +101,16 @@ original History independently confirmed one submission, four status reads and
 no credential values. Both the original report and supplemental audit are retained
 in `artifacts/higgsfield-production-2026-10-10/live-cli-result/`. This does not
 qualify a full Video Studio production, account isolation from other provider
-clients, artistic quality, actual Berry refresh against Higgsfield, or desktop
-delivery of this revision.
+clients, artistic quality, or desktop delivery of this revision.
+
+A separate live refresh witness used Berry's ordinary OAuth client and managed
+Secrets against the CLI's actual issuer/client. One token POST succeeded and
+rotated both tokens while retaining the grant. Only the expiry decision used
+controlled time; the renewed absolute expiry used real wall time. No CLI refresh,
+generation or workspace change occurred in that witness. Its bounded baseline,
+cooldown and sanitized requests are retained in the same directory's
+`refresh-live.json`; a real 24-hour wait and unattended long-term reliability
+remain separate evidence.
 
 ## Developer API: `berry/higgsfield-api@1`
 
