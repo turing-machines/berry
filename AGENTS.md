@@ -1,5 +1,29 @@
 # AGENTS.md
 
+Resource discovery completion (2026-10-10): `get_machine` version 4 projects
+configured components, public connection observations and searchable/paged
+resource and Tool lists from their existing owners. Optional component `observe`
+reads do not connect, probe, refresh credentials or grant use. Keep the compact
+4 KiB summary and request details on demand; no second inventory or permission
+store. Assistant, Agent Builder and Video Studio share `machine_environment`;
+ACP conversation version 8 offers the same captured Tool. Exact accepted reader
+versions 2/3 and older conversations remain intact. Read Templates and Components.
+Candidate `0af63d0d6dd40e2d2e6e88a340db1c0f92802a460357201722d02c1089f6a4a6`
+passed 82 focused checks and the packaged OAuth/conversation journey through
+login, restart, Reset and disconnect. It was delivered to `C:\Berry`; subsequent
+ordinary selection updated Assistant, Agent Builder and Video Studio with only
+their reader grant, preserving ten prior preparations, four conversations,
+native configuration and Usage. The intervening Claude version-8 selection was
+retained. Higgsfield's saved authorization is observed as ready; its transport
+remains configured, not probed. The full root check passed both typechecks and
+the 504-file architecture check, then the host cancelled it at sustained critical
+temperature after 338 completed top-level tests. It is not a green full suite and
+was not automatically replayed. Original evidence-redaction and delivery-checker
+failures, rollback, successful qualification and preservation receipts remain in
+`artifacts/resource-discovery-completion-2026-10-10/`. No paid generation or Cloud
+deployment is qualified by this work. New conversations use the new preparations;
+existing instances keep their original programs and captured permissions.
+
 Local verification only (2026-10-10): the user requires local builds and has
 explicitly prohibited using staging for this work. Run builds, tests and harness
 evaluations locally through the existing bounded workload guard. Do not dispatch
