@@ -6,7 +6,6 @@ import {pathToFileURL} from 'node:url'
 import {performance, monitorEventLoopDelay} from 'node:perf_hooks'
 import {History} from '../machine/history/history.ts'
 import {State} from '../machine/history/state.ts'
-import {MemoryStore} from '../adapters/stores/memory.ts'
 import {FileStore} from '../adapters/stores/file.ts'
 import {address} from '../machine/memory/value.ts'
 import {Machine} from '../machine/machine.ts'
@@ -19,17 +18,17 @@ import {SystemClock} from '../adapters/clock/system.ts'
 const [output = join(tmpdir(), 'berry-reset-stress'), implementation] = process.argv.slice(2)
 const {Reset, retainMachineSetup} = await import(implementation ? pathToFileURL(resolve(implementation)).href : '../composition/reset.ts') as typeof import('../composition/reset.ts')
 await mkdir(output, {recursive: true})
-for (const [name, count, bytes] of [['small', 256, 65536], ['large', 2048, 65536], ['many', 10000, 256]] as const) {
+for (const [name, count, bytes] of [['small', 256, 65536], ['large', 2048, 65536], ['many', 10000, 256], ['huge', 4096, 262144]] as const) {
   const seed = join(output, name + '.sqlite')
   try {await stat(seed)} catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-    const memory = new MemoryStore(), history = await History.open(memory, () => 'reset-stress')
-    await new State(history).set('machine.permissions', 'grants', 0, ['fixture:retained'])
-    await new State(history).set('machine.components', 'removed', 0, null)
-    for (let index = 0; index < count; index++) await new State(history).set('fixture.messages', String(index), 0,
-      {index, text: 'discarded-history:'.repeat(Math.ceil(bytes / 18)).slice(0, bytes)})
-    const records = await Array.fromAsync(memory.read()), store = new FileStore(seed)
-    try {await store.initialize(records.map((record, sequence) => ({sequence, record})))} finally {await store.close(); await history.close()}
+    const history = await History.open(new FileStore(seed), () => 'reset-stress'), state = new State(history)
+    try {
+      await state.set('machine.permissions', 'grants', 0, ['fixture:retained'])
+      await state.set('machine.components', 'removed', 0, null)
+      for (let index = 0; index < count; index++) await state.set('fixture.messages', String(index), 0,
+        {index, text: 'discarded-history:'.repeat(Math.ceil(bytes / 18)).slice(0, bytes)})
+    } finally {await history.close()}
   }
   for (const mode of ['live', 'recovery', 'offline'] as const) {
   const directory = await mkdtemp(join(output, name + '-')), file = join(directory, 'machine.sqlite')

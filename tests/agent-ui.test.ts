@@ -744,7 +744,7 @@ test('two instances of the same installed agent isolate context, drafts and canc
   const api = new Api({url, token}, async (url, init) => {
     const response = await fetch(url, init)
     if (String(url).endsWith('/start') && lose) { lose = false; await response.text(); throw new Error('Lost start acknowledgement') }
-    if (String(url).endsWith('/resume') && loseResume) { loseResume = false; await response.text(); throw new Error('Lost resume acknowledgement') }
+    if (String(url).endsWith('/messages') && loseResume) { loseResume = false; await response.text(); throw new Error('Lost continuation input acknowledgement') }
     return response
   })
   const create = () => new Client(api, {read: async key => saved.get(key) ?? null,
@@ -801,7 +801,8 @@ test('two instances of the same installed agent isolate context, drafts and canc
   await client.conversation!.cancel()
   loseResume = true
   await client.conversation!.send()
-  assert.match(client.conversation!.snapshot().error!, /Machine POST .*\/resume transport failed/)
+  assert.equal(loseResume, false, 'The actual continuation input endpoint must lose its receipt')
+  assert.match(client.conversation!.snapshot().error!, /Machine POST .*\/messages transport failed/)
   const accepted = fixture.machine.executions.length
   await client.conversation!.send()
   await until(() => client.conversation!.snapshot().messages.length === 4)

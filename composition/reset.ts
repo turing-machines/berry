@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
-import {rm, mkdir, rename, lstat, writeFile} from 'node:fs/promises'
+import {rm, mkdir, rename, lstat, writeFile, readdir} from 'node:fs/promises'
 import { join } from 'node:path'
 import { History } from '../machine/history/history.ts'
 import { FileStore } from '../adapters/stores/file.ts'
@@ -197,6 +197,24 @@ export class Reset {
     }
     if (failures.length) await writeFile(join(retired, 'process-cleanup.json'), JSON.stringify({generation, failures}), {mode: 0o600, flush: true})
     this.#progress('reset-erasing')
-    await retire(workspace, 'workspace')
+    if (existsSync(workspace)) {
+      // The directory identity is part of accepted workspace Tool contracts.
+      // Keep that owned root; move only immediate entries without traversing
+      // their contents. Recursive reclamation is outside reset publication.
+      const destination = join(retired, 'workspace')
+      await mkdir(destination, {recursive: true, mode: 0o700})
+      const info = await lstat(destination)
+      if (!info.isDirectory() || info.isSymbolicLink()) throw new Error('Reset disposal requires an owned workspace directory')
+      const names = await readdir(workspace)
+      for (let offset = 0; offset < names.length; offset += 16) {
+        const results = await Promise.allSettled(names.slice(offset, offset + 16).map(async name => {
+          const target = join(destination, name)
+          if (existsSync(target)) throw new Error('Reset disposal entry already exists')
+          await rename(join(workspace, name), target)
+        }))
+        const failed = results.find(result => result.status === 'rejected')
+        if (failed?.status === 'rejected') throw failed.reason
+      }
+    }
   }
 }

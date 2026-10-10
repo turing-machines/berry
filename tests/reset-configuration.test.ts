@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {Reset} from '../composition/reset.ts'
 import {HostComponents} from '../composition/components.ts'
-import {assemblyConfiguration, openAssembly} from '../composition/assembly.ts'
+import {assemblyConfiguration, openAssembly, buildAssembly} from '../composition/assembly.ts'
 import {FileStore} from '../adapters/stores/file.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {History} from '../machine/history/history.ts'
@@ -21,6 +21,32 @@ import {Agents} from '../machine/agents.ts'
 const initialLimits = {calls: 16, steps: 32, concurrency: 2, timeout: 30000}
 const reviewedLimits = {calls: 24, steps: 72, concurrency: 3, timeout: 60000}
 const signal = () => AbortSignal.timeout(10000)
+
+test('reset preserves every Tool captured by the actual Assistant and its dynamic reader', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-reset-assistant-')), file = join(directory, 'machine.sqlite')
+  const bytes = await buildAssembly('assemblies/assistant.yaml')
+  let host: HostComponents | undefined, opened: Awaited<ReturnType<typeof openAssembly>> | undefined
+  const close = async (finalize?: () => Promise<void>) => {await host?.close(); await opened?.machine.close(finalize); host = undefined; opened = undefined}
+  t.after(async () => {await close(); await rm(directory, {recursive: true, force: true})})
+  const open = async () => {
+    await mkdir(join(directory, 'workspace'), {recursive: true})
+    host = await new HostComponents({workspace: join(directory, 'workspace'), state: file, environment: {},
+      credentialEnvironment: {OPENROUTER_API_KEY: 'controlled-unused-reset-key'}}, undefined, assemblyConfiguration(bytes)).open()
+    opened = await openAssembly(file, bytes, host, {}, async () => {throw Error('No provider dispatch is needed')}, host.code)
+    return opened.machine
+  }
+  const machine = await open(), before = machine.installations.filter(item => item.available)
+  assert.ok(before.some(item => item.package?.agents?.home || Object.keys(item.agents).includes('assistant')))
+  const original = new Map(machine.targets.map(target => [target.id, target]))
+  const reset = new Reset(directory)
+  reset.request(machine.id, machine.generation)
+  await close(() => reset.capture(machine)); await reset.complete()
+  const after = await open(), current = new Map(after.targets.map(target => [target.id, target]))
+  const changed = before.flatMap(item => item.installation.bindings.filter(target => target.kind === 'tool'
+    && address(current.get(target.id) ?? null) !== address(original.get(target.id) ?? null)).map(target => target.id))
+  const unavailable = after.installations.filter(item => before.some(previous => previous.root === item.root) && !item.available)
+  assert.deepEqual(unavailable.map(item => ({reason: item.reason, changed})), [])
+})
 const bundle = (name: string, result: string, publicAgent: boolean) => packageBundle(buildComposition([{path: 'entry.md', content: `---
 name: entry
 description: Controlled reset configuration witness.
