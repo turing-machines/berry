@@ -3,7 +3,7 @@ import { ServiceRefusal, type Services, type ServiceIO } from '../machine/servic
 import { isObject } from '../utils/object.ts'
 import { Endpoint, type Recipient } from '../machine/endpoint.ts'
 import type { Clock } from '../machine/control/clock.ts'
-import type { Json } from '../machine/memory/value.ts'
+import {immutable, type Json} from '../machine/memory/value.ts'
 import { JsonLines } from '../components/computer/json-lines.ts'
 import { InvalidParams } from '../machine/control/tool-definition.ts'
 import { validateMessage } from '../machine/ports/port.ts'
@@ -63,6 +63,8 @@ export class ServiceConnections {
   }
 
   async connect(service: string, callId: string, signal: AbortSignal, recipient?: Recipient, grants?: readonly string[]): Promise<Json> {
+    recipient = recipient === undefined ? undefined : immutable(recipient)
+    grants = grants === undefined ? undefined : immutable(grants)
     await this.open()
     signal.throwIfAborted()
     if (this.#closed) throw new ServiceRefusal('Service connections are closed')

@@ -14,6 +14,7 @@ export class InvocationAccess {
   constructor(machine: Machine) {this.#machine = machine}
 
   async authorize(root: string, name: string, source: InvocationSource, active = true): Promise<InvocationAuthority> {
+    source = immutable(source)
     const installation = this.#machine.installations.find(item => item.root === root)
     const entry = installation?.installation.exports.find(item => item.name === name)
     if (!installation?.available || !entry) throw new InvocationRefusal('Recipient requires an available exact preparation and public export')

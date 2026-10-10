@@ -240,8 +240,9 @@ export class Control {
   }>): Promise<string> {
     const held = immutable(limits), grants = permissions === undefined ? undefined : immutable(permissions)
     const selected = replacement && immutable({target: replacement.target, origin: replacement.origin})
+    const check = replacement?.check.bind(replacement)
     return this.#history.transaction(transaction => {
-      replacement?.check(transaction)
+      check?.(transaction)
       return this.#resume(transaction, id, held, grants, selected)
     })
   }

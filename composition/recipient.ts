@@ -3,6 +3,8 @@ import type {Clock} from '../machine/control/clock.ts'
 import {Endpoint, type Recipient} from '../machine/endpoint.ts'
 import {ServiceRefusal} from '../machine/services.ts'
 import {executionPermissions} from '../machine/control/execution.ts'
+import {visibleExecution} from '../machine/agents.ts'
+import {immutable} from '../machine/memory/value.ts'
 
 // Shared receiving-host authority for external inputs. Transport names and
 // sender-provided fields never determine a recipient's resource grants.
@@ -14,6 +16,8 @@ export class RecipientAccess {
     this.#machine = machine; this.#clock = clock; this.#grants = grants && Object.freeze([...grants])
   }
   async authorize(recipient: Recipient, callId: string, ceiling = this.#grants): Promise<void> {
+    recipient = immutable(recipient)
+    ceiling = ceiling === undefined ? undefined : immutable(ceiling)
     const accepted = await this.#machine.queries.atCall(callId), caller = this.#machine.inspect(accepted.id)
     const call = caller.calls.find(item => item.id === callId)
     if (!call?.dispatched || call.outcome || caller.outcome) throw new ServiceRefusal('Recipient admission requires an active admitted call')
@@ -21,8 +25,7 @@ export class RecipientAccess {
     const grants = ceiling ?? executionPermissions(accepted)
     if ('execution' in recipient) {
       const receiver = this.#machine.inspect(recipient.execution)
-      const installation = this.#machine.installations.find(item => item.installation.exports.some(entry => entry.target === receiver.target.id))
-      if (receiver.rootId !== caller.rootId && (!installation || receiver.permissions.filter(id => installation.installation.permissions.includes(id)).some(id => !grants.includes(id))))
+      if (!visibleExecution(this.#machine, receiver, {caller, grants}))
         throw new ServiceRefusal('Recipient execution is outside caller grants')
     } else this.validate(recipient, grants)
   }

@@ -38,7 +38,7 @@ export class ComponentScope {
   // Extend the same owner after bootstrap storage has made consumer settings
   // available. Existing objects keep their captured lifecycle and identity.
   add(roots: readonly Component<unknown>[]): void {
-    if (this.#closing) throw new Error('Component scope is closing')
+    if (this.#lifetime.signal.aborted) throw new Error('Component scope is closing')
     const names = new Map(this.#order.map(item => [item.id, item.key])), visiting = new Set<Component<unknown>>(), order: CapturedComponent[] = []
     const visit = (item: Component<unknown>) => {
       if (!item.id.trim() || typeof item.start !== 'function' || typeof item.close !== 'function') throw new Error('Invalid component declaration')
@@ -67,6 +67,10 @@ export class ComponentScope {
         }
         this.#lifetime.signal.throwIfAborted()
       } catch (error) {
+        // Failed construction ends this scope's lifetime too. Join every
+        // admitted opening before releasing dependencies or reporting failure.
+        this.#lifetime.abort()
+        await Promise.allSettled(this.#pending.values())
         try {await this.#dispose()}
         catch (cleanup) {throw new AggregateError([error, cleanup], 'Component construction and cleanup failed')}
         throw error
@@ -78,7 +82,7 @@ export class ComponentScope {
   // graph. A failed optional root remains failed; its peers can still be opened.
   // Shared dependencies belong to this scope until its final reverse cleanup.
   activate<T>(key: Component<T>): Promise<T> {
-    if (this.#closing) return Promise.reject(new Error('Component scope is closing'))
+    if (this.#lifetime.signal.aborted) return Promise.reject(new Error('Component scope is closing'))
     if (['failed', 'unknown'].includes(this.#status.get(key) ?? '')) return Promise.reject(new Error('Component activation failed: ' + key.id))
     const item = this.#order.find(item => item.key === key)
     if (!item) return Promise.reject(new Error('Component is outside this scope: ' + key.id))
@@ -116,7 +120,7 @@ export class ComponentScope {
   }
 
   get<T>(item: Component<T>): T {
-    if (this.#closing || this.#status.get(item) !== 'ready') throw new Error('Component is unavailable: ' + item.id)
+    if (this.#lifetime.signal.aborted || this.#status.get(item) !== 'ready') throw new Error('Component is unavailable: ' + item.id)
     return this.#values.get(item) as T
   }
 

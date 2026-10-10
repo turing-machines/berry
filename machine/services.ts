@@ -48,6 +48,17 @@ export type Service = Readonly<{
   reason?: string
   result?: Json
 }>
+
+// Pin the admitted implementation without freezing the driver's live owner.
+export function captureServiceDriver(driver: ServiceDriver): ServiceDriver {
+  const {name, version, recoverable, validate, start, recover, inspect} = driver
+  if (!/^[a-z][a-z0-9_-]{0,63}$/.test(name) || !version || typeof recoverable !== 'boolean'
+    || typeof validate !== 'function' || typeof start !== 'function'
+    || recover !== undefined && typeof recover !== 'function' || inspect !== undefined && typeof inspect !== 'function')
+    throw new Error('Invalid service driver')
+  return Object.freeze({name, version, recoverable, validate: validate.bind(driver), start: start.bind(driver),
+    ...(recover ? {recover: recover.bind(driver)} : {}), ...(inspect ? {inspect: inspect.bind(driver)} : {})})
+}
 type Store = Pick<State, 'get' | 'set'>
 const serviceId = (requestId: string) => `service:${address(requestId).slice(7)}`
 
@@ -70,8 +81,8 @@ export class Services {
   get error(): string | undefined { return this.#fault }
 
   constructor(state: Store, drivers: readonly ServiceDriver[], selected: (owner: NonNullable<Service['component']>) => boolean = () => false) {
-    if (drivers.some(driver => !/^[a-z][a-z0-9_-]{0,63}$/.test(driver.name) || !driver.version)
-      || new Set(drivers.map(driver => driver.name)).size !== drivers.length) throw new Error('Invalid service drivers')
+    drivers = drivers.map(captureServiceDriver)
+    if (new Set(drivers.map(driver => driver.name)).size !== drivers.length) throw new Error('Invalid service drivers')
     this.#state = state
     this.#drivers = new Map(drivers.map(driver => [driver.name, driver]))
     for (const driver of drivers) this.#implementations.set(address([driver.name, driver.version]), driver)
@@ -139,12 +150,15 @@ export class Services {
   }
 
   retain(driver: ServiceDriver): void {
+    driver = captureServiceDriver(driver)
     if (this.#opening || !this.#drivers.has(driver.name) || !driver.version) throw new Error('Cannot retain this service driver')
     const key = address([driver.name, driver.version])
     if (!this.#implementations.has(key)) this.#implementations.set(key, driver)
   }
 
   async start(name: string, driverName: string, configuration: Json, restore: boolean, requestId: string, signal?: AbortSignal, instanceId?: string, component?: Service['component'], replace?: string, binding?: string): Promise<Service> {
+    configuration = immutable(configuration)
+    component = component === undefined ? undefined : immutable(component)
     await this.open()
     return this.#serialize(async () => {
       signal?.throwIfAborted()
@@ -157,9 +171,9 @@ export class Services {
         && record.component.version !== component.version && ['starting', 'running', 'unknown'].includes(record.status))))
         throw new ServiceRefusal('Component selection is unavailable or its previous service termination is unconfirmed; no replacement was started')
       if (instanceId !== undefined && !instanceId.trim()) throw new Error('Invalid service instance identity')
-      const definition = { name, driver: driverName, binding: driver.version, configuration: immutable(configuration), restore,
+      const definition = { name, driver: driverName, binding: driver.version, configuration, restore,
         ...(replace === undefined ? {} : {replaces: replace}),
-        ...(instanceId === undefined ? {} : {instanceId}), ...(component === undefined ? {} : {component: immutable(component)}) }
+        ...(instanceId === undefined ? {} : {instanceId}), ...(component === undefined ? {} : {component}) }
       if (prior) {
         const { id: _, desired: __, status: ___, reason: ____, result: _____, ...original } = prior
         if (address(original) !== address(definition)) throw new Error('Service request identity was already used with another definition')

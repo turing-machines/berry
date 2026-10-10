@@ -171,8 +171,8 @@ export class ComponentManager implements UpdateOwner<ComponentChange, ComponentU
   }
 
   async publish(input: ComponentPackage, signal?: AbortSignal): Promise<void> {
-    await this.open()
     const item = readComponentDescriptor(input)
+    await this.open()
     if (!item.release || this.#packages.some(pkg => pkg.id === item.id && !pkg.release)) throw new Error('Acquired packages cannot replace a shipped component identity')
     const key = address([item.id, item.revision]), held = await this.#state.get('machine.component-packages', key)
     if (held.version) {
@@ -182,6 +182,7 @@ export class ComponentManager implements UpdateOwner<ComponentChange, ComponentU
   }
 
   async initialize(instances: readonly Readonly<{id: string; selection: ComponentRequest}>[]): Promise<void> {
+    instances = immutable(instances)
     let initialization = await this.#state.get('machine.configuration', 'components')
     if (initialization.value === true) return
     if (!initialization.version || initialization.value === false) {
@@ -219,6 +220,7 @@ export class ComponentManager implements UpdateOwner<ComponentChange, ComponentU
   }
 
   async select(id: string, version: number, request: ComponentRequest | null, signal?: AbortSignal, conditions: readonly StateCondition[] = []): Promise<ComponentRecord> {
+    conditions = immutable(conditions)
     const write = await this.selectionWrite(id, version, request)
     return record(id, await this.#state.set(namespace, id, version, write.value, signal,
       [{namespace: 'selected.installations', key: id, version: 0}, ...conditions]))
@@ -227,6 +229,7 @@ export class ComponentManager implements UpdateOwner<ComponentChange, ComponentU
   // The same validation can participate in an existing State batch alongside
   // public package selection. It does not admit or activate a component itself.
   async selectionWrite(id: string, version: number, request: ComponentRequest | null): Promise<StateWrite> {
+    request = immutable(request)
     await this.open()
     if (!name(id)) throw new Error('Invalid component installation identity')
     if ((await this.#state.get('selected.installations', id)).version) throw new Error('Package instance identity belongs to a behavioral installation: ' + id)
@@ -279,6 +282,7 @@ export class ComponentManager implements UpdateOwner<ComponentChange, ComponentU
   // Dry-run uses exactly the selection and dependency laws used by activation.
   // It neither imports a release nor runs a constructor or external operation.
   async check(id: string, version: number, request: ComponentRequest | null): Promise<ComponentCheck> {
+    request = immutable(request)
     await this.open()
     if (!name(id)) throw new Error('Invalid component installation identity')
     if ((await this.#state.get('selected.installations', id)).version) throw new Error('Package instance identity belongs to a behavioral installation: ' + id)

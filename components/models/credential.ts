@@ -26,7 +26,9 @@ export class ModelCredential {
     if (this.#closed) throw new Error('Model credential owner is closed')
     if (this.#secret !== undefined) {
       if (!this.#custody) throw new Error('Model credential custody is unavailable')
-      this.#value = await this.#custody.use(this.#secret, 'model:' + this.#id)
+      const value = await this.#custody.use(this.#secret, 'model:' + this.#id)
+      if (this.#closed) throw new Error('Model credential owner is closed')
+      this.#value = value
     }
   }
   resolve(supplied: string | undefined): SecretUse | undefined {
@@ -37,9 +39,11 @@ export class ModelCredential {
   }
   async authorize(selected: SecretUse): Promise<void> {
     if (this.#closed) throw new Error('Model credential owner is closed')
+    const version = selected.version
     if (this.#secret !== undefined) {
       const current = await this.#custody!.use(this.#secret, 'model:' + this.#id)
-      if (current.version !== selected.version) throw new Error('Selected model credential changed; prepare an explicit new connection')
+      if (this.#closed) throw new Error('Model credential owner is closed')
+      if (current.version !== version) throw new Error('Selected model credential changed; prepare an explicit new connection')
     }
   }
   close(): void {this.#value = undefined; this.#closed = true}

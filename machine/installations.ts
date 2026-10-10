@@ -377,15 +377,15 @@ export class Installations implements UpdateOwner<InstallationChange, Installati
   // `check` share them, so a checked selection is refused for the same reasons
   // an installation would be.
   async #target(id: string, root: string | null, permissions?: readonly string[], connections?: InstallationConnections): Promise<Readonly<{root: string | null; preparation?: string; permissions?: readonly string[]; connections?: InstallationConnections}>> {
-    if ((await this.#state.get('machine.components', id)).version) throw new Error('Package instance identity belongs to a component installation: ' + id)
+    permissions = permissions === undefined ? undefined : requestedPermissions(permissions)
     const selected = readInstallationConnections(connections)
+    if ((await this.#state.get('machine.components', id)).version) throw new Error('Package instance identity belongs to a component installation: ' + id)
     if (selected && permissions === undefined) throw new Error('Connections on a deferred selection require explicit permissions')
     const target = root !== null && this.#installed.has(root) ? this.#selectedPreparation(root) : {root}
     if (target.root !== null) reference(target.root)
     const packaged = target.root === null ? undefined : await this.#package(target.root)
     const current = this.#selections.get(id)
     if (permissions !== undefined) {
-      requestedPermissions(permissions)
       // A reviewed component change may need host reopening before the new
       // preparation exists. Retain that intent on the same selection; prior
       // preparations and accepted instances remain immutable and readable.
@@ -403,7 +403,7 @@ export class Installations implements UpdateOwner<InstallationChange, Installati
         if (!packaged || !unnamed) throw new Error('An installed package update must retain its distribution name; use a separate selection for another package')
       }
     }
-    return {...target, ...(permissions === undefined ? {} : {permissions: requestedPermissions(permissions)}), ...(selected ? {connections: selected} : {})}
+    return {...target, ...(permissions === undefined ? {} : {permissions}), ...(selected ? {connections: selected} : {})}
   }
 
   // Validates a selection without changing membership. A builder that may not

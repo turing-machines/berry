@@ -3,7 +3,7 @@ export type Environment = readonly Readonly<{name: string; value?: string; secre
 import type {ComponentRecord} from './components.ts'
 import type {State} from './history/state.ts'
 import type {Tool} from './control/tool.ts'
-import {address, type Json} from './memory/value.ts'
+import {address, immutable, type Json} from './memory/value.ts'
 import {isObject, hasKeys, mergeConfiguration} from '../utils/object.ts'
 import {Resource, type ResourceInterface} from './resource.ts'
 import {secretName} from './secret-names.ts'
@@ -131,6 +131,7 @@ export class Secrets {
     return value
   }
   async bind(name: string, reference: SecretReference): Promise<void> {
+    reference = immutable(reference)
     secretName(name)
     const held = await this.reference(name)
     if (held) {
@@ -148,6 +149,8 @@ export class Secrets {
     return entry ? {...entry, name, reference, revision: snapshot.revision} : null
   }
   async create(name: string, reference: SecretReference, revision: string, entry: SecretValue): Promise<void> {
+    reference = immutable(reference)
+    entry = immutable(entry)
     const store = this.#store(reference.store, reference.identity)
     if (!store.write) throw new Error('This secret store is read-only')
     // Reserve the association before dispatch. An uncertain write cannot cause
@@ -156,6 +159,7 @@ export class Secrets {
     await store.write(revision, {action: 'create', name: reference.item, entry})
   }
   async change(name: string, revision: string, entry: SecretValue | null): Promise<void> {
+    entry = immutable(entry)
     const reference = await this.reference(name)
     if (!reference) throw new Error('Secret reference is unavailable')
     const store = this.#store(reference.store, reference.identity)
@@ -204,9 +208,9 @@ export class Secrets {
     return requirements
   }
   consumer(record: ComponentRecord): SecretResolver {
-    const requirements = this.#requirements(record), pkg = record.selection?.package
+    const requirements = this.#requirements(record), uses = [...record.selection?.package.secretUses ?? []]
     return this.#resolver((name, destination) => requirements.some(use => use.name === name && use.destination === destination)
-      || (pkg?.secretUses ?? []).some(allowed => allowed.endsWith('*') ? destination.startsWith(allowed.slice(0, -1)) : allowed === destination))
+      || uses.some(allowed => allowed.endsWith('*') ? destination.startsWith(allowed.slice(0, -1)) : allowed === destination))
   }
   managed(record: ComponentRecord): ManagedCredentials {
     return this.manage(record.id, this.#requirements(record, true))
@@ -236,10 +240,11 @@ export class Secrets {
       },
       replace: async (name: string, destination: string, observed: ManagedCredential, value: string) => {
         check(value)
+        const {version, revision} = observed
         const current = await read(name, destination)
-        if (!current || current.value.version !== observed.version || current.value.revision !== observed.revision) throw new Error('Managed credential changed; inspect before resuming')
+        if (!current || current.value.version !== version || current.value.revision !== revision) throw new Error('Managed credential changed; inspect before resuming')
         const {uses, hint, origin} = current.metadata
-        await this.change(name, observed.revision, {value, uses, hint, ...(origin === undefined ? {} : {origin})})
+        await this.change(name, revision, {value, uses, hint, ...(origin === undefined ? {} : {origin})})
       },
     })
   }

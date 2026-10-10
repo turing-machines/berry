@@ -285,11 +285,11 @@ export class Surfaces {
   // Every revision owns its keys; clients compare versions instead of merging.
   async draft(source: SurfaceReference, name: string, write?: {version: number; value: Json}, signal?: AbortSignal) {
     source = immutable(readSurface(source))
+    const held = write === undefined ? undefined : immutable(write)
     if (!/^[a-zA-Z][a-zA-Z0-9._-]{0,63}$/.test(name)) throw new UIRefusal('Invalid UI draft name')
     await this.resolve(source)
     const prefix = `draft:${source.surface}:${source.revision}:`, key = prefix + name
-    if (!write) return this.#state.get(namespace, key)
-    const held = immutable(write)
+    if (!held) return this.#state.get(namespace, key)
     if (new TextEncoder().encode(encode(held.value)).length > maximum.inputBytes) throw new UIRefusal('UI draft exceeds 64 KiB')
     return this.#serialize(async () => {
       const head = await this.#head(source.surface)

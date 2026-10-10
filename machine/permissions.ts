@@ -18,6 +18,7 @@ export class MachinePermissions {
   constructor(state: State) {this.#state = state}
 
   async initialize(defaults: readonly string[]): Promise<PermissionSelection> {
+    defaults = immutable(defaults)
     const current = await this.read()
     return current.version ? current : this.select(0, defaults)
   }

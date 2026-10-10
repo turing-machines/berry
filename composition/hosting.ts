@@ -1,12 +1,12 @@
 import type {Machine} from '../machine/machine.ts'
-import {Services, ServiceRefusal, type Service} from '../machine/services.ts'
+import {Services, ServiceRefusal, captureServiceDriver, type Service} from '../machine/services.ts'
 import {ServiceConnections} from './service-connections.ts'
 import {recipientSchema, type Recipient} from '../machine/endpoint.ts'
 import {Schedules, scheduleDefinition, type ScheduleConfiguration} from '../machine/schedules.ts'
 import type {Binding} from '../machine/control/step.ts'
 import type {Clock} from '../machine/control/clock.ts'
 import {validateInput, type ToolDefinition, type Schema} from '../machine/control/tool-definition.ts'
-import {address, type Json} from '../machine/memory/value.ts'
+import {address, immutable, type Json} from '../machine/memory/value.ts'
 import {isObject} from '../utils/object.ts'
 import type {HostChannel} from '../server/channel.ts'
 import {Refusal} from '../adapters/workspace/workspace.ts'
@@ -15,6 +15,21 @@ import {InvocationRefusal} from '../machine/invocation-authority.ts'
 import {processIOBytes, processProtocol} from '../components/computer/service.ts'
 import type {HostedServiceDriver} from '../machine/service-driver.ts'
 import type {DelegatedBindings} from './delegated-bindings.ts'
+
+function captureDriver(driver: HostedServiceDriver): HostedServiceDriver {
+  const {definition, restoreDefault, connect, prepare, observe, delegated} = driver
+  const captured: HostedServiceDriver = Object.freeze({...captureServiceDriver(driver),
+    ...(definition ? {definition: immutable(definition)} : {}),
+    ...(restoreDefault === undefined ? {} : {restoreDefault}),
+    ...(connect ? {connect: connect.bind(driver)} : {}),
+    ...(prepare ? {prepare: prepare.bind(driver)} : {}),
+    ...(observe ? {observe: observe.bind(driver)} : {}),
+    ...(delegated ? {delegated: (grants: readonly string[]) => {
+      const variant = delegated.call(driver, grants)
+      return {driver: variant.driver === driver ? captured : captureDriver(variant.driver), configuration: immutable(variant.configuration)}
+    }} : {})})
+  return captured
+}
 
 // Assembly connects retained service intent to the two concrete host facilities.
 // The web API invokes Machine admission, never a Tool implementation directly.
@@ -49,13 +64,14 @@ export class Hosting {
   constructor(machine: Machine, clock: Clock, drivers: readonly HostedServiceDriver[], grants?: readonly string[], instanceScope?: InstanceScope,
     selected?: (owner: NonNullable<Service['component']>) => boolean) {
     if (!machine.state) throw new Error('Hosting requires persistent state')
-    this.services = new Services(machine.state, drivers, selected)
     const predecessors = drivers.flatMap(driver => {
       const previous = driver.predecessors ?? []
       if (previous.length > 16 || previous.some(item => item.name !== driver.name || item.version === driver.version || item.predecessors?.length)
         || new Set(previous.map(item => item.version)).size !== previous.length) throw new Error('Invalid predecessor service implementations')
-      return previous
+      return previous.map(captureDriver)
     })
+    drivers = drivers.map(captureDriver)
+    this.services = new Services(machine.state, drivers, selected)
     for (const driver of predecessors) this.services.retain(driver)
     const connectName = 'connect_service'
     this.connections = new ServiceConnections(machine, this.services, connectName, clock, grants)
@@ -152,7 +168,7 @@ export class Hosting {
         replacementConfiguration(replacements), ...variants.flatMap(item => 'configuration' in item ? [item.configuration] : []),
         ...selected.flatMap(driver => driver.definition ? [startConfiguration(driver.definition, driver)] : [])],
         bindings: [binding, replace(replacements), ...selected.flatMap(driver => driver.definition ? [start(driver.definition, driver)] : [])],
-        activate: () => {for (const driver of new Set([...selected, ...replacements])) if (!drivers.includes(driver)) {
+        activate: () => {for (const driver of new Set([...selected, ...replacements])) if (!drivers.includes(driver) && !predecessors.includes(driver)) {
           driver.connect?.(this.connections); this.services.retain(driver)
         }}}
     }

@@ -77,26 +77,31 @@ export function readManifest(value: unknown): Manifest {
 export class SourceCapture {
   readonly #input: BuildInput
   readonly #signal: AbortSignal
-  readonly #files = new Map<string, Awaited<ReturnType<BuildInput['read']>>>()
+  readonly #files = new Map<string, ReturnType<BuildInput['read']>>()
   #bytes = 0
   #entries = 0
 
   constructor(input: BuildInput = localBuildInput, signal = new AbortController().signal) {
-    this.#input = input
+    this.#input = Object.freeze({read: input.read.bind(input), list: input.list.bind(input)})
     this.#signal = signal
   }
 
   async read(path: string) {
     this.#signal.throwIfAborted()
     const key = normalize(path)
-    let file = this.#files.get(key)
-    if (!file) {
-      file = await this.#input.read(key, this.#signal)
-      this.#bytes += file.content.byteLength
-      if (this.#bytes > bundleLimits.bytes || this.#files.size >= bundleLimits.values) throw new Error('Captured build input exceeds bundle limits')
-      this.#files.set(key, file)
+    let reading = this.#files.get(key)
+    if (!reading) {
+      if (this.#files.size >= bundleLimits.values) throw new Error('Captured build input exceeds bundle limits')
+      reading = this.#input.read(key, this.#signal).then(file => {
+        const content = new Uint8Array(file.content)
+        this.#bytes += content.byteLength
+        if (this.#bytes > bundleLimits.bytes) throw new Error('Captured build input exceeds bundle limits')
+        return {...file, content}
+      })
+      this.#files.set(key, reading)
     }
-    return file
+    const file = await reading
+    return {...file, content: new Uint8Array(file.content)}
   }
 
   async sources(base: string): Promise<readonly Source[]> {
@@ -142,7 +147,7 @@ function sourceText(bytes: Uint8Array, path: string): string {
 
 export async function buildManifest(path: string, input: BuildInput, external: readonly string[] = [],
   signal: AbortSignal = new AbortController().signal, version?: string): Promise<Uint8Array> {
-  const capture = new SourceCapture(input, signal)
+  const capture = new SourceCapture(input, signal), content = input.content?.bind(input)
   const built = new Map<string, Uint8Array>(), active = new Set<string>()
   const build = async (path: string): Promise<Uint8Array> => {
     path = normalize(path)
@@ -158,7 +163,7 @@ export async function buildManifest(path: string, input: BuildInput, external: r
     for (const item of manifest.imports ?? []) {
       const bundle = 'manifest' in item ? await build(filePath(item.manifest))
         : 'bundle' in item ? (await capture.read(filePath(item.bundle))).content
-        : input.content ? await input.content(item.root) : (() => { throw new Error('Retained content imports require a connected machine') })()
+        : content ? await content(item.root) : (() => { throw new Error('Retained content imports require a connected machine') })()
       imports.push({name: item.name, bundle, ...(item.export === undefined ? {} : {export: item.export})})
     }
     const resources = []

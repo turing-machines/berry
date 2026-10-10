@@ -71,6 +71,8 @@ export class Schedules {
   }
 
   async create(configuration: ScheduleConfiguration, requestId: string, source: InvocationSource): Promise<Json> {
+    configuration = immutable(configuration)
+    source = immutable(source)
     validateInput(scheduleDefinition, configuration)
     await this.open()
     return this.#serialize(async () => {
@@ -91,6 +93,7 @@ export class Schedules {
   }
 
   async authorize(id: string, source: InvocationSource): Promise<Json> {
+    source = immutable(source)
     await this.open()
     return this.#serialize(async () => {
       const item = this.#items.find(item => item.id === id)

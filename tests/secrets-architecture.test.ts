@@ -422,3 +422,27 @@ test('host construction admits an independent storage vendor, resolves a configu
   assert.equal(reads, 1, 'Removal never reads a replacement store')
   assert.equal(closes, 2)
 })
+
+test('consumer custody permissions cannot be widened by editing their input declaration', async t => {
+  const {secrets, store} = await fixture(t)
+  await secrets.create('selected', {store: 'vault', identity: store.storeIdentity, item: 'item'}, (await store.inspect()).revision,
+    {value: 'controlled-original', uses: ['model:original', 'model:other'], hint: ''})
+  const uses = ['model:original']
+  const consumer = secrets.consumer({id: 'provider', version: 1, selection: {
+    package: {id: 'provider', revision: '1', dependencies: [], capabilities: [], secretUses: uses}, enabled: true, dependencies: {},
+  }})
+  uses.push('model:other')
+  await assert.rejects(consumer.use('selected', 'model:other'), /outside/)
+  assert.equal((await consumer.use('selected', 'model:original')).value, 'controlled-original')
+})
+
+test('managed credential replacement retains its submitted expected revision while reading custody', async t => {
+  const {secrets, store} = await fixture(t)
+  const custody = secrets.manage('Fixture', [{name: 'selected', destination: 'model:original'}])
+  await custody.create('selected', 'model:original', {store: 'vault', identity: store.storeIdentity, revision: (await store.inspect()).revision}, 'controlled-original')
+  const observed = {...(await custody.read('selected', 'model:original'))!}
+  const pending = custody.replace('selected', 'model:original', observed, 'controlled-replacement')
+  observed.revision = 'changed-after-submission'
+  await pending
+  assert.equal((await custody.read('selected', 'model:original'))?.value, 'controlled-replacement')
+})
