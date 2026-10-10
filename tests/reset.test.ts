@@ -324,8 +324,11 @@ test('client reconciles a lost reset acknowledgement, clears its draft, and reje
     if (String(input).endsWith('/reset')) { posts++; await response.text(); throw new Error('Injected lost acknowledgement') }
     return response
   }
-  const client = new Client(new Api({ url: address, token }, request),
-    { read: async key => values.get(key) ?? null, write: async (key, value) => { values.set(key, value) } }, () => 'input')
+  const api = new Api({url: address, token}, request)
+  const before = await api.info(AbortSignal.timeout(5000)), initial = (await api.instances(AbortSignal.timeout(5000)))[0]!
+  const client = new Client(api,
+    { read: async key => values.get(key) ?? null, write: async (key, value) => { values.set(key, value) } }, () => 'input', 'main',
+    {kind: 'execution', id: initial.executionId, machineId: before.machineId, generation: before.generation})
   t.after(async () => { restarting = false; client.close(); await restarted; await server!.close(); rmSync(directory, { recursive: true, force: true }) })
   await client.connect()
   const previous = client.snapshot().executionId

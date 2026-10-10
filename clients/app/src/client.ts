@@ -354,6 +354,8 @@ export class Client {
       for (const key of keys) await this.#storage.write(key, JSON.stringify({draft: {text: '', attachments: []}}))
       await this.#storage.write(`${scope}/selected-agent`, '')
       this.#selected = undefined
+      this.#work = undefined
+      this.#destination = undefined
       signal.throwIfAborted()
       await this.connect()
     } catch (error) {
