@@ -11,6 +11,37 @@ import {machineTool} from '../composition/machine-description.ts'
 import {targetOf} from '../machine/control/step.ts'
 import {buildComposition} from '../native/build.ts'
 
+test('an existing machine can authorize the newly supplied reader without granting it implicitly', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-reader-permission-')), runtime = new JavaScript()
+  t.after(async () => {await runtime.close(); await rm(directory, {recursive: true, force: true})})
+  await writeFile(join(directory, 'assembly.yaml'), 'capabilities: []\npackages: []\npermissions: []\nentry: null\nlimits: {calls: 16, steps: 64, concurrency: 1, timeout: 30000}\n')
+  const bytes = await buildAssembly(join(directory, 'assembly.yaml'))
+  const noNetwork: typeof fetch = async () => {throw new Error('No external work in this witness')}
+  const program = buildComposition([{path: 'read.md', content: '---\nname: read\ndescription: Read public machine metadata\nlanguage: javascript\ntools: [get_machine]\n---\nexport default (_, tools) => tools.get_machine({})'}], 'read', [], ['get_machine'])
+  const store = new MemoryStore(), host = await new HostComponents(undefined, undefined, assemblyConfiguration(bytes)).open()
+  const original = await openAssembly(store, bytes, host, {}, noNetwork, runtime)
+  let journal: string[]
+  try {
+    assert.ok(original.machine.targets.some(target => target.id === 'get_machine'), 'Availability must permit ordinary permission review')
+    assert.ok(!host.permissions(original.machine).includes('get_machine'), 'Discovery does not grant use')
+    await assert.rejects(original.machine.prepare(program, ['get_machine']), /exceeds the machine grant/)
+    const administration = host.channels(original.machine).find(channel => channel.name === 'components')!
+    const before = await administration.read(AbortSignal.timeout(10000)) as any
+    await administration.send({action: 'permissions', version: before.permissions.selected.version, permissions: ['get_machine']}, AbortSignal.timeout(10000))
+    await assert.rejects(original.machine.prepare(program, ['get_machine']), /exceeds the machine grant/, 'Selection applies only at host opening')
+    journal = await Array.fromAsync(store.read())
+  } finally {await host.close(); await original.machine.close()}
+  const reopenedHost = await new HostComponents(undefined, undefined, assemblyConfiguration(bytes)).open()
+  const reopened = await openAssembly(new MemoryStore(journal!), bytes, reopenedHost, {}, noNetwork, runtime)
+  try {
+    const root = await reopened.machine.prepare(program, ['get_machine'])
+    const id = await reopened.machine.invoke(root, 'read', null, {calls: 4, steps: 12, concurrency: 1, deadline: Date.now() + 30000})
+    const result = await reopened.machine.run(id)
+    assert.equal(result.status, 'completed')
+    assert.equal((result.content as any).values['$.machine.summary'].contract, 'machine-description-v3')
+  } finally {await reopenedHost.close(); await reopened.machine.close()}
+})
+
 test('reader upgrade retains the exact accepted v2 contract while fresh preparations use root agents', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-reader-upgrade-')), runtime = new JavaScript()
   t.after(async () => {await runtime.close(); await rm(directory, {recursive: true, force: true})})

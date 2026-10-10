@@ -530,7 +530,9 @@ export class HostComponents implements MachineComponents {
         environment: held.environment, components: () => manager.list(), observations: held.observations,
         ...(configured ? {configured: () => configured.entries()} : {}),
         harnesses: signal => held.harnesses?.snapshot(signal) ?? Promise.resolve(undefined), now: () => this.#clock.now()}
-      add([machineTool(machine, machineSources)])
+      // A new internal reader must be discoverable for ordinary permission
+      // selection on older machines. Availability does not grant invocation.
+      bindings.push(machineTool(machine, machineSources))
       const priorReader = machineTool(machine, machineSources, 2), priorTarget = targetOf(priorReader)
       if (machine.installations.some(item => item.installation.bindings.some(target => address(target) === address(priorTarget))))
         held.retainedBindings.set(address(priorTarget), priorReader)
