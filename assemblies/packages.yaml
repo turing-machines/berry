@@ -2,10 +2,8 @@
   module: ../components/secrets/component.ts#BerryVaultComponent
 - package: berry/local-computer@2
   module: ../components/computer/component.ts#LocalComputerComponent
-- package: berry/retained-files@1
-  module: ../components/files/component.ts#FileContentComponent
 - package: berry/retained-files@2
-  module: ../components/files/component.ts#FileInspectionComponent
+  module: ../components/files/component.ts#FileContentComponent
 - package: berry/host-computer@1
   module: ../components/computer/host-component.ts#HostComputerComponent
 - package: berry/docker-sandbox@1
@@ -14,14 +12,10 @@
   module: ../components/container/component.ts#DockerContainerComponent
   profiles:
     - ../components/model-server/profile.ts#TranscriptionProfile
-- package: berry/mcp@2
+- package: berry/mcp@4
   module: ../components/mcp/component.ts#MCPComponent
   profiles:
     - ../components/mcp/profile.ts#MCPProfile
-- package: berry/mcp@3
-  module: ../components/mcp/component.ts#MCPAuthorizedComponent
-- package: berry/mcp@4
-  module: ../components/mcp/component.ts#MCPCompactComponent
 - package: berry/acp@1
   module: ../components/acp/component.ts#ACPComponent
 - package: berry/harness@1
@@ -40,10 +34,8 @@
   module: ../components/audio/alsa-component.ts#AlsaAudioComponent
 - package: berry/webrtc-audio@1
   module: ../components/webrtc/component.ts#WebRTCAudioComponent
-- package: berry/web@2
-  module: ../components/web/component.ts#WebComponent
 - package: berry/web@3
-  module: ../components/web/component.ts#WebContentComponent
+  module: ../components/web/component.ts#WebComponent
 - package: berry/serper@1
   module: ../components/web/search-component.ts#SerperComponent
 - package: berry/duckduckgo@1
@@ -86,10 +78,8 @@
   manifest: ../bundles/video-studio/manifest.yaml
 - package: berry/gemini-media@2
   module: ../components/gemini-media/component.ts#GeminiMediaComponent
-- package: berry/higgsfield@1
-  module: ../components/higgsfield/component.ts#HiggsfieldComponent
 - package: berry/higgsfield@2
-  module: ../components/higgsfield/component.ts#HiggsfieldCompactComponent
+  module: ../components/higgsfield/component.ts#HiggsfieldComponent
 - package: berry/higgsfield-api@1
   module: ../components/higgsfield/api-component.ts#HiggsfieldAPIComponent
 - package: berry/ffmpeg@1

@@ -21,18 +21,13 @@ terminal presentation remain separate acceptance gates.
 The shipped conversation now projects retained text chunks, plans, tool reports,
 before/after file content and available slash commands into the common client.
 This is protocol-driven presentation, independent of native runtime brands.
-Revision 2 adds a distinct `.session` operation to the same Resource. The
-original `.prompt` definition, version, Port, session contract and bounds remain
-exact. The bounded predecessor package-selection migration retains configuration,
-dependencies and enabled state and adds no grants. Captured conversations keep
-their original composition; new bundle content is selected through normal
-installation/update semantics. See the [conversation contract](../../bundles/acp/README.md).
-
-Revision 3 adds `.interact` to this same Resource for session-scoped form and URL
-elicitation. At that revision, discovery selected this interactive profile.
-Both predecessor Tools retain their exact definitions,
-versions, Ports and session claims. Exact revision-1/2 package migration retains
-configured selections and adds no authority; accepted compositions remain exact.
+`.session` exposes inspect/configure/prompt, while `.interact` additionally
+admits session-scoped form and URL elicitation. These are separately granted
+operation profiles of the same Resource. The current component has one
+implementation; automatic historical package-selection migrations are removed.
+Captured conversations keep their original composition and exact Targets. Missing
+implementations are unavailable until ordinary explicit selection, without aliasing
+or widening grants. See the [conversation contract](../../bundles/acp/README.md).
 
 ## User interactions
 

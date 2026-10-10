@@ -133,7 +133,7 @@ test('an external conversation reads fresh machine facts through its captured To
     assert.fail('External machine read did not complete')
   }
   assert.ok(!(await read(1)).some(row => row.id === 'fresh-resource'))
-  await f.owner.manager.select('fresh-resource', 0, {package: 'mcp', revision: '2', enabled: false, configuration: {}})
+  await f.owner.manager.select('fresh-resource', 0, {package: 'mcp', revision: '4', enabled: false, configuration: {}})
   assert.ok((await read(2)).some(row => row.id === 'fresh-resource'), 'Second question reads the selected configuration without reconnecting the agent')
   assert.deepEqual(await f.owner.authority.read(), permissions)
   assert.ok((await f.trace()).filter(row => row.type === 'mcp-tools').every(row => row.names.includes('get_machine')))

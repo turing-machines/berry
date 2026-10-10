@@ -1,5 +1,31 @@
 # AGENTS.md
 
+Architecture refactor correction (2026-10-10): the user requires one canonical
+implementation while developing the platform from scratch. Refactor in place and
+remove superseded implementation forms; do not create v2/v3 files, parallel
+release classes or compatibility layers for audit changes. This supersedes older
+instructions to retain such code paths. It does not authorize erasing user data,
+rewriting accepted History or restarting active user work. The platform-first
+entity/OOP audit excludes Cloud and the protected legacy tree.
+
+Entity ownership audit (2026-10-10): State views synchronize disposable indexes
+from their common History before reads and transaction-scoped CAS. Computer
+consumers borrow one owned ProcessResource through ComponentContext; the empty
+ComputerComponent parent is removed. MCP, Web, Retained Files and Higgsfield have
+one current component class; superseded package entries, reader alternatives,
+native-format generations and automatic component-selection migrations are
+removed. Never alias a removed Target or silently replace a saved selection.
+Live component admission validates roles before reservation, releases failed
+provisional owners/names and joins activation before host release. Desktop
+delivery now refuses a running distribution instead of forcibly terminating it.
+The 93 focused checks pass. Both typechecks and the 508-file architecture check
+pass; the full check was thermally cancelled (exit 125) after 340 completed
+top-level checks. It is not a green full suite and must not be automatically
+replayed. The eight corrected baseline counterexamples and all setup/refactor
+failures remain retained. No user runtime action or Cloud work was performed.
+See docs/ENTITY_ARCHITECTURE_AUDIT_2026_10_10.md and
+artifacts/entity-audit-2026-10-10/qualification.json for exact source and limits.
+
 Delegated agent workspace (2026-10-10): Agents projects Communication's original
 public message openings alongside launcher/Development opens. Authenticated call
 observations expose instanceId only from original opening/input receipts and exact

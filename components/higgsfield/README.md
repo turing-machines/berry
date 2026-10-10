@@ -4,7 +4,7 @@ Two separate provider products use existing Berry component/resource contracts.
 Neither installs Video Studio, grants an agent Tools, changes old preparations,
 or falls back to another payer when access fails.
 
-## Website account: `berry/higgsfield@1`
+## Website account: `berry/higgsfield@2`
 
 The vendor-specific component is implemented in [`component.ts`](component.ts).
 It owns the provider endpoint, issuer, scopes, package configuration and presentation.
@@ -12,6 +12,8 @@ It reuses the shared MCP/OAuth implementation and pinned official MCP SDK withou
 depending on an installed generic MCP component. Vendor policy stays here; the
 [MCP implementation boundary](../mcp/README.md#implementation-boundary) is generic.
 There is no second token store, callback server, retry manager or model inventory.
+One component supports browser OAuth and explicit CLI credential import; these
+are configured access methods, not separate generations of the component class.
 
 Select **Higgsfield** in component settings. Its configuration contains the managed
 credential **name**, not a token, and eligible provider Tool names. The default

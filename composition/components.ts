@@ -1,4 +1,4 @@
-import {targetOf, type Binding} from '../machine/control/step.ts'
+import {type Binding} from '../machine/control/step.ts'
 import {Bindings} from '../machine/control/bindings.ts'
 import {Resource, type ResourceDescription, type ResourceObservation} from '../machine/resource.ts'
 import {RealtimeAudioResource} from '../machine/realtime-audio.ts'
@@ -32,7 +32,6 @@ import {instanceTools} from './instance.ts'
 import {stateTools} from '../machine/state.ts'
 import {contextTool} from './context.ts'
 import {machineTool} from './machine-description.ts'
-import {migrateComponentSelections} from './component-migrations.ts'
 import {importCredentials, credentialCandidates, type CredentialImport} from './credential-import.ts'
 import {ComponentAdministration} from './component-resource.ts'
 import {SecretAdministration} from './secret-resource.ts'
@@ -251,10 +250,6 @@ export class HostComponents implements MachineComponents {
     grants = permissions.permissions
     const manager = await new ComponentManager(machine.state!, this.#packages).open()
     const initialization = await machine.state!.get('machine.configuration', 'components')
-    const selectedPreparations = new Set(machine.selections.map(selection => selection.preparation))
-    await migrateComponentSelections(manager, this.#options?.sandbox !== undefined,
-      machine.installations.filter(item => selectedPreparations.has(item.root)).flatMap(item => item.installation.bindings),
-      !initialization.version)
     // Existing selections (including removals) do not require the original
     // distribution to keep advertising every initially available release.
     // Interrupted initialization is resumed from the manager's retained list.
@@ -310,7 +305,7 @@ export class HostComponents implements MachineComponents {
       const channelNames = new Set(['account', 'configuration', 'components', 'secrets', 'ui', 'services', 'schedules', 'notifications', 'observations'])
       const driverNames = new Set(['http']), providerNames = new Set<string>(account ? [account.id] : []), bindingNames = new Set(internalNames), environmentNames = new Set<string>()
       const activated = new Set<string>()
-      const activate = async (registration: ComponentRegistration) => {
+      const activate = async (registration: ComponentRegistration, live = false) => {
         if (activated.has(registration.component.id) || !available(registration.component.id)) return
         activated.add(registration.component.id)
         const owner = instances.has(registration.component.id) ? scope : this.#host!
@@ -375,6 +370,12 @@ export class HostComponents implements MachineComponents {
           const resources = [...value.resources ?? [], ...attached?.value.resources ?? []]
           describeResources(registration.component.id, resources)
           const models = Object.freeze(resources.filter(isModelOperationResource))
+          // Admit the contribution's roles before reserving names or publishing
+          // ownership. Live additions support independent Tools and channels.
+          if (live && (models.length || value.providers?.length || value.drivers?.length || value.secrets
+            || Object.keys(value.environment ?? {}).length || value.views?.length
+            || [...declared, ...scoped].some(binding => 'tool' in binding && binding.tool.metering)))
+            throw new Error('This component contribution requires reopening the host')
           if (models.some(resource => !registration.targets.includes(resource.id))) throw new Error('Undeclared component model: ' + registration.component.id)
           const modelNames = [...(value.providers ?? []).flatMap(provider => readModelInventory(provider.describe(), provider.id).models.map(model => model.connection)),
             ...models.map(resource => resource.id)]
@@ -447,7 +448,7 @@ export class HostComponents implements MachineComponents {
         unavailable: [], environment: new Map(contributions.flatMap(({value}) => Object.entries(value.environment ?? {}))),
         activate: async (ids, signal) => {
           signal.throwIfAborted()
-          if (this.#closing || !machine.available) throw new Error('Machine components are closing')
+          if (this.#closing || this.#attachments.get(machine) !== held || !machine.available) throw new Error('Machine components are closing')
           const current = await authority.read(), next = await manager.plan()
           if (held.permissions.permissions.some(id => !current.permissions.includes(id)))
             throw new Error('Host permissions changed; reopen before applying this selection')
@@ -473,23 +474,21 @@ export class HostComponents implements MachineComponents {
               appliedVersion: entry.record.version, status: 'pending'})
           }
           const before = contributions.length, releases = attachments.length
+          let published = false
           try {
             for (const id of fresh) await this.#construct(id, plan, instances, machine, grants, implementations, secrets, account?.accountConnection.bind(account))
             scope.add(fresh.map(id => instances.get(id)!))
-            for (const item of scope.inspect().filter(item => fresh.includes(item.id))) await activate(registration(instances.get(item.id)!))
+            for (const item of scope.inspect().filter(item => fresh.includes(item.id))) await activate(registration(instances.get(item.id)!), true)
             signal.throwIfAborted()
             const added = contributions.slice(before)
             for (const id of fresh) if (observations.find(item => item.id === id)?.status === 'failed')
               throw new Error(observations.find(item => item.id === id)!.reason)
-            // Live additions may supply independent Tools and their channels.
-            // Model/service/environment changes still need their own admission.
-            if (added.some(item => item.models.length || item.value.providers?.length || item.value.drivers?.length
-              || item.value.secrets || Object.keys(item.value.environment ?? {}).length || item.value.views?.length
-              || [...item.value.bindings ?? [], ...item.attached?.value.bindings ?? [], ...item.scoped].some(binding => 'tool' in binding && binding.tool.metering)))
-              throw new Error('This component contribution requires reopening the host')
             const channels = added.flatMap(item => [...item.value.channels ?? [], ...item.attached?.value.channels ?? []])
             for (const channel of channels) await channel.open?.()
+            signal.throwIfAborted()
+            if (this.#closing || this.#attachments.get(machine) !== held || !machine.available) throw new Error('Machine components are closing')
             machine.supply(added.flatMap(item => [...item.value.bindings ?? [], ...item.attached?.value.bindings ?? [], ...item.scoped]))
+            published = true
             held.channels.push(...channels)
             held.permissions = current
             for (const id of fresh) {
@@ -498,6 +497,28 @@ export class HostComponents implements MachineComponents {
               observation.capabilities = [...supplied.value.bindings ?? [], ...supplied.attached?.value.bindings ?? [], ...supplied.scoped].map(binding => binding.id)
             }
             await machine.prepareRequestedInstallations()
+          } catch (error) {
+            // Before publication, this batch owns only provisional names and
+            // its fresh dependency closure. Existing suppliers remain borrowed.
+            if (!published) {
+              const discarded = contributions.splice(before)
+              for (const item of discarded) {
+                for (const binding of [...item.value.bindings ?? [], ...item.attached?.value.bindings ?? [], ...item.scoped]) bindingNames.delete(binding.id)
+                for (const channel of [...item.value.channels ?? [], ...item.attached?.value.channels ?? []]) channelNames.delete(channel.name)
+              }
+              const errors: unknown[] = [error]
+              const owned = scope.inspect().filter(item => fresh.includes(item.id)).map(item => item.id)
+              for (const id of fresh) failed(id, error)
+              for (const id of [...instances.keys()].filter(id => fresh.includes(id)).reverse()) {
+                try {await discarded.find(item => item.registration.component.id === id)?.attached?.close?.()}
+                catch (cleanup) {errors.push(cleanup); failed(id, cleanup)}
+                const component = instances.get(id)
+                if (component) try {if (owned.includes(id)) await scope.reject(component); else await component.close()}
+                catch (cleanup) {errors.push(cleanup); failed(id, cleanup)}
+              }
+              if (errors.length > 1) throw new AggregateError(errors, 'Live component admission failed and cleanup is unconfirmed')
+            }
+            throw error
           } finally {held.owners.push(...attachments.slice(releases))}
         },
         models: () => Object.freeze([...contributions.flatMap(item => item.models), ...[...packages]
@@ -546,9 +567,6 @@ export class HostComponents implements MachineComponents {
       add(stateTools(machine.state!, 'user'))
       const contextAccess = {atCall: machine.queries.atCall.bind(machine.queries), value: machine.value.bind(machine), describeState: machine.describeState.bind(machine)}
       add([contextTool(contextAccess)])
-      const priorContext = contextTool(contextAccess, 1), priorContextTarget = targetOf(priorContext)
-      if (machine.installations.some(item => item.installation.bindings.some(target => address(target) === address(priorContextTarget))))
-        held.retainedBindings.set(address(priorContextTarget), priorContext)
       const machineSources: Parameters<typeof machineTool>[1] = {host: {platform: process.platform, architecture: process.arch, mode: this.#options?.hostedAccount ? 'hosted' : 'local'},
         environment: held.environment, components: () => manager.list(), observations: held.observations,
         ...(configured ? {configured: () => configured.entries()} : {}),
@@ -556,11 +574,6 @@ export class HostComponents implements MachineComponents {
       // A new internal reader must be discoverable for ordinary permission
       // selection on older machines. Availability does not grant invocation.
       bindings.push(machineTool(machine, machineSources))
-      for (const revision of [2, 3] as const) {
-        const priorReader = machineTool(machine, machineSources, revision), priorTarget = targetOf(priorReader)
-        if (machine.installations.some(item => item.installation.bindings.some(target => address(target) === address(priorTarget))))
-          held.retainedBindings.set(address(priorTarget), priorReader)
-      }
       add([{id: 'list_secrets', version: secrets.version, tool: secrets.tool}])
       const ui = new UIHost(machine, this.#clock, this.#renderers)
       held.owners.push(ui)
@@ -709,6 +722,7 @@ export class HostComponents implements MachineComponents {
     const held = this.#attachments.get(machine)
     if (!held) return
     this.#attachments.delete(machine)
+    await held.activating?.catch(() => {})
     const errors: unknown[] = []
     for (const owner of [...held.owners].reverse()) try {await owner.close()} catch (error) {errors.push(error)}
     if (errors.length) throw new AggregateError(errors, 'Machine attachment cleanup is unconfirmed')

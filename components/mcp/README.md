@@ -14,13 +14,13 @@ execution owners retain their responsibilities.
 
 ## Connection and authorization contract
 
-Revision 4 adds bounded catalog summaries, text search, cursor pages and `describe`
+The canonical component supplies bounded catalog summaries, text search, cursor pages and `describe`
 for one complete original Tool schema. The complete discovered catalog still owns
 its token, schema validation and permission intersection. Pages are projections,
 not a second registry. Defaults are 16 summaries, at most 32 per page, with a
 64 KiB page bound. A cursor is tied to the original catalog and search; a changed
-catalog refuses old pages, descriptions and calls. Revisions 2/3 remain selectable
-with their exact original Tool definitions.
+catalog refuses old pages, descriptions and calls. Superseded full-catalog mode
+and component subclasses are removed; configured providers share this one contract.
 
 Concrete components can declare an explicit credential-export decoder and original
 public OAuth client. The same host connection view then offers an import form.
@@ -34,10 +34,10 @@ copied rotating refresh token is not a supported shared-session contract. No new
 credential store, automatic account fallback or resource-call replay is added.
 
 MCP supplies resources through existing component contributions and scoped
-Control Tools. Package revision 2 remains selectable with its original schema,
-descriptor and key/process behavior. Revision 3 explicitly adds configured HTTP
-OAuth and managed credential custody. Merely updating the distribution does not
-select that revision or change an installation, agent grant or retained Target.
+Control Tools. Configured HTTP OAuth uses managed credential custody. Host-managed
+configuration and agent-created connections have different authority, so their
+schemas remain separate. Publishing this component does not select it, grant
+operations or alias an earlier retained Target.
 
 An HTTP server can declare `authorization: {secret, issuer, clientId?, scopes}`.
 `secret` names a managed Secrets reference; it never contains a token. Supply

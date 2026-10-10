@@ -5,7 +5,7 @@ import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {compose} from '../composition/compose.ts'
 import {HostComponents} from '../composition/components.ts'
-import {HiggsfieldComponent, HiggsfieldCompactComponent, higgsfieldWebsite} from '../components/higgsfield/component.ts'
+import {HiggsfieldComponent, higgsfieldWebsite} from '../components/higgsfield/component.ts'
 import {higgsfieldCredentialImport} from '../components/higgsfield/authorization.ts'
 
 const signal = () => AbortSignal.timeout(10000)
@@ -15,9 +15,9 @@ test('Higgsfield website installations coexist with ordinary MCP without grants,
   const machine = await compose(join(directory, 'history.sqlite'), [], 1)
   let owner: HostComponents | undefined
   t.after(async () => {await owner?.close(); await machine.close(); await rm(directory, {recursive: true, force: true})})
-  const packages = [{package: 'berry/vault@1'}, {package: 'berry/mcp@2'},
-    {id: 'first', package: 'berry/higgsfield@1', config: {authorization: 'FIRST', tools: []}},
-    {id: 'second', package: 'berry/higgsfield@1', config: {authorization: 'SECOND', tools: ['*']}},
+  const packages = [{package: 'berry/vault@1'}, {package: 'berry/mcp@4'},
+    {id: 'first', package: 'berry/higgsfield@2', config: {authorization: 'FIRST', tools: []}},
+    {id: 'second', package: 'berry/higgsfield@2', config: {authorization: 'SECOND', tools: ['*']}},
     {id: 'imported', package: 'berry/higgsfield@2', config: {authorization: 'IMPORTED', authentication: 'cli', tools: []}}]
   const open = async () => {
     owner = await new HostComponents({workspace, state: join(directory, 'machine'), environment: {}, credentialEnvironment: {}}, undefined,
@@ -72,7 +72,6 @@ test('Higgsfield website installations coexist with ordinary MCP without grants,
   assert.deepEqual(reopened.filter(b => ['mcp', 'first.mcp', 'second.mcp'].includes(b.id)).map(b => ({id: b.id, version: b.version})), original)
   assert.equal((await owner!.channels(machine).find(c => c.name === 'secrets')!.read(signal()) as any).entries.length, 0)
   assert.equal(HiggsfieldComponent.package.defaults.tools.length, 0)
-  assert.equal(HiggsfieldCompactComponent.package.defaults.tools.length, 0)
 })
 
 test('Higgsfield CLI import decodes the explicit vendor export without accepting endpoint or client overrides', () => {

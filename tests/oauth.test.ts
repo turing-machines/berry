@@ -469,7 +469,7 @@ test('real MCP requests retain OAuth grant identity across refresh and a 401 can
 test('configured MCP OAuth publishes callbacks through the real host and isolates two selected grants', async t => {
   const f = await fixture(t), root = join(f.directory, 'hosted-custody'), workspace = join(root, 'workspace')
   await mkdir(workspace, {recursive: true})
-  const configuration = {packages: [{package: 'berry/vault@1'}, {package: 'berry/mcp@3', config: {servers: ['first', 'second'].map(id => ({
+  const configuration = {packages: [{package: 'berry/vault@1'}, {package: 'berry/mcp@4', config: {servers: ['first', 'second'].map(id => ({
     id, transport: 'http', url: f.resource, tools: ['effect'], authorization: {secret: 'OAUTH_' + id, issuer: f.origin, scopes: ['read']},
   }))}}], capabilities: []}
   const store = new MemoryStore(), machine = await compose(store, [], 1)

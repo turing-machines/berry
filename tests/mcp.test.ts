@@ -19,12 +19,12 @@ import type {ToolResult} from '../machine/control/tool.ts'
 
 const signal = new AbortController().signal
 const payload = (result: ToolResult) => JSON.parse((result.content as {parts: {text: string}[]}).parts[0]!.text)
-async function fixture(t: TestContext, servers: readonly MCPConfiguration[], connect?: MCPOptions['connect'], catalog: 'full' | 'compact' = 'full') {
+async function fixture(t: TestContext, servers: readonly MCPConfiguration[], connect?: MCPOptions['connect']) {
   const path = await mkdtemp(join(tmpdir(), 'berry-mcp-')), root = join(path, 'workspace')
   await mkdir(root)
   const workspace = new Workspace(root), vault = new SecretVault(join(path, 'custody'))
   const computer = new LocalComputerResource('computer', {PATH: process.env.PATH ?? '', ...(process.env.SystemRoot ? {SystemRoot: process.env.SystemRoot} : {})}, new SystemClock(), vault, undefined, undefined, workspace)
-  const mcp = new MCPConnections({component: 'mcp'}, {servers, ...(connect ? {connect} : {})}, computer, vault, fetch, undefined, catalog)
+  const mcp = new MCPConnections({component: 'mcp'}, {servers, ...(connect ? {connect} : {})}, computer, vault, fetch)
   t.after(async () => {await mcp.close(); await computer.close(); await workspace.close(); await rm(path, {recursive: true, force: true})})
   let id = 0
   return {mcp, root, vault, call: (input: unknown) => mcp.tool.execute(input, {id: 'mcp-' + ++id, signal})}
@@ -55,7 +55,8 @@ test('stdio MCP preserves schemas, enforces grants and catalog identity, and nev
   assert.equal(resource.identity, catalog.connection)
   assert.deepEqual(resource.interfaces, [{name: 'berry.mcp.tools', version: 1}])
   assert.equal(catalog.tools.length, 5)
-  assert.deepEqual(catalog.tools.find((tool: {name: string}) => tool.name === 'echo').inputSchema.properties.value, {$ref: '#/$defs/value'})
+  const described = payload(await f.call({action: 'describe', server: 'fixture', catalog: catalog.catalog, tool: 'echo'}))
+  assert.deepEqual(described.tool.inputSchema.properties.value, {$ref: '#/$defs/value'})
   const invoke = (tool: string, args: object = {}) => f.call({action: 'call', server: 'fixture', catalog: catalog.catalog, tool, arguments: JSON.stringify(args)})
   assert.equal((await invoke('echo', {value: 2})).isError, true)
   assert.equal((await invoke('forbidden')).isError, true)
@@ -110,8 +111,10 @@ test('large MCP catalogs retain exact contracts and grants within finite discove
   const discovered = await f.call({action: 'list', server: 'large'})
   assert.equal(discovered.isError, false)
   const catalog = payload(discovered)
-  assert.equal(catalog.tools.length, 257)
-  assert.deepEqual(catalog.permitted, ['operation_256'])
+  assert.equal(catalog.total, 257)
+  assert.equal(catalog.tools.length, 16)
+  const last = payload(await f.call({action: 'describe', server: 'large', catalog: catalog.catalog, tool: 'operation_256'}))
+  assert.equal(last.permitted, true)
   const call = (tool: string) => f.call({action: 'call', server: 'large', catalog: catalog.catalog, tool, arguments: '{}'})
   assert.equal((await call('operation_0')).isError, true)
   assert.equal((await call('operation_256')).isError, false)
@@ -140,7 +143,7 @@ test('compact MCP discovery pages summaries and describes exact schemas without 
       response.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({jsonrpc: '2.0', id: message.id, result}))
     })
   })
-  const f = await fixture(t, [{id: 'paged', transport: 'http', url, tools: ['operation_256']}], undefined, 'compact')
+  const f = await fixture(t, [{id: 'paged', transport: 'http', url, tools: ['operation_256']}])
   const query = {action: 'list', server: 'paged', text: 'media', limit: 2}
   const first = payload(await f.call(query))
   assert.equal(first.total, 257); assert.equal(first.tools.length, 2)
@@ -238,7 +241,7 @@ test('dynamic MCP admission requires explicit host authority before starting any
   await assert.rejects(readFile(join(restricted.root, 'launches')), {code: 'ENOENT'})
   const allowed = await restricted.call({action: 'connect', configuration: {...dynamic(), tools: ['echo']}})
   assert.equal(allowed.isError, false, JSON.stringify(allowed))
-  assert.deepEqual(payload(allowed).permitted, ['echo'])
+  assert.deepEqual(payload(allowed).tools.filter((tool: any) => tool.permitted).map((tool: any) => tool.name), ['echo'])
   assert.equal(await readFile(join(restricted.root, 'launches'), 'utf8'), 'once\n')
 })
 
@@ -367,8 +370,8 @@ test('dynamic HTTP configuration, credentials and grants pin the connection desp
   const a = payload(await f.call({action: 'connect', configuration}))
   await f.call({action: 'disconnect', server: 'remote'})
   const b = payload(await f.call({action: 'connect', configuration: {...configuration, tools: []}}))
-  assert.notEqual(a.configuration, b.configuration)
-  assert.deepEqual(b.permitted, [])
+  assert.notEqual(a.catalog, b.catalog)
+  assert.equal(b.tools.every((tool: any) => !tool.permitted), true)
   assert.equal((await f.call({action: 'call', server: 'remote', catalog: a.catalog, tool: 'echo', arguments: '{}'})).isError, true)
   assert.equal((await f.call({action: 'call', server: 'remote', catalog: b.catalog, tool: 'echo', arguments: '{}'})).isError, true)
   assert.equal(effects, 0)

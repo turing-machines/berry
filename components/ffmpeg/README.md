@@ -1,6 +1,6 @@
 # FFmpeg
 
-An optional Component, selected as `berry/ffmpeg@1` (component revision 2), supplying
+An optional Component, selected as `berry/ffmpeg@1`, supplying
 `<id>.probe`, `<id>.sample` and `<id>.render`. Any agent can bind its own authored dependency names to these
 Tools using the existing preparation `connections` map.
 
@@ -9,6 +9,11 @@ The current profile requires Computer in the same host Workspace and refuses a
 sandbox or remote path mismatch. It does not claim a portable filesystem merely
 because it uses ProcessResource. No provider credential or Video Studio is needed.
 The distribution advertises the package without installing or downloading binaries.
+
+The Computer is borrowed from its activated Component contribution, through
+`ComponentContext`. An independent supplier needs no Computer-specific superclass.
+The dependency must supply exactly one ProcessResource in its own component scope;
+the additional local workspace requirements above still apply.
 
 The executable hashes, configured process/output allowances, supplied Computer,
 workspace and implementation enter exact binding identity. Each launch rechecks

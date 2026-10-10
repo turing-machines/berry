@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto'
 import {createReadStream, readFileSync} from 'node:fs'
-import {Component} from '../../machine/component.ts'
-import {ComputerComponent} from '../computer/contract.ts'
+import {Component, type ComponentContext} from '../../machine/component.ts'
+import {computerResource} from '../computer/contract.ts'
 import type {ComponentRecord} from '../../machine/components.ts'
 import type {ComponentHost} from '../host.ts'
 import type {ComponentContribution} from '../contracts.ts'
@@ -27,21 +27,21 @@ export class FFmpegComponent extends Component<ComponentContribution> {
       processTimeoutMs: {type: 'integer', minimum: 1000, maximum: 3600000}, outputBytes: {type: 'integer', minimum: 1048576, maximum: 8589934592}}, ['ffmpeg', 'ffprobe']),
     presentation: {name: 'FFmpeg', description: 'Inspect retained media, sample visual frames and render finite edits through Computer in the local workspace. No cloud credentials.', publisher: 'Berry', version: '2', family: 'tools'}}
   readonly #host: ComponentHost
-  readonly #computer: ComputerComponent
+  readonly #computer: Component<ComponentContribution>
   readonly #configuration: Configuration
   readonly #lifetime = new AbortController()
   readonly #running = new Set<Promise<unknown>>()
   constructor(host: ComponentHost, record: ComponentRecord, dependencies: ReadonlyMap<string, Component<ComponentContribution>>) {
     const computer = dependencies.get('computer')
-    if (!(computer instanceof ComputerComponent)) throw new Error('FFmpeg requires the selected Computer contract')
+    if (!computer) throw new Error('FFmpeg requires the selected Computer contract')
     super(record.id, [computer])
     this.#host = host; this.#computer = computer
     validateValue(record.selection?.configuration, FFmpegComponent.package.configuration)
     this.#configuration = record.selection!.configuration as Configuration
   }
-  async start(): Promise<ComponentContribution> {
+  async start(context: ComponentContext): Promise<ComponentContribution> {
     const workspace = this.#host.workspace
-    const computer: ProcessExecutor | undefined = this.#computer.resource
+    const computer: ProcessExecutor = computerResource(context, this.#computer)
     if (!workspace || !computer?.directory || this.#host.sandbox || ('sandboxed' in computer && computer.sandboxed)
       || await computer.directory('.') !== await workspace.directory('.')) throw new Error('This FFmpeg profile requires Computer in the host workspace scope')
     const {ffmpeg, ffprobe, processTimeoutMs = 240000, outputBytes = 1024 * 1024 * 1024} = this.#configuration

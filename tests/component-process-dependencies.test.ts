@@ -1,0 +1,115 @@
+import {test, type TestContext} from 'node:test'
+import assert from 'node:assert/strict'
+import {mkdtemp, rm} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {fileURLToPath} from 'node:url'
+import {Component, ComponentScope} from '../machine/component.ts'
+import type {ComponentContribution, BindingContext} from '../components/contracts.ts'
+import {LocalComputerResource} from '../components/computer/resource.ts'
+import {ACPComponent} from '../components/acp/component.ts'
+import {ACPResource} from '../components/acp/resource.ts'
+import {MCPComponent} from '../components/mcp/component.ts'
+import {FFmpegComponent} from '../components/ffmpeg/component.ts'
+import {ProcessResource} from '../machine/computer.ts'
+import {Workspace} from '../adapters/workspace/workspace.ts'
+import {SystemClock} from '../adapters/clock/system.ts'
+import {SecretVault} from './fixtures/secrets.ts'
+import {targetOf} from '../machine/control/step.ts'
+import {readACPConfiguration} from '../components/acp/configuration.ts'
+
+const clock = new SystemClock()
+
+async function fixture(t: TestContext) {
+  const root = await mkdtemp(join(tmpdir(), 'berry-component-process-'))
+  const workspace = new Workspace(root), secrets = new SecretVault(join(root, 'custody'))
+  const host = {workspace, secrets, clock, state: join(root, 'state'), environment: {PATH: process.env.PATH ?? '',
+    ...(process.env.SystemRoot ? {SystemRoot: process.env.SystemRoot} : {})}}
+  const events: string[] = []
+  // This supplier implements the published Component contribution contract. It
+  // deliberately has no ComputerComponent ancestry or public resource field.
+  class Supplier extends Component<ComponentContribution> {
+    #resource: LocalComputerResource | undefined
+    constructor() {super('independent-process-supplier')}
+    async start() {
+      events.push('supplier.start')
+      this.#resource = new LocalComputerResource(this.id, host.environment, clock, secrets, undefined, join(root, 'owners'), workspace)
+      return {resources: [this.#resource]}
+    }
+    override async close() {events.push('supplier.close'); await this.#resource?.close()}
+  }
+  const supplier = new Supplier(), dependencies = new Map([['computer', supplier]])
+  const scope = new ComponentScope([])
+  const unavailable = async (): Promise<never> => {throw new Error('Unexpected admission during construction')}
+  const binding: BindingContext = {machineId: 'dependency-witness',
+    content: {admit: unavailable, export: unavailable, value: unavailable},
+    state: {get: unavailable, set: unavailable, keys: () => []},
+    inputs: {authorize: unavailable, accept: unavailable}}
+  t.after(async () => {await scope.close(); await workspace.close(); await rm(root, {recursive: true, force: true})})
+  return {root, host, supplier, dependencies, scope, binding, events}
+}
+
+test('MCP borrows its declared process contribution without requiring supplier inheritance', async t => {
+  const f = await fixture(t)
+  const component = new MCPComponent(f.host, {id: 'mcp', version: 1, selection: {package: MCPComponent.package,
+    enabled: true, dependencies: {computer: f.supplier.id}, configuration: {servers: [{id: 'fixture', transport: 'stdio',
+      command: process.execPath, args: [fileURLToPath(new URL('./fixtures/mcp-server.mjs', import.meta.url))], tools: ['echo']}]}}}, f.dependencies)
+  f.scope.add([component]); await f.scope.open()
+  const contribution = f.scope.get(component), binding = contribution.bindings![0]!
+  assert.ok('tool' in binding)
+  assert.deepEqual(f.events, ['supplier.start'])
+  assert.equal(contribution.resources?.length, 0, 'Activation does not open the configured server')
+  const result = await binding.tool.execute({action: 'list', server: 'fixture'}, {id: 'list', signal: AbortSignal.timeout(10000)})
+  assert.equal(result.isError, false)
+  assert.equal(contribution.resources?.length, 1)
+  await f.scope.close()
+  assert.deepEqual(f.events, ['supplier.start', 'supplier.close'])
+})
+
+test('ACP captures the activated process resource and retains its complete predecessor Targets', async t => {
+  const f = await fixture(t)
+  const configuration = readACPConfiguration({runtime: {integrity: 'sha256:' + 'a'.repeat(64), candidate: {
+    id: 'controlled', profile: 'controlled', title: 'Controlled peer', platform: process.platform,
+    path: process.execPath, resolved: process.execPath, args: [], observation: {}}}, cwd: f.root, home: f.root, seconds: 5})
+  const component = new ACPComponent(f.host, {id: 'acp', version: 1, selection: {package: ACPComponent.package,
+    enabled: true, dependencies: {computer: f.supplier.id}, configuration}}, f.dependencies)
+  f.scope.add([component]); await f.scope.open()
+  const supplied = f.scope.get(f.supplier).resources![0] as LocalComputerResource
+  const expected = new ACPResource('acp', supplied, configuration, f.root, f.binding.state, undefined, clock, f.host.workspace)
+  const bound = await f.scope.get(component).bind!(f.binding)
+  t.after(async () => {await bound.close?.(); await expected.close()})
+  assert.deepEqual(bound.value.bindings.map(targetOf), [expected.binding, expected.sessionBinding, expected.interactiveBinding,
+    expected.connectedBinding, expected.operationalBinding, expected.delegatedBinding, expected.conversationBinding].map(targetOf))
+  assert.deepEqual(f.events, ['supplier.start'])
+})
+
+test('current FFmpeg borrows an independent activated process scope without starting a process', async t => {
+  const f = await fixture(t)
+  const component = new FFmpegComponent(f.host, {id: 'editor', version: 1, selection: {package: FFmpegComponent.package,
+    enabled: true, dependencies: {computer: f.supplier.id}, configuration: {ffmpeg: process.execPath, ffprobe: process.execPath}}}, f.dependencies)
+  f.scope.add([component]); await f.scope.open()
+  const bound = await f.scope.get(component).bind!({...f.binding, content: {...f.binding.content,
+    retain: async () => {throw new Error('Activation must not retain processing results')}}})
+  assert.deepEqual(bound.value.bindings.map(binding => binding.id), ['editor.sample', 'editor.probe', 'editor.render'])
+  assert.deepEqual(f.events, ['supplier.start'])
+})
+
+test('a dependency cannot choose an ambiguous process scope or lend another supplier identity', async t => {
+  const f = await fixture(t)
+  class Process extends ProcessResource {
+    readonly version = 'controlled-process-v1'
+    constructor(component: string, id: string) {super(component, id, component + '/' + id)}
+    async start(): Promise<never> {throw new Error('No process may start during dependency admission')}
+  }
+  for (const resources of [[], [new Process('different-owner', 'one')], [new Process('supplier', 'one'), new Process('supplier', 'two')]]) {
+    class Supplier extends Component<ComponentContribution> {
+      constructor() {super('supplier')}
+      start() {return {resources}}
+    }
+    const supplier = new Supplier(), component = new MCPComponent(f.host,
+      {id: 'mcp', version: 1, selection: {package: MCPComponent.package, enabled: true, dependencies: {computer: supplier.id}}},
+      new Map([['computer', supplier]])), scope = new ComponentScope([component])
+    await assert.rejects(scope.open(), /exactly one owned process resource/)
+    await scope.close()
+  }
+})

@@ -11,16 +11,11 @@ export type ACPConfiguration = Readonly<{
 }> & (Readonly<{seconds: number; timeouts?: never}> | Readonly<{timeouts: ACPTimeouts; seconds?: never}>)
 export type ACPTimeouts = Readonly<{setup: number; work: number; human: number}>
 
-export const finiteACPConfiguration: Schema = {type: 'object', properties: {
+export const acpConfiguration: Schema = {type: 'object', properties: {
   runtime: {type: 'object', description: 'The exact candidate and integrity returned by explicit runtime byte review. This borrows the program; it neither installs nor upgrades it.'},
   cwd: {type: 'string', description: 'Absolute directory in this machine workspace. The harness may load its configuration and plugins. This is not an OS sandbox.'},
   home: {type: 'string', description: 'Explicit native profile home. The harness owns its credentials and saved sessions there; Berry does not import or delete them.'},
   seconds: {type: 'integer', minimum: 5, maximum: 300, description: 'Maximum duration of one turn, including startup and permission waits. Idle conversations hold no process.'},
-}, required: ['runtime', 'cwd', 'home', 'seconds'], additionalProperties: false}
-
-// The exact predecessor descriptor is retained only to recognize accepted
-// component selections. Its unchanged configuration keeps its original Target.
-export const acpConfiguration: Schema = {...finiteACPConfiguration, properties: {...finiteACPConfiguration.properties,
   timeouts: {type: 'object', properties: {
     setup: {type: 'integer', minimum: 5, maximum: 300, description: 'Cumulative setup and session-restore allowance in seconds, excluding explicit human questions.'},
     work: {type: 'integer', minimum: 5, maximum: 3600, description: 'Cumulative native prompt execution allowance in seconds, excluding explicit human questions.'},

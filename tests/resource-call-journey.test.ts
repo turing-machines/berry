@@ -64,7 +64,7 @@ test('a prepared agent loads a component connection, uses its MCP catalog and re
       } else if (index === 1) result = call(prior.value.name, {action: 'list', server: 'account'})
       else if (index === 2) {
         const listed = JSON.parse(prior.parts[0].text)
-        assert.deepEqual(listed.permitted, ['create_media'])
+        assert.deepEqual(listed.tools.filter((tool: {permitted: boolean}) => tool.permitted).map((tool: {name: string}) => tool.name), ['create_media'])
         result = call(name('Use only'), {action: 'call', server: 'account', catalog: listed.catalog, tool: 'create_media', arguments: JSON.stringify({prompt: 'Original user request'})})
       } else if (index === 3) {
         mediaURL = JSON.parse(JSON.parse(prior.parts[0].text).result.content[0].text).url

@@ -1,13 +1,19 @@
-import {Component} from '../../machine/component.ts'
-import type {ProcessResource, ProcessExecutor, ProcessHandle, Launch} from '../../machine/computer.ts'
+import type {Component, ComponentContext} from '../../machine/component.ts'
+import {ProcessResource, type ProcessExecutor, type ProcessHandle, type Launch} from '../../machine/computer.ts'
 import type {Environment} from '../../machine/secrets.ts'
 import type {ComponentContribution} from '../contracts.ts'
 import type {RuntimeCandidate, RuntimeProfile} from '../../adapters/discovery/executables.ts'
 import type {ExecutableReview} from '../../adapters/discovery/locations.ts'
 export type HostEndpoint = Readonly<{kind: 'wsl'; distribution: string; principal: string} | {kind: 'windows'; principal: string}>
 
-export abstract class ComputerComponent extends Component<ComponentContribution> {
-  abstract readonly resource: ProcessResource | undefined
+// The Computer dependency supplies one process scope during activation. The
+// dependency scope owns its lifetime; a consumer neither constructs nor closes
+// it and never reads implementation fields from the supplying Component.
+export function computerResource(context: ComponentContext, supplier: Component<ComponentContribution>): ProcessResource {
+  const resources = (context.get(supplier).resources ?? []).filter((resource): resource is ProcessResource => resource instanceof ProcessResource)
+  if (resources.length !== 1 || resources[0]!.component !== supplier.id)
+    throw new Error('Computer dependency must supply exactly one owned process resource: ' + supplier.id)
+  return resources[0]!
 }
 
 // The local command session owner uses this richer contract. Third-party process

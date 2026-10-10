@@ -1,9 +1,8 @@
-import {ComputerComponent} from './contract.ts'
+import {Component} from '../../machine/component.ts'
 import {ProcessServiceDriver} from './service.ts'
 import type {ComponentContribution, BindingContext} from '../contracts.ts'
 import type {ComponentHost} from '../host.ts'
 import type {ComponentRecord} from '../../machine/components.ts'
-import type {Component} from '../../machine/component.ts'
 import {LocalComputerResource} from './resource.ts'
 import {DockerSandboxComponent} from '../sandbox/component.ts'
 import {sandboxConfiguration} from '../sandbox/contract.ts'
@@ -12,7 +11,7 @@ import {address} from '../../machine/memory/value.ts'
 
 export const computerNames = ['exec', 'write_stdin', 'create_directory', 'delete_path', 'list_directory', 'read_text_file', 'read_media_file', 'write_file', 'edit_file', 'import_directory', 'export_directory']
 
-export class LocalComputerComponent extends ComputerComponent {
+export class LocalComputerComponent extends Component<ComponentContribution> {
   static readonly package = {secretUses: ['process'], id: 'computer', revision: '2', optionalDependencies: ['docker-process-sandbox-v1'],
     presentation: {name: 'Berry Local Computer', description: 'Local command execution, persistent terminals and workspace access.', publisher: 'Berry', version: '2', family: 'computer'}, dependencies: [], capabilities: computerNames}
   readonly resource: LocalComputerResource | undefined

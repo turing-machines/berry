@@ -8,7 +8,7 @@ import {ComponentAccess} from '../composition/component-access.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {PublicHttp, WebError, type WebReader} from '../adapters/http/client.ts'
 import {downloadTool} from '../components/web/download.ts'
-import {WebComponent, WebContentComponent} from '../components/web/component.ts'
+import {WebComponent} from '../components/web/component.ts'
 import {fileBytes, readFile} from '../machine/files.ts'
 import type {Tool} from '../machine/control/tool.ts'
 
@@ -80,12 +80,10 @@ test('download refusal, cancellation and transient recovery cannot admit partial
   assert.equal(context.state.keys('downloads').length, 1, 'Only the successful complete file was published')
 })
 
-test('Web revision 3 adds retained download without replacing revision-2 Tool identities', () => {
+test('Web publishes document and retained download operations through one component', () => {
   const host = {clock: new SystemClock(), environment: {}}, record = {id: 'web', version: 0, selection: null}
-  const old = new WebComponent(host, record).start(), next = new WebContentComponent(host, record).start()
-  const definitions = (bindings: typeof old.bindings) => bindings?.map(binding => ({id: binding.id, version: binding.version,
-    definition: 'tool' in binding ? binding.tool.definition : binding.definition}))
-  assert.deepEqual(definitions(next.bindings), definitions(old.bindings))
-  assert.deepEqual(WebComponent.package.capabilities, ['web_fetch', 'web_preview'])
-  assert.deepEqual(WebContentComponent.package.capabilities, ['web_fetch', 'web_preview', 'download_file'])
+  const contribution = new WebComponent(host, record).start()
+  assert.deepEqual(contribution.bindings?.map(binding => binding.id), ['web_fetch', 'web_preview'])
+  assert.ok(contribution.bind)
+  assert.deepEqual(WebComponent.package.capabilities, ['web_fetch', 'web_preview', 'download_file'])
 })
