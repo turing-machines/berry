@@ -143,6 +143,7 @@ export function Surface({api, source, identity, onInstance, autoOpen, conversati
     {!viewport && !inline && !input && !value?.url && <Text style={{color: color.ink, fontWeight: '600'}}>{value?.title ?? 'Published interface'}</Text>}
     {!viewport && !inline && !input && !value?.url && !!value?.fallback && <Text selectable style={{color: color.secondary}}>{value.fallback}</Text>}
     {!input && value?.instanceId && onInstance && <Button label="Open attached agent instance" icon="chatbubble-ellipses-outline" onPress={() => onInstance(value.instanceId!)} />}
+    {input && value?.current && !inputResponse && !opened && <Button label="Answer question" icon="open-outline" onPress={() => setOpened(true)} />}
     {value?.inputRequest && <View style={inline?{paddingHorizontal:14,paddingVertical:12,borderRadius:18,borderBottomLeftRadius:5,backgroundColor:color.bubbleIn}:undefined}><InputRequestView request={value.inputRequest} answer={value.inputResponse?.answer}
       disabled={!opened || !value.current || !outbox || pending.length>0}
       submit={async answer=>{
@@ -172,7 +173,7 @@ export function Surface({api, source, identity, onInstance, autoOpen, conversati
     {/* A document may call its bridge immediately on load. Its scoped durable
         outbox must be ready before executing any of that document's scripts. */}
     {!unavailable && value?.url && outbox && <View style={viewport?{flex:1,minHeight:0}:{height}}><SiteView url={value.url} name={value.title} format={value.format} initial={value.initial} bridge={bridge} onResize={viewport?undefined:setHeight} inline={inline} /></View>}
-    {!unavailable && !viewport && value?.current && !inputResponse && !(inline && opened) && <Button label={input ? opened ? 'Hide answer controls' : 'Answer question'
+    {!unavailable && !viewport && value?.current && !inputResponse && !(inline && opened) && (!input || opened) && <Button label={input ? 'Hide answer controls'
       : opened ? 'Close interface' : `Open interface: ${value.title}`} icon={opened ? 'close-outline' : 'open-outline'} onPress={() => setOpened(!opened)} />}
   </View>
 }

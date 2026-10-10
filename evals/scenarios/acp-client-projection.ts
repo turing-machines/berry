@@ -287,6 +287,11 @@ export default scenario({id: 'acp-client-projection', version: '13', boundary: '
     const bounds = await detail.evaluate(node => ({height: node.clientHeight, content: node.scrollHeight}))
     assert.ok(bounds.height <= 320 && bounds.content > bounds.height, 'Long operation details scroll inside their panel without displacing answer controls')
     await detail.evaluate(node => {node.scrollTop = node.scrollHeight})
+    // Virtualized rows retain inert history semantics after remounting. Open
+    // this exact question explicitly if it no longer owns its fresh opening.
+    const answerPermission = permission.locator('..').locator('..').getByRole('button',{name:'Answer question',exact:true})
+    await context.evidence.json('large-permission-opening',{explicit:await answerPermission.isVisible()})
+    if(await answerPermission.isVisible())await answerPermission.click()
     await permission.getByRole('button',{name:'Reject once: Do not write',exact:true}).click()
     await permission.getByRole('button',{name:'Send answers',exact:true}).click()
     await page.getByText('Permission: no',{exact:true}).waitFor()
