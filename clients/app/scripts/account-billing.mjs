@@ -68,8 +68,14 @@ export async function journey(config, record) {
     }
     await expect(page.getByText(/1,000,000 token available/)).toBeVisible({timeout: 90000}); await record('paid')
     for (const name of ['Plus', 'Power', 'Personal']) {
-      await button(`Switch to ${name} at renewal`).click()
+      const choice = button(`Switch to ${name} at renewal`)
+      // Returning from Stripe can refresh the human session during the click.
+      // This must not consume a local selection before its confirmation appears.
+      if (name === 'Plus') await choice.evaluate(node => node.addEventListener('mousedown', () => window.dispatchEvent(new Event('focus')), {once: true}))
+      await choice.click()
       assert.deepEqual(errors, [], 'Selecting a plan must not throw in the shared renderer')
+      await expect(button('Confirm subscription change')).toBeVisible()
+      if (name === 'Plus') await record('focus-refresh-keeps-confirmation')
       await button('Confirm subscription change').click()
       await expect(page.getByText(new RegExp(`^${name} renews `))).toBeVisible({timeout: 60000})
       await expect(page.getByText(/1,000,000 token available/)).toBeVisible()

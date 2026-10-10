@@ -30,6 +30,9 @@ export function CloudAccount({account, environment, apply, openHosted, connect}:
   const [portal, setPortal] = useState<string>()
   const [confirmation, setConfirmation] = useState<{request: SubscriptionChange; message: string}>()
   const changing = !!value?.pendingSubscription || !!value?.billing?.changes?.some(change => ['prepared', 'uncertain', 'manual'].includes(change.phase))
+  // Returning from the payment frame refreshes the session on focus. Opening
+  // a local confirmation must survive that refresh; submitting still waits.
+  const selectionDisabled = !account.connected || changing
   const base = value?.billing?.subscriptions?.find(sub => sub.kind === 'plan' && !['canceled', 'incomplete_expired'].includes(sub.status))
   const alive = useRef(true)
   useEffect(() => {alive.current = true; return () => {alive.current = false}}, [])
@@ -74,7 +77,7 @@ export function CloudAccount({account, environment, apply, openHosted, connect}:
             <Text style={{color: color.ink}}>{sub.status === 'past_due' || sub.status === 'unpaid' ? 'Payment needs attention. Update your payment method to renew your allowance.'
               : sub.cancelAtPeriodEnd ? `Subscription ends ${sub.periodEnd ? new Date(sub.periodEnd).toLocaleDateString() : 'at the end of this period'}. Your paid allowance remains valid until then.`
               : `${next?.offer.name ?? 'Subscription'} renews ${sub.periodEnd ? new Date(sub.periodEnd).toLocaleDateString() : 'at the next billing date'}.`}</Text>
-            {sub.manageable && <Button label={sub.cancelAtPeriodEnd ? 'Keep subscription' : 'Cancel subscription'} disabled={disabled || changing} onPress={() => setConfirmation({
+            {sub.manageable && <Button label={sub.cancelAtPeriodEnd ? 'Keep subscription' : 'Cancel subscription'} disabled={selectionDisabled} onPress={() => setConfirmation({
               request: {id: environment.identity(), subscriptionId: sub.id, expected: sub.expected, change: sub.cancelAtPeriodEnd ? 'keep' : 'cancel'},
               message: sub.cancelAtPeriodEnd ? 'Keep this subscription and resume renewal at the displayed plan price?' : 'Stop renewal? Existing paid allowances keep their original expiry.'})} />}
           </View>
@@ -85,7 +88,7 @@ export function CloudAccount({account, environment, apply, openHosted, connect}:
         {!!confirmation && <Dialog title="Subscription change" close={() => setConfirmation(undefined)}>
           <Text style={{color: color.ink}}>{confirmation.message}</Text>
           <Button label="Confirm subscription change" primary disabled={disabled || changing} onPress={() => {const request = confirmation.request; setConfirmation(undefined); void act({action: 'subscription', ...request})}} />
-          <Button label="Go back" disabled={disabled} onPress={() => setConfirmation(undefined)} />
+          <Button label="Go back" onPress={() => setConfirmation(undefined)} />
         </Dialog>}
         {!!value.pendingPurchase && <Button label="Resume saved purchase" disabled={disabled} onPress={() => {void act({action: 'checkout', ...value.pendingPurchase!})}} />}
         {value.catalog?.offers.map(item => {
@@ -101,7 +104,7 @@ export function CloudAccount({account, environment, apply, openHosted, connect}:
               disabled={disabled || !!occupied || !!value.pendingPurchase || !supportsPayment || !value.billing?.embedded}
               onPress={() => {void act({action: 'checkout', id: environment.identity(), priceId: mapping.priceId})}} />}
             {offer.kind === 'plan' && base?.manageable && base.status === 'active' && !base.cancelAtPeriodEnd && mapping && base.offerRevision !== item.revision && <Button label={`Switch to ${offer.name} at renewal`}
-              disabled={disabled || changing} onPress={() => setConfirmation({request: {id: environment.identity(), subscriptionId: base.id, expected: base.expected, change: 'plan', priceId: mapping.priceId},
+              disabled={selectionDisabled} onPress={() => setConfirmation({request: {id: environment.identity(), subscriptionId: base.id, expected: base.expected, change: 'plan', priceId: mapping.priceId},
                 message: `Switch to ${offer.name} (${price(offer)}) at the next renewal? Your current allowance stays unchanged; the new allowance is issued after that payment.`})} />}
             {offer.kind === 'plan' && base && base.offerRevision === item.revision && !selected && <Text style={{color: color.secondary}}>Selected for the next renewal</Text>}
           </View>
