@@ -23,7 +23,7 @@ for (const Search of [DuckDuckGoComponent, SerperComponent]) test(`removed Web o
   const runtime = new JavaScript()
   t.after(async () => {await runtime.close(); await rm(directory, {recursive: true, force: true})})
   await writeFile(join(directory, 'manifest.yaml'), 'package: {name: test/agent, version: "1"}\nagents: {agent: {title: Test agent, description: Controlled application fixture, entry: agent}}\n')
-  await writeFile(join(directory, 'agent.md'), '---\nname: agent\ndescription: Retained search-dependent agent\nlanguage: javascript\ntools: [web_search]\n---\nexport default () => "retained outcome"\n')
+  await writeFile(join(directory, 'agent.md'), '---\nname: agent\ndescription: Retained search-dependent agent\nlanguage: javascript\ntools: [web_search]\n---\nexport default (input, tools) => input === "search" ? tools.web_search({query: "controlled missing resource"}) : "retained outcome"\n')
   await writeFile(join(directory, 'assembly.yaml'), stringify({capabilities: ['web_search'], packages: [{id: 'agent', package: './manifest.yaml'}],
     entry: 'agent', permissions: ['web_search'], limits}))
   const bytes = await buildAssembly(join(directory, 'assembly.yaml'))
@@ -46,9 +46,15 @@ for (const Search of [DuckDuckGoComponent, SerperComponent]) test(`removed Web o
     try {
       assert.deepEqual(reopened.machine.selections, [selected], 'No application is re-prepared or re-selected')
       assert.deepEqual(reopened.machine.installations[0]!.installation, prepared.installation)
-      assert.equal(reopened.machine.installations[0]!.available, false, 'New supplier-scoped access cannot inherit an unscoped historical acceptance')
-      assert.equal(reopened.machine.installations[0]!.reason, 'Installed resource is unavailable or changed: web_search')
-      assert.notDeepEqual(reopened.machine.targets.find(target => target.id === 'web_search'), targetOf(legacyBinding))
+      assert.equal(reopened.machine.installations[0]!.available, true, 'A missing resource does not block independent work in the retained program')
+      assert.match(reopened.machine.installations[0]!.reason!, /Unavailable resources: web_search/)
+      assert.deepEqual(reopened.machine.targets.find(target => target.id === 'web_search'), targetOf(legacyBinding), 'The retained refusal surface cannot substitute another supplier')
+      if (!opening) {
+        const refused = await reopened.machine.invoke(prepared.root, 'agent', 'search', {...limits, deadline: Date.now() + limits.timeout})
+        assert.match(JSON.stringify(await reopened.machine.run(refused)), /resource_unavailable/, 'The absent supplier refuses before dispatch')
+        const independent = await reopened.machine.invoke(prepared.root, 'agent', 'available-work', {...limits, deadline: Date.now() + limits.timeout})
+        assert.deepEqual(await reopened.machine.run(independent), outcome)
+      }
       assert.deepEqual(reopened.machine.inspect(execution).outcome, outcome)
       const components = new ComponentManager(reopened.machine.state!, [])
       assert.deepEqual(await components.read('web'), componentSelection, 'Opening cannot migrate a superseded component')

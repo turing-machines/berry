@@ -23,6 +23,11 @@ pass; the full check was thermally cancelled (exit 125) after 340 completed
 top-level checks. It is not a green full suite and must not be automatically
 replayed. The eight corrected baseline counterexamples and all setup/refactor
 failures remain retained. No user runtime action or Cloud work was performed.
+On the merged source both typechecks and the 510-file architecture check pass.
+The integration run passed 30 of 32 checks; its two obsolete expectations were
+corrected to distinguish a missing resource's explicit refusal from unavailable
+program code. Both corrected checks and the offline desktop writer-exclusion
+witness pass. The original failing run remains in the qualification evidence.
 See docs/ENTITY_ARCHITECTURE_AUDIT_2026_10_10.md and
 artifacts/entity-audit-2026-10-10/qualification.json for exact source and limits.
 
