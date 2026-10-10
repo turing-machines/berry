@@ -106,7 +106,7 @@ export async function prepareSSH(input: Readonly<Record<string, unknown>>): Prom
   return {identity: await capture('identity'), knownHosts: await capture('knownHosts')}
 }
 
-const systemEnvironment = () => Object.fromEntries(['PATH', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'PATHEXT', 'LANG', 'LC_ALL']
+const systemEnvironment = () => Object.fromEntries(['PATH', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'PATHEXT', 'LANG', 'LC_ALL', 'BERRY_WORKLOAD_ID', 'BERRY_WORKLOAD_SESSION', 'BERRY_WORKLOAD_CGROUP_PARENT', 'BERRY_WORKLOAD_DOCKER_HOST', 'BERRY_WORKLOAD_TELEMETRY', 'BERRY_WORKLOAD_WORKERS']
   .flatMap(key => process.env[key] ? [[key, process.env[key]!]] : []))
 
 export async function runTrial(source: Snapshot, directory: string, options: Omit<RunOptions, 'root' | 'repetitions'>,

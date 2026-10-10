@@ -40,6 +40,7 @@ import {readSessionOperation, sessionPrompt, sessionSettings} from '../component
 import {ClaudeCodeProfile, type HarnessProfile} from '../components/acp/profiles.ts'
 import type {SessionConfiguration} from '../components/acp/session.ts'
 import {tool as testTool} from './helpers.ts'
+import {retainFile, readFile as readRetainedFile, fileBytes} from '../machine/files.ts'
 
 const clock = new SystemClock(), linux = {skip: process.platform !== 'linux'}
 const environment = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP'].flatMap(name => process.env[name] ? [[name, process.env[name]!]] : []))
@@ -57,13 +58,44 @@ async function fixture(t: TestContext) {
   const workspace = new Workspace(directory), store = new MemoryStore(), history = await History.open(store, () => 'acp-controlled'), state = new State(history)
   const computer = new LocalComputerResource('computer', {...environment, ACP_TEST_SECRET: 'never-inherit', NODE_OPTIONS: '--no-warnings'}, clock, undefined, undefined, join(root, 'owners'), workspace)
   const resources: ACPResource[] = []
-  const open = (owner: ComponentState = state, config: ACPConfiguration = configuration) => {const resource = new ACPResource('acp', computer, config, directory, owner, undefined, clock); resources.push(resource); return resource}
+  const open = (owner: ComponentState = state, config: ACPConfiguration = configuration, retain = history.retain.bind(history)) => {const resource = new ACPResource('acp', computer, config, directory, owner, undefined, clock, workspace, retain); resources.push(resource); return resource}
   const resource = open()
   t.after(async () => {for (const item of resources) await item.close(); await computer.close(); await workspace.close(); await history.close(); await rm(root, {recursive: true, force: true})})
   const trace = async () => (await readFile(join(home, 'native.log'), 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).map(line => JSON.parse(line))
   const tool = (resource: ACPResource) => {const binding = resource.binding; assert.ok('tool' in binding); return binding.tool}
   return {root, home, configuration, computer, resource, history, state, store, open, tool, trace, directory, command}
 }
+
+test('file-capable ACP retains a multi-megabyte native report in Content and completes without expanding the Port',linux,async t=>{
+  const f=await fixture(t),binding=f.open(undefined,{runtime:f.configuration.runtime,cwd:f.directory,home:f.home,seconds:60}).conversationBinding,
+    signal=AbortSignal.timeout(90000),channel=port(signal)
+  assert.ok('tool' in binding)
+  const result=await binding.tool.execute({operation:'prompt',content:'large-tool-report',tools:[]},{id:'large-report',signal,port:channel.io})
+    .catch(error=>{t.diagnostic(JSON.stringify(errorDiagnostic(error)));throw error})
+  assert.equal(result.isError,false)
+  assert.equal((result.content as {text:string}).text,'Large native report retained')
+  const event=channel.events.map(event=>event.content).find(value=>(value as {original?:unknown}).original) as {original:{$ref:string};native:{update:Record<string,Json>}}
+  assert.ok(event)
+  assert.equal(event.native.update.status,'completed');assert.equal(event.native.update._meta,undefined);assert.equal(event.native.update.rawOutput,undefined)
+  const memory={get:f.history.value.bind(f.history)},manifest=readRetainedFile(await memory.get(event.original.$ref))
+  const bytes=Buffer.concat(await Array.fromAsync(fileBytes(memory,manifest)))
+  const original=JSON.parse(bytes.toString('utf8'))
+  const data=Buffer.alloc(4*1048576,37).toString('base64')
+  assert.equal(original.update._meta.document,data);assert.equal(original.update.rawOutput.document,data)
+  assert.equal(JSON.stringify(event).length<65536,true)
+  assert.equal((await f.trace()).filter(event=>event.type==='prompt').length,1)
+})
+
+test('lost native observation retention blocks completion and continuation without replay',linux,async t=>{
+  const f=await fixture(t),resource=f.open(undefined,undefined,async()=>{throw new Error('Controlled Content failure')}),binding=resource.conversationBinding
+  assert.ok('tool' in binding)
+  const signal=AbortSignal.timeout(20000),channel=port(signal)
+  await assert.rejects(binding.tool.execute({operation:'prompt',content:'lost-tool-report',tools:[]},{id:'lost-report',signal,port:channel.io}),
+    error=>JSON.stringify(errorDiagnostic(error)).includes('native observation retention failed'))
+  await assert.rejects(binding.tool.execute({operation:'prompt',session:'lost-report',content:'Do not replay',tools:[]},
+    {id:'after-lost-report',signal,port:port(signal).io}))
+  assert.equal((await f.trace()).filter(event=>event.type==='prompt').length,1)
+})
 
 function port(signal: AbortSignal, onEmit?: (value: Json) => void) {
   const events: (Message & Update)[] = [], input: Message[] = []
@@ -725,6 +757,45 @@ test('a foreign session fences following callbacks before waiting for diagnostic
   await assert.rejects(readFile(join(f.directory,'foreign-following.txt')),/ENOENT/)
 })
 
+test('attachment-aware ACP dispatch delivers binary bytes to an independent native reader and retains the file across reopen', linux, async t => {
+  const f = await fixture(t), binding = f.resource.conversationBinding, signal = new AbortController().signal
+  assert.ok('tool' in binding)
+  await writeFile(join(f.home, 'capabilities.json'), '{}')
+  const raw = Buffer.from('%PDF-1.4\nBinary document\x00\xff').toString('base64')
+  const content = {parts: [{text: 'read-attachments'}, {mediaType: 'application/pdf', filename: 'report.pdf', raw}]}
+  const channel = port(signal)
+  const result = await binding.tool.execute({operation: 'prompt', content, tools: []}, {id: 'pdf', signal, port: channel.io})
+  assert.equal(result.isError, false)
+  assert.deepEqual(JSON.parse((result.content as {text: string}).text), [{name: 'report.pdf', bytes: raw}])
+  const original = (await f.trace()).find(item => item.type === 'prompt').parts.find((part: {type: string}) => part.type === 'resource_link')
+  assert.ok(channel.events.some(event => (event.content as {type?: string}).type === 'acp.attachment'))
+  await f.resource.close()
+  const reopened = f.open().conversationBinding; assert.ok('tool' in reopened)
+  const next = await reopened.tool.execute({operation: 'prompt', session: 'pdf', content: 'Continue', tools: []},
+    {id: 'after-pdf', signal, port: port(signal).io})
+  assert.equal(next.isError, false)
+  assert.equal((await readFile(new URL(original.uri))).toString('base64'), raw)
+  assert.equal((await f.trace()).filter(item => item.type === 'prompt').length, 2)
+})
+
+test('a corrupt retained attachment refuses the whole prompt and leaves confirmed native continuity usable', linux, async t => {
+  const f = await fixture(t), binding = f.resource.conversationBinding, signal = new AbortController().signal
+  assert.ok('tool' in binding)
+  const values = new Map<string, Json>()
+  const retained = await retainFile(async value => {const id = address(value); values.set(id, value); return id},
+    (async function* () {yield Buffer.from('original')})(), {mediaType: 'application/pdf', filename: 'file.pdf'})
+  values.set(retained.manifest.chunks[0]!.$ref, Buffer.from('tampered').toString('base64'))
+  const result = await binding.tool.execute({operation: 'prompt', tools: [], content: {parts: [{text: 'Do not send alone'},
+    {file: retained.file, bytes: 8, mediaType: 'application/pdf', filename: 'file.pdf'}]}},
+    {id: 'corrupt-file', signal, memory: {get: async id => values.get(id)!}, port: port(signal).io})
+  assert.equal((result.content as {status: string}).status, 'refused')
+  assert.equal((await f.trace()).filter(item => item.type === 'prompt').length, 0)
+  const next = await binding.tool.execute({operation: 'prompt', session: 'corrupt-file', content: 'Text still works', tools: []},
+    {id: 'after-corrupt', signal, port: port(signal).io})
+  assert.equal(next.isError, false)
+  assert.equal((await f.trace()).filter(item => item.type === 'prompt').length, 1)
+})
+
 test('text attachments preserve Unicode and use ACP text resources; invalid encodings cannot become a partial prompt', () => {
   const text = '\ufeffBerry café 🍓\r\nSecond line\r\n', raw = Buffer.from(text).toString('base64')
   const capabilities = {promptCapabilities: {embeddedContext: true}}
@@ -801,12 +872,12 @@ test('loss after applying a native setting keeps the original claim and never re
   assert.equal(((await f.state.get('sessions', 'initial')).value as {pending: string}).pending, 'uncertain-change')
 })
 
-for (const revision of ['1','2','3','4','5','6']) test(`only exact revision-${revision} component selections migrate, without changing configuration or permission ceilings`, linux, async t => {
+for (const revision of ['1','2','3','4','5','6','7']) test(`only exact revision-${revision} component selections migrate, without changing configuration or permission ceilings`, linux, async t => {
   const f = await fixture(t), state = f.state
   const old = [ACPComponent, HarnessComponent].map(type => ({...type.package, revision,
-    configuration: type === ACPComponent ? finiteACPConfiguration : finiteHarnessConfiguration,
-    capabilities: ['{id}.prompt', ...(revision!=='1' ? ['{id}.session'] : []), ...(['3','4','5','6'].includes(revision) ? ['{id}.interact'] : []), ...(['4','5','6'].includes(revision) ? ['{id}.connect'] : []), ...(['5','6'].includes(revision) ? ['{id}.operate'] : []), ...(revision==='6' ? ['{id}.delegate'] : [])]}))
-  assert.deepEqual(old.map(componentMeaning), revision==='1' ? ['sha256:be1f26f68edf5461226b7ca9f3eb956112b936527ede43e5c246206758ca7299',
+    configuration: revision === '7' ? type.package.configuration : type === ACPComponent ? finiteACPConfiguration : finiteHarnessConfiguration,
+    capabilities: ['{id}.prompt', ...(revision!=='1' ? ['{id}.session'] : []), ...(['3','4','5','6','7'].includes(revision) ? ['{id}.interact'] : []), ...(['4','5','6','7'].includes(revision) ? ['{id}.connect'] : []), ...(['5','6','7'].includes(revision) ? ['{id}.operate'] : []), ...(['6','7'].includes(revision) ? ['{id}.delegate'] : [])]}))
+  if (revision !== '7') assert.deepEqual(old.map(componentMeaning), revision==='1' ? ['sha256:be1f26f68edf5461226b7ca9f3eb956112b936527ede43e5c246206758ca7299',
     'sha256:0816e5b221d37c15a1fd0173c7b28955650a1c497c1f11534057f6ece839761d'] : revision==='2' ? ['sha256:ca00d93a9f62fe4bd7a03ad4a053225a1fad061d67fa0d0449c7b83423b6a847',
     'sha256:ce990bcc623b716c4593b6d59234153cd63e9969062641b1adb15a946465a7aa'] : revision==='3' ? ['sha256:750907b0bbd8353590a08869e62ce85525c49c9302dce2271c59221f5cfeca92', 'sha256:c4c1862d5268c6d8444197f12078969fb83788ade6c18c97da6356c98707127e'] : revision==='4' ? ['sha256:7febad428a29af428b6ae8bbbc88e3d2d3fcf4402dc07b892c424d96b42ef252', 'sha256:92cd3694883d7d3ee558faf8e8d4091dd0213aecb063f1a8878b12d2c482ae44'] : revision==='5' ? ['sha256:6cf2010adaa7170fd368cab9e59a6749ff0f664b1a4918923824a34f051beb48','sha256:abdd8f88528b131efb9b93b14ca36f34c8a856e0403ff387b6c0637d897ca388'] : ['sha256:c50293a9f98cd8fad5e4f7d3041d9387aa884184e31880114a464b14441a63c1','sha256:9258506da5ba5b6a2608cd45668c4f95e5b074196ecf524071f7b87920456180'])
   const before = new ComponentManager(state, old), ceiling = new MachinePermissions(state)
@@ -821,7 +892,7 @@ for (const revision of ['1','2','3','4','5','6']) test(`only exact revision-${re
   const next = new ComponentManager(state, [ACPComponent.package, HarnessComponent.package])
   await migrateComponentSelections(next, false, [], false)
   const migrated = await next.list()
-  assert.deepEqual(migrated.filter(item => item.id !== 'custom').map(item => item.selection?.package.revision), ['7', '7'])
+  assert.deepEqual(migrated.filter(item => item.id !== 'custom').map(item => item.selection?.package.revision), ['8', '8'])
   assert.equal(migrated.find(item => item.id === 'custom')?.selection?.package.revision, revision)
   assert.deepEqual(migrated.map(item => item.selection?.enabled), original.map(item => item.selection?.enabled))
   assert.deepEqual(migrated.map(item => item.selection?.dependencies), original.map(item => item.selection?.dependencies))

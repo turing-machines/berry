@@ -1,7 +1,10 @@
+import {guardWorkload} from './workload.ts'
 import { spawnSync } from 'node:child_process'
 import { writeDesktopManifest } from './desktop-deploy.ts'
 import {mkdirSync, readFileSync, writeFileSync} from 'node:fs'
 import {createRequire, stripTypeScriptTypes} from 'node:module'
+
+await guardWorkload()
 
 const [platform = process.platform, arch = process.arch] = process.argv.slice(2)
 const target = { win32: 'win', darwin: 'mac', linux: 'linux' }[platform]

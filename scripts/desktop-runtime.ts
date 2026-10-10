@@ -1,3 +1,4 @@
+import {guardWorkload} from './workload.ts'
 import { createHash } from 'node:crypto'
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
@@ -6,6 +7,8 @@ import {buildWindowsAudio} from '../components/audio/build.ts'
 import {buildWindowsWebRTC} from '../components/webrtc/build.ts'
 import {stageSourceNative} from '../components/webrtc/native-build/install.ts'
 import {buildHostRuntime} from '../components/computer/build-host.ts'
+
+await guardWorkload()
 
 const [platform = process.platform, arch = process.arch] = process.argv.slice(2)
 if (!['win32', 'darwin', 'linux'].includes(platform) || !['x64', 'arm64'].includes(arch)) throw new Error('Unsupported desktop target')

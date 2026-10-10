@@ -1,9 +1,12 @@
+import {guardWorkload} from './workload.ts'
 import {readFile, mkdtemp} from 'node:fs/promises'
 import {join, resolve} from 'node:path'
 import {tmpdir} from 'node:os'
 import {runExperiment, runTrial} from '../evals/runner.ts'
 import {credentials} from '../evals/evidence.ts'
 import {snapshot} from '../evals/snapshot.ts'
+
+await guardWorkload()
 
 const args = process.argv.slice(2)
 const operation = args.shift(), selected = args.shift()

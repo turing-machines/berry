@@ -13,7 +13,7 @@ import {ModelCatalog} from '../machine/models/catalog.ts'
 import {type GenerationDescriptor, type ClassificationDescriptor} from '../machine/models/descriptor.ts'
 import type {Generation, GenerationInput, GenerationResult} from '../machine/models/generation.ts'
 import type {Classification, ClassificationInput} from '../machine/models/classification.ts'
-import type {Json} from '../machine/memory/value.ts'
+import {address, type Json} from '../machine/memory/value.ts'
 import type {Binding} from '../machine/control/step.ts'
 import {Machine} from '../machine/machine.ts'
 import {Control} from '../machine/control/control.ts'
@@ -26,6 +26,7 @@ import {Installations} from '../machine/installations.ts'
 import {Memory} from '../machine/memory/memory.ts'
 import {exportBundle} from '../machine/memory/bundle.ts'
 import {packageBundle} from '../machine/package.ts'
+import {retainFile} from '../machine/files.ts'
 
 const common = {version: '1', provider: 'test', input_modalities: ['text'], output_modalities: ['text'],
   interaction: 'request' as const, context_length: 100000, settings: {type: 'object' as const, additionalProperties: false}, defaults: {},
@@ -73,7 +74,7 @@ for (const installed of [false, true]) test(`ordinary native router preserves re
   const choose: Classification = {definition: {name: 'classify', description: 'Controlled referent selection'}, prepare: input => input,
     async execute(args) {
       const input = args as ClassificationInput
-      const evidence = (input.state as {input: {request: string; incomplete: boolean;
+      const evidence = (input.state as {input: {request: Json; incomplete: boolean;
         agents: {description: string}[]; candidates: {request?: {preview: string}; recent: {preview: string}[]}[]}}).input
       evidencePages.push(evidence)
       if (evidence.request === 'Exercise original routing failure') {
@@ -84,11 +85,12 @@ for (const installed of [false, true]) test(`ordinary native router preserves re
       const creator = evidence.agents.findIndex(agent => /Design/.test(agent.description))
       const translator = evidence.agents.findIndex(agent => /Translate/.test(agent.description))
       const revised = evidence.candidates.findIndex(item => item.recent.some(message => message.preview.includes('public translation')))
-      const choice = evidence.request.startsWith('Send exactly') ? 'candidate_1'
-        : evidence.request.startsWith('Create') ? `agent_${creator + 1}`
-        : evidence.request.startsWith('Translate') ? `agent_${translator + 1}`
-        : evidence.request.startsWith('Improve') ? `candidate_${revised + 1}`
-        : evidence.request.startsWith('In the diary') ? `candidate_${index + 1}` : 'clarify'
+      const request = typeof evidence.request === 'string' ? evidence.request : (evidence.request as {parts: {text: string}[]}).parts[0]!.text
+      const choice = request.startsWith('Send exactly') ? 'candidate_1'
+        : request.startsWith('Create') ? `agent_${creator + 1}`
+        : request.startsWith('Translate') ? `agent_${translator + 1}`
+        : request.startsWith('Improve') ? `candidate_${revised + 1}`
+        : request.startsWith('In the diary') ? `candidate_${index + 1}` : 'clarify'
       decisions.push(choice)
       return {isError: false, content: {answers: Object.fromEntries(Object.entries(input.questions).map(([name, question]) => {
         assert.equal(question.type, 'choice')
@@ -151,7 +153,7 @@ Route user requests through the supplied composition.`
   }
   const limits = {calls: 400, steps: 1000, concurrency: 1, deadline: 100000}
   const id = await machine.start('main', undefined, native.exports[0]!.permissions, limits)
-  const send = async (request: string, expected: number, alongsideNotice = false) => {
+  const send = async (request: Json, expected: number, alongsideNotice = false) => {
     await machine.sendBatch(id, [
       {id: String(expected), content: request},
       ...(alongsideNotice ? [{id: `notice-${expected}`, content: {type: 'execution.output', execution: 'peer'},
@@ -200,11 +202,24 @@ Route user requests through the supplied composition.`
       ['Translate this sentence', 'Improve the public translation', 'Keep the original tone'])
     assert.match(JSON.stringify(await machine.read(id)), /execution.output/, 'A foreign agent public output is observable without a native response envelope')
     if (installed) assert.equal((machine.executionOrigin(translated[0]!.id) as {agent: string}).agent, 'translator')
+    const data = Buffer.from('Original attachment bytes: do not summarize or replace them')
+    const retained = await retainFile(value => machine.retain(value), (async function* () {yield data})(),
+      {mediaType: 'text/plain', filename: 'original.txt'})
+    const part = {file: retained.file, mediaType: 'text/plain', filename: 'original.txt', bytes: data.length}
+    const initial = {parts: [{text: 'Create an attachment review project'}, part]}
+    await send(initial, 17)
+    const attached = machine.queries.list({target: peerId}).items.find(view => view.input === address(initial))!
+    assert.ok(attached)
+    const followup = {parts: [{text: 'Improve the public translation'}, part]}
+    await send(followup, 18, true)
+    assert.deepEqual(await machine.value(machine.inspect(attached.id).state!), [initial])
+    assert.deepEqual((await machine.value(machine.inspect(explicitRecipient).state!) as Json[]).at(-1), followup)
+    assert.deepEqual((await machine.read(explicitRecipient)).records.findLast(record => record.direction === 'input')!.content, followup)
     const previousCalls = machine.inspect(id).calls.length, previousPeers = machine.queries.list({target: peerId}).items.length
     await machine.send(id, {id: 'valid-refusal', content: 'Exercise original routing failure'})
     for (let i = 0; i < 300; i++) {
       await control.pump(); await delay(2)
-      if (machine.inspect(id).status === 'idle' && decisions.length === 17) break
+      if (machine.inspect(id).status === 'idle' && decisions.length === 19) break
       if (i === 299) assert.fail('The retained original routing failure did not finish')
     }
     const refusals = machine.inspect(id).calls.slice(previousCalls).filter(call => call.target?.definition.name === 'route_request')

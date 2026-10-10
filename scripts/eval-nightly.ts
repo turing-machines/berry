@@ -1,3 +1,4 @@
+import {guardWorkload} from './workload.ts'
 import {spawn} from 'node:child_process'
 import {mkdtemp, mkdir, open, readFile, readdir, rm, writeFile} from 'node:fs/promises'
 import {homedir} from 'node:os'
@@ -14,6 +15,8 @@ import {alive, type ProcessIdentity} from '../evals/nightly/process.ts'
 import {freeBytes, readUsage, remainingUSD, resourceDirectory, validatePlan, verifySource, type NightPlan, type NightReport} from '../evals/nightly/runner.ts'
 import {addUSD} from '../machine/models/cost.ts'
 import {hostPath, prepareDesktop} from '../evals/windows/platform.ts'
+
+if (!['status', 'stop'].includes(process.argv[2] ?? '')) await guardWorkload()
 
 const args = process.argv.slice(2), operation = args.shift(), selected = args.shift()
 const options: Record<string, string> = {}
@@ -77,7 +80,7 @@ if (operation === 'prepare' && ['api', 'full', 'faults'].includes(selected ?? ''
     parallelism: Number(options['--parallelism'] ?? '4'), desktopParallelism: Number(options['--desktop-parallelism'] ?? Math.min(2, Number(options['--parallelism'] ?? '4'))),
     preventIdleSleep: true, campaign: selected !== 'faults',
     ...(selected !== 'faults' ? {docker: await prepareDocker()} : {}),
-    cpuSet: cpus.slice(0, 4).join(','),
+    cpuSet: cpus.join(','),
     ...(selected !== 'faults' ? {browser: {directory: dirname(dirname(dirname(executable))), executable, hash: digest(await readFile(executable))}} : {}),
     cases: selected === 'faults' ? faultCases : selected === 'full' ? [...canaries, ...desktopCases, ...apiCases.filter(item => !canaries.some(probe => probe.id === item.id))] : apiCases,
     ...(pinnedDesktop ? {desktop: {directory: hostPath(win32.dirname(pinnedDesktop.executable)), node: pinnedDesktop.node, identity: pinnedDesktop.identity}} : {})}
@@ -139,11 +142,12 @@ if (operation === 'prepare' && ['api', 'full', 'faults'].includes(selected ?? ''
   const admission = await open(join(directory, 'started.json'), 'wx', 0o600)
   try {await admission.writeFile(JSON.stringify({at: new Date().toISOString(), plan: hash, initialUSD})); await admission.sync()} finally {await admission.close()}
   const log = await open(join(directory, 'supervisor.log'), 'ax', 0o600)
-  const system = Object.fromEntries(['PATH', 'HOME', 'LANG', 'LC_ALL', 'SystemRoot', 'WINDIR', 'WSL_INTEROP', 'WSL_DISTRO_NAME'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : []))
+  const system = Object.fromEntries(['PATH', 'HOME', 'LANG', 'LC_ALL', 'SystemRoot', 'WINDIR', 'WSL_INTEROP', 'WSL_DISTRO_NAME', 'BERRY_WORKLOAD_ID', 'BERRY_WORKLOAD_SESSION', 'BERRY_WORKLOAD_CGROUP_PARENT', 'BERRY_WORKLOAD_DOCKER_HOST', 'BERRY_WORKLOAD_TELEMETRY', 'BERRY_WORKLOAD_WORKERS'].flatMap(key => process.env[key] ? [[key, process.env[key]!]] : []))
   const command = plan.cpuSet ? '/usr/bin/taskset' : process.execPath
   const parameters = [...(plan.cpuSet ? ['-c', plan.cpuSet, process.execPath] : []), join(plan.source.directory, 'evals/nightly/worker.ts'), directory]
   const child = spawn(command, parameters, {
     cwd: plan.source.directory, env: {...system, ...environment()}, detached: true, stdio: ['ignore', log.fd, log.fd]})
+  const completion = new Promise<number>(resolve => child.once('close', code => resolve(code ?? 125)))
   let failure: Error | undefined
   child.once('error', error => {failure = error}); child.unref(); await log.close()
   let owner: ProcessIdentity | undefined
@@ -155,6 +159,12 @@ if (operation === 'prepare' && ['api', 'full', 'faults'].includes(selected ?? ''
   }
   if (!owner || !await alive(owner)) throw new Error('Detached supervisor did not become ready; inspect supervisor.log and night.json')
   console.log(JSON.stringify({directory, pid: owner.pid, status: 'launched', statusCommand: `npm run eval:nightly -- status ${directory}`}, null, 2))
+  if (process.env.BERRY_WORKLOAD_ID) {
+    console.log('The guarded nightly supervisor remains attached for its complete lifetime.')
+    child.ref()
+    for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => child.kill(signal))
+    process.exitCode = await completion
+  }
 } else if ((operation === 'status' || operation === 'stop') && selected) {
   const directory = resolve(selected)
   if (operation === 'stop') await writeFile(join(directory, 'stop'), new Date().toISOString(), {flag: 'wx', mode: 0o600}).catch(error => {if (error.code !== 'EEXIST') throw error})

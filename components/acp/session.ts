@@ -46,7 +46,7 @@ export function sessionConfiguration(metadata: SessionMetadata): SessionConfigur
     declaration: address({method: 'session/set_mode', availableModes: metadata.modes.availableModes})}] : []
 }
 
-function promptParts(content: Json): readonly Part[] {
+export function promptParts(content: Json): readonly Part[] {
   const parts = typeof content === 'string' ? [{text: content}] : readContent(content)?.parts
   if (!parts?.length || parts.length > 32) throw new Error('ACP accepts text or at most 32 content parts')
   let text = 0, bytes = 0, nonempty = false
@@ -96,7 +96,7 @@ export function sessionPrompt(content: Json, capabilities: AgentCapabilities, em
   })
 }
 
-export function sessionSettings(session: string, metadata: SessionMetadata, capabilities: AgentCapabilities, embeddedBlob = true): ConversationSettings {
+export function sessionSettings(session: string, metadata: SessionMetadata, capabilities: AgentCapabilities, embeddedBlob = true, files = false): ConversationSettings {
   const options: ConversationSetting[] = metadata.configOptions != null ? metadata.configOptions.map(option => ({
     id: option.id, name: option.name, ...(option.description ? {description: option.description} : {}),
     ...(option.type === 'boolean' ? {type: 'boolean' as const, value: option.currentValue} : {
@@ -108,9 +108,9 @@ export function sessionSettings(session: string, metadata: SessionMetadata, capa
   })) : metadata.modes ? [{id: 'mode', name: 'Mode', type: 'select', value: metadata.modes.currentModeId,
     choices: metadata.modes.availableModes.map(mode => ({value: mode.id, name: mode.name, ...(mode.description ? {description: mode.description} : {})}))}] : []
   const attachments: ConversationSettings['attachments'][number][] = ['link']
-  if (capabilities.promptCapabilities?.image) attachments.push('image')
-  if (capabilities.promptCapabilities?.audio) attachments.push('audio')
-  if (capabilities.promptCapabilities?.embeddedContext) attachments.push(embeddedBlob ? 'file' : 'text-file')
+  if (files || capabilities.promptCapabilities?.image) attachments.push('image')
+  if (files || capabilities.promptCapabilities?.audio) attachments.push('audio')
+  if (files || capabilities.promptCapabilities?.embeddedContext) attachments.push(files || embeddedBlob ? 'file' : 'text-file')
   const result: ConversationSettings = {type: 'conversation.settings', revision: address({session, configuration: sessionConfiguration(metadata), attachments}), options, attachments}
   if (!readConversationSettings(result)) throw new Error('Native settings exceed the supported presentation bounds')
   return result

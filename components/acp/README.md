@@ -2,7 +2,7 @@
 
 `berry/acp@1` is an optional configured component, not a default installation.
 `berry/acp-conversation@1` supplies an ordinary deterministic code Conversation.
-Its abstract `acp.session` connection maps to the selected `.delegate` binding,
+Its abstract `acp.session` connection maps to the selected `.converse` binding,
 alongside `read_call`, `send_call`, `cancel_call`, `request_user_input`,
 `request_user_interaction`, `request_user_terminal`, `unpublish_ui` and the
 conversation's explicit UI grants (`show_ui`, `send_instance_input`,
@@ -477,6 +477,53 @@ shared client has no Claude/ACP branch. An older or other client submitting a
 binary document receives an explicit refusal before inference. This correction
 does not change native sign-in, grants, retained content or prior call evidence.
 Native tools may independently read documents in their own authorized workspace.
+
+### File delivery
+
+Revision 8 adds `.converse`; discovery selects it with conversation version 7.
+All six preceding Tools retain their exact descriptors and behavior. Component
+selection migration adds no grants; adopting file delivery uses ordinary reviewed
+agent update. Existing conversations retain their accepted preparations.
+
+This profile accepts up to 100 MiB of files per message. Negotiated inline text,
+images and audio keep their native ACP blocks. Binary documents and retained
+Content file references are streamed to absent paths under the supplied machine
+workspace's `.berry-attachments` directory. Unsupported inline media uses this
+same file path. Content is read only through the original call's scoped operands;
+the manifest must match the submitted size, MIME type and filename. Workspace
+verifies the complete digest before publication. The original filename is display
+metadata and cannot select a filesystem path. An interrupted publication does not
+dispatch the prompt or repeat the original write.
+
+The reviewed host's existing path access resolves Windows/WSL shared files into
+the native execution scope; local Linux/macOS/Windows use their local paths. ACP
+receives `resource_link` plus the actual native path, never an opaque binary
+base64 string substituted as text. The native harness reads the file with its
+own tools and permissions. Accepted attachment types describe delivery, not a
+guarantee that a particular model/tool can interpret every format. External URLs
+remain references and are never fetched during attachment publication.
+This follows ACP v1's [resource-link contract](https://agentclientprotocol.com/protocol/v1/content#resource-link),
+which requires the referenced resource to be accessible to the agent. An
+unmapped Berry Content address alone does not satisfy that requirement.
+
+Native tool reports can repeat attached bytes in opaque metadata and raw output.
+For this profile, large reports retain their complete decoded JSON as a chunked
+Content file; the Port carries that reference and the bounded semantic fields.
+Opaque fields above 32 KiB are omitted only from this explicitly referenced
+projection; semantic fields still use the existing event allowance and are never
+silently truncated. The native wire profile allows a 16 MiB frame and 32 MiB per turn;
+the ordinary 8 MiB event allowance and 12 MiB Port remain unchanged. Wire bounds
+are distinct from the 100 MiB attachment-input allowance: a harness's file-reading
+tools still impose their own format, rendering and response-size limits.
+
+Original bytes remain in Content/History. Workspace copies remain available to
+the conversation across process and client restarts and are erased with ordinary
+workspace Reset. There is no separate attachment inventory or session database.
+Tests in `tests/acp-attachments.test.ts` and the independent ACP peer cover exact
+bytes, scoped references, corruption, cancellation, safe filenames and reopening.
+`evals/scenarios/harness-attachments.ts` separately requires real PDF reading and
+a binary digest through the packaged client; code support alone is not a passing
+native or cross-host qualification.
 
 ### Session notifications after a response
 

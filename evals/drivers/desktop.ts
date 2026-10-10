@@ -62,7 +62,8 @@ export class DesktopDriver {
       await child.wait(AbortSignal.any([signal, AbortSignal.timeout(25000)]))
     })
     child = await ProcessDriver.start(context, 'windows-job', hostPath(desktop.job),
-      [String(Math.max(1, context.deadline - Date.now() + 30000)), windowsPath(directory), command], 8388608, true)
+      [String(Math.max(1, context.deadline - Date.now() + 30000)), windowsPath(directory), command,
+        ...(process.env.BERRY_WORKLOAD_ID ? [process.env.BERRY_WORKLOAD_TELEMETRY!, process.env.BERRY_WORKLOAD_SESSION!] : [])], 8388608, true)
     context.collect('desktop', async () => {
       await copyFile(join(directory, 'usage.json'), join(context.directory, 'usage.json')).catch(error => {if (error.code !== 'ENOENT') throw error})
       const evidence = await EvidenceReader.open(join(directory, 'evidence'))

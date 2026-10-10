@@ -165,6 +165,29 @@ readers. Ordinary self answers do not require a routing Tool call. These discuss
 cases do not qualify media generation, agent implementation or other operating
 systems. Use an isolated machine and retain any uncertain operation without replay.
 
+Set `attachments: true` on the same `routing-journeys` input for attachment
+acceptance through the original Assistant/classifier/Communication path. It runs
+two cases per recipient: a new discussion with an inline PNG, then continuation
+after machine restart with a different PNG, a retained text document over 4 MiB
+and a retained binary file. Optional `attachmentSubjects` selects distinct
+`agent_builder`, `video_studio`, `codex` and `claude` entries available in that
+trial. Both native profiles must be explicitly selected to cover all four.
+Case IDs are `<subject>-attachment-start` and `<subject>-attachment-restart`;
+the restart case requires its original start in the same trial.
+
+The recipient must return an independently generated number visible only in
+image pixels, the document's hidden first-line marker, the binary's first sixteen
+bytes and its SHA-256.
+Expected answers are evaluator evidence, never request text, filenames or agent
+instructions. Every delivered structured value must match the original, and
+retained file hashes must survive reopening. Reopening itself must dispatch no
+inference or calls. Delivery and content observation have separate `checks` in
+the result; merely receiving a file descriptor cannot pass observation. Missing
+reader/model support is a failed acceptance case, not a skipped or successful
+one. A dependent case whose original project was never delivered is blocked and
+cannot make the trial pass. This API witness does not qualify the file-picker UI,
+every MIME format, media generation or another machine's file permissions.
+
 `machine-routing` checks every selected catalog generation connection against the
 shipped Assistant body, classifier and routing Tool. Public deterministic peers
 provide independently inspectable delivery receipts. Optional `connections`

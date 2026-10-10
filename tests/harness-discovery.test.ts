@@ -132,7 +132,7 @@ test('discovery and review remain inert; Add atomically selects existing owners 
   assert.ok(component)
   assert.equal(component.version, selected.version)
   assert.equal((await f.owner.authority.read()).version, selected.version, 'All three selections share one History acceptance')
-  assert.deepEqual(selected.connections, {'acp.session': component.id + '.delegate'})
+  assert.deepEqual(selected.connections, {'acp.session': component.id + '.converse'})
   assert.deepEqual(await f.trace(), [], 'Saving and listing never execute the discovered file')
   assert.equal((await f.scan()).candidates.find(item => item.id === review.candidate)!.installed, receipt.agent)
   await assert.rejects(f.add(review), /already been added/)
@@ -327,13 +327,15 @@ for (const version of ['1','2','3','4','5','6','7']) test(`reviewed version-${ve
   const selected = f.owner.machine.selections[0]!, prepared = f.owner.machine.installations.find(item => item.root === selected.preparation)!
   const presentation = ['show_ui', 'send_instance_input', 'get_instance_context', 'get_instance_state', 'set_instance_state']
   const prior = (id: string) => id!=='get_machine' && id!=='get_instance_context' && (version!=='1' || !presentation.includes(id))
-  const permissions = prepared.installation.permissions.filter(prior)
+  const connection = prepared.installation.connections!['acp.session']!
+  const predecessor = connection.replace(/\.converse$/, '.delegate')
+  const permissions = prepared.installation.permissions.filter(prior).map(id => id === connection ? predecessor : id)
   const source = await readFile(new URL('./fixtures/acp-delegated-conversation.md', import.meta.url), 'utf8')
   const ceiling = await f.owner.authority.read()
-  await f.owner.authority.select(ceiling.version, ceiling.permissions.filter(prior))
+  await f.owner.authority.select(ceiling.version, ceiling.permissions.filter(prior).map(id => id === connection ? predecessor : id))
   await f.reopen()
   const original = await f.owner.machine.prepare(packageBundle(buildComposition([{path:'conversation.md',content:source}], 'conversation', [], ['acp.session', ...permissions]),
-    {name:prepared.package!.name, version}, prepared.package!.agents), permissions, prepared.installation.connections)
+    {name:prepared.package!.name, version}, prepared.package!.agents), permissions, {'acp.session': predecessor})
   await f.owner.machine.selectInstallation(selected.id, selected.version, original)
   await f.reopen()
   const agents = new Agents(f.owner.machine, {limits:f.owner.assembly.limits}, clock)
@@ -344,11 +346,15 @@ for (const version of ['1','2','3','4','5','6','7']) test(`reviewed version-${ve
   const review = readHarnessReview(await f.owner.discovery.send({action:'review-update', candidate:candidate.id}, signal()))
   assert.deepEqual(await f.owner.authority.read(), before, 'Review itself grants nothing')
   for(const id of [...presentation, 'get_machine'])assert.ok(review.permissions.includes(id))
+  assert.ok(review.permissions.includes(connection), 'File delivery is an explicit reviewed grant')
+  assert.ok(!review.permissions.includes(predecessor))
   await f.owner.discovery.send({action:'update', candidate:candidate.id, review:review.review}, signal())
   await f.reopen()
   const next = f.owner.machine.selections.find(item => item.id === selected.id)!
   assert.notEqual(next.preparation, original)
   assert.equal(f.owner.machine.installations.find(item => item.root === next.preparation)?.package?.version, '8')
+  assert.deepEqual(f.owner.machine.installations.find(item => item.root === next.preparation)?.installation.connections,
+    {'acp.session': connection}, 'The new selection must use the file-capable binding')
   assert.deepEqual(f.owner.machine.inspect(instance).target, target)
   assert.deepEqual(f.owner.machine.installations.find(item => item.root === original)?.installation.permissions, permissions)
   assert.equal((await f.scan()).candidates.find(item => item.id === candidate.id)!.changed, false)

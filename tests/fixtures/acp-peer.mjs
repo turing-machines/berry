@@ -165,6 +165,18 @@ for await (const line of createInterface({input: process.stdin})) {
     if (modern) writeFileSync(join(process.env.HOME, native + '.parts.json'), JSON.stringify(message.params.prompt))
     const file = join(process.env.HOME, native + '.json'), history = JSON.parse(readFileSync(file, 'utf8'))
     history.push(text); writeFileSync(file, JSON.stringify(history))
+    if(text==='read-attachments') {
+      const files=message.params.prompt.filter(item=>item.type==='resource_link')
+        .map(item=>({name:item.name,bytes:readFileSync(new URL(item.uri)).toString('base64')}))
+      update(JSON.stringify(files));result(prompt,{stopReason:'end_turn'});continue
+    }
+    if(text==='large-tool-report' || text==='lost-tool-report') {
+      const data=Buffer.alloc(text==='lost-tool-report' ? 70000 : 4*1048576,37).toString('base64')
+      send({method:'session/update',params:{sessionId:native,update:{sessionUpdate:'tool_call_update',toolCallId:'read-pdf',status:'completed',
+        title:'Read PDF',content:[{type:'content',content:{type:'text',text:'PDF read successfully'}}],
+        _meta:{document:data},rawOutput:{document:data}}}})
+      update('Large native report retained');result(prompt,{stopReason:'end_turn'});continue
+    }
     if(text==='berry-machine') {
       const response=await mcp('tools/call',{name:'get_machine',arguments:{input:{query:{path:'$.machine.software.components',details:true}}}})
       log({type:'machine-read',result:response.result,error:response.error})

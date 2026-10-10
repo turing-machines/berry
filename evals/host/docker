@@ -1,0 +1,76 @@
+#!/usr/bin/python3
+"""Keep new local infrastructure containers under the admitted host budget."""
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+
+def guarded(arguments, environment):
+    identifier = environment.get('BERRY_WORKLOAD_ID')
+    if not identifier:
+        raise ValueError('Docker workload has no admission identity')
+    endpoint = environment.get('BERRY_WORKLOAD_DOCKER_HOST')
+    if environment.get('DOCKER_CONTEXT'):
+        raise ValueError('An ambient Docker context cannot override the admitted endpoint')
+    actual = environment.get('DOCKER_HOST', endpoint)
+    if not endpoint or actual != endpoint:
+        raise ValueError('Docker endpoint differs from the admitted local daemon')
+    args = list(arguments)
+    index = 0
+    while index < len(args) and args[index].startswith('-'):
+        option = args[index]
+        if option in ('--host', '-H'):
+            if index + 1 >= len(args) or args[index+1] != endpoint: raise ValueError('Unadmitted Docker host')
+            index += 2
+        elif option.startswith('--host=') and option[7:] == endpoint: index += 1
+        else: raise ValueError('Unsupported Docker global option under the workload guard: ' + option)
+    if index == len(args): return args
+    command = args[index]; position = index + 1
+    if command == 'container' and position < len(args): command = args[position]; position += 1
+    if command == 'image' and position < len(args): command = args[position]; position += 1
+    if command in ('run', 'create'):
+        # GPU/privileged/nested-daemon workloads require separate qualification;
+        # the ordinary CPU parent is not evidence of GPU containment.
+        forbidden = ('--cgroup-parent', '--gpus', '--privileged', '--device', '--runtime', '--restart', '--pull')
+        if any(arg.split('=')[0] in forbidden for arg in args[position:]):
+            raise ValueError('Container requests an unqualified device or cgroup override')
+        if any('berry.workload' in arg for arg in args[position:]): raise ValueError('Reserved container ownership label')
+        args[position:position] = ['--cgroup-parent=berry-workloads.slice', '--label=berry.workload=' + identifier, '--pull=never']
+    elif command in ('start', 'exec', 'restart', 'unpause', 'update', 'compose', 'build', 'buildx', 'pull', 'load', 'import', 'service', 'swarm'):
+        if command not in ('exec', 'start'):
+            raise ValueError('Docker ' + command + ' requires explicit host-budget qualification')
+        # exec options that take values must not be mistaken for a container.
+        j = position
+        while j < len(args) and args[j].startswith('-'):
+            option = args[j].split('=')[0]
+            if option in ('--privileged',): raise ValueError('Privileged exec is not qualified')
+            j += 2 if '=' not in args[j] and option in ('-e','--env','--env-file','-u','--user','-w','--workdir','--detach-keys') else 1
+        if j == len(args): raise ValueError('Missing container')
+        for container in args[j:j+1] if command == 'exec' else args[j:]:
+            info = json.loads(subprocess.check_output(['/usr/bin/docker', '--host', endpoint, 'inspect', container], text=True))[0]
+            if info['HostConfig'].get('CgroupParent') != 'berry-workloads.slice' or info['Config'].get('Labels', {}).get('berry.workload') != identifier:
+                raise ValueError('Cannot execute inside a container owned by another workload')
+    return args
+
+
+if __name__ == '__main__':
+    try:
+        group = Path('/proc/self/cgroup').read_text()
+        match = re.search(r'/berry-workloads.service/work/([a-f0-9]{32})(?:/|\s|$)', group)
+        if not match: raise ValueError('Docker caller is outside an admitted workload cgroup')
+        identifier = match[1]
+        if os.environ.get('BERRY_WORKLOAD_ID', identifier) != identifier: raise ValueError('Workload identity differs from its cgroup')
+        # Component environments intentionally omit unrelated host variables.
+        # Recover metadata from the actual group and a root-owned endpoint file,
+        # rather than adding ephemeral IDs to captured product implementations.
+        endpoint = json.loads(Path(__file__).with_name('daemon.json').read_text())['dockerHost']
+        environment = dict(os.environ, BERRY_WORKLOAD_ID=identifier, BERRY_WORKLOAD_DOCKER_HOST=endpoint)
+        args = guarded(sys.argv[1:], environment)
+        environment['DOCKER_HOST'] = endpoint
+        os.execve('/usr/bin/docker', ['docker', *args], environment)
+    except Exception as error:
+        print('Workload Docker guard: ' + str(error), file=sys.stderr)
+        sys.exit(125)

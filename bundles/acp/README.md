@@ -9,18 +9,26 @@ The exact Tool targets are captured by normal preparation; no vendor names or
 ACP parsers belong in the shared client.
 
 Install the reviewed `berry/acp@1` component as `acp` and retain an explicit
-machine ceiling for `acp.delegate`, `read_call`, `send_call`, `cancel_call`,
+machine ceiling for `acp.converse`, `read_call`, `send_call`, `cancel_call`,
 `request_user_input`, `request_user_interaction`, `request_user_terminal`, `unpublish_ui`,
 `show_ui`, `send_instance_input`, `get_instance_context`, `get_instance_state` and `set_instance_state` before preparing
-this bundle, connecting its abstract `acp.session` name to the exact `acp.delegate`
+this bundle, connecting its abstract `acp.session` name to the exact `acp.converse`
 binding. Select the public conversation
 through Installations. Discovered installations use the existing Agents Add flow
 with `berry/harness@1` and a captured binding for that exact installation.
-New Add reviews include these capabilities. The explicit version-1/2/3/4/5 to version-6
+New Add reviews include these capabilities. The explicit version-1/2/3/4/5/6 to version-7
 conversation update shows its UI access before changing the selected package and
 ceiling atomically. Existing preparations, native associations and conversations
 remain exact; only a new conversation uses the reviewed package. Revoked existing
 permissions refuse the update. Passive discovery never grants access.
+
+Version 7 selects the attachment-aware binding. Small supported text/images/audio
+remain embedded ACP content; other attached bytes and uploaded file references
+are made available to native tools through verified workspace files. This includes
+PDFs and binary documents even when the bridge cannot forward embedded blobs.
+The same client composer accepts both paths without a harness-name condition.
+Delivery limits, host path resolution and retained-file ownership are specified
+by the [ACP component](../../components/acp/README.md#file-delivery).
 
 Version 6 retains a public invocation's initial input in the ordinary conversation
 queue. After the settings inspection it sends that input once through the same

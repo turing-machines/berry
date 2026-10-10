@@ -149,14 +149,15 @@ export class HarnessDiscovery implements HostChannel {
         throw new Error('This agent requires access that is no longer granted. Review its permissions in settings before updating')
       const packaged = machinePackage(machine, selected.preparation)
       const upgrade = packaged?.name === 'berry/harness-' + profile.id && previousConversationVersions.includes(packaged.version)
-      const permissions = upgrade ? [...new Set([...prepared.permissions, ...conversationTools])] : prepared.permissions
+      const connection = component + '.converse'
+      const permissions = upgrade ? [...new Set([...prepared.permissions.map(id => id === connections['acp.session'] ? connection : id), ...conversationTools])] : prepared.permissions
       const config = {...saved, runtime: runtimeReview, bridge: bridgeIdentity(profile)}
       if (address(config) === address(saved) && !upgrade) throw new Error('This connection already uses the reviewed runtime')
       const related = [await this.#components.selectionWrite(component, previous.version, {...previous.selection,
         revision: HarnessComponent.package.revision, package: HarnessComponent.package.id, configuration: config})]
       if (upgrade) related.push(this.#authority.selectionWrite(ceiling.version, [...new Set([...ceiling.permissions, ...permissions])]))
       const request = {id: installation, version: selected.version, root: upgrade ? await this.#bundle(held, signal) : selected.root,
-        permissions, connections}
+        permissions, connections: upgrade ? {...connections, 'acp.session': connection} : connections}
       if (conditions.some(condition => machine.state!.version(condition.namespace) !== condition.version))
         throw new Error('Machine setup changed during review; review this agent again')
       const update = reviewUpdate({owner: 'component', machineId: machine.id, generation: machine.generation,
@@ -188,11 +189,11 @@ export class HarnessDiscovery implements HostChannel {
       bridge: bridgeIdentity(profile), location: source instanceof HostExecutableSource ? source.endpoint : {kind: 'local'}}
     const componentWrite = await this.#components.selectionWrite(component, previous.version, {package: HarnessComponent.package.id,
       revision: HarnessComponent.package.revision, enabled: true, configuration: config, dependencies: {computer}})
-    const permissions = [component + '.delegate', ...capabilities]
+    const permissions = [component + '.converse', ...capabilities]
     const permissionWrite = this.#authority.selectionWrite(ceiling.version, [...new Set([...ceiling.permissions, ...permissions])])
     const content = await this.#bundle(held, signal)
     const request = {id: installation, version: selected?.version ?? 0, root: content, permissions,
-      connections: {'acp.session': component + '.delegate'}}
+      connections: {'acp.session': component + '.converse'}}
     related.push(componentWrite, permissionWrite)
     const evidence = {candidate: id, runtime: runtimeReview, configuration: config, related, request}
     if (conditions.some(condition => machine.state!.version(condition.namespace) !== condition.version))
