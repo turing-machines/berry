@@ -69,8 +69,8 @@ export default async function run(session: DesktopSession) {
       if (state !== last) {last = state; quiet = Date.now()}
       // Routed independent work need not be an explicitly opened UI instance.
       // Observe its own accepted receipt instead of treating the UI list as all work.
-      const submitted = (await session.api.calls(id, signal)).calls.filter(call => !before.has(call.id)
-        && ['start_execution', 'send_message'].includes(call.name ?? '') && call.outcome?.status === 'completed')
+      const submitted = (await trace(id)).filter(call => !before.has(call.id)
+        && ['start_execution', 'send_message'].includes(call.target?.definition.name ?? '') && call.outcome?.status === 'completed')
       let replied = false
       if (submitted.length) {
         const destination = (submitted.at(-1)!.outcome!.content as {executionId: string}).executionId
@@ -104,28 +104,39 @@ export default async function run(session: DesktopSession) {
     const answers = (await page(id, cursor)).records.filter(record => record.direction === 'output' && (record.content as any)?.type === 'response.completed')
     const answer = (answers.at(-1)!.content as any).response.content
     assert.equal(typeof answer, 'string')
-    const visibleText = answer.replace(/[*_`#]/g, '').split('\n').find((line: string) => line.trim())!.trim()
+    const visibleText = answer.replace(/[*_`#]/g, '').split('\n').find((line: string) => line.trim())!
+      .replace(/^\s*(?:[-+>]|\d+[.)])\s+/, '').trim()
     await session.expect(session.page.getByTestId('conversation-message').last()).toContainText(visibleText)
     cases.push({request: item.text, recipient: receipt.executionId, delivery, replies, answer})
     await session.evidence.json('cases/' + index, cases.at(-1))
   }
   await session.evidence.json('cases', cases)
-  const held = await session.api.inspect(id, signal)
+  const held = (await session.api.preparations(signal)).find(item => item.root === assistant.selection?.preparation)!
+  assert.ok(held?.available)
+  const permissions = held.installation.permissions
   const source = '---\nname: observe\ndescription: Read current machine work through its two public readers.\nlanguage: javascript\ntools: [get_machine, list_executions]\n---\nexport default async (_, tools) => ({machine:await tools.get_machine({select:["$.machine.summary","$.machine.agents","$.machine.work"]}),communication:await tools.list_executions({limit:32})})'
-  const content = await session.api.admit(buildComposition([{path: 'observe.md', content: source}], 'observe', [], held.permissions), signal)
-  const prepared = await session.api.prepare(content, held.permissions, signal)
+  const content = await session.api.admit(buildComposition([{path: 'observe.md', content: source}], 'observe', [], permissions), signal)
+  const prepared = await session.api.prepare(content, permissions, signal)
   const observed = await session.api.invoke(prepared.root, 'observe', 'reader-agreement', signal, {})
   const observation = await session.wait(() => session.api.inspect(observed, signal), view => view.outcome !== null)
   assert.equal(observation.outcome!.status, 'completed')
   const values = observation.outcome!.content as any
+  await session.evidence.json('readers', values)
+  const builderPreparation = (await session.api.preparations(signal)).find(item => item.root === builder.selection?.preparation)!
+  const readable = builderPreparation.installation.permissions.every(permission => observation.permissions.includes(permission))
+  await session.evidence.json('reader-scopes', {reader: observation.permissions, delegatedPreparation: permissions,
+    recipient: builderPreparation.installation.permissions, directReaderPermitsRecipient: readable})
   assert.equal(values.machine.values['$.machine.summary'].contract, 'machine-description-v3')
   assert.ok(Buffer.byteLength(JSON.stringify(values.machine.values['$.machine.summary'])) <= 4096)
   for (const execution of projects.values()) {
     const work = values.machine.values['$.machine.work'].items.find((item: any) => item.executionId === execution)
-    assert.ok(work?.request && work.recent.some((item: any) => item.direction === 'output'))
-    assert.deepEqual(values.communication.items.find((item: any) => item.executionId === execution), work)
+    const delegated = values.communication.items.find((item: any) => item.executionId === execution)
+    assert.ok(delegated?.request && delegated.recent.some((item: any) => item.direction === 'output'))
+    // Native retains only this routine's dependencies. Communication retains
+    // its separately captured delegation ceiling; metadata cannot borrow it.
+    if (readable) assert.deepEqual(work, delegated)
+    else assert.equal(work, undefined, 'The direct reader must not borrow the Communication ceiling')
   }
-  await session.evidence.json('readers', values)
   await session.evidence.save('routing.png', await session.page.screenshot({fullPage: true}), 'image/png')
   await session.evidence.json('result', {cases: cases.length, readerAgreement: true, restarted: true, rendered: true})
 }

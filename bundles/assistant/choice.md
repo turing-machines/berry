@@ -106,7 +106,14 @@ output:
 ---
 Determine which work the user's request refers to, using the supplied candidates
 and recent conversation as evidence. Candidate numbers are one-based positions
-in the supplied array. Select only an existing candidate. Match a particular
+in the supplied array. First distinguish a new independent project from a change
+to an existing project. An explicit request for a separate project or discussion
+with a different identity uses agent_N, even when candidate_N is an idle conversation
+with that same agent. A candidate is one retained work item, not the agent's inbox
+for every project. Mentioning the old project to exclude it does not select it.
+The current request determines this distinction; recent conversation cannot turn
+an explicitly separate project into a continuation. Select only an existing slot.
+Match a particular
 artifact or work item, not merely a broad shared topic. A request to revise an
 existing result belongs to its producer even if that work is idle or completed.
 For new independent work, choose an existing agents entry by its declared purpose
