@@ -5,7 +5,7 @@ import { connect } from 'node:net'
 import { once } from 'node:events'
 import { Host } from '../composition/host.ts'
 import { SystemClock } from '../adapters/clock/system.ts'
-import { FaultStore } from './helpers.ts'
+import { FaultStore, program } from './helpers.ts'
 import { Control } from '../machine/control/control.ts'
 import { Bindings } from '../machine/control/bindings.ts'
 import { History } from '../machine/history/history.ts'
@@ -58,6 +58,32 @@ test('explicit private-host IPv4 binding preserves the canonical Host, Origin an
   })
   assert.equal(connected, 200, 'The explicitly selected listener must actually bind outside 127.0.0.1')
   assert.equal((await w.request('/machine', undefined, {origin: 'https://tenant.example'})).status, 403)
+})
+
+test('execution input retains child ownership and returns its original receipt after completion', async t => {
+  const parent = program(({state, results}) => state === null
+    ? {state: true, consume: [], calls: [{target: 'ask', args: {}}]}
+    : {state, consume: results.map(result => result.id), calls: [], result: {status: 'completed', content: []}}, 'parent')
+  const history = await History.open(new MemoryStore(), () => 'child-input-test')
+  const bindings = new Bindings([parent, ask]), clock = new SystemClock()
+  const control = await Control.open(history, bindings, clock, 2)
+  const entry = {target: 'parent', permissions: ['ask']}
+  const machine = await hostAgentMachine({history, control, bindings}, entry)
+  const server = new Host(machine, {...configuration, entry}, clock)
+  const url = await server.listen(); t.after(() => server.close())
+  const client = new Api({url, token}, fetch), signal = AbortSignal.timeout(5000)
+  await machine.start('parent', {}, ['ask'], {calls: 4, steps: 8, concurrency: 2, deadline: Date.now() + 10000})
+  while (!machine.executions.some(execution => execution.parentCallId !== null && execution.waitingInput)) {
+    signal.throwIfAborted(); await delay(5)
+  }
+  const child = machine.executions.find(execution => execution.parentCallId !== null)!
+  const message = {id: 'original-child-input', content: 'Answer once'}
+  const receipt = await client.sendInput(child.id, message, signal)
+  while (!machine.inspect(child.id).outcome) {signal.throwIfAborted(); await delay(5)}
+  assert.deepEqual(await client.sendInput(child.id, message, signal), receipt)
+  await assert.rejects(client.sendInput(child.id, {...message, id: 'new-after-completion'}, signal))
+  assert.equal(machine.executions.length, 2, 'Input cannot create a detached continuation of child work')
+  assert.equal((await machine.read(child.id)).records.filter(record => record.direction === 'input').length, 1)
 })
 
 test('only declared OAuth callbacks bypass bearer admission and callback diagnostics cannot expose code material', async t => {

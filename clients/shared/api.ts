@@ -367,6 +367,12 @@ export class Api {
     const value = await this.#json(`/ports/${encodeURIComponent(id)}/messages`, signal, { messages: [message] }) as { sequences?: unknown }
     if (!Array.isArray(value.sequences) || value.sequences.length !== 1 || !Number.isSafeInteger(value.sequences[0])) throw new Error('Invalid message receipt')
   }
+  async sendInput(id: string, message: {id: string; content: Json}, signal: AbortSignal): Promise<{executionId: string; sequence: number}> {
+    const value = await this.#json(`/executions/${encodeURIComponent(id)}/messages`, signal, {messages: [message]}) as {executionId?: unknown; sequence?: unknown}
+    if (typeof value.executionId !== 'string' || !value.executionId || !Number.isSafeInteger(value.sequence) || Number(value.sequence) < 1)
+      throw new Error('Invalid execution input receipt')
+    return {executionId: value.executionId, sequence: Number(value.sequence)}
+  }
 
   async *subscribe(id: string, after: number, signal: AbortSignal): AsyncGenerator<Page> {
     if (this.#poll) {

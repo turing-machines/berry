@@ -91,9 +91,11 @@ export class History {
     try {
       if (!Number.isSafeInteger(this.#capacity) || this.#capacity < 1) throw new Error('Invalid history admission capacity')
       if (bundle) {
+        // Decode while the supplied bytes and allowance still belong to this
+        // opening boundary, before the first asynchronous storage observation.
+        const imported = importBundle(bundle, allowance)
         for await (const _record of store.read()) throw new Error('History restoration requires empty storage')
         const records: string[] = []
-        const imported = importBundle(bundle, allowance)
         const chain: { ref: string; commit: Commit }[] = []
         let ref: string | null = imported.root
         while (ref !== null) {

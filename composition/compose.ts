@@ -9,7 +9,7 @@ import { Machine } from '../machine/machine.ts'
 import type { Binding } from '../machine/control/step.ts'
 import { Bindings } from '../machine/control/bindings.ts'
 import { Installations, type CompositionLoader } from '../machine/installations.ts'
-import {exportBundle, bundleLimits, type BundleLimits} from '../machine/memory/bundle.ts'
+import {exportBundle, bundleLimits, validateBundleLimits, type BundleLimits} from '../machine/memory/bundle.ts'
 import {Memory,references} from '../machine/memory/memory.ts'
 import {closure} from '../machine/memory/closure.ts'
 import {address} from '../machine/memory/value.ts'
@@ -25,7 +25,14 @@ type Options = Readonly<{
 
 export async function compose(storage: string | Store, bindings: readonly Binding[] | ((machine: Machine) => readonly Binding[] | Promise<readonly Binding[]>),
   capacity: number | ((history: History, state: State) => number | Promise<number>), options: Options = {}): Promise<Machine> {
-  const { bundle } = options
+  // Semantic validation and durable restoration must consume one captured input.
+  // A Buffer's slice aliases its caller; copy into a private byte array instead.
+  const supplied = options.bundle, allowance = {...options.bundleLimits ?? bundleLimits}
+  if (supplied) {
+    validateBundleLimits(allowance)
+    if (supplied.byteLength > allowance.bytes) throw new Error('Bundle byte limit exceeded')
+  }
+  const bundle = supplied && new Uint8Array(supplied)
   const assemble = async (history: History): Promise<Machine> => {
     const resources = new Bindings(typeof bindings === 'function' ? [] : bindings)
     const state = new State(history)
@@ -50,13 +57,13 @@ export async function compose(storage: string | Store, bindings: readonly Bindin
   }
   // Validate recorded execution semantics before admitting a restoration to disk.
   if (bundle) {
-    await History.open(new MemoryStore(), randomUUID, { bundle, ...(options.bundleLimits ? { bundleLimits: options.bundleLimits } : {}) }).then(async candidate => {
+    await History.open(new MemoryStore(), randomUUID, {bundle, bundleLimits: allowance}).then(async candidate => {
       try { await (await assemble(candidate)).close() }
       finally { await candidate.close() }
     })
   }
   const history = await History.open(typeof storage === 'string' ? new FileStore(storage) : storage, randomUUID, {
-    ...(bundle ? { bundle } : {}), ...(options.bundleLimits ? { bundleLimits: options.bundleLimits } : {}),
+    ...(bundle ? {bundle, bundleLimits: allowance} : {}),
   })
   try {
     return await assemble(history)

@@ -53,10 +53,9 @@ test('exact replacement joins the old owner, leaves copies alone and refuses com
 test('unconfirmed replacement cleanup blocks launch and a failed successor never revives the old run', async () => {
   for (const stopFails of [true, false]) {
     const store = new MemoryStore(), history = await History.open(store, () => 'failure'), starts: string[] = []
-    let refuseStop = stopFails
     const driver: ServiceDriver = {name: 'process', version: '1', recoverable: false, validate: async () => {},
       start: async id => {starts.push(id); if (starts.length > 1) throw new Error('New program failed'); return {read: () => null,
-        close: async () => {if (refuseStop) throw new Error('Stop acknowledgement lost')}}}}
+        close: async () => {if (stopFails) throw new Error('Stop acknowledgement lost')}}}}
     const services = new Services(new State(history), [driver])
     try {
       const old = await services.start('Old', 'process', {}, true, 'old')
@@ -77,7 +76,11 @@ test('unconfirmed replacement cleanup blocks launch and a failed successor never
       await recovered.open()
       assert.equal(starts.length, stopFails ? 1 : 2, 'Recovery never restarts the stopped predecessor or a failed replacement')
       await recovered.close(); await reopened.close()
-    } finally {refuseStop = false; await services.close(); await history.close()}
+    } finally {
+      if (stopFails) await assert.rejects(services.close(), /cleanup is unconfirmed/)
+      else await services.close()
+      await history.close()
+    }
   }
 })
 

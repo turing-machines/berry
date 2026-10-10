@@ -371,35 +371,26 @@ export class Conversation {
       // Persist the original identity before sending; an acknowledgement may be lost.
       await this.#save()
       signal.throwIfAborted()
-      if (!id) throw new Error('Opened conversation has no execution identity')
+      // Control finds the original input receipt across the whole instance
+      // before deciding whether a genuinely new input needs continuation.
+      const receipt = await this.#api.sendInput(this.#snapshot.instanceId!, pending, signal)
       signal.throwIfAborted()
-      let execution = await this.#api.status(id, signal)
-      const seen = new Set<string>()
-      while (execution.outcome) {
-        if (seen.has(id)) throw new Error('Conversation continuation did not advance')
-        seen.add(id)
-        id = await this.#api.resume(id, signal)
-        signal.throwIfAborted()
-        execution = await this.#api.status(id, signal)
-      }
-      if (id !== this.#snapshot.executionId) {
+      if (receipt.executionId !== id) {
         this.#stream?.abort()
         // A stopped stream may already be visible before the terminal SSE page
         // arrives. Retain that recorded text before observing the continuation.
         this.#retainPreview()
-        this.#saved = { ...this.#saved, executionId: id }
-        await this.#save()
-        signal.throwIfAborted()
-        this.#cursor = 0
-        this.#publish({ executionId: id, execution, preview: '' })
+        // A receipt may refer to an earlier accepted input. Read the current
+        // chain instead of moving the view back to that receipt's execution.
+        await this.#history(signal, {})
+        id = this.#snapshot.executionId
+        if (!id) throw new Error('Opened conversation has no execution identity')
         this.#observe(id, signal)
       }
-      await this.#api.send(id, pending, signal)
-      signal.throwIfAborted()
       this.#saved = { ...this.#saved, pending: undefined }
       this.#publish({ pending: undefined })
       await this.#save()
-      const observed = await this.#api.status(id, signal)
+      const observed = await this.#api.status(id ?? receipt.executionId, signal)
       signal.throwIfAborted()
       this.#publish({execution: observed})
     } catch (error) {

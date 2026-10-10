@@ -692,21 +692,25 @@ export class Control {
     }
     await this.#commit(transaction, [{ type: recovering ? 'call.recovering' : 'call.dispatched', executionId: execution.id, callId: call.id, at: this.#clock.now() }])
     if (this.#closed) return
-    // Durable IO can consume the remaining deadline before the actual send.
-    if (execution.limits.deadline <= this.#clock.now()) {
-      const outcome: Outcome = { status: 'deadline', content: 'Deadline elapsed before invoking the tool' }
-      await this.#finishTree(transaction, execution.id, outcome)
-      // Skipping recovery cannot establish what the original attempt did.
-      if (!recovering) await this.#commit(transaction, [{ type: 'call.observed', executionId: execution.id, callId: call.id, at: this.#clock.now(), outcome }])
-      return
-    }
     this.#inFlight.set(call.id, controller)
     const observing = recovering || call.retry?.mode === 'recover'
     let work: Promise<ToolResult | undefined>
     try {
       const tool = binding.implementation.tool
       const retained = this.#retained(call.args === null ? [] : [call.args])
-      if (call.args !== null) await retained.memory.get(call.args)
+      if (execution.limits.deadline > this.#clock.now() && call.args !== null) await retained.memory.get(call.args)
+      // Loading cold operands can outlive host withdrawal. Retain the original
+      // dispatch fact, but never begin an operation from that closed owner.
+      controller.signal.throwIfAborted()
+      // Both persistence and cold content reads can consume the allowance.
+      if (execution.limits.deadline <= this.#clock.now()) {
+        const outcome: Outcome = {status: 'deadline', content: 'Deadline elapsed before invoking the tool'}
+        await this.#finishTree(transaction, execution.id, outcome)
+        // Skipping recovery cannot establish what the original attempt did.
+        if (!recovering) await this.#commit(transaction, [{type: 'call.observed', executionId: execution.id, callId: call.id, at: this.#clock.now(), outcome}])
+        this.#inFlight.delete(call.id)
+        return
+      }
       work = (observing ? tool.recover! : tool.execute)(args, { id: call.id, signal: controller.signal, memory: retained.reader,
         ...(call.attempts?.length ? {attempt: {id: call.retry!.operation, number: call.attempts.length}} : {}),
         ...(call.target.port ? { port: this.#port(call.id, controller.signal, call.attempts?.length) } : {}) })

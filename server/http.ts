@@ -296,6 +296,23 @@ export class Server {
         json(await this.#operation(async () => data.dryRun
           ? this.#agents.reviewContinuation(id, data.executionId as string, data.preparation as string)
           : {executionId: await this.#agents.updateContinuation(id, data.executionId as string, data.preparation as string, data.review as string)}))
+      } else if (resource === 'executions' && id && action === 'messages' && request.method === 'POST') {
+        const data = object(await body(request), ['messages'])
+        if (!Array.isArray(data.messages) || data.messages.length !== 1) throw new HTTPError(400, 'Execution input requires one original message')
+        const message = data.messages[0] as Message
+        lifetime.signal.throwIfAborted()
+        if (this.#resetting || this.#stopping) throw new HTTPError(503, 'Machine is unavailable')
+        json(await this.#operation(async () => {
+          // Child work retains its admitted lifetime; input cannot detach it
+          // into a new root. Public roots use Control's continuation receipts.
+          if (this.#machine.inspect(id).parentCallId !== null)
+            return {executionId: id, sequence: await this.#machine.send(id, message)}
+          const initial = this.#machine.queries.first(id)
+          this.#agents.instance(initial)
+          const {timeout, ...limits} = this.#configuration.limits
+          return this.#machine.sendInstance(initial, message,
+            {...limits, deadline: this.#clock.now() + timeout}, lifetime.signal)
+        }))
       } else if (resource === 'instances' && id && path.length === 2 && request.method === 'GET') {
         json(await this.#agents.describe(id))
       } else if (isHistoryRead && id) {
