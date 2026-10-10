@@ -12,6 +12,7 @@ export function replay(input: ReplayInput, options: CodeOptions, encode: (value:
   type State = {requests: string[]; events: Event[]; updates: string[]}
   const saved = input.state as State | null
   const requests: CallRequest[] = [], pending: {resolve(value: unknown): void; reject(value: unknown): void}[] = []
+  const requestHashes: string[] = [], updateHashes: string[] = []
   const events = [...(saved?.events ?? [])], updates: NonNullable<Step['updates']>[number][] = []
   const receivers: ((value: unknown) => void)[] = [], consumed: string[] = [], observed: string[] = []
   const admissions: {resolve(value: unknown): void; reject(value: unknown): void; promise: Promise<unknown>}[] = []
@@ -34,13 +35,15 @@ export function replay(input: ReplayInput, options: CodeOptions, encode: (value:
     return Reflect.get(target, name)
   }})
   for (const name of options.tools ?? []) Object.defineProperty(tools, name, {enumerable: true, value: (args?: unknown) => {
-    const request = clone({target: name, ...(args === undefined ? {} : {args})}) as CallRequest
+    const encoded = encode({target: name, ...(args === undefined ? {} : {args})})
+    const request = JSON.parse(encoded) as CallRequest, fingerprint = digest(encoded)
     const index = requests.length, previous = saved?.requests[index]
-    if (previous && previous !== digest(encode(request))) {
+    if (previous && previous !== fingerprint) {
       diverged = true
       throw new Error('Code replay changed a previously accepted call at index ' + index)
     }
     requests.push(request)
+    requestHashes.push(fingerprint)
     let resolve!: (value: unknown) => void, reject!: (value: unknown) => void
     const admission = new Promise((ok, fail) => {resolve = ok; reject = fail})
     void admission.catch(() => {})
@@ -64,17 +67,19 @@ export function replay(input: ReplayInput, options: CodeOptions, encode: (value:
     emit(content: unknown, kind: 'message' | 'progress' = 'message') {
       if (!options.port?.output) throw new Error('Routine has no output port')
       if (kind !== 'message' && kind !== 'progress') throw new Error('Invalid publication kind')
-      const update = clone({kind, content}), previous = saved?.updates[updates.length]
-      if (previous && previous !== digest(encode(update))) {
+      const encoded = encode({kind, content}), fingerprint = digest(encoded)
+      const update = JSON.parse(encoded), previous = saved?.updates[updates.length]
+      if (previous && previous !== fingerprint) {
         diverged = true
         throw new Error('Code replay changed a previously accepted publication')
       }
       updates.push(update as NonNullable<Step['updates']>[number])
+      updateHashes.push(fingerprint)
     },
   })
   return {
     start(main: (argument: unknown, tools: object, context: object) => unknown) {
-      Promise.resolve().then(() => main(input.input, tools, context)).then(value => {
+      Promise.resolve().then(() => main(input.input === undefined ? undefined : clone(input.input), tools, context)).then(value => {
         result = {status: 'completed', content: clone(value)}
       }).catch(error => { thrown = error; failed = true })
     },
@@ -134,7 +139,7 @@ export function replay(input: ReplayInput, options: CodeOptions, encode: (value:
       }
       const wait = receivers.length > 0 && !result
       if (!open && !result && !wait) throw new Error('Code is waiting on a Promise with no machine call or input port')
-      return {state: {requests: requests.map(request => digest(encode(request))), events, updates: updates.map(update => digest(encode(update)))},
+      return {state: {requests: requestHashes, events, updates: updateHashes},
         consume: [...input.results.map(item => item.id), ...observed], calls, ...(options.port?.input ? {consumeMessages: consumed} : {}),
         ...(calls.length ? {again: true} : {}),
         ...(options.port?.output ? {updates: updates.slice(saved?.updates.length ?? 0)} : {}),

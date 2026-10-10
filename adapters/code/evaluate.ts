@@ -36,14 +36,20 @@ export function compileReplay(source: string, options: CodeOptions = {}) {
         return code
       }, (base, name) => moduleName(name, base))
       vm.unwrapResult(vm.evalCode('delete globalThis.Date; delete Math.random')).dispose()
-      const argument = scope.manage(vm.unwrapResult(vm.evalCode(`JSON.parse(${JSON.stringify(encoded)})`)))
       // Reuse the machine's exact, lossless JSON admission law in the guest.
-      const serializer = scope.manage(vm.unwrapResult(vm.evalCode(`(${jsonCodec.toString()})().encode`)))
+      // Parsing owns and freezes retained operands once. Copies exposed to
+      // authored code remain mutable; repeated replay uses the codec's owned
+      // snapshot fast path instead of revalidating the complete history.
+      const codec = scope.manage(vm.unwrapResult(vm.evalCode(`(${jsonCodec.toString()})()`)))
+      const parser = scope.manage(vm.getProp(codec, 'parse'))
+      const serializer = scope.manage(vm.getProp(codec, 'encode'))
+      const parse = (text: string) => scope.manage(vm.unwrapResult(vm.callFunction(parser, vm.undefined, scope.manage(vm.newString(text)))))
+      const argument = parse(encoded)
       // Pure identity callback only; no guest-selected host operation or IO.
       const hash = scope.manage(vm.newFunction('digest', value => vm.newString(digest(vm.getString(value)))))
       const factory = scope.manage(vm.unwrapResult(vm.evalCode(`(${replay.toString()})`)))
       const receipt = scope.manage(vm.unwrapResult(vm.evalCode(`(${callReceipt.toString()})`)))
-      const names = scope.manage(vm.unwrapResult(vm.evalCode('(' + JSON.stringify({tools: options.tools ?? [], port: options.port, continuation: options.continuation, catalog:options.catalog}) + ')')))
+      const names = parse(JSON.stringify({tools: options.tools ?? [], port: options.port, continuation: options.continuation, catalog:options.catalog}))
       const module = scope.manage(vm.unwrapResult(vm.evalCode(source, options.module ?? 'routine.js', { type: 'module' })))
       const main = scope.manage(vm.getProp(module, 'default'))
       if (vm.typeof(main) !== 'function') throw new Error('JavaScript module must export a default function')

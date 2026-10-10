@@ -88,6 +88,13 @@ their exact content. Current call results cross the worker boundary once, with
 separate IDs retaining their settlement order. This transport projection does
 not raise the admission limit or summarize any value visible to authored code.
 
+Retained operands use the same JSON codec's owned, frozen snapshots inside each
+fresh heap. Authored input, received results and catalog observations remain
+independent mutable copies. Each proposed call/publication is validated and
+fingerprinted once before it is retained; later guest mutation cannot change that
+snapshot. This avoids repeated validation of historical payloads without changing
+the request fingerprints, replay order, runtime identity or existing limits.
+
 ## Verification
 
 `tests/code-functions.test.ts` covers typed invocation, captured ESM (including

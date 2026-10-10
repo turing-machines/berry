@@ -64,6 +64,36 @@ test('tool awaits replay retained results in completion order and do not repeat 
   assert.throws(()=>modified({...base,state:first.state,calls:[left,right],results:[{id:right.id,outcome:right.outcome!}]}),/replay/)
 })
 
+test('retained replay operands stay private while authored inputs, results and catalog copies remain mutable', () => {
+  const execute = evaluator.compile(`export default async (input, tools, context) => {
+    input.nested.value = "requested";
+    const catalog = context.catalog();
+    catalog[0].description = "edited copy";
+    const pending = tools.save(input);
+    input.nested.value = "published";
+    context.emit(input);
+    input.nested.value = "after publication";
+    const result = await pending;
+    result.items.push("authored change");
+    return {input, result, catalog: context.catalog()[0].description};
+  }`, {tools:['save'],catalog:[{name:'save',description:'original'}],
+    port:{input:false,output:true}})
+  const argument = JSON.parse('{"nested":{"value":"original"},"__proto__":{"ordinary":"data"}}')
+  const first = execute({...base,input:argument})
+  assert.deepEqual(first.calls,[{target:'save',args:{...argument,nested:{value:'requested'}}}])
+  assert.deepEqual(first.updates,[{kind:'message',content:{...argument,nested:{value:'published'}}}])
+  const outcome = {items:['retained result']}, accepted = call('saved',outcome,first.calls[0]!.args!)
+  const input = {...base,input:argument,state:first.state,calls:[accepted],results:[{id:accepted.id,outcome:accepted.outcome!}]}
+  const next = execute(input)
+  assert.deepEqual(next.calls,[])
+  assert.deepEqual(next.updates,[])
+  assert.deepEqual(next.result,{status:'completed',content:{input:{...argument,nested:{value:'after publication'}},
+    result:{items:['retained result','authored change']},catalog:'original'}})
+  assert.deepEqual(execute(input),next,'The same retained facts produce the same proposal without another effect')
+  assert.equal(argument.nested.value,'original')
+  assert.deepEqual(outcome,{items:['retained result']})
+})
+
 test('undeclared code capabilities fail with the exact missing tool and declared interface', async () => {
   for (const execute of [evaluator, runtime]) {
     const step = execute.compile('export default async (_, tools) => tools.get_state({key:"note"})', {tools:['known']})

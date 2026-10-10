@@ -1,5 +1,11 @@
 # AGENTS.md
 
+Local verification only (2026-10-10): the user requires local builds and has
+explicitly prohibited using staging for this work. Run builds, tests and harness
+evaluations locally through the existing bounded workload guard. Do not dispatch
+GitHub Actions or use staging as a test/build worker. Earlier remote evidence
+remains historical; it does not authorize further access to staging.
+
 Harness opening and continuity correction (2026-10-10): Control execution status
 is authoritative even when no new Port output arrives; the shared Conversation
 merges same-execution observations and reads generic root conversation.activity.
