@@ -29,6 +29,20 @@ test('service views follow owner observations despite retained open preferences'
   assert.deepEqual(views.snapshot().opened, ['site'], 'Projection does not invent another service lifecycle or mutate user preferences')
 })
 
+test('agent dock placement is retained in the existing view owner and scoped to machine generation', async () => {
+  const saved = new Map<string, string>(), storage = {read: async (key: string) => saved.get(key) ?? null,
+    write: async (key: string, value: string) => {saved.set(key, value)}}
+  const views = new Views(storage, 'machine/1/main/views')
+  await views.interface('source', {open: false, companion: 'original-recipient'})
+  const restored = new Views(storage, 'machine/1/main/views'); await restored.load()
+  assert.deepEqual(restored.snapshot().interfaces?.source, {open: false, companion: 'original-recipient'})
+  const other = new Views(storage, 'machine/2/main/views'); await other.load()
+  assert.equal(other.snapshot().interfaces, undefined)
+  await restored.interface('source', {open: false})
+  const closed = new Views(storage, 'machine/1/main/views'); await closed.load()
+  assert.deepEqual(closed.snapshot().interfaces?.source, {open: false})
+})
+
 test('view preferences serialize closes/reopens and survive reload independently of machine work', async () => {
   const saved = new Map<string, string>(), pending = Promise.withResolvers<void>()
   let writes = 0

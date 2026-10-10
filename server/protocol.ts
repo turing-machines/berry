@@ -38,7 +38,7 @@ export type Observation = Readonly<{executionId: string; entry: string; input?: 
   position?: Readonly<{target: Target; input: string | null; offset: number}>;
   status: ExecutionState; outcome: Outcome | null; waitingInput: boolean; cursor: number; more: boolean;
   calls: readonly Readonly<{executionId: string; parentCallId: string | null; id: string; name: string | null;
-    kind: 'tool' | 'step' | null; childId: string | null; recoveries?: number; attempts?: Call['attempts']; retry?: Call['retry'];
+    kind: 'tool' | 'step' | null; childId: string | null; instanceId?: string; recoveries?: number; attempts?: Call['attempts']; retry?: Call['retry'];
     status: 'running' | 'pending' | Outcome['status']; args?: Json; outcome?: Outcome;
     progress?: Readonly<{sequence: number; content: Json}>;
     usage?: Readonly<{input_tokens: number | null; output_tokens: number | null; reasoning_tokens: number | null}>}>[]}>
@@ -173,7 +173,7 @@ export function readObservation(value: unknown): Observation {
       || call.childId !== null && !id(call.childId) || call.name !== null && !string(call.name)
       || call.kind !== null && !['tool', 'step'].includes(String(call.kind))
       || !['pending', ...states.filter(value => value !== 'idle')].includes(String(call.status))
-      || !optional(call.recoveries, integer) || !optional(call.outcome, outcome)) throw new Error('Invalid observed call')
+      || !optional(call.instanceId, id) || !optional(call.recoveries, integer) || !optional(call.outcome, outcome)) throw new Error('Invalid observed call')
     if (call.attempts !== undefined && (!Array.isArray(call.attempts) || call.attempts.length > 5
       || call.attempts.some(item => !item || !id(item.id) || !id(item.operation) || !integer(item.at)
         || !outcome(item.outcome) || item.outcome?.status !== 'failed'))) throw new Error('Invalid resource attempts')

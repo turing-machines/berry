@@ -345,6 +345,33 @@ test('schema-selected observations advance over stream fragments without spendin
   } finally { await communication.observations.close(); await machine.close() }
 })
 
+test('settled output freezes its exact selection before delivery and survives a lost cursor acknowledgment', async () => {
+  const store = new FaultStore()
+  let system = await fixture(store)
+  const peer = await system.machine.start('worker', 'filtered-output', [], limits)
+  const subscriber = await call(system.machine, 'subscribe_execution', {execution: peer, output: true, settled: true, messages: 1,
+    filter: {type: 'object', properties: {type: {const: 'application.reply'}}, required: ['type']}}, true)
+  await system.machine.send(peer, {id: 'finish', content: 'done'})
+  await system.machine.run(peer)
+  // Freeze selection, admit original input, then lose the cursor commit.
+  store.failAt = system.machine.revision + 2
+  store.after = false
+  await assert.rejects(system.communication.observations.open(), /Injected/)
+  await system.communication.observations.close(); await system.machine.close()
+  store.failAt = Infinity
+  system = await fixture(new MemoryStore(await Array.fromAsync(store.read())))
+  try {
+    await system.communication.observations.open()
+    const records = (await system.machine.read(subscriber.id)).records
+    assert.equal(records.length, 1)
+    const notice = records[0]!.content as {sequence: number; value: {$ref: string}}
+    assert.equal(notice.sequence, 22)
+    assert.deepEqual(await system.machine.value(notice.value.$ref), {type: 'application.reply', value: 7})
+    const entry = (await system.communication.observations.list())[0]!
+    assert.equal(entry.delivered, 1); assert.equal(entry.pending, undefined); assert.equal(entry.status, 'exhausted')
+  } finally {await system.communication.observations.close(); await system.machine.close()}
+})
+
 test('reverse discovery cursors do not shift when another root is admitted', async () => {
   const {machine, communication} = await fixture()
   try {

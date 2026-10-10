@@ -592,7 +592,7 @@ export class HostComponents implements MachineComponents {
       if (wants(communicationNames)) {
         const communication = new Communication(machine, this.#clock, grants, configured)
         held.owners.push(communication.observations)
-        for (const [key, binding] of await retainDelegatedBindings(machine, grants, values => communication.delegated(values), () => authority.previous()))
+        for (const [key, binding] of await retainDelegatedBindings(machine, grants, (values, captured) => communication.delegated(values, captured), () => authority.previous()))
           held.retainedBindings.set(key, binding)
         bindings.push(...communication.bindings); held.channels.push(communication.resource)
       }

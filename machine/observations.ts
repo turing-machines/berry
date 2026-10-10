@@ -5,6 +5,7 @@ import {address, immutable, type Json} from './memory/value.ts'
 import {reference} from './memory/memory.ts'
 import type {MessageSource} from './ports/port.ts'
 import {validateSchema, validateValue, type Schema} from './control/tool-definition.ts'
+import {executionStatus} from './control/execution.ts'
 
 export type ObservationRequest = Readonly<{
   execution: string
@@ -15,12 +16,14 @@ export type ObservationRequest = Readonly<{
   output: boolean
   messages: number
   filter?: Schema
+  settled?: boolean
 }>
 type Registration = Readonly<{
   id: string
   request: ObservationRequest
   cursor: number
   delivered: number
+  pending?: number
   status: 'active' | 'blocked' | 'completed' | 'cancelled' | 'expired' | 'exhausted'
   error?: string
 }>
@@ -81,6 +84,8 @@ export class Observations {
         if (!held.output) throw new Error('An observation filter requires output delivery')
         validateSchema(held.filter)
       }
+      if (held.settled !== undefined && (typeof held.settled !== 'boolean' || !held.output))
+        throw new Error('Settled observation requires output delivery')
       const target = this.#machine.inspect(held.execution), recipient = this.#machine.inspect(held.recipient)
       if (recipient.parentCallId !== null || recipient.previousExecutionId || !recipient.target.port?.input) throw new Error('Observation recipient must be an initial root with an input port')
       if (!Number.isSafeInteger(held.messages) || held.messages < 1 || held.messages > 128
@@ -159,16 +164,29 @@ export class Observations {
       }
       const records = view.ports[view.id]?.records ?? []
       for (;;) {
-        let record = request.output ? records[entry.cursor] : undefined
-        while (record) {
+        const frozen = request.settled && entry.pending !== undefined
+        const ready = frozen || !request.settled || executionStatus(view) !== 'running'
+        let record = frozen ? records[entry.pending! - 1] : request.output && ready ? records[entry.cursor] : undefined
+        let latest: typeof record
+        while (!frozen && record) {
           let selected = record.direction === 'output' && record.kind === 'message'
           if (selected && request.filter) {
             const value = await this.#machine.value(record.content)
             try { validateValue(value, request.filter) } catch { selected = false }
           }
-          if (selected) break
+          if (selected && !request.settled) break
+          if (selected) latest = record
           entry = {...entry, cursor: record.sequence}
           record = records[entry.cursor]
+        }
+        if (request.settled && !frozen) {
+          record = latest
+          // Freeze this exact selected output before delivery. A blocked queue
+          // or lost acknowledgment cannot replace it with a later idle reply.
+          if (record) {
+            entry = {...entry, cursor: record.sequence - 1, pending: record.sequence}
+            await this.#save(entry)
+          }
         }
         const terminal = !record && view.outcome
         const key = record ? String(record.sequence) : 'completed'

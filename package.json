@@ -33,6 +33,7 @@
     "test:mcp-app:ui": "node scripts/mcp-app-ui.ts",
     "test:a2ui:ui": "node scripts/a2ui-ui.ts",
     "test:instance:ui": "node scripts/instance-ui.ts",
+    "test:agent-workspace:ui": "node scripts/agent-workspace-ui.ts",
     "desktop": "node scripts/desktop.ts",
     "desktop:build": "node scripts/desktop-build.ts",
     "desktop:runtime": "node scripts/desktop-runtime.ts",

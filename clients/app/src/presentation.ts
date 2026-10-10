@@ -1,3 +1,4 @@
+import type {Instance} from '../../shared/api.ts'
 import type {InterfaceOffer, ServiceView} from '../../../server/presentation.ts'
 import type {InstalledComponentView} from '../../../machine/ui/components.ts'
 
@@ -59,4 +60,14 @@ export function serviceUnavailable(service: ServiceView, sameHost: boolean): str
   const {presentation, url} = service.observation ?? {}
   if (presentation !== 'web/1' && presentation !== 'terminal/1') return 'This client does not support this service interface.'
   return url ? siteUnavailable(url, sameHost) : 'This service has no interface address.'
+}
+
+export function instanceStatus(item: Instance) {
+  if (!item.available) return 'Needs attention'
+  if (item.status === 'unknown') return 'Status unavailable'
+  if (item.status === 'running') return 'Running'
+  if (item.outcome && item.outcome.status !== 'completed')
+    return {cancelled: 'Stopped', failed: 'Failed', deadline: 'Time limit reached', unknown: 'Result unconfirmed'}[item.outcome.status]
+  if (item.status === 'idle') return item.waitingInput ? 'Waiting for you' : 'Ready'
+  return 'Finished'
 }

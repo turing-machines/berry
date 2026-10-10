@@ -193,7 +193,7 @@ export class Server {
       const isCallRead = resource === 'executions' && id && action === 'calls' && request.method === 'GET'
       const isExport = resource === 'bundles' && path.length <= 2 && request.method === 'GET'
       if ([...url.searchParams.keys()].some(key => !(isPortRead || isInstanceRead || isHistoryRead || isCallRead || isExport)
-        || !(isExport ? ['bytes', 'values'] : isHistoryRead ? ['before', 'after', 'around', 'limit', 'pending'] : ['after', 'limit']).includes(key) || url.searchParams.getAll(key).length !== 1)) {
+        || !(isExport ? ['bytes', 'values'] : isHistoryRead ? ['before', 'after', 'around', 'limit', 'pending'] : isCallRead ? ['after', 'limit', 'details'] : ['after', 'limit']).includes(key) || url.searchParams.getAll(key).length !== 1)) {
         throw new HTTPError(400, 'Unexpected query parameters')
       }
       if (resource === 'machine' && path.length === 1 && request.method === 'GET') {
@@ -371,8 +371,14 @@ export class Server {
         json({ machineId: this.#machine.id, executionId }, 202)
       } else if (isCallRead && id) {
         try { this.#machine.inspect(id) } catch { throw new HTTPError(404, 'Execution not found') }
-        json(await this.#machine.observe(id, {signal: lifetime.signal,
-          after: integer(url.searchParams.get('after'), 0), limit: integer(url.searchParams.get('limit'), 128)}) satisfies Observation)
+        const details = url.searchParams.get('details')
+        if (details !== null && details !== 'false') throw new HTTPError(400, 'Invalid call details selection')
+        const observed = await this.#machine.observe(id, {signal: lifetime.signal, ...(details === 'false' ? {details: false} : {}),
+          after: integer(url.searchParams.get('after'), 0), limit: integer(url.searchParams.get('limit'), 128)})
+        json({...observed, calls: observed.calls.map(call => {
+          const instanceId = this.#agents.callInstance(call.executionId, call.id)
+          return {...call, ...(instanceId === undefined ? {} : {instanceId})}
+        })} satisfies Observation)
       } else if (resource === 'executions' && id && action === 'status' && request.method === 'GET') {
         try { json(this.#machine.status(id) satisfies ExecutionStatus) } catch { throw new HTTPError(404, 'Execution not found') }
       } else if (resource === 'executions' && id && (request.method === 'GET' && action === undefined || request.method === 'POST' && action === 'cancel')) {

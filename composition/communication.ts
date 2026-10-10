@@ -11,6 +11,7 @@ import type {Entry} from '../machine/installations.ts'
 import {agentId, describeExecution, describeWork, executionEvidence, visibleExecution} from '../machine/agents.ts'
 import {reference} from '../machine/memory/memory.ts'
 import type {DelegatedBindings} from './delegated-bindings.ts'
+import {isObject} from '../utils/object.ts'
 
 export type ConfiguredExecutions = Readonly<{version: string; entries(): readonly Entry[]}>
 type DelegatedEntry = Entry & Readonly<{configured: boolean; agents: readonly string[]; origin?: Json}>
@@ -37,11 +38,13 @@ export class Communication {
       subscribe: async function* () { yield await read() }}
   }
 
-  delegated(grants: readonly string[]): DelegatedBindings {
+  delegated(grants: readonly string[], captured?: Json): DelegatedBindings {
     grants = immutable(grants)
     const machine = this.#machine
     const configuration = {implementation: 'communication-v1', grants: [...grants].sort(), configured: this.#configured?.version ?? null}
     const version = address(configuration)
+    const observationConfiguration = {...configuration, implementation: 'communication-v2'}
+    const legacy = isObject(captured) && captured.implementation === 'communication-v1'
     const string: Schema = {type: 'string'}
     const execution: Schema = {...string, description: 'Exact executionId from discovery, a call receipt or message provenance. Never a service ID or target name.'}
     const integer = (maximum: number): Schema => ({type: 'integer', minimum: 0, maximum})
@@ -60,7 +63,8 @@ export class Communication {
           return {isError: true, content: {error: error instanceof Error ? error.message : 'Communication failed'}}
         }
       }
-      return {id: name, version, tool: {definition, execute, recover: execute}}
+      return {id: name, version: name === 'subscribe_execution' && !legacy ? address(observationConfiguration) : version,
+        tool: {definition, execute, recover: execute}}
     }
     const bindings = [
       binding('cancel_call', 'Cancel your own admitted child call through Control. Supply its exact callId receipt. Cancellation closes local admission and signals running work; it neither undoes external effects nor proves that a provider stopped. Late observations remain in History. Repeating cancellation preserves the existing outcome. Parents, siblings and unrelated calls are excluded.', {
@@ -171,12 +175,14 @@ export class Communication {
       binding('subscribe_execution', 'Retain a bounded observation of one exact permitted execution. Returns immediately. Completion and optional output references arrive in the caller initial root input port, correlated by subscriptionId. Does not create an application reply or follow future source instances. inspect_execution reports blocked/expired deliveries.', {
         execution, after: integer(Number.MAX_SAFE_INTEGER), output: {type: 'boolean'},
         filter: {type: 'object', description: 'Optional supported JSON Schema selecting output message content. Nonmatching messages advance the cursor without waking the recipient. Completion is always observed. For native completed responses use type:object, properties:{type:{const:"response.completed"}}, required:["type"].'},
+        ...(!legacy ? {settled: {type: 'boolean' as const, description: 'With output:true, deliver only the latest matching output after the execution becomes idle or terminal. Intermediate output remains in its Port without waking the recipient. Idle requires all admitted calls and input to be consumed; it is not a claim that an external service has stopped.'}} : {}),
         messages: {type: 'integer', minimum: 1, maximum: 128},
       }, ['execution'], async (args, caller, call) => {
         this.#recipient(String(args.execution), false, caller, grants)
         const entry = await this.observations.register(call.id, {execution: String(args.execution), recipient: this.#root(caller),
           source: {execution: caller.id, instance: this.#root(caller), call: call.id}, limits: caller.limits,
           after: Number(args.after ?? 0), output: args.output === true, messages: Number(args.messages ?? 1),
+          ...(args.settled === undefined ? {} : {settled: args.settled === true}),
           ...(args.filter === undefined ? {} : {filter: args.filter as Schema})})
         return {subscriptionId: entry.id, status: entry.status, cursor: entry.cursor}
       }),
@@ -187,7 +193,7 @@ export class Communication {
         return {subscriptionId: entry.id, status: entry.status}
       }),
     ]
-    return {configurations: [configuration], bindings}
+    return {configurations: [configuration, ...(!legacy ? [observationConfiguration] : [])], bindings}
   }
 
   #root(caller: ExecutionView): string { return this.#machine.queries.first(caller.rootId) }

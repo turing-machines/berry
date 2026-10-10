@@ -92,7 +92,7 @@ export default async function (input, tools) {
     const selected = agents[Number(choice.slice('agent_'.length)) - 1]
     if (!selected) throw new Error('Routing selected an unavailable agent; no work was started.')
     const receipt = await tools.start_execution({target: selected.destination, input: request})
-    const observation = await tools.subscribe_execution({execution: receipt.executionId, output: true,
+    const observation = await tools.subscribe_execution({execution: receipt.executionId, output: true, settled: true,
       ...(selected.conversation ? {filter} : {}), messages: 16})
     return {decision: 'start', agent: selected.id, ...receipt, ...observation}
   }
@@ -100,9 +100,9 @@ export default async function (input, tools) {
   if (!selected) throw new Error(`Routing selected an unavailable candidate: ${choice}; supplied candidate count=${candidates.length}; listing incomplete=${page.more || eligible.length > candidates.length}. No message was sent by this branch. Resolve the intended work from the available identities or request clarification; do not invent a destination.`)
   const receipt = await tools.send_message({execution: selected.instance, instance: true, content: explicit ? explicit.content : request})
   const observed = await tools.inspect_execution({execution: receipt.executionId})
-  const existing = observed.subscriptions.find(item => ['active', 'blocked'].includes(item.status) && item.request.output)
+  const existing = observed.subscriptions.find(item => ['active', 'blocked'].includes(item.status) && item.request.output && item.request.settled)
   if (existing) return {decision: 'continue', ...receipt, subscriptionId: existing.id, status: existing.status}
-  const observation = await tools.subscribe_execution({execution: receipt.executionId, after: receipt.sequence, output: true,
+  const observation = await tools.subscribe_execution({execution: receipt.executionId, after: receipt.sequence, output: true, settled: true,
     ...(selected.conversation ? {filter} : {}), messages: 16})
   return {decision: 'continue', ...receipt, ...observation}
 }

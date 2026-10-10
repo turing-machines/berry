@@ -9,6 +9,7 @@ import { Media } from '../platform/media'
 import { useTheme } from '../theme.tsx'
 import { Button } from './button.tsx'
 import {attachmentInfo} from '../attachment.ts'
+import {ReferenceChip} from './reference-chip.tsx'
 
 export type MediaPart = Exclude<Part, { text: string }>
 export const mediaUri = (part: MediaSource['part']): string => 'raw' in part ? new MediaType(part.mediaType).dataURL(part.raw) : part.url
@@ -77,14 +78,8 @@ export function Gallery({ parts, onOpen }: { parts: readonly MediaPart[]; onOpen
     </View>}
     {parts.map((part, index) => visual(part) ? null : !('file' in part) && new MediaType(part.mediaType).type === 'audio'
       ? <View key={index} style={{ padding: 8, backgroundColor: color.fill, borderRadius: 14 }}><Media part={part} /><Text numberOfLines={1} style={{ fontSize: 11, color: color.muted }}>{name(part)}</Text></View>
-      : <Pressable key={index} accessibilityRole="button" accessibilityLabel={`Open ${name(part)}`} onPress={() => onOpen(index)}
-        accessibilityHint="Open file preview" testID="file-attachment"
-        style={({pressed}) => ({ flexDirection: 'row', gap: 12, alignItems: 'center', minHeight: 78, borderRadius: 14,
-          borderWidth: 1, borderColor: color.border, backgroundColor: pressed ? color.fill : color.panel, padding: 12 })}>
-        <FileIcon part={part} />
-        <View style={{ flex: 1, minWidth: 0, gap: 4 }}><Text numberOfLines={1} ellipsizeMode="middle" style={{ color: color.ink, fontSize: 14, fontWeight: '600' }}>{name(part)}</Text><Text numberOfLines={1} style={{ color: color.secondary, fontSize: 12 }}>{bytes(part)}</Text></View>
-        <Ionicons name="chevron-forward" size={16} color={color.muted} />
-      </Pressable>)}
+      : <ReferenceChip key={index} title={name(part)} detail={bytes(part)} icon={<FileIcon part={part} />}
+        onOpen={() => onOpen(index)} hint="Open file preview" testID="file-attachment" />)}
   </View>
 }
 

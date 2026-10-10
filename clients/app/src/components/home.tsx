@@ -5,7 +5,7 @@ import {useTheme} from '../theme.tsx'
 import {Button} from './button.tsx'
 import {CollectionEmpty, CollectionPage, Details} from './collection.tsx'
 
-// The ordinary Home content is InstanceView. This is only its connection/setup
+// The ordinary Home content is AgentWorkspace. This is only its connection/setup
 // state. Only the explicit first opening starts work; a retained Home is reused.
 export function Home({state, pendingAgents, agents, configure, retry, open}: {
   state: Snapshot; pendingAgents: readonly PendingAgent[]; agents(): void; configure(): void; retry(): void; open(): void

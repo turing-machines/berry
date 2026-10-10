@@ -11,17 +11,10 @@ import {OpenInstanceWindow} from './instance-view.tsx'
 import type {ServiceView} from './service.tsx'
 import type {SurfaceView} from './surface.tsx'
 import {serviceHasView} from '../views.ts'
+import {instanceStatus} from '../presentation.ts'
 
 import type {ScheduleView} from '../../../../server/observations.ts'
 export type {ScheduleView} from '../../../../server/observations.ts'
-
-export function instanceStatus(item: Instance) {
-  if (!item.available) return 'Needs attention'
-  if (item.status === 'unknown') return 'Status unavailable'
-  if (item.status === 'running') return 'Running'
-  if (item.status === 'idle') return item.waitingInput ? 'Waiting for you' : 'Ready'
-  return item.outcome ? {completed: 'Finished', cancelled: 'Stopped', failed: 'Failed', deadline: 'Time limit reached', unknown: 'Result unconfirmed'}[item.outcome.status] : 'Finished'
-}
 
 export function activityTime(timestamp: number) {
   const date = new Date(timestamp), today = new Date()

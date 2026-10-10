@@ -22,6 +22,10 @@ Program-content retention is not source-review evidence by itself. Include every
 program file in the independent verification obligation, with exact snapshot
 identity and recorded observations; block if the offered readers cannot inspect it.
 For static HTML, package resources and use serve or an interface offer.
+Use relative asset and API URLs (for example ./styles.css, not /styles.css):
+the host mounts retained sites below a scoped path. Copy the complete current URL
+from inspect_services, including its path and trailing slash. After replacement
+or a host restart, read that observation again; an earlier port may be closed.
 Ordinary local sites served with serve can load external fonts, styles, scripts,
 images and APIs under normal browser rules. Do not remove a chosen dependency
 merely because it is external. Restricted generated-UI publication profiles have

@@ -336,11 +336,11 @@ export class Api {
     if (page.execution.instanceId !== id) throw new Error('Conversation history belongs to another instance')
     return page
   }
-  async calls(id: string, signal: AbortSignal): Promise<Observation> {
+  async calls(id: string, signal: AbortSignal, details = true): Promise<Observation> {
     const calls: Observation['calls'][number][] = []
     let after = 0
     for (;;) {
-      const page = readObservation(await this.#json(`/executions/${encodeURIComponent(id)}/calls?after=${after}&limit=128`, signal))
+      const page = readObservation(await this.#json(`/executions/${encodeURIComponent(id)}/calls?after=${after}&limit=128${details ? '' : '&details=false'}`, signal))
       if (page.executionId !== id || !Array.isArray(page.calls) || !Number.isSafeInteger(page.cursor)
         || page.cursor < after || typeof page.more !== 'boolean' || page.more && page.cursor <= after) throw new Error('Invalid call listing')
       calls.push(...page.calls)

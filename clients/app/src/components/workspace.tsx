@@ -3,8 +3,6 @@ import { BackHandler, ScrollView, Text, View } from 'react-native'
 import { useTheme } from '../theme.tsx'
 import { selectedAgent, type Client } from '../client.ts'
 import type { Environment } from '../platform/contracts.ts'
-import {Activity} from './activity.tsx'
-import {ConversationFeed} from './conversation-feed.tsx'
 import { Button } from './button.tsx'
 import type { Api, PendingAgent } from '../../../shared/api.ts'
 import { useResource } from '../resource.ts'
@@ -13,7 +11,7 @@ import {readServices, servicePresentation} from '../../../../server/presentation
 import { ServicePane } from './service.tsx'
 import { Views, serviceHasView } from '../views.ts'
 import { Surface, type InterfaceOffer } from './surface.tsx'
-import {InstanceView, OfferView} from './instance-view.tsx'
+import {AgentWorkspace, OfferView} from './instance-view.tsx'
 import {WorkArea} from './work-area.tsx'
 import {Notifications, useNotifications} from './notifications.tsx'
 import type { SurfaceReference } from '../../../../machine/ui/content.ts'
@@ -23,11 +21,11 @@ import {CloudAccount} from './cloud-account.tsx'
 import {ApplicationShell, AppearanceSettings} from './application-shell.tsx'
 import type {AccountController} from '../account.ts'
 import {Agents} from './agents.tsx'
-import {Resources, instanceStatus} from './resources.tsx'
+import {Resources} from './resources.tsx'
 import {useTaskbarPosition, type OpenView} from './navigation.tsx'
 import {Home} from './home.tsx'
 import {Details, displayName} from './collection.tsx'
-import {componentViewReference, offerReference, offerUnavailable, resolveComponentView, resolveOffer, type ComponentViewReference, type OfferReference} from '../presentation.ts'
+import {instanceStatus, componentViewReference, offerReference, offerUnavailable, resolveComponentView, resolveOffer, type ComponentViewReference, type OfferReference} from '../presentation.ts'
 import {formats} from '../platform/site-support'
 import {componentCapabilities} from '../../../../machine/component-capabilities.ts'
 import type {Destination} from '../../../shared/destination.ts'
@@ -226,15 +224,12 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
       </View>}
       </Details>
       </>}
-    </ScrollView> : <InstanceView key={`${state.machineId}/${state.generation}/${state.instanceId??state.agentId??''}`} api={api} state={state} environment={environment} services={services.value?.items ?? []}
+    </ScrollView> : <AgentWorkspace key={`${state.machineId}/${state.generation}/${state.instanceId??state.agentId??''}`} api={api} client={client} environment={environment} services={services.value?.items ?? []}
       views={views} componentViews={components.value?.activation.views ?? []}
       newConversation={newConversation}
       manage={!dedicated && installedAgent ? () => showAgents(installedAgent.id) : undefined}
       {...(dedicated ? environment.presentation.close ? {close:()=>{void environment.presentation.close!()}} : {}
-        : state.instanceId && !isHome ? {close:()=>closeInstance(state.instanceId!)} : {})}>
-    {onOpen => client.conversation ? <ConversationFeed conversation={client.conversation} api={api} environment={environment} onOpen={onOpen}
-      newConversation={newConversation} manage={!dedicated ? () => showAgents() : undefined} />
-      : <Activity api={api} executionId={state.executionId} output={state.execution?.port?.output ? {cursor: state.execution.portCursor, environment, onOpen} : undefined} />}</InstanceView>}
+        : state.instanceId && !isHome ? {close:()=>closeInstance(state.instanceId!)} : {})} />}
     </ApplicationShell>
   </View>
 }

@@ -10,22 +10,24 @@ export function serviceHasView(service: Pick<Service, 'status'>): boolean {
 }
 
 export type InterfaceChoice = {kind: 'offer'; reference: OfferReference} | {kind: 'service'; id: string} | null
-export type InterfaceView = Readonly<{open: boolean; choice?: InterfaceChoice}>
+export type InterfaceView = Readonly<{open: boolean; choice?: InterfaceChoice; companion?: string}>
 type Snapshot = Readonly<{ ready: boolean; closed: readonly string[]; opened: readonly string[]; interfaces?: Readonly<Record<string, InterfaceView>>; error?: string }>
 
 function readInterfaceView(value: unknown): InterfaceView {
   if (!value || typeof value !== 'object' || !('open' in value) || typeof value.open !== 'boolean') throw new Error('Invalid saved interface view')
-  if (!('choice' in value)) return {open: value.open}
+  if ('companion' in value && (typeof value.companion !== 'string' || !value.companion || value.companion.length > 1024)) throw new Error('Invalid saved agent workspace')
+  const base = {open: value.open, ...('companion' in value ? {companion: value.companion as string} : {})}
+  if (!('choice' in value)) return base
   const choice = value.choice
-  if (choice === null) return {open: value.open, choice: null}
+  if (choice === null) return {...base, choice: null}
   if (!choice || typeof choice !== 'object' || !('kind' in choice)) throw new Error('Invalid saved interface choice')
-  if (choice.kind === 'service' && 'id' in choice && typeof choice.id === 'string') return {open: value.open, choice: {kind: 'service', id: choice.id}}
+  if (choice.kind === 'service' && 'id' in choice && typeof choice.id === 'string') return {...base, choice: {kind: 'service', id: choice.id}}
   if (choice.kind === 'offer' && 'reference' in choice && choice.reference && typeof choice.reference === 'object') {
     const reference = choice.reference as Record<string, unknown>
     if (['root', 'name', 'format'].every(key => typeof reference[key] === 'string')
       && ['instanceId', 'target', 'selectionId'].every(key => reference[key] === undefined || typeof reference[key] === 'string')
       && (reference.scope === undefined || reference.scope === 'instance'))
-      return {open: value.open, choice: {kind: 'offer', reference: reference as OfferReference}}
+      return {...base, choice: {kind: 'offer', reference: reference as OfferReference}}
   }
   throw new Error('Invalid saved interface choice')
 }

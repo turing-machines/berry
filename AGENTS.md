@@ -1,5 +1,30 @@
 # AGENTS.md
 
+Delegated agent workspace (2026-10-10): Agents projects Communication's original
+public message openings alongside launcher/Development opens. Authenticated call
+observations expose instanceId only from original opening/input receipts and exact
+sender provenance; prose, Tool names and receipt-shaped JSON cannot invent a link.
+AgentWorkspace is shared by the main taskbar selection and agent dock, and
+ReferenceChip serves retained files and admitted work. Existing Views owns dock
+placement and view-scoped Client drafts remain independent; opening never starts
+or replays work. Observations optionally waits for Control idle/terminal, freezes
+the latest matching output before delivery and retains all intermediate Port
+records. Assistant routing uses this settled mode. The complete predecessor
+subscribe_execution Target is retained from captured communication-v1 constructor
+inputs; no aliases or routing/work registry were introduced. Read Clients and
+Messaging for these ownership contracts.
+The final local root check passed 1,973 tests with twelve skips, both typechecks
+and the 511-file architecture check; the final client typecheck, 25 focused checks,
+shared workspace browser journey and existing instance-interface journey passed.
+Earlier compiler/fixture/cycle failures remain retained. Controlled fixtures use
+no paid inference. Original History showed a 19.029-second first acknowledgment,
+including a 9.482-second post-routing model call, and an 8.471-second queue wait
+for the first development generation. This does not measure a new live speedup.
+See artifacts/agent-workspace-2026-10-10/verified.json and analysis.md for original
+read-only evidence and finite thermal records. No Windows artifact was delivered
+by this task; accepted conversations retain their original code/subscriptions.
+The separate earlier active-work delivery interruption remains in the audit below.
+
 Platform architecture audit (2026-10-10): checkpoint `59caa7ab`; refactor
 `3320863f` unifies recipient visibility with original preparation authority,
 captures admission values and service methods, closes failed Component/model
