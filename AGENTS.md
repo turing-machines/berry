@@ -1,5 +1,24 @@
 # AGENTS.md
 
+Mandatory desktop completion rule (user, 2026-10-10): if a task changes the
+desktop client, ALWAYS rebuild the actual desktop distribution from its final
+sources before declaring completion. This includes shared clients/app UI,
+clients/shared, ui-kit, generated renderer catalogs/assets, clients/desktop,
+and packaged runtime integration affecting desktop behavior. A client:build
+browser export, tests, typechecks, commits or an earlier staged candidate do not
+complete a desktop task. Relevant changes after packaging require a new build.
+Verify the rebuilt packaged app and retain its source/artifact identity. For a
+task making the user's installed Berry ready to test, finish the authorized
+delivery and verify that the running artifact matches; source/build/installed/
+running versions are distinct facts. Never claim readiness while C:\Berry runs
+the predecessor. Do not ask whether to perform an already required rebuild.
+Use the existing guarded desktop build/delivery path, preserve exact resources
+and user state, and include concurrent fixes in a qualified combined release.
+An active-runtime or external delivery blocker leaves the task unfinished; name
+the remaining step explicitly. Preserve active work and writer exclusion. Only
+an explicit user instruction deferring the build suspends this completion gate.
+See docs/CLIENTS.md, Mandatory desktop completion gate.
+
 Explicit ownership and current-form audit (2026-10-10): opening must not infer
 public agents from technical entries, rewrite pinned assembly source, replace
 selections, select custody from ciphertext, bind observed store items or rename
