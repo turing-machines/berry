@@ -18,12 +18,12 @@ const legacyWeb = {id: 'web', revision: '1', dependencies: [], capabilities: ['w
 const limits = {calls: 4, steps: 8, concurrency: 1, timeout: 10000}
 const noNetwork: typeof fetch = async () => {throw new Error('This upgrade witness dispatches no external work')}
 
-for (const Search of [DuckDuckGoComponent, SerperComponent]) test(`Web ownership migration preserves installed ${Search.package.id} agents and completed work`, async t => {
+for (const Search of [DuckDuckGoComponent, SerperComponent]) test(`removed Web ownership does not migrate ${Search.package.id} selections or rewrite completed work`, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-component-upgrade-'))
   const runtime = new JavaScript()
   t.after(async () => {await runtime.close(); await rm(directory, {recursive: true, force: true})})
   await writeFile(join(directory, 'manifest.yaml'), 'package: {name: test/agent, version: "1"}\nagents: {agent: {title: Test agent, description: Controlled application fixture, entry: agent}}\n')
-  await writeFile(join(directory, 'agent.md'), '---\nname: agent\ndescription: Retained search-dependent agent\nlanguage: javascript\ntools: [web_search]\n---\nexport default () => "retained outcome"\n')
+  await writeFile(join(directory, 'agent.md'), '---\nname: agent\ndescription: Retained search-dependent agent\nlanguage: javascript\ntools: [web_search]\n---\nexport default (input, tools) => input === "search" ? tools.web_search({query: "controlled missing resource"}) : "retained outcome"\n')
   await writeFile(join(directory, 'assembly.yaml'), stringify({capabilities: ['web_search'], packages: [{id: 'agent', package: './manifest.yaml'}],
     entry: 'agent', permissions: ['web_search'], limits}))
   const bytes = await buildAssembly(join(directory, 'assembly.yaml'))
@@ -32,6 +32,7 @@ for (const Search of [DuckDuckGoComponent, SerperComponent]) test(`Web ownership
   const initial = await openAssembly(store, bytes, [legacyBinding], {}, noNetwork, runtime)
   const manager = new ComponentManager(initial.machine.state!, [legacyWeb])
   await manager.select('web', 0, {package: 'web', revision: '1', enabled: true, configuration: {}})
+  const componentSelection = await manager.read('web')
   const selected = initial.machine.selections[0]!, prepared = initial.machine.installations[0]!
   const execution = await initial.machine.invoke(selected.preparation!, 'agent', 'before-upgrade', {...limits, deadline: Date.now() + limits.timeout})
   const outcome = await initial.machine.run(execution)
@@ -45,17 +46,22 @@ for (const Search of [DuckDuckGoComponent, SerperComponent]) test(`Web ownership
     try {
       assert.deepEqual(reopened.machine.selections, [selected], 'No application is re-prepared or re-selected')
       assert.deepEqual(reopened.machine.installations[0]!.installation, prepared.installation)
-      assert.equal(reopened.machine.installations[0]!.available, false, 'New supplier-scoped access cannot inherit an unscoped historical acceptance')
-      assert.equal(reopened.machine.installations[0]!.reason, 'Installed resource is unavailable or changed: web_search')
-      assert.notDeepEqual(reopened.machine.targets.find(target => target.id === 'web_search'), targetOf(legacyBinding))
+      assert.equal(reopened.machine.installations[0]!.available, true, 'A missing resource does not block independent work in the retained program')
+      assert.match(reopened.machine.installations[0]!.reason!, /Unavailable resources: web_search/)
+      assert.deepEqual(reopened.machine.targets.find(target => target.id === 'web_search'), targetOf(legacyBinding), 'The retained refusal surface cannot substitute another supplier')
+      if (!opening) {
+        const refused = await reopened.machine.invoke(prepared.root, 'agent', 'search', {...limits, deadline: Date.now() + limits.timeout})
+        assert.match(JSON.stringify(await reopened.machine.run(refused)), /resource_unavailable/, 'The absent supplier refuses before dispatch')
+        const independent = await reopened.machine.invoke(prepared.root, 'agent', 'available-work', {...limits, deadline: Date.now() + limits.timeout})
+        assert.deepEqual(await reopened.machine.run(independent), outcome)
+      }
       assert.deepEqual(reopened.machine.inspect(execution).outcome, outcome)
       const components = new ComponentManager(reopened.machine.state!, [])
-      if (Search === DuckDuckGoComponent) {
-        assert.equal((await components.read('duckduckgo')).selection?.enabled, true)
-        assert.equal((await components.read('serper')).selection?.enabled, false)
-      } else assert.equal((await components.read('duckduckgo')).version, 0)
+      assert.deepEqual(await components.read('web'), componentSelection, 'Opening cannot migrate a superseded component')
+      assert.equal((await components.read('duckduckgo')).version, 0)
+      assert.equal((await components.read('serper')).version, 0)
       const next = await Array.fromAsync(store.read())
-      if (opening) assert.deepEqual(next, journal, 'Reopening does not repeat the migration')
+      if (opening) assert.deepEqual(next, journal, 'Reopening does not mutate retained selections')
       journal = next
     } finally {await host.release(reopened.machine); await reopened.machine.close(); await host.close()}
   }

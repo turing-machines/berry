@@ -23,7 +23,7 @@ const signal = () => AbortSignal.timeout(10000)
 
 test('retained machine limits precede scheduler construction and explicit review applies only on reopening', {timeout: 30000}, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-machine-limits-')), declaration = join(directory, 'machine.yaml')
-  const initial = {models: {preference: []}, packages: [{package: 'held@1'}, {package: 'berry/web@2'}, {package: './manifest.yaml', id: 'agent'}],
+  const initial = {models: {preference: []}, packages: [{package: 'held@1'}, {package: 'berry/web@3'}, {package: './manifest.yaml', id: 'agent'}],
     capabilities: ['begin-held', 'hold', ...developmentNames], entry: 'agent', permissions: ['hold', 'inspect_agent'], limits: oldLimits}
   await writeFile(join(directory, 'manifest.yaml'), 'package: {name: test/limits, version: "1"}\nagents: {agent: {title: Retained agent, description: Limits witness, entry: agent}}\n')
   await writeFile(join(directory, 'agent.md'), '---\nname: agent\ndescription: Retained development consumer\nlanguage: javascript\ntools: [inspect_agent]\n---\nexport default () => "retained"\n')

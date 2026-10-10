@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
 import {discoverRuntimes, inspectRuntime} from '../adapters/discovery/executables.ts'
-import {readACPConfiguration, finiteACPConfiguration, acpTimeout, type ACPConfiguration} from '../components/acp/configuration.ts'
+import {readACPConfiguration, acpTimeout, type ACPConfiguration} from '../components/acp/configuration.ts'
 import {ACPResource} from '../components/acp/resource.ts'
 import {LocalComputerResource} from '../components/computer/resource.ts'
 import type {ComponentState} from '../components/contracts.ts'
@@ -31,11 +31,6 @@ import type {SurfaceReference} from '../machine/ui/content.ts'
 import {errorDiagnostic} from '../utils/error.ts'
 import {readActivityReport} from '../machine/ports/report.ts'
 import type {ConversationSettings} from '../machine/ports/settings.ts'
-import {ACPComponent} from '../components/acp/component.ts'
-import {HarnessComponent, finiteHarnessConfiguration} from '../components/acp/harness.ts'
-import {ComponentManager, componentMeaning} from '../machine/components.ts'
-import {MachinePermissions} from '../machine/permissions.ts'
-import {migrateComponentSelections} from '../composition/component-migrations.ts'
 import {readSessionOperation, sessionPrompt, sessionSettings} from '../components/acp/session.ts'
 import {ClaudeCodeProfile, type HarnessProfile} from '../components/acp/profiles.ts'
 import type {SessionConfiguration} from '../components/acp/session.ts'
@@ -872,37 +867,6 @@ test('loss after applying a native setting keeps the original claim and never re
   assert.equal((await f.trace()).filter(item => item.type === 'configure').length, 1)
   assert.equal((await f.trace()).filter(item => item.type === 'prompt').length, 0)
   assert.equal(((await f.state.get('sessions', 'initial')).value as {pending: string}).pending, 'uncertain-change')
-})
-
-for (const revision of ['1','2','3','4','5','6','7']) test(`only exact revision-${revision} component selections migrate, without changing configuration or permission ceilings`, linux, async t => {
-  const f = await fixture(t), state = f.state
-  const old = [ACPComponent, HarnessComponent].map(type => ({...type.package, revision,
-    configuration: revision === '7' ? type.package.configuration : type === ACPComponent ? finiteACPConfiguration : finiteHarnessConfiguration,
-    capabilities: ['{id}.prompt', ...(revision!=='1' ? ['{id}.session'] : []), ...(['3','4','5','6','7'].includes(revision) ? ['{id}.interact'] : []), ...(['4','5','6','7'].includes(revision) ? ['{id}.connect'] : []), ...(['5','6','7'].includes(revision) ? ['{id}.operate'] : []), ...(['6','7'].includes(revision) ? ['{id}.delegate'] : [])]}))
-  if (revision !== '7') assert.deepEqual(old.map(componentMeaning), revision==='1' ? ['sha256:be1f26f68edf5461226b7ca9f3eb956112b936527ede43e5c246206758ca7299',
-    'sha256:0816e5b221d37c15a1fd0173c7b28955650a1c497c1f11534057f6ece839761d'] : revision==='2' ? ['sha256:ca00d93a9f62fe4bd7a03ad4a053225a1fad061d67fa0d0449c7b83423b6a847',
-    'sha256:ce990bcc623b716c4593b6d59234153cd63e9969062641b1adb15a946465a7aa'] : revision==='3' ? ['sha256:750907b0bbd8353590a08869e62ce85525c49c9302dce2271c59221f5cfeca92', 'sha256:c4c1862d5268c6d8444197f12078969fb83788ade6c18c97da6356c98707127e'] : revision==='4' ? ['sha256:7febad428a29af428b6ae8bbbc88e3d2d3fcf4402dc07b892c424d96b42ef252', 'sha256:92cd3694883d7d3ee558faf8e8d4091dd0213aecb063f1a8878b12d2c482ae44'] : revision==='5' ? ['sha256:6cf2010adaa7170fd368cab9e59a6749ff0f664b1a4918923824a34f051beb48','sha256:abdd8f88528b131efb9b93b14ca36f34c8a856e0403ff387b6c0637d897ca388'] : ['sha256:c50293a9f98cd8fad5e4f7d3041d9387aa884184e31880114a464b14441a63c1','sha256:9258506da5ba5b6a2608cd45668c4f95e5b074196ecf524071f7b87920456180'])
-  const before = new ComponentManager(state, old), ceiling = new MachinePermissions(state)
-  await ceiling.initialize(['native.prompt'])
-  // Stored selections are schema-validated; a disabled installation still keeps
-  // its full declaration and may not gain a new selection or grant implicitly.
-  for (const pkg of old) await before.select(pkg.id, 0, {package: pkg.id, revision, enabled: pkg.id === 'acp', trusted: pkg.id === 'acp', dependencies: {computer: 'original-computer'},
-    configuration: {...f.configuration, ...(pkg.id === 'harness' ? {location: {kind: 'local'}, bridge: 'original-bridge'} : {})}})
-  const altered = {...old[0]!, capabilities: ['{id}.prompt', '{id}.different']}
-  await new ComponentManager(state, [altered]).select('custom', 0, {package: 'acp', revision, enabled: false, dependencies: {computer: 'original-computer'}, configuration: f.configuration})
-  const original = await before.list(), permissions = await ceiling.read()
-  const next = new ComponentManager(state, [ACPComponent.package, HarnessComponent.package])
-  await migrateComponentSelections(next, false, [], false)
-  const migrated = await next.list()
-  assert.deepEqual(migrated.filter(item => item.id !== 'custom').map(item => item.selection?.package.revision), ['8', '8'])
-  assert.equal(migrated.find(item => item.id === 'custom')?.selection?.package.revision, revision)
-  assert.deepEqual(migrated.map(item => item.selection?.enabled), original.map(item => item.selection?.enabled))
-  assert.deepEqual(migrated.map(item => item.selection?.dependencies), original.map(item => item.selection?.dependencies))
-  assert.deepEqual(migrated.map(item => item.selection?.trusted), original.map(item => item.selection?.trusted))
-  assert.deepEqual(migrated.map(item => item.selection?.configuration), original.map(item => item.selection?.configuration))
-  assert.deepEqual(await ceiling.read(), permissions)
-  await migrateComponentSelections(next, false, [], false)
-  assert.deepEqual(await next.list(), migrated)
 })
 
 test('ACP text uses exact native continuity, inert loaded history and selective environment across process reopen', linux, async t => {

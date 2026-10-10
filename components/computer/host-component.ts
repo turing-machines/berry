@@ -1,4 +1,4 @@
-import {ComputerComponent} from './contract.ts'
+import {Component} from '../../machine/component.ts'
 import {HostComputerResource} from './host-resource.ts'
 import type {HostEndpoint} from './host-location.ts'
 import type {ComponentHost} from '../host.ts'
@@ -11,7 +11,7 @@ const configuration: Schema = {type: 'object', properties: {
   workspace: {type: 'string'},
 }, required: ['endpoint', 'workspace'], additionalProperties: false}
 
-export class HostComputerComponent extends ComputerComponent {
+export class HostComputerComponent extends Component<ComponentContribution> {
   static readonly package = {id: 'host-computer', revision: '1', dependencies: [], contracts: ['computer'], capabilities: [], configuration,
     presentation: {name: 'Host environment', description: 'Durable process access in an explicitly selected Windows or WSL environment.', publisher: 'Berry', version: '1', family: 'computer'}}
   readonly #host: ComponentHost

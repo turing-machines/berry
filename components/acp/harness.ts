@@ -1,15 +1,15 @@
 import {realpath} from 'node:fs/promises'
 import {dirname} from 'node:path'
-import {Component} from '../../machine/component.ts'
+import {Component, type ComponentContext} from '../../machine/component.ts'
 import type {ComponentRecord} from '../../machine/components.ts'
 import type {ComponentContribution} from '../contracts.ts'
 import type {ComponentHost} from '../host.ts'
-import {ComputerComponent, hostComputerAccess, type HostEndpoint} from '../computer/contract.ts'
+import {computerResource, hostComputerAccess, type HostEndpoint} from '../computer/contract.ts'
 import {LocalExecutableSource} from '../../adapters/discovery/locations.ts'
 import {address, immutable, type Json} from '../../machine/memory/value.ts'
 import {validateValue, type Schema} from '../../machine/control/tool-definition.ts'
 import {isObject} from '../../utils/object.ts'
-import {acpConfiguration, finiteACPConfiguration, acpTimeout, readACPConfiguration, type ACPConfiguration} from './configuration.ts'
+import {acpConfiguration, acpTimeout, readACPConfiguration, type ACPConfiguration} from './configuration.ts'
 import {ACPResource, type ACPExecution} from './resource.ts'
 import {harnessProfiles} from './profiles.ts'
 import {bridgeEntry} from './bridges/release.ts'
@@ -21,8 +21,6 @@ const hostProperties: NonNullable<Schema['properties']> = {
 }
 export const harnessConfiguration: Schema = {...acpConfiguration, properties: {...acpConfiguration.properties, ...hostProperties},
   required: [...acpConfiguration.required!, 'location', 'bridge']}
-export const finiteHarnessConfiguration: Schema = {...finiteACPConfiguration, properties: {...finiteACPConfiguration.properties, ...hostProperties},
-  required: [...finiteACPConfiguration.required!, 'location', 'bridge']}
 
 function configuration(input: Json): HarnessConfiguration {
   validateValue(input, harnessConfiguration)
@@ -47,22 +45,21 @@ export class HarnessComponent extends Component<ComponentContribution> {
     presentation: {name: 'Installed harness', description: 'Use an existing agent in its original host environment and native account.',
       publisher: 'Berry', version: '1', family: 'harness'}, configuration: harnessConfiguration}
   readonly #host: ComponentHost
-  readonly #computer: ComputerComponent
+  readonly #computer: Component<ComponentContribution>
   readonly #configuration: HarnessConfiguration
   constructor(host: ComponentHost, installation: ComponentRecord, dependencies: ReadonlyMap<string, Component<ComponentContribution>>) {
     super(installation.id, [...dependencies.values()])
     const computer = dependencies.get('computer')
-    if (!(computer instanceof ComputerComponent) || !host.workspace || !host.state) throw new Error('Harness access requires a configured Computer, workspace and durable state')
+    if (!computer || !host.workspace || !host.state) throw new Error('Harness access requires a configured Computer, workspace and durable state')
     this.#host = host; this.#computer = computer
     this.#configuration = configuration(installation.selection?.configuration ?? {})
   }
-  start(): ComponentContribution {
+  start(context: ComponentContext): ComponentContribution {
+    const computer = computerResource(context, this.#computer)
     return {bind: async ({state, content}) => {
       const config = this.#configuration, host = this.#host, signal = AbortSignal.timeout(20000)
       const profile = harnessProfiles.find(profile => profile.id === config.runtime.candidate.profile)!
       {
-        const computer = this.#computer.resource
-        if (!computer) throw new Error('The original Computer is unavailable')
         const remote = hostComputerAccess(computer)
         if ((config.location.kind !== 'local') !== !!remote) throw new Error('The selected Computer does not match the reviewed execution scope')
         if (remote && address(remote.location) !== address(config.location)) throw new Error('The selected native execution location changed')

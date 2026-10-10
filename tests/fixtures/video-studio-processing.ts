@@ -15,6 +15,7 @@ import {ModelCatalog} from '../../machine/models/catalog.ts'
 import {retainFile, fileBytes, readFile as manifest} from '../../machine/files.ts'
 import {LocalComputerComponent} from '../../components/computer/component.ts'
 import {FFmpegComponent} from '../../components/ffmpeg/component.ts'
+import {ComponentScope} from '../../machine/component.ts'
 import type {Binding} from '../../machine/control/step.ts'
 
 // Real native decoding/encoding and authored worker; only generation and artistic
@@ -28,7 +29,9 @@ export async function videoStudioProcessing(directory: string, ffmpeg: string, f
     selection: {package: LocalComputerComponent.package, enabled: true, dependencies: {}, configuration: {}}})
   const processing = new FFmpegComponent(host, {id: 'video', version: 1,
     selection: {package: FFmpegComponent.package, enabled: true, dependencies: {computer: 'computer'}, configuration: {ffmpeg, ffprobe}}}, new Map([['computer', computer]]))
-  const contribution = await processing.start()
+  const scope = new ComponentScope([processing])
+  await scope.open()
+  const contribution = scope.get(processing)
   const commands = async (args: string[]) => {
     const child = await computer.resource!.start({command: ffmpeg, args: ['-hide_banner', '-loglevel', 'error', '-nostdin', '-n', ...args],
       cwd: directory, timeout: 90000, bytes: 65536, inheritEnvironment: []})
@@ -103,5 +106,5 @@ export async function videoStudioProcessing(directory: string, ffmpeg: string, f
     await writeFile(join(directory, 'history.bundle'), await machine.export())
     return {seconds: result.seconds, shots: result.project.shots.length, samples: result.project.plan.references[0].samples.length,
       bytes: file.bytes, musicCalls: 1, clipCalls: 10, reobservationCalls: calls.length - count, platform: process.platform, cleanup: true}
-  } finally {await machine.close(); await processing.close(); await computer.close(); await workspace.close()}
+  } finally {await machine.close(); await scope.close(); await workspace.close()}
 }

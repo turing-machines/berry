@@ -4,6 +4,7 @@ import type {SecretResolver} from '../machine/secrets.ts'
 import type {ComponentInstance} from '../machine/component.ts'
 import type {Resource} from '../machine/resource.ts'
 import type {ModelOperationResource} from '../machine/models/resource.ts'
+import type {BindingContext} from './contracts.ts'
 
 // value is the single declared callable. Additional resources are observations,
 // never implicit model exports. Admission captures the value once.
@@ -16,5 +17,5 @@ export type ComponentProfile = Readonly<{
   validate(definition: Json): void
   credentials?(definition: Json, connections: Readonly<Record<string, Json>>): readonly Readonly<{name: string; destination: string}>[]
   bind(scope: Readonly<{component: string; id: string; identity: string}>, definition: Json, connections: Readonly<Record<string, Json>>, secrets: SecretResolver,
-    ready: () => Promise<void>, configuration?: Json): ProfileCapability | Promise<ProfileCapability>
+    ready: () => Promise<void>, access: BindingContext, configuration?: Json): ProfileCapability | Promise<ProfileCapability>
 }>

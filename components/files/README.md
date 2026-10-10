@@ -1,10 +1,9 @@
 # Retained Files
 
-Distribution package `berry/retained-files@2`, installed as `files`. Revision 1
-remains selectable with its exact original three operations; revision 2 adds
-`inspect_file` without changing any of their Targets. Fresh Assistant/Agent Builder
-assemblies select revision 2. Existing installations require an ordinary explicit
-component update and a grant for each new consumer.
+Distribution package `berry/retained-files@2`, installed as `files`, has one
+implementation with four independently granted operations. No package-revision
+branch determines whether inspection exists. Each consumer needs its explicit
+Tool grants; discovery alone grants nothing.
 It supplies generic workspace file operations through existing Content/History.
 Selecting it does not change Computer, start a process, grant any agent access,
 or select it in an existing machine. Add the required Tool names to the saved

@@ -4,9 +4,9 @@ Two separate provider products use existing Berry component/resource contracts.
 Neither installs Video Studio, grants an agent Tools, changes old preparations,
 or falls back to another payer when access fails.
 
-## Website account: `berry/higgsfield@1`
+## Website account: `berry/higgsfield@2`
 
-Revision 3 explicitly selects the shared recoverable MCP profile. Discovery and
+The component uses the shared recoverable MCP implementation. Discovery and
 the verified read operations `balance`, `job_status`, `show_generation_by_ids`,
 `transactions`, `models_explore`, `list_workspaces`, `list_voices`,
 `get_preferences`, `animation_actions`, `apps_search` and `apps_describe` can
@@ -14,8 +14,8 @@ request bounded Control retries after transient transport failures. This vendor
 qualification stays in this component, participates in the binding identity and
 grants no Tool permissions. Generation, workspace selection, uploads, purchases
 and marketplace execution are not qualified for replay. Original dispatch and
-replies use scoped State/Content. Existing revisions 1/2 remain exact; selecting
-revision 3 is an ordinary reviewed component/agent update.
+replies use scoped State/Content. The current component has one implementation. Changed binding identities require
+ordinary agent preparation; accepted Targets and recorded work are not rewritten.
 
 The vendor-specific component is implemented in [`component.ts`](component.ts).
 It owns the provider endpoint, issuer, scopes, package configuration and presentation.
@@ -23,6 +23,8 @@ It reuses the shared MCP/OAuth implementation and pinned official MCP SDK withou
 depending on an installed generic MCP component. Vendor policy stays here; the
 [MCP implementation boundary](../mcp/README.md#implementation-boundary) is generic.
 There is no second token store, callback server, retry manager or model inventory.
+One component supports browser OAuth and explicit CLI credential import; these
+are configured access methods, not separate generations of the component class.
 
 Select **Higgsfield** in component settings. Its configuration contains the managed
 credential **name**, not a token, and eligible provider Tool names. The default

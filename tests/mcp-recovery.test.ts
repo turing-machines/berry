@@ -56,13 +56,13 @@ async function fixture(t: TestContext, clock = new RetryClock()) {
   const connection = (host: Machine, dynamic = false) => {
     const access = new ComponentAccess(host, clock, 'controlled')
     return new MCPConnections({component: 'controlled'}, dynamic ? {connect: {transports: ['http', 'stdio'], tools: ['generate', 'inspect']}}
-      : {servers: [{id: 'remote', transport: 'http', url, tools: ['generate', 'inspect'], headers: [{name: 'Authorization', secret: 'AUTH'}]}]}, undefined, vault, fetch, undefined, 'compact',
-      {access: {...access, state: {...access.state, set: async (collection, key, version, value, signal) => {
+      : {servers: [{id: 'remote', transport: 'http', url, tools: ['generate', 'inspect'], headers: [{name: 'Authorization', secret: 'AUTH'}]}]}, undefined, vault, fetch,
+      {...access, state: {...access.state, set: async (collection, key, version, value, signal) => {
         await onSave?.('before', value)
         const result = await access.state.set(collection, key, version, value, signal)
         await onSave?.('after', value)
         return result
-      }}}, readOnly: {remote: ['inspect']}})
+      }}}, undefined, {remote: ['inspect']})
   }
   const open = async () => {
     machine = await compose(join(directory, 'history.sqlite'), host => {
@@ -206,6 +206,15 @@ test('cancelling discovery aborts its HTTP request and leaves later independent 
   assert.equal(f.observed.effects, 0)
   f.intercept()
   assert.equal((await f.run(invocation(catalog))).result.status, 'completed')
+})
+
+test('finite access timeouts can retry but caller cancellation cannot renew an operation', async t => {
+  const f = await fixture(t)
+  await f.call({action: 'list', server: 'remote'})
+  const resource = f.mcp.resources[0]!, timed = AbortSignal.abort(new DOMException('Finite attempt expired', 'TimeoutError'))
+  assert.equal((await resource.failure(timed.reason, timed, t.signal))?.retry?.kind, 'connection')
+  const cancelled = AbortSignal.abort(new Error('Caller cancelled'))
+  await assert.rejects(resource.failure(timed.reason, timed, cancelled), /Caller cancelled/)
 })
 
 test('recovery cannot cross a changed catalog, credential or stateful session', async t => {

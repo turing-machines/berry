@@ -13,7 +13,7 @@ capabilities:
   - web_fetch
   - web_preview
 packages:
-  - package: berry/web@2
+  - package: berry/web@3
   - package: berry/serper@1
   - id: web_trial
     package: ./web/manifest.yaml

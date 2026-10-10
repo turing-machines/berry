@@ -10,19 +10,6 @@ import {instructionTemplateContract} from './template.ts'
 // Field inventories are the same ones used by admission. The receiving native
 // implementation captures this text in the ordinary preparation environment.
 export function nativeFormat(): string {
-  return format(true, true, true, true, true, true, true, true)
-}
-
-// Additive session, code-conversation and funding requirements leave predecessor
-// contracts supported. Recognize complete predecessor text, never old fragments.
-// Other changes to this generated contract still require explicit validation.
-export function supportsNativeFormat(value: string): boolean {
-  return value === nativeFormat() || value === format(true, true, true, true, true, true, true) || value === format(true, true, true, true, true, true) || value === format(true, true, true, true, true) || value === format(true, true, true, true) || value === format(true, true, true, false)
-    || value === format(true, true, false, false)
-    || value === format(true, false, false, false) || value === format(false, false, false, false)
-}
-
-function format(sessions: boolean, live: boolean, codeConversation: boolean, funding: boolean, catalog = false, machine = false, toolReader = false, codeTools = false): string {
   return `Berry native source contract
 
 Source: Markdown with strict YAML 1.2 between opening and closing --- lines,
@@ -39,7 +26,7 @@ Directories never assign names; moving Markdown files does not rename definition
 Use qualified names across namespaces and short names for siblings in the same namespace.
 References use declared names, not Markdown filenames. No namespace or using field exists.
 Exactly one source kind:
-${Object.entries(sourceFields).map(([kind, fields]) => `- ${kind}: ${fields.filter(field => (kind !== 'code' || codeConversation || field !== 'conversation') && (catalog || field !== 'catalog')).join(', ')}`).join('\n')}
+${Object.entries(sourceFields).map(([kind, fields]) => `- ${kind}: ${fields.join(', ')}`).join('\n')}
 Instructions have neither model nor language; their nonempty body is reusable text,
 not callable work. Model bodies are nonempty instructions. Code bodies are raw
 ECMAScript 2023 modules with language: javascript and a default function export.
@@ -72,10 +59,10 @@ correction before publishing effects; a downstream throw alone provides no repai
 
 Models
 Use either model.select or model.provider plus model.id, never both.
-select accepts only: ${modelSelectionFields.filter(value => (live || value !== 'session') && (funding || value !== 'funding')).join(', ')}.
+select accepts only: ${modelSelectionFields.join(', ')}.
 select.operation is required: ${textModelOperations.join(', ')}.
-select.interaction is optional: ${modelInteractions.filter(value => sessions || value !== 'session').join(', ')}.
-${live ? `For continuous audio, use select: {operation: generation, interaction: session,
+select.interaction is optional: ${modelInteractions.join(', ')}.
+For continuous audio, use select: {operation: generation, interaction: session,
 session: {trigger: voice_activity}, input_modalities: [audio], output_modalities: [audio]}.
 This profile requires both routine ports. Its original input is exactly
 {audio:{call:callId,milliseconds:duration}}. The call must be the immediate
@@ -87,7 +74,7 @@ only those exact calls, without rollback. The compiler requires granted read_cal
 send_call and cancel_call. The routine emits original session events and accepts
 {type:close}. It does not restore provider context after loss or spend without a
 bounded input allowance. A session's end may retain unknown unreported input cost.
-` : ''}input_modalities/output_modalities/supported_parameters are arrays of catalog
+input_modalities/output_modalities/supported_parameters are arrays of catalog
 strings. tool_choice is an array of supported modes. context_length has exactly
 minimum: a positive safe integer (not a scalar). Generation tools and output
 already infer tool support and structured-output capability during binding.
@@ -148,7 +135,7 @@ loading never invokes a routine or widens permissions. env.* placeholders are
 rendered at preparation, separately from compiler references. Editing a source
 does not alter accepted preparations.
 
-${instructionTemplateContract(machine)}
+${instructionTemplateContract()}
 
 Code execution
 Export default function(input, tools, context), optionally async. Return the actual
@@ -170,16 +157,16 @@ resources, not code routine imports.
 Ports and lifecycle
 port has exactly ${portFields.join(', ')}. input/output are booleans with at least
 one true. limits has exactly ${portLimitFields.join(', ')}, all positive safe integers.
-conversation:true requires ${codeConversation ? 'generation or code with both ports' : 'generation and both ports'}. It enables the shared
+conversation:true requires generation or code with both ports. It enables the shared
 conversation interface; a finite callable export is not automatically a chat.
 A code resident uses await context.receive() and context.emit(value); no busy loop.
-${codeConversation ? `A code conversation can continue after an explicit stop and fresh input. Native
+A code conversation can continue after an explicit stop and fresh input. Native
 replays its original accepted calls and outcomes without dispatching them again.
 Catch a cancelled tool outcome when the composition should return to receive().
 Do not retry uncertain external effects merely because new input arrived. A missing
 original outcome refuses continuation. Unconsumed input at stop stays in History;
 it is not delivered again as a fresh message. Prior results confer no new grants.
-` : ''}Messages carry actual JSON; structured input does not become a JSON string.
+Messages carry actual JSON; structured input does not become a JSON string.
 Native model media is {parts:[{text:string},{mediaType:MIME,raw:base64}]} or uses
 url:HTTPS instead of raw. The envelope contains only parts; media has exactly one
 of raw/url, optional filename. Do not pass data URLs as raw or embed base64 in prose.
@@ -209,7 +196,7 @@ Markdown and captured JS modules are sources; HTML/CSS/server code/media are
 resources. Resource URI and source path are different identities. Capture every
 authored runtime file. Requirements are derived from source, never a second list.
 Imports select an exact source manifest, bundle or retained root, with an optional
-public export. Loading never downloads or executes dependencies.${toolReader ? `
+public export. Loading never downloads or executes dependencies.
 
 On-demand Tool schemas in a request/stream model routine: declare load_tool in
 tools. This native reader accepts {id: exact_tool_id, async?: boolean}, using only
@@ -219,14 +206,13 @@ next model decision. Use get_machine for current discovery; discovery grants no
 access, and loading never invokes the Tool. async:true uses ordinary Control
 receipts and completion notifications. The complete captured Targets survive
 restart; later host permissions cannot widen an accepted preparation. A changed
-resource implementation requires ordinary preparation review. ${codeTools ? `A newly prepared
+resource implementation requires ordinary preparation review. A newly prepared
 JavaScript routine declaring the native load_tool can call tools[result.value.name]
 with the input specified by JSON.parse(result.value.definition). Only its exact
 captured interfaces are callable; context.catalog() still lists declared Tools.
 Retained code without this capability keeps its original construction. Native
-model sessions do not support this reader.` : `This reader does
-not add dynamic method lookup to JavaScript or a native model-session bridge.`}
-` : ''}
+model sessions do not support this reader.
+
 Build returns retained content without preparation or installation. prepare_agent binds
 exact resources and grants; start_agent invokes a prepared export and returns its
 executionId. An existing preparation retains its accepted permissions. Explicit
@@ -239,14 +225,14 @@ Read/inspect never starts work; invocation receipt never proves application succ
 A running process uses start_service, not start_agent. A service recipient uses an
 exact prepared finite export. A conversational or graphical application can compose
 both mechanisms; neither implies that a server or interface has started.
-` + (catalog ? `
+
 Code Tool definitions
 Only a code routine with catalog: true receives context.catalog(). It returns
 copies of its own statically captured Tool definitions under their declared
 canonical names. It does not enumerate the machine, include undeclared tools,
 grant permissions or change execution. Invoke tools[name] through the same scoped
 Tool functions and ordinary Control. Descriptions/schemas are data, not authority.
-` : '') + (sessions ? `
+
 Bounded model sessions
 An explicit provider/id can resolve to a session model, or use
 select: {operation: generation, interaction: session}. Instructions stay in the
@@ -254,11 +240,15 @@ body and model settings/tools in frontmatter. Each prompt opens its own bounded
 provider context. Tools and delegated prompts run through ordinary Control calls.
 The read_call and send_call connections are captured execution dependencies and
 must fit the saved ceiling; they are not implicitly offered to the model.
-${live ? 'The explicit-trigger profile supports finite input, text responses and synchronous tools. It' : 'This profile supports finite input, text responses and synchronous tools. It'}
+The explicit-trigger profile supports finite input, text responses and synchronous tools. It
 rejects conversation resume, routine ports, structured output, runtime instruction
 templates, compaction, configure, next and async/output tool connections before
 opening. One live use occupies an ordinary Tool slot; commands and nested uses
 require additional capacity. No autonomous inference, audio attachment or replay
 of a lost session is implied. Inspect the selected descriptor's session limits.
-` : '')
+`
+}
+
+export function supportsNativeFormat(value: string): boolean {
+  return value === nativeFormat()
 }

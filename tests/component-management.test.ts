@@ -4,11 +4,13 @@ import {mkdtemp, mkdir, rm, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {ComponentManager} from '../machine/components.ts'
+import {ComponentScope} from '../machine/component.ts'
 import type {ComponentSnapshot} from '../machine/components.ts'
 import {Secrets, type SecretsSnapshot} from '../machine/secrets.ts'
 import {compose} from '../composition/compose.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {HostComponents} from '../composition/components.ts'
+import {ComponentAccess} from '../composition/component-access.ts'
 import {OpenRouterComponent} from '../components/openrouter/component.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {SecretVault} from './fixtures/secrets.ts'
@@ -88,31 +90,6 @@ test('credential management returns only metadata and selected model custody nev
   assert.ok((await Array.fromAsync(store.read())).length >= before.length)
 })
 
-test('recognized descriptor migration preserves disabled and removed search defaults', async t => {
-  const {migrateComponentSelections} = await import('../composition/component-migrations.ts')
-  const {WebComponent} = await import('../components/web/component.ts')
-  const {SerperComponent} = await import('../components/web/search-component.ts')
-  for (const enabled of [true, false, null]) {
-    const machine = await compose(new MemoryStore(), [], 1)
-    t.after(() => machine.close())
-    const old = {id: 'web', revision: '1', dependencies: [], capabilities: ['web_search', 'web_fetch', 'web_preview']}
-    const before = new ComponentManager(machine.state!, [old])
-    await before.select('web', 0, enabled === null ? null : {package: 'web', revision: '1', enabled, configuration: {}})
-    const manager = new ComponentManager(machine.state!, [WebComponent.package, SerperComponent.package])
-    await migrateComponentSelections(manager)
-    const first = await manager.list()
-    await migrateComponentSelections(manager)
-    assert.deepEqual(await manager.list(), first, 'The migration appends at most one new selection per recognized record')
-    const web = await manager.read('web'), search = await manager.read('serper')
-    assert.equal(web.selection?.package.revision ?? null, enabled === null ? null : '2')
-    assert.equal(web.selection?.enabled ?? null, enabled)
-    if (enabled === null) assert.ok(search.version > 0 && search.selection === null)
-    if (enabled === false) assert.equal(search.selection?.enabled, false)
-    if (enabled === true) assert.equal(search.version, 0, 'Normal defaults still own initialization')
-  }
-})
-
-
 test('a managed machine opens without model credentials and installs its absent default after explicit provider configuration', async t => {
   const {buildAssembly, openAssembly} = await import('../composition/assembly.ts')
   const {stringify} = await import('yaml')
@@ -167,14 +144,11 @@ test('imported setup credentials use custody once and deletion cannot be undone 
 test('sandbox is an independently selected dependency and host isolation cannot be bypassed by removing its selection', async t => {
   const {LocalComputerComponent} = await import('../components/computer/component.ts')
   const {DockerSandboxComponent} = await import('../components/sandbox/component.ts')
-  const {migrateComponentSelections} = await import('../composition/component-migrations.ts')
   const machine = await compose(new MemoryStore(), [], 1)
   t.after(() => machine.close())
-  const old = {id: 'computer', revision: '1', dependencies: [], capabilities: LocalComputerComponent.package.capabilities}
-  let manager = new ComponentManager(machine.state!, [old])
-  await manager.select('computer', 0, {package: 'computer', revision: '1', enabled: true, configuration: {}})
-  manager = new ComponentManager(machine.state!, [LocalComputerComponent.package, DockerSandboxComponent.package])
-  await migrateComponentSelections(manager, true)
+  const manager = new ComponentManager(machine.state!, [LocalComputerComponent.package, DockerSandboxComponent.package])
+  await manager.select('computer', 0, {package: 'computer', revision: LocalComputerComponent.package.revision, enabled: true,
+    dependencies: {'docker-process-sandbox-v1': 'docker-sandbox'}, configuration: {}})
   assert.equal((await manager.plan()).get('computer')?.available, false)
   const configuration = {image: 'sha256:' + 'a'.repeat(64)}
   await manager.select('docker-sandbox', 0, {package: 'docker-sandbox', revision: '1', enabled: true, configuration})
@@ -188,15 +162,20 @@ test('sandbox is an independently selected dependency and host isolation cannot 
 test('HTTP-only MCP activates without Computer while a process transport refuses the missing executor', async t => {
   const {MCPComponent} = await import('../components/mcp/component.ts')
   const directory = await mkdtemp(join(tmpdir(), 'berry-http-mcp-'))
-  t.after(() => rm(directory, {recursive: true, force: true}))
-  const host = {clock: new SystemClock(), environment: {}, secrets: new SecretVault(join(directory, 'custody'))}
+  const machine = await compose(new MemoryStore(), [], 1), clock = new SystemClock()
+  t.after(async () => {await machine.close(); await rm(directory, {recursive: true, force: true})})
+  const host = {clock, environment: {}, secrets: new SecretVault(join(directory, 'custody')), access: new ComponentAccess(machine, clock, 'mcp')}
   const http = new MCPComponent(host, {id: 'remote-mcp', version: 1, selection: {package: MCPComponent.package, enabled: true, dependencies: {},
     configuration: {connect: {transports: ['http'], tools: []}}}}, new Map())
-  assert.equal(http.start().bindings?.[0]?.id, 'mcp')
-  await http.close()
+  const httpScope = new ComponentScope([http])
+  await httpScope.open()
+  assert.equal(httpScope.get(http).bindings?.[0]?.id, 'mcp')
+  await httpScope.close()
   const process = new MCPComponent(host, {id: 'process-mcp', version: 1, selection: {package: MCPComponent.package, enabled: true, dependencies: {},
     configuration: {connect: {transports: ['stdio'], tools: []}}}}, new Map())
-  const binding = process.start().bindings?.[0]
+  const processScope = new ComponentScope([process])
+  await processScope.open()
+  const binding = processScope.get(process).bindings?.[0]
   assert.ok(binding && 'tool' in binding)
   assert.equal(binding.id, 'mcp')
   const call = {id: 'missing-executor-fixture', signal: AbortSignal.timeout(1000)}
@@ -205,7 +184,7 @@ test('HTTP-only MCP activates without Computer while a process transport refuses
   const refused = await binding.tool.execute({action: 'connect', configuration: {id: 'local', transport: 'stdio', command: 'never-executed-fixture', tools: []}}, call)
   assert.equal(refused.isError, true)
   assert.match(JSON.stringify(refused.content), /explicit working-directory policy; no process was launched/)
-  await process.close()
+  await processScope.close()
 })
 
 test('the model provider family contributes its owner without imposing credentials or transport', async () => {

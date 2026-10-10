@@ -48,11 +48,11 @@ test('the optional Gemini call assembly prepares its published agent through ord
 })
 
 test('host platform conditions resolve to concrete packages without a runtime vendor dispatcher', async t => {
-  const packages = [{package: 'berry/web@2'}, {package: 'berry/windows-audio@3', id: 'microphone', platforms: ['win32']},
+  const packages = [{package: 'berry/web@3'}, {package: 'berry/windows-audio@3', id: 'microphone', platforms: ['win32']},
     {package: 'berry/alsa-audio@2', id: 'microphone', platforms: ['linux']}]
-  assert.deepEqual(readPackageRequests(packages, 'darwin'), [{package: 'berry/web@2'}])
-  assert.deepEqual(readPackageRequests(packages, 'win32'), [{package: 'berry/web@2'}, {package: 'berry/windows-audio@3', id: 'microphone'}])
-  assert.deepEqual(readPackageRequests(packages, 'linux'), [{package: 'berry/web@2'}, {package: 'berry/alsa-audio@2', id: 'microphone'}])
+  assert.deepEqual(readPackageRequests(packages, 'darwin'), [{package: 'berry/web@3'}])
+  assert.deepEqual(readPackageRequests(packages, 'win32'), [{package: 'berry/web@3'}, {package: 'berry/windows-audio@3', id: 'microphone'}])
+  assert.deepEqual(readPackageRequests(packages, 'linux'), [{package: 'berry/web@3'}, {package: 'berry/alsa-audio@2', id: 'microphone'}])
   assert.throws(() => readPackageRequests([{package: 'vendor/device@1', platforms: []}]), /platforms/)
   assert.throws(() => readPackageRequests([{package: 'vendor/device@1', platforms: ['linux', 'linux']}]), /platforms/)
   assert.throws(() => readPackageRequests(packages), /assembly construction/, 'Editing a running machine requires a concrete selection')
@@ -61,7 +61,7 @@ test('host platform conditions resolve to concrete packages without a runtime ve
   const file = join(directory, 'assembly.yaml')
   await writeFile(file, stringify({packages, capabilities: [], entry: null, permissions: [], limits}))
   const compiled = assemblyConfiguration(await buildAssembly(file, 'win32'))
-  assert.deepEqual(compiled.packages.map(({package: selected}) => selected), ['berry/web@2', 'berry/windows-audio@3'])
+  assert.deepEqual(compiled.packages.map(({package: selected}) => selected), ['berry/web@3', 'berry/windows-audio@3'])
   assert.ok(compiled.packages.every(request => !('platforms' in request)), 'The retained assembly records an exact platform selection')
   assert.equal(compiled.packages[1]!.id, 'microphone', 'A portable consumer can keep one configured supplier name across host distributions')
 })
@@ -125,7 +125,7 @@ test('one package configuration survives edits, removal, changed defaults and re
   const declaration = join(directory, 'machine.yaml'), manifest = join(directory, 'manifest.yaml')
   await writeFile(manifest, 'package: {name: test/agent, version: "1"}\nagents: {agent: {title: Test agent, description: Controlled application fixture, entry: agent}}\n')
   await writeFile(join(directory, 'agent.md'), '---\nname: agent\ndescription: Configuration witness\nlanguage: javascript\n---\nexport default () => "retained"\n')
-  const initial = {packages: [{package: 'berry/web@2'}, {package: './manifest.yaml', id: 'agent'}], capabilities: [], entry: 'agent', permissions: [], limits}
+  const initial = {packages: [{package: 'berry/web@3'}, {package: './manifest.yaml', id: 'agent'}], capabilities: [], entry: 'agent', permissions: [], limits}
   await writeFile(declaration, stringify({...initial, packages: [{package: manifest}]}))
   await assert.rejects(buildAssembly(declaration), /local manifest package requires an explicit instance id/)
   await writeFile(declaration, stringify({...initial, packages: [{package: 'berry/playwright-browser@1', config: {headless: 'invalid'}}]}))
@@ -149,7 +149,7 @@ test('one package configuration survives edits, removal, changed defaults and re
   assert.deepEqual(await machine!.run(work), {status: 'completed', content: 'retained'})
   const resource = () => host!.channels(machine!).find(item => item.name === 'configuration')!
   let snapshot = await resource().read(signal()) as any
-  assert.deepEqual(snapshot.configuration.packages.map((item: any) => item.package), ['berry/web@2', accepted.root])
+  assert.deepEqual(snapshot.configuration.packages.map((item: any) => item.package), ['berry/web@3', accepted.root])
   await resource().send({id: 'web', version: snapshot.versions.web, selection: null}, signal())
   await resource().send({id: 'mail', version: 0, selection: {package: 'berry/resend@3'}}, signal())
   snapshot = await resource().read(signal()) as any

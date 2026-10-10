@@ -364,7 +364,7 @@ test('separately granted connection views retain identity when another account i
     await writeFile(declaration, stringify({capabilities: ['probe', 'mail.personal', 'mcp.docs', 'word-count'],
       packages: [{package: 'probe@1'}, {package: 'berry/resend@3', config: [{id: 'personal', address: 'personal@example.com', secret: 'PERSONAL'},
         ...(extra ? [{id: 'other', address: 'other@example.com', secret: 'OTHER'}] : [])]},
-      {package: 'berry/mcp@2', config: {servers: [{id: 'docs', transport: 'http', url: 'https://docs.example.com/mcp', tools: ['read']},
+      {package: 'berry/mcp@4', config: {servers: [{id: 'docs', transport: 'http', url: 'https://docs.example.com/mcp', tools: ['read']},
         ...(extra ? [{id: 'other', transport: 'http', url: 'https://other.example.com/mcp', tools: ['write']}] : [])]}}],
       entry: null, permissions: ['mail.personal', 'mcp.docs', 'word-count'], limits: {calls: 8, steps: 16, concurrency: 2, timeout: 10000}}))
     const bytes = await buildAssembly(declaration)

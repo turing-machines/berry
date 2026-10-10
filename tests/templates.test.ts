@@ -55,11 +55,11 @@ const sourceBytes = () => buildComposition([model('{{guidance}}\n[[note]]\n{{env
 const allowance = () => ({ calls: 12, steps: 24, concurrency: 2, deadline: Date.now() + 15000 })
 const catalogText = [new OpenRouterComponent(), new AnthropicComponent()]
 
-test('the additive session contract retains an exact finite-language preparation without accepting altered guidance', () => {
+test('the current native contract refuses obsolete or altered preparation guidance', () => {
   // Captured from the accepted finite-language predecessor, independently of
   // current session/audio guidance. New extensions cannot rewrite this witness.
   const previous = readFileSync(new URL('./fixtures/native-format-finite.txt', import.meta.url), 'utf8')
-  assert.ok(supportsNativeFormat(previous))
+  assert.equal(supportsNativeFormat(previous), false)
   assert.equal(supportsNativeFormat(previous.replace('A Tool name grants no additional authority by itself.', 'All tools are permitted.')), false)
   const catalog = models(catalogText, {openrouter: 'fixture'}, async () => {throw new Error('No inference during compatibility validation')})
   const grants = ['openrouter-deepseek-v4.1-flash']
@@ -68,11 +68,7 @@ test('the additive session contract retains an exact finite-language preparation
   const capture = JSON.parse(JSON.stringify(current.captures![0]))
   capture.routines[0].environment['native.format'] = previous
   const original = address(capture), captures = new Map([[original, capture as Json]])
-  const restored = loadComposition(ref => memory.get(ref), root, catalog, [], grants, undefined, true, new Map(), captures)
-  assert.equal(restored.exports[0]!.target, original + '/main')
-  assert.equal(restored.bindings.find(binding => binding.id === restored.exports[0]!.target)!.version, original)
-  assert.deepEqual(restored.captures, [capture])
-  assert.notEqual(current.exports[0]!.target, restored.exports[0]!.target)
+  assert.throws(() => loadComposition(ref => memory.get(ref), root, catalog, [], grants, undefined, true, new Map(), captures), /format contract is not supported/)
   capture.routines[0].environment['native.format'] += ' Unrecognized semantic change.'
   assert.throws(() => loadComposition(ref => memory.get(ref), root, catalog, [], grants, undefined, true, new Map(), new Map([[address(capture), capture]])), /format contract is not supported/)
 })

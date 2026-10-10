@@ -26,13 +26,10 @@ test('conversation projection preserves current-input provenance outside recent 
   const access = {atCall: async (id: string) => id === 'read' ? {parentCallId: 'route-current'} as ExecutionView : caller,
     value: async () => ({parts: [{text: 'Earlier invocation input'}, {mediaType: 'image/png', raw: message.content.parts[1]!.raw!}]}),
     describeState: async () => ({context})}
-  const full = contextTool(access, 1), reader = contextTool(access)
-  assert.ok('tool' in full && 'tool' in reader)
+  const reader = contextTool(access)
+  assert.ok('tool' in reader)
   const call = {id: 'read', signal: AbortSignal.timeout(30000)}
-  const old = await full.tool.execute({}, call), exact = await reader.tool.execute({}, call)
-  assert.deepEqual(exact, old, 'Unprojected original observations stay exact')
-  assert.notDeepEqual(targetOf(reader), targetOf(full), 'The added reader contract has its own Target')
-  await assert.rejects(full.tool.execute({recent: 3}, call), /unexpected recent/)
+  const exact = await reader.tool.execute({}, call)
   const result = await reader.tool.execute({recent: 3}, call)
   const data = result.content as any
   assert.deepEqual(data.turns.map((turn: any) => turn.id), ['turn-0', 'turn-9', 'turn-10', 'turn-11'])
@@ -45,7 +42,7 @@ test('conversation projection preserves current-input provenance outside recent 
   assert.deepEqual(data.calls.map((call: any) => call.id), calls.map(call => call.id))
   assert.equal(data.callId, 'route-current')
   assert.ok(JSON.stringify(data).length < JSON.stringify(message).length + 8192, 'Exact current media crosses once; history uses evidence')
-  assert.ok(JSON.stringify(old).length > 1500000)
+  assert.ok(JSON.stringify(exact).length > 1500000)
   assert.equal((await reader.tool.execute({recent: 0, select: ['$.input']}, call)).isError, true)
   const runtime = new JavaScript(); t.after(() => runtime.close())
   const step = await runtime.compile('export default input => ({original: input.messages[0], boundary: input.turns[0].id, calls: input.calls})')({
@@ -53,7 +50,7 @@ test('conversation projection preserves current-input provenance outside recent 
   assert.deepEqual(step.result?.content, {original: message, boundary: 'turn-0', calls: data.calls})
 })
 
-test('a context reader upgrade preserves selected preparations and their exact accepted reader', async t => {
+test('the current context reader reopens exact selected preparations without an alternate implementation', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-context-upgrade-')), runtime = new JavaScript()
   t.after(async () => {await runtime.close(); await rm(directory, {recursive: true, force: true})})
   await writeFile(join(directory, 'assembly.yaml'), 'capabilities: [get_context]\npackages: []\npermissions: [get_context]\nentry: null\nlimits: {calls: 16, steps: 64, concurrency: 1, timeout: 30000}\n')
@@ -64,7 +61,7 @@ test('a context reader upgrade preserves selected preparations and their exact a
   let expected: ReturnType<typeof targetOf> | undefined
   const original = await openAssembly(store, bytes, {bind: async machine => {
     const reader = contextTool({atCall: id => machine.queries.atCall(id), value: ref => machine.value(ref),
-      describeState: view => machine.describeState(view)}, 1)
+      describeState: view => machine.describeState(view)})
     expected = targetOf(reader)
     return [reader]
   }}, {}, noNetwork, runtime)
@@ -80,9 +77,9 @@ test('a context reader upgrade preserves selected preparations and their exact a
     assert.deepEqual(machine.selections, selection)
     assert.deepEqual(machine.installations.find(item => item.root === root)!.installation, prepared)
     assert.equal(machine.installations.find(item => item.root === root)!.available, true)
-    assert.notDeepEqual(machine.targets.find(target => target.id === 'get_context'), expected)
+    assert.deepEqual(machine.targets.find(target => target.id === 'get_context'), expected)
     const fresh = await machine.prepare(program, ['get_context'])
-    assert.notEqual(fresh, root)
+    assert.equal(fresh, root)
     for (const preparation of [root, fresh]) {
       const id = await machine.invoke(preparation, 'read', {text: 'Original retained input'},
         {calls: 4, steps: 12, concurrency: 1, deadline: Date.now() + 30000})

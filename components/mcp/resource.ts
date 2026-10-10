@@ -61,7 +61,6 @@ export class MCPConnectionResource extends Resource {
   readonly #send: typeof fetch
   readonly #credentials = new Map<string, string>()
   readonly #authorization: OAuthClient | undefined
-  readonly #recovery: boolean
   readonly #reconnect: boolean
   #httpTransport: {sessionId?: string} | undefined
   #requestSignal: AbortSignal | undefined
@@ -80,7 +79,6 @@ export class MCPConnectionResource extends Resource {
     this.configuration = mcpConfiguration(configuration, true)
     this.#computer = computer; this.#secrets = secrets; this.#send = send
     this.#authorization = authorization
-    this.#recovery = !!recovery
     this.#reconnect = recovery?.reconnect === true
     this.#client.setNotificationHandler(ToolListChangedNotificationSchema, () => {this.#revision++})
     this.#client.onclose = () => {this.#connected = false; this.#closed = true; this.#lifetime.abort()}
@@ -120,7 +118,7 @@ export class MCPConnectionResource extends Resource {
       : this.#httpTransport = new StreamableHTTPClientTransport(new URL(server.url), {reconnectionOptions: {maxRetries: 0, initialReconnectionDelay: 1000, maxReconnectionDelay: 1000, reconnectionDelayGrowFactor: 1},
         fetch: (url, init) => this.#http(server, url, init)})
     const request = new AbortController()
-    if (this.#recovery) this.#requestSignal = AbortSignal.any([signal, request.signal])
+    this.#requestSignal = AbortSignal.any([signal, request.signal])
     try {
       await this.#client.connect(transport, {signal, timeout: 15000, maxTotalTimeout: 15000})
       await this.#authorize(false, signal)
@@ -141,7 +139,7 @@ export class MCPConnectionResource extends Resource {
     let cursor: string | undefined
     do {
       const request = new AbortController()
-      if (this.#recovery) this.#requestSignal = AbortSignal.any([signal, request.signal])
+      this.#requestSignal = AbortSignal.any([signal, request.signal])
       let result
       try {result = await this.#client.request({method: 'tools/list', params: cursor ? {cursor} : {}}, ListToolsResultSchema, {signal, timeout: 15000, maxTotalTimeout: 15000})}
       finally {request.abort(); this.#requestSignal = undefined}
@@ -166,11 +164,11 @@ export class MCPConnectionResource extends Resource {
   }
 
   async call(input: {tool?: string; catalog?: string; arguments?: string}, signal: AbortSignal,
-    dispatch?: () => Promise<void>, readOnly = false): Promise<ToolResult> {
+    dispatch?: () => Promise<void>, readOnly = false, admission = signal): Promise<ToolResult> {
     let catalog: MCPCatalog
     try {catalog = await this.discover(signal)}
     catch (error) {
-      const retry = await this.failure(error, signal)
+      const retry = await this.failure(error, signal, admission)
       if (retry) return retry
       await this.close(); return this.#refuse('MCP discovery failed before Tool dispatch: ' + (error instanceof Error ? error.message : 'unknown transport failure') + '. No requested Tool was called; inspect the connection before explicitly reconnecting.')
     }
@@ -196,7 +194,7 @@ export class MCPConnectionResource extends Resource {
     try {await this.#authorize(false, signal)}
     catch (error) {return this.#refuse((error instanceof Error ? error.message : 'MCP credential is unavailable') + '; no Tool was dispatched')}
     const request = new AbortController()
-    if (this.#recovery) this.#requestSignal = AbortSignal.any([signal, request.signal])
+    this.#requestSignal = AbortSignal.any([signal, request.signal])
     try {
       await dispatch?.()
       const result = immutable(await this.#client.request({method: 'tools/call', params: {name: selected.name, arguments: argument}}, ResultSchema, {signal, timeout: 60000, maxTotalTimeout: 60000})) as Json
@@ -207,7 +205,7 @@ export class MCPConnectionResource extends Resource {
         result, ...(invalid ? {validation: {error: invalid, effects: 'The server replied. Its result failed the advertised output schema; do not replay the Tool.'}} : {})})}]}}
     } catch (error) {
       if (readOnly) {
-        const retry = await this.failure(error, signal)
+        const retry = await this.failure(error, signal, admission)
         if (retry) return retry
       }
       await this.close()
@@ -218,11 +216,13 @@ export class MCPConnectionResource extends Resource {
       throw new Error('MCP reply was not obtained after dispatch; effects may have occurred. Inspect the external system before an owner reconciles this call. No automatic replay was attempted.')
     } finally {request.abort(); this.#requestSignal = undefined}
   }
-  async failure(error: unknown, signal: AbortSignal): Promise<ToolResult | undefined> {
-    if (!this.#recovery) return undefined
-    signal.throwIfAborted()
+  async failure(error: unknown, signal: AbortSignal, admission = signal): Promise<ToolResult | undefined> {
+    admission.throwIfAborted()
+    const timeout = signal.aborted && signal.reason instanceof DOMException && signal.reason.name === 'TimeoutError'
+      || error instanceof DOMException && error.name === 'TimeoutError'
+    if (!timeout) signal.throwIfAborted()
     const retry = error instanceof AccessFailure ? error.retry
-      : error instanceof McpError && error.code === ErrorCode.RequestTimeout ? {kind: 'connection' as const} : undefined
+      : timeout || error instanceof McpError && error.code === ErrorCode.RequestTimeout ? {kind: 'connection' as const} : undefined
     if (!retry) return undefined
     if (error instanceof AccessFailure && error.reset) await this.close()
     return {isError: true, content: {error: {type: 'mcp_access_unavailable', message: 'MCP access temporarily unavailable; this attempt is qualified for bounded repetition by Control.'}}, retry}
@@ -250,25 +250,25 @@ export class MCPConnectionResource extends Resource {
       headers.set(entry.name, value)
       if (entry.secret !== undefined) values.push(value)
     }
-    this.#lifetime.signal.throwIfAborted()
+    signal.throwIfAborted()
     let response: Response
     try {response = await this.#send(url, {...init, headers, redirect: 'error', signal})}
-    catch (error) {if (!this.#recovery || signal.aborted) throw error; throw new AccessFailure({kind: 'connection'})}
+    catch (error) {if (signal.aborted) throw error; throw new AccessFailure({kind: 'connection'})}
     if (response.status === 401 && this.#authorization && this.#grant && oauthToken)
       await this.#authorization.rejected(this.#grant, oauthToken, signal)
-    if (this.#recovery) {
+    {
       const retry = httpRetry(response, !!oauthToken), expired = response.status === 404 && headers.has('mcp-session-id')
       if (retry || expired) {await response.body?.cancel(); throw new AccessFailure(retry ?? {kind: 'connection'}, expired)}
     }
     if (!response.body) return response
-    const reader = this.#recovery ? response.body.getReader() : undefined
-    const source = reader ? new ReadableStream<Uint8Array>({
+    const reader = response.body.getReader()
+    const source = new ReadableStream<Uint8Array>({
       async pull(controller) {
         try {const next = await reader.read(); if (next.done) {reader.releaseLock(); controller.close()} else controller.enqueue(next.value)}
         catch (error) {reader.releaseLock(); controller.error(signal.aborted ? error : new AccessFailure({kind: 'connection'}))}
       },
       async cancel(reason) {try {await reader.cancel(reason)} finally {reader.releaseLock()}}
-    }) : response.body
+    })
     const guard = new SecretGuard(values).stream(), decoder = new TextDecoder('utf-8', {fatal: true}), encoder = new TextEncoder()
     let bytes = 0
     const body = source.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({transform(chunk, controller) {

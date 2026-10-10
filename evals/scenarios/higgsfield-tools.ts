@@ -26,7 +26,7 @@ export default scenario({id: 'higgsfield-tools', version: '2', boundary: 'api', 
     await writeFile(assembly, JSON.stringify({entry: null, permissions: ['higgsfield.mcp', 'download_file'],
       capabilities: ['higgsfield.mcp', 'download_file'], limits: {calls: 12, steps: 32, concurrency: 1, timeout: 300000},
       packages: [{package: 'berry/vault@1'}, {package: 'berry/web@3'},
-        {package: 'berry/higgsfield@3', config: {authorization, authentication: 'cli', tools: []}}]}))
+        {package: 'berry/higgsfield@2', config: {authorization, authentication: 'cli', tools: []}}]}))
     const driver = await MachineDriver.open(context, assembly)
     const components = await driver.api.resource('components', signal) as ComponentSnapshot
     const view = components.activation.views.find(item => item.owner === 'higgsfield' && item.profile === 'oauth-connections-v1')
@@ -68,7 +68,7 @@ export default scenario({id: 'higgsfield-tools', version: '2', boundary: 'api', 
     await context.evidence.json('policy', policy)
     const selected = components.selections.find(item => item.id === 'higgsfield')!
     await driver.api.resource('components', signal, {id: selected.id, version: selected.version,
-      selection: {package: 'higgsfield', revision: '3', enabled: true,
+      selection: {package: 'higgsfield', revision: '2', enabled: true,
         configuration: {authorization, authentication: 'cli', tools: policy.tools}}})
     await driver.reopen()
     mcp = await prepare('higgsfield.mcp')

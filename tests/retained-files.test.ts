@@ -17,9 +17,7 @@ import {HostComponents} from '../composition/components.ts'
 import {assemblyConfiguration, buildAssembly, openAssembly} from '../composition/assembly.ts'
 import {buildComposition} from '../native/build.ts'
 import {LocalComputerComponent} from '../components/computer/component.ts'
-import {targetOf} from '../machine/control/step.ts'
-import {ComponentManager} from '../machine/components.ts'
-import {FileContentComponent, FileInspectionComponent} from '../components/files/component.ts'
+import {FileContentComponent} from '../components/files/component.ts'
 
 const signal = new AbortController().signal
 const digest = (bytes: Uint8Array) => 'sha256:' + createHash('sha256').update(bytes).digest('hex')
@@ -30,8 +28,8 @@ test('file inspection reads exact bounded text and binary, preserves byte Tools 
   const history = await History.open(new MemoryStore(), () => 'inspection')
   t.after(async () => {await workspace.close(); await history.close(); await rm(directory, {recursive: true, force: true})})
   const retain = (value: Json) => history.retain(value)
-  const old = retainedFileTools(workspace, retain), current = retainedFileTools(workspace, retain, true)
-  assert.deepEqual(current.slice(0, 3).map(targetOf), old.map(targetOf), 'Every predecessor Target stays exact')
+  const current = retainedFileTools(workspace, retain)
+  assert.deepEqual(current.map(tool => tool.id), FileContentComponent.package.capabilities)
   const binding = current.find(tool => tool.id === 'inspect_file')!
   assert.ok('tool' in binding)
   const bytes = Buffer.concat([Buffer.from('первый код\n'), Buffer.alloc(4 * 1048576, 32)])
@@ -160,7 +158,7 @@ test('the optional file package composes native consumers while existing Compute
   assert.ok(!LocalComputerComponent.package.capabilities.includes('retain_file'))
   const oldBundle = buildComposition([{path: 'old.md', content: '---\nname: old\ndescription: Existing workspace reader\nlanguage: javascript\ntools: [read_text_file]\n---\nexport default (input, tools) => tools.read_text_file(input)'}], 'old', [], ['read_text_file'])
   const old = await owner.machine.prepare(oldBundle, ['read_text_file'])
-  await admin().send({id: 'files', version: 0, selection: {package: 'files', revision: '1', enabled: true}}, signal)
+  await admin().send({id: 'files', version: 0, selection: {package: 'files', revision: FileContentComponent.package.revision, enabled: true}}, signal)
   await owner.host.close(); await owner.machine.close(); owner = await open()
   assert.deepEqual(owner.machine.targets.find(target => target.id === 'read_text_file'), originalTarget)
   assert.equal(owner.machine.installations.find(item => item.root === old)!.available, true)
@@ -182,9 +180,6 @@ test('the optional file package composes native consumers while existing Compute
   const again = await owner.machine.invoke(old, 'old', {path: 'source'}, {calls: 2, steps: 8, concurrency: 1, deadline: Date.now() + 10000})
   assert.equal((await owner.machine.run(again)).status, 'completed')
   const previous = owner.machine.targets.filter(target => permissions.includes(target.id))
-  const manager = new ComponentManager(owner.machine.state!, [FileContentComponent.package, FileInspectionComponent.package])
-  const selected = (await manager.list()).find(item => item.id === 'files')!
-  await admin().send({id: 'files', version: selected.version, selection: {package: 'files', revision: '2', enabled: true}}, signal)
   await owner.host.close(); await owner.machine.close(); owner = await open()
   assert.deepEqual(owner.machine.targets.filter(target => permissions.includes(target.id)), previous)
   assert.ok(owner.machine.targets.some(target => target.id === 'inspect_file'))

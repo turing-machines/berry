@@ -8,7 +8,7 @@ import {Workspace, Refusal, workspacePath} from './workspace.ts'
 const file: Schema = {type: 'object', properties: {$ref: {type: 'string'}}, required: ['$ref'], additionalProperties: false,
   description: 'Explicit retained file reference received from retain_file or from the caller. A bare address string grants no read access.'}
 
-export function retainedFileTools(workspace: Workspace, retain: (value: Json) => Promise<string>, inspection = false): readonly Binding[] {
+export function retainedFileTools(workspace: Workspace, retain: (value: Json) => Promise<string>): readonly Binding[] {
   const version = address({workspace: workspace.version, files: fileLimits})
   const definitions = [
     {name: 'retain_file', description: 'Retain a regular workspace file, up to 8 GiB, as immutable Content in bounded chunks. Returns an explicit file reference and metadata, never the file bytes. Refuses changed or incomplete capture. Pass the reference to read_file or export_file. MIME type describes bytes and does not convert them.',
@@ -44,7 +44,7 @@ export function retainedFileTools(workspace: Workspace, retain: (value: Json) =>
     }
     return {id: definition.name, version, tool: {definition, execute, ...(definition.name === 'read_file' ? {recover: execute} : {})}}
   })
-  if (inspection) {
+  {
     const definition = {name: 'inspect_file', description: 'Inspect an explicitly supplied retained file without workspace writes or process execution. Read at most 64 KiB as strict UTF-8 text or hexadecimal bytes. Offset and length are bytes; default length 4096, clipped at EOF. The file SHA-256 describes the original retained file; range.sha256 is computed from the bytes actually read. A content reference is not the file digest. Invalid UTF-8 fails explicitly; use hex for binary data. This does not parse PDF, images, video or other document formats.',
       input: {type: 'object', properties: {file, encoding: {enum: ['utf8', 'hex']}, offset: {type: 'integer', minimum: 0},
         length: {type: 'integer', minimum: 1, maximum: 65536}}, required: ['file'], additionalProperties: false}, output: {type: 'object'}} as const

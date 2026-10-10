@@ -44,12 +44,12 @@ test('code conversation is explicit and requires duplex ports', () => {
     assert.throws(() => parseSource(invalid), /Conversation/)
 })
 
-test('the additive code declaration preserves the exact predecessor native guidance', () => {
+test('the current native contract refuses obsolete code guidance', () => {
   const predecessor = readFileSync(new URL('./fixtures/native-format-before-catalog.txt', import.meta.url), 'utf8').replace(', funding.', '.').replace(/(- code: [^\n]*), conversation, next/, '$1, next')
     .replace('generation or code with both ports', 'generation and both ports')
     .replace(/A code conversation can continue[\s\S]*?Prior results confer no new grants\.\n/, '')
   assert.equal(address(predecessor), 'sha256:ac331be204b29cf88acbdd741bc89059b5cb80ff86a3ba15d438b43400daf87f')
-  assert.equal(supportsNativeFormat(predecessor), true)
+  assert.equal(supportsNativeFormat(predecessor), false)
   assert.equal(supportsNativeFormat(predecessor + '\n'), false)
   assert.equal(supportsNativeFormat(predecessor.replace('No fetch', 'Use fetch')), false)
 })

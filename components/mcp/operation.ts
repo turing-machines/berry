@@ -3,19 +3,13 @@ import {address, type Json} from '../../machine/memory/value.ts'
 import type {Tool, ToolResult} from '../../machine/control/tool.ts'
 import type {BindingContext} from '../contracts.ts'
 
-export type MCPRecovery = Readonly<{
-  access: Pick<BindingContext, 'state' | 'content'>
-  // Trusted supplying implementation, never remote annotations or agent input.
-  readOnly?: Readonly<Record<string, readonly string[]>>
-}>
-
 type Original = {input: string; claim: string; phase: 'dispatched' | 'complete'; result?: string}
 
 // This is the MCP effect boundary in existing scoped State, not a retry loop.
 // Control owns attempts. Content retains potentially large original replies.
-export async function mcpOperation(recovery: MCPRecovery, version: string, input: Json, call: Parameters<Tool['execute']>[1],
+export async function mcpOperation(access: Pick<BindingContext, 'state' | 'content'>, version: string, input: Json, call: Parameters<Tool['execute']>[1],
   readOnly: boolean, run: (dispatch: () => Promise<void>) => Promise<ToolResult>): Promise<ToolResult | undefined> {
-  const {state, content} = recovery.access
+  const {state, content} = access
   if (!content.retain) throw new Error('Recoverable MCP requires scoped Content retention')
   const key = address({version, operation: call.attempt?.id ?? call.id}), digest = address(input)
   let held = await state.get('mcp-operations', key)

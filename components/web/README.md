@@ -10,12 +10,12 @@ They return values; Control owns call admission, recording and recovery. They do
 not write directly to Memory, change an agent's context or introduce a scheduler.
 The assistant, task worker and Agent Builder declare these dependencies explicitly.
 
-## Retained downloads (revision 3)
+## Retained downloads
 
-`berry/web@3` adds the ordinary granted `download_file` Tool. Revision 2 stays
-selectable with its exact fetch/preview Targets. New default assemblies select
-revision 3; existing machine configuration and preparation grants require the
-ordinary explicit update, including after Reset.
+`berry/web@3` supplies fetch, preview and the independently granted `download_file`
+Tool through one component. Superseded component subclasses and distribution
+entries are removed. Saved configuration and preparation grants still require
+ordinary explicit selection, including after Reset.
 
 The caller supplies a direct public URL and filename. PublicHttp owns anonymous
 GET, address pinning and redirect checks. One 120-second allowance bounds the

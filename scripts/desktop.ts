@@ -25,10 +25,10 @@ const nativePath = (path: string) => {
 }
 const profile = spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-Command', "[Environment]::GetFolderPath('ApplicationData')"], {encoding: 'utf8'})
 if (profile.status !== 0 || !profile.stdout.trim()) throw new Error('Could not resolve the Windows account profile')
-// Stop only the distribution being replaced. Other Berry installs and their
-// data are outside this command's scope.
+// Delivery has no authority to terminate accepted work. Require an explicitly
+// closed runtime, then let the candidate reader exclude concurrent writers.
 run(powershell,
   ['-NoProfile', '-NonInteractive', '-Command',
-    "$ErrorActionPreference='Stop'; $owned=@(Get-Process | Where-Object { $_.Path -like 'C:\\Berry\\*' }); foreach($p in $owned) { try { Stop-Process -Id $p.Id -Force -ErrorAction Stop } catch { if (Get-Process -Id $p.Id -ErrorAction SilentlyContinue) { throw } }; $p.WaitForExit(10000) | Out-Null }; if (@(Get-Process | Where-Object { $_.Path -like 'C:\\Berry\\*' }).Count) { throw 'Berry is still running' }"], 30_000)
+    "$ErrorActionPreference='Stop'; if (@(Get-Process | Where-Object { $_.Path -like 'C:\\Berry\\*' }).Count) { throw 'Berry is running. Close it explicitly before delivery; this command cannot interrupt accepted work.' }"], 30_000)
 run(join(source, 'resources/runtime/node/node.exe'), [nativePath(resolve('scripts/desktop-update.ts')), nativePath(source), 'C:\\Berry',
   profile.stdout.trim() + '\\Berry Language Machine\\machine\\machine.sqlite'])

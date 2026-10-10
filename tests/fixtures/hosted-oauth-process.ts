@@ -14,7 +14,7 @@ const [directory, browserOrigin] = process.argv.slice(2)
 assert.ok(directory && browserOrigin && process.send)
 const peer = await oauthFixture(browserOrigin), workspace = join(directory, 'workspace')
 await mkdir(workspace, {recursive: true})
-const configuration = {packages: [{package: 'berry/vault@1'}, {package: 'berry/mcp@3', config: {servers: [{id: 'resource',
+const configuration = {packages: [{package: 'berry/vault@1'}, {package: 'berry/mcp@4', config: {servers: [{id: 'resource',
   transport: 'http', url: peer.origin + '/mcp', tools: [], authorization: {secret: 'HOSTED_OAUTH', issuer: peer.origin, scopes: ['read']},
 }]}}], capabilities: []}
 let machine: Awaited<ReturnType<typeof compose>>, owner: HostComponents, host: Host, channel = '', url = ''

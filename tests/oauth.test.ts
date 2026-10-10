@@ -261,7 +261,7 @@ test('two ACP conversations reuse a connected OAuth service through captured Ber
   await client.complete(f.approve(pending.url), signal())
   const connections = new MCPConnections({component: 'creative'}, {servers: [{id: 'remote', transport: 'http', url: f.resource,
     tools: ['effect'], authorization: {secret: 'RESOURCE_OAUTH', issuer: f.origin, scopes: ['read']}}]}, undefined,
-    {version: 'no-fallback', async use() {throw Error('No credential handoff')}}, fetch, new Map([['remote', client]]))
+    {version: 'no-fallback', async use() {throw Error('No credential handoff')}}, fetch, new ComponentAccess(f.machine, clock, 'creative'), new Map([['remote', client]]))
   const directory = join(f.directory, 'workspace'), home = join(f.directory, 'native-home'), bin = join(f.directory, 'bin')
   await Promise.all([mkdir(directory), mkdir(home), mkdir(bin)])
   const workspace = new Workspace(directory)
@@ -357,7 +357,7 @@ test('public connection observations follow the original OAuth owner without ref
   const connections = new MCPConnections({component: 'fixture'}, {servers: [{id: 'remote', transport: 'http', url: f.resource,
     tools: [], authorization: {secret: 'RESOURCE_OAUTH', issuer: f.origin, scopes: ['read']}}]}, undefined,
   {version: 'fixture', async use() {throw new Error('Public reads cannot obtain credentials')}},
-  async () => {throw new Error('Public reads cannot contact the provider')}, new Map([['remote', client]]))
+  async () => {throw new Error('Public reads cannot contact the provider')}, new ComponentAccess(f.machine, new SystemClock(), 'fixture'), new Map([['remote', client]]))
   t.after(() => connections.close())
   const read = async () => (await connections.observe(signal()) as any).connections[0]
   assert.equal((await read()).authorization.status, 'disconnected')
@@ -477,8 +477,7 @@ test('Control retries rejected OAuth discovery after one refresh of the same gra
   await client.complete(f.approve(start.url), signal())
   const connections = new MCPConnections({component: 'fixture'}, {servers: [{id: 'remote', transport: 'http', url: f.resource,
     tools: ['effect'], authorization: {secret: 'RESOURCE_OAUTH', issuer: f.origin, scopes: ['read']}}]}, undefined,
-    {version: 'no-static-credentials', async use() {throw new Error('No static fallback')}}, fetch, new Map([['remote', client]]), 'compact',
-    {access: new ComponentAccess(f.machine, clock, 'fixture')})
+    {version: 'no-static-credentials', async use() {throw new Error('No static fallback')}}, fetch, new ComponentAccess(f.machine, clock, 'fixture'), new Map([['remote', client]]))
   t.after(() => connections.close())
   const result = await connections.tool.execute({action: 'list', server: 'remote'}, {id: 'list', signal: signal()})
   const catalog = JSON.parse((result.content as any).parts[0].text).catalog
@@ -498,7 +497,7 @@ test('Control retries rejected OAuth discovery after one refresh of the same gra
 test('configured MCP OAuth publishes callbacks through the real host and isolates two selected grants', async t => {
   const f = await fixture(t), root = join(f.directory, 'hosted-custody'), workspace = join(root, 'workspace')
   await mkdir(workspace, {recursive: true})
-  const configuration = {packages: [{package: 'berry/vault@1'}, {package: 'berry/mcp@3', config: {servers: ['first', 'second'].map(id => ({
+  const configuration = {packages: [{package: 'berry/vault@1'}, {package: 'berry/mcp@4', config: {servers: ['first', 'second'].map(id => ({
     id, transport: 'http', url: f.resource, tools: ['effect'], authorization: {secret: 'OAUTH_' + id, issuer: f.origin, scopes: ['read']},
   }))}}], capabilities: []}
   const store = new MemoryStore(), machine = await compose(store, [], 1)

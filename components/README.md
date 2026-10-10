@@ -20,7 +20,6 @@ only their recorded source/artifact, not the current working tree.
 | `assemblies/assistant.yaml` | Default new-machine configuration: one flat packages list, including bundled applications. |
 | `composition/components.ts` | Construction from saved package selections and admission of contributions. |
 | `composition/configuration.ts` | One current configuration projection over component and behavioral selection owners; no duplicate store. |
-| `composition/component-migrations.ts` | Bounded migration of recognized old declarations; never automatic latest-version selection. |
 | `components/package.ts`, `profile.ts`, `module.ts`, `sdk.ts` | Exact acquired releases, capability/service profiles and the trusted host-module SDK. |
 | `components/contracts.ts`, `host.ts` | Narrow construction and contribution interfaces. |
 | `machine/permissions.ts` | Authorization ceiling, independent of installation. |
@@ -34,12 +33,21 @@ Control, History, State, Schedules, application Installations and UI authority
 remain machine foundation. Components supply capabilities. Behavioral bundles
 use those capabilities through ordinary preparation and Control.
 
+Fresh-development correction (2026-10-10): keep one current implementation of
+each component. Generation subclasses, superseded distribution entries and the
+automatic component-generation migration table are removed. Saved selections
+and accepted Targets are not rewritten or aliased; explicit review owns any new
+selection. MCP host configuration and agent connection schemas remain separate
+because they express different authority, not historical release generations.
+
 ## Implementation versus family
 
 `Component<T>` is the lifecycle base. Concrete classes own their actual clients,
 configuration and cleanup. Family bases own real shared behavior or operations:
 
-- `computer/contract.ts`: ComputerComponent supplies a ProcessResource.
+- `computer/contract.ts`: consumers borrow one ProcessResource from their
+  activated Component dependency through ComponentContext, without a separate
+  ComputerComponent inheritance family.
   `machine/computer.ts` owns the process-only family and handle contract; it
   promises no local filesystem, GUI or isolation. LocalComputerResource in
   `computer/resource.ts` owns local execution, command sessions and durable-owner

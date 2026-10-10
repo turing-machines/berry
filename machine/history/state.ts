@@ -28,14 +28,26 @@ export class State {
   readonly #history: History
   readonly #heads = new Map<string, Head>()
   readonly #generation: number
+  #observed: number
   readonly maxBytes: number
 
   constructor(history: History, maxBytes = 1024 * 1024) {
     if (!Number.isSafeInteger(maxBytes) || maxBytes < 1) throw new Error('Invalid state value limit')
     this.#history = history
     this.#generation = history.generation
+    this.#observed = history.generation
     this.maxBytes = maxBytes
-    for (let sequence = history.generation; sequence < history.revision; sequence++) {
+    this.#synchronize()
+  }
+
+  // Each view's index is disposable. Every read and mutation derives its heads
+  // from the same accepted History, including writes through another State view.
+  // Inside a History transaction this also supplies the authoritative CAS head.
+  #synchronize(): void {
+    const history = this.#history
+    if (!history.available || history.generation !== this.#generation) throw new Error('History is unavailable or generation changed; reopen to reconcile')
+    for (; this.#observed < history.revision; this.#observed++) {
+      const sequence = this.#observed
       for (const event of history.at(sequence).events) {
         const change = stateChange(event)
         if (!change) continue
@@ -50,7 +62,7 @@ export class State {
   get generation(): number { return this.#generation }
 
   async get(namespace: string, key: string): Promise<StateValue> {
-    if (!this.#history.available || this.#history.generation !== this.#generation) throw new Error('History is unavailable; reopen to reconcile')
+    this.#synchronize()
     const head = this.#heads.get(location(namespace, key))
     return head ? immutable({version: head.version, value: await this.#history.value(head.value.$ref)}) : immutable({version: 0, value: null})
   }
@@ -60,7 +72,7 @@ export class State {
   async *versions(namespace: string, key: string, limit = 64): AsyncGenerator<StateValue> {
     const name = location(namespace, key)
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 256) throw new Error('Invalid state history limit')
-    if (!this.#history.available || this.#history.generation !== this.#generation) throw new Error('History is unavailable; reopen to reconcile')
+    this.#synchronize()
     let version = this.#heads.get(name)?.version ?? 0
     for (let count = 0; version && count < limit; count++) {
       if (!this.#history.available || this.#history.generation !== this.#generation) throw new Error('History is unavailable; reopen to reconcile')
@@ -80,7 +92,7 @@ export class State {
   // A collection's version is derived from its existing heads, including removal
   // tombstones. It is an observation token, not another mutable revision record.
   version(namespace: string): number {
-    if (!this.#history.available || this.#history.generation !== this.#generation) throw new Error('History is unavailable; reopen to reconcile')
+    this.#synchronize()
     location(namespace, '_')
     let version = 0
     for (const [name, head] of this.#heads) if ((JSON.parse(name) as [string, string])[0] === namespace) version = Math.max(version, head.version)
@@ -90,7 +102,7 @@ export class State {
   // Bounded key discovery projects the existing State heads. A cursor is a key,
   // not a snapshot: callers that need consistency must compare observed versions.
   keys(namespace: string, prefix = '', after = '', limit = 64): readonly string[] {
-    if (!this.#history.available || this.#history.generation !== this.#generation) throw new Error('History is unavailable; reopen to reconcile')
+    this.#synchronize()
     location(namespace, prefix || '_')
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 256) throw new Error('Invalid state page limit')
     const keys: string[] = []
@@ -125,7 +137,7 @@ export class State {
 
   assertConditions(transaction: Transaction, conditions: readonly StateCondition[]): void {
     this.#history.assertTransaction(transaction)
-    if (!this.#history.available || this.#history.generation !== this.#generation) throw new Error('Machine generation changed or History is unavailable; reopen state')
+    this.#synchronize()
     if (!Array.isArray(conditions) || conditions.length > 32) throw new Error('Invalid state conditions')
     for (const condition of conditions) {
       if (!isObject(condition) || !hasKeys(condition, ['namespace', 'version'], ['key']) || typeof condition.namespace !== 'string'
@@ -155,7 +167,7 @@ export class State {
     signal?.throwIfAborted()
     if (this.#history.generation !== this.#generation) throw new Error('Machine generation changed; reopen state')
     const commit = await transaction.commit(this.#history.revision, events, [...values, ...held.map(write => write.value)])
-    events.forEach(event => this.#heads.set(location(event.namespace, event.key), {version: commit.sequence, value: event.value}))
+    this.#synchronize()
     return held.map(write => immutable({version: commit.sequence, value: write.value}))
   }
 }
