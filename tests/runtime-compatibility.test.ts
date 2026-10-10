@@ -11,8 +11,22 @@ import {FileStore} from '../adapters/stores/file.ts'
 import {History} from '../machine/history/history.ts'
 import {address} from '../machine/memory/value.ts'
 import {TestClock} from './helpers.ts'
+import {ComponentManager} from '../machine/components.ts'
+import {State} from '../machine/history/state.ts'
 
 const candidate = address('controlled candidate artifact')
+
+test('a runtime missing an enabled exact component refuses before changing retained data', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'berry-runtime-package-')), path = join(directory, 'machine.sqlite')
+  t.after(() => rmSync(directory, {recursive: true, force: true}))
+  const history = await History.open(new FileStore(path), () => 'component-update-fixture')
+  const components = new ComponentManager(new State(history), [{id: 'unshipped-fixture', revision: '1', dependencies: [], capabilities: ['read_fixture']}])
+  await components.select('retained-reader', 0, {package: 'unshipped-fixture', revision: '1', enabled: true})
+  await history.close()
+  const before = readFileSync(path)
+  await assert.rejects(RuntimeCompatibility.open(path), /Candidate cannot retain configured component retained-reader/)
+  assert.deepEqual(readFileSync(path), before)
+})
 
 test('candidate runtime replays retained data read-only and refuses stale heads without changing bytes', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'berry-runtime-inspection-')), path = join(directory, 'machine.sqlite')

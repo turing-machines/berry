@@ -8,6 +8,7 @@ import {Installations} from '../machine/installations.ts'
 import {ComponentManager} from '../machine/components.ts'
 import {address, immutable} from '../machine/memory/value.ts'
 import {reviewUpdate, type UpdateReview} from '../machine/updates.ts'
+import {distribution} from './distribution.ts'
 
 export type RuntimeInspection = UpdateReview & Readonly<{
   contract: 'runtime-inspection-v1'
@@ -35,9 +36,12 @@ export class RuntimeCompatibility {
       // These are retained-record readers, without vendor constructors or the
       // native loader's activation path.
       await Installations.open(history, bindings, state)
-      const components = new ComponentManager(state, [])
+      const components = new ComponentManager(state, distribution.types.map(type => type.package))
       await components.open()
-      await components.list()
+      for (const [id, plan] of await components.plan()) {
+        if (plan.record.selection?.enabled && !plan.available)
+          throw new Error(`Candidate cannot retain configured component ${id}: ${plan.reason}`)
+      }
       const control = await Control.open(history, bindings, new SystemClock(), 1)
       return new RuntimeCompatibility(history, control)
     } catch (error) {await history.close(); throw error}
@@ -50,7 +54,7 @@ export class RuntimeCompatibility {
     const head = address(this.#history.at(this.#history.revision - 1))
     if (expectedHead !== undefined && expectedHead !== head) throw new Error('The machine changed after update preparation; inspect its current head again')
     const evidence = {contract: 'runtime-inspection-v1' as const, candidate, head, revision: this.#history.revision,
-      verified: ['history', 'state', 'execution-records', 'installation-records', 'component-records'],
+      verified: ['history', 'state', 'execution-records', 'installation-records', 'component-records', 'configured-component-packages'],
       pendingExecutions: this.#control.executions.filter(execution => !execution.outcome).length,
       unresolvedCalls: this.#control.unresolvedCalls.length}
     return immutable({...evidence, ...reviewUpdate({owner: 'runtime', machineId: this.#history.machineId,

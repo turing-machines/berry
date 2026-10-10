@@ -15,6 +15,9 @@ test('desktop update executes the staged reader, refuses a live or incompatible 
   mkdirSync(join(host, 'composition'), {recursive: true})
   for (const folder of ['machine', 'utils', 'adapters/stores', 'adapters/clock']) cpSync(folder, join(host, folder), {recursive: true})
   cpSync('composition/runtime-compatibility.ts', join(host, 'composition/runtime-compatibility.ts'))
+  // This controlled distribution supplies no components; the machine below
+  // selects none. The staged reader must still enforce the writer exclusion.
+  writeFileSync(join(host, 'composition/distribution.ts'), 'export const distribution = {types: []}\n')
   writeFileSync(join(source, 'package.json'), '{"type":"module"}')
   writeFileSync(join(source, 'Berry.exe'), 'Controlled distribution executable')
   writeFileSync(join(source, 'resources/app.asar'), 'Controlled client application')
