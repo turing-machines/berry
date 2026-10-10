@@ -74,6 +74,12 @@ export default async function run(session: DesktopSession, input: {job: string; 
     }
     return calls
   }
+  // Full original outcomes remain in the sealed History. This public index
+  // avoids treating a component's authorization-status metadata as a secret.
+  const retainCalls = (calls: Execution['calls'][number][]) => session.evidence.json('calls', calls.map(call => ({
+    id: call.id, target: call.target && {id: call.target.id, version: call.target.version}, args: call.args,
+    childId: call.childId, async: call.async ?? false, status: call.outcome?.status ?? 'pending',
+  })))
   const request = `Use the connected Higgsfield resource to read the current balance and collect my existing completed video job ${input.job}. Discover the permitted tools and their schemas, read that original job, then download its original video into Berry and report its retained file reference and original media link. Use background resource calls so the chat stays responsive. This is collection only: no generation, no new film, no planning, no workspace change and no payment. Do not put this clip into the project editor. Reply briefly.`
   await session.evidence.text('request', request)
   const composer = session.page.getByRole('textbox', {name: 'Message', exact: true})
@@ -90,14 +96,14 @@ export default async function run(session: DesktopSession, input: {job: string; 
     completed = calls.find(call => call.target?.id === 'download_file' && call.outcome?.status === 'completed')
     if (completed && current.waitingInput && calls.every(call => call.outcome)) break
     if (current.waitingInput && calls.every(call => call.outcome) && Date.now() - quietSince > 10000) {
-      await session.evidence.json('calls', calls)
+      await retainCalls(calls)
       assert.fail('The original conversation ended its turn without retaining the requested video')
     }
     await delay(500, undefined, {signal})
   }
   await expect(composer).toBeEditable()
   const calls = await trace()
-  await session.evidence.json('calls', calls)
+  await retainCalls(calls)
   assert.ok(calls.some(call => call.target?.id === 'get_machine' && call.outcome?.status === 'completed'))
   assert.ok(calls.some(call => call.target?.definition.name === 'load_tool' && call.outcome?.status === 'completed'))
   const provider = calls.filter(call => call.target?.id === 'higgsfield.mcp')

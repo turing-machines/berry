@@ -2,7 +2,7 @@ import {scenario} from '../scenario.ts'
 import {DesktopDriver} from '../drivers/desktop.ts'
 import {setTimeout as delay} from 'node:timers/promises'
 
-export default scenario({id: 'video-studio-higgsfield', version: '2', boundary: 'desktop', modelMode: 'live',
+export default scenario({id: 'video-studio-higgsfield', version: '3', boundary: 'desktop', modelMode: 'live',
   timeoutMs: 900000, evidenceBytes: 134217728,
   description: 'The packaged Video Studio discovers its connected Higgsfield resource, collects an original video through the conversation and retains it after restart without generation.',
   async run(context) {
