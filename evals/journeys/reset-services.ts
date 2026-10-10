@@ -54,7 +54,7 @@ export default async function run(session: DesktopSession) {
   await session.wait(services, items => items.find(item => item.id === service.id)?.status === 'unknown')
   await expect(session.page.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable()
   await session.page.getByRole('textbox', {name: 'Message', exact: true}).fill('Draft that Reset must erase')
-  const connectedAccount = () => session.wait(() => session.api.resource('account', signal) as Promise<Account>,
+  const connectedAccount = () => session.wait(() => session.api.resource('account', signal) as Promise<Account & {enrollmentId: string; revision: string}>,
     value => value.phase === 'connected' && !!value.access && !value.busy)
   const before = await session.api.info(signal), account = await connectedAccount()
   const configuration = await session.api.resource('components', signal) as ComponentSnapshot
