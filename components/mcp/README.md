@@ -19,7 +19,7 @@ discovery failures (connection loss, interrupted response body, request timeout,
 HTTP 408/429/5xx and rejected OAuth access) return trusted top-level retry metadata.
 Control alone owns delays, bounded attempts, shared allowance, deadline,
 cancellation and retained failed outcomes. `Retry-After` is honored within the
-existing finite range. Permanent errors, invalid schemas, changed credentials
+existing finite range. Permanent HTTP denials, invalid schemas, changed credentials
 and unsupported contracts do not become retryable.
 
 Configured stateless HTTP access can initialize again, including after machine

@@ -29,7 +29,7 @@ class AccessFailure extends Error {
 function httpRetry(response: Response, refresh: boolean): RetryRequest | undefined {
   const raw = response.headers.get('retry-after')
   const delay = raw === null ? NaN : /^\d+(\.\d+)?$/.test(raw.trim()) ? Number(raw) * 1000 : Date.parse(raw) - Date.now()
-  if (Number.isFinite(delay) && delay > 2147483647) return undefined
+  if (delay > 2147483647) return undefined
   if (!(response.status === 401 && refresh) && ![408, 429].includes(response.status) && !(response.status >= 500 && response.status <= 599)) return undefined
   return {kind: response.status === 429 ? 'rate_limit' : 'transient',
     ...(Number.isFinite(delay) ? {after_ms: Math.max(0, Math.ceil(delay))} : {})}

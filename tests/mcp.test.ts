@@ -85,6 +85,27 @@ test('stdio MCP preserves schemas, enforces grants and catalog identity, and nev
   assert.equal(await readFile(join(f.root, 'effects'), 'utf8'), 'echo\nbad_output\nchange\nuncertain\n')
 })
 
+test('a retained stdio attempt reply survives process closure without launching a replacement', async t => {
+  const server: MCPConfiguration = {id: 'fixture', transport: 'stdio', command: process.execPath,
+    args: [fileURLToPath(new URL('./fixtures/mcp-server.mjs', import.meta.url))], tools: ['echo']}
+  const f = await fixture(t, [server])
+  const catalog = payload(await f.call({action: 'list', server: 'fixture'})).catalog
+  const input = {action: 'call', server: 'fixture', catalog, tool: 'echo', arguments: '{"value":12}'}
+  const call = {id: 'original', attempt: {id: 'original-attempt-1', number: 1}, signal: t.signal}
+  const result = await f.mcp.tool.execute(input, call)
+  assert.equal(result.isError, false, JSON.stringify(result))
+  const [resource] = f.mcp.resources
+  await resource!.close()
+  assert.deepEqual(await f.mcp.tool.recover!(input, call), result)
+  assert.equal(resource!.connected, false)
+  assert.deepEqual(f.mcp.resources, [resource])
+  assert.equal(await readFile(join(f.root, 'effects'), 'utf8'), 'echo\n')
+  const next = await f.mcp.tool.execute(input, {...call, attempt: {id: 'original-attempt-2', number: 2}})
+  assert.equal(next.isError, true)
+  assert.match(JSON.stringify(next.content), /retry cannot launch its replacement/)
+  assert.equal(await readFile(join(f.root, 'effects'), 'utf8'), 'echo\n')
+})
+
 async function listen(t: TestContext, handler: (request: IncomingMessage, response: ServerResponse) => void) {
   const server = createServer(handler)
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -353,6 +374,10 @@ test('MCP stdio uses its process supplier directory policy and refuses an unsupp
   assert.match(JSON.stringify(attempted.content), /Controlled launch refusal/)
   assert.deepEqual(paths, ['project'])
   assert.deepEqual(launches, ['/remote/workspaces/selected-project'], 'No host workspace path is inferred or substituted')
+  const resumed = await supported.tool.execute({action: 'list', server: 'dynamic'}, {...call, attempt: {id: 'retry', number: 1}})
+  assert.equal(resumed.isError, true)
+  assert.match(JSON.stringify(resumed.content), /retry cannot launch its replacement/)
+  assert.equal(launches.length, 1)
 })
 
 test('dynamic HTTP configuration, credentials and grants pin the connection despite identical remote schemas', async t => {

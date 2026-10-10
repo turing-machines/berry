@@ -62,7 +62,7 @@ async function fixture(t: TestContext, clock = new RetryClock()) {
         const result = await access.state.set(collection, key, version, value, signal)
         await onSave?.('after', value)
         return result
-      }}}, undefined, {remote: ['inspect']})
+      }}}, undefined, dynamic ? {} : {remote: ['inspect']})
   }
   const open = async () => {
     machine = await compose(join(directory, 'history.sqlite'), host => {
@@ -236,15 +236,17 @@ test('recovery cannot cross a changed catalog, credential or stateful session', 
 
 test('dynamic HTTP replacement keeps its own catalog and management cannot be replayed by recovery', async t => {
   const f = await fixture(t), dynamic = f.competitor(true)
-  const input = {action: 'connect', configuration: {id: 'remote', transport: 'http', url: f.url, tools: ['generate']}}
+  const input = {action: 'connect', configuration: {id: 'constructor', transport: 'http', url: f.url, tools: ['generate']}}
   const first = await dynamic.tool.execute(input, {id: 'connect', signal: t.signal})
   const catalog = payload(first).catalog
   assert.equal(await dynamic.tool.recover!(input, {id: 'connect', signal: t.signal}), undefined)
-  await dynamic.tool.execute({action: 'disconnect', server: 'remote'}, {id: 'disconnect', signal: t.signal})
+  await dynamic.tool.execute({action: 'disconnect', server: 'constructor'}, {id: 'disconnect', signal: t.signal})
   const second = await dynamic.tool.execute(input, {id: 'replacement', signal: t.signal})
   assert.notEqual(payload(second).catalog, catalog)
-  assert.equal((await dynamic.tool.execute(invocation(catalog), {id: 'old-catalog', signal: t.signal})).isError, true)
+  assert.equal((await dynamic.tool.execute({...invocation(catalog), server: 'constructor'}, {id: 'old-catalog', signal: t.signal})).isError, true)
   assert.equal(f.observed.effects, 0)
+  assert.throws(() => new MCPConnections({component: 'controlled'}, {connect: {transports: ['http'], tools: ['inspect']}}, undefined,
+    f.vault, fetch, new ComponentAccess(f.machine, new TestClock(), 'controlled'), undefined, {remote: ['inspect']}), /original configured/)
 })
 
 test('permanent denial and invalid input do not become retries', async t => {
@@ -259,6 +261,15 @@ test('permanent denial and invalid input do not become retries', async t => {
   const initial = f.observed.lists, unauthorized = await f.run(invocation(catalog))
   assert.equal(unauthorized.result.status, 'failed'); assert.equal(f.observed.lists - initial, 1)
   assert.equal(unauthorized.view.calls[0]!.attempts?.length ?? 0, 0, 'Static credential rejection cannot request OAuth refresh')
+})
+
+test('an unrepresentable Retry-After is refused instead of silently shortening the provider wait', async t => {
+  const f = await fixture(t)
+  f.intercept((m, r) => {if (m.method !== 'tools/list') return false; r.writeHead(429, {'retry-after': '9'.repeat(400)}).end(); return true})
+  const result = await f.run({action: 'list', server: 'remote'})
+  assert.equal(result.result.status, 'failed')
+  assert.equal(f.observed.lists, 1)
+  assert.equal(result.view.calls[0]!.attempts?.length ?? 0, 0)
 })
 
 test('a persisted retry wait survives restart and cancellation without dispatching generation', async t => {

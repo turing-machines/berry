@@ -59,7 +59,8 @@ against that provider, a paid operation, or another CLI credential version.
 [Official CLI](https://github.com/higgsfield-ai/cli).
 
 Revision 2 also uses bounded catalog discovery: list/search summaries, then
-`describe` the chosen Tool before calling it. Revision 1's interface remains exact.
+`describe` the chosen Tool before calling it. Removed selections are not silently
+upgraded, and their recorded work remains unchanged.
 Account readiness, selected workspace, available credits and permitted Tools are
 separate observations. Use the provider's current workspace/balance operations;
 never infer a payer from a token name or silently select another account.

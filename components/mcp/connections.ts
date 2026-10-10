@@ -104,6 +104,7 @@ export class MCPConnections {
     this.#authorization = new Map(authorization)
     this.#access = access; this.#readOnly = Object.freeze(Object.fromEntries(Object.entries(readOnly).map(([id, names]) => [id, Object.freeze([...names])])))
     if (!access?.content.retain) throw new Error('Recoverable MCP requires scoped Content retention')
+    if (Object.keys(this.#readOnly).some(id => !this.#connections.has(id))) throw new Error('Read-only qualification requires an original configured MCP connection')
     this.version = address({implementation: 'mcp-connections-v3', component, scope: owner.id ?? null, options, computer: computer?.version ?? null, secrets: secrets.version,
       readOnly: this.#readOnly})
     const definition = {name: 'mcp', description: 'Use MCP servers through original Tool contracts. Start with servers, then list a server: it returns bounded summaries, permitted flags and a complete-catalog token. Search with text; continue using next as after and the same text/catalog. Use describe with catalog and tool for one complete original schema before call. arguments is complete JSON text. A changed catalog requires fresh discovery and a new choice. Login, descriptions and annotations grant no operations. A lost response leaves uncertain effects; do not replay. connect/disconnect require explicit host policy; no sampling, elicitation, automatic installation or remote UI authority is granted.',
@@ -146,10 +147,10 @@ export class MCPConnections {
         const connection = this.#connections.get(id)
         if (!connection) return this.#refuse('MCP connection ended while this operation was waiting; nothing was dispatched')
         if (input.action === 'disconnect') {await connection.resource?.close(); if (connection.dynamic) this.#connections.delete(id); return {isError: false, content: {server: id, disconnected: true}}}
-        if (call.attempt && connection.configuration.transport === 'stdio' && !connection.resource?.connected)
-          return this.#refuse('The original MCP process is unavailable; a retry cannot launch its replacement')
-        const readOnly = this.#readOnly[id]?.includes(input.tool ?? '') === true
+        const readOnly = Object.hasOwn(this.#readOnly, id) && this.#readOnly[id]!.includes(input.tool ?? '')
         const perform = async (dispatch?: () => Promise<void>): Promise<ToolResult> => {
+          if (call.attempt && connection.configuration.transport === 'stdio' && !connection.resource?.connected)
+            return this.#refuse('The original MCP process is unavailable; a retry cannot launch its replacement')
           if (input.action === 'call' && !connection.resource?.connected && !(!connection.dynamic && connection.configuration.transport === 'http')) return this.#refuse('MCP connection is no longer open; no server was restarted and no Tool was dispatched. Rediscover a configured server, or explicitly disconnect and connect a dynamic server, before selecting a new catalog.')
           let resource: MCPConnectionResource
           try {
