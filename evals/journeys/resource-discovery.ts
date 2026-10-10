@@ -52,9 +52,14 @@ export default async function run(session: DesktopSession) {
     assert.ok(execution.calls.every(call => call.target?.id === 'get_machine'))
     assert.equal(execution.outcome, null)
     await session.expect(session.page.getByText(text, {exact: true})).toBeVisible()
-    await session.evidence.json('resource-discovery/' + phase, {execution, result})
+    // Original Tool outcomes remain in history.bundle. The explicit public
+    // projection avoids treating the OAuth observation's "authorization" field
+    // as a credential header in the evaluator's general JSON redactor.
+    await session.evidence.json('resource-discovery/' + phase, {execution: id, component: row.id,
+      connection: {id: connection.id, state: connection.state, transport: connection.transport},
+      grant: connection.authorization, permission, calls: execution.calls.map(call => ({id: call.id, target: call.target}))})
     await session.evidence.save('resource-discovery/' + phase + '.png', await session.page.screenshot(), 'image/png')
-    phases.push({phase, execution: id, status: expected, permission})
+    phases.push({phase, execution: id, status: connection.authorization.status, permission})
   }})
   await session.evidence.json('resource-discovery/result', {phases, paidCalls: 0, providerDispatches: 0})
 }

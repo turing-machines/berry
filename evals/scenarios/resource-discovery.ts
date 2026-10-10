@@ -1,7 +1,7 @@
 import {scenario} from '../scenario.ts'
 import {DesktopDriver} from '../drivers/desktop.ts'
 
-export default scenario({id: 'resource-discovery', version: '1', boundary: 'desktop', modelMode: 'none', timeoutMs: 360000,
+export default scenario({id: 'resource-discovery', version: '2', boundary: 'desktop', modelMode: 'none', timeoutMs: 360000,
   description: 'An unchanged ordinary conversation discovers current resource authorization before/after login, reopening, Reset and disconnect without invoking the resource.',
   evidenceBytes: 67108864,
   async run(context) {
