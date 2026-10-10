@@ -53,14 +53,16 @@ export function StatusLabel({label, attention = false}: {label: string; attentio
 // Disclosure changes presentation only. Keep the original diagnostic available
 // without making internal addresses part of the everyday navigation.
 export function Details({label = 'Technical details', children}: {label?: string; children: ReactNode}) {
-  const {color} = useTheme(), [open, setOpen] = useState(false)
+  const {color} = useTheme(), {height} = useWindowDimensions(), [open, setOpen] = useState(false)
   return <View style={{gap: 8}}>
     <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{expanded: open}} onPress={() => setOpen(!open)}
       style={{flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, alignSelf: 'flex-start'}}>
       <Ionicons name={open ? 'chevron-down' : 'chevron-forward'} size={14} color={color.muted} />
       <Text style={{color: color.secondary, fontSize: 14}}>{label}</Text>
     </Pressable>
-    {open && <View style={{gap: 8, padding: 14, borderRadius: 10, backgroundColor: color.fill}}>{children}</View>}
+    {open && <ScrollView testID="details-content" accessibilityLabel={`${label} content`} nestedScrollEnabled
+      style={{maxHeight: Math.max(160, Math.min(320, height * 0.4)), flexGrow: 0, borderRadius: 10, backgroundColor: color.fill}}
+      contentContainerStyle={{gap: 8, padding: 14}}>{children}</ScrollView>}
   </View>
 }
 
