@@ -740,11 +740,11 @@ test('two instances of the same installed agent isolate context, drafts and canc
   let fixture = await agentFixture(path)
   let server = new Host(fixture.machine, { entry: fixture.entry, token, limits }, new SystemClock())
   const url = await server.listen(), saved = new Map<string, string>()
-  let sequence = 0, lose = true, loseResume = false
+  let sequence = 0, lose = true, loseInput = false
   const api = new Api({url, token}, async (url, init) => {
     const response = await fetch(url, init)
     if (String(url).endsWith('/start') && lose) { lose = false; await response.text(); throw new Error('Lost start acknowledgement') }
-    if (String(url).endsWith('/messages') && loseResume) { loseResume = false; await response.text(); throw new Error('Lost continuation input acknowledgement') }
+    if (String(url).endsWith('/messages') && loseInput) { loseInput = false; await response.text(); throw new Error('Lost instance input acknowledgement') }
     return response
   })
   const create = () => new Client(api, {read: async key => saved.get(key) ?? null,
@@ -799,9 +799,9 @@ test('two instances of the same installed agent isolate context, drafts and canc
   await client.selectInstance(second); await client.selectInstance(first)
   assert.equal(fixture.machine.revision, readAt, 'Reopening saved work is read-only')
   await client.conversation!.cancel()
-  loseResume = true
+  loseInput = true
   await client.conversation!.send()
-  assert.equal(loseResume, false, 'The actual continuation input endpoint must lose its receipt')
+  assert.equal(loseInput, false, 'The lost-receipt fault must reach the current input admission route')
   assert.match(client.conversation!.snapshot().error!, /Machine POST .*\/messages transport failed/)
   const accepted = fixture.machine.executions.length
   await client.conversation!.send()
