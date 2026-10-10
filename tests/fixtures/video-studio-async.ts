@@ -63,6 +63,7 @@ export async function videoStudioAsyncFixture(fail = false) {
       ...instanceTools(machine), contextTool({atCall: machine.queries.atCall.bind(machine.queries),
       value: machine.value.bind(machine), describeState: machine.describeState.bind(machine)}),
       tool('plan_film', () => plan), tool('restore_project', () => {throw Error('Unexpected restore')}), tool('open_review', () => ({})),
+      tool('inspect_file', () => {throw Error('Unexpected attachment read in production-only witness')}),
       tool('video.music', () => {media.push('music'); return asset('music')}), tool('prepare_image', () => {throw Error('Unexpected image selection')}), tool('generate_image', () => {throw Error('Unexpected image')}),
       tool('video.collect', () => {throw Error('Unexpected collection')}),
       tool('video.clip', async (_, signal) => {

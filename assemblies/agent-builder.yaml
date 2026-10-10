@@ -5,6 +5,7 @@ models:
     - openrouter-jev
 entry: agent_builder
 permissions:
+  - inspect_file
   - web_search
   - web_fetch
   - web_preview
@@ -77,6 +78,7 @@ limits:
   concurrency: 2
   timeout: 3600000
 capabilities:
+  - inspect_file
   - web_search
   - web_fetch
   - web_preview
@@ -143,6 +145,7 @@ capabilities:
   - inspect_schedules
   - pause_schedule
 packages:
+  - package: berry/retained-files@2
   - package: berry/vault@1
   - package: berry/local-computer@2
   - package: berry/docker-services@1

@@ -544,7 +544,11 @@ export class HostComponents implements MachineComponents {
       const add = (items: readonly Binding[]) => bindings.push(...items.filter(item => wants([item.id])))
       add([{id: 'word-count', version: '1', tool: new WordCount()}, {id: 'text-report', version: '1', definition: reportDefinition, step: report}])
       add(stateTools(machine.state!, 'user'))
-      add([contextTool({atCall: machine.queries.atCall.bind(machine.queries), value: machine.value.bind(machine), describeState: machine.describeState.bind(machine)})])
+      const contextAccess = {atCall: machine.queries.atCall.bind(machine.queries), value: machine.value.bind(machine), describeState: machine.describeState.bind(machine)}
+      add([contextTool(contextAccess)])
+      const priorContext = contextTool(contextAccess, 1), priorContextTarget = targetOf(priorContext)
+      if (machine.installations.some(item => item.installation.bindings.some(target => address(target) === address(priorContextTarget))))
+        held.retainedBindings.set(address(priorContextTarget), priorContext)
       const machineSources: Parameters<typeof machineTool>[1] = {host: {platform: process.platform, architecture: process.arch, mode: this.#options?.hostedAccount ? 'hosted' : 'local'},
         environment: held.environment, components: () => manager.list(), observations: held.observations,
         ...(configured ? {configured: () => configured.entries()} : {}),

@@ -20,6 +20,7 @@ models:
 entry: assistant
 startup: true
 permissions:
+  - inspect_file
   - windows-audio.devices
   - windows-audio.capture
   - alsa-audio.devices
@@ -120,6 +121,7 @@ limits:
   concurrency: 6
   timeout: 86400000
 capabilities:
+  - inspect_file
   - windows-audio.devices
   - windows-audio.capture
   - alsa-audio.devices
@@ -203,6 +205,7 @@ capabilities:
   - start_agent
   - inspect_agent
 packages:
+  - package: berry/retained-files@2
   - package: berry/vault@1
   - package: berry/local-computer@2
   - package: berry/docker-services@1

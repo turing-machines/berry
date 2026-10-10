@@ -48,7 +48,7 @@ test('complete authoring examples compile together and every classifier schema m
 
 test('every builder author receives the language reference before making a model decision', async () => {
   const sources = [...await new SourceCapture().sources('bundles/agent-builder'), ...await new SourceCapture().sources('bundles/authoring'),
-    {path: 'environment.md', content: readFileSync('bundles/environment/environment.md', 'utf8')}]
+    ...await new SourceCapture().sources('bundles/environment')]
   // These guides reference the ordinary UI selector, supplied by the host bundle.
   sources.push(...(await new SourceCapture().sources('bundles/ui')))
   const definitions = sources.filter(item => item.path.endsWith('.md')).map(item => parseSource(item.content, []))

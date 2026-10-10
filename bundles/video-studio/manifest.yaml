@@ -38,6 +38,7 @@ requires:
   - set_instance_state
   - get_context
   - read_file
+  - inspect_file
   - image.sunburst
   - image.flare
   - video.clip

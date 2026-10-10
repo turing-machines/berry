@@ -247,6 +247,10 @@ export class ModelRoutine {
     return new Compaction(model.descriptor.context_length, model.settings.max_output_tokens as number, this.#management.compaction)
   }
 
+  #preparationCalls(): number {
+    return (this.#template?.definition.dynamic ? this.#template.readers.length : 0) + (this.#configuration ? 1 : 0)
+  }
+
   #request(state: State, consume: readonly string[], input: Json | undefined, messages: readonly Message[], runtime: Pick<StepInput, 'budget' | 'observation'>): Step {
     if (!('generation' in this.#model)) throw new Error('Model routine does not use generation')
     if (state.pending !== null) throw new Error('Cannot compile context with pending tools')
@@ -306,12 +310,13 @@ export class ModelRoutine {
     const selected = this.#selection(state), model = selected.model
     const offered = this.#offered(context)
     const tools = [...offered].map(([name, dependency]) => ({...dependency.target.definition, name}))
-    // The last call of an allowance must be the final answer: with one call left
-    // no Tool result could be read, and with none left there is no inference. A
+    // Final inference and its mandatory preparation must still fit: a dynamic
+    // system variable or configured request is another ordinary call. A
     // position that cannot infer ends with its exact input, so that the caller
     // can continue the same work under another allowance.
     const remaining = runtime.budget?.calls === undefined ? undefined : runtime.budget.calls - this.#reserve
-    const toolChoice = remaining === 1 ? 'none' : readToolChoice({type: 'allowed_tools', tools: selected.tools}, tools)
+    const toolChoice = remaining !== undefined && remaining <= 1 + this.#preparationCalls()
+      ? 'none' : readToolChoice({type: 'allowed_tools', tools: selected.tools}, tools)
     const before = state.context.selection
     const { contextChanged, ...current } = state
     const changed = !!contextChanged || address(context.selection) !== address(before)
@@ -320,7 +325,7 @@ export class ModelRoutine {
     // observer did with one call left, reporting every requirement unobserved.
     // A conversation answers a question without tools, so it may.
     const opening = context.turns.length === 0 && !context.selection.start && !this.#source.conversation
-    if (remaining !== undefined && (remaining <= 0 || remaining <= 1 && opening && tools.length > 0)) {
+    if (remaining !== undefined && (remaining <= 0 || remaining <= 1 + this.#preparationCalls() && opening && tools.length > 0)) {
       const exhausted = {...current, context: context.state, messages: [...state.messages, ...messages]}
       if (state.outstanding?.length) return {state: {...exhausted, phase: 'waiting'}, consume, calls: [], wait: true}
       return {state: exhausted, consume, calls: [], result: this.#checkpoint(input)}
@@ -671,11 +676,11 @@ export class ModelRoutine {
       // end the position without a checkpoint. The calls that fit run; the rest
       // are refused like unoffered tools, with the last call kept for the final
       // answer, so the position still reaches its checkpoint.
-      const room = Math.max(0, budget.calls - 1)
+      const room = Math.max(0, budget.calls - this.#reserve - this.#preparationCalls() - 1)
       let fitting = 0
       const bounded = response.calls.filter(call => call.error === undefined).length > room ? {...turn, response: {...response,
         calls: response.calls.map(call => call.error !== undefined || fitting++ < room ? call : {id: call.id, name: call.name,
-          error: `Tool was not executed: this position's allowance has ${budget.calls} call(s) left and the last must be the final answer, so only ${room} of the proposed calls could run. The earlier calls of this batch ran. Finish with the final answer; the work continues under a new allowance.`})}} : turn
+          error: `Tool was not executed: this position's allowance has ${budget.calls} call(s) left; final inference, mandatory preparation reads and any successor reserve must still fit, so only ${room} of the proposed calls could run. The earlier calls of this batch ran. Finish with the final answer; the work continues under a new allowance.`})}} : turn
       const executable = bounded.response.calls.filter(call => call.error === undefined)
       if (executable.some(call => !offered.has(call.name) || !Object.hasOwn(saved.callModes ?? {}, call.name)))
         return finish({status: 'failed', content: 'Model requested a tool that was not offered'})

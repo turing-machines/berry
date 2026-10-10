@@ -66,6 +66,11 @@ microtasks to 8192. The adapter reserves a fixed 128 MiB WASM arena around the
 across job execution, which becomes stale if WASM memory grows during that job.
 The fixed arena prevents that growth and keeps oversized-result failures and
 subsequent executions usable. Worker/compute deadlines remain enforced by the adapter.
+Worker initialization and queued proposals have a separate 30-second transport
+deadline. The original two-second compute deadline starts when that proposal
+actually enters the evaluator, rather than including startup and earlier work.
+The queue remains capped at 32 and Control still owns execution allowances.
+No timed-out proposal or Tool effect is retried by this transport correction.
 
 There is one authoring contract: a default function. The old named `step` entry
 is rejected, with no compatibility executor. Internal Step proposals remain an

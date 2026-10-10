@@ -48,7 +48,7 @@ async function fixture(t: TestContext, respond: (body: any, signal: AbortSignal)
   t.after(async () => {await machine.close(); await runtime.close(); rmSync(directory, {recursive: true, force: true})})
   return {get machine() {return machine}, requests, grants, environment,
     async prepare(sources: Source[], entry: string, permissions = grants) {
-      return machine.prepare(buildComposition(sources, entry, [], ['set_instance_state']), permissions)
+      return machine.prepare(buildComposition(sources, entry, [], grants), permissions)
     },
     async run(root: string, entry: string, input?: Json) {
       const id = await machine.invoke(root, entry, input, budget())
@@ -67,6 +67,27 @@ test('runtime paths are singular, selective and single-pass across environment, 
   for (const path of ['$.output', '$.secret', '$.parent.state.secret', '$.input.*', '$.calls', '$.state', '$.input[?@.x]'])
     assert.throws(() => new InstructionTemplate('{{ ' + path + ' }}'))
   assert.throws(() => template.render(template.bind(new Map([['example', 'x']])), {}, []), /unavailable/)
+})
+
+test('a Tool batch leaves room for dynamic system-variable refresh and the final inference', async t => {
+  const f = await fixture(t, body => body.tool_choice === 'none' ? answer('Finished from the recorded result.')
+    : Response.json({choices: [{finish_reason: 'tool_calls', message: {role: 'assistant', content: '',
+      tool_calls: ['first', 'second'].map(id => ({id, type: 'function', function: {name: 'get_machine',
+        arguments: JSON.stringify({select: ['$.machine.agents']})}}))}}]}))
+  const root = await f.prepare([model('bounded', 'Machine orientation: {{ $.machine.summary }}', 'tools: [get_machine]\n')], 'bounded')
+  const id = await f.machine.invoke(root, 'bounded', 'Read the declarations, then finish.', {...budget(), calls: 5})
+  const outcome = await f.machine.run(id)
+  assert.deepEqual(outcome, {status: 'completed', content: 'Finished from the recorded result.'})
+  assert.equal(f.requests.length, 2)
+  assert.equal(f.requests[1].tool_choice, 'none')
+  const calls = f.machine.inspect(id).calls
+  assert.equal(calls.length, 5, 'Initial read, inference, one proposed read, fresh read, final inference')
+  let proposed = 0
+  for (const call of calls.filter(call => call.target?.definition.name === 'get_machine')) {
+    const args = await f.machine.value(call.args!) as {select: string[]}
+    if (args.select[0] === '$.machine.agents') proposed++
+  }
+  assert.equal(proposed, 1, 'The excess proposal is refused without losing final-answer capacity')
 })
 
 test('machine templates share one snapshot, refresh new decisions and retain accepted retries', async t => {

@@ -4,6 +4,8 @@
   module: ../components/computer/component.ts#LocalComputerComponent
 - package: berry/retained-files@1
   module: ../components/files/component.ts#FileContentComponent
+- package: berry/retained-files@2
+  module: ../components/files/component.ts#FileInspectionComponent
 - package: berry/host-computer@1
   module: ../components/computer/host-component.ts#HostComputerComponent
 - package: berry/docker-sandbox@1

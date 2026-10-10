@@ -17,10 +17,47 @@ import {HostComponents} from '../composition/components.ts'
 import {assemblyConfiguration, buildAssembly, openAssembly} from '../composition/assembly.ts'
 import {buildComposition} from '../native/build.ts'
 import {LocalComputerComponent} from '../components/computer/component.ts'
+import {targetOf} from '../machine/control/step.ts'
+import {ComponentManager} from '../machine/components.ts'
+import {FileContentComponent, FileInspectionComponent} from '../components/files/component.ts'
 
 const signal = new AbortController().signal
 const digest = (bytes: Uint8Array) => 'sha256:' + createHash('sha256').update(bytes).digest('hex')
 const metadata = {mediaType: 'application/octet-stream', filename: 'sample.bin'}
+
+test('file inspection reads exact bounded text and binary, preserves byte Tools and refuses unrelated operands', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-inspection-')), workspace = new Workspace(directory)
+  const history = await History.open(new MemoryStore(), () => 'inspection')
+  t.after(async () => {await workspace.close(); await history.close(); await rm(directory, {recursive: true, force: true})})
+  const retain = (value: Json) => history.retain(value)
+  const old = retainedFileTools(workspace, retain), current = retainedFileTools(workspace, retain, true)
+  assert.deepEqual(current.slice(0, 3).map(targetOf), old.map(targetOf), 'Every predecessor Target stays exact')
+  const binding = current.find(tool => tool.id === 'inspect_file')!
+  assert.ok('tool' in binding)
+  const bytes = Buffer.concat([Buffer.from('первый код\n'), Buffer.alloc(4 * 1048576, 32)])
+  const stored = await retainFile(retain, (async function* () {yield bytes})(), {...metadata, mediaType: 'text/plain'})
+  const memory = new Retained(ref => history.value(ref), ref => history.has(ref), [stored.file.$ref]).reader
+  const call = {id: 'read', signal, memory}
+  const text = await binding.tool.execute({file: stored.file, length: 64}, call)
+  assert.equal(text.isError, false)
+  const content = text.content as any
+  assert.equal(content.text, bytes.subarray(0, 64).toString('utf8'))
+  assert.equal(content.range.next, 64); assert.equal(content.range.complete, false)
+  assert.equal(content.file.sha256, digest(bytes)); assert.equal(content.range.sha256, digest(bytes.subarray(0, 64)))
+  assert.ok(JSON.stringify(content).length < 1500, 'A 4 MiB file stays outside the model context')
+  assert.equal((await binding.tool.execute({file: stored.file, length: 1}, call)).isError, true, 'No replacement for a split UTF-8 character')
+  const binary = Buffer.from([0xff, 0, 1, 0xaa])
+  const saved = await retainFile(retain, (async function* () {yield binary})(), metadata)
+  const access = new Retained(ref => history.value(ref), ref => history.has(ref), [saved.file.$ref]).reader
+  const inspected = (await binding.tool.execute({file: saved.file, encoding: 'hex'}, {...call, memory: access})).content as any
+  assert.equal(inspected.text, 'ff0001aa'); assert.equal(inspected.range.bytes, 4)
+  assert.equal(inspected.range.complete, true); assert.equal(inspected.range.next, null)
+  assert.equal(inspected.range.sha256, digest(binary))
+  assert.equal((await binding.tool.execute({file: saved.file}, {...call, memory: access})).isError, true)
+  await assert.rejects(binding.tool.execute({file: saved.file}, call), /outside the captured/)
+  await assert.rejects(binding.tool.execute({file: stored.file, length: 65537}, call), /65536|maximum/)
+  assert.equal((await binding.tool.execute({file: stored.file, offset: bytes.length + 1}, call)).isError, true)
+})
 
 test('retained files survive source removal and History reopen, with scoped ranges and atomic export', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-retained-file-'))
@@ -144,4 +181,13 @@ test('the optional file package composes native consumers while existing Compute
   assert.equal(await readFile(join(workspace, 'copy'), 'utf8'), 'large files use scoped references')
   const again = await owner.machine.invoke(old, 'old', {path: 'source'}, {calls: 2, steps: 8, concurrency: 1, deadline: Date.now() + 10000})
   assert.equal((await owner.machine.run(again)).status, 'completed')
+  const previous = owner.machine.targets.filter(target => permissions.includes(target.id))
+  const manager = new ComponentManager(owner.machine.state!, [FileContentComponent.package, FileInspectionComponent.package])
+  const selected = (await manager.list()).find(item => item.id === 'files')!
+  await admin().send({id: 'files', version: selected.version, selection: {package: 'files', revision: '2', enabled: true}}, signal)
+  await owner.host.close(); await owner.machine.close(); owner = await open()
+  assert.deepEqual(owner.machine.targets.filter(target => permissions.includes(target.id)), previous)
+  assert.ok(owner.machine.targets.some(target => target.id === 'inspect_file'))
+  assert.equal(owner.machine.installations.find(item => item.root === root)!.available, true)
+  assert.equal(owner.machine.installations.find(item => item.root === old)!.available, true)
 })

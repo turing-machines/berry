@@ -23,12 +23,15 @@ tools:
   - inspect_execution
 ---
 export default async function (input, tools) {
-  const context = await tools.get_context({})
+  const context = await tools.get_context({recent: 3})
   const received = context.messages ?? []
   const messages = received.filter(message => !message.source)
   if (received.length && !messages.length) return {decision: 'self', reason: 'Inter-agent input already has an explicit destination.'}
   const request = messages.length === 1 ? messages[0].content
     : messages.length ? messages.map(message => message.content) : context.input
+  const observedMessages = context.evidence.messages.filter(message => !message.source)
+  const requestEvidence = observedMessages.length === 1 ? observedMessages[0].content
+    : observedMessages.length ? observedMessages.map(message => message.content) : context.evidence.input
   if (request === undefined) return {decision: 'self', reason: 'No current user request.'}
   const explicit = Object.hasOwn(input, 'execution') || Object.hasOwn(input, 'content') ? input : undefined
   const validRequest = args => !Object.hasOwn(args, 'execution') && !Object.hasOwn(args, 'content')
@@ -80,7 +83,7 @@ export default async function (input, tools) {
     .sort((a, b) => b.updatedAt - a.updatedAt)
   const candidates = explicit ? [await tools.inspect_execution({execution: explicit.execution, instance: true})] : eligible.slice(0, 8)
   const recent = context.turns.slice(-3).map(turn => ({messages: turn.messages ?? [], response: turn.response.text ?? ''}))
-  const choice = await tools.route_choice({request, recent, candidates, agents,
+  const choice = await tools.route_choice({request: requestEvidence, recent, candidates, agents,
     incomplete: page.more || eligible.length > candidates.length || !declared.complete || available.length + configured.length > agents.length})
   if (choice === 'self' || choice === 'clarify') return {decision: choice, candidates}
   const filter = {type: 'object', properties: {type: {const: 'response.completed'}}, required: ['type']}

@@ -6,6 +6,7 @@ if (!parentPort) throw new Error('JavaScript evaluation requires a worker')
 parentPort.on('message', (request: { id: number; source: string; options: CodeOptions; input: string } | null) => {
   if (request === null) { parentPort!.close(); return }
   const {id, source, options, input} = request
+  parentPort!.postMessage({id, started: true})
   try { parentPort!.postMessage({ id, step: compileReplay(source, options)(input) }) }
   catch (error) {
     // Only bounded diagnostics leave the isolated evaluator, never host stacks

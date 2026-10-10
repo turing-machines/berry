@@ -1,5 +1,30 @@
 # AGENTS.md
 
+Attachment routing corrections (2026-10-10): Retained Files revision 2 adds the
+separately granted `inspect_file` operation over existing scoped Content, with
+bounded strict UTF-8/hex reads and distinct retained-file/range digests. Revision
+1 and its three original Targets remain exact. AB/VS use this reader; AB's
+presentation instructions allow requested user checksums and identifiers.
+`get_context({recent:3})` keeps original current input and routing provenance,
+projects historical media as text evidence, and omits Tool payloads; delivery
+still uses the unchanged original. Exact predecessor context readers remain
+available to retained preparations. JavaScript queue/startup waiting is separate
+from the existing compute limit. Native reserves mandatory template/configuration
+reads and final inference before admitting proposed Tools. No alternate routing
+registry, model-name policy or automatic retry was introduced.
+The final local check passed 1,925 tests with twelve skips, both typechecks and
+the 504-file architecture check; an isolated Windows source witness passed 33
+checks. Printed-image/file cases passed twice per AB, VS, Codex and Claude Code
+across the final recipient cohorts, including continuation after restart. Native
+Codex/Claude also passed the original pixel-font cases. Earlier Luna/Sol pixel
+OCR errors, a spending refusal, intermediate fixture failures and AB's checksum
+refusal remain retained; ordinary printed-text success does not repair arbitrary
+model recognition. The original full check had three failures before correction.
+See `artifacts/routing-attachment-fixes-2026-10-10/verified.json` and its finite
+thermal evidence. This is source qualification, not a new Windows delivery or
+macOS qualification. Saved selections/grants and existing conversations were not
+changed; new file consumers require ordinary component/grant/preparation updates.
+
 Resource discovery completion (2026-10-10): `get_machine` version 4 projects
 configured components, public connection observations and searchable/paged
 resource and Tool lists from their existing owners. Optional component `observe`

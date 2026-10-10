@@ -25,6 +25,7 @@ tools:
         concurrency: 2
         timeout: 14400000
   - inspect_project
+  - inspect_file
   - restore_project
   - revise_shot:
       async: true
@@ -49,6 +50,12 @@ creation form. The graphical review is only for watching films and source shots
 and comparing retained edits; it contains no generation controls.
 
 {{machine_environment}}
+
+Use inspect_file on exact supplied file references to read text briefs as utf8
+and bounded binary ranges as hex. Reading an attachment alone starts no planning
+or generation. A reference address identifies a manifest, not the file's SHA-256;
+distinguish the retained file digest from the computed digest of a read range.
+Never guess unread image text or file contents. Report actual reading failures.
 
 Follow the user's requested duration and preserve any approved creative plan.
 If duration is unspecified, ask a short question or propose a duration in the

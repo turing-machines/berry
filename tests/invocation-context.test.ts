@@ -42,7 +42,7 @@ test('a position continued through resume reads the original conversation throug
     },
     verify: () => ({answer: observation('passed', 'Observed.')}),
     evaluate: ['accepted'],
-  }, {calls: 8})
+  }, {calls: 12})
   root = await run.sample()
   const outcome = await run.ask(goal)
   assert.equal(outcome.status, 'completed', JSON.stringify(outcome))

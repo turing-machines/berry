@@ -175,6 +175,12 @@ trial. Both native profiles must be explicitly selected to cover all four.
 Case IDs are `<subject>-attachment-start` and `<subject>-attachment-restart`;
 the restart case requires its original start in the same trial.
 
+Version 7 uses a retained raster of ordinary printed digits for the document
+image. Set `pixelImages: true` to keep the original 3×5 pixel-font challenge.
+The same exact content assertions apply to both. The original pixel cases found
+OCR failures in Luna and Sol even when unchanged image bytes reached the model;
+success on printed text must not be reported as repair of those model failures.
+
 The recipient must return an independently generated number visible only in
 image pixels, the document's hidden first-line marker, the binary's first sixteen
 bytes and its SHA-256.

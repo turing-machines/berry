@@ -28,7 +28,7 @@ type Case = {id: string; category: string; request: Json; mode: 'start' | 'conti
 
 // Real, unchanged public agents. No recipient fixtures and no fake model replies.
 // Each native account is explicitly admitted by the existing evaluation runner.
-export default scenario({id: 'routing-journeys', version: '5', boundary: 'api', modelMode: 'live',
+export default scenario({id: 'routing-journeys', version: '7', boundary: 'api', modelMode: 'live',
   resources: ['native-harness'], timeoutMs: 1500000, evidenceBytes: 268435456,
   description: 'Actual Assistant routes requests to Agent Builder, Video Studio and observed native harnesses. Optional attachment cases independently check unchanged delivery, actual image/file reading and continuation after restart.',
   async run(context) {
@@ -44,8 +44,8 @@ export default scenario({id: 'routing-journeys', version: '5', boundary: 'api', 
     const config = parse(await readFile('assemblies/assistant.yaml', 'utf8'))
     config.entry = null; delete config.startup
     config.packages = config.packages.filter((p: {package: string}) => !['berry/assistant@1', 'berry/agent-builder@1', 'berry/cloud-call@1'].includes(p.package))
-    config.packages.push({package: 'berry/retained-files@1'}, {package: 'berry/ffmpeg@1', dependencies: {computer: 'computer'}, config: {ffmpeg, ffprobe}})
-    const extra = ['read_file', ...Object.values(videoStudioConnections)]
+    config.packages.push({package: 'berry/ffmpeg@1', dependencies: {computer: 'computer'}, config: {ffmpeg, ffprobe}})
+    const extra = ['read_file', 'inspect_file', ...Object.values(videoStudioConnections)]
     config.capabilities = [...new Set([...config.capabilities, ...extra])]
     config.permissions = [...new Set([...config.permissions, ...extra])]
     config.limits = {calls: 1536, steps: 6144, concurrency: 6, timeout: 1500000}
@@ -175,7 +175,7 @@ export default scenario({id: 'routing-journeys', version: '5', boundary: 'api', 
       assert.ok(Array.isArray(subjects) && subjects.length > 0 && new Set(subjects).size === subjects.length
         && subjects.every(name => ['agent_builder', 'video_studio', ...harnesses.map(item => item.profile)].includes(name)),
       'Select distinct available attachment recipients')
-      cases = await routingAttachmentCases(value => owner.machine.retain(value), subjects, context.signal)
+      cases = await routingAttachmentCases(value => owner.machine.retain(value), subjects, context.signal, context.input.pixelImages === true)
       await context.evidence.json('attachment-expectations', cases.map(item => ({id: item.id, ...item.attachment})))
     }
     const requested = context.input.cases

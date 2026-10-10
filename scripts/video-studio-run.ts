@@ -33,11 +33,11 @@ const ffmpeg = process.env.VIDEO_FFMPEG
 const ffprobe = process.env.VIDEO_FFPROBE
 if (mode !== 'collect' && (!ffmpeg || !ffprobe)) throw new Error('Set VIDEO_FFMPEG and VIDEO_FFPROBE to explicit executable paths')
 const grants = mode === 'collect' ? ['gemini-media.collect'] : mode === 'render' ? ['ffmpeg.render'] : [
-  'get_instance_state', 'set_instance_state', 'get_context', 'read_file', 'inspect_services', 'replace_service',
+  'get_instance_state', 'set_instance_state', 'get_context', 'read_file', 'inspect_file', 'inspect_services', 'replace_service',
   ...Object.values(videoStudioConnections), 'openrouter-jev', 'openrouter-gpt-6-luna', 'openrouter-gpt-6-luna-stream']
 await writeFile(join(directory, 'assembly.yaml'), stringify({entry: null,
   capabilities: ['get_instance_state', 'set_instance_state', 'get_context'], permissions: [],
-  packages: [{package: 'berry/vault@1'}, {package: 'berry/retained-files@1'},
+  packages: [{package: 'berry/vault@1'}, {package: 'berry/retained-files@2'},
     ...(mode === 'collect' ? [] : [{package: 'berry/local-computer@2'}, {package: 'berry/ffmpeg@1', dependencies: {computer: 'computer'}, config: {ffmpeg, ffprobe}}]),
     ...(live ? [{package: 'berry/openrouter@2'}] : [])], models: {preference: live ? ['openrouter-gpt-6-luna'] : []},
   limits: {calls: 160, steps: 640, concurrency: 2, timeout: 3600000}}))

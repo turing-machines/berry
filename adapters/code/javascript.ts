@@ -6,6 +6,7 @@ import type { Step, StepInput } from '../../machine/control/step.ts'
 import type { CodeRuntime, CodeOptions } from '../../machine/code.ts'
 
 const capacity = 32, timeout = 2000, idle = 1000
+const queueTimeout = 30000
 
 // The adapter owns bounded compute transport, not call scheduling. Control
 // accepts the resulting proposal; the worker cannot dispatch machine effects.
@@ -32,7 +33,10 @@ export class JavaScript implements CodeRuntime {
       const id = this.#sequence++
       worker.ref()
       return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => this.#fail(worker, new Error('JavaScript worker deadline exceeded')), timeout)
+        // Module initialization and earlier proposals are transport waiting,
+        // not this proposal's compute time. Each executing proposal retains
+        // the original compute limit; queued work has its own finite bound.
+        const timer = setTimeout(() => this.#fail(worker, new Error('JavaScript worker queue deadline exceeded')), queueTimeout)
         this.#pending.set(id, { resolve, reject, timer })
         try { worker.postMessage({ id, source, options, input: encoded }) }
         catch { this.#fail(worker, new Error('JavaScript worker is unavailable')) }
@@ -54,10 +58,15 @@ export class JavaScript implements CodeRuntime {
       resourceLimits: { maxOldGenerationSizeMb: 64 },
     })
     this.#worker = worker
-    worker.on('message', ({ id, step, error }: { id: number; step: Step; error?: string }) => {
+    worker.on('message', ({ id, started, step, error }: { id: number; started?: boolean; step: Step; error?: string }) => {
       if (this.#worker !== worker) return
       const pending = this.#pending.get(id)
       if (!pending) return
+      if (started) {
+        clearTimeout(pending.timer)
+        pending.timer = setTimeout(() => this.#fail(worker, new Error('JavaScript worker deadline exceeded')), timeout)
+        return
+      }
       this.#pending.delete(id)
       clearTimeout(pending.timer)
       if (error) pending.reject(new Error(error))

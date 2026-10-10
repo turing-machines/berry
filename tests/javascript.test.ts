@@ -87,6 +87,16 @@ test('each host owns its runtime; closing one rejects pending work without affec
   } finally { await first.close(); await second.close() }
 })
 
+test('queued proposals receive their own compute allowance after worker initialization and earlier work', async () => {
+  const runtime = new JavaScript()
+  try {
+    const rows = Array.from({length: 4096}, (_, row) => ({row, text: 'bounded payload '.repeat(4)}))
+    const step = runtime.compile('export default input => input.rows.reduce((sum, row) => sum + row.row, input.index)')
+    const results = await Promise.all(Array.from({length: 24}, (_, index) => step({...input, input: {index, rows}})))
+    for (const [index, result] of results.entries()) assert.equal(result.result?.content, 4096 * 4095 / 2 + index)
+  } finally {await runtime.close()}
+})
+
 test('closing a runtime during startup joins its worker without aborting the host process', async () => {
   const source = `
     import assert from 'node:assert/strict';
