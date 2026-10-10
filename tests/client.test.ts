@@ -616,6 +616,28 @@ test('lines of connected work group into one progress message beside the assista
   await client.conversation!.cancel()
 })
 
+test('observation notifications remain in History without appearing as user chat, including after reconnect', async t => {
+  const f = await fixture(t), client = f.create()
+  await client.connect()
+  const output = {type: 'execution.output', execution: 'recipient', sequence: 2, value: {$ref: await f.machine.retain('Original recipient answer')}}
+  const source = {execution: 'sender', instance: 'sender', call: 'subscription'}
+  await f.machine.send(f.id, {id: 'user-data', content: output})
+  await f.machine.send(f.id, {id: 'agent-message', source, content: 'A message from another agent'})
+  await f.machine.send(f.id, {id: 'notification', source, correlation: 'observe:' + '2'.repeat(64), content: output})
+  await f.machine.send(f.id, {id: 'completion', source, correlation: 'observe:' + '3'.repeat(64),
+    content: {type: 'execution.completed', execution: 'recipient', status: 'completed', value: output.value}})
+  await until(() => client.conversation!.snapshot().messages.filter(item => item.role === 'assistant').length === 4)
+  assert.deepEqual(client.conversation!.snapshot().messages.filter(item => item.role === 'user').map(item => item.content),
+    [output, 'A message from another agent'], 'User JSON and ordinary inter-agent messages remain visible')
+  const records = (await f.machine.read(f.id)).records.filter(record => record.direction === 'input')
+  assert.equal(records.length, 4)
+  assert.deepEqual(records[2]!.content, output, 'Presentation never rewrites the original notification')
+  const again = f.create()
+  await again.connect()
+  await until(() => again.conversation!.snapshot().messages.length === 6)
+  assert.deepEqual(again.conversation!.snapshot().messages, client.conversation!.snapshot().messages)
+})
+
 test('advisory activity snapshots replace only their own source and replay without executing work', async t => {
   const report = {type: 'activity.report', id: 'operation', title: 'Inspect input', status: 'running'}
   const program: Binding = {...chat, step: ({messages}) => ({state: null, consume: [], calls: [], wait: true,

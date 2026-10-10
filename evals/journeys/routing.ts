@@ -106,7 +106,9 @@ export default async function run(session: DesktopSession) {
     assert.equal(typeof answer, 'string')
     const visibleText = answer.replace(/[*_`#]/g, '').split('\n').find((line: string) => line.trim())!
       .replace(/^\s*(?:[-+>]|\d+[.)])\s+/, '').trim()
+    await session.page.getByTestId('conversation-message').last().scrollIntoViewIfNeeded()
     await session.expect(session.page.getByTestId('conversation-message').last()).toContainText(visibleText)
+    await session.expect(session.page.getByTestId('conversation-message').filter({hasText: /"type":\s*"execution\.(output|completed)"/})).toHaveCount(0)
     cases.push({request: item.text, recipient: receipt.executionId, delivery, replies, answer})
     await session.evidence.json('cases/' + index, cases.at(-1))
   }
@@ -138,5 +140,5 @@ export default async function run(session: DesktopSession) {
     else assert.equal(work, undefined, 'The direct reader must not borrow the Communication ceiling')
   }
   await session.evidence.save('routing.png', await session.page.screenshot({fullPage: true}), 'image/png')
-  await session.evidence.json('result', {cases: cases.length, readerAgreement: true, restarted: true, rendered: true})
+  await session.evidence.json('result', {cases: cases.length, readerAgreement: true, restarted: true, rendered: true, notificationEnvelopesHidden: true})
 }
