@@ -167,37 +167,17 @@ test('the corpus can grow beyond 64 through bounded updates and exact-version pa
   assert.equal(head.passages, 1023)
 })
 
-test('strict predecessor reading preserves original bytes until explicit conversion, without reviving old execution identities', async t => {
+test('obsolete corpus forms are refused without converting their retained selection or bytes', async t => {
   const history = await History.open(new MemoryStore(), () => 'old-recall'), context = access(history)
   t.after(() => history.close())
   const index = new RetainedIndexResource('index', context, 'notes'), old = await original(history, context, index)
-  const before = history.revision
-  const view = await index.inspect(signal()), page = await index.page({version: old.version}, signal())
-  assert.equal(view.root, old.root); assert.equal(view.indexed, 2); assert.deepEqual(page.items.map(p => p.passage), passages)
-  assert.equal(history.revision, before, 'Reading never migrates a snapshot')
-  assert.equal(index.interfaces[0]!.version, 2)
-  for (const binding of index.bindings) {
-    assert.ok('tool' in binding)
-    assert.notEqual(binding.version, address({implementation: 'retrieval-v1', resource: index.identity, definition: binding.tool.definition}))
-  }
-  const converted = await index.update({version: view.version}, signal())
-  assert.notEqual(converted.root, old.root)
-  const snapshot = await history.value(converted.root!) as {format: string; entries: {vector: {$ref: string}}[]}
-  assert.equal(snapshot.format, 'berry.retained-index/2')
-  assert.equal(typeof snapshot.entries[0]!.vector.$ref, 'string')
+  const before = history.revision, selected = await context.state.get('retrieval', 'notes')
+  await assert.rejects(index.inspect(signal()), /Incompatible retained corpus snapshot/)
+  await assert.rejects(index.page({version: old.version}, signal()), /Incompatible retained corpus snapshot/)
+  await assert.rejects(index.update({version: old.version}, signal()), /Incompatible retained corpus snapshot/)
+  assert.equal(history.revision, before)
+  assert.deepEqual(await context.state.get('retrieval', 'notes'), selected)
   assert.deepEqual(await history.value(old.root), old.value)
-  assert.equal((await index.search({version: converted.version, mode: 'semantic', query: 'billing', space: space.space, vector: [0, 1], limit: 1}, signal())).hits[0]!.id, 'billing')
-  const invalidRoot = await history.retain({...old.value, entries: Array.from({length: 65}, () => old.value.entries[0]!)})
-  await context.state.set('retrieval', 'notes', converted.version, reference(invalidRoot))
-  await assert.rejects(index.inspect(signal()), /original format bound/)
-  // The predecessor required well-formed text, but allowed these bounded labels.
-  // Its reader and explicit conversion must preserve that accepted metadata.
-  const metadata = [{id: 'old\ud800', text: 'Valid original text', origin: 'source\udfff'}]
-  const legacy = new RetainedIndexResource('index', context, 'legacy-metadata')
-  const retained = await original(history, context, legacy, 'legacy-metadata', metadata)
-  assert.deepEqual((await legacy.page({version: retained.version}, signal())).items.map(item => item.passage), metadata)
-  const migrated = await legacy.update({version: retained.version}, signal())
-  assert.deepEqual((await new RetainedIndexResource('index', context, 'legacy-metadata').page({version: migrated.version}, signal())).items.map(item => item.passage), metadata)
 })
 
 test('concurrent publication uses one State CAS; closing during retention cannot select a partial corpus and read races refuse', async t => {

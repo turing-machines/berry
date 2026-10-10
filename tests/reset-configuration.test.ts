@@ -85,8 +85,6 @@ export default async (input, tools) => tools.read({key: "project"})`}], 'entry',
   await configuration.send({action: 'limits', version: view.limits.version, limits: reviewedLimits}, signal())
   const source = await machine.state!.get('machine.configuration', 'source'), sourceRoot = (source.value as {$ref: string}).$ref
   const sourceBytes = await machine.export(sourceRoot)
-  const migration = await machine.state!.get('machine.migrations', 'agent-manifests')
-  assert.deepEqual(migration.value, {completed: true, unnamed: []})
   const ceiling = (await new MachinePermissions(machine.state!).read()).permissions
   await close()
   await mkdir(join(directory, 'workspace')); await writeFile(join(directory, 'workspace', 'erase.txt'), 'Private workspace data')
@@ -103,7 +101,6 @@ export default async (input, tools) => tools.read({key: "project"})`}], 'entry',
     const state = new State(retained)
     assert.deepEqual((await state.get('machine.configuration', 'source')).value, source.value)
     assert.deepEqual(await retained.export(sourceRoot), sourceBytes)
-    assert.deepEqual((await state.get('machine.migrations', 'agent-manifests')).value, migration.value)
     assert.deepEqual(state.keys('selected.installations'), ['connected', 'home', 'private-installed', 'technical'])
     assert.deepEqual(state.keys('installations'), [selectedHome.preparation!, privatePreparation, connectedPreparation].sort())
     assert.equal((await state.get('selected.installations', 'technical')).value, null)
@@ -119,7 +116,6 @@ export default async (input, tools) => tools.read({key: "project"})`}], 'entry',
   assert.equal(after.machine.id, id); assert.ok(after.machine.generation > generation)
   assert.deepEqual(after.assembly.limits, reviewedLimits)
   assert.deepEqual((await after.machine.state!.get('machine.configuration', 'source')).value, source.value)
-  assert.deepEqual((await after.machine.state!.get('machine.migrations', 'agent-manifests')).value, migration.value)
   const limits = (await host!.channels(after.machine).find(channel => channel.name === 'configuration')!.read(signal()) as any).limits
   assert.deepEqual(limits.selected, reviewedLimits); assert.deepEqual(limits.applied, reviewedLimits); assert.equal(limits.reopenRequired, false)
   assert.deepEqual((await new MachinePermissions(after.machine.state!).read()).permissions, ceiling)

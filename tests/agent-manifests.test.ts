@@ -1,14 +1,13 @@
 import {test} from 'node:test'
 import {randomUUID} from 'node:crypto'
 import assert from 'node:assert/strict'
-import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
+import {mkdtempSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {stringify} from 'yaml'
 import {compose} from '../composition/compose.ts'
 import {buildFile} from '../composition/build.ts'
 import {buildAssembly, openAssembly, startAssembly} from '../composition/assembly.ts'
-import {historicalAgents} from '../composition/native.ts'
 import {Agents} from '../machine/agents.ts'
 import {Memory, reference} from '../machine/memory/memory.ts'
 import {address} from '../machine/memory/value.ts'
@@ -16,11 +15,11 @@ import {exportBundle, importBundle} from '../machine/memory/bundle.ts'
 import {packageBundle, packageContent, type AgentDeclarations} from '../machine/package.ts'
 import type {CompositionLoader} from '../machine/installations.ts'
 import type {Binding} from '../machine/control/step.ts'
-import {buildComposition, readComposition} from '../native/build.ts'
+import {readComposition} from '../native/build.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {JavaScript} from '../adapters/code/javascript.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
-import {FaultStore, TestClock} from './helpers.ts'
+import {TestClock} from './helpers.ts'
 import {Host} from '../composition/host.ts'
 import {Api} from '../clients/shared/api.ts'
 import {Client} from '../clients/app/src/client.ts'
@@ -47,15 +46,6 @@ const load: CompositionLoader = (read, root, permissions, resources) => {
     exports: [{name: entry, target, permissions}]}
 }
 load.describe = (read, root) => ({entry: (read(root) as {entry: string}).entry})
-
-const historicalCapability: Binding = {id: 'echo', version: '1', tool: {definition: {name: 'echo', description: 'Controlled capability'},
-  execute: async () => ({isError: false, content: 'Controlled capability'})}}
-const historicalLoad: CompositionLoader = (...args) => {
-  const bound = load(...args)
-  return {...bound, bindings: bound.bindings.map(binding => 'step' in binding ? {...binding,
-    definition: {name: binding.definition.name, title: 'Historical Agent', description: 'Historical agent description'}} : binding)}
-}
-historicalLoad.describe = load.describe!
 
 test('finite public agents start through the shared client only when their accepted input permits an empty invocation', async t => {
   const explicit: CompositionLoader = (...args) => {
@@ -248,20 +238,6 @@ test('receiving machines validate public entries before accepting a package prep
   assert.deepEqual(machine.selections, [])
 })
 
-test('historical native metadata retains the complete accepted definition bounds during packaging', () => {
-  for (const description of ['', 'Complete historical description. '.repeat(160)]) {
-    const title = 'T'.repeat(256)
-    const bytes = buildComposition([{path: 'flow.md', content: `---\n${stringify({name: 'flow', title, description, language: 'javascript'})}---\nexport default () => null`}], 'flow')
-    const original = importBundle(bytes)
-    const agents = historicalAgents(ref => original.memory.get(ref), original.root)!
-    const packaged = importBundle(packageBundle(bytes, {name: 'test/historical', version: '1'}, agents))
-    const retained = packageContent(ref => packaged.memory.get(ref), packaged.root)
-    assert.equal(retained.root, original.root)
-    assert.equal(retained.package!.agents!.flow!.title, title)
-    assert.equal(retained.package!.agents!.flow!.description, description, 'Migration neither summarizes nor truncates previously accepted metadata')
-  }
-})
-
 test('assembly startup chooses an explicit public agent when several agents share one callable', async t => {
   const root = mkdtempSync(join(tmpdir(), 'berry-agent-startup-')), runtime = new JavaScript()
   t.after(async () => {await runtime.close(); rmSync(root, {recursive: true, force: true})})
@@ -335,134 +311,6 @@ test('Home keeps its accepted startup across code updates, removal and reopening
   assert.deepEqual(opened.machine.inspect(initial), original)
 })
 
-test('pre-contract selections migrate once without changing accepted behavior, grants, documents or original history', async t => {
-  // Captured with the pre-manifest implementation, not reconstructed using the
-  // migration under test. The fixture owns an isolated machine and no real keys.
-  const fixture = JSON.parse(readFileSync(new URL('./fixtures/agent-manifest-history.json', import.meta.url), 'utf8')) as {
-    preparation: string; selection: {id: string; root: string; preparation: string; version: number};
-    execution: string; agentId: string; records: string[];
-  }
-  const store = new MemoryStore(fixture.records)
-  let machine = await compose(store, [historicalCapability], 1, {load: historicalLoad, clock})
-  t.after(() => machine.close())
-  const original = machine.installations.find(item => item.root === fixture.preparation)!
-  const selected = machine.selections.find(item => item.id === 'desk')!
-  const migrated = machine.installations.find(item => item.root === selected.preparation)!
-  assert.notEqual(selected.preparation, fixture.preparation)
-  assert.equal(migrated.installation.composition.$ref, original.installation.composition.$ref)
-  assert.deepEqual(migrated.installation.bindings, original.installation.bindings)
-  assert.deepEqual(migrated.installation.permissions, ['echo'])
-  assert.deepEqual(migrated.installation.exports, original.installation.exports)
-  assert.deepEqual(migrated.agents, {flow: {title: 'Historical Agent', description: 'Historical agent description', entry: 'flow'}})
-  assert.equal(migrated.package!.name, 'test/historical')
-  assert.equal(machine.selections.find(item => item.id === 'removed')!.root, null)
-  assert.deepEqual((await machine.state!.get('documents', 'saved')).value, {text: 'User-owned document'})
-  const agents = new Agents(machine, {limits}, clock)
-  assert.deepEqual(agents.list().map(agent => agent.id), [fixture.agentId])
-  assert.equal(agents.instance(fixture.execution).title, 'Historical Agent')
-  assert.deepEqual(machine.inspect(fixture.execution).outcome, {status: 'completed', content: 'Historical result'})
-  assert.equal(machine.inspect(fixture.execution).origin, undefined, 'Migration does not invent provenance for already accepted work')
-  const records = await Array.fromAsync(store.read())
-  assert.deepEqual(records.slice(0, fixture.records.length), fixture.records, 'Every original commit remains byte-for-byte unchanged')
-  await machine.close()
-  const reopened = new MemoryStore(records)
-  machine = await compose(reopened, [historicalCapability], 1, {load: historicalLoad, clock})
-  assert.deepEqual(machine.selections.find(item => item.id === 'desk'), selected)
-  assert.deepEqual(await Array.fromAsync(reopened.read()), records, 'The migration neither repeats nor changes its selected preparation on reopen')
-})
-
-test('an interrupted selection migration reconciles accepted commits without duplicating authority or replaying work', async t => {
-  const fixture = JSON.parse(readFileSync(new URL('./fixtures/agent-manifest-history.json', import.meta.url), 'utf8')) as {
-    preparation: string; execution: string; agentId: string; records: string[];
-  }
-  const records = fixture.records.map(record => ({sequence: (JSON.parse(record) as {commit: {sequence: number}}).commit.sequence, record}))
-  for (const offset of [0, 1]) for (const after of [false, true]) {
-    const failing = new FaultStore()
-    await failing.initialize(records)
-    failing.failAt = records.at(-1)!.sequence + 1 + offset
-    failing.after = after
-    await assert.rejects(compose(failing, [historicalCapability], 1, {load: historicalLoad, clock}), /Injected/)
-    const accepted = await Array.fromAsync(failing.read())
-    assert.deepEqual(accepted.slice(0, fixture.records.length), fixture.records)
-    const store = new MemoryStore(accepted), machine = await compose(store, [historicalCapability], 1, {load: historicalLoad, clock})
-    t.after(() => machine.close())
-    const agents = new Agents(machine, {limits}, clock)
-    assert.deepEqual(agents.list().map(agent => agent.id), [fixture.agentId])
-    assert.equal(machine.installations.length, 2, 'Original preparation and one metadata successor are the only accepted preparations')
-    assert.equal(machine.executions.length, 1, 'Neither migration nor reconciliation replays the historical execution')
-    assert.deepEqual(machine.inspect(fixture.execution).outcome, {status: 'completed', content: 'Historical result'})
-    assert.deepEqual(machine.installations.map(item => item.installation.permissions), [['echo'], ['echo']])
-    assert.deepEqual((await machine.state!.get('machine.migrations', 'agent-manifests')).value, {completed: true, unnamed: []})
-  }
-})
-
-test('a retained unprepared default gains manifest metadata once and remains pending until its actual resource returns', async t => {
-  const fixture = JSON.parse(readFileSync(new URL('./fixtures/agent-manifest-pending-history.json', import.meta.url), 'utf8')) as {
-    source: string; composition: string; assembly: string; records: string[];
-  }
-  const root = mkdtempSync(join(tmpdir(), 'berry-pending-agent-')), runtime = new JavaScript()
-  t.after(async () => {await runtime.close(); rmSync(root, {recursive: true, force: true})})
-  writeFileSync(join(root, 'manifest.yaml'), stringify({package: {name: 'test/replacement', version: '2'},
-    agents: {replacement: {title: 'New Distribution Default', description: 'A changed default must not replace pending content.', entry: 'replacement'}}}))
-  writeFileSync(join(root, 'replacement.md'), '---\nname: replacement\ndescription: Changed default implementation\nlanguage: javascript\n---\nexport default () => "Changed default"')
-  writeFileSync(join(root, 'machine.yaml'), stringify({packages: [{id: 'desk', package: './manifest.yaml'}], entry: 'desk', startup: true, permissions: [], limits}))
-  const changedDefaults = await buildAssembly(join(root, 'machine.yaml'))
-  const components = {managed: true as const, bind: () => []}
-  const network: typeof fetch = async () => {throw new Error('Pending configuration upgrade requires no network')}
-  const fresh = new MemoryStore()
-  await assert.rejects(openAssembly(fresh, Buffer.from(fixture.assembly, 'base64'), components, {}, network, runtime), /no launcher/,
-    'A fresh machine must not infer a public agent from an old technical entry')
-  await assert.rejects(openAssembly(new MemoryStore(await Array.fromAsync(fresh.read())), Buffer.from(fixture.assembly, 'base64'), components, {}, network, runtime), /no launcher/,
-    'A failed fresh opening and a completed migration record without a source witness cannot authorize inference after restarting')
-  let store = new MemoryStore(fixture.records)
-  const pending = await openAssembly(store, changedDefaults, components, {}, network)
-  t.after(() => pending.machine.close())
-  assert.equal(pending.machine.selections.length, 1)
-  assert.equal(pending.machine.selections[0]!.preparation, undefined)
-  assert.deepEqual(pending.machine.selections[0]!.permissions, [])
-  assert.equal(pending.machine.pendingInstallations.length, 1)
-  assert.match(pending.machine.pendingInstallations[0]!.reason, /JavaScript runtime is unavailable/)
-  assert.equal(pending.assembly.entry, undefined)
-  const observation = {pending: new Agents(pending.machine, {limits}, clock).pending()}
-  assert.deepEqual(observation.pending[0]!.agents.map(({name, title, description}) => ({name, title, description})),
-    [{name: 'flow', title: 'Pending Agent', description: 'Finish the retained setup.'}], 'Pending metadata comes from retained source, not new defaults')
-  assert.deepEqual(new Agents(pending.machine, {limits}, clock).list(), [], 'A declaration is not an accepted executable preparation')
-  const source = await pending.machine.state!.get('machine.configuration', 'source')
-  assert.notEqual((source.value as {$ref: string}).$ref, fixture.source)
-  const upgraded = importBundle(pending.assembly.installations[0]!.bundle)
-  const packaged = packageContent(ref => upgraded.memory.get(ref), upgraded.root)
-  assert.equal(packaged.root, fixture.composition, 'Source migration preserves the exact previously captured behavior')
-  assert.deepEqual(packaged.package!.agents, {flow: {title: 'Pending Agent', description: 'Finish the retained setup.', entry: 'flow'}})
-  assert.deepEqual((await pending.machine.state!.get('machine.migrations', 'agent-manifests')).value,
-    {completed: true, unnamed: [reference(upgraded.root)]})
-  assert.deepEqual((await pending.machine.state!.get('documents', 'saved')).value, {text: 'Pending machine document'})
-  const records = await Array.fromAsync(store.read())
-  assert.deepEqual(records.slice(0, fixture.records.length), fixture.records)
-  await pending.machine.close()
-  store = new MemoryStore(records)
-  const restored = await openAssembly(store, changedDefaults, components, {}, network, runtime)
-  t.after(() => restored.machine.close())
-  assert.deepEqual(restored.machine.pendingInstallations, [])
-  assert.deepEqual(await restored.machine.state!.get('machine.configuration', 'source'), source, 'Resource recovery does not repeat migration or change the pinned source')
-  assert.equal(restored.machine.selections.length, 1)
-  const agents = new Agents(restored.machine, {entry: restored.assembly.entry, limits}, new SystemClock())
-  assert.deepEqual(agents.list().map(agent => [agent.name, agent.title]), [['flow', 'Pending Agent']])
-  assert.equal(agents.list()[0]!.id, observation.pending[0]!.agents[0]!.id, 'Readiness cannot replace a public agent identity')
-  const execution = (await startAssembly(restored.machine, restored.assembly, Date.now()))!
-  assert.deepEqual(await restored.machine.run(execution), {status: 'completed', content: 'Original pending result'})
-  assert.deepEqual((await restored.machine.state!.get('documents', 'saved')).value, {text: 'Pending machine document'})
-  const namedBytes = await buildFile(join(root, 'manifest.yaml'))
-  const namedPreparation = await restored.machine.prepare(namedBytes, [])
-  const named = await restored.machine.selectInstallation('desk', restored.machine.selections[0]!.version, namedPreparation)
-  assert.equal(agents.list()[0]!.title, 'New Distribution Default', 'An explicitly selected named release may adopt an exactly witnessed former unnamed package')
-  assert.equal(agents.instance(execution).title, 'Pending Agent', 'Name adoption leaves previously opened work on its original package')
-  const different = importBundle(namedBytes)
-  const foreign = different.memory.put({...packageContent(ref => different.memory.get(ref), different.root).package!, name: 'test/unrelated'})
-  const foreignPreparation = await restored.machine.prepare(exportBundle(different.memory, foreign), [])
-  await assert.rejects(restored.machine.selectInstallation('desk', named.version, foreignPreparation), /retain its distribution name/,
-    'Once a named release is selected, the old source witness cannot authorize another distribution-name change')
-})
-
 test('pending multi-agent declarations remain inspectable and an explicit removal survives reopening', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'berry-configured-agents-'))
   t.after(() => rmSync(directory, {recursive: true, force: true}))
@@ -489,63 +337,4 @@ test('pending multi-agent declarations remain inspectable and an explicit remova
   assert.deepEqual(new Agents(restored.machine, {limits}, clock).pending(), [])
   assert.equal(restored.machine.selections[0]!.root, null)
   assert.deepEqual(restored.machine.executions, [])
-})
-
-test('selection migration preserves an exact pending source for a later managed opening', async t => {
-  const fixture = JSON.parse(readFileSync(new URL('./fixtures/agent-manifest-pending-history.json', import.meta.url), 'utf8')) as {
-    source: string; composition: string; assembly: string; records: string[];
-  }
-  const store = new MemoryStore(fixture.records)
-  const ordinary = await compose(store, [], 1, {load: () => ({bindings: [], exports: []})})
-  t.after(() => ordinary.close())
-  assert.deepEqual((await ordinary.state!.get('machine.migrations', 'agent-manifests')).value,
-    {completed: true, unnamed: [], pendingSource: reference(fixture.source)})
-  assert.deepEqual((await ordinary.state!.get('machine.configuration', 'source')).value, reference(fixture.source))
-  const records = await Array.fromAsync(store.read())
-  await ordinary.close()
-  const runtime = new JavaScript()
-  t.after(() => runtime.close())
-  const restored = await openAssembly(new MemoryStore(records), Buffer.from(fixture.assembly, 'base64'),
-    {managed: true, bind: () => []}, {}, async () => {throw new Error('No network')}, runtime)
-  t.after(() => restored.machine.close())
-  const agents = new Agents(restored.machine, {entry: restored.assembly.entry, limits}, new SystemClock())
-  assert.deepEqual(agents.list().map(agent => agent.title), ['Pending Agent'])
-  assert.equal(restored.machine.installations[0]!.installation.composition.$ref, fixture.composition)
-  assert.deepEqual((await restored.machine.state!.get('machine.migrations', 'agent-manifests')).value,
-    {completed: true, unnamed: [reference(restored.machine.selections[0]!.root!)]})
-  const execution = (await startAssembly(restored.machine, restored.assembly, Date.now()))!
-  assert.deepEqual(await restored.machine.run(execution), {status: 'completed', content: 'Original pending result'})
-  assert.deepEqual((await restored.machine.state!.get('documents', 'saved')).value, {text: 'Pending machine document'})
-})
-
-test('retained source migration reconciles lost acknowledgements without losing selection completion or its exact witness', async t => {
-  const fixture = JSON.parse(readFileSync(new URL('./fixtures/agent-manifest-pending-history.json', import.meta.url), 'utf8')) as {
-    source: string; composition: string; assembly: string; records: string[];
-  }
-  const original = new MemoryStore(fixture.records)
-  const ordinary = await compose(original, [], 1, {load: () => ({bindings: [], exports: []})})
-  const retained = await Array.fromAsync(original.read())
-  await ordinary.close()
-  const records = retained.map(record => ({sequence: (JSON.parse(record) as {commit: {sequence: number}}).commit.sequence, record}))
-  const components = {managed: true as const, bind: () => []}
-  const network: typeof fetch = async () => {throw new Error('No network')}
-  for (const offset of [0, 1]) for (const after of [false, true]) {
-    const failing = new FaultStore()
-    await failing.initialize(records)
-    failing.failAt = records.at(-1)!.sequence + 1 + offset
-    failing.after = after
-    await assert.rejects(openAssembly(failing, Buffer.from(fixture.assembly, 'base64'), components, {}, network), /Injected/)
-    const accepted = await Array.fromAsync(failing.read())
-    assert.deepEqual(accepted.slice(0, retained.length), retained)
-    const store = new MemoryStore(accepted)
-    const reopened = await openAssembly(store, Buffer.from(fixture.assembly, 'base64'), components, {}, network)
-    t.after(() => reopened.machine.close())
-    assert.equal(reopened.machine.selections[0]!.preparation, undefined, 'Missing execution resources still defer preparation')
-    assert.equal(reopened.machine.pendingInstallations.length, 1)
-    const captured = importBundle(reopened.assembly.installations[0]!.bundle)
-    assert.equal(packageContent(ref => captured.memory.get(ref), captured.root).root, fixture.composition)
-    assert.deepEqual((await reopened.machine.state!.get('machine.migrations', 'agent-manifests')).value,
-      {completed: true, unnamed: [reference(captured.root)]})
-    assert.deepEqual((await reopened.machine.state!.get('documents', 'saved')).value, {text: 'Pending machine document'})
-  }
 })

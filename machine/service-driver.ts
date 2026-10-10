@@ -14,10 +14,6 @@ export interface ServiceConnectionAccess {
 export interface HostedServiceDriver extends ServiceDriver {
   readonly definition?: ToolDefinition
   readonly restoreDefault?: boolean
-  // Explicitly supplied original implementations, never aliases to this driver.
-  // Hosting may reconstruct an accepted exact Target; Services restores its
-  // original version. They are not advertised as current named Tools.
-  readonly predecessors?: readonly HostedServiceDriver[]
   connect?(connections: ServiceConnectionAccess): void
   prepare?(input: Json, call: Parameters<Tool['execute']>[1]): Promise<Json>
   observe?(record: Json | undefined): Json | undefined

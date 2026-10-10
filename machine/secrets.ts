@@ -85,6 +85,16 @@ export class Secrets {
   readonly #state: State
   readonly #stores = new Map<string, {store: SecretStore; name: string}>()
   constructor(state: State, version: string) {this.#state = state; this.version = version}
+  static async open(state: State, identity: string): Promise<Secrets> {
+    const held = await state.get('machine.secrets', 'namespace')
+    if (held.version) {
+      if (typeof held.value !== 'string' || !held.value) throw new Error('Invalid retained secret namespace')
+      return new Secrets(state, held.value)
+    }
+    const version = address({implementation: 'machine-secrets-v1', namespace: identity})
+    await state.set('machine.secrets', 'namespace', 0, version)
+    return new Secrets(state, version)
+  }
   admit(id: string, name: string, store: SecretStore): void {
     if (this.#stores.has(id) || !(store instanceof SecretStore) || store.component !== id
       || typeof store.inspect !== 'function' || typeof store.read !== 'function' || store.write !== undefined && typeof store.write !== 'function')

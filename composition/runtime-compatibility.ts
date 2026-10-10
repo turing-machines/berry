@@ -33,7 +33,7 @@ export class RuntimeCompatibility {
     try {
       const state = new State(history), bindings = new Bindings([])
       // These are retained-record readers, without vendor constructors or the
-      // native loader's migration/activation path.
+      // native loader's activation path.
       await Installations.open(history, bindings, state)
       const components = new ComponentManager(state, [])
       await components.open()

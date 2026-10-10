@@ -14,7 +14,6 @@ import {MachinePermissions, type PermissionSelection} from '../machine/permissio
 import type {SandboxConfiguration} from '../components/sandbox/contract.ts'
 import {Workspace} from '../adapters/workspace/workspace.ts'
 import {Secrets, type SecretKeyProtection} from '../machine/secrets.ts'
-import {secretNamespace, migrateSecretReferences, migrateSecretNames} from './secret-migrations.ts'
 import {JavaScript} from '../adapters/code/javascript.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import {existsSync, realpathSync, statSync} from 'node:fs'
@@ -269,7 +268,7 @@ export class HostComponents implements MachineComponents {
         ...(request.dependencies === undefined ? {} : {dependencies: request.dependencies}),
         ...(request.trusted === undefined ? {} : {trusted: request.trusted})}}]
     }))
-    const secrets = new Secrets(machine.state!, await secretNamespace(machine.state!, manager, machine.id, this.#context?.state, previouslyConfigured))
+    const secrets = await Secrets.open(machine.state!, this.#context?.state ?? machine.id)
     let account: Awaited<ReturnType<typeof openCloudAccount>> | undefined
     let accountFailure: string | undefined
     try {account = await openCloudAccount(machine, secrets, manager, this.#clock, authority, this.#options?.hostedAccount,
@@ -391,8 +390,6 @@ export class HostComponents implements MachineComponents {
           if (value.secrets) {
             if (!storage(registration.component.id)) throw new Error('Secret storage requires the declared secret-store-v1 contract')
             secrets.admit(registration.component.id, plan.get(registration.component.id)!.record.selection!.package.presentation?.name ?? registration.component.id, value.secrets)
-            if (registration.component.id === 'vault' && plan.get('vault')?.record.selection?.package.id === 'vault')
-              try {await migrateSecretReferences(machine.state!, secrets)} catch { /* Keep the store available for recovery observations. */ }
           } else if (storage(registration.component.id)) throw new Error('The secret storage component did not provide its family contract')
           for (const [names, used] of [[channels, channelNames], [drivers, driverNames], [providers, providerNames]] as const) for (const name of names) used.add(name)
           for (const name of names) bindingNames.add(name)
@@ -407,9 +404,7 @@ export class HostComponents implements MachineComponents {
       }
       const registration = (component: Component<ComponentContribution>): ComponentRegistration => ({component, targets: componentCapabilities(plan.get(component.id)!.record.selection!.package, component.id)})
       for (const item of scope.inspect()) await activate(registration(instances.get(item.id)!))
-      try {await migrateSecretReferences(machine.state!, secrets)} catch { /* Recovery settings retain the unreadable store. */ }
       await importCredentials(machine.state!, manager, secrets, [...this.#options?.credentials ?? [], ...await credentialCandidates(manager, this.#options?.credentialEnvironment ?? {})])
-      try {await migrateSecretNames(machine.state!, manager, secrets)} catch { /* Preserve original references when a proposed name is already reserved. */ }
       plan = await manager.plan()
       for (const observation of observations) {
         const current = plan.get(observation.id)!
@@ -595,7 +590,7 @@ export class HostComponents implements MachineComponents {
         // capability list must not hide new operations from explicit permission
         // selection; the saved permission ceiling still controls their use.
         bindings.push(...hosting.bindings)
-        for (const [key, binding] of await retainDelegatedBindings(machine, grants, hosting.delegated, () => authority.previous(), value => hosting!.grantsOf(machine, value)))
+        for (const [key, binding] of await retainDelegatedBindings(machine, grants, hosting.delegated, value => hosting!.grantsOf(machine, value)))
           held.retainedBindings.set(key, binding)
         held.channels.push(hosting.resource, hosting.scheduleResource)
         const audio = contributions.flatMap(({value}) => value.resources ?? []).filter((resource): resource is RealtimeAudioResource => resource instanceof RealtimeAudioResource)
@@ -605,7 +600,7 @@ export class HostComponents implements MachineComponents {
       if (wants(communicationNames)) {
         const communication = new Communication(machine, this.#clock, grants, configured)
         held.owners.push(communication.observations)
-        for (const [key, binding] of await retainDelegatedBindings(machine, grants, (values, captured) => communication.delegated(values, captured), () => authority.previous()))
+        for (const [key, binding] of await retainDelegatedBindings(machine, grants, values => communication.delegated(values)))
           held.retainedBindings.set(key, binding)
         bindings.push(...communication.bindings); held.channels.push(communication.resource)
       }

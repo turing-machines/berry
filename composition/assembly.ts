@@ -15,8 +15,8 @@ import { validateLimits, type Limits } from '../machine/control/limits.ts'
 import type { Machine } from '../machine/machine.ts'
 import {startupExecution} from '../machine/agents.ts'
 import type { ModelCatalog } from '../machine/models/catalog.ts'
-import { compositionLoader, historicalAgents } from './native.ts'
-import { readAgentManifestMigration, type CompositionLoader } from '../machine/installations.ts'
+import { compositionLoader } from './native.ts'
+import type { CompositionLoader } from '../machine/installations.ts'
 import type { CodeRuntime } from '../machine/code.ts'
 import { buildFile } from './build.ts'
 import { models, type ModelKeys } from './models.ts'
@@ -29,7 +29,7 @@ import type {ConfiguredExecutions} from './communication.ts'
 import {Usage} from '../machine/usage.ts'
 import type {MachineComponents} from './component-bindings.ts'
 import {readModelInventory} from '../machine/models/provider.ts'
-import {packageContent, readPackage, readPackageMetadata} from '../machine/package.ts'
+import {packageContent, readPackageMetadata} from '../machine/package.ts'
 import {distribution, readPackageRequests, type PackageRequest, type HostConfiguration} from './distribution.ts'
 
 type Declaration = Readonly<{
@@ -183,7 +183,7 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
   let assembly!: Assembly
   const bind = async (machine: Machine) => {
     if (managed) {
-      // Refuse a revoked host execution before component migrations or setup
+      // Refuse a revoked host execution before component setup or credential
       // imports append State. Installed applications retain their own grants.
       const saved = await new MachinePermissions(machine.state!).read()
       const granted = new Set(saved.version ? saved.permissions : data.permissions)
@@ -201,56 +201,9 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
         bytes = await machine.export(source.value.$ref)
         content = readAssembly(bytes)
         data = content.data
-        // Selection migration may finish through a different host opening.
-        // Only its exact pending source, or a source retained before the first
-        // migration record, is eligible for the bounded authoring upgrade.
-        const migrationRecord = await machine.state!.get('machine.migrations', 'agent-manifests')
-        const migration = readAgentManifestMigration(migrationRecord.value)
-        const pendingSource = migrationRecord.version ? migration.pendingSource : source.value
-        if (pendingSource !== undefined) {
-          if (pendingSource.$ref !== source.value.$ref) throw new Error('Pending agent manifest migration does not match the retained configuration source')
-          const {memory} = content, read = (ref: string) => memory.get(ref)
-          const unnamed = new Set(migration.unnamed.map(item => item.$ref))
-          let changed = false
-          const packages = data.packages.map(item => {
-            if (!item.content) return item
-            const captured = packageContent(read, item.content.$ref)
-            if (captured.package?.agents) return item
-            const agents = historicalAgents(read, captured.root)
-            if (!agents) return item
-            const packaged = readPackage({...captured.package,
-              name: captured.package?.name ?? `local/agent-${address(item.id).slice(7, 23)}`,
-              version: captured.package?.version ?? '1', implementation: 'package-v1', content: reference(captured.root), agents})
-            const root = memory.put(packaged)
-            if (!captured.package) unnamed.add(root)
-            changed = true
-            return {...item, ...(item.package === item.content.$ref ? {package: root} : {}), content: reference(root)}
-          })
-          const root = changed ? memory.put({...data, packages}) : source.value.$ref
-          if (changed) {
-            bytes = exportBundle(memory, root)
-            await machine.admit(bytes)
-            content = readAssembly(bytes)
-            data = content.data
-          }
-          await machine.state!.setBatch([
-            ...(changed ? [{namespace: 'machine.configuration', key: 'source', version: source.version, value: reference(root)}] : []),
-            {namespace: 'machine.migrations', key: 'agent-manifests', version: migrationRecord.version,
-              value: {completed: migration.completed, unnamed: [...unnamed].sort().map(reference)}},
-          ], undefined, [{namespace: 'machine.configuration', key: 'source', version: source.version}])
-        }
       } else {
-        const migrationRecord = await machine.state!.get('machine.migrations', 'agent-manifests')
-        const migration = readAgentManifestMigration(migrationRecord.value)
-        if (migration.pendingSource !== undefined) throw new Error('Pending agent manifest migration requires its retained configuration source')
         const root = await machine.admit(bytes)
-        // Mark fresh source as observed in the same State transition. A failed
-        // first preparation cannot turn a new technical entry into an agent on
-        // the next opening by making it look like pre-contract retained source.
-        await machine.state!.setBatch([
-          {namespace: 'machine.configuration', key: 'source', version: 0, value: reference(root)},
-          {namespace: 'machine.migrations', key: 'agent-manifests', version: migrationRecord.version, value: migration},
-        ])
+        await machine.state!.set('machine.configuration', 'source', 0, reference(root))
       }
     }
     if ('bind' in installed) installed.validate?.(data.capabilities,
@@ -273,13 +226,7 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
     const permissions = ceiling.filter(id => !developmentNames.includes(id))
     const development = data.capabilities.some(id => developmentNames.includes(id))
       ? new Development(developmentAccess(machine), permissions, data.limits, new SystemClock(), permissions, files) : undefined
-    if (development) {
-      // A bounded migration witness for pre-capture preparations. This candidate
-      // is never selected for new work; retain() requires exact accepted Targets.
-      const external = new Set([...supplied.filter(binding => 'tool' in binding).map(binding => binding.id), ...catalog.bindings.map(binding => binding.id)])
-      const former = permissions.filter(id => external.has(id))
-      await development.retain(machine, new Development(developmentAccess(machine), former, data.limits, new SystemClock(), former, files))
-    }
+    if (development) await development.retain(machine)
     assembly = bindAssembly(bytes, content, [...supplied, ...development?.bindings ?? []], usage, catalog, runtime, currentEnvironment, unavailable, managed, ceiling,
       (resources, expected) => {
         const restored = 'bind' in installed ? installed.bindingsFor?.(machine, resources, expected) ?? resources : resources

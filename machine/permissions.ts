@@ -30,13 +30,6 @@ export class MachinePermissions {
     return {version: held.version, permissions: permissions(held.value.permissions)}
   }
 
-  async *previous(): AsyncGenerator<readonly string[]> {
-    for await (const held of this.#state.versions('machine.permissions', 'host', 256)) {
-      if (!isObject(held.value) || !hasKeys(held.value, ['permissions'])) throw new Error('Invalid retained machine permissions')
-      yield permissions(held.value.permissions)
-    }
-  }
-
   async select(version: number, requested: readonly string[], signal?: AbortSignal, conditions: readonly StateCondition[] = []): Promise<PermissionSelection> {
     const value = (this.selectionWrite(version, requested).value as {permissions: readonly string[]}).permissions
     const held = await this.#state.set('machine.permissions', 'host', version, {permissions: value}, signal, conditions)

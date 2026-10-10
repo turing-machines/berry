@@ -1,4 +1,4 @@
-import {utf8Length} from '../../utils/utf8.ts'
+import {utf8Length as bytes} from '../../utils/utf8.ts'
 import {RetrievalResource, RetrievalRefusal, validateCorpusUpdate, validatePassage, validateRetrievalSpace, validateRetrievalVector, retrievalLimits,
   type CorpusUpdate, type CorpusView, type CorpusPage, type CorpusPageRequest, type Passage, type RetrievalQuery, type RetrievalResult, type RetrievalSpace} from '../../machine/retrieval.ts'
 import {address, immutable, type Json} from '../../machine/memory/value.ts'
@@ -14,8 +14,7 @@ type Entry = Readonly<{source: Reference; vector?: Reference}>
 type Snapshot = Readonly<{format: 'berry.retained-index/2'; scope: string; space: RetrievalSpace | null; entries: readonly Entry[]}>
 type VectorRecord = Readonly<{format: 'berry.retained-vector/1'; contentHash: string; space: RetrievalSpace; purpose: 'document'; vector: readonly number[]}>
 type Row = {passage: Passage; source: Reference; vector?: readonly number[]; vectorRef?: Reference}
-type Loaded = {view: CorpusView; rows: Row[]; predecessor: boolean}
-const bytes = (text: string) => utf8Length(text)
+type Loaded = {view: CorpusView; rows: Row[]}
 
 // One State head selects retained sources and vector records. No mutable index,
 // background derivation, source authority or second acceptance mechanism exists.
@@ -73,47 +72,42 @@ export class RetainedIndexResource extends RetrievalResource implements HostChan
     signal.throwIfAborted()
     const selected = await this.#access.state.get('retrieval', this.#corpus)
     signal.throwIfAborted()
-    if (selected.value === null && selected.version === 0) return {view: this.#view(0, null, null, []), rows: [], predecessor: false}
+    if (selected.value === null && selected.version === 0) return {view: this.#view(0, null, null, []), rows: []}
     if (!isReference(selected.value)) throw new Error('Invalid retained corpus selection; no empty fallback is permitted')
     const root = selected.value.$ref
     if (this.#loaded?.view.version === selected.version && this.#loaded.view.root === root) return this.#loaded
     const snapshot = await this.#value(root, signal)
     if (!isObject(snapshot) || !hasKeys(snapshot, ['format', 'scope', 'space', 'entries']) || snapshot.scope !== this.identity
-      || !['berry.retained-index/1', 'berry.retained-index/2'].includes(String(snapshot.format)) || !Array.isArray(snapshot.entries))
+      || snapshot.format !== 'berry.retained-index/2' || !Array.isArray(snapshot.entries))
       throw new Error('Incompatible retained corpus snapshot')
-    const predecessor = snapshot.format === 'berry.retained-index/1', space = snapshot.space as RetrievalSpace | null
+    const space = snapshot.space as RetrievalSpace | null
     if (space !== null) validateRetrievalSpace(space)
-    if (snapshot.entries.length > (predecessor ? 64 : retrievalLimits.passages)) throw new Error('Retained corpus exceeds its original format bound')
+    if (snapshot.entries.length > retrievalLimits.passages) throw new Error('Retained corpus exceeds its passage bound')
     const rows: Row[] = []
     for (const value of snapshot.entries) {
       if (!isObject(value) || !hasKeys(value, ['source'], ['vector'])) throw new Error('Invalid retained passage entry')
       const source = value.source as Json
       if (!isReference(source)) throw new Error('Invalid retained passage reference')
       const passage = await this.#value(source.$ref, signal)
-      if (predecessor && (!isObject(passage) || !hasKeys(passage, ['id', 'text'], ['origin']))) throw new Error('Invalid original passage format')
       validatePassage(passage)
       const row: Row = {passage, source}
       if (value.vector !== undefined) {
         if (!space) throw new Error('Lexical snapshot contains undeclared vectors')
-        if (predecessor) {validateRetrievalVector(value.vector, space); row.vector = value.vector}
-        else {
-          const vector = value.vector as Json
-          if (!isReference(vector)) throw new Error('Invalid retained vector reference')
-          const retained = await this.#value(vector.$ref, signal)
-          if (!isObject(retained) || !hasKeys(retained, ['format', 'contentHash', 'space', 'purpose', 'vector'])
-            || retained.format !== 'berry.retained-vector/1' || retained.purpose !== 'document'
-            || retained.contentHash !== address(passage.text) || address(retained.space) !== address(space))
-            throw new Error('Retained vector does not match the original text and embedding space')
-          validateRetrievalVector(retained.vector, space)
-          row.vector = retained.vector; row.vectorRef = vector
-        }
-      } else if (predecessor && space) throw new Error('Original semantic snapshot is missing a document vector')
+        const vector = value.vector as Json
+        if (!isReference(vector)) throw new Error('Invalid retained vector reference')
+        const retained = await this.#value(vector.$ref, signal)
+        if (!isObject(retained) || !hasKeys(retained, ['format', 'contentHash', 'space', 'purpose', 'vector'])
+          || retained.format !== 'berry.retained-vector/1' || retained.purpose !== 'document'
+          || retained.contentHash !== address(passage.text) || address(retained.space) !== address(space))
+          throw new Error('Retained vector does not match the original text and embedding space')
+        validateRetrievalVector(retained.vector, space)
+        row.vector = retained.vector; row.vectorRef = vector
+      }
       rows.push(row)
     }
     this.#bounds(rows, space)
-    if (predecessor && rows.reduce((n, row) => n + bytes(row.passage.text), 0) > 131072) throw new Error('Original corpus exceeds its 128 KiB text bound')
     signal.throwIfAborted()
-    return this.#loaded = {view: this.#view(selected.version, root, space, rows), rows, predecessor}
+    return this.#loaded = {view: this.#view(selected.version, root, space, rows), rows}
   }
   async #current(version: number, signal: AbortSignal): Promise<void> {
     const current = await this.#access.state.get('retrieval', this.#corpus)
@@ -161,7 +155,7 @@ export class RetainedIndexResource extends RetrievalResource implements HostChan
     const selected = [...rows.values()]
     try {this.#bounds(selected, space)} catch (error) {throw new RetrievalRefusal(error instanceof Error ? error.message : 'Invalid resulting corpus')}
     // Read-only no-op publication is distinct from deduplicating Control calls.
-    const unchanged = !previous.predecessor && !changed && selected.length === previous.rows.length
+    const unchanged = !changed && selected.length === previous.rows.length
       && selected.every((row, i) => address(row.passage) === previous.rows[i]!.source.$ref
         && (row.vector === previous.rows[i]!.vector || address(row.vector ?? null) === address(previous.rows[i]!.vector ?? null)))
     if (unchanged) {await this.#current(previous.view.version, signal); return previous.view}
@@ -183,7 +177,7 @@ export class RetainedIndexResource extends RetrievalResource implements HostChan
     const committed = await this.#access.state.set('retrieval', this.#corpus, held.version, reference(root), signal)
     // Cancellation after commit cannot erase or negate accepted publication.
     const view = this.#view(committed.version, root, space, selected)
-    if (!this.#lifetime.signal.aborted) this.#loaded = {view, predecessor: false,
+    if (!this.#lifetime.signal.aborted) this.#loaded = {view,
       rows: selected.map((row, index) => ({...row, ...(entries[index]!.vector ? {vectorRef: entries[index]!.vector} : {})}))}
     return view
   }

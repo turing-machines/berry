@@ -63,7 +63,7 @@ read that corpus; semantic retrieval refuses until every passage is indexed.
 Changing an existing space requires explicit `space` and `resetSpace: true`,
 which discard incompatible current vectors. It does not dispatch inference.
 
-The v2 profile supports up to 1,024 passages, 8 KiB each, 8 MiB total text and
+The current profile supports up to 1,024 passages, 8 KiB each, 8 MiB total text and
 4,096 dimensions, subject to a separate 1,048,576 vector-scalar allowance.
 Selecting a space requires passage count times dimensions to fit that allowance,
 even before all vectors exist. Pages expose at most 64 passages and 32 KiB of
@@ -87,8 +87,7 @@ embedding dispatch or additional agent grant. Channel `read` returns `inspect`;
 observers poll serially at one-second intervals and publish changed versions.
 Component withdrawal closes reads, commands and waiting observers.
 
-The strict v1 snapshot reader preserves accepted source bytes and original bounds.
-Reading or activation never migrates data. The first explicit successful update
-selects a v2 snapshot with retained vector references, preserving earlier History.
-Current v2 operation identities require ordinary component review; v1 `read` and
-`replace` are not aliased to changed behavior or automatically rebound.
+There is one snapshot reader, for retained source and vector references. Obsolete
+inline-vector snapshots are refused; reading, activation and updates cannot
+convert their selected content. Original State selections and History bytes stay
+retained. Unsupported operation identities are not aliased or automatically rebound.
