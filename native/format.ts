@@ -105,6 +105,19 @@ concurrency, timeout} gives each invocation of that child an allowance of its
 own instead of a share of the caller's; the machine bounds every value by the
 caller's limits and the timeout by the caller's remaining time, in milliseconds.
 A Tool name grants no additional authority by itself.
+presentation: {when: accepted|completed, value: expression} declares a Gen UI
+publication for that exact call. It requires the caller output port and an explicit
+show_ui catalog grant. Async accepted calls publish without waiting for completion;
+completed requires a synchronous connection and its successful durable outcome.
+Rejected calls publish nothing.
+value uses the same Native value expressions over {input,call,output,catalogs}:
+input is original call input, call has id and nullable executionId, output is the
+completed result, catalogs contains the exact captured renderer's {id,version}.
+The value must contain exactly format, document, title and fallback. It declares
+ordinary catalog content, not status, actions or new work. Use an execution
+ReferenceChip only with call.executionId; Tools have no child execution. A completed
+opening Tool may return an instance reference in output. Missing fields refuse the
+presentation without repeating work. Publications replay once in the caller Port.
 next is a target name or an object with fields: ${nextFields.join(', ')}.
 Use to, or select with nonempty cases, never both. cases maps string labels to
 names or null. Null ends that chain with the local output. Default successor input

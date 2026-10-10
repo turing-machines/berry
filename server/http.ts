@@ -189,7 +189,7 @@ export class Server {
       if (path.length > 3) throw new HTTPError(404, 'Unknown endpoint')
       const isPortRead = resource === 'ports' && id && request.method === 'GET' && (action === undefined || action === 'events')
       const isInstanceRead = resource === 'instances' && path.length === 1 && request.method === 'GET'
-      const isHistoryRead = resource === 'instances' && id && action === 'history' && request.method === 'GET'
+      const isHistoryRead = ['instances','executions'].includes(resource!) && id && action === 'history' && request.method === 'GET'
       const isCallRead = resource === 'executions' && id && action === 'calls' && request.method === 'GET'
       const isExport = resource === 'bundles' && path.length <= 2 && request.method === 'GET'
       if ([...url.searchParams.keys()].some(key => !(isPortRead || isInstanceRead || isHistoryRead || isCallRead || isExport)
@@ -320,7 +320,9 @@ export class Server {
           .map(key => [key, integer(url.searchParams.get(key), 0)]))
         const pending = url.searchParams.get('pending') ?? undefined
         if (pending !== undefined && (!pending || pending.length > 256)) throw new HTTPError(400, 'Invalid pending input identity')
-        json(await this.#agents.history(id, options, pending) satisfies HistoryPage)
+        if(resource==='instances')json(await this.#agents.history(id, options, pending) satisfies HistoryPage)
+        else json({...await this.#machine.queries.messages(id,options),execution:this.#machine.status(this.#machine.queries.latest(id)),
+          ...(pending===undefined?{}:{receipt:this.#machine.queries.inputReceipt(id,pending)})} satisfies HistoryPage)
       } else if (resource === 'agents' && id && action === 'start' && request.method === 'POST') {
         const data = object(await body(request), ['requestId', 'input'])
         if (typeof data.requestId !== 'string') throw new HTTPError(400, 'Instance creation requires requestId')
@@ -390,6 +392,8 @@ export class Server {
         try { this.#machine.inspect(id) } catch { throw new HTTPError(404, 'Execution not found') }
         json(await this.#machine.observe(id, {signal: lifetime.signal,
           after: integer(url.searchParams.get('after'), 0), limit: integer(url.searchParams.get('limit'), 128)}) satisfies Observation)
+      } else if (resource === 'executions' && id && action === 'workspace' && request.method === 'GET') {
+        json(await this.#agents.workspace(id))
       } else if (resource === 'executions' && id && action === 'status' && request.method === 'GET') {
         try { json(this.#machine.status(id) satisfies ExecutionStatus) } catch { throw new HTTPError(404, 'Execution not found') }
       } else if (resource === 'executions' && id && (request.method === 'GET' && action === undefined || request.method === 'POST' && action === 'cancel')) {

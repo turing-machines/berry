@@ -28,7 +28,7 @@ type Case = {id: string; category: string; request: Json; mode: 'start' | 'conti
 
 // Real, unchanged public agents. No recipient fixtures and no fake model replies.
 // Each native account is explicitly admitted by the existing evaluation runner.
-export default scenario({id: 'routing-journeys', version: '7', boundary: 'api', modelMode: 'live',
+export default scenario({id: 'routing-journeys', version: '8', boundary: 'api', modelMode: 'live',
   resources: ['native-harness'], timeoutMs: 1500000, evidenceBytes: 268435456,
   description: 'Actual Assistant routes requests to Agent Builder, Video Studio and observed native harnesses. Optional attachment cases independently check unchanged delivery, actual image/file reading and continuation after restart.',
   async run(context) {
@@ -139,8 +139,11 @@ export default scenario({id: 'routing-journeys', version: '7', boundary: 'api', 
       assert.ok(Buffer.byteLength(JSON.stringify(data.machine.values['$.machine.summary'])) <= 4096)
       for (const execution of threads.values()) {
         const row = data.machine.values['$.machine.work'].items.find((item: any) => item.executionId === execution)
-        assert.ok(row?.request && row.recent.length, 'SSOT must expose original request and public output')
-        assert.deepEqual(data.communication.items.find((item: any) => item.executionId === execution), row)
+        const retained=data.communication.items.find((item:any)=>item.executionId===execution)
+        assert.ok(retained?.request && retained.recent.length,'The paged work owner must retain original request and public output')
+        if(row)assert.deepEqual(retained,row)
+        else assert.ok(!data.machine.values['$.machine.work'].complete || data.machine.values['$.machine.work'].more,
+          'An omitted overview row must disclose its bound; the overview is not an exhaustive context dump')
       }
       await context.evidence.json('observations/' + label, data)
     }
@@ -270,6 +273,15 @@ export default scenario({id: 'routing-journeys', version: '7', boundary: 'api', 
         assert.ok(!calls.some(call => ['develop', 'build_agent', 'install_agent', 'write_file', 'edit_file', 'exec'].includes(call.target?.definition.name ?? '')),
           'Requirements discussion must not start implementation or delegate the same request into development')
         const messages = await readPort(assistant, cursor)
+        if(item.mode !== 'self') {
+          assert.equal(calls.filter(call=>call.target?.definition.name==='route_choice').length,1,'One authored classifier path owns each delivery')
+          const chips=messages.filter(record=>(record.content as any)?.type==='ui.presentation')
+          if(item.mode==='start') {
+            assert.equal(chips.length,1,'The original opening publishes one chronological Gen UI document')
+            const source=await channel('ui').send!({operation:'response',format:'json-render',executionId:assistant,recordId:chips[0]!.id},context.signal)
+            assert.ok((source as any).source,'The captured catalog accepts the declared chip')
+          }
+        }
         // Detailed native protocol observations belong to the unchanged History
         // bundle. Repeating every child Port here also repeats public auth-method
         // metadata whose field names correctly trigger the generic JSON redactor.

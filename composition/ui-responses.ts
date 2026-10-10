@@ -1,9 +1,9 @@
 import type {Machine} from '../machine/machine.ts'
 import type {Target} from '../machine/control/call.ts'
-import {address} from '../machine/memory/value.ts'
+import {address, type Json} from '../machine/memory/value.ts'
 import {readGeneration} from '../machine/models/generation.ts'
 import {UIRefusal} from '../machine/ui/surfaces.ts'
-import {isObject} from '../utils/object.ts'
+import {hasKeys, isObject} from '../utils/object.ts'
 import {readModelGeneration} from '../machine/models/state.ts'
 import {recordedOutput, outputRecords} from './recorded-output.ts'
 import {executionPermissions} from '../machine/control/execution.ts'
@@ -20,6 +20,8 @@ export class UIResponses {
 
   async read(source:ResponseSource) {
     const {executionId,record}=await recordedOutput(this.machine, source, message => new UIRefusal(message))
+    if(isObject(record.content) && hasKeys(record.content,['type','callId','publication']) && record.content.type==='ui.presentation'
+      && typeof record.content.callId==='string') return this.#presentation(executionId,record.content.callId,record.content.publication!)
     let callId:string,complete=false,text=''
     if(isObject(record.content) && record.content.type==='response.completed' && isObject(record.content.response)
       && typeof record.content.response.id==='string' && typeof record.content.response.content==='string'){
@@ -49,7 +51,26 @@ export class UIResponses {
       if(!['completed','tool_calls'].includes(response.status) || response.error || response.text!==text)throw new UIRefusal('UI response differs from its accepted generation')
     }
     return {text,complete,available,capability,owner:this.machine.queries.first(caller.rootId),id:`response:${callId}`,permissions,
-      targets:generation.tools}
+      targets:generation.tools,presentation:undefined}
+  }
+
+  async #presentation(executionId:string,callId:string,publication:Json) {
+    const accepted=await this.machine.queries.atCall(callId)
+    if(accepted.id!==executionId)throw new UIRefusal('Presentation is outside its recorded caller')
+    const call=this.machine.inspect(executionId).calls.find(item=>item.id===callId)
+    if(!call?.target || call.rejected)throw new UIRefusal('Presentation requires an admitted call')
+    const state=await this.machine.describeState(accepted)
+    const ui=isObject(state) && isObject(state.ui)?state.ui:undefined
+    if(!ui || !Array.isArray(ui.targets) || !ui.targets.some(target=>address(target)===address(call.target))
+      || !isObject(ui.capability) || ui.capability.kind!=='tool' || ui.capability.id!=='show_ui')throw new UIRefusal('Presentation has no captured producer contract')
+    const capability=ui.capability as Target
+    const permissions=executionPermissions(accepted)
+    if(!capability || !permissions.includes(capability.id))throw new UIRefusal('Presentation has no captured UI grant')
+    if(!isObject(publication) || !hasKeys(publication,['format','document','title','fallback']) || typeof publication.format!=='string'
+      || typeof publication.title!=='string' || typeof publication.fallback!=='string')throw new UIRefusal('Invalid declared publication')
+    return {text:'',complete:true,available:this.capabilities.some(item=>address(item)===address(capability)),capability,
+      owner:this.machine.queries.first(accepted.rootId),id:`presentation:${callId}`,permissions,targets:[] as Target[],
+      presentation:publication as {format:string;document:Json;title:string;fallback:string}}
   }
 
 }

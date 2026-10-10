@@ -1,3 +1,4 @@
+import {guardWorkload} from './workload.ts'
 import {OpenRouterComponent} from '../components/openrouter/component.ts'
 import {AnthropicComponent} from '../components/anthropic/component.ts'
 import assert from 'node:assert/strict'
@@ -11,6 +12,7 @@ import {parseRoutine} from '../native/parse.ts'
 
 // Policy quality witness, separate from the controlled end-to-end transport
 // tests. Uses the shipped selector in a fresh machine, never user state.
+await guardWorkload()
 if (!process.env.OPENROUTER_API_KEY) throw new Error('OPENROUTER_API_KEY is required')
 const directory = mkdtempSync(join(tmpdir(), 'berry-semantic-routing-'))
 console.log(`Routing witness: ${directory}`)
@@ -36,6 +38,7 @@ const crowded = [diary, meetings, ...[
 ].map(([id, request]) => candidate(id!, request!))]
 const cases = [
   {request: 'Create a new application for planning my hiking trips.', candidates: [diary, meetings], expected: 'agent_1'},
+  {request: 'Start a separate new project for appointment reminders. This is not the food diary. Discuss requirements only.', candidates: [diary], expected: 'agent_1'},
   {request: 'In the food diary, add a weekly calorie chart.', candidates: [meetings, diary], expected: 'candidate_2'},
   {request: 'For the meeting organizer, remind me ten minutes before meetings.', candidates: [diary, meetings], expected: 'candidate_2'},
   {request: 'Make its interface prettier.', candidates: [diary, meetings], expected: 'clarify'},
@@ -63,7 +66,9 @@ try {
     const outcome = await machine.run(id)
     results.push({request: scenario.request, expected: scenario.expected, executionId: id, outcome})
     assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
-    assert.equal(outcome.content, scenario.expected, scenario.request)
+    const decision = outcome.content as {operation: string; agent: string; work: string}
+    const selected = decision.operation === 'start' ? decision.agent : decision.operation === 'continue' ? decision.work : decision.operation
+    assert.equal(selected === 'none' ? 'clarify' : selected, scenario.expected, scenario.request)
   }
   console.log(JSON.stringify({status: 'passed', cases: results.length, providerRequests: requests, model: 'typesafe/jev-1.13'}))
 } finally {

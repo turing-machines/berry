@@ -13,7 +13,7 @@ export type {CorpusView, CorpusPage, RetrievalResult}
 
 export type SurfaceView = SurfaceReference & {title: string; fallback: string; active: boolean; format: string; instanceId?: string}
 export type UIObservation = {items: SurfaceView[]; offers?: readonly InterfaceOffer[]; pending: {id: string; error: string}[]}
-export type ResolvedSurface = SurfaceView & {current: boolean; url?: string; initial?: Json; inputRequest?: InputRequest;
+export type ResolvedSurface = SurfaceView & {current: boolean; passive?: boolean; url?: string; initial?: Json; inputRequest?: InputRequest;
   inputResponse?: {answer: InputAnswer; outcome: null | {status: string; content: Json}};
   interactionRequest?: InteractionRequest; interactionResponse?: {answer: InteractionAnswer; outcome: null | {status: string; content: Json}}}
 export type ScheduleView = {id: string; configuration: {name: string}; status: string; runs: number; reason?: string}
@@ -74,6 +74,7 @@ export function readResolvedSurface(value: unknown, source: SurfaceReference): R
   const item = record(value, 'resolved surface')
   readUI({items: [item], pending: []})
   ensure(item.surface === source.surface && item.revision === source.revision && typeof item.current === 'boolean', 'resolved publication identity')
+  ensure(item.passive === undefined || typeof item.passive === 'boolean' && (!item.passive || item.format === 'json-render'), 'passive catalog document')
   ensure(item.format === 'input' ? (item.inputRequest !== undefined) !== (item.interactionRequest !== undefined) && item.url === undefined && item.initial === undefined
     : item.inputRequest === undefined && item.inputResponse === undefined && item.interactionRequest === undefined && item.interactionResponse === undefined, 'native input presentation')
   ensure(item.inputResponse === undefined || item.inputRequest !== undefined, 'input response request')

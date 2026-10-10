@@ -186,7 +186,13 @@ export class UIHost {
         if(isObject(value) && value.operation==='response' && hasKeys(value,['operation','format','executionId','recordId']) && typeof value.format==='string'
           && typeof value.executionId==='string' && typeof value.recordId==='string'){
           const response=await responses.read({executionId:value.executionId,recordId:value.recordId})
-          const renderer=(this.#contracts.get(address(response.capability))??this.#renderers).get(value.format)
+          const format=response.presentation?.format??value.format
+          const renderer=(this.#contracts.get(address(response.capability))??this.#renderers).get(format)
+          if(response.presentation){
+            if(!response.available || !renderer)throw new UIRefusal('The captured presentation catalog is unavailable')
+            const publication=await this.#publish(response.owner,response.id,response.presentation,response.permissions,signal,renderer)
+            return {before:'',after:'',complete:true,source:{surface:publication.surface,revision:publication.revision}}
+          }
           if(!renderer?.response)throw new UIRefusal('Inline UI renderer is not installed')
           const parsed=renderer.response.read(response.text,response.complete && response.available)
           if(!parsed)throw new UIRefusal('Response has no explicit inline UI spec')
@@ -258,6 +264,7 @@ export class UIHost {
         if (value.operation === 'renew') { this.renew(source, value.mount as string); return {renewed: true} }
         const head = await this.surfaces.head(source)
         return {...summary(publication), current: head.revision === source.revision && head.active,
+          passive: publication.document.format === 'json-render' && publication.actions.length === 0,
           ...(publication.document.format === 'input' ? await this.#inputs.view(publication)
             : value.operation === 'mount' ? await this.#mount(source, value.mount as string) : {})}
       },

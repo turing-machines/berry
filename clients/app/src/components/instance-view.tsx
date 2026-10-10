@@ -57,7 +57,7 @@ export function OfferView({api, offer, identity}: {api:Api; offer:InterfaceOffer
 // installation membership and of which client or Tool created the execution.
 // Opening a view never starts replacement work or attaches undeclared authority.
 type Panel = {type: 'activity' | 'interface'}
-  | {type: 'agent'; id: string}
+  | {type: 'agent'; id: string; kind?: 'instance' | 'execution'}
   | {type: 'component'; view: ComponentViewReference}
   | {type: 'attachment'; parts: readonly MediaPart[]; index: number; dock: boolean}
 
@@ -86,14 +86,14 @@ export function AgentWorkspace({api, client, environment, views, services, compo
   api: Api; client: Client; environment: Environment; views: Views; close?: () => void;
   services: readonly ServiceView[]; componentViews: readonly InstalledComponentView[];
   newConversation?: (() => void) | undefined; manage?: (() => void) | undefined
-  openAgent?: ((id: string) => void) | undefined
+  openAgent?: ((id: string, kind?: 'instance' | 'execution') => void) | undefined
 }) {
   const state = useSyncExternalStore(client.subscribe, client.snapshot)
   const {color}=useTheme()
   const {instanceId} = state
   const agent = selectedAgent(state)
   const conversation = agent?.conversation ?? false
-  const ui = state.resources?.includes('ui') ?? false
+  const ui = !state.work && (state.resources?.includes('ui') ?? false)
   const [offers,setOffers]=useState<readonly InterfaceOffer[]>()
   const [choice,setChoice]=useState<InterfaceChoice>()
   const viewState = useSyncExternalStore(views.subscribe, views.snapshot)
@@ -111,14 +111,14 @@ export function AgentWorkspace({api, client, environment, views, services, compo
     if (!viewState.ready || restored) return
     savedView.current = instanceId ? viewState.interfaces?.[instanceId] : undefined
     setChoice(savedView.current?.choice)
-    if (!openAgent && savedView.current?.companion) setPanel({type: 'agent', id: savedView.current.companion})
+    if (!openAgent && savedView.current?.companion) setPanel({type: 'agent', id: savedView.current.companion,kind:savedView.current.companionKind??'instance'})
     else if (conversation && savedView.current?.open) setPanel({type: 'interface'})
     setRestored(true)
   }, [viewState.ready, restored, instanceId, conversation])
   useEffect(() => {
     if (!restored || !instanceId) return
     void views.interface(instanceId, {open: panel?.type === 'interface', ...(choice === undefined ? {} : {choice}),
-      ...(panel?.type === 'agent' ? {companion: panel.id} : {})})
+      ...(panel?.type === 'agent' ? {companion: panel.id,...(panel.kind==='execution'?{companionKind:'execution' as const}:{})} : {})})
   }, [views, instanceId, restored, choice, panel])
   const component = panel?.type === 'component' ? resolveComponentView(componentViews, panel.view) : undefined
   const [presentationError,setPresentationError]=useState('')
@@ -136,7 +136,7 @@ export function AgentWorkspace({api, client, environment, views, services, compo
     finally {setUpdating(false)}
   }
   const target: Destination | undefined = instanceId && state.machineId && state.generation !== undefined
-    ? {kind: 'instance', id: instanceId, machineId: state.machineId, generation: state.generation} : undefined
+    ? {kind: state.work?'execution':'instance', id: instanceId, machineId: state.machineId, generation: state.generation} : undefined
   const share = () => {
     if (target) void environment.presentation.share(target).catch(error => setPresentationError(error instanceof Error ? error.message : 'Could not share the agent link'))
   }
@@ -217,7 +217,7 @@ export function AgentWorkspace({api, client, environment, views, services, compo
     : state.status === 'offline' && !state.error ? 'Reconnecting…' : state.status
   const headerStatus = status === 'Conversation' || status === 'Ready' ? undefined : status
   const closePanel = () => setPanel(undefined)
-  const showAgent = openAgent ?? ((id: string) => {void views.open(id); setPanel({type: 'agent', id})})
+  const showAgent = openAgent ?? ((id: string,kind:'instance'|'execution'='instance') => {if(kind==='instance')void views.open(id); setPanel({type: 'agent', id,kind})})
   const openAttachment = (parts: readonly MediaPart[], index: number) => setPanel({type: 'attachment', parts, index, dock: false})
   const interfaceContent = choice?.kind === 'service' ? service ? <ServiceContent service={service} sameHost={api.sameHost} />
     : <Text accessibilityRole="alert" style={{padding:20,color:color.secondary}}>The selected service interface is no longer available.</Text> : error ? <View style={{padding:24,gap:12}}>
@@ -235,7 +235,7 @@ export function AgentWorkspace({api, client, environment, views, services, compo
     onIndex={index=>setPanel({...panel,index})} onDock={()=>setPanel({...panel,dock:!panel.dock})} /> : undefined
   const auxiliary = panel && (panel.type !== 'attachment' || panel.dock) ? (resizing:boolean) =>
     panel.type === 'agent' && state.machineId && state.generation !== undefined ? <AgentPane key={panel.id} api={api} environment={environment}
-      destination={{kind: 'instance', id: panel.id, machineId: state.machineId, generation: state.generation}}
+      destination={{kind: panel.kind??'instance', id: panel.id, machineId: state.machineId, generation: state.generation}}
       services={services} componentViews={componentViews} close={closePanel} openAgent={showAgent} />
     : panel.type === 'component' ? component ? <ComponentViewPane api={api} view={component} environment={environment} resizing={resizing} close={closePanel} />
       : <Text accessibilityRole="alert" style={{padding:20,color:color.secondary}}>The selected component interface is no longer available.</Text>
@@ -245,7 +245,7 @@ export function AgentWorkspace({api, client, environment, views, services, compo
         : panel.type === 'interface' ? interfaceContent : viewer : undefined
   const menu: MenuAction[][] = [
     [
-      ...(newConversation ? [{label: 'New conversation', icon: 'add-outline' as const,
+      ...(newConversation && !state.work ? [{label: 'New conversation', icon: 'add-outline' as const,
         disabled: !!state.selecting || !!state.launching || state.status !== 'connected', onPress: newConversation}] : []),
       {label: 'Activity', icon: 'pulse-outline', selected: panel?.type === 'activity', onPress: () => setPanel(panel?.type === 'activity' ? undefined : {type: 'activity'})},
       ...(choice && (interfaceCount > 1 || choice.kind==='offer' && !selected || choice.kind==='service' && !service) ? [{label: 'Choose interface', icon: 'list-outline' as const,
@@ -260,7 +260,7 @@ export function AgentWorkspace({api, client, environment, views, services, compo
       ...(environment.presentation.shortcut ? [{label: 'Save agent shortcut', icon: 'download-outline' as const, onPress: shortcut}] : []),
     ] : [],
     [
-      ...(manage ? [{label: 'Agent settings', icon: 'options-outline' as const, onPress: manage}] : []),
+      ...(manage && !state.work ? [{label: 'Agent settings', icon: 'options-outline' as const, onPress: manage}] : []),
       ...(installed?.available && state.execution?.outcome ? [{label: updating ? 'Checking connections…' : 'Update conversation connections', icon: 'refresh-outline' as const,
         disabled: updating || state.status !== 'connected', onPress: () => {void updateConnections()}}] : []),
     ],
@@ -278,8 +278,10 @@ export function AgentWorkspace({api, client, environment, views, services, compo
     </Dialog>}
     {!!presentationError && <Text accessibilityRole="alert" style={{color:color.danger,padding:12}}>{presentationError}</Text>}
     {!!viewState.error && <Text accessibilityRole="alert" style={{color:color.danger,padding:12}}>{viewState.error}</Text>}
-    {!conversation && (offers === undefined || !!interfaceCount || !!choice || !!error) ? interfaceContent
+    {state.work && !state.work.acceptsInput && <Text style={{color:color.secondary,padding:12}}>This work is observed here. Send changes to its coordinating agent.</Text>}
+    {!state.work && !conversation && (offers === undefined || !!interfaceCount || !!choice || !!error) ? interfaceContent
       : client.conversation ? <ConversationFeed conversation={client.conversation} api={api} environment={environment}
+        readOnly={!!state.work && !state.work.acceptsInput}
         onOpen={openAttachment} onInstance={showAgent} newConversation={newConversation} manage={manage} />
         : <Activity api={api} executionId={state.executionId} output={state.execution?.port?.output
           ? {cursor: state.execution.portCursor, environment, onOpen: openAttachment} : undefined} />}
@@ -291,11 +293,11 @@ export function AgentWorkspace({api, client, environment, views, services, compo
 // The existing Client verifies the destination; opening and closing only read.
 function AgentPane({api, environment, destination, services, componentViews, close, openAgent}: {
   api: Api; environment: Environment; destination: Destination; services: readonly ServiceView[];
-  componentViews: readonly InstalledComponentView[]; close(): void; openAgent(id: string): void
+  componentViews: readonly InstalledComponentView[]; close(): void; openAgent(id: string,kind?:'instance'|'execution'): void
 }) {
   const viewId = `${environment.presentation.viewId.slice(0, 120)}:dock`
   const client = useMemo(() => new Client(api, environment.storage, environment.identity, viewId, destination),
-    [api, environment, viewId, destination.machineId, destination.generation, destination.id])
+    [api, environment, viewId, destination.machineId, destination.generation, destination.id,destination.kind])
   const views = useMemo(() => new Views(environment.storage, `${destination.machineId}/${destination.generation}/${viewId}/closed-views`, api.url),
     [api, environment, destination.machineId, destination.generation, viewId])
   useEffect(() => {void client.connect(); void views.load(); return () => client.close()}, [client, views])

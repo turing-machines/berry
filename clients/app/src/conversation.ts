@@ -10,6 +10,7 @@ import {readClientState, type Storage} from './client-storage.ts'
 import {audioInvitation} from '../../shared/audio.ts'
 import {immutable, type OutputSource} from '../../../server/protocol.ts'
 import {snapshot} from '../../shared/state.ts'
+import {isObject} from '../../../utils/object.ts'
 
 export type Draft = Readonly<{ text: string; attachments: readonly Part[] }>
 type Pending = Readonly<{ id: string; content: Json }>
@@ -487,7 +488,8 @@ export class Conversation {
       const response = record.kind === 'message' ? completed(record.content) : undefined
       let presentation = false
       try { presentation = record.kind === 'message' && Boolean(readPresentation(response ? response.content : record.content)) } catch { /* Invalid completed output remains visible data. */ }
-      const inline = typeof response?.content === 'string' && /(^|\n)```spec\r?\n/.test(response.content)
+      const declared = record.kind === 'message' && isObject(record.content) && record.content.type === 'ui.presentation'
+      const inline = declared || typeof response?.content === 'string' && /(^|\n)```spec\r?\n/.test(response.content)
       const audio = record.kind === 'message' && audioInvitation(record.content)
       const report = record.kind === 'message' && record.direction === 'output' && readActivityReport(record.content)
       const offered = record.kind === 'message' && record.direction === 'output'
@@ -533,7 +535,7 @@ export class Conversation {
           else messages.push({ id: record.id, at: record.at, position, role: 'progress', content: [line] })
         }
       } else if (record.kind === 'message') {
-        if (response || presentation) {
+        if (response || presentation || declared) {
           const message = response ?? {id: record.id, content: record.content}
           messages.push({ id: message.id, at: record.at, position, role: 'assistant', content: message.content,...(inline?{source:{executionId,recordId:record.id}}:{}) })
           if (live && (presentation || inline)) this.#livePresentations.add(message.id)

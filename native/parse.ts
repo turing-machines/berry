@@ -1,5 +1,5 @@
 import {utf8Length} from '../utils/utf8.ts'
-import {validateTools, validateNext, toolNames, connection, type ToolLink, type Next} from './links.ts'
+import {validateTools, validateNext, toolNames, connection, connectionPresentation, type ToolLink, type Next} from './links.ts'
 import { hasKeys, isObject } from '../utils/object.ts'
 import {readFrontmatter, type SourceReference} from './references.ts'
 import { codeBytes, moduleName } from '../machine/code.ts'
@@ -199,5 +199,5 @@ function validateName(name: string): void {
 
 // Output is a property of a call connection, not another target-name list.
 function validateConnections(source: {tools: readonly ToolLink[]; port?: PortDefinition; next?: Next}): void {
-  if (!source.port?.output && (toolNames(source).some(name => connection(source, name).output) || typeof source.next === 'object' && source.next.output)) throw new Error('An output connection requires the caller output port')
+  if (!source.port?.output && (toolNames(source).some(name => connection(source, name).output || connectionPresentation(source,name)) || typeof source.next === 'object' && source.next.output)) throw new Error('An output connection requires the caller output port')
 }

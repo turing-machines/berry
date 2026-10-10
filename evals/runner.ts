@@ -7,6 +7,7 @@ import {scenario as readScenario} from './scenario.ts'
 import {dirname, join, resolve, win32} from 'node:path'
 import {digest, exposedEvidence, Redactor, writeJson} from './evidence.ts'
 import {snapshot, sourcePath, type Snapshot} from './snapshot.ts'
+import {createRequire} from 'node:module'
 import {summary, type Assessment} from './report.ts'
 import {lease} from './lease.ts'
 import {isolation} from './isolation.ts'
@@ -301,7 +302,11 @@ export async function runExperiment(options: RunOptions) {
       const desktop = await prepareDesktop(source.directory, options.desktop.directory, options.desktop.node, join(options.root, 'clients/app/node_modules'))
       const appLock = JSON.parse(await readFile(join(source.directory, 'clients/app/package-lock.json'), 'utf8'))
       if (appLock.packages?.['node_modules/@playwright/test']?.version !== desktop.playwrightVersion) throw new Error('Playwright installation differs from the snapshotted lockfile')
-      options = {...options, runtime: {...desktop, dependencies: windowsPath(join(await realpath(join(options.root, 'node_modules')), 'berry-evaluation-anchor.cjs'))}}
+      // A snapshot can overlay packages with Unix symlinks. Windows cannot
+      // traverse that overlay: anchor package resolution at an actual retained
+      // dependency file, while bootstrap still applies ESM import conditions.
+      const dependencyAnchor=await realpath(createRequire(join(resolve(options.root),'package.json')).resolve('eventsource-parser'))
+      options = {...options, runtime: {...desktop, dependencies: windowsPath(dependencyAnchor)}}
       // WSL and native Windows resolve the same physical lease directory.
       await writeJson(join(directory, 'experiment.json'), {status: 'waiting-for-resource', resource: 'windows-desktop', requested: count, source: source.hash})
       releases.push(await lease('windows-desktop', directory, hostPath(desktop.root), wait))

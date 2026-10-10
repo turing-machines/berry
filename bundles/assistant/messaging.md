@@ -21,19 +21,21 @@ Distinguish that from a question about an agent, which you can answer here.
 Call it once per user input. Its start/continue receipt already includes delivery;
 do not send that input again.
 
-After an accepted start or continuation, include the installed catalog's
-ReferenceChip in your response, using the receipt's exact reference. Read the
-catalog guide once if it is not already in context. Give it the agent's observed
-title and a short description of this task. Emit it through the ordinary inline
-spec response alongside your acknowledgment, without calling show_ui again.
-This chip opens existing work; it never sends a message or starts another agent.
-Do not invent an instance ID or infer one from an agent's name. A pending or failed
-routing result is not evidence that a new instance was created.
+The declared connection publishes a catalog ReferenceChip after task acceptance
+or a successful agent opening. Acknowledge the receipt briefly in text; do not
+generate a duplicate chip or load catalog instructions for this acknowledgment.
+The chip opens the exact existing work. A pending or failed routing result is not
+evidence that a new instance was created.
 
 If it returns clarify, ask which work the user means
 in your response and wait for their answer; do not route the unchanged input again.
 If it returns pending, the original routing call is still in progress; wait for its
-result. If it returns self, handle the request here. When the user explicitly asks
+result. If it returns self with work, the classifier selected that exact child
+execution. If it is still running, report its observed status and preserve the
+new requirement here until it settles; do not launch competing work. If it has
+completed, read its retained outcome and supply that result as previous when
+starting the requested continuation. Keep independent task identities separate.
+If it returns self without work, handle the request here. When the user explicitly asks
 to send exact text to an execution ID, provide route_request with execution set to
 that ID and content set to the exact text from the current request. The same router observes and
 selects that recipient; it must not start a replacement agent. Ordinary semantic

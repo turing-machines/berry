@@ -144,7 +144,7 @@ export class Communication {
       }, ['target'], async (args, caller, call) => {
         const target = String(args.target), requestId = `message:${address(call.id).slice(7)}`
         const prior = machine.queries.request(requestId)
-        if (prior) return {executionId: prior, accepted: true}
+        if (prior) return this.#openingReceipt(prior)
         const entries = this.#entries(grants).filter(entry => entry.agents.includes(target) || entry.target === target), entry = entries[0]
         if (!entry) throw new Error('Target is outside the communication grant')
         if (entries.some(candidate => address(candidate.permissions) !== address(entry.permissions)))
@@ -156,7 +156,7 @@ export class Communication {
         // targets with several declarations do not justify invented provenance.
         const origin = origins.length === 1 ? origins[0] : undefined
         const id = await machine.start(entry.target, args.input, entry.permissions, caller.limits, requestId, origin)
-        return {executionId: id, accepted: true}
+        return this.#openingReceipt(id)
       }),
       binding('send_message', 'Deliver content to a permitted execution input port. instance:true follows an explicit initial root continuation, resuming only when supported. A receipt proves admission, not consumption or a reply. Source is assigned from this accepted call. To reply, send to source.instance with instance:true and correlation set to the received message ID; the recipient must support input.', {
         execution, instance: {type: 'boolean', description: 'True resolves the latest continuation of the supplied initial root instance; false or omitted addresses the exact execution.'}, content: {description: 'Application message in the recipient input contract. Preserve relevant original user content and structured values. A delivery receipt does not establish that the recipient processed it.'}, correlation: {...string, description: 'Optional exact received message ID when replying. Correlation links messages; it does not grant access, start work or imply successful delivery.'},
@@ -200,6 +200,12 @@ export class Communication {
     const child = caller.calls.find(call => call.id === id && call.target && !call.rejected)
     if (!child?.target?.port) throw new Error('Call is not an admitted child with a Port owned by this invocation; use its exact callId receipt')
     return child.childId ?? child.id
+  }
+
+  async #openingReceipt(id:string) {
+    const view=this.#machine.inspect(id),work=await describeExecution(this.#machine,view)
+    return {executionId:id,accepted:true,title:work.agent?.title??view.target.definition.title??view.target.definition.name,
+      request:executionEvidence(view.input===null?null:await this.#machine.value(view.input))}
   }
 
   #entries(grants: readonly string[]): readonly DelegatedEntry[] {

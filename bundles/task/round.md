@@ -2,12 +2,20 @@
 name: task_round
 description: Pass the exact goal and retained progress to one connected worker and record its result.
 language: javascript
+port:
+  input: false
+  output: true
+  limits:
+    messages: 1024
+    bytes: 4194304
+    pending: 16
 input:
   type: object
 output:
   type: object
 tools:
-  - task_execute
+  - task_execute:
+      output: true
   - task_check
 next:
   select: $.output.decision

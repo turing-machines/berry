@@ -1,5 +1,6 @@
 import {invoke} from '../machine/control/invoke.ts'
-import {toolNames, nextNames, connection, continuation} from './links.ts'
+import {toolNames, nextNames, connection, connectionPresentation, continuation} from './links.ts'
+import {presentCalls} from './presentation.ts'
 import {CodeRoutine} from './code.ts'
 import {callProtocol} from '../machine/control/call.ts'
 import { compare } from '../utils/string.ts'
@@ -334,6 +335,27 @@ export function composeRoutines(management: ContextManagement, definitions: read
     source.next && nextNames(source.next).some(name => targets.get(name)!.kind === 'tool') ? 1 : 0,
     new Map(catalog.bindings.map(binding => [binding.id, targetOf(binding)])))
   })
+  const presented = routines.map((routine, index) => {
+    const source = nodes[index]!.source
+    const declarations = toolNames(source).flatMap(name => {
+      const presentation = connectionPresentation(source, name)
+      return presentation ? [{target: targets.get(name)!, presentation}] : []
+    })
+    if (!declarations.length) return routine
+    if (!toolNames(source).includes('show_ui')) throw new Error('Connection presentation requires an explicit show_ui catalog grant')
+    const capability=targets.get('show_ui')!,binding=external.find(binding=>address(targetOf(binding))===address(capability))
+    const content=binding && 'tool' in binding ? binding.tool.content : undefined
+    const catalogIndex=content?.get(content.root)
+    if(!isObject(catalogIndex) || !Array.isArray(catalogIndex.formats))throw new Error('Connection presentation requires captured UI catalog documentation')
+    const formats=catalogIndex.formats.map(item=>{
+      if(!isObject(item) || typeof item.format!=='string' || !Array.isArray(item.catalogs))throw new Error('Invalid UI format documentation')
+      return {format:item.format,catalogs:item.catalogs.map(catalog=>{
+        if(!isObject(catalog) || typeof catalog.id!=='string' || typeof catalog.version!=='string')throw new Error('Invalid UI catalog identity')
+        return {id:catalog.id,version:catalog.version}
+      })}
+    })
+    return {permissions: routine.permissions, binding: presentCalls(routine.binding, declarations,capability,formats)}
+  })
   if (captured !== undefined && address(captured) !== version) {
     const changed = isObject(captured) && Array.isArray(captured.tools) ? captured.tools.find(item => isObject(item)
       && address(item) !== address(composition.tools.find(target => target.id === item.id))) : undefined
@@ -341,5 +363,5 @@ export function composeRoutines(management: ContextManagement, definitions: read
       ? 'Installed resource is unavailable or changed: ' + changed.id
       : 'Retained native construction is unavailable or changed')
   }
-  return Object.freeze({ routines: Object.freeze(routines), bindings: Object.freeze([...routines.map(routine => routine.binding), ...operations.values()]), interfaces, readers, capture: composition })
+  return Object.freeze({ routines: Object.freeze(presented), bindings: Object.freeze([...presented.map(routine => routine.binding), ...operations.values()]), interfaces, readers, capture: composition })
 }

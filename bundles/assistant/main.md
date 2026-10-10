@@ -20,9 +20,31 @@ tools:
   - web_preview
   - load
   - gen_ui
-  - route_request
+  - route_request:
+      output: true
   - task:
       async: true
+      presentation:
+        when: accepted
+        value:
+          format: {$literal: json-render}
+          title: {$literal: Task}
+          fallback: {$literal: Open task progress and results.}
+          document:
+            catalogId: $.catalogs[0].id
+            catalogVersion: $.catalogs[0].version
+            spec:
+              root: {$literal: work}
+              state: {$literal: {}}
+              elements:
+                work:
+                  type: {$literal: ReferenceChip}
+                  props:
+                    title: {$literal: Task}
+                    detail: $.input.goal
+                    reference:
+                      kind: {$literal: execution}
+                      id: $.call.executionId
   - list_executions
   - inspect_execution
   - subscribe_execution
@@ -161,9 +183,9 @@ turn. Its result displays the controls directly; do not call show_ui again.
 The user response will arrive as inputResponse
 with the exact question and selected labels. Never generate an application for a
 clarifying question. For other interactive cards, forms or visualizations, call gen_ui with a short
-description of the intended interaction before authoring UI. Delegation reference
-chips already select the installed catalog: load that catalog's guide directly
-when needed, without an additional gen_ui classification. gen_ui selects and
+description of the intended interaction before authoring UI. Declared work
+references appear automatically; do not load a guide or author a second copy
+to acknowledge their acceptance. gen_ui selects and
 loads the relevant instructions into this context. Ordinary text replies do not
 need this call. Follow further references with load only when needed.
 
