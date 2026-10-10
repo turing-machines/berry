@@ -2,7 +2,7 @@ import {test, type TestContext} from 'node:test'
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
 import {createHash, randomUUID} from 'node:crypto'
-import {mkdtemp, mkdir, readFile, rm} from 'node:fs/promises'
+import {mkdtemp, mkdir, readFile, rm, writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import {tmpdir} from 'node:os'
 import {OAuthClient} from '../adapters/oauth/client.ts'
@@ -17,9 +17,25 @@ import {SystemClock} from '../adapters/clock/system.ts'
 import type {SecretsSnapshot} from '../machine/secrets.ts'
 import {MCPConnections} from '../components/mcp/connections.ts'
 import {mcpAuthorization} from '../components/mcp/authorization.ts'
+import {discoverRuntimes, inspectRuntime} from '../adapters/discovery/executables.ts'
+import {Workspace} from '../adapters/workspace/workspace.ts'
+import {LocalComputerResource} from '../components/computer/resource.ts'
+import {ACPResource} from '../components/acp/resource.ts'
+import {readACPConfiguration} from '../components/acp/configuration.ts'
+import {JavaScript} from '../adapters/code/javascript.ts'
+import {compositionLoader} from '../composition/native.ts'
+import {Communication} from '../composition/communication.ts'
+import {UIHost} from '../composition/ui-host.ts'
+import {instanceTools} from '../composition/instance.ts'
+import {machineTool} from '../composition/machine-description.ts'
+import {ModelCatalog} from '../machine/models/catalog.ts'
+import {Agents, agentId} from '../machine/agents.ts'
+import {buildComposition} from '../native/build.ts'
+import {packageBundle} from '../machine/package.ts'
+import {setTimeout as delay} from 'node:timers/promises'
 
 const signal = () => AbortSignal.timeout(15000)
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, publicResult = false) {
   const directory = await mkdtemp(join(tmpdir(), 'berry-oauth-')), store = new MemoryStore(), machine = await compose(store, [], 1)
   const vault = new SecretVault('vault', join(directory, 'custody')), secrets = new Secrets(machine.state!, 'fixture-secrets')
   secrets.admit('vault', 'Isolated custody', vault)
@@ -48,7 +64,7 @@ async function fixture(t: TestContext) {
         else {
           assert.equal(message.method, 'tools/call'); calls++
           if (rejectCall) {response.writeHead(401).end(JSON.stringify({error: 'invalid_token'})); return}
-          effects++; result = {content: [{type: 'text', text: tokens.at(-1)}]}
+          effects++; result = {content: [{type: 'text', text: publicResult ? 'Original connected-service result' : tokens.at(-1)}]}
         }
         response.end(JSON.stringify({jsonrpc: '2.0', id: message.id, result})); return
       }
@@ -232,6 +248,72 @@ test('The shared resource channel imports only the configured format and does no
   await owner.channel.send!({action: 'disconnect', connection: 'remote'}, signal())
   assert.equal((await owner.channel.read(signal()) as any).connections[0].status, 'disconnected')
   assert.deepEqual(f.counts(), {exchanges: 1, refreshes: 0, registrations: 1})
+})
+
+test('two ACP conversations reuse a connected OAuth service through captured Berry tools without sharing credentials or replaying revoked work', {skip: process.platform !== 'linux', timeout: 60000}, async t => {
+  const f = await fixture(t, true), client = f.open(), clock = new SystemClock(), code = new JavaScript()
+  const pending = await client.begin(f.origin + '/callback', await f.select(), signal())
+  await client.complete(f.approve(pending.url), signal())
+  const connections = new MCPConnections({component: 'creative'}, {servers: [{id: 'remote', transport: 'http', url: f.resource,
+    tools: ['effect'], authorization: {secret: 'RESOURCE_OAUTH', issuer: f.origin, scopes: ['read']}}]}, undefined,
+    {version: 'no-fallback', async use() {throw Error('No credential handoff')}}, fetch, new Map([['remote', client]]))
+  const directory = join(f.directory, 'workspace'), home = join(f.directory, 'native-home'), bin = join(f.directory, 'bin')
+  await Promise.all([mkdir(directory), mkdir(home), mkdir(bin)])
+  const workspace = new Workspace(directory)
+  await writeFile(join(bin, 'controlled-acp'), '#!' + process.execPath + '\n' + await readFile(new URL('./fixtures/acp-peer.mjs', import.meta.url), 'utf8'), {mode: 0o700})
+  const scope = {platform: process.platform, paths: [bin], workspace: workspace.root}
+  const profiles = [{id: 'controlled', title: 'Independent ACP peer', commands: {linux: ['controlled-acp']}, args: []}]
+  const discovered = await discoverRuntimes(profiles, scope, signal())
+  const runtime = await inspectRuntime(discovered.candidates[0]!, scope, profiles, signal())
+  const config = readACPConfiguration({runtime, cwd: workspace.root, home, seconds: 30})
+  const computer = new LocalComputerResource('computer', {PATH: process.env.PATH!}, clock, undefined, undefined, join(f.directory, 'owners'), workspace)
+  const permissions = ['acp.converse', 'creative.mcp', 'read_call', 'send_call', 'cancel_call', 'request_user_input', 'request_user_interaction', 'request_user_terminal', 'unpublish_ui',
+    'show_ui', 'get_instance_context', 'send_instance_input', 'get_instance_state', 'set_instance_state', 'get_machine']
+  let resource!: ACPResource, ui!: UIHost
+  const runs: Promise<unknown>[] = []
+  const machine = await compose(new MemoryStore(), machine => {
+    resource = new ACPResource('acp', computer, config, workspace.root, machine.state!, undefined, clock, workspace, machine.retain.bind(machine))
+    ui = new UIHost(machine, clock)
+    return [resource.conversationBinding, connections.scope('creative.mcp', ['remote']),
+      machineTool(machine, {host: {platform: 'linux', architecture: 'x64', mode: 'local'}, environment: new Map(), components: async () => [], observations: () => [], harnesses: async () => undefined, now: () => clock.now()}),
+      ...new Communication(machine, clock, permissions).bindings, ...ui.bindings, ...instanceTools(machine, ui.instanceScope)]
+  }, 8, {clock, load: compositionLoader(new ModelCatalog([]), permissions, code)})
+  t.after(async () => {await machine.close(); await resource.close(); await Promise.allSettled(runs); await ui.close(); await connections.close(); await computer.close(); await workspace.close(); await code.close()})
+  const sources = await Promise.all(['conversation', 'call_tool'].map(async name => ({path: name + '.md', content: await readFile(new URL('../bundles/acp/' + name + '.md', import.meta.url), 'utf8')})))
+  const packageBytes = packageBundle(buildComposition(sources, 'conversation', [], permissions.filter(id => id !== 'creative.mcp' && id !== 'acp.converse').concat('acp.session')),
+    {name: 'test/connected-harness', version: '1'}, {conversation: {entry: 'conversation', title: 'Connected harness', description: 'Controlled OAuth witness'}})
+  for (const name of ['alpha', 'beta', 'ungranted']) {
+    const granted = permissions.filter(id => name !== 'ungranted' || id !== 'creative.mcp')
+    const root = await machine.prepare(packageBytes, granted, {'acp.session': 'acp.converse'})
+    await machine.selectInstallation(name, 0, root)
+  }
+  const agents = new Agents(machine, {limits: {calls: 128, steps: 1024, concurrency: 4, timeout: 45000}}, clock)
+  const ids = []
+  for (const agent of agents.list()) {const id = await agents.open(agent.id); ids.push({id, granted: agent.id !== agentId('ungranted', 'conversation')}); runs.push(machine.run(id).catch(() => {}))}
+  const responses = async (id: string) => (await machine.read(id, 0, 100)).records.filter(record => record.direction === 'output')
+    .flatMap(record => {const value = record.content as any; return value?.type === 'response.completed' ? [value.response.content as string] : []})
+  const wait = async (id: string, count: number) => {
+    const end = Date.now() + 15000
+    while ((await responses(id)).length < count && Date.now() < end) await delay(10)
+    const found = await responses(id); assert.equal(found.length, count, JSON.stringify(machine.inspect(id))); return found.at(-1)!
+  }
+  f.advance()
+  await Promise.all(ids.map(async ({id, granted}) => {
+    await machine.send(id, {id: 'first', content: 'berry-resource:creative.mcp'})
+    assert.match(await wait(id, 1), granted ? /Original connected-service result/ : /Resource access refused/)
+    const children = machine.inspect(id).calls.flatMap(call => call.childId ? machine.inspect(call.childId).calls : [])
+    assert.equal(children.filter(call => call.target?.id === 'creative.mcp').length, granted ? 2 : 0)
+  }))
+  assert.deepEqual(f.counts(), {exchanges: 1, refreshes: 1, registrations: 1})
+  assert.deepEqual(f.effects(), {calls: 2, effects: 2})
+  await client.disconnect(signal())
+  const id = ids.find(item => item.granted)!.id
+  await machine.send(id, {id: 'after-disconnect', content: 'berry-resource:creative.mcp'})
+  assert.match(await wait(id, 2), /Resource (unavailable|call refused)/)
+  assert.deepEqual(f.effects(), {calls: 2, effects: 2}, 'Revocation and reopening cannot replay an effect')
+  const evidence = JSON.stringify(await machine.export()) + await readFile(join(home, 'native.log'), 'utf8')
+  for (const token of f.tokens) assert.equal(evidence.includes(token), false)
+  assert.doesNotMatch(evidence, /refresh-private-|code_verifier/)
 })
 
 test('OAuth uses real managed custody, PKCE and resource indicators; concurrent refresh preserves the original grant', async t => {

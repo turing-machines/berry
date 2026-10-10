@@ -182,6 +182,22 @@ for await (const line of createInterface({input: process.stdin})) {
       log({type:'machine-read',result:response.result,error:response.error})
       update(response.error ? 'Machine read refused' : response.result.content[0].text)
       result(prompt,{stopReason:'end_turn'})
+    } else if(text.startsWith('berry-resource:')) {
+      const id = text.slice('berry-resource:'.length);
+      const invoke = async input => {
+        const reply = await mcp('tools/call', {name:'call_tool', arguments:{input}});
+        log({type:'resource-result', result:reply.result, error:reply.error});
+        if (reply.error || reply.result.isError) return;
+        return JSON.parse(reply.result.content[0].text).content;
+      };
+      const schema = await invoke({id});
+      if (!schema) {update('Resource access refused'); result(prompt,{stopReason:'end_turn'}); continue;}
+      const listed = await invoke({id, arguments:JSON.stringify({action:'list',server:'remote'})});
+      if (!listed || listed.isError) {update('Resource unavailable'); result(prompt,{stopReason:'end_turn'}); continue;}
+      const catalog = JSON.parse(listed.parts[0].text).catalog;
+      const effect = await invoke({id, arguments:JSON.stringify({action:'call',server:'remote',catalog,tool:'effect',arguments:'{}'})});
+      update(effect && !effect.isError ? 'Connected resource: ' + effect.parts[0].text : 'Resource call refused');
+      result(prompt,{stopReason:'end_turn'});
     } else if(text==='berry-tool') {
       const response=await mcp('tools/call',mcpNames.includes('read_text_file')
         ? {name:'read_text_file',arguments:{input:{path:'acp-note.txt'}}} : {name:'echo',arguments:{input:'Native tool input'}})

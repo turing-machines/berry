@@ -1,4 +1,5 @@
 import type {RuntimeProfile} from '../../adapters/discovery/executables.ts'
+import {claudeAuthCorrection, type BridgeCorrection} from './bridges/release.ts'
 
 // These describe integrations shipped in this exact distribution. They are not
 // a second inventory of installed agents, and scanning never executes them.
@@ -7,6 +8,7 @@ export abstract class HarnessProfile {
   abstract readonly title: string
   abstract readonly commands: readonly string[]
   abstract readonly bridge: Readonly<{package: string; version: string; executableVariable: string}> | undefined
+  readonly bridgeCorrection: BridgeCorrection | undefined = undefined
   readonly args: readonly string[] = []
   readonly embeddedResources: readonly ('text' | 'blob')[] = ['text', 'blob']
   get windowsCommands(): readonly string[] {return this.commands.map(command => command + '.exe')}
@@ -31,6 +33,7 @@ export class ClaudeCodeProfile extends HarnessProfile {
   readonly title = 'Claude Code'
   readonly commands = ['claude']
   readonly bridge = {package: '@agentclientprotocol/claude-agent-acp', version: '0.88.0', executableVariable: 'CLAUDE_CODE_EXECUTABLE'}
+  override readonly bridgeCorrection = claudeAuthCorrection
   // This exact bridge advertises embeddedContext but drops opaque blobs.
   // Narrow its supported input instead of silently losing an attachment.
   override readonly embeddedResources = ['text'] as const

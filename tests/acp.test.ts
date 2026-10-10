@@ -486,9 +486,10 @@ test('the shipped conversation delegates only its captured tools across simultan
   },6,{clock,load:compositionLoader(new ModelCatalog([]),permissions,code)})
   t.after(async()=>{await machine.close();await Promise.allSettled(runs);await ui.close();await code.close()})
   const base=await readFile(new URL('../bundles/acp/conversation.md',import.meta.url),'utf8')
+  const resourceTool = {path: 'call_tool.md', content: await readFile(new URL('../bundles/acp/call_tool.md', import.meta.url), 'utf8')}
   for(const name of ['echo','beta']){
     const granted=['acp.delegate',name,...controls,...presentation],source=base.replace('tools:\n','tools:\n  - '+name+'\n')
-    const root=await machine.prepare(packageBundle(buildComposition([{path:'conversation.md',content:source}],'conversation',[],['acp.session',...granted]),
+    const root=await machine.prepare(packageBundle(buildComposition([{path:'conversation.md',content:source},resourceTool],'conversation',[],['acp.session',...granted]),
       {name:'test/mcp-'+name,version:'1'},{conversation:{entry:'conversation',title:name,description:'Scoped native MCP'}}),granted,{'acp.session':'acp.delegate'})
     await machine.selectInstallation(name,0,root)
   }
@@ -514,7 +515,8 @@ test('the shipped conversation delegates only its captured tools across simultan
   const offered=(await f.trace()).filter(event=>event.type==='mcp-tools').map(event=>event.names)
   assert.equal(offered.length,2,'Each opened conversation keeps its original scoped MCP connection for its next turn')
   for(const names of offered){
-    assert.deepEqual(names.filter((name:string)=>!presentation.includes(name) && name!=='load'),names.includes('echo') ? ['echo'] : ['beta'])
+    assert.deepEqual(names.filter((name:string)=>!presentation.includes(name) && name!=='load' && name!=='call_tool'),names.includes('echo') ? ['echo'] : ['beta'])
+    assert.ok(names.includes('call_tool'))
     for(const name of [...presentation,'load'])assert.ok(names.includes(name))
   }
   const interrupted=ids[0]!

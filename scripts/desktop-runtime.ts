@@ -7,6 +7,7 @@ import {buildWindowsAudio} from '../components/audio/build.ts'
 import {buildWindowsWebRTC} from '../components/webrtc/build.ts'
 import {stageSourceNative} from '../components/webrtc/native-build/install.ts'
 import {buildHostRuntime} from '../components/computer/build-host.ts'
+import {buildBridgeCorrections} from '../components/acp/bridges/release.ts'
 
 await guardWorkload()
 
@@ -57,6 +58,7 @@ run(process.execPath, [npm, 'ci', '--omit=dev', '--ignore-scripts', '--no-bin-li
 // Protocol adapters are a reviewed build dependency. Discovery and ordinary
 // turns never install software or execute a package-manager fallback.
 run(process.execPath, [npm, 'ci', '--omit=dev', '--omit=optional', '--ignore-scripts', '--no-bin-links', '--no-audit', '--no-fund'], join(host, 'components/acp/bridges'))
+buildBridgeCorrections(join(host, 'components/acp/bridges'))
 if (platform === 'win32' || platform === 'linux') {
   const peer = platform === 'win32' ? 'linux' : 'win32'
   await buildHostRuntime(peer, arch as 'x64' | 'arm64', join(host, `components/computer/runtime/${peer}-${arch}`), downloads)

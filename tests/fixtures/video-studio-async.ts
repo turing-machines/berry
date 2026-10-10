@@ -1,9 +1,9 @@
 import {readFile} from 'node:fs/promises'
 import {compose} from '../../composition/compose.ts'
-import {composeRoutines} from '../../composition/native.ts'
+import {loadComposition} from '../../composition/native.ts'
 import {instanceTools} from '../../composition/instance.ts'
 import {contextTool} from '../../composition/context.ts'
-import {buildComposition, readComposition} from '../../native/build.ts'
+import {buildComposition} from '../../native/build.ts'
 import {importBundle} from '../../machine/memory/bundle.ts'
 import {machineTool} from '../../composition/machine-description.ts'
 import {MemoryStore} from '../../adapters/stores/memory.ts'
@@ -80,8 +80,7 @@ export async function videoStudioAsyncFixture(fail = false) {
       tool('review_film', () => {reviews++; return {verdict: 'accept', replace: -1, observations: 'Controlled', instruction: ''}})]
     const grants = [...catalog.bindings, ...bindings].map(item => item.id).concat('video_studio', 'revise_shot', 'inspect_project', 'inspect_edit')
     const {memory, root} = importBundle(buildComposition(sources.map((content, index) => ({path: index + '.md', content})), 'studio', [], grants))
-    const routines = composeRoutines(readComposition(ref => memory.get(ref), root).routines, catalog, bindings, grants, new Map(), false, new Map(), evaluator).routines
-    return [...catalog.bindings, ...bindings, ...routines.map(routine => routine.binding)]
+    return loadComposition(ref => memory.get(ref), root, catalog, bindings, grants, evaluator, false).bindings
   }, 4, {load: hostAgentLoader})
   const permissions = machine.targets.map(target => target.id)
   const entry = {target: 'studio', permissions, conversation: true as const}

@@ -137,16 +137,27 @@ assets inside the isolated trial and retains original History and screenshots.
 This controlled witness neither replaces `acp-conversation`'s packaged Windows
 journey nor qualifies native Codex/Claude, macOS or native mobile behavior.
 
-`harness-native` version 3 explicitly borrows an observed Codex or Claude Code
+`harness-native` version 4 explicitly borrows an observed Codex or Claude Code
 executable and its own native sign-in. A normally prepared conversation grants
 only one additional Berry Tool, `read_text_file`. The native runtime must call it
-through scoped MCP to obtain a random file marker, then recall that marker after
+through the shipped `call_tool` routine and scoped MCP, loading its captured
+interface on demand to obtain a random file marker, then recall that marker after
 Berry reconstruction without another Tool call. Segmented replies remain ordered.
 Only a once permission naming that exact read and fixture may be answered.
 Input names `profile`, `executable` and `nativeHome`. The API isolation resource
 mounts only the selected runtime locations and its native profile; it does not
 copy credential contents or expose the whole home. Host API credentials are
 omitted. Use `npm run eval -- run evals/scenarios/harness-native.ts --input FILE`.
+`harness-resource` exercises the same on-demand interface in a completed Windows
+distribution. Its input selects `title`, `location`, and the exact `executable`;
+Windows-native CLI uses explicit `nativeHome` to borrow its existing sign-in.
+The journey grants only `read_text_file` through Add's **Berry tools** review,
+checks two warm text turns and one independent file observation, then restarts
+the isolated desktop and verifies recall without a repeated resource call.
+It inspects every retained/virtualized message row, including permission answers.
+Use `npm run eval -- run evals/scenarios/harness-resource.ts --input FILE --desktop DISTRIBUTION`.
+The separate controlled OAuth witness qualifies shared provider custody,
+rotation and revocation; this desktop journey does not log into a real supplier.
 With `scopes: true`, two concurrent native conversations share that workspace and
 account but receive different captured catalogs: one file reader and one word
 counter. Each must complete exactly its own Control call with independently
