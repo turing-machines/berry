@@ -78,7 +78,7 @@ export function Gallery({ parts, onOpen }: { parts: readonly MediaPart[]; onOpen
     </View>}
     {parts.map((part, index) => visual(part) ? null : !('file' in part) && new MediaType(part.mediaType).type === 'audio'
       ? <View key={index} style={{ padding: 8, backgroundColor: color.fill, borderRadius: 14 }}><Media part={part} /><Text numberOfLines={1} style={{ fontSize: 11, color: color.muted }}>{name(part)}</Text></View>
-      : <ReferenceChip key={index} title={name(part)} detail={bytes(part)} icon={<FileIcon part={part} />}
+      : <ReferenceChip key={index} color={color} title={name(part)} detail={bytes(part)} icon={<FileIcon part={part} />}
         onOpen={() => onOpen(index)} hint="Open file preview" testID="file-attachment" />)}
   </View>
 }

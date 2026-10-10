@@ -12,12 +12,15 @@ import {InteractionView} from './interaction.tsx'
 import {readResolvedSurface, type ResolvedSurface} from '../../../../server/observations.ts'
 import {publicationUnavailable, siteUnavailable} from '../presentation.ts'
 import {formats} from '../platform/site-support'
+import {readUIReference} from '../ui-reference.ts'
+import type {RetainedPart} from '../../../../machine/ports/content.ts'
+import {hasKeys, isObject} from '../../../../utils/object.ts'
 export type {SurfaceView} from '../../../../server/observations.ts'
 export type {InterfaceOffer} from '../../../../server/presentation.ts'
 
 // History is inert. Fresh output may claim one automatic opening from its host.
 // This component has no conversation dependency and owns no application state.
-export function Surface({api, source, identity, onInstance, autoOpen, conversation=false, viewport=false}: {api: Api; source: SurfaceReference; identity(): string; onInstance?: (id: string) => void; autoOpen?: () => boolean; conversation?:boolean; viewport?:boolean}) {
+export function Surface({api, source, identity, onInstance, onFile, autoOpen, conversation=false, viewport=false}: {api: Api; source: SurfaceReference; identity(): string; onInstance?: ((id: string) => void) | undefined; onFile?: (part: RetainedPart) => void; autoOpen?: () => boolean; conversation?:boolean; viewport?:boolean}) {
   const {color} = useTheme()
   const [opened, setOpened] = useState(false)
   const [height, setHeight] = useState(180)
@@ -28,30 +31,51 @@ export function Surface({api, source, identity, onInstance, autoOpen, conversati
   const [attempt, setAttempt] = useState(0)
   const [outbox, setOutbox] = useState<UIOutbox>()
   const current = useRef<UIOutbox | undefined>(undefined)
+  const machine = useRef<{machineId: string; generation: number} | undefined>(undefined)
   const [pending, setPending] = useState<UIRequest[]>([])
   const [result, setResult] = useState('')
   const acknowledging=useRef(new Set<string>())
   useEffect(() => {
     const controller = new AbortController()
     current.current = undefined
+    machine.current = undefined
     setOutbox(undefined); setPending([]); setResult('')
     void api.info(controller.signal).then(async info => {
       const box = new UIOutbox(uiStorage, {machineId: info.machineId, generation: info.generation, source},
         command => api.resource('ui', new AbortController().signal, command))
       const items = await box.list()
-      if (!controller.signal.aborted) {current.current = box; setOutbox(box); setPending(items)}
+      if (!controller.signal.aborted) {machine.current = info; current.current = box; setOutbox(box); setPending(items)}
     }).catch(error => { if (!controller.signal.aborted) setError(error instanceof Error ? error.message : 'UI action storage unavailable') })
-    return () => {controller.abort(); current.current = undefined}
+    return () => {controller.abort(); current.current = undefined; machine.current = undefined}
   }, [api, source.surface, source.revision, attempt])
   const refresh = useCallback(async (box: UIOutbox) => {
     try { const items = await box.list(); if (current.current === box) setPending(items) }
     catch (error) { if (current.current === box) setError(error instanceof Error ? error.message : 'UI storage unavailable') }
   }, [])
   const bridge = useCallback(async (command: unknown) => {
+    if (isObject(command) && command.operation === 'open_reference') {
+      if (!hasKeys(command, ['operation', 'reference']) || !opened || value?.format !== 'json-render' || !machine.current)
+        throw new Error('Reference navigation requires an opened catalog interface')
+      const reference = readUIReference(command.reference), expected = machine.current
+      const signal = AbortSignal.timeout(15000)
+      const instance = reference.kind === 'instance' ? (await api.instances(signal)).find(item => item.id === reference.id) : undefined
+      const observed = await api.info(signal)
+      if (machine.current !== expected || observed.machineId !== expected.machineId || observed.generation !== expected.generation)
+        throw new Error('This reference belongs to a different machine generation')
+      if (reference.kind === 'instance') {
+        if (!onInstance) throw new Error('Agent workspaces are unavailable in this view')
+        if (!instance) throw new Error('The referenced agent instance is unavailable')
+        onInstance(reference.id)
+      } else {
+        if (!onFile) throw new Error('File previews are unavailable in this view')
+        onFile(reference.part)
+      }
+      return {opened: true}
+    }
     if (!outbox) throw new Error('UI action storage is unavailable; nothing was sent')
     try { return await outbox.handle(command) }
     finally { await refresh(outbox) }
-  }, [outbox, refresh])
+  }, [outbox, refresh, api, opened, value?.format, onInstance, onFile])
   const recover = async (item: UIRequest) => {
     if (!outbox) return
     try {
@@ -142,7 +166,7 @@ export function Surface({api, source, identity, onInstance, autoOpen, conversati
   return <View style={{width: '100%', minWidth: 0, gap: 10, ...(viewport ? {flex:1,minHeight:0} : inline ? {} : {padding: 12,borderWidth: 1,borderColor: color.border,borderRadius: 12})}}>
     {!viewport && !inline && !input && !value?.url && <Text style={{color: color.ink, fontWeight: '600'}}>{value?.title ?? 'Published interface'}</Text>}
     {!viewport && !inline && !input && !value?.url && !!value?.fallback && <Text selectable style={{color: color.secondary}}>{value.fallback}</Text>}
-    {!input && value?.instanceId && onInstance && <Button label="Open attached agent instance" icon="chatbubble-ellipses-outline" onPress={() => onInstance(value.instanceId!)} />}
+    {!inline && !input && value?.instanceId && onInstance && <Button label="Open attached agent instance" icon="chatbubble-ellipses-outline" onPress={() => onInstance(value.instanceId!)} />}
     {input && value?.current && !inputResponse && !opened && <Button label="Answer question" icon="open-outline" onPress={() => setOpened(true)} />}
     {value?.inputRequest && <View style={inline?{paddingHorizontal:14,paddingVertical:12,borderRadius:18,borderBottomLeftRadius:5,backgroundColor:color.bubbleIn}:undefined}><InputRequestView request={value.inputRequest} answer={value.inputResponse?.answer}
       disabled={!opened || !value.current || !outbox || pending.length>0}

@@ -29,7 +29,7 @@ await account.send({action: 'signin', email: peer.email, password: peer.state.pa
 const {serveAssets} = await import(new URL('../clients/desktop/assets.mjs', import.meta.url).href)
 const assets = await serveAssets(resolve('clients/app/dist'), 0), token = randomBytes(32).toString('hex')
 const host = new Host(f.machine, {token, entry: f.entry, executionId: f.home, limits: f.limits, clientOrigin: assets.url}, f.clock,
-  [account, f.communication.resource])
+  [account, f.communication.resource, f.ui.resource])
 try {
   const machine = await host.listen(), file = join(directory, 'configuration.json')
   writeFileSync(file, JSON.stringify({machine, token, client: assets.url, artifacts: directory}), {mode: 0o600})

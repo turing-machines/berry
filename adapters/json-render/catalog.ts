@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto'
 import {Ajv2020} from 'ajv/dist/2020.js'
 import {fullFormats} from 'ajv-formats/dist/formats.js'
 import {immutable, type Json} from '../../machine/memory/value.ts'
+import {isReference} from '../../machine/memory/memory.ts'
 import {isObject, hasKeys} from '../../utils/object.ts'
 
 type Component = {description:string;slots:string[];events:string[];schema:Record<string,Json>}
@@ -93,6 +94,9 @@ export function readDocument(bytes:Uint8Array):{spec:CatalogSpec;actions:string[
   if(!isObject(spec.elements) || Object.keys(spec.elements).length>256 || !spec.elements[spec.root])fail('invalid root or component allowance')
   const checkValue=(value:Json,depth=0):void=>{
     if(depth>32)fail('value depth exceeds 32')
+    // Content references are literal data, not renderer expressions. Admission
+    // here never dereferences them or grants a file read.
+    if(isReference(value))return
     if(value && typeof value==='object')for(const [key,child] of Object.entries(value)){
       if(['__proto__','constructor','prototype'].includes(key))fail('unsafe object key')
       if(key.startsWith('$') && !['$state','$bindState'].includes(key))fail('unsupported expression: '+key)

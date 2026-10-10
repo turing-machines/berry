@@ -21,7 +21,6 @@ import {Dialog} from '../platform/dialog'
 import {ActionMenu, type MenuAction} from '../platform/action-menu'
 import {serviceHasView, Views, type InterfaceChoice, type InterfaceView} from '../views.ts'
 import {ConversationFeed} from './conversation-feed.tsx'
-import {WorkReferences} from './work-references.tsx'
 import {componentViewReference, componentViewUnavailable, offerReference, offerUnavailable, resolveComponentView, resolveOffer, serviceUnavailable,
   type ComponentViewReference} from '../presentation.ts'
 import {formats} from '../platform/site-support'
@@ -279,10 +278,9 @@ export function AgentWorkspace({api, client, environment, views, services, compo
     </Dialog>}
     {!!presentationError && <Text accessibilityRole="alert" style={{color:color.danger,padding:12}}>{presentationError}</Text>}
     {!!viewState.error && <Text accessibilityRole="alert" style={{color:color.danger,padding:12}}>{viewState.error}</Text>}
-    <WorkReferences api={api} state={state} open={showAgent} />
     {!conversation && (offers === undefined || !!interfaceCount || !!choice || !!error) ? interfaceContent
       : client.conversation ? <ConversationFeed conversation={client.conversation} api={api} environment={environment}
-        onOpen={openAttachment} newConversation={newConversation} manage={manage} />
+        onOpen={openAttachment} onInstance={showAgent} newConversation={newConversation} manage={manage} />
         : <Activity api={api} executionId={state.executionId} output={state.execution?.port?.output
           ? {cursor: state.execution.portCursor, environment, onOpen: openAttachment} : undefined} />}
     {panel?.type==='attachment' && !panel.dock && viewer}

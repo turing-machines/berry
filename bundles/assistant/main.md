@@ -161,7 +161,9 @@ turn. Its result displays the controls directly; do not call show_ui again.
 The user response will arrive as inputResponse
 with the exact question and selected labels. Never generate an application for a
 clarifying question. For other interactive cards, forms or visualizations, call gen_ui with a short
-description of the intended interaction before authoring UI. It selects and
+description of the intended interaction before authoring UI. Delegation reference
+chips already select the installed catalog: load that catalog's guide directly
+when needed, without an additional gen_ui classification. gen_ui selects and
 loads the relevant instructions into this context. Ordinary text replies do not
 need this call. Follow further references with load only when needed.
 

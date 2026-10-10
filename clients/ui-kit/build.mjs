@@ -9,17 +9,22 @@ const destination=new URL('../../adapters/json-render/dist/',import.meta.url)
 await mkdir(destination,{recursive:true})
 await build({entryPoints:[fileURLToPath(new URL('stream.mjs',import.meta.url))],outfile:fileURLToPath(new URL('stream.js',destination)),bundle:true,minify:true,format:'esm',platform:'neutral',target:'es2022'})
 await writeFile(new URL('stream.d.ts',destination),'export function parseSpecStreamLine(line:string): {op:string;path:string;from?:string;value?:unknown} | null\nexport function applySpecStreamPatch(target:Record<string,unknown>,patch:unknown):Record<string,unknown>\n')
-const result=await build({entryPoints:[fileURLToPath(new URL('client.jsx',import.meta.url))],bundle:true,write:false,minify:true,format:'iife',platform:'browser',target:'es2022',define:{'process.env.NODE_ENV':'"production"'},legalComments:'eof',metafile:true})
+const result=await build({entryPoints:[fileURLToPath(new URL('client.jsx',import.meta.url))],bundle:true,write:false,minify:true,format:'iife',platform:'browser',target:'es2022',jsx:'automatic',
+  alias:{'react-native':fileURLToPath(new URL('../app/node_modules/react-native-web/dist/index.js',import.meta.url)),
+    react:fileURLToPath(new URL('node_modules/react',import.meta.url)),'react-dom':fileURLToPath(new URL('node_modules/react-dom',import.meta.url))},
+  define:{'process.env.NODE_ENV':'"production"'},legalComments:'eof',metafile:true})
 await writeFile(new URL('client.js',destination),result.outputFiles[0].contents)
 const css=spawnSync(process.execPath,['node_modules/@tailwindcss/cli/dist/index.mjs','-i','style.css','-o',fileURLToPath(new URL('style.css',destination)),'--minify'],{cwd:new URL('.',import.meta.url),stdio:'inherit',timeout:60000})
 if(css.status!==0)throw Error('UI catalog CSS build failed')
 const descriptor=describeCatalog()
 const hash=createHash('sha256').update(JSON.stringify(descriptor)).update(result.outputFiles[0].contents).update(await readFile(new URL('style.css',destination))).update(await readFile(new URL('stream.js',destination))).digest('hex')
 await writeFile(new URL('catalog.json',destination),JSON.stringify({...descriptor,version:hash}))
-const packages=new Set(Object.keys(result.metafile.inputs).map(path=>path.match(/node_modules\/((?:@[^/]+\/)?[^/]+)/)?.[1]).filter(Boolean))
+const packages=new Map(Object.keys(result.metafile.inputs).flatMap(path=>{
+  const match=path.match(/^(.*node_modules\/((?:@[^/]+\/)?[^/]+))\//)
+  return match?[[match[2],new URL(match[1]+'/',import.meta.url)]]:[]
+}))
 const notices=[]
-for(const name of [...packages].sort()){
-  const directory=new URL('node_modules/'+name+'/',import.meta.url)
+for(const [name,directory] of [...packages].sort(([a],[b])=>a.localeCompare(b))){
   for(const file of (await readdir(directory)).filter(file=>/^(licen[sc]e|notice|copyright)(\.|$)/i.test(file)).sort()){
     notices.push(name+' — '+file+'\n'+await readFile(new URL(file,directory),'utf8'))
   }

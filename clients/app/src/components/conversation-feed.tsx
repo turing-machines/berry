@@ -53,10 +53,11 @@ function MessageActions({message}: {message: MessageView}) {
   </View>
 }
 
-export function ConversationFeed({conversation, api, environment, onOpen, newConversation, manage}: {
+export function ConversationFeed({conversation, api, environment, onOpen, onInstance, newConversation, manage}: {
   conversation: Conversation; api: Api; environment: Environment
   newConversation?: (() => void) | undefined; manage?: (() => void) | undefined
   onOpen(parts: readonly MediaPart[], index: number): void
+  onInstance?: ((id: string) => void) | undefined
 }) {
   const state = useSyncExternalStore(conversation.subscribe, conversation.snapshot)
   const {color} = useTheme(), agent = state.agent
@@ -175,7 +176,8 @@ export function ConversationFeed({conversation, api, environment, onOpen, newCon
           : message.role === 'assistant' && message.source && audioInvitation(message.content) ? <AudioInvitation audio={audio} source={message.source} />
           : <Message value={message.content} mine={message.role === 'user'} onOpen={onOpen} api={api} source={message.source}
             renderSurface={(source, index) => <Surface key={`${state.machineId}/${state.generation}/${message.id}/${index}/${source.surface}/${source.revision}`}
-              api={api} source={source} identity={environment.identity} conversation autoOpen={() => conversation.claimPresentation(message.id, index)} />} />}
+              api={api} source={source} identity={environment.identity} conversation onInstance={onInstance} onFile={part => onOpen([part], 0)}
+              autoOpen={() => conversation.claimPresentation(message.id, index)} />} />}
         <MessageActions message={message} />
       </View>}
       ListFooterComponent={<View style={{gap: 10}}>
