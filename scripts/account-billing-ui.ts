@@ -9,7 +9,10 @@ import {guardWorkload} from './workload.ts'
 // Explicit real sandbox acceptance. No user profile, default dev instance or staging.
 await guardWorkload()
 assert.ok(process.env.STRIPE_SECRET_KEY?.startsWith('sk_test_') && process.env.STRIPE_PUBLISHABLE_KEY?.startsWith('pk_test_'))
-assert.equal(spawnSync('npm', ['run', 'client:build'], {stdio: 'inherit', timeout: 600000}).status, 0, 'Build the exact shared application before its journey')
+const client = resolve(process.env.BERRY_ACCOUNT_TEST_CLIENT ?? 'clients/app/dist')
+assert.equal(spawnSync('npm', ['run', process.env.BERRY_ACCOUNT_TEST_CLIENT ? 'ui:build' : 'client:build'], {stdio: 'inherit', timeout: 600000}).status, 0,
+  'Prepare the generated resources and, unless supplied from a qualified package, the shared application')
+await readFile(join(client, 'index.html'))
 // Runtime imports consume the generated UI catalog, which a fresh checkout lacks.
 const {instanceUIFixture} = await import('../tests/fixtures/instance-ui.ts')
 const {Host} = await import('../composition/host.ts')
@@ -22,7 +25,7 @@ const {isObject} = await import('../utils/object.ts')
 const source = resolve(process.env.BERRY_ACCOUNT_TEST_CLOUD ?? 'cloud'), run = randomUUID(), instance = `billing-${run.slice(0, 12)}`
 const directory = resolve('artifacts/subscription-lifecycle', run), port = '8794', origin = `http://127.0.0.1:${port}`
 await mkdir(directory, {recursive: true, mode: 0o700})
-await cp(resolve('clients/app/dist'), join(directory, 'client'), {recursive: true, errorOnExist: true, force: false})
+await cp(client, join(directory, 'client'), {recursive: true, errorOnExist: true, force: false})
 const cloud = spawn(process.execPath, ['scripts/dev.ts', instance], {cwd: source, stdio: ['ignore', 'pipe', 'pipe'],
   env: {...process.env, BERRY_CLOUD_DEV_PORT: port, BERRY_CLOUD_DEV_STRIPE: 'test', BERRY_CLOUD_DEV_EMAIL_VERIFICATION: 'manual'}})
 let log = ''; cloud.stdout!.on('data', bytes => {log += bytes}); cloud.stderr!.on('data', bytes => {log += bytes})
