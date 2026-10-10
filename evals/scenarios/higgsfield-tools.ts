@@ -12,20 +12,22 @@ import type {ComponentSnapshot} from '../../machine/components.ts'
 import type {SecretsSnapshot} from '../../machine/secrets.ts'
 import type {Json} from '../../machine/memory/value.ts'
 import {readFile as readManifest} from '../../machine/files.ts'
+import {isObject} from '../../utils/object.ts'
 
 // Finite operator-selected provider probes. The files are an evaluation handoff,
 // not a product queue. Every operation uses ordinary preparation and Control.
-type Probe = {id: string; tool: 'higgsfield.mcp' | 'download_file'; input: Json; expect?: 'refused'}
-export default scenario({id: 'higgsfield-tools', version: '2', boundary: 'api', modelMode: 'none',
+type Probe = {id: string; tool: 'higgsfield.mcp' | 'download_file' | 'exec'; input: Json; expect?: 'refused'}
+export default scenario({id: 'higgsfield-tools', version: '3', boundary: 'api', modelMode: 'none',
   description: 'Selected real Higgsfield tools through an isolated machine, with original results, retained media and inert restart.',
   timeoutMs: 3600000, evidenceBytes: 536870912,
   async run(context) {
     const signal = context.signal
     await delay(20000, undefined, {signal})
     const assembly = join(context.directory, 'assembly.yaml'), authorization = 'trial-higgsfield-tools'
-    await writeFile(assembly, JSON.stringify({entry: null, permissions: ['higgsfield.mcp', 'download_file'],
-      capabilities: ['higgsfield.mcp', 'download_file'], limits: {calls: 12, steps: 32, concurrency: 1, timeout: 300000},
-      packages: [{package: 'berry/vault@1'}, {package: 'berry/web@3'},
+    const tools: Probe['tool'][] = ['higgsfield.mcp', 'download_file', ...(context.input.localUpload === true ? ['exec' as const] : [])]
+    await writeFile(assembly, JSON.stringify({entry: null, permissions: tools,
+      capabilities: tools, limits: {calls: 12, steps: 32, concurrency: 1, timeout: 300000},
+      packages: [{package: 'berry/vault@1'}, {package: 'berry/web@3'}, ...(context.input.localUpload === true ? [{package: 'berry/local-computer@2'}] : []),
         {package: 'berry/higgsfield@2', config: {authorization, authentication: 'cli', tools: []}}]}))
     const driver = await MachineDriver.open(context, assembly)
     const components = await driver.api.resource('components', signal) as ComponentSnapshot
@@ -73,6 +75,7 @@ export default scenario({id: 'higgsfield-tools', version: '2', boundary: 'api', 
     await driver.reopen()
     mcp = await prepare('higgsfield.mcp')
     const download = await prepare('download_file')
+    const exec = context.input.localUpload === true ? await prepare('exec') : undefined
     await mkdir(join(context.directory, 'probes'))
     const probes: {probe: Probe; root: string; execution: string; outcome: Json; calls: Json; passed: boolean}[] = []
     const files: {reference: string; sha256: string; filename: string; bytes: number; mediaType: string; decoded: boolean}[] = []
@@ -85,8 +88,8 @@ export default scenario({id: 'higgsfield-tools', version: '2', boundary: 'api', 
       assert.ok('id' in probe)
       assert.match(probe.id, /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$/)
       assert.ok(!probes.some(item => item.probe.id === probe.id), 'Each original probe intent is unique')
-      assert.ok(['higgsfield.mcp', 'download_file'].includes(probe.tool))
-      const root = probe.tool === 'higgsfield.mcp' ? mcp : download
+      assert.ok(tools.includes(probe.tool))
+      const root = probe.tool === 'higgsfield.mcp' ? mcp : probe.tool === 'download_file' ? download : exec!
       const execution = await driver.invoke(root, 'probe', probe.input, probe.id)
       const result = await driver.wait(execution)
       const calls = await driver.api.calls(execution, signal)
@@ -100,7 +103,8 @@ export default scenario({id: 'higgsfield-tools', version: '2', boundary: 'api', 
           providerError = wire.result?.isError === true
         }
       }
-      const success = result.outcome?.status === 'completed' && !failedCall && !providerError
+      const processSuccess = probe.tool !== 'exec' || isObject(content) && content.exitCode === 0
+      const success = result.outcome?.status === 'completed' && !failedCall && !providerError && processSuccess
       const passed = probe.expect === 'refused' ? !success : success
       await context.evidence.json(name + '/result', result)
       await writeJson(join(context.directory, name + '.result.json'), {probe, result, passed})
