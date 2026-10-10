@@ -58,6 +58,32 @@ test('one recorded projection serves all selected paths and never lends host gra
   assert.equal(f.reads, 2, 'Denied reads perform no metadata IO')
 })
 
+test('internal calls cannot displace their coordinating work from the root overview', async t=>{
+  const machine=await compose(new MemoryStore(), machine=>[
+    machineTool(machine,{host:{platform:'linux',architecture:'x64',mode:'local'},environment:new Map(),
+      components:async()=>[],observations:()=>[],harnesses:async()=>undefined,now:()=>1000}),
+    {id:'leaf',version:'1',definition:{name:'leaf',description:'Internal work'},
+      step:()=>({state:null,consume:[],calls:[],result:{status:'completed',content:'Observed'}})},
+    {id:'coordinator',version:'1',definition:{name:'coordinator',description:'Original project'},step:input=>{
+      const consume=input.results.map(item=>item.id)
+      if(input.state===null)return {state:0,consume,calls:Array.from({length:40},()=>({target:'leaf'}))}
+      if(input.state===41)return {state:41,consume,calls:[],result:input.results[0]!.outcome}
+      const count=Number(input.state)+input.results.length
+      return {state:count===40?41:count,consume,calls:count===40?[{target:'get_machine',args:{select:['$.machine.work']}}]:[]}
+    }},
+  ],4)
+  t.after(()=>machine.close())
+  const id=await machine.start('coordinator','Original project',['leaf','get_machine'],{calls:64,steps:128,concurrency:4,deadline:Date.now()+10000})
+  const outcome=await machine.run(id)
+  assert.equal(outcome.status,'completed',JSON.stringify(outcome))
+  const work=(outcome.content as any).values['$.machine.work']
+  assert.ok(work.items.some((item:any)=>item.executionId===id))
+  assert.equal(work.children.total,32)
+  assert.ok(work.children.items.length>0 && work.children.items.length<=32)
+  assert.equal(work.children.more,true)
+  assert.ok(work.children.items.every((item:any)=>item.parentExecutionId===id && item.rootExecutionId===id))
+})
+
 test('machine discovery finds configured connections before use and exposes details only on request', async t => {
   const f = await fixture(t)
   f.selections = [{id: 'film-account', version: 2, selection: {enabled: true, dependencies: {},

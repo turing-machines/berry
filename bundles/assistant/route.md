@@ -17,10 +17,39 @@ tools:
   - get_machine
   - list_executions
   - route_choice
-  - start_execution
+  - start_execution:
+      presentation:
+        when: completed
+        value:
+          format: {$literal: json-render}
+          title: $.output.title
+          fallback: {$literal: Open the agent workspace to follow this request.}
+          document:
+            catalogId: $.catalogs[0].id
+            catalogVersion: $.catalogs[0].version
+            spec:
+              root: {$literal: work}
+              state: {$literal: {}}
+              elements:
+                work:
+                  type: {$literal: ReferenceChip}
+                  props:
+                    title: $.output.title
+                    detail: $.output.request.preview
+                    reference:
+                      kind: {$literal: instance}
+                      id: $.output.executionId
   - send_message
   - subscribe_execution
   - inspect_execution
+  - show_ui
+port:
+  input: false
+  output: true
+  limits:
+    messages: 128
+    bytes: 1048576
+    pending: 16
 ---
 export default async function (input, tools) {
   const context = await tools.get_context({recent: 3})
@@ -64,8 +93,8 @@ export default async function (input, tools) {
       return result.values[path + '.output']
     }
   }
-  const page = await tools.list_executions({limit: 32})
-  const snapshot = await tools.get_machine({select: ['$.machine.agents']})
+  const [page,children,snapshot] = await Promise.all([tools.list_executions({limit: 32}),tools.list_executions({limit:32,roots:false}),
+    tools.get_machine({select: ['$.machine.agents']})])
   const declared = snapshot.values['$.machine.agents']
   const startable = page.targets.filter(target => target.startable && target.target !== page.caller.target)
   const available = declared.items.flatMap(agent => {
@@ -78,31 +107,52 @@ export default async function (input, tools) {
     .map(target => ({id: target.id, target: target.target, destination: target.id, name: target.name,
       description: target.description, conversation: target.conversation}))
   const agents = [...available, ...configured].slice(0, 8)
-  const eligible = page.items.filter(item => item.parentCallId === null && item.latest === item.executionId
-    && item.instance !== page.caller.instance && item.acceptsInput && ['running', 'idle', 'completed'].includes(item.status))
+  const own = items => items.filter(item => item.instance===page.caller.instance && item.parentExecutionId === item.rootExecutionId
+    && item.parentCallId !== null && item.target !== current.target.id)
+  const childWork=own(children.items)
+  let childPage=children
+  for(let pages=1;childPage.more && childWork.length<8 && pages<8;pages++){
+    childPage=await tools.list_executions({limit:32,roots:false,after:childPage.cursor})
+    childWork.push(...own(childPage.items))
+  }
+  const eligible = [...page.items.filter(item=>item.parentCallId===null && item.instance!==page.caller.instance && item.acceptsInput),...childWork]
+    .filter(item=>item.latest===item.executionId && ['running','idle','completed'].includes(item.status))
     .sort((a, b) => b.updatedAt - a.updatedAt)
   const candidates = explicit ? [await tools.inspect_execution({execution: explicit.execution, instance: true})] : eligible.slice(0, 8)
   const recent = context.turns.slice(-3).map(turn => ({messages: turn.messages ?? [], response: turn.response.text ?? ''}))
-  const choice = await tools.route_choice({request: requestEvidence, recent, candidates, agents,
-    incomplete: page.more || eligible.length > candidates.length || !declared.complete || available.length + configured.length > agents.length})
-  if (choice === 'self' || choice === 'clarify') return {decision: choice, candidates}
+  // Classification needs semantic evidence, not transport IDs or Content
+  // pointers. Slot resolution below still uses the original owner observations.
+  const choice = await tools.route_choice({request: requestEvidence, recent,
+    candidates: candidates.map(item => ({description: item.description, status: item.status,
+      agent: item.agent ? {name: item.agent.name, title: item.agent.title} : null,
+      request: item.request ? {preview: item.request.preview, truncated: item.request.truncated} : null,
+      recent: item.recent.map(message => ({direction: message.direction, preview: message.preview, truncated: message.truncated}))})),
+    agents: agents.map(agent => ({name: agent.name, title: agent.title ?? agent.name, description: agent.description})),
+    incomplete: page.more || childPage.more || eligible.length > candidates.length || !declared.complete || available.length + configured.length > agents.length})
+  if (choice.operation === 'self' || choice.operation === 'clarify') return {decision: choice.operation, candidates}
+  if (choice.operation === 'start' && choice.agent === 'none' || choice.operation === 'continue' && choice.work === 'none')
+    return {decision: 'clarify', candidates, reason: 'The classifier found no unique available recipient for the requested operation.'}
   const filter = {type: 'object', properties: {type: {const: 'response.completed'}}, required: ['type']}
-  if (choice.startsWith('agent_')) {
+  if (choice.operation === 'start') {
     if (explicit) throw new Error('An explicit delivery cannot start a different agent. No message was sent.')
-    const selected = agents[Number(choice.slice('agent_'.length)) - 1]
+    const selected = agents[Number(choice.agent.slice('agent_'.length)) - 1]
     if (!selected) throw new Error('Routing selected an unavailable agent; no work was started.')
     const receipt = await tools.start_execution({target: selected.destination, input: request})
     const observation = await tools.subscribe_execution({execution: receipt.executionId, output: true, settled: true,
       ...(selected.conversation ? {filter} : {}), messages: 16})
     return {decision: 'start', agent: selected.id, reference: {kind: 'instance', id: receipt.executionId}, ...receipt, ...observation}
   }
-  const selected = candidates[Number(choice.slice('candidate_'.length)) - 1]
-  if (!selected) throw new Error(`Routing selected an unavailable candidate: ${choice}; supplied candidate count=${candidates.length}; listing incomplete=${page.more || eligible.length > candidates.length}. No message was sent by this branch. Resolve the intended work from the available identities or request clarification; do not invent a destination.`)
-  const receipt = await tools.send_message({execution: selected.instance, instance: true, content: explicit ? explicit.content : request})
+  const selected = candidates[Number(choice.work.slice('candidate_'.length)) - 1]
+  if (!selected) throw new Error(`Routing selected an unavailable candidate: ${choice.work}; supplied candidate count=${candidates.length}; listing incomplete=${page.more || eligible.length > candidates.length}. No message was sent by this branch. Resolve the intended work from the available identities or request clarification; do not invent a destination.`)
+  if(selected.parentCallId!==null && !selected.acceptsInput)return {decision:'self',work:selected,
+    reason:'The classifier selected this existing child work. It has no input port; its coordinator must use the retained outcome for a continuation, or wait while the original work is pending. No duplicate work was started.'}
+  const recipient=selected.parentCallId===null?selected.instance:selected.executionId
+  const reference={kind:selected.parentCallId===null?'instance':'execution',id:recipient}
+  const receipt = await tools.send_message({execution: recipient, instance: selected.parentCallId===null, content: explicit ? explicit.content : request})
   const observed = await tools.inspect_execution({execution: receipt.executionId})
   const existing = observed.subscriptions.find(item => ['active', 'blocked'].includes(item.status) && item.request.output && item.request.settled)
-  if (existing) return {decision: 'continue', reference: {kind: 'instance', id: selected.instance}, ...receipt, subscriptionId: existing.id, status: existing.status}
+  if (existing) return {decision: 'continue', reference, ...receipt, subscriptionId: existing.id, status: existing.status}
   const observation = await tools.subscribe_execution({execution: receipt.executionId, after: receipt.sequence, output: true, settled: true,
     ...(selected.conversation ? {filter} : {}), messages: 16})
-  return {decision: 'continue', reference: {kind: 'instance', id: selected.instance}, ...receipt, ...observation}
+  return {decision: 'continue', reference, ...receipt, ...observation}
 }

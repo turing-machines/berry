@@ -78,6 +78,8 @@ export function Activity({api, executionId, output, close}: {api: Api; execution
     <ScrollView {...scroll} accessibilityLabel="Activity history" contentContainerStyle={{padding: 18, gap: 14}}>
       {!!error && <Text accessibilityRole="alert" style={{color: color.danger}}>{error}</Text>}
       {!!outputError && <Text accessibilityRole="alert" style={{color: color.danger}}>{outputError}</Text>}
+      {view?.input!==undefined && <View style={{gap:6}}><Text style={{color:color.muted}}>Original request</Text>
+        <Text selectable numberOfLines={12} style={{color:color.ink}}>{outcomeText(view.input)}</Text></View>}
       {!!records.length && <View testID="execution-output" style={{gap: 8}}>
         <Text style={{color: color.muted}}>Recent output</Text>
         {records.map(record => audioInvitation(record.content) && executionId

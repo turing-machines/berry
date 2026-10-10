@@ -9,9 +9,12 @@ import type {Api} from '../../../shared/api.ts'
 import type {OutputSource} from '../../../../server/protocol.ts'
 import {InlineUI} from './inline-ui.tsx'
 import {Prose} from '../platform/prose'
+import {isObject} from '../../../../utils/object.ts'
 
 export function Message({ value, mine, provisional = false, onOpen, renderSurface, api, source }: { value: Json; mine: boolean; provisional?: boolean; api?:Api; source?:OutputSource|undefined; onOpen(parts: readonly MediaPart[], index: number): void; renderSurface?(source: SurfaceReference, index: number): ReactNode }) {
   const { color } = useTheme()
+  if(!mine && api && source && renderSurface && isObject(value) && value.type==='ui.presentation')return <InlineUI api={api} source={source} text={JSON.stringify(value)} provisional={false} renderSurface={renderSurface}
+    renderText={text=><Message value={text} mine={false} onOpen={onOpen}/>} fallback={<Text style={{color:color.secondary}}>Work presentation unavailable.</Text>}/>
   if(!mine && api && source && renderSurface && typeof value==='string' && /(^|\n)```spec\r?\n/.test(value))return <InlineUI api={api} source={source} text={value} provisional={provisional} renderSurface={renderSurface}
     renderText={text=><Message value={text} mine={false} onOpen={onOpen}/>}
     fallback={<Message value={value} mine={false} onOpen={onOpen}/>}/>

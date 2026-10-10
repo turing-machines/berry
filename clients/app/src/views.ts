@@ -10,13 +10,14 @@ export function serviceHasView(service: Pick<Service, 'status'>): boolean {
 }
 
 export type InterfaceChoice = {kind: 'offer'; reference: OfferReference} | {kind: 'service'; id: string} | null
-export type InterfaceView = Readonly<{open: boolean; choice?: InterfaceChoice; companion?: string}>
+export type InterfaceView = Readonly<{open: boolean; choice?: InterfaceChoice; companion?: string; companionKind?: 'execution'}>
 type Snapshot = Readonly<{ ready: boolean; closed: readonly string[]; opened: readonly string[]; interfaces?: Readonly<Record<string, InterfaceView>>; error?: string }>
 
 function readInterfaceView(value: unknown): InterfaceView {
   if (!value || typeof value !== 'object' || !('open' in value) || typeof value.open !== 'boolean') throw new Error('Invalid saved interface view')
   if ('companion' in value && (typeof value.companion !== 'string' || !value.companion || value.companion.length > 1024)) throw new Error('Invalid saved agent workspace')
-  const base = {open: value.open, ...('companion' in value ? {companion: value.companion as string} : {})}
+  if('companionKind' in value && (value.companionKind!=='execution' || !('companion' in value)))throw new Error('Invalid saved workspace kind')
+  const base = {open: value.open, ...('companion' in value ? {companion: value.companion as string} : {}),...('companionKind' in value?{companionKind:'execution' as const}:{})}
   if (!('choice' in value)) return base
   const choice = value.choice
   if (choice === null) return {...base, choice: null}

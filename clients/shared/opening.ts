@@ -8,6 +8,7 @@ export async function openDestination(api: Api, value: Destination, signal: Abor
   const info = await api.info(signal)
   signal.throwIfAborted()
   if (info.machineId !== target.machineId || info.generation !== target.generation) throw new Error('Destination belongs to another machine or generation')
+  if(target.kind==='execution')return (await api.workspace(target.id,signal)).id
   let instances = await api.instances(signal)
   signal.throwIfAborted()
   if (target.kind === 'instance') {

@@ -18,9 +18,10 @@ import {hasKeys, isObject} from '../../../../utils/object.ts'
 export type {SurfaceView} from '../../../../server/observations.ts'
 export type {InterfaceOffer} from '../../../../server/presentation.ts'
 
-// History is inert. Fresh output may claim one automatic opening from its host.
+// History is inert. A captured catalog document without callable actions may
+// render on replay; arbitrary documents still require an explicit opening.
 // This component has no conversation dependency and owns no application state.
-export function Surface({api, source, identity, onInstance, onFile, autoOpen, conversation=false, viewport=false}: {api: Api; source: SurfaceReference; identity(): string; onInstance?: ((id: string) => void) | undefined; onFile?: (part: RetainedPart) => void; autoOpen?: () => boolean; conversation?:boolean; viewport?:boolean}) {
+export function Surface({api, source, identity, onInstance, onFile, autoOpen, conversation=false, viewport=false}: {api: Api; source: SurfaceReference; identity(): string; onInstance?: ((id: string, kind?: 'instance' | 'execution') => void) | undefined; onFile?: (part: RetainedPart) => void; autoOpen?: () => boolean; conversation?:boolean; viewport?:boolean}) {
   const {color} = useTheme()
   const [opened, setOpened] = useState(false)
   const [height, setHeight] = useState(180)
@@ -58,14 +59,15 @@ export function Surface({api, source, identity, onInstance, onFile, autoOpen, co
         throw new Error('Reference navigation requires an opened catalog interface')
       const reference = readUIReference(command.reference), expected = machine.current
       const signal = AbortSignal.timeout(15000)
-      const instance = reference.kind === 'instance' ? (await api.instances(signal)).find(item => item.id === reference.id) : undefined
+      const instance = reference.kind === 'instance' ? (await api.instances(signal)).find(item => item.id === reference.id)
+        : reference.kind==='execution' ? await api.workspace(reference.id,signal) : undefined
       const observed = await api.info(signal)
       if (machine.current !== expected || observed.machineId !== expected.machineId || observed.generation !== expected.generation)
         throw new Error('This reference belongs to a different machine generation')
-      if (reference.kind === 'instance') {
+      if (reference.kind !== 'file') {
         if (!onInstance) throw new Error('Agent workspaces are unavailable in this view')
         if (!instance) throw new Error('The referenced agent instance is unavailable')
-        onInstance(reference.id)
+        onInstance(reference.id,reference.kind)
       } else {
         if (!onFile) throw new Error('File previews are unavailable in this view')
         onFile(reference.part)
@@ -118,6 +120,7 @@ export function Surface({api, source, identity, onInstance, onFile, autoOpen, co
     const request = (async () => {
       const resolved = readResolvedSurface(await api.resource('ui', controller.signal, {operation: 'resolve', source}), source)
       controller.signal.throwIfAborted()
+      if (!opened && conversation && resolved.current && resolved.passive) setOpened(true)
       if (!opened || resolved.format==='input' || publicationUnavailable(resolved.format, formats, api.sameHost)) return resolved
       mounting = api.resource('ui', new AbortController().signal, {operation: 'mount', source, mount})
       try {
@@ -157,7 +160,7 @@ export function Surface({api, source, identity, onInstance, onFile, autoOpen, co
     // A late mount receipt must settle before release. Aborting observation
     // cannot cancel an uncertain admission or leak the acknowledged listener.
     return () => { controller.abort(); clearTimeout(renewal); clearTimeout(inputPoll); if (mounting) void mounting.finally(release).catch(() => {}) }
-  }, [api, source.surface, source.revision, opened, attempt, identity])
+  }, [api, source.surface, source.revision, opened, attempt, identity, conversation])
   const unavailable = value ? publicationUnavailable(value.format, formats, api.sameHost) : undefined
   const input=value?.format==='input'
   const inline=conversation && (input || value?.format==='json-render' || value?.format==='a2ui')

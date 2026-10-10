@@ -68,12 +68,13 @@ export async function describeExecution(machine: Machine, view: ExecutionView, c
   const root = machine.inspect(view.rootId), origin = machine.executionOrigin(root.id)
   const retained = retainedExports(machine.installations, {...root, ...(origin === undefined ? {} : {origin})})[0]
   const agent = retained?.agent
-  const recent = context && view.parentCallId === null ? machine.queries.recentMessages(view.id) : []
-  return {executionId: view.id, instance, parentCallId: view.parentCallId,
+  const recent = context ? machine.queries.recentMessages(view.id) : []
+  return {executionId: view.id, instance, rootExecutionId:view.rootId,parentCallId: view.parentCallId,
+    parentExecutionId:view.parentCallId===null?null:machine.queries.owner(view.parentCallId)??null,
     target: view.target.id, description: view.target.definition.description, status: machine.inspect(view.id).status,
     input: !!view.target.port?.input, output: !!view.target.port?.output,
     conversation: retained?.entry.conversation === true || configured?.some(entry => entry.target === root.target.id && entry.conversation === true) === true,
-    acceptsInput: machine.hasTarget(view.target) && (view.outcome ? machine.canResume(view.id) : !!view.target.port?.input),
+    acceptsInput: machine.hasTarget(view.target) && (view.outcome ? view.parentCallId===null && machine.canResume(view.id) : !!view.target.port?.input),
     latest: machine.queries.latest(view.id), updatedAt: activity.updatedAt,
     ...(agent ? {agent: {name: agent.id, title: agent.title, description: agent.description,
       ...(isObject(origin) && typeof origin.selection === 'string' ? {id: agentId(origin.selection, agent.id)} : {})}} : {}),
@@ -327,6 +328,22 @@ export class Agents {
     const page = await this.#machine.queries.messages(id, options)
     return {...page, execution,
       ...(pending === undefined ? {} : {receipt: this.#machine.queries.inputReceipt(id, pending)})}
+  }
+
+  // A workspace projects an execution without registering a public agent or
+  // opening another instance. Roots and children share the client view.
+  async workspace(id: string) {
+    const machine=this.#machine, view=machine.inspect(id)
+    if(view.parentCallId===null && this.#opened(machine.inspect(machine.queries.first(id))))return this.describe(machine.queries.first(id))
+    const state=machine.status(id), activity=machine.queries.activity(id)
+    return {id:view.id,target:view.target.id,name:view.target.definition.name,
+      ...(view.target.definition.title ? {title:view.target.definition.title}:{}),description:view.target.definition.description,
+      executionId:view.id,conversation:!!view.target.port?.output,available:machine.hasTarget(view.target),
+      startedAt:activity.startedAt,updatedAt:activity.updatedAt,revision:activity.revision,
+      preview:view.input===null?'':encode(executionEvidence(await machine.value(view.input))),
+      acceptsInput:!view.outcome && !!view.target.port?.input && machine.hasTarget(view.target),
+      status:view.outcome ? 'terminated' as const : state.status==='idle'?'idle' as const:'running' as const,
+      outcome:view.outcome,waitingInput:view.waitingInput}
   }
 
   #accepted(target: string) {

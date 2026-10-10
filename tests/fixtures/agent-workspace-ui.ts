@@ -71,8 +71,6 @@ export async function agentWorkspaceUI(page: Page, expect: typeof Expect, finish
   await screenshot('finished.png')
   await dock.getByRole('button', {name: 'Close view', exact: true}).click()
   await page.reload()
-  await expect(openSaved).toBeVisible()
   await expect(dock).toHaveCount(0)
-  await openSaved.click()
   await expect(chip).toBeVisible()
 }

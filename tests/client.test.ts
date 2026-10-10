@@ -245,6 +245,36 @@ test('lost input acknowledgement keeps one identity across retry and authoritati
   assert.equal((await f.machine.read(f.id)).records.filter(record => record.direction === 'input').length, 1)
 })
 
+test('retrying a lost input receipt after completion does not resume or repeat the accepted message', async t => {
+  let lose = true
+  const request: typeof fetch = async (url, init) => {
+    if (String(url).includes('/events')) return new Response(new ReadableStream({
+      start(controller) {init!.signal!.addEventListener('abort', () => controller.close(), {once: true})},
+    }), {headers: {'content-type': 'text/event-stream'}})
+    const response = await fetch(url, init)
+    if (String(url).endsWith('/messages') && lose) {
+      lose = false
+      await response.text()
+      throw new Error('Lost accepted input receipt')
+    }
+    return response
+  }
+  const terminal: Binding = {...chat, step: ({messages}) => ({state: null, consume: [], calls: [],
+    consumeMessages: messages.map(message => message.id),
+    ...(messages.length ? {result: {status: 'completed' as const, content: 'Original response'}} : {wait: true}),
+  })}
+  const f = await fixture(t, request, terminal), client = f.create()
+  await client.connect()
+  await client.conversation!.edit({text: 'Accept once', attachments: []})
+  await client.conversation!.send()
+  assert.ok(client.conversation!.snapshot().pending)
+  await until(() => f.machine.inspect(f.id).outcome !== null)
+  await client.conversation!.send()
+  assert.equal(f.machine.queries.latest(f.id), f.id, 'A receipt retry must not create another continuation')
+  assert.equal(client.conversation!.snapshot().pending, undefined)
+  assert.equal((await f.machine.read(f.id)).records.filter(record => record.direction === 'input').length, 1)
+})
+
 test('terminal replay returns an unaccepted message to the draft and next send continues the same history', async t => {
   const f = await fixture(t)
   await f.machine.cancel(f.id)

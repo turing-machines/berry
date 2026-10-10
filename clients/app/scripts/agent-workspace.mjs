@@ -2,6 +2,7 @@ import {chromium, expect} from '@playwright/test'
 import {readFileSync, writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {agentWorkspaceUI} from '../../../tests/fixtures/agent-workspace-ui.ts'
+import {genUIWorkUI} from '../../../tests/fixtures/gen-ui-work-ui.ts'
 
 const config = JSON.parse(readFileSync(process.argv[2], 'utf8'))
 const browser = await chromium.launch({headless: true, channel: 'chromium'})
@@ -15,7 +16,7 @@ try {
       notify: async () => false, browser: {present: async () => {}}}
   }, {url: config.machine, token: config.token, sameHost: true})
   await page.goto(config.client)
-  await agentWorkspaceUI(page, expect, async () => {process.send?.('finish-work')},
+  await (config.children?genUIWorkUI:agentWorkspaceUI)(page, expect, async () => {process.send?.('finish-work')},
     name => page.screenshot({path: join(config.artifacts, name), fullPage: true}))
   expect(errors).toEqual([])
 } catch (error) {

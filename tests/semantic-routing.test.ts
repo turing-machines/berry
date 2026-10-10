@@ -26,6 +26,8 @@ import {Installations} from '../machine/installations.ts'
 import {Memory} from '../machine/memory/memory.ts'
 import {exportBundle} from '../machine/memory/bundle.ts'
 import {packageBundle} from '../machine/package.ts'
+import {UIHost} from '../composition/ui-host.ts'
+import {jsonRenderer} from '../composition/ui-renderers.ts'
 import {retainFile} from '../machine/files.ts'
 
 const common = {version: '1', provider: 'test', input_modalities: ['text'], output_modalities: ['text'],
@@ -41,6 +43,7 @@ for (const installed of [false, true]) test(`ordinary native router preserves re
   const history = await History.open(new MemoryStore(), () => 'native-routing-test'), bindings = new Bindings([])
   const state = new State(history), installations = await Installations.open(history, bindings, state)
   const control = await Control.open(history, bindings, clock, 1), machine = new Machine(control, installations, state)
+  const ui = new UIHost(machine, clock, [jsonRenderer])
   const peerId = installed ? 'controlled-preparation/project_designer' : 'project_designer'
   const translatorId = installed ? 'controlled-preparation/translator' : 'translator'
   const communication = new Communication(machine, clock, [...communicationNames, peerId, translatorId],
@@ -94,7 +97,9 @@ for (const installed of [false, true]) test(`ordinary native router preserves re
       decisions.push(choice)
       return {isError: false, content: {answers: Object.fromEntries(Object.entries(input.questions).map(([name, question]) => {
         assert.equal(question.type, 'choice')
-        return [name, {type: 'choice', choice, confidence: 1, probabilities: Object.fromEntries(Object.keys(question.criteria!).map(label => [label, label === choice ? 1 : 0]))}]
+        const selection = name === 'operation' ? (choice.startsWith('agent_') ? 'start' : choice.startsWith('candidate_') ? 'continue' : choice)
+          : name === 'agent' ? (choice.startsWith('agent_') ? choice : 'none') : (choice.startsWith('candidate_') ? choice : 'none')
+        return [name, {type: 'choice', choice: selection, confidence: 1, probabilities: Object.fromEntries(Object.keys(question.criteria!).map(label => [label, label === selection ? 1 : 0]))}]
       })), usage: null, metadata: null}}
     }}
   const catalog = new ModelCatalog([new ControlledGeneration(descriptor, generator, {identity: 'controlled-model'}), new ControlledClassification(classifier, choose, {identity: 'controlled-model'})])
@@ -133,13 +138,14 @@ port:
     pending: 16
 ---
 Route user requests through the supplied composition.`
-  const bytes = buildComposition([{path: 'main.md', content: main}, ...['route', 'choice'].map(name => ({path: `${name}.md`, content: readFileSync(`bundles/assistant/${name}.md`, 'utf8')}))], 'main', [], [...communicationNames, 'get_context', 'get_machine'])
+  const bytes = buildComposition([{path: 'main.md', content: main}, ...['route', 'choice'].map(name => ({path: `${name}.md`, content: readFileSync(`bundles/assistant/${name}.md`, 'utf8')}))], 'main', [], [...communicationNames, 'get_context', 'get_machine', 'show_ui'])
   const root = await machine.admit(bytes)
   const {importBundle} = await import('../machine/memory/bundle.ts')
   const graph = importBundle(bytes)
-  const native = loadComposition(ref => graph.memory.get(ref), root, catalog, [...communication.bindings, context, metadata],
-    [...communicationNames, 'get_context', 'get_machine', 'generation', 'classification', 'route_request', 'route_choice'], script, false)
-  bindings.prepare([...catalog.bindings, ...communication.bindings, context, metadata, peer, translator, ...native.bindings.filter(item => item.id !== 'generation' && item.id !== 'classification' && item.id !== 'get_context' && item.id !== 'get_machine' && !communicationNames.includes(item.id as typeof communicationNames[number]))])()
+  const native = loadComposition(ref => graph.memory.get(ref), root, catalog, [...communication.bindings, context, metadata, ...ui.bindings.filter(binding=>'tool' in binding)],
+    [...communicationNames, 'get_context', 'get_machine', 'show_ui', 'generation', 'classification', 'route_request', 'route_choice'], script, false)
+  const supplied = [...catalog.bindings, ...communication.bindings, context, metadata, peer, translator, ...ui.bindings]
+  bindings.prepare([...supplied, ...native.bindings.filter(item => !supplied.some(binding => binding.id === item.id))])()
   if (installed) {
     await installations.bind(() => ({bindings: [peer, translator], exports: [
       {name: peerName, target: peerId, permissions: []}, {name: 'translator', target: translatorId, permissions: []},
@@ -229,5 +235,5 @@ Route user requests through the supplied composition.`
       reason: 'Use the original routing result; this request was not dispatched again.'}})
     assert.equal(decisions.filter(item => item === 'failed').length, 1, 'Valid failed admission is never reclassified')
     assert.equal(machine.queries.list({target: peerId}).items.length, previousPeers, 'No second delivery follows the failure')
-  } finally { await communication.observations.close(); await machine.close(); await script.close() }
+  } finally { await ui.close(); await communication.observations.close(); await machine.close(); await script.close() }
 })

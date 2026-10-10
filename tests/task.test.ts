@@ -26,6 +26,7 @@ const descriptor: GenerationDescriptor = {connection: 'model', version: '1', pro
   context_length: 100000, max_output_tokens: 1000, settings: {type: 'object', properties: {max_output_tokens: {type: 'integer'}}, additionalProperties: false},
   defaults: {max_output_tokens: 1000}, pricing: null, source: 'Controlled task behavior', observed_at: '2026-09-30'}
 const answer = (text: string): GenerationResult => ({status: 'completed', text, calls: [], continuation: null, usage: null, metadata: null})
+const workerTool: typeof tool = (execute, id) => ({...tool(execute, id), port: {input: false, output: true, limits: {messages: 1024, bytes: 4194304, pending: 16}}})
 const progress = (goal: string) => ({report: {summary: goal}, problems: [], evidence: [], carry: {}, blocked: false})
 const generation = (respond: (input: GenerationInput) => GenerationResult): Generation => ({
   definition: {name: 'generate', description: 'Controlled generation'}, prepare: input => input,
@@ -81,13 +82,16 @@ test('general task performs real tool work, retains exact goals and observations
   const calls = checked[1].progress.evidence.flatMap((item: any) => item.calls)
   assert.deepEqual(calls.filter((item: any) => item.name === 'save' || item.name === 'read').map((item: any) => item.outcome.content), [{saved: true}, 42])
   assert.ok(result.work.every((item: any) => machine.inspect(item.executionId).parentCallId === item.callId))
+  const feed = await machine.read(id)
+  assert.ok(JSON.stringify(feed.records).includes('Value saved; verification remains.'))
+  assert.ok(JSON.stringify(feed.records).includes('Read back 42.'))
   assert.equal(machine.selections.length, 0, 'Tasks do not install themselves or create launcher entries')
 })
 
 test('shared task can exceed three stages, returns blockers and never promotes a rejected specialist review', async t => {
   for (const scenario of ['four', 'blocked', 'conflict', 'failure', 'limit'] as const) {
     let stages = 0
-    const worker = tool(async () => {
+    const worker = workerTool(async () => {
       stages++
       return scenario === 'failure' ? {isError: true, content: 'Worker failed'} : {isError: false,
         content: {...progress('stage ' + stages), problems: scenario === 'conflict' ? ['Required test failed'] : []}}
@@ -116,7 +120,7 @@ test('shared task can exceed three stages, returns blockers and never promotes a
 
 test('async caller skips simple input and receives independent task completions out of order while remaining responsive', async t => {
   const releases = new Map<string, () => void>(), seen: GenerationInput[] = []
-  const worker = tool(async args => {
+  const worker = workerTool(async args => {
     const {goal} = args as {goal: string}
     await new Promise<void>(resolve => releases.set(goal, resolve))
     return {isError: false, content: progress(goal)}
@@ -190,7 +194,7 @@ test('a failed independent review retains completed work without rerunning the w
       async execute() {requests++; return {isError: true, content: failure}},
     }, {identity: prior.identity})])
     const report = {summary: 'The authorized effect completed.', deliverable: {receipt: 'exact-effect'}}
-    const worker = tool(async () => {effects++; return {isError: false, content: {...progress('unchanged'), report}}}, 'task_execute')
+    const worker = workerTool(async () => {effects++; return {isError: false, content: {...progress('unchanged'), report}}}, 'task_execute')
 
     const {routines} = composeRoutines(taskDefinitions(), catalog, [worker],
       ['task_classifier', 'task_execute', ...taskDefinitions().map(item => item.definition.name)], new Map(), false, new Map(), code)

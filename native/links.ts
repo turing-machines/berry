@@ -3,12 +3,16 @@ import {isObject} from '../utils/object.ts'
 import type {Json} from '../machine/memory/value.ts'
 import {evaluate, choose, validateValue, validatePath, type ValueExpression} from './values.ts'
 
-export type Connection = Readonly<{async?: true; output?: true; limits?: ChildLimits}>
-export const connectionFields = Object.freeze(['async', 'output', 'limits'])
+export type Presentation = Readonly<{when: 'accepted' | 'completed'; value: ValueExpression}>
+export type Connection = Readonly<{async?: true; output?: true; limits?: ChildLimits; presentation?: Presentation}>
+export const connectionFields = Object.freeze(['async', 'output', 'limits', 'presentation'])
 const limitFields = Object.freeze(['calls', 'steps', 'concurrency', 'timeout'])
 // A connection may give the child an allowance of its own; the machine bounds
 // it by the caller's limits at admission. Here only the shape is checked.
-const validConnectionOption = (key: string, value: unknown): boolean => key === 'limits'
+const validConnectionOption = (key: string, value: unknown): boolean => key === 'presentation'
+  ? isObject(value) && Object.keys(value).sort().join(',') === 'value,when'
+    && ['accepted', 'completed'].includes(String(value.when)) && validPresentationValue(value.value)
+  : key === 'limits'
   ? isObject(value) && limitFields.every(field => Number.isSafeInteger(value[field]) && (value[field] as number) >= (field === 'calls' ? 0 : 1))
     && Object.keys(value).every(field => limitFields.includes(field))
   : value === true
@@ -26,10 +30,18 @@ export function toolNames(source: {tools?: readonly ToolLink[]}): string[] {
   return (source.tools ?? []).map(link => typeof link === 'string' ? link : Object.keys(link)[0]!)
 }
 export function connection(source: {tools?: readonly ToolLink[]}, name: string): Connection {
+  const {presentation: _presentation, ...execution} = connectionOptions(source, name)
+  return execution
+}
+export function connectionPresentation(source: {tools?: readonly ToolLink[]}, name: string): Presentation | undefined {
+  return connectionOptions(source, name).presentation
+}
+function connectionOptions(source: {tools?: readonly ToolLink[]}, name: string): Connection {
   const link = source.tools?.find(link => typeof link !== 'string' && Object.hasOwn(link, name))
   const options = typeof link === 'object' ? link[name] : undefined
   return options === 'async' ? {async: true} : options ?? {}
 }
+function validPresentationValue(value: unknown): boolean {validateValue(value); return true}
 export function validateTools(tools: unknown): asserts tools is readonly ToolLink[] {
   if (!Array.isArray(tools)) throw new Error('Tools require an array of distinct connections')
   for (const link of tools) {
@@ -38,6 +50,7 @@ export function validateTools(tools: unknown): asserts tools is readonly ToolLin
     const options = Object.values(link)[0]
     if (options === 'async') continue
     if (!isObject(options) || !Object.keys(options).length || Object.entries(options).some(([key, value]) => !connectionFields.includes(key) || !validConnectionOption(key, value))) throw new Error('Tool connection options are async:true and output:true')
+    if(options.async===true && isObject(options.presentation) && options.presentation.when==='completed')throw new Error('Completed presentation requires a synchronous connection; async work declares its accepted presentation')
   }
   if (new Set(toolNames({tools})).size !== tools.length) throw new Error('Tools require distinct target names')
 }

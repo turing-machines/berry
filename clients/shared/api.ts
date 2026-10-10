@@ -342,9 +342,13 @@ export class Api {
     if (status.id !== id) throw new Error('Execution observation belongs to another target')
     return status
   }
+  async workspace(id: string, signal: AbortSignal): Promise<Instance> {
+    const value=await this.#json(`/executions/${encodeURIComponent(id)}/workspace`,signal)
+    return readInstances({items:[value],cursor:1,more:false}).items[0]!
+  }
   async history(id: string, signal: AbortSignal, options: {before?: number; after?: number; around?: number; pending?: string} = {}): Promise<HistoryPage> {
     const query = new URLSearchParams(Object.entries(options).map(([key, value]) => [key, String(value)]))
-    const page = readHistoryPage(await this.#json(`/instances/${encodeURIComponent(id)}/history?${query}`, signal))
+    const page = readHistoryPage(await this.#json(`/executions/${encodeURIComponent(id)}/history?${query}`, signal))
     if (page.execution.instanceId !== id) throw new Error('Conversation history belongs to another instance')
     return page
   }
@@ -366,6 +370,12 @@ export class Api {
   async send(id: string, message: { id: string; content: Json }, signal: AbortSignal): Promise<void> {
     const value = await this.#json(`/ports/${encodeURIComponent(id)}/messages`, signal, { messages: [message] }) as { sequences?: unknown }
     if (!Array.isArray(value.sequences) || value.sequences.length !== 1 || !Number.isSafeInteger(value.sequences[0])) throw new Error('Invalid message receipt')
+  }
+  async sendInput(id: string, message: {id: string; content: Json}, signal: AbortSignal): Promise<{executionId: string; sequence: number}> {
+    const value = await this.#json(`/executions/${encodeURIComponent(id)}/messages`, signal, {messages: [message]}) as {executionId?: unknown; sequence?: unknown}
+    if (typeof value.executionId !== 'string' || !value.executionId || !Number.isSafeInteger(value.sequence) || Number(value.sequence) < 1)
+      throw new Error('Invalid execution input receipt')
+    return {executionId: value.executionId, sequence: Number(value.sequence)}
   }
 
   async *subscribe(id: string, after: number, signal: AbortSignal): AsyncGenerator<Page> {

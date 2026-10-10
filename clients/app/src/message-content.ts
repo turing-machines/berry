@@ -47,6 +47,7 @@ export function messageContent(value: Json, mine: boolean): Readonly<{
       const text = responseText(value)
       if (text !== undefined) return {text, parts: []}
     } else {
+      if(isObject(value) && hasKeys(value,['type','callId','publication']) && value.type==='ui.presentation' && typeof value.callId==='string')return {text:'',parts:[]}
       const presentation = readPresentation(value)
       if (presentation) return {text: presentation.presentation.flatMap(item => 'text' in item ? [item.text] : []).join('\n'), parts: [], presentation}
     }

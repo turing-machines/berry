@@ -2,18 +2,27 @@
 name: task_execute
 description: Run one general work stage and attach observations of its actual tool calls for independent review.
 language: javascript
+port:
+  input: false
+  output: true
+  limits:
+    messages: 1024
+    bytes: 4194304
+    pending: 16
 input:
   type: object
 output:
   type: object
 tools:
-  - task_work
+  - task_work:
+      output: true
   - inspect_agent
 ---
 export default async function(input, tools, context) {
   const work = tools.task_work(input)
   const report = await work
   const {executionId} = await context.receipt(work)
+  context.emit({type: 'response.completed', response: {id: 'report:' + executionId, content: report.summary}})
   if (!executionId) throw new Error('Task work requires its recorded child execution.')
   const calls = []
   let after = 0

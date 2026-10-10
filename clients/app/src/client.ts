@@ -25,10 +25,11 @@ export type Snapshot = Readonly<{
   entry?: string | undefined
   home?: Home | undefined
   error?: string | undefined
+  work?: Instance | undefined
 }>
 
 export function selectedAgent(state: Snapshot): Agent | Instance | undefined {
-  return state.instances?.find(instance => instance.id === state.instanceId)
+  return state.work ?? state.instances?.find(instance => instance.id === state.instanceId)
     ?? state.agents?.find(agent => agent.id === state.agentId)
 }
 
@@ -57,6 +58,7 @@ export class Client {
   #destination: Destination | undefined
   #expected: Pick<Destination, 'machineId' | 'generation'> | undefined
   #selected: string | undefined
+  #work: string | undefined
   #conversation: Conversation | undefined
   #unsubscribe: (() => void) | undefined
   #resetWait: AbortController | undefined
@@ -111,6 +113,7 @@ export class Client {
       if (this.#destination) {
         const target = this.#destination
         this.#selected = await openDestination(this.#api, target, lifetime.signal)
+        this.#work = target.kind==='execution' ? this.#selected : undefined
         lifetime.signal.throwIfAborted()
         this.#destination = undefined
       }
@@ -123,7 +126,7 @@ export class Client {
       const selected = this.#selected ?? (this.#viewId === 'main' ? info.home?.instanceId : undefined)
         ?? await readClientState(this.#storage, `${scope}/selected-agent`, this.#api.url) ?? info.entry
       lifetime.signal.throwIfAborted()
-      let instance = instances.find(item => item.id === selected)
+      let instance = this.#work ? await this.#api.workspace(this.#work,lifetime.signal) : instances.find(item => item.id === selected)
       const listed = info.agents.find(agent => instance ? agent.instanceId === instance.id || agent.id === instance.agentId : agent.id === selected)
       if (requested && !instance && !listed) throw new Error('Agent instance was not found')
       instance ??= instances.find(item => item.id === listed?.instanceId)
@@ -163,7 +166,7 @@ export class Client {
       lifetime.signal.throwIfAborted()
       this.#publish({machineId: info.machineId, generation: info.generation, resettable: info.resettable,
         resources: info.resources ?? [], entry: info.entry, home: info.home, agents: info.agents, pending: info.pending ?? [], instances,
-        instanceId: instance?.id, agentId: agent.id, executionId: id, execution: undefined})
+        instanceId: instance?.id, agentId: agent.id, executionId: id, execution: undefined,work:this.#work?instance:undefined})
       if (agent.conversation) {
         const conversation: Conversation = this.#conversation ?? new Conversation(this.#api, this.#storage, this.#identity, this.#viewId, async () => {
           if (this.#conversation !== conversation) return
@@ -200,6 +203,7 @@ export class Client {
   async select(id: string): Promise<void> {
     if (this.#snapshot.resetting || !this.#snapshot.agents?.some(agent => agent.id === id && agent.conversation && agent.available)) return
     this.#selected = id
+    this.#work = undefined
     this.#publish({selecting: true})
     await this.connect(true)
   }
@@ -207,6 +211,7 @@ export class Client {
   async selectInstance(id: string): Promise<void> {
     if (this.#snapshot.resetting || !this.#snapshot.instances?.some(item => item.id === id)) return
     this.#selected = id
+    this.#work = undefined
     this.#publish({selecting: true})
     await this.connect()
   }
@@ -237,6 +242,7 @@ export class Client {
       const instance = await this.#api.startAgent(id, requestId, signal)
       signal.throwIfAborted()
       this.#selected = instance
+      this.#work = undefined
       this.#publish({selecting: true})
       await this.connect()
       // Clear only after selection is durable; an interrupted acknowledgement
@@ -267,7 +273,8 @@ export class Client {
       const instances = await this.#api.instances(signal)
       signal.throwIfAborted()
       this.#publish({agents: info.agents, pending: info.pending ?? [], instances, entry: info.entry, home: info.home, resources: info.resources ?? []})
-      const selected = instances.find(item => item.id === this.#snapshot.instanceId)
+      const selected = this.#work ? await this.#api.workspace(this.#work,signal) : instances.find(item => item.id === this.#snapshot.instanceId)
+      if(this.#work)this.#publish({work:selected})
       if (selected) {
         if (this.#conversation) await this.#conversation.update(selected)
         else {

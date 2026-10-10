@@ -1,0 +1,37 @@
+import type {Page, expect as Expect} from '../../clients/app/node_modules/@playwright/test/index.js'
+
+export async function genUIWorkUI(page:Page,expect:typeof Expect,finish:()=>Promise<void>,screenshot:(name:string)=>Promise<unknown>) {
+  const main=page.locator('#workspace-main').first(),dock=page.locator('#workspace-dock').first()
+  const feed=main.getByTestId('conversation-history')
+  const frames=feed.locator('iframe[title="Work"]')
+  await expect(frames).toHaveCount(2)
+  const first=frames.nth(0).contentFrame().getByTestId('catalog-reference')
+  const second=frames.nth(1).contentFrame().getByTestId('catalog-reference')
+  await expect(first).toContainText('Cinema website')
+  await expect(second).toContainText('Cafe website')
+  const rows=await feed.getByTestId('conversation-message').evaluateAll(items=>items.map(item=>({
+    text:item.textContent,chip:!!item.querySelector('iframe[title="Work"]'),position:Number(item.getAttribute('data-position')),
+  })))
+  expect(rows.map(row=>row.chip)).toEqual([false,true,true,false])
+  expect(rows[0]!.text).toContain('Starting two independent tasks.')
+  expect(rows[3]!.text).toContain('Both original tasks are admitted.')
+  expect(rows.map(row=>row.position)).toEqual([...rows.map(row=>row.position)].sort((a,b)=>a-b))
+  await first.click()
+  await expect(dock.getByText(/Cinema website/)).toBeVisible()
+  await expect(dock.getByText('Running',{exact:true})).toBeVisible()
+  await expect(dock.getByRole('textbox',{name:'Message',exact:true})).toHaveCount(0)
+  const firstId=await dock.getByTestId('agent-workspace').getAttribute('data-instance-id')
+  await second.click()
+  await expect(dock.getByText(/Cafe website/)).toBeVisible()
+  const secondId=await dock.getByTestId('agent-workspace').getAttribute('data-instance-id')
+  expect(secondId).not.toEqual(firstId)
+  await screenshot('parallel-work.png')
+  await page.reload()
+  await expect(dock.getByText(/Cafe website/)).toBeVisible()
+  expect(await dock.getByTestId('agent-workspace').getAttribute('data-instance-id')).toEqual(secondId)
+  await page.setViewportSize({width:640,height:900})
+  await screenshot('parallel-work-narrow.png')
+  await finish()
+  await expect(dock.getByText('Completed Cafe website',{exact:true})).toBeVisible()
+  await screenshot('parallel-work-complete.png')
+}

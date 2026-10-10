@@ -2,7 +2,7 @@
 export type Destination = Readonly<{
   machineId: string
   generation: number
-} & ({kind: 'instance'; id: string} | {kind: 'agent'; id: string})>
+} & ({kind: 'instance'; id: string} | {kind: 'agent'; id: string} | {kind: 'execution'; id: string})>
 
 export type Placement = 'main' | 'independent'
 export type PresentationResult = Readonly<
@@ -17,7 +17,7 @@ export function destination(value: unknown): Destination {
   if (Object.keys(item).sort().join(',') !== 'generation,id,kind,machineId'
     || typeof item.machineId !== 'string' || !/^[A-Za-z0-9._:-]{1,256}$/.test(item.machineId)
     || !Number.isSafeInteger(item.generation) || Number(item.generation) < 0
-    || !['instance', 'agent'].includes(String(item.kind))
+    || !['instance', 'agent', 'execution'].includes(String(item.kind))
     || typeof item.id !== 'string' || !/^[A-Za-z0-9._:/-]{1,512}$/.test(item.id)) throw new Error('Invalid destination')
   return Object.freeze({kind: item.kind, id: item.id, machineId: item.machineId, generation: item.generation}) as Destination
 }
@@ -38,7 +38,7 @@ export function parseDestination(raw: string, origin?: string): Destination {
   if (!native && (!origin || url.origin !== new URL(origin).origin || !['http:', 'https:'].includes(url.protocol))) {
     throw new Error('Untrusted destination link')
   }
-  const match = (native ? /^\/(instance|agent)$/ : /^\/open\/(instance|agent)$/).exec(url.pathname)
+  const match = (native ? /^\/(instance|agent|execution)$/ : /^\/open\/(instance|agent|execution)$/).exec(url.pathname)
   if (!match || [...url.searchParams.keys()].sort().join(',') !== 'generation,id,machine'
     || !/^(0|[1-9]\d{0,15})$/.test(url.searchParams.get('generation') ?? '')) throw new Error('Invalid destination link')
   return destination({kind: match[1], id: url.searchParams.get('id'), machineId: url.searchParams.get('machine'), generation: Number(url.searchParams.get('generation'))})

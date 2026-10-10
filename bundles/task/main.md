@@ -2,6 +2,13 @@
 name: task
 description: Carry out a complex, multi-step goal with tools, independent review and feedback. Use direct answers or tools for simple requests.
 language: javascript
+port:
+  input: false
+  output: true
+  limits:
+    messages: 1024
+    bytes: 4194304
+    pending: 16
 input:
   type: object
   properties:

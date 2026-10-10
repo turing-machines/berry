@@ -138,7 +138,9 @@ async function describe(machine: Machine, sources: Sources, scope: WorkScope, si
       package: prepared?.package ? {name: prepared.package.name, version: prepared.package.version} : null,
     }))
   })
-  const work = await describeWork(machine, scope, {}, workContext)
+  const [work, nested] = await Promise.all([describeWork(machine, scope, {}, workContext),
+    describeWork(machine, scope, {roots:false}, workContext)])
+  const children = {...nested, items: nested.items.filter(item=>item.parentCallId!==null)}
   const resources: Record<string, Json[]> = {models: [], devices: [], execution: [], browsers: [], connections: [], retrieval: [], other: []}
   for (const owner of [...observations].sort((a, b) => compare(a.id, b.id))) {
     for (const resource of [...owner.resources ?? []].sort((a, b) => compare(a.id, b.id))) {
@@ -172,9 +174,9 @@ async function describe(machine: Machine, sources: Sources, scope: WorkScope, si
     id: candidate.id, title: candidate.title, location: candidate.location, path: candidate.path,
     installed: candidate.installed ?? null, pending: candidate.pending === true, changed: candidate.changed === true,
   }))
-  const groups = [components, agents, candidates, ...Object.values(resources), work.items, tools].map(items => ({items: items as Json[], total: items.length, complete: true}))
+  const groups = [components, agents, candidates, ...Object.values(resources), work.items, children.items, tools].map(items => ({items: items as Json[], total: items.length, complete: true}))
   const groupPaths = [['software', 'components'], ['agents'], ['software', 'harnesses'],
-    ...Object.keys(resources).map(key => ['resources', key]), ['work'], ['tools']]
+    ...Object.keys(resources).map(key => ['resources', key]), ['work'], ['work','children'], ['tools']]
   const env = sources.environment
   const observation = {contract: 'machine-description-v4', at, generation: machine.generation, revision: machine.revision,
     scope: 'public metadata of this machine; permission names belong to the reading execution',
@@ -224,7 +226,9 @@ async function describe(machine: Machine, sources: Sources, scope: WorkScope, si
   hints.forEach((hint, index) => Object.assign(hint, populated[index]))
   summary.complete = environmentFits && hints.every(list => list.complete)
   const result: Json = {observation, summary, environments, agents: groups[1]!,
-  work: Object.assign(groups.at(-2)!, {cursor: work.cursor, more: work.more, caller: work.caller,
+  work: Object.assign(groups.at(-3)!, {cursor: work.cursor, more: work.more, caller: work.caller,
+    children: Object.assign(groups.at(-2)!, {cursor: children.cursor, more: children.more,
+      scope: 'permitted child executions from the bounded all-execution traversal; continue with list_executions roots:false and this cursor'}),
     scope: 'permitted work in reverse admission order; total counts this page only; more means traversal is incomplete; list_executions pages the same owners under its captured communication ceiling'}),
   software: {components: groups[0]!, harnesses: Object.assign(groups[2]!, {
     source: {status: !harnesses ? 'unavailable' : harnesses.observedAt === null ? harnesses.attemptedAt === null ? 'unobserved' : 'failed' : harnesses.incomplete ? 'incomplete' : 'observed',

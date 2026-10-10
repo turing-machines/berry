@@ -2,6 +2,13 @@
 name: task_finish
 description: Return the retained task result without rewriting it or promoting unresolved review problems to success.
 language: javascript
+port:
+  input: false
+  output: true
+  limits:
+    messages: 1024
+    bytes: 4194304
+    pending: 16
 input:
   type: object
 output:

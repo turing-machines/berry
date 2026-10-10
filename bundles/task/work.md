@@ -5,6 +5,13 @@ model:
   select:
     operation: generation
     interaction: request
+port:
+  input: false
+  output: true
+  limits:
+    messages: 1024
+    bytes: 4194304
+    pending: 16
 input:
   type: object
 output:

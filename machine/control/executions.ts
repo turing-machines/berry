@@ -45,7 +45,7 @@ export class Executions {
   next(id: string): string | undefined { return this.#next.get(id) }
   first(id: string): string { this.view(id); return this.#first.get(id)! }
   latest(id: string): string { return this.#latest.get(this.first(id))! }
-  activity(id: string): Activity { return this.#activity.get(this.first(this.view(id).rootId))! }
+  activity(id: string): Activity { return this.#activity.get(this.first(id))! }
   portTime(id: string, sequence: number): number {
     const at = this.#portTimes.get(id)?.[sequence - 1]
     if (at === undefined) throw new Error('Port observation is unavailable')
@@ -72,7 +72,7 @@ export class Executions {
   // continuations. Input boundaries keep a streamed reply with its beginning;
   // they do not interpret response envelopes or decide model context.
   async messages(id: string, options: Readonly<{before?: number; after?: number; around?: number; limit?: number}> = {}) {
-    if (this.first(id) !== id || this.view(id).parentCallId !== null) throw new Error('History requires an initial root')
+    if (this.first(id) !== id) throw new Error('History requires an initial execution')
     const items = this.#messages.get(id) ?? [], starts = this.#messageStarts.get(id) ?? [], total = items.length
     const {after, around} = options, before = options.before ?? total, limit = options.limit ?? 128
     if (![before, ...(after === undefined ? [] : [after]), ...(around === undefined ? [] : [around])]
@@ -186,7 +186,7 @@ export class Executions {
         let times = this.#portTimes.get(event.portId)
         if (!times) {times = []; this.#portTimes.set(event.portId, times)}
         times.push(event.at)
-        if (event.portId === id && this.view(id).parentCallId === null) {
+        if (event.portId === id) {
           const first = this.first(id)
           let items = this.#messages.get(first), starts = this.#messageStarts.get(first)
           if (!items) {items = []; starts = []; this.#messages.set(first, items); this.#messageStarts.set(first, starts)}
@@ -196,14 +196,15 @@ export class Executions {
       }
       // Root input identifies retained work; descendant activity updates the
       // same chain. Rebuilt on replay, never a second persisted lifecycle.
-      const root = this.view(id).rootId, first = this.first(root)
-      const previous = this.#activity.get(first)
-      this.#activity.set(first, Object.freeze({
-        startedAt: previous?.startedAt ?? event.at,
-        updatedAt: Math.max(previous?.updatedAt ?? event.at, event.at), revision: sequence + 1,
-        input: previous?.input ?? (event.type === 'execution.started' && id === root ? event.input
-          : event.type === 'port.message' && event.portId === root && event.message.direction === 'input' ? event.message.content : null),
-      }))
+      for(let current: string|undefined=id;current!==undefined;){
+        const first=this.first(current), previous=this.#activity.get(first)
+        this.#activity.set(first,Object.freeze({startedAt:previous?.startedAt??event.at,
+          updatedAt:Math.max(previous?.updatedAt??event.at,event.at),revision:sequence+1,
+          input:previous?.input??(event.type==='execution.started' && id===current ? event.input
+            : event.type==='port.message' && event.portId===current && event.message.direction==='input'?event.message.content:null)}))
+        const parent: string|null=this.view(current).parentCallId
+        current=parent===null?undefined:this.owner(parent)
+      }
     }
   }
 
