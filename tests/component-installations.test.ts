@@ -76,7 +76,7 @@ test('an acquired package uses retained programs, namespaced instances and the e
   await owner.host.close(); await owner.machine.close()
   store = new MemoryStore(records)
   owner = await open()
-  assert.ok(owner.machine.targets.some(item => item.id === 'first.read'), JSON.stringify(owner.host.inspect()))
+  assert.ok(owner.machine.targets.some(item => item.id === 'first.read'), JSON.stringify((await owner.host.inspect())))
   assert.ok(owner.machine.targets.some(item => item.id === 'second.read'))
   const bundles = ['reader', 'auditor'].map(name => buildComposition([{path: name + '.md', content:
     `---\nname: ${name}\ndescription: Read an explicitly authorized component\nlanguage: javascript\ntools: [first.read]\n---\nexport default (input, tools) => tools["first.read"](input)`}], name, [], ['first.read']))
@@ -180,7 +180,7 @@ test('removed preinstalled components never activate on reopening and independen
   owner = await open()
   assert.equal(opens, 1)
   assert.equal(closes, 1)
-  assert.ok(!owner.host.inspect().host.some(item => ['computer', 'computer-driver', 'commands', 'device'].includes(item.id)))
+  assert.ok(!(await owner.host.inspect()).host.some(item => ['computer', 'computer-driver', 'commands', 'device'].includes(item.id)))
   assert.ok(!owner.machine.targets.some(item => ['exec', 'write_stdin', 'start_service', 'use_device'].includes(item.id)))
   assert.ok(!owner.host.activeProviders(owner.machine).some(provider => provider.id === 'openrouter'))
   const call = await owner.machine.start(owner.assembly.entry!.target, 'Still useful', ['word-count'], {calls: 4, steps: 8, concurrency: 1, deadline: Date.now() + 10000})

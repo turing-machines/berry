@@ -121,12 +121,12 @@ test('component admission pins callable contributions and provider facts while r
     execute: async () => ({isError: false, content: 'Original tool'})}
   const channel: HostChannel = {name: 'accepted-channel', read: async () => 'Original observation', send: async () => null,
     async *subscribe() {yield 'Original observation'}}
-  let current: Resource[] = [], closed = 0
+  let current: Resource[] = [], closed = 0, detail: Json = {phase: 'configured'}, detailFails = false
   const bound = {get bindings() {
     if (!once('bound-bindings')) throw new Error('Bound bindings were read twice')
     return [{id: 'accepted-bound', version: '1', tool}]
   }, get channels() {if (!once('bound-channels')) throw new Error('Bound channels were read twice'); return []},
-    get resources() {return current}}
+    get resources() {return current}, observe: async () => {if (detailFails) throw new Error('PRIVATE_DIAGNOSTIC'); return detail}}
   const source: ComponentContribution = {
     get bindings() {if (!once('bindings')) throw new Error('Bindings were read twice'); return [probe, {id: 'accepted-tool', version: '1', tool}]},
     get channels() {if (!once('channels')) throw new Error('Channels were read twice'); return [channel]},
@@ -139,6 +139,7 @@ test('component admission pins callable contributions and provider facts while r
   }
   const mutate = new TestComponent('mutator', [], () => {
     tool.execute = async () => ({isError: false, content: 'Replaced tool'})
+    bound.observe = async () => {throw new Error('Replaced observer must never run')}
     provider.connect = () => {throw new Error('Replaced provider callable')}
     return {value: {}}
   })
@@ -165,10 +166,20 @@ test('component admission pins callable contributions and provider facts while r
   const read = async () => await host.channels(machine).find(item => item.name === 'components')!.read(AbortSignal.timeout(5000)) as ComponentSnapshot
   let observation = (await read()).activation.bindings.find(item => item.id === 'snapshot')!
   assert.equal(observation.status, 'ready')
+  assert.deepEqual(observation.details, [{status: 'observed', value: {phase: 'configured'}}])
   assert.deepEqual(observation.resources!.map(item => item.id), ['snapshot-model'])
   current = [new SuppliedResource('snapshot', 'connected', 'new-session')]
+  detail = {phase: 'connected'}
   observation = (await read()).activation.bindings.find(item => item.id === 'snapshot')!
   assert.deepEqual(observation.resources!.map(item => item.id), ['connected', 'snapshot-model'])
+  assert.deepEqual(observation.details, [{status: 'observed', value: {phase: 'connected'}}])
+  detailFails = true
+  const failed = (await read()).activation.bindings.find(item => item.id === 'snapshot')!
+  assert.deepEqual(failed.details, [{status: 'unavailable'}]); assert.equal(failed.status, 'ready')
+  assert.equal(failed.resources!.length, 2, 'A failed public read does not withdraw admitted resources')
+  assert.doesNotMatch(JSON.stringify(failed), /PRIVATE_DIAGNOSTIC/)
+  detailFails = false; detail = 'x'.repeat(17 * 1024)
+  assert.deepEqual((await read()).activation.bindings.find(item => item.id === 'snapshot')!.details, [{status: 'unavailable'}])
   assert.equal((await read()).activation.views.find(view => view.id === 'accepted-view')!.available, true)
   assert.equal(await host.channels(machine).find(item => item.name === channel.name)!.read(AbortSignal.timeout(5000)), 'Original observation')
   assert.ok([...reads.values()].every(count => count === 1), 'Accepted executable fields are read once; dynamic discovery cannot replace them')
@@ -324,11 +335,11 @@ test('a selected host omits browser activation and releases the preflight owner 
   const bytes = await buildAssembly(path)
   const host = await new HostComponents({workspace, state: join(directory, 'state.sqlite'), environment: {}, browserEndpoint: 'http://127.0.0.1:1'}, undefined, assemblyConfiguration(bytes)).open()
   t.after(async () => {await host.close(); await rm(directory, {recursive: true, force: true})})
-  assert.ok(!host.inspect().host.some(item => item.id === 'browser'))
+  assert.ok(!(await host.inspect()).host.some(item => item.id === 'browser'))
   const {machine, assembly} = await openAssembly(new MemoryStore(), bytes, host, {}, async () => {throw new Error('Unexpected network')}, host.code, undefined, host.files)
   t.after(() => machine.close())
-  assert.equal(host.inspect().machines.length, 1, 'The validation owner was released')
-  assert.equal(host.inspect().machines[0]!.machine, machine.id)
+  assert.equal((await host.inspect()).machines.length, 1, 'The validation owner was released')
+  assert.equal((await host.inspect()).machines[0]!.machine, machine.id)
   const id = await machine.start(assembly.entry!.target, 'One two three', assembly.entry!.permissions, {calls: 4, steps: 8, concurrency: 2, deadline: Date.now() + 10000})
   assert.deepEqual(await machine.run(id), {status: 'completed', content: 'Words: 3'})
 })

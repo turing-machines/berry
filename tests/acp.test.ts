@@ -21,6 +21,7 @@ import {compositionLoader} from '../composition/native.ts'
 import {Communication} from '../composition/communication.ts'
 import {UIHost} from '../composition/ui-host.ts'
 import {instanceTools} from '../composition/instance.ts'
+import {machineTool} from '../composition/machine-description.ts'
 import {JavaScript} from '../adapters/code/javascript.ts'
 import {Agents} from '../machine/agents.ts'
 import {ModelCatalog} from '../machine/models/catalog.ts'
@@ -441,12 +442,14 @@ export default async function(input,tools,context){
 
 test('the shipped conversation delegates only its captured tools across simultaneous native sessions in the same workspace',linux,async t=>{
   const f=await fixture(t),code=new JavaScript(),invocations:string[]=[],runs:Promise<unknown>[]=[],controls=['read_call','send_call','cancel_call','request_user_input','request_user_interaction','request_user_terminal','unpublish_ui','get_instance_context']
-  const presentation=['show_ui','send_instance_input','get_instance_state','set_instance_state']
+  const presentation=['show_ui','send_instance_input','get_instance_state','set_instance_state','get_machine']
   const permissions=['acp.delegate','echo','beta',...controls,...presentation]
   let ui!:UIHost
   const machine=await compose(new MemoryStore(),machine=>{
     ui=new UIHost(machine,clock)
-    return [f.resource.delegatedBinding,...['echo','beta'].map(name=>testTool(async args=>{invocations.push(name);return {isError:false,content:args as Json}},name)),
+    return [machineTool(machine, {host: {platform: 'linux', architecture: 'x64', mode: 'local'}, environment: new Map(),
+      components: async () => [], observations: () => [], harnesses: async () => undefined, now: () => clock.now()}),
+      f.resource.delegatedBinding,...['echo','beta'].map(name=>testTool(async args=>{invocations.push(name);return {isError:false,content:args as Json}},name)),
       ...new Communication(machine,clock,permissions).bindings,...ui.bindings,...instanceTools(machine,ui.instanceScope)]
   },6,{clock,load:compositionLoader(new ModelCatalog([]),permissions,code)})
   t.after(async()=>{await machine.close();await Promise.allSettled(runs);await ui.close();await code.close()})

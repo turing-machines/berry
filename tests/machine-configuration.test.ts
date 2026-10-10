@@ -237,7 +237,7 @@ test('a distribution loads an independent component through its declaration with
   const {machine} = await openAssembly(store, bytes, host, {}, noNetwork, host.code)
   t.after(async () => {await host.close(); await machine.close()})
   assert.equal((await new ComponentManager(machine.state!, []).read('independent')).selection!.package.id, 'example/independent')
-  assert.ok(host.inspect().host.some(item => item.id === 'independent' && item.status === 'ready'))
+  assert.ok((await host.inspect()).host.some(item => item.id === 'independent' && item.status === 'ready'))
   const resource = host.channels(machine).find(item => item.name === 'configuration')!
   const current = await resource.read(signal()) as any
   await resource.send({id: 'independent', version: current.versions.independent, selection: null}, signal())

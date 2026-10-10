@@ -34,11 +34,15 @@ export interface ComponentInputs {
 export type BindingContext = Readonly<{machineId: string; content: ComponentContent; state: ComponentState; inputs: ComponentInputs}>
 export type BoundComponent = Readonly<{bindings: readonly Binding[]; resources?: readonly Resource[]; channels?: readonly HostChannel[];
   resourceObservation?: ResourceObservation;
+  observe?(signal: AbortSignal): Promise<Json>;
   refreshResources?(signal: AbortSignal): Promise<void>;
   scope?(id: string, connections: readonly string[]): Binding}>
 export type ComponentContribution = Readonly<{
   resources?: readonly Resource[]
   resourceObservation?: ResourceObservation
+  // Public, bounded facts from existing owners. Reading cannot open a resource,
+  // refresh credentials, probe a provider or disclose configuration/secret values.
+  observe?(signal: AbortSignal): Promise<Json>
   // Explicit read-only observation. It cannot acquire use, grant authority or
   // change the admitted executable contribution. The supplier keeps the inventory.
   refreshResources?(signal: AbortSignal): Promise<void>

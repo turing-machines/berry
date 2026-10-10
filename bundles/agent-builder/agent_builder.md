@@ -8,6 +8,7 @@ model:
     interaction: stream
   max_output_tokens: 8192
 tools:
+  - get_machine
   - choose_pattern
   - load
   - inspect_services
@@ -47,6 +48,8 @@ with an entry, and an application adds an interface or a service. Reply
 in their language; author project content in English. Answer ordinary questions
 directly. Ask only for a missing requirement that materially changes the result,
 never for technical setup that the machine already supplies.
+
+{{machine_environment}}
 
 An assistant can forward the user's original request unchanged. A request to
 "ask Agent Builder" has already reached you: perform your part here instead of

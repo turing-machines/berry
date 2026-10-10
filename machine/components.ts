@@ -64,6 +64,7 @@ export type ComponentReview = ComponentUpdate & Readonly<{
 export type ComponentObservation = {id: string; revision: string | null; appliedVersion: number;
   status: 'pending' | 'ready' | 'failed' | 'unavailable'; reason?: string;
   capabilities?: readonly string[]; providers?: readonly string[]; resources?: readonly (ResourceDescription | DeviceDescription | ModelResourceDescription)[];
+  details?: readonly ({status: 'observed'; value: Json} | {status: 'unavailable'})[];
   resourceError?: string; refreshableResources?: boolean; resourceObservations?: readonly ResourceObservation[]}
 export type ComponentActivation = Readonly<{bindings: readonly ComponentObservation[]; views: readonly InstalledComponentView[]; services: readonly Json[]}>
 export type ComponentSnapshot = Readonly<{contract: 'components-v1'; packages: readonly ComponentPackage[]; selections: readonly ComponentRecord[];

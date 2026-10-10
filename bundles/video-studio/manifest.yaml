@@ -10,6 +10,10 @@ exports:
   - video_studio
   - render_revision
   - open_review
+imports:
+  - name: machine_environment
+    manifest: ../environment/manifest.yaml
+    export: machine_environment
 resources:
   - uri: file:///review.html
     mimeType: text/html
@@ -29,6 +33,7 @@ interfaces:
         access: {state: instance, files: output}
         limits: {calls: 8, steps: 24, concurrency: 1, timeout: 30000}
 requires:
+  - get_machine
   - get_instance_state
   - set_instance_state
   - get_context

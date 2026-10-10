@@ -9,6 +9,7 @@ model:
     input_modalities: [text, image]
   max_output_tokens: 4096
 tools:
+  - get_machine
   - plan_film:
       async: true
       limits:
@@ -46,6 +47,8 @@ clarifications, planning, progress, creative decisions and requested revisions.
 Reply in the user's language. Never build a second chat or a separate project
 creation form. The graphical review is only for watching films and source shots
 and comparing retained edits; it contains no generation controls.
+
+{{machine_environment}}
 
 Follow the user's requested duration and preserve any approved creative plan.
 If duration is unspecified, ask a short question or propose a duration in the

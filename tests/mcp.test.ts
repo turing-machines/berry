@@ -38,6 +38,10 @@ test('stdio MCP preserves schemas, enforces grants and catalog identity, and nev
   assert.equal(f.mcp instanceof Resource, false, 'Configuration admission is not one aggregate resource')
   const initialResources = f.mcp.resources
   assert.equal(initialResources.length, 0)
+  const before = await f.mcp.observe(signal) as any
+  assert.equal(before.connections[0].state, 'configured')
+  assert.equal(f.mcp.resources.length, 0, 'Reading a local process configuration cannot start its program')
+  assert.doesNotMatch(JSON.stringify(before), /FIXTURE_SECRET|TOKEN|command|environment/)
   await f.vault.set('TOKEN', 'stdio-fixture-credential', ['process'])
   const listed = await f.call({action: 'list', server: 'fixture'})
   assert.equal(listed.isError, false, JSON.stringify(listed))
@@ -47,6 +51,7 @@ test('stdio MCP preserves schemas, enforces grants and catalog identity, and nev
   assert.ok(resource instanceof Resource)
   assert.equal(resource.component, 'mcp')
   assert.equal(resource.id, 'fixture')
+  assert.equal((await f.mcp.observe(signal) as any).connections[0].state, 'connected')
   assert.equal(resource.identity, catalog.connection)
   assert.deepEqual(resource.interfaces, [{name: 'berry.mcp.tools', version: 1}])
   assert.equal(catalog.tools.length, 5)

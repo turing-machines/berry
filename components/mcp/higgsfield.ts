@@ -39,7 +39,7 @@ export class HiggsfieldComponent extends Component<ComponentContribution> {
     return {bindings: [connections.scope(this.id + '.mcp', ['higgsfield'])],
       channels: [this.#authorization.channel], views: [{id: 'authorization', title: 'Higgsfield account',
         profile: 'oauth-connections-v1', resource: this.#authorization.channel.name}],
-      get resources() {return connections.resources}, scope: connections.scope.bind(connections)}
+      get resources() {return connections.resources}, scope: connections.scope.bind(connections), observe: connections.observe.bind(connections)}
   }
   override async close(): Promise<void> {
     await this.#authorization.channel.close?.()

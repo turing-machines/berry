@@ -165,7 +165,12 @@ for await (const line of createInterface({input: process.stdin})) {
     if (modern) writeFileSync(join(process.env.HOME, native + '.parts.json'), JSON.stringify(message.params.prompt))
     const file = join(process.env.HOME, native + '.json'), history = JSON.parse(readFileSync(file, 'utf8'))
     history.push(text); writeFileSync(file, JSON.stringify(history))
-    if(text==='berry-tool') {
+    if(text==='berry-machine') {
+      const response=await mcp('tools/call',{name:'get_machine',arguments:{input:{query:{path:'$.machine.software.components',details:true}}}})
+      log({type:'machine-read',result:response.result,error:response.error})
+      update(response.error ? 'Machine read refused' : response.result.content[0].text)
+      result(prompt,{stopReason:'end_turn'})
+    } else if(text==='berry-tool') {
       const response=await mcp('tools/call',mcpNames.includes('read_text_file')
         ? {name:'read_text_file',arguments:{input:{path:'acp-note.txt'}}} : {name:'echo',arguments:{input:'Native tool input'}})
       log({type:'mcp-result',result:response.result,error:response.error})

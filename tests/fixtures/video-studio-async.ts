@@ -3,7 +3,9 @@ import {compose} from '../../composition/compose.ts'
 import {composeRoutines} from '../../composition/native.ts'
 import {instanceTools} from '../../composition/instance.ts'
 import {contextTool} from '../../composition/context.ts'
-import {parseRoutine} from '../../native/parse.ts'
+import {buildComposition, readComposition} from '../../native/build.ts'
+import {importBundle} from '../../machine/memory/bundle.ts'
+import {machineTool} from '../../composition/machine-description.ts'
 import {MemoryStore} from '../../adapters/stores/memory.ts'
 import {evaluator} from '../../adapters/code/evaluate.ts'
 import {ModelCatalog} from '../../machine/models/catalog.ts'
@@ -19,6 +21,7 @@ import {hostAgentLoader, installHostAgent} from './host-agent.ts'
 export async function videoStudioAsyncFixture(fail = false) {
   const sources = await Promise.all(['conversation', 'main', 'revise_shot', 'project', 'inspect_edit'].map(name =>
     readFile(new URL('../../bundles/video-studio/' + name + '.md', import.meta.url), 'utf8')))
+  sources.push(await readFile(new URL('../../bundles/environment/machine_environment.md', import.meta.url), 'utf8'))
   const requests: GenerationInput[] = [], media: string[] = [], notifications: unknown[] = []
   const gates: ReturnType<typeof Promise.withResolvers<void>>[] = []
   let reviews = 0, rendering = 0
@@ -55,7 +58,9 @@ export async function videoStudioAsyncFixture(fail = false) {
     const tool = (id: string, run: (input: any, signal: AbortSignal) => any): Binding => ({id, version: 'controlled',
       tool: {definition: {name: id, description: 'Controlled video witness'}, execute: async (input, call) => ({isError: false, content: await run(input, call.signal)})}})
     const asset = async (kind: string) => ({assets: [{file: {$ref: await machine.retain(kind + media.length)}}]})
-    const bindings = [...instanceTools(machine), contextTool({atCall: machine.queries.atCall.bind(machine.queries),
+    const bindings = [machineTool(machine, {host: {platform: 'linux', architecture: 'x64', mode: 'local'}, environment: new Map(),
+      components: async () => [], observations: () => [], harnesses: async () => undefined, now: () => Date.now()}),
+      ...instanceTools(machine), contextTool({atCall: machine.queries.atCall.bind(machine.queries),
       value: machine.value.bind(machine), describeState: machine.describeState.bind(machine)}),
       tool('plan_film', () => plan), tool('restore_project', () => {throw Error('Unexpected restore')}), tool('open_review', () => ({})),
       tool('video.music', () => {media.push('music'); return asset('music')}), tool('prepare_image', () => {throw Error('Unexpected image selection')}), tool('generate_image', () => {throw Error('Unexpected image')}),
@@ -73,7 +78,8 @@ export async function videoStudioAsyncFixture(fail = false) {
       tool('read_file', input => input.length ? {base64: 'AQ=='} : {bytes: 1}),
       tool('review_film', () => {reviews++; return {verdict: 'accept', replace: -1, observations: 'Controlled', instruction: ''}})]
     const grants = [...catalog.bindings, ...bindings].map(item => item.id).concat('video_studio', 'revise_shot', 'inspect_project', 'inspect_edit')
-    const routines = composeRoutines(sources.map(parseRoutine), catalog, bindings, grants, new Map(), false, new Map(), evaluator).routines
+    const {memory, root} = importBundle(buildComposition(sources.map((content, index) => ({path: index + '.md', content})), 'studio', [], grants))
+    const routines = composeRoutines(readComposition(ref => memory.get(ref), root).routines, catalog, bindings, grants, new Map(), false, new Map(), evaluator).routines
     return [...catalog.bindings, ...bindings, ...routines.map(routine => routine.binding)]
   }, 4, {load: hostAgentLoader})
   const permissions = machine.targets.map(target => target.id)

@@ -20,7 +20,7 @@ import type {SecretsSnapshot} from '../../machine/secrets.ts'
 export async function videoStudioFixture(directory: string, media: {film: string; clip: string; music?: string; image?: string}, origin: string) {
   const workspace = join(directory, 'workspace'), state = join(directory, 'machine.sqlite'), declaration = join(directory, 'assembly.yaml')
   await mkdir(workspace, {recursive: true})
-  const grants = ['get_instance_state', 'set_instance_state', 'get_context', 'read_file',
+  const grants = ['get_machine', 'get_instance_state', 'set_instance_state', 'get_context', 'read_file',
     ...Object.values(videoStudioConnections), 'openrouter-jev', 'openrouter-gpt-6-luna', 'openrouter-gpt-6-luna-stream']
   await writeFile(declaration, stringify({entry: null, capabilities: ['get_instance_state', 'set_instance_state', 'get_context'],
     packages: [{package: 'berry/vault@1'}, {package: 'berry/local-computer@2'}, {package: 'berry/retained-files@1'}, {package: 'berry/openrouter@2'},

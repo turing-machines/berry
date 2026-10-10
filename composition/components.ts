@@ -5,7 +5,7 @@ import {RealtimeAudioResource} from '../machine/realtime-audio.ts'
 import {RealtimeAudioChannel, audioAttachments} from './realtime-audio.ts'
 import type {AudioAttachments} from '../machine/audio-attachment.ts'
 import {Device, type DeviceDescription} from '../machine/device.ts'
-import {address, immutable} from '../machine/memory/value.ts'
+import {address, encode, immutable} from '../machine/memory/value.ts'
 import type {Machine} from '../machine/machine.ts'
 import {ComponentScope, type Component, type ComponentInstance} from '../machine/component.ts'
 import {ComponentManager, type ComponentPackage, type ComponentPlan, type ComponentObservation} from '../machine/components.ts'
@@ -124,7 +124,7 @@ type Attachment = {
   providers: readonly ModelProvider[]; unavailable: string[];
   catalog?: ModelCatalog
   environment: ReadonlyMap<string, string>;
-  observations(): readonly ComponentObservation[]
+  observations(signal: AbortSignal, details?: boolean): Promise<readonly ComponentObservation[]>
   refreshResources(id: string, signal: AbortSignal): Promise<void>
   activate(ids: readonly string[], signal: AbortSignal): Promise<void>
   activating?: Promise<void>
@@ -331,6 +331,7 @@ export class HostComponents implements MachineComponents {
           const bound = attachment?.value
           const contributedScope = supplied.scope, boundScope = bound?.scope, suppliedSecrets = supplied.secrets
           const suppliedRefresh = supplied.refreshResources, boundRefresh = bound?.refreshResources
+          const suppliedObserve = supplied.observe, boundObserve = bound?.observe
           // Capture executable and configuration contributions once. Only the
           // observation of actual resources follows a supplier's live getter.
           const value: ComponentContribution = Object.freeze({
@@ -348,6 +349,7 @@ export class HostComponents implements MachineComponents {
             ...(contributedScope ? {scope: contributedScope.bind(supplied)} : {}),
             ...(suppliedSecrets ? {secrets: suppliedSecrets} : {}),
             ...(suppliedRefresh ? {refreshResources: suppliedRefresh.bind(supplied)} : {}),
+            ...(suppliedObserve ? {observe: suppliedObserve.bind(supplied)} : {}),
             get resources() {return supplied.resources ?? []},
             get resourceObservation() {return supplied.resourceObservation ?? suppliedObservation},
           })
@@ -356,6 +358,7 @@ export class HostComponents implements MachineComponents {
             channels: Object.freeze([...bound.channels ?? []]),
             ...(boundScope ? {scope: boundScope.bind(bound)} : {}),
             ...(boundRefresh ? {refreshResources: boundRefresh.bind(bound)} : {}),
+            ...(boundObserve ? {observe: boundObserve.bind(bound)} : {}),
             get resources() {return bound.resources ?? []},
             get resourceObservation() {return bound.resourceObservation ?? suppliedObservation},
           }), ...(release ? {close: release} : {})} : undefined
@@ -505,17 +508,33 @@ export class HostComponents implements MachineComponents {
           if (!readers.length) throw new Error('This installed component has no available resource refresh operation')
           for (const read of readers) {signal.throwIfAborted(); await read(signal)}
         },
-        observations: () => observations.map(observation => {
+        observations: async (signal, includeDetails = true) => Promise.all(observations.map(async observation => {
+          signal.throwIfAborted()
           if (observation.status !== 'ready') return {...observation}
+          const supplied = contributions.find(item => item.registration.component.id === observation.id), packaged = packages.get(observation.id)
+          const readers = includeDetails ? [supplied?.value.observe, supplied?.attached?.value.observe,
+            packaged ? packageScope.get(packaged).observe : undefined].filter(reader => reader !== undefined) : []
+          const details: NonNullable<ComponentObservation['details']> = await Promise.all(readers.map(async read => {
+            try {
+              const value = immutable(await read(signal))
+              if (Buffer.byteLength(encode(value)) > 16 * 1024) throw new Error('Observation exceeds its allowance')
+              signal.throwIfAborted()
+              return {status: 'observed' as const, value}
+            } catch {
+              signal.throwIfAborted()
+              return {status: 'unavailable' as const}
+            }
+          }))
+          const publicObservation = {...observation, ...(readers.length ? {details} : {})}
           try {
             const resources = suppliedResources(observation.id)
-            return {...observation, resources: describeResources(observation.id, resources), refreshableResources: !!resourceObservers(observation.id).length,
+            return {...publicObservation, resources: describeResources(observation.id, resources), refreshableResources: !!resourceObservers(observation.id).length,
               resourceObservations: resourceObservations(observation.id),
               providers: [...new Set([...observation.providers ?? [], ...resources.filter(isModelOperationResource).map(resource => resource.component)])]}
           } catch (error) {
-            return {...observation, resourceError: error instanceof Error ? error.message : 'Supplied resources could not be described'}
+            return {...publicObservation, resourceError: error instanceof Error ? error.message : 'Supplied resources could not be described'}
           }
-        })}
+        }))}
       this.#attachments.set(machine, held)
       if (account) {held.providers = [...held.providers, account]; held.channels.push(account)}
       else {
@@ -533,9 +552,11 @@ export class HostComponents implements MachineComponents {
       // A new internal reader must be discoverable for ordinary permission
       // selection on older machines. Availability does not grant invocation.
       bindings.push(machineTool(machine, machineSources))
-      const priorReader = machineTool(machine, machineSources, 2), priorTarget = targetOf(priorReader)
-      if (machine.installations.some(item => item.installation.bindings.some(target => address(target) === address(priorTarget))))
-        held.retainedBindings.set(address(priorTarget), priorReader)
+      for (const revision of [2, 3] as const) {
+        const priorReader = machineTool(machine, machineSources, revision), priorTarget = targetOf(priorReader)
+        if (machine.installations.some(item => item.installation.bindings.some(target => address(target) === address(priorTarget))))
+          held.retainedBindings.set(address(priorTarget), priorReader)
+      }
       add([{id: 'list_secrets', version: secrets.version, tool: secrets.tool}])
       const ui = new UIHost(machine, this.#clock, this.#renderers)
       held.owners.push(ui)
@@ -700,13 +721,13 @@ export class HostComponents implements MachineComponents {
     held.administration ??= [new ComponentAdministration(held.manager, machine, this.#clock, this.#profiles, held.authority, () => held.permissions, async (signal, refresh) => {
       signal.throwIfAborted()
       if (refresh !== undefined) await held.refreshResources(refresh, signal)
-      return {bindings: held.observations(), views: held.views, services: held.services ? await held.services.list() : []}
+      return {bindings: await held.observations(signal), views: held.views, services: held.services ? await held.services.list() : []}
     }), new SecretAdministration(held.secrets, this.#clock)]
     return [...held.administration, ...held.channels]
   }
-  inspect() {
+  async inspect(signal = new AbortController().signal) {
     return {host: [...this.#host?.inspect() ?? [], ...[...this.#attachments.values()].flatMap(held => held.scope.inspect())].filter(item => item.status !== 'configured'),
-      machines: [...this.#attachments].map(([machine, held]) => ({machine: machine.id, installations: held.observations()}))}
+      machines: await Promise.all([...this.#attachments].map(async ([machine, held]) => ({machine: machine.id, installations: await held.observations(signal)})))}
   }
   close(): Promise<void> {
     return this.#closing ??= (async () => {

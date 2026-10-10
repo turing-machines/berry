@@ -1,4 +1,4 @@
-import {address} from '../../machine/memory/value.ts'
+import {address, type Json} from '../../machine/memory/value.ts'
 import type {Tool, ToolResult} from '../../machine/control/tool.ts'
 import type {Binding} from '../../machine/control/step.ts'
 import {validateInput} from '../../machine/control/tool-definition.ts'
@@ -30,6 +30,27 @@ export class MCPConnections {
   #queued = 0
   #closed = false
   readonly #lifetime = new AbortController()
+
+  // Reading the existing owners never initializes a transport or refreshes a
+  // grant. A retained OAuth grant, a live connection and permission to call are
+  // separate facts; none establishes provider health, credits or Tool success.
+  async observe(signal: AbortSignal): Promise<Json> {
+    const connections = []
+    for (const {configuration, dynamic, resource} of this.#connections.values()) {
+      signal.throwIfAborted()
+      const authorization = this.#authorization.get(configuration.id)
+      let grant: Json = {kind: 'configured', status: 'unobserved'}
+      if (authorization) {
+        try {grant = {kind: 'oauth', ...await authorization.inspect()}}
+        catch {grant = {kind: 'oauth', status: 'unavailable'}}
+      }
+      signal.throwIfAborted()
+      connections.push({id: configuration.id, transport: configuration.transport, dynamic,
+        state: this.#closed ? 'closed' : resource?.connected ? 'connected' : resource ? 'closed' : 'configured',
+        authorization: grant, permittedTools: [...configuration.tools]})
+    }
+    return {connections, scope: 'configured connections and retained authorization; no provider probe; permission names do not grant agent access'}
+  }
 
   scope(id: string, servers: readonly string[]): Binding {
     const held = Object.freeze([...servers])

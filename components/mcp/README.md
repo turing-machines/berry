@@ -49,3 +49,12 @@ exclusion. The packaged evaluation is `resource-authorization`; its observer
 follows a controlled browser handoff without opening a user's browser profile.
 Real-provider OAuth compatibility, OS browser launch and upstream commercial
 rights remain separate gates. No Higgsfield account or paid request is used.
+
+The public component observation reads `MCPConnections.observe` without opening
+a connection. It reports configured IDs, transport, retained transport state,
+provider Tool policy and the original OAuth owner's public observation. Saved
+`ready` authorization does not certify current token validity, provider health,
+quota or an agent's permission. Static credential values and configuration are
+not read or published; their authorization remains unobserved. This is the same
+component observation consumed by management and the machine reader. Discovery
+still requires an ordinary granted MCP Tool; status reads do not call `list`.
