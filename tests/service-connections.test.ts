@@ -5,7 +5,7 @@ import {HttpServiceDriver} from '../composition/http-service.ts'
 import {ProcessServiceDriver} from '../components/computer/service.ts'
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
 import { readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -80,9 +80,27 @@ async function fixture(t: TestContext, store: Store = new MemoryStore(), catalog
     assert.equal(result.status, 'completed', JSON.stringify(result))
     return result.content as {connection: string}
   }
-  const replies = async () => (await readFile(join(directory, 'replies'), 'utf8').catch(() => '')).split('\n').filter(Boolean).map(line => JSON.parse(line))
+  const replies = async () => {
+    const bytes = await readFile(join(directory, 'replies'), 'utf8').catch(error => {
+      if (error.code !== 'ENOENT') throw error
+      return ''
+    })
+    // appendFileSync can span several OS writes. A read racing a large append
+    // must wait for its newline; complete malformed frames still fail loudly.
+    return bytes.slice(0, bytes.lastIndexOf('\n') + 1).split('\n').filter(Boolean).map(line => JSON.parse(line))
+  }
   return {directory, store, machine, hosting, host, start, prepare, connections, connect, replies}
 }
+
+test('the service witness waits for complete file frames without accepting malformed completed frames', async t => {
+  const f = await fixture(t), path = join(f.directory, 'replies')
+  await writeFile(path, '{"value"')
+  assert.deepEqual(await f.replies(), [])
+  await writeFile(path, '{"value":42}\n{"next"')
+  assert.deepEqual(await f.replies(), [{value: 42}])
+  await writeFile(path, '{"value":42}\n{\n')
+  await assert.rejects(f.replies(), SyntaxError)
+})
 
 test('service-owned requests survive the creating execution and orderly restart with the same identities and bounded native work', async t => {
   const f = await fixture(t)
