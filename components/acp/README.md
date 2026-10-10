@@ -525,6 +525,40 @@ bytes, scoped references, corruption, cancellation, safe filenames and reopening
 a binary digest through the packaged client; code support alone is not a passing
 native or cross-host qualification.
 
+The local 2026-10-10 attachment candidate `01f5a78570cbf3fc5cb168691dbe6c7c1564d576c878e30f8bc88899d5712b4c`
+passed isolated packaged Windows journeys for Codex in WSL, Claude in WSL and
+Claude in Windows. Each journey picked a small PDF, a 4 MiB PDF and a binary file
+through the actual composer, checked previously undisclosed document markers and
+the binary SHA-256, verified exported bytes, then reopened without another prompt.
+The complete feeds were read. Missing native PDF command/rendering dependencies
+remain visible as original failed tool attempts before the harness's successful
+fallback; this is not qualification of arbitrary PDF extraction or every format.
+
+Both typechecks, the 504-file architecture check and 106 focused checks passed.
+The exact renderer also passed the complete controlled browser journey, including
+bounded permission details, forms, catalog UI and retained answers. Earlier runs
+retain a missing browser mount, an older unbounded renderer and JavaScript worker
+deadline failures. A deadline coincided with a 0.25-CPU aggregate host allowance;
+the later pass does not prove the deadline's root cause repaired. The earlier
+full suite had 1,892 passes, fifteen failures and twelve skips; fourteen nested
+snapshot setup failures passed after removing a generated manifest from the
+test checkout, while the separate Assistant recovery mismatch remains recorded.
+These focused results do not make that full run green. Exact trials, thermal
+observations and delivery status belong to
+`artifacts/acp-attachments-2026-10-10/qualification.json`.
+
+This artifact was differentially delivered to `C:\Berry`, preserving all 208
+preceding current Targets, 28 models, settings, secret references and four
+conversations. The installed Claude selection then adopted conversation version
+7 through ordinary reviewed update, adding only its `.converse` host grant.
+The explicit ceiling changes nineteen current delegation identities; all eight
+original preparations retain their exact accepted Targets and permissions.
+The delivery workload was thermally cancelled after installation and adoption,
+before its final readback. No mutation was repeated. A subsequent read-only
+verification confirmed retained preparations, conversations, native configuration,
+account and every original Usage event. Original cancellation and exact stale
+lease cleanup remain evidence; they are not rewritten as a successful workload.
+
 ### Session notifications after a response
 
 ACP session notifications are not restricted to active prompt turns. Updates

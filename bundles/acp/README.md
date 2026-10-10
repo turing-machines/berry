@@ -29,6 +29,9 @@ PDFs and binary documents even when the bridge cannot forward embedded blobs.
 The same client composer accepts both paths without a harness-name condition.
 Delivery limits, host path resolution and retained-file ownership are specified
 by the [ACP component](../../components/acp/README.md#file-delivery).
+The version-6 update explicitly replaces the fresh preparation's `.delegate`
+connection and grant with `.converse`; the host retains the preceding grant for
+accepted historical preparations. It does not rewrite an existing conversation.
 
 Version 6 retains a public invocation's initial input in the ordinary conversation
 queue. After the settings inspection it sends that input once through the same
