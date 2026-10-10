@@ -20,7 +20,6 @@ import {readComponentPackage} from '../components/package.ts'
 import {Memory} from '../machine/memory/memory.ts'
 import {exportBundle} from '../machine/memory/bundle.ts'
 import {packageBundle} from '../machine/package.ts'
-import {secretNamespace, migrateSecretReferences, migrateSecretNames} from '../composition/secret-migrations.ts'
 import {address} from '../machine/memory/value.ts'
 import {BerryVaultComponent} from '../components/secrets/component.ts'
 
@@ -227,7 +226,7 @@ test('initial credential names follow package environment declarations and disti
   assert.equal((await secrets.consumer(await manager.read('work-router')).use('OPENROUTER_API_KEY_WORK_ROUTER', 'model:work-router')).value, 'controlled-setup')
 })
 
-test('imported names migrate without changing custody, exact component selections or existing consumer references', async t => {
+test('explicit renaming preserves custody, exact component selections and existing consumer references', async t => {
   const {machine, secrets, store, admin, history} = await fixture(t)
   const manager = new ComponentManager(machine.state!, [OpenRouterComponent.package])
   await manager.select('openrouter', 0, {package: 'openrouter', revision: '2', enabled: true})
@@ -235,9 +234,7 @@ test('imported names migrate without changing custody, exact component selection
   await importCredentials(machine.state!, manager, secrets, [original])
   const selected = await manager.read('openrouter'), resolver = secrets.consumer(selected), reference = await secrets.reference(original.name)
   const ciphertext = await readFile(join(store.directory, 'vault')), revision = (await store.inspect()).revision
-  await migrateSecretReferences(machine.state!, secrets)
-  await migrateSecretNames(machine.state!, manager, secrets)
-  await migrateSecretNames(machine.state!, manager, secrets)
+  await secrets.rename(original.name, 'OPENROUTER_API_KEY')
   const [entry] = (await secrets.snapshot()).entries
   assert.equal(entry!.name, 'OPENROUTER_API_KEY')
   assert.equal(entry!.id, original.name)
@@ -261,15 +258,10 @@ test('imported names migrate without changing custody, exact component selection
 })
 
 test('renaming refuses collisions and does not rewrite custom names or create duplicate aliases', async t => {
-  const {machine, secrets, store} = await fixture(t)
-  const manager = new ComponentManager(machine.state!, [OpenRouterComponent.package, {...OpenRouterComponent.package, id: 'custom',
-    credentials: [{path: ['secret'], destination: 'model:{id}', environment: ['CUSTOM_API_KEY']}]}])
+  const {secrets, store} = await fixture(t)
   for (const name of ['OPENROUTER_API_KEY', 'imported.custom', 'WORK_TOKEN'])
     await secrets.create(name, {store: 'vault', identity: store.storeIdentity, item: name}, (await store.inspect()).revision,
       {value: 'controlled-name-test', uses: ['process'], hint: ''})
-  await machine.state!.set('machine.component-credential-imports', 'imported.custom', 0, {component: 'custom', name: 'imported.custom', preservedSelection: true})
-  await migrateSecretReferences(machine.state!, secrets)
-  await migrateSecretNames(machine.state!, manager, secrets)
   assert.ok((await secrets.snapshot()).entries.some(entry => entry.name === 'imported.custom'), 'User-authored names are not guessed from a prefix')
   await assert.rejects(secrets.rename('WORK_TOKEN', 'OPENROUTER_API_KEY'), /already reserved/)
   await secrets.rename('WORK_TOKEN', 'WORK_API_TOKEN')
@@ -288,10 +280,8 @@ test('a pending original import reconciles its exact value after the naming conv
     status: 'pending', origin: 'original-intent', selectedVersion: selected.version, reference})
   await secrets.create(name, reference, (await store.inspect()).revision, {value: 'controlled-original', uses: ['model:openrouter'], hint: 'Imported at host setup', origin: 'original-intent'})
   await importCredentials(machine.state!, manager, secrets, await credentialCandidates(manager, {OPENROUTER_API_KEY: 'controlled-changed-env'}))
-  await migrateSecretReferences(machine.state!, secrets)
-  await migrateSecretNames(machine.state!, manager, secrets)
   assert.equal((await secrets.snapshot()).entries.length, 1)
-  assert.equal((await secrets.snapshot()).entries[0]!.name, 'OPENROUTER_API_KEY')
+  assert.equal((await secrets.snapshot()).entries[0]!.name, name)
   assert.equal((await secrets.consumer(await manager.read('openrouter')).use(name, 'model:openrouter')).value, 'controlled-original')
 })
 
@@ -366,24 +356,27 @@ test('missing ciphertext with a retained key is refused instead of creating an e
   await assert.rejects(store.write('absent', {action: 'create', name: 'other', entry: {value: 'controlled-new', uses: ['process'], hint: ''}}), /ciphertext is missing/)
 })
 
-test('namespace migration preserves accepted empty custody and never resurrects a removed storage installation', async t => {
+test('namespace initialization retains its original identity without selecting or resurrecting storage', async t => {
   const {directory, machine} = await fixture(t)
   const location = join(directory, 'state'), manager = new ComponentManager(machine.state!, [BerryVaultComponent.package])
   await manager.select('vault', 0, null)
-  const namespace = await secretNamespace(machine.state!, manager, machine.id, location, true)
-  assert.equal(namespace, address({implementation: 'sealed-secrets-v1', directory: location + '.secrets'}))
+  await machine.state!.set('machine.secrets', 'namespace', 0, 'accepted-custody')
+  const namespace = (await Secrets.open(machine.state!, location)).version
+  assert.equal(namespace, 'accepted-custody')
   const store = new SecretVault('vault', location + '.secrets')
+  t.after(async () => store.close())
   await store.write('absent', {action: 'create', name: 'retained', entry: {value: 'controlled-retained', uses: ['process'], hint: ''}})
-  assert.equal(await secretNamespace(machine.state!, manager, machine.id, location, true), namespace)
+  assert.equal((await Secrets.open(machine.state!, 'another-location')).version, namespace)
   assert.equal((await manager.read('vault')).selection, null)
   const second = await fixture(t), removed = new ComponentManager(second.machine.state!, [BerryVaultComponent.package])
   await removed.select('vault', 0, null)
-  await secretNamespace(second.machine.state!, removed, second.machine.id, location, true)
-  assert.equal((await removed.read('vault')).selection, null, 'First-time migration with retained ciphertext respects the tombstone')
+  const fresh = await Secrets.open(second.machine.state!, location)
+  assert.equal(fresh.version, address({implementation: 'machine-secrets-v1', namespace: location}))
+  assert.equal((await removed.read('vault')).selection, null, 'Namespace initialization respects removal')
   assert.equal((await store.read('retained'))!.value, 'controlled-retained')
   const empty = await fixture(t), emptyManager = new ComponentManager(empty.machine.state!, [BerryVaultComponent.package])
-  await secretNamespace(empty.machine.state!, emptyManager, empty.machine.id, join(empty.directory, 'state'), true)
-  assert.equal((await emptyManager.read('vault')).selection?.package.id, 'vault', 'An existing host retains its previous empty custody capability')
+  await Secrets.open(empty.machine.state!, join(empty.directory, 'state'))
+  assert.equal((await emptyManager.read('vault')).version, 0, 'Namespace initialization cannot select a storage installation')
 })
 
 test('host construction admits an independent storage vendor, resolves a configured consumer and preserves refs after removal', async t => {

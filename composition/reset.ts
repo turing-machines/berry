@@ -41,15 +41,8 @@ export async function retainMachineSetup(state: State, history: History): Promis
   if (initialization.version) entries.set(encode(['machine.configuration', 'components']),
     {namespace: 'machine.configuration', key: 'components', value: initialization.value})
   const source = await state.get('machine.configuration', 'source')
-  if (source.version) {
-    entries.set(encode(['machine.configuration', 'source']), {namespace: 'machine.configuration', key: 'source', value: source.value})
-    // Retain the source's migration boundary too. Without it, an already
-    // reviewed technical entry could be mistaken for a pre-contract agent
-    // after reset. Current package selections are retained by Installations.
-    const migration = await state.get('machine.migrations', 'agent-manifests')
-    if (migration.version) entries.set(encode(['machine.migrations', 'agent-manifests']),
-      {namespace: 'machine.migrations', key: 'agent-manifests', value: migration.value})
-  }
+  if (source.version) entries.set(encode(['machine.configuration', 'source']),
+    {namespace: 'machine.configuration', key: 'source', value: source.value})
   // Read the same configuration owner used at ordinary opening, without binding
   // implementations or starting agents. No reset-only agent list is introduced.
   const installations = await (await Installations.open(history, new Bindings([]), state)).retainConfiguration()

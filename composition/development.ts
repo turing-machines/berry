@@ -311,8 +311,7 @@ export class Development {
   }
 
   // Constructor inputs are immutable content, not another grant selection.
-  // Adoption only retains inputs that reproduce a complete accepted Target.
-  async retain(content: Pick<Machine, 'value' | 'admit' | 'installations'>, adoption?: Development): Promise<void> {
+  async retain(content: Pick<Machine, 'value' | 'admit' | 'installations'>): Promise<void> {
     const memory = new Memory(), roots: ReturnType<typeof reference>[] = []
     const capture = (owner: Development) => {
       const version = memory.put(owner.configuration)
@@ -331,7 +330,6 @@ export class Development {
       let data = await read(target.version)
       if (isObject(data) && hasKeys(data, ['version', 'files']) && typeof data.version === 'string'
         && data.files === this.#files?.version) data = await read(data.version)
-      if (data === undefined && adoption?.bindings.some(binding => address(targetOf(binding)) === key)) data = adoption.configuration
       if (!isObject(data) || !hasKeys(data, ['implementation', 'grants', 'limits', 'defaults'])
         || data.implementation !== 'development-v1' || !Array.isArray(data.grants) || !Array.isArray(data.defaults)
         || data.grants.some(id => typeof id !== 'string' || !this.configuration.grants.includes(id))

@@ -64,18 +64,11 @@ export class Hosting {
   constructor(machine: Machine, clock: Clock, drivers: readonly HostedServiceDriver[], grants?: readonly string[], instanceScope?: InstanceScope,
     selected?: (owner: NonNullable<Service['component']>) => boolean) {
     if (!machine.state) throw new Error('Hosting requires persistent state')
-    const predecessors = drivers.flatMap(driver => {
-      const previous = driver.predecessors ?? []
-      if (previous.length > 16 || previous.some(item => item.name !== driver.name || item.version === driver.version || item.predecessors?.length)
-        || new Set(previous.map(item => item.version)).size !== previous.length) throw new Error('Invalid predecessor service implementations')
-      return previous.map(captureDriver)
-    })
     drivers = drivers.map(captureDriver)
     this.services = new Services(machine.state, drivers, selected)
-    for (const driver of predecessors) this.services.retain(driver)
     const connectName = 'connect_service'
     this.connections = new ServiceConnections(machine, this.services, connectName, clock, grants)
-    for (const driver of [...drivers, ...predecessors]) driver.connect?.(this.connections)
+    for (const driver of drivers) driver.connect?.(this.connections)
     this.schedules = new Schedules(machine, clock)
     const launch = async (definition: ToolDefinition, driver: HostedServiceDriver, input: unknown, call: {id: string; signal: AbortSignal}, previous?: Service) => {
       validateInput(definition, input)
@@ -147,8 +140,7 @@ export class Hosting {
     this.delegated = (ceiling, captured) => {
       ceiling = Object.freeze([...ceiling])
       const binding = connect(ceiling), variants = drivers.map(driver => driver.delegated?.(ceiling) ?? {driver})
-      const historical = predecessors.map(driver => driver.delegated?.(ceiling) ?? {driver})
-      const available = [...variants, ...historical].map(item => item.driver)
+      const available = variants.map(item => item.driver)
       let selected = variants.map(item => item.driver)
       if (isObject(captured) && captured.implementation === 'hosting-v1' && typeof captured.driver === 'string') {
         const original = available.find(driver => driver.version === captured.driver && isObject(captured.definition) && driver.definition?.name === captured.definition.name)
@@ -168,7 +160,7 @@ export class Hosting {
         replacementConfiguration(replacements), ...variants.flatMap(item => 'configuration' in item ? [item.configuration] : []),
         ...selected.flatMap(driver => driver.definition ? [startConfiguration(driver.definition, driver)] : [])],
         bindings: [binding, replace(replacements), ...selected.flatMap(driver => driver.definition ? [start(driver.definition, driver)] : [])],
-        activate: () => {for (const driver of new Set([...selected, ...replacements])) if (!drivers.includes(driver) && !predecessors.includes(driver)) {
+        activate: () => {for (const driver of new Set([...selected, ...replacements])) if (!drivers.includes(driver)) {
           driver.connect?.(this.connections); this.services.retain(driver)
         }}}
     }

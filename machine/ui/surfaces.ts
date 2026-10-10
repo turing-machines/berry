@@ -26,10 +26,8 @@ export type Interaction = Readonly<{
   id: string; source: SurfaceReference; action: string; input: Json; target: string
   permissions: readonly string[]; limits: Limits; executionId?: string
 }>
-type Ledger = Readonly<{publications: readonly Publication[]; interactions: readonly Interaction[]}>
 type Definition = Pick<Publication, 'title' | 'fallback' | 'document' | 'actions' | 'active' | 'instanceId' | 'allowanceRevision'>
-const empty: Ledger = {publications: [], interactions: []}
-const key = 'entries', namespace = 'machine.ui'
+const namespace = 'machine.ui'
 const maximum = {pending: 1024, queued: 32, inputBytes: 65536}
 
 function validatePublication(value: unknown): asserts value is Publication {
@@ -79,36 +77,6 @@ export class Surfaces {
     this.#state = state; this.#clock = clock; this.#dispatch = dispatch
   }
 
-  async #legacy(): Promise<{version: number; ledger: Ledger}> {
-    const saved = await this.#state.get(namespace, key)
-    if (saved.value === null) return {version: saved.version, ledger: empty}
-    const value = saved.value
-    if (!isObject(value) || !hasKeys(value, ['publications', 'interactions']) || !Array.isArray(value.publications)
-      || !Array.isArray(value.interactions) || value.publications.length > 256 || value.interactions.length > 512) throw new Error('Invalid retained UI ledger')
-    const heads = new Map<string, Publication>(), requests = new Set<string>(), ids = new Set<string>()
-    for (const publication of value.publications) {
-      validatePublication(publication)
-      const previous = heads.get(publication.surface)
-      if (publication.revision !== (previous?.revision ?? 0) + 1 || previous && (previous.owner !== publication.owner || previous.instanceId !== publication.instanceId) || requests.has(publication.request)) throw new Error('Invalid retained UI lineage')
-      heads.set(publication.surface, publication); requests.add(publication.request)
-    }
-    for (const item of value.interactions) {
-      const interaction = item as Interaction
-      if (!interaction || !hasKeys(interaction, ['id', 'source', 'action', 'input', 'target', 'permissions', 'limits', ...(interaction.executionId === undefined ? [] : ['executionId'])])
-        || typeof interaction.id !== 'string' || !/^ui:[a-f0-9]{64}$/.test(interaction.id) || ids.has(interaction.id)
-        || interaction.executionId !== undefined && typeof interaction.executionId !== 'string') throw new Error('Invalid retained UI interaction')
-      readSurface(interaction.source)
-      const publication = (value.publications as readonly Publication[]).find(p => p.surface === interaction.source.surface && p.revision === interaction.source.revision)
-      const action = publication?.actions.find(a => a.name === interaction.action)
-      if (!action || action.target !== interaction.target || address(action.permissions) !== address(interaction.permissions)) throw new Error('Invalid retained UI recipient')
-      validateLimits(interaction.limits, 0)
-      if (interaction.limits.calls !== action.limits.calls || interaction.limits.steps !== action.limits.steps || interaction.limits.concurrency !== action.limits.concurrency) throw new Error('Invalid retained UI allowance')
-      validateInput(action.definition, interaction.input)
-      ids.add(interaction.id)
-    }
-    return {version: saved.version, ledger: value as Ledger}
-  }
-
   async #records(prefix: string): Promise<Json[]> {
     const records: Json[] = []
     let after = ''
@@ -121,21 +89,19 @@ export class Surfaces {
   }
 
   async list(): Promise<readonly Publication[]> {
-    const {ledger} = await this.#legacy(), latest = new Map<string, Publication>()
-    for (const publication of ledger.publications) latest.set(publication.surface, publication)
+    const latest: Publication[] = []
     for (const value of await this.#records('head:')) {
       validatePublication(value)
-      latest.set(value.surface, value)
+      latest.push(value)
     }
-    const ordered = await Promise.all([...latest.values()].map(async publication => ({publication,
-      version: (await this.#state.get(namespace, `publication:${publication.surface}:1`)).version,
-      position: ledger.publications.findIndex(item => item.surface === publication.surface)})))
-    return ordered.sort((a, b) => a.version - b.version || a.position - b.position).map(item => item.publication)
+    const ordered = await Promise.all(latest.map(async publication => ({publication,
+      version: (await this.#state.get(namespace, `publication:${publication.surface}:1`)).version})))
+    return ordered.sort((a, b) => a.version - b.version).map(item => item.publication)
   }
 
   async #pendingIndex() {
     const saved = await this.#state.get(namespace, 'pending')
-    if (!saved.version) return {version: 0, ids: (await this.#legacy()).ledger.interactions.filter(item => !item.executionId).map(item => item.id)}
+    if (!saved.version) return {version: 0, ids: []}
     if (!Array.isArray(saved.value) || saved.value.length > maximum.pending || saved.value.some(id => typeof id !== 'string' || !/^ui:[a-f0-9]{64}$/.test(id))
       || new Set(saved.value).size !== saved.value.length) throw new Error('Invalid UI pending index')
     return {version: saved.version, ids: saved.value as readonly string[]}
@@ -154,13 +120,11 @@ export class Surfaces {
   async published(owner: string, requestId: string): Promise<Publication | undefined> {
     const request = address([owner, requestId]), saved = await this.#state.get(namespace, `request:${request}`)
     if (saved.version) return this.resolve(readSurface(saved.value))
-    return (await this.#legacy()).ledger.publications.find(item => item.request === request)
   }
 
   async #interaction(id: string): Promise<Interaction | undefined> {
     const saved = await this.#state.get(namespace, `interaction:${id}`)
     if (saved.version) return this.#validateInteraction(saved.value)
-    return (await this.#legacy()).ledger.interactions.find(item => item.id === id)
   }
 
   async #validateInteraction(value: unknown): Promise<Interaction> {
@@ -188,7 +152,7 @@ export class Surfaces {
       validatePublication(saved.value)
       return {version: saved.version, publication: saved.value}
     }
-    return {version: 0, publication: (await this.#legacy()).ledger.publications.findLast(p => p.surface === surface)}
+    return {version: 0, publication: undefined}
   }
 
   async head(source: SurfaceReference): Promise<Publication> {
@@ -205,9 +169,7 @@ export class Surfaces {
       if (saved.value.surface !== source.surface || saved.value.revision !== source.revision) throw new Error('Invalid retained UI publication location')
       return saved.value
     }
-    const found = (await this.#legacy()).ledger.publications.find(p => p.surface === source.surface && p.revision === source.revision)
-    if (!found) throw new UIRefusal('Unknown published surface revision')
-    return found
+    throw new UIRefusal('Unknown published surface revision')
   }
 
   async publish(owner: string, requestId: string, definition: Definition, previous?: SurfaceReference, signal?: AbortSignal): Promise<Publication> {
@@ -260,7 +222,7 @@ export class Surfaces {
       try { validateInput(action.definition, held) } catch (error) { throw new UIRefusal(error instanceof Error ? error.message : 'Invalid action input') }
       const allowanceRevision = publication.allowanceRevision ?? source.revision
       const key = `uses:${source.surface}:${allowanceRevision}:${actionName}`, count = await this.#state.get(namespace, key)
-      const used = count.version ? count.value : (await this.#legacy()).ledger.interactions.filter(i => i.source.surface === source.surface && i.source.revision === allowanceRevision && i.action === actionName).length
+      const used = count.version ? count.value : 0
       if (!Number.isSafeInteger(used) || Number(used) < 0) throw new Error('Invalid retained UI use count')
       if (Number(used) >= action.uses) throw new UIRefusal('UI action allowance exhausted')
       const pending = await this.#pendingIndex()
@@ -310,8 +272,7 @@ export class Surfaces {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 64 || after && !/^ui:[a-f0-9]{64}$/.test(after)) throw new UIRefusal('Invalid UI interaction page')
     const prefix = `accepted:${source.surface}:${source.revision}:`
     const keys = this.#state.keys(namespace, prefix, after ? prefix + after : '', limit + 1)
-    const legacy = (await this.#legacy()).ledger.interactions.filter(item => item.source.surface === source.surface && item.source.revision === source.revision && item.id > after)
-    const ids = [...new Set([...keys.map(key => key.slice(prefix.length)), ...legacy.map(item => item.id)])].sort().slice(0, limit + 1)
+    const ids = keys.map(key => key.slice(prefix.length))
     const items: Interaction[] = []
     for (const id of ids.slice(0,limit)) {
       const found = await this.#interaction(id)

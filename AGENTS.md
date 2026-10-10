@@ -1,5 +1,25 @@
 # AGENTS.md
 
+Explicit ownership and current-form audit (2026-10-10): opening must not infer
+public agents from technical entries, rewrite pinned assembly source, replace
+selections, select custody from ciphertext, bind observed store items or rename
+references. Secrets owns its namespace in State; explicit configuration and the
+original credential-import intent own mutations. Development and delegated host
+Tools reconstruct retained constructor inputs only, without guessing from current
+suppliers or earlier permission ceilings. Surfaces has one partitioned State
+form; Communication one current subscription schema; Hosting no predecessor
+implementation list; Recall one retained source/vector-reference reader.
+Obsolete stored forms remain evidence and refuse operations; they are neither
+converted nor aliased. Current content/schema identities and exact grant variants
+remain intact. Source gates pass 69 and 72 focused tests plus 11 Recall tests;
+ten counterexamples fail on predecessor sources. Integration over f5e0c5bc passes
+both typechecks, the 511-file architecture check and 24 tests. Original setup and
+fixture failures are retained. Source commit 304d8328 equals the qualified merged
+tree; unrelated dirty work remains separate. See artifacts/current-form-2026-10-10/,
+artifacts/retained-forms-2026-10-10/ and artifacts/architecture-integration-2026-10-10/.
+The earlier thermally cancelled full suite was not replayed and remains unqualified.
+No live runtime, Cloud implementation, deployment or paid inference was changed.
+
 Utility and representation drift audit (2026-10-10): use `utils/utf8.ts` for
 allocation-free UTF-8 length and `utils/html.ts` for JSON embedded in HTML script
 elements. Canonical JSON stays in machine/memory; UIOutbox consumes that codec

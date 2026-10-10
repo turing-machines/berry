@@ -27,7 +27,6 @@ import {SecretVault} from '../components/secrets/vault.ts'
 import {OpenRouterComponent} from '../components/openrouter/component.ts'
 import {SerperComponent} from '../components/web/search-component.ts'
 import {credentialCandidates, importCredentials} from '../composition/credential-import.ts'
-import {secretNamespace, migrateSecretReferences, migrateSecretNames} from '../composition/secret-migrations.ts'
 import {MachinePermissions} from '../machine/permissions.ts'
 
 test('reset keeps configured connections, exact custody, import receipts and narrowed permissions without ambient keys', async t => {
@@ -39,11 +38,9 @@ test('reset keeps configured connections, exact custody, import receipts and nar
   const defaults = packages.map(pkg => ({id: pkg.id, selection: {package: pkg.id, revision: pkg.revision, enabled: true}}))
   const manager = new ComponentManager(state, packages)
   await manager.initialize(defaults)
-  const namespace = await secretNamespace(state, manager, history.machineId, file)
-  const store = new SecretVault('vault', file + '.secrets'), secrets = new Secrets(state, namespace)
+  const secrets = await Secrets.open(state, file), namespace = secrets.version
+  const store = new SecretVault('vault', file + '.secrets')
   secrets.admit('vault', 'Fixture Vault', store)
-  await migrateSecretReferences(state, secrets)
-  await migrateSecretNames(state, manager, secrets)
   await importCredentials(state, manager, secrets, await credentialCandidates(manager,
     {OPENROUTER_API_KEY: 'controlled-router', SERPER_API_KEY: 'controlled-search'}))
   await secrets.rename('OPENROUTER_API_KEY', 'My_model_connection')
@@ -61,10 +58,10 @@ test('reset keeps configured connections, exact custody, import receipts and nar
   const restored = new State(reopened), next = new ComponentManager(restored, packages)
   await next.initialize([...defaults, {id: 'removed-provider', selection: {package: 'openrouter', revision: '2', enabled: true}}])
   assert.deepEqual((await next.list()).map(({id, selection}) => ({id, selection})), selected.map(({id, selection}) => ({id, selection})))
-  assert.equal(await secretNamespace(restored, next, reopened.machineId, file), namespace)
-  const reopenedStore = new SecretVault('vault', file + '.secrets'), custody = new Secrets(restored, namespace)
+  const custody = await Secrets.open(restored, file)
+  assert.equal(custody.version, namespace)
+  const reopenedStore = new SecretVault('vault', file + '.secrets')
   custody.admit('vault', 'Fixture Vault', reopenedStore)
-  await migrateSecretReferences(restored, custody); await migrateSecretNames(restored, next, custody)
   await importCredentials(restored, next, custody, await credentialCandidates(next, {}))
   assert.deepEqual(await custody.consumer(await next.read('openrouter')).use('OPENROUTER_API_KEY', 'model:openrouter'), original)
   assert.equal((await custody.consumer(await next.read('serper')).use('SERPER_API_KEY', 'search:serper')).value, 'controlled-search')

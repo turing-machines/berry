@@ -44,7 +44,7 @@ test('service implementations pin their executable surface for current and retai
   assert.deepEqual(events, ['current', 'prior'])
 })
 
-test('hosted self-delegation preserves the connected current and predecessor owners', async t => {
+test('hosted self-delegation pins its owner without activating a parallel predecessor implementation', async t => {
   const machine = await compose(new MemoryStore(), [], 1)
   const connected: string[] = [], prepared: string[] = []
   const driver = (version: string): HostedServiceDriver => ({name: 'fixture', version, recoverable: false,
@@ -56,18 +56,21 @@ test('hosted self-delegation preserves the connected current and predecessor own
   const previous = driver('prior'), current = {...driver('current'), predecessors: [previous]}
   const hosting = new Hosting(machine, new TestClock(), [current])
   t.after(async () => {await hosting.close(); await machine.close()})
+  assert.deepEqual(connected, ['current'])
   current.prepare = async () => assert.fail('An admitted authoring method cannot be replaced')
   Object.assign(current.definition!, {description: 'Changed schema'})
-  for (const version of ['current', 'prior']) {
-    const captured = version === 'prior' ? {implementation: 'hosting-v1', driver: version, definition: {name: 'start_fixture'}} : undefined
+  const initial = hosting.delegated([]).bindings.find(binding => binding.id === 'start_fixture')!
+  for (const captured of [undefined, {implementation: 'hosting-v1', driver: 'prior', definition: {name: 'start_fixture'}}]) {
     const selected = hosting.delegated([], captured)
     selected.activate!()
     const binding = selected.bindings.find(binding => binding.id === 'start_fixture')!
     assert.ok('tool' in binding)
     assert.equal(binding.tool.definition.description, 'Original schema')
-    const result = await binding.tool.execute({name: 'Worker'}, {id: version, signal: new AbortController().signal})
-    assert.equal(result.isError, false, JSON.stringify(result))
+    assert.equal(binding.version, initial.version, 'Unknown captured drivers do not select another implementation')
   }
-  assert.deepEqual(connected, ['current', 'prior'])
-  assert.deepEqual(prepared, ['current', 'prior'])
+  assert.ok('tool' in initial)
+  const result = await initial.tool.execute({name: 'Worker'}, {id: 'current', signal: new AbortController().signal})
+  assert.equal(result.isError, false, JSON.stringify(result))
+  assert.deepEqual(connected, ['current'])
+  assert.deepEqual(prepared, ['current'])
 })

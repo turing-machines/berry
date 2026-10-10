@@ -106,14 +106,6 @@ export type InstallationReview = UpdateReview & Readonly<{
   permissions: Readonly<{before: readonly string[]; after: readonly string[]}>
 }>
 
-export function readAgentManifestMigration(value: Json): Readonly<{completed: boolean; unnamed: readonly Reference[]; pendingSource?: Reference}> {
-  if (value === null) return {completed: false, unnamed: []}
-  if (!isObject(value) || !hasKeys(value, ['completed', 'unnamed'], ['pendingSource']) || typeof value.completed !== 'boolean'
-    || !Array.isArray(value.unnamed) || value.unnamed.some(item => !isReference(item))
-    || value.pendingSource !== undefined && !isReference(value.pendingSource)) throw new Error('Invalid agent manifest migration record')
-  return immutable(value) as Readonly<{completed: boolean; unnamed: readonly Reference[]; pendingSource?: Reference}>
-}
-
 function readInstallation(value: Json): Installation {
   const data = immutable(value) as Installation
   const strings = (value: unknown): value is readonly string[] => Array.isArray(value)
@@ -250,7 +242,6 @@ export class Installations implements UpdateOwner<InstallationChange, Installati
       }
       this.#bindings.prepare(candidates.retained, true)()
       for (const [root, observed] of observations) this.#installed.set(root, observed)
-      await this.#migrateAgentDeclarations(transaction)
       this.#load = load
       this.#entries = undefined
     })
@@ -298,59 +289,6 @@ export class Installations implements UpdateOwner<InstallationChange, Installati
       reason: 'Installation is selected. Reopen the machine to prepare its configured connections and tools.'}))
   }
 
-  // Upgrade only selections present at the first opening of this contract.
-  // The original content, accepted bindings, grants and executions stay exact;
-  // subsequent builds and selections have no routine-to-agent fallback.
-  async #migrateAgentDeclarations(transaction: Transaction): Promise<void> {
-    let marker = await this.#state.get('machine.migrations', 'agent-manifests')
-    const progress = readAgentManifestMigration(marker.value)
-    if (progress.completed) return
-    const unnamed = [...progress.unnamed]
-    // Selection and retained host-source upgrades can run through different
-    // openings. Capture only a source that predates this migration record;
-    // completing selections must not claim that its owner converted it too.
-    let pendingSource = progress.pendingSource
-    if (!marker.version) {
-      const source = await this.#state.get('machine.configuration', 'source')
-      if (source.version) {
-        if (!isReference(source.value)) throw new Error('Invalid retained machine configuration source')
-        pendingSource = source.value
-      }
-    }
-    const pending = pendingSource === undefined ? {} : {pendingSource}
-    // Validate every deterministic conversion before admitting the first one.
-    const upgrades = [...this.#selections.values()].flatMap(selection => {
-      const previous = selection.preparation && this.#installed.get(selection.preparation)
-      if (!previous || previous.package?.agents || !previous.description?.entry) return []
-      const entry = previous.installation.exports.find(entry => entry.name === previous.description!.entry)!
-      const definition = previous.installation.bindings.find(binding => binding.id === entry.target)!.definition
-      const packaged = readPackage({...previous.package,
-        name: previous.package?.name ?? `local/agent-${address(selection.id).slice(7, 23)}`,
-        version: previous.package?.version ?? '1', implementation: 'package-v1', content: previous.installation.composition,
-        agents: {[entry.name]: {title: definition.title ?? definition.name, description: definition.description, entry: entry.name}}})
-      const packageRoot = address(packaged), installation = readInstallation({...previous.installation, package: reference(packageRoot)} as Json)
-      const preparation = address(installation)
-      return [{selection, previous, packaged, packageRoot, installation, preparation}]
-    })
-    for (const {selection, previous, packaged, packageRoot, installation, preparation} of upgrades) {
-      if (!previous.package && !unnamed.some(item => isReference(item) && item.$ref === packageRoot)) unnamed.push(reference(packageRoot))
-      const accepted = this.#installed.has(preparation)
-      const writes = [
-        ...(!accepted ? [{namespace: 'installations', key: preparation, version: 0, value: reference(preparation)}] : []),
-        {namespace: 'selected.installations', key: selection.id, version: selection.version,
-          value: {content: reference(packageRoot), preparation: reference(preparation)}},
-        {namespace: 'machine.migrations', key: 'agent-manifests', version: marker.version, value: {completed: false, unnamed, ...pending}},
-      ]
-      const results = await this.#state.commitBatch(transaction, writes, [packaged, installation] as Json[])
-      marker = results.at(-1)!
-      const selected = results.at(-2)!
-      this.#installed.set(preparation, {...previous, installation, package: packaged})
-      this.#selections.set(selection.id, immutable({id: selection.id, version: selected.version, root: packageRoot, preparation}))
-    }
-    await this.#state.commit(transaction, 'machine.migrations', 'agent-manifests', marker.version, {completed: true, unnamed, ...pending})
-    this.#selected = undefined
-  }
-
   #selectedPreparation(root: string): Readonly<{root: string; preparation: string}> {
     const prepared = this.#installed.get(root)
     if (!prepared) throw new Error('Unknown accepted preparation')
@@ -394,14 +332,8 @@ export class Installations implements UpdateOwner<InstallationChange, Installati
     } else if (target.root !== null && !('preparation' in target)) this.#refuseRunnableContent(packaged)
     if (target.root !== null && current?.root) {
       const previous = await this.#package(current.root)
-      if (previous && packaged?.name !== previous.name) {
-        const migration = await this.#state.get('machine.migrations', 'agent-manifests')
-        const unnamed = readAgentManifestMigration(migration.value).unnamed.some(root => root.$ref === current.root)
-        // A historical unnamed installation can adopt its first distribution
-        // identity explicitly. The exact retained migration witness limits this
-        // exception; selecting a named release restores ordinary name checking.
-        if (!packaged || !unnamed) throw new Error('An installed package update must retain its distribution name; use a separate selection for another package')
-      }
+      if (previous && packaged?.name !== previous.name)
+        throw new Error('An installed package update must retain its distribution name; use a separate selection for another package')
     }
     return {...target, ...(permissions === undefined ? {} : {permissions}), ...(selected ? {connections: selected} : {})}
   }

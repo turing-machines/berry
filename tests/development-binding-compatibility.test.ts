@@ -45,13 +45,18 @@ test('exact Targets coexist without changing current lookup or falling back to a
   assert.deepEqual(bindings.implementations.map(targetOf), [targetOf(current)])
 })
 
-test('pre-capture developers retain exact delegation through adoption, supplier activation, loss and revocation', async t => {
+for (const captured of [false, true]) test(captured
+  ? 'captured developers retain exact delegation through supplier activation, loss and revocation'
+  : 'missing constructor inputs cannot be inferred from current supplier availability', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-binding-upgrade-'))
   t.after(() => rm(directory, {recursive: true, force: true}))
   const store = join(directory, 'machine.sqlite'), ceiling = ['base.read', 'future.read', ...developmentNames]
   const base = tool('base.read'), future = tool('future.read')
-  let machine = await compose(store, machine => [base,
-    ...new Development(developmentAccess(machine), ['base.read'], allowance, new SystemClock()).bindings], 2,
+  let machine = await compose(store, async machine => {
+    const owner = new Development(developmentAccess(machine), ['base.read'], allowance, new SystemClock())
+    if (captured) await owner.retain(machine)
+    return [base, ...owner.bindings]
+  }, 2,
   {load: compositionLoader(catalog, ceiling, runtime)})
   t.after(() => machine.close())
   await new MachinePermissions(machine.state!).initialize(ceiling)
@@ -61,7 +66,7 @@ test('pre-capture developers retain exact delegation through adoption, supplier 
   assert.equal((await machine.run(id)).status, 'completed')
   const before = machine.inspect(id), preparation = machine.installations.find(item => item.root === original)!.installation
   const oldTarget = preparation.bindings.find(target => target.id === 'prepare_agent')!
-  await assert.rejects(machine.value(oldTarget.version), /Unknown value/, 'The original implementation did not retain constructor inputs')
+  if (!captured) await assert.rejects(machine.value(oldTarget.version), /Unknown value/)
   await machine.close()
 
   const file = join(directory, 'assembly.yaml')
@@ -78,6 +83,13 @@ test('pre-capture developers retain exact delegation through adoption, supplier 
     machine = (await openAssembly(store, bytes, host, {}, async () => {throw Error('No network in this witness')}, runtime)).machine
   }
   await open()
+  if (!captured) {
+    assert.equal(machine.installations.find(item => item.root === original)!.available, false)
+    await assert.rejects(machine.value(oldTarget.version), /Unknown value/, 'Opening cannot manufacture missing captured inputs')
+    assert.deepEqual(machine.inspect(id), before)
+    assert.deepEqual(machine.installations.find(item => item.root === original)!.installation, preparation)
+    return
+  }
   assert.ok(machine.installations.find(item => item.root === original)!.available)
   assert.deepEqual(await machine.value(oldTarget.version), {
     implementation: 'development-v1', grants: ['base.read'], limits: allowance, defaults: ['base.read'],

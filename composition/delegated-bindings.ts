@@ -10,7 +10,7 @@ export type DelegatedBindings = Readonly<{configurations: readonly Json[]; bindi
 // Reconstruct immutable constructor inputs over an owner's existing lifecycle.
 // Installations still verifies the whole preparation before publishing Targets.
 export async function retainDelegatedBindings(machine: Machine, grants: readonly string[],
-  create: (grants: readonly string[], captured?: Json) => DelegatedBindings, predecessors: () => AsyncIterable<readonly string[]>,
+  create: (grants: readonly string[], captured?: Json) => DelegatedBindings,
   readGrants: (value: Json) => Promise<unknown> = async value => isObject(value) ? value.grants : undefined) {
   const current = create(grants), names = new Set(current.bindings.map(binding => binding.id))
   const expected = new Map(machine.installations.flatMap(item => item.installation.bindings)
@@ -40,12 +40,6 @@ export async function retainDelegatedBindings(machine: Machine, grants: readonly
     if (captured !== undefined) accept(create(grants, captured))
     const held = captured === undefined ? undefined : await readGrants(captured)
     if (allowed(held)) accept(create(held, captured))
-  }
-  // Before constructor capture, only actual saved ceilings are candidates.
-  // A candidate must reproduce every field of the original Target, not its name.
-  if (expected.size) for await (const previous of predecessors()) {
-    if (allowed(previous)) accept(create(previous))
-    if (!expected.size) break
   }
   await machine.admit(exportBundle(memory, memory.put([...captures].map(reference))))
   return retained
