@@ -46,7 +46,7 @@ export default async function run(session: DesktopSession) {
     ['files', {package: 'files', revision: '1', enabled: true}],
     ['gemini-media', {package: 'gemini-media', revision: components.packages.find(item => item.id === 'gemini-media')!.revision, enabled: true, configuration: {secret: 'reset-evaluation'}}],
     ['ffmpeg', {package: 'ffmpeg', revision: components.packages.find(item => item.id === 'ffmpeg')!.revision, enabled: true, dependencies: {computer: 'computer'}, configuration: {ffmpeg: process.execPath, ffprobe: process.execPath}}],
-  ] as const) await api.resource('components', signal, {id, version: 0, selection})
+  ] as const) await api.resource('components', signal, {id, version: components.selections.find(item => item.id === id)?.version ?? 0, selection})
   // Model connections appear after the credential-owning provider is opened.
   // Package declarations alone do not supply callable media resources.
   await session.close(); await session.launch(undefined, {credentials: false}); await session.attachLocal()
