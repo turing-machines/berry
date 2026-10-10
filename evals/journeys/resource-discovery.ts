@@ -39,7 +39,7 @@ export default async function run(session: DesktopSession) {
     const records = await session.wait(() => session.historyRecords(instance.id), rows => rows.filter(row => row.direction === 'output').length > count)
     const outputs = records.filter(row => row.direction === 'output').map(row => row.content as {type?: string; response?: {content: string}})
     const text = outputs.findLast(row => row.type === 'response.completed')?.response?.content
-    assert.ok(text?.startsWith('Observed resources: '))
+    assert.ok(text && text.startsWith('Observed resources: '))
     const result = JSON.parse(text.slice('Observed resources: '.length))
     const row = result.components.values['$.machine.software.components'].items[0]
     const connection = row.details[0].value.connections.find((item: {id: string}) => item.id === 'resource')
