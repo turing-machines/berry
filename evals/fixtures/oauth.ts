@@ -4,7 +4,7 @@ import {createHash, randomUUID} from 'node:crypto'
 
 /** Controlled upstream only. Machine custody, configuration, HTTP callbacks
  * and the packaged client remain real subjects of the journey. */
-export async function oauthFixture() {
+export async function oauthFixture(redirectOrigin?: string) {
   const codes = new Map<string, URL>(), tokens: string[] = [], browsers: string[] = []
   let exchanges = 0, registrations = 0, browserReady = false
   const server = createServer(async (request, response) => {
@@ -25,7 +25,8 @@ export async function oauthFixture() {
         assert.equal(url.searchParams.get('resource'), origin + '/mcp')
         assert.equal(url.searchParams.get('code_challenge_method'), 'S256')
         const code = randomUUID(), redirect = new URL(url.searchParams.get('redirect_uri')!)
-        assert.equal(redirect.hostname, '127.0.0.1')
+        if (redirectOrigin) assert.equal(redirect.origin, redirectOrigin)
+        else assert.equal(redirect.hostname, '127.0.0.1')
         codes.set(code, url); redirect.searchParams.set('code', code)
         redirect.searchParams.set('state', url.searchParams.get('state')!); redirect.searchParams.set('iss', origin)
         response.writeHead(302, {location: redirect.href}).end(); return
