@@ -21,6 +21,7 @@ export class ACPConnection {
   #connection: ClientConnection | undefined
   initialized?: InitializeResponse
   metadata: SessionMetadata = {}
+  commands?: Json
   native?: string
   mcp?: ACPToolBridge
   processes: string[] = []

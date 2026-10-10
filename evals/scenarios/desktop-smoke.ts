@@ -14,9 +14,10 @@ import {Secrets} from '../../machine/secrets.ts'
 import {MachinePermissions} from '../../machine/permissions.ts'
 import {address} from '../../machine/memory/value.ts'
 import assert from 'node:assert/strict'
+import {unexpectedConversationDiagnostics} from './desktop.ts'
 
 export default scenario({
-  id: 'desktop-isolation', version: '3', boundary: 'desktop', modelMode: 'controlled', timeoutMs: 180000, evidenceBytes: 134217728,
+  id: 'desktop-isolation', version: '4', boundary: 'desktop', modelMode: 'controlled', timeoutMs: 180000, evidenceBytes: 134217728,
   description: 'Actual Windows Electron, an isolated native machine, user message, independent window and retained owner evidence.',
   async run(context) {
     const desktop = await DesktopDriver.open(context)
@@ -43,18 +44,22 @@ export default scenario({
     await desktop.run('evals/journeys/smoke.ts', context.input, {url: await host.listen(), token})
     await context.evidence.json('provider-requests', {count: fixture.requests.length})
   },
-  graders: [trajectoryGrader('desktop/history.bundle'), {id: 'desktop-path', version: '2', required: true, async assess(evidence) {
+  graders: [trajectoryGrader('desktop/history.bundle'), {id: 'desktop-path', version: '3', required: true, async assess(evidence) {
     const result = await evidence.json<{answer: string; instances: number; isolatedDraft: boolean; httpDownload: string}>('desktop/result')
     const requests = await evidence.json<{count: number}>('provider-requests')
-    const diagnostics = await evidence.json<{type: string; url?: string; error?: string}[]>('desktop/diagnostics')
+    const diagnostics = await evidence.json<{type: string; at?: number; url?: string; method?: string; error?: string}[]>('desktop/diagnostics')
+    const transitions = evidence.index.entries.filter(entry => /^desktop\/disconnect\/\d+$/.test(entry.name)).map(entry => entry.name)
+    const disconnects = await Promise.all(transitions.map(async name => ({...await evidence.json<{at: number; machineUrl: string}>(name),
+      end: (await evidence.json<{at: number}>(name.replace('/disconnect/', '/disconnected/'))).at, kind: 'disconnect' as const})))
+    const remaining = unexpectedConversationDiagnostics(diagnostics, disconnects)
     // This fixture performs exactly one navigation converted into a download.
     // Preserve its Chromium cancellation; require the complete downloaded bytes.
-    const expected = diagnostics.length <= 1 && diagnostics.every(item => item.type === 'requestfailed'
+    const expected = remaining.length <= 1 && remaining.every(item => item.type === 'requestfailed'
       && item.url === result.httpDownload && item.error === 'net::ERR_ABORTED')
     const http = await evidence.bytes('desktop/downloads/HTTP.txt'), blob = await evidence.bytes('desktop/downloads/Blob.txt')
     return {status: result.answer === 'assistant: READY' && result.instances === 1 && result.isolatedDraft && requests.count === 1
       && expected && new TextDecoder().decode(http) === 'HTTP download' && new TextDecoder().decode(blob) === 'Blob download' ? 'pass' : 'fail',
-      explanation: 'One explicit user delivery, one provider call, retained instance across two windows and complete HTTP/blob exports; only the verified download navigation may be cancelled.',
-      evidence: ['desktop/result', 'provider-requests', 'desktop/diagnostics', 'desktop/history.bundle', 'desktop/downloads/HTTP.txt', 'desktop/downloads/Blob.txt']}
+      explanation: 'One explicit user delivery, one provider call, retained instance across two windows and complete HTTP/blob exports. Cancelled GETs require the exact original machine and recorded disconnect interval; the verified download navigation may also be cancelled.',
+      evidence: ['desktop/result', 'provider-requests', 'desktop/diagnostics', 'desktop/history.bundle', 'desktop/downloads/HTTP.txt', 'desktop/downloads/Blob.txt', ...transitions.flatMap(name => [name, name.replace('/disconnect/', '/disconnected/')])]}
   }}],
 })

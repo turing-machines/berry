@@ -231,6 +231,10 @@ for await (const line of createInterface({input: process.stdin})) {
         update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'chunk-'+index+';'}}}})).join('\n')+'\n')
       result(prompt,{stopReason:'end_turn'})
     } else if (text === 'overflow') update('x'.repeat(300000))
+    else if (text === 'commands-empty') {
+      report({sessionUpdate: 'available_commands_update', availableCommands: []});
+      update('Commands cleared'); result(prompt, {stopReason: 'end_turn'})
+    }
     else if (text === 'hanging') update('Waiting for cancel')
     else if (text === 'rich') {
       update('Before work.');

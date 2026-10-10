@@ -1119,3 +1119,23 @@ for (const contract of ['text predecessor', 'session predecessor', 'interactive'
   const inputs = new Set((await machine.read(id, 0, 100)).records.filter(record => record.direction === 'input').map(record => record.id))
   assert.ok((await replies()).every(record => !inputs.has((record.content as {response: {id: string}}).response.id)), 'Answers and user inputs must not share timeline keys')
 })
+
+test('retained ACP connections project commands on each admitted use and keep explicit empty replacements', linux, async t => {
+  const f = await fixture(t), binding = f.resource.delegatedBinding, signal = new AbortController().signal
+  assert.ok('tool' in binding)
+  let session: string | undefined
+  for (const [index, content] of ['First', 'Second', 'commands-empty', 'Third'].entries()) {
+    const channel = port(signal)
+    const result = await binding.tool.execute({operation: 'prompt', content, tools: [], ...(session ? {session} : {})},
+      {id: 'commands-' + index, signal, port: channel.io})
+    assert.equal(result.isError, false)
+    session = (result.content as {session: string}).session
+    const lists = channel.events.map(event => event.content as {native?: {update?: {sessionUpdate: string; availableCommands?: {name: string}[]}}})
+      .filter(event => event.native?.update?.sessionUpdate === 'available_commands_update')
+    assert.ok(lists.length, 'A reused connection must still describe its command list')
+    assert.deepEqual(lists.at(-1)!.native!.update!.availableCommands!.map(command => command.name),
+      index < 2 ? ['review', ...Array.from({length: 10}, (_, i) => 'extra-' + i)] : [])
+  }
+  assert.equal((await f.trace()).filter(event => event.type === 'process').length, 1, 'Command projection must not reopen the native process')
+  assert.equal((await f.trace()).filter(event => event.type === 'prompt').length, 4, 'Command projection must not issue another prompt')
+})

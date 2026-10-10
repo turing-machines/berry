@@ -378,6 +378,7 @@ export class ACPResource extends Resource {
               if (metadata.modes) metadata = {...metadata, modes: {...metadata.modes, currentModeId: params.update.currentModeId}}
             }
             await emit({type: 'acp.update', phase: updatePhase, native: immutable(params) as Json})
+            if (params.update.sessionUpdate === 'available_commands_update') app.commands = immutable(params) as Json
             if (updatePhase === 'turn' && params.update.sessionUpdate === 'agent_message_chunk' && params.update.content.type === 'text') {
               answer += params.update.content.text
               if (Buffer.byteLength(answer) > 1048576) stop('reply allowance exceeded')
@@ -458,6 +459,10 @@ export class ACPResource extends Resource {
           .onRequest('terminal/kill',({params,signal:requestSignal})=>terminals!.kill(params.sessionId,params.terminalId,AbortSignal.any([signal,requestSignal])))
           .onRequest('terminal/release',({params,signal:requestSignal})=>terminals!.release(params.sessionId,params.terminalId,AbortSignal.any([signal,requestSignal])))
       }
+      // Native command advertisements belong to this connection, like session
+      // settings. A new admitted use projects the last observed list without
+      // asking the native agent to repeat it or replaying earlier answer text.
+      if (app.commands) await emit({type:'acp.update', phase:'idle', native:app.commands})
       app.activate()
       connection = app.connect()
       for (const observation of idle) {
@@ -466,6 +471,7 @@ export class ACPResource extends Resource {
         if (update?.sessionUpdate === 'current_mode_update' && metadata.modes)
           metadata = {...metadata, modes: {...metadata.modes, currentModeId: update.currentModeId}}
         await emit({type:'acp.update', phase:'idle', native:(observation as {native:Json}).native})
+        if (update?.sessionUpdate === 'available_commands_update') app.commands = (observation as {native:Json}).native
       }
       if (signal.aborted) {stop('opening cancelled'); signal.throwIfAborted()}
       operation = 'initialize protocol'

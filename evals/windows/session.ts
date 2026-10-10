@@ -176,6 +176,7 @@ export class DesktopSession {
     page.on('response', response => {if (response.status() >= 400) add({type: 'http', at: Date.now(), url: response.url(), status: response.status()})})
   }
   async connectRemote(connection: {url: string; token: string; sameHost?: boolean}) {
+    let disconnect: {at: number; machineUrl: string} | undefined
     await this.page.getByTestId('account-gate').or(this.page.getByRole('button', {name: 'Home', exact: true})).or(this.page.getByRole('button', {name: 'Connect to a remote machine', exact: true})).first().waitFor()
     if (await this.page.getByTestId('account-gate').isVisible()) {
       await this.attachLocal()
@@ -185,11 +186,15 @@ export class DesktopSession {
       await this.page.getByRole('button', {name: 'Settings', exact: true}).click()
       await this.page.getByRole('button', {name: 'General', exact: true}).click()
       await this.page.getByRole('button', {name: 'Advanced settings', exact: true}).click()
+      disconnect = {at: Date.now(), machineUrl: this.#api?.url
+        ?? JSON.parse(await readFile(join(this.profile, 'machine/connection.json'), 'utf8')).url}
+      await this.evidence.json(`disconnect/${this.#launches}`, disconnect)
       await this.page.getByRole('button', {name: 'Disconnect', exact: true}).click()
     }
     const remote = this.page.getByRole('button', {name: 'Connect to a remote machine', exact: true})
     const address = this.page.getByRole('textbox', {name: 'Machine address', exact: true})
     await this.expect(remote.or(address)).toBeVisible()
+    if (disconnect) await this.evidence.json(`disconnected/${this.#launches}`, {...disconnect, at: Date.now()})
     if (await remote.isVisible()) await remote.click()
     await this.page.getByRole('textbox', {name: 'Machine address', exact: true}).fill(connection.url)
     await this.page.getByRole('textbox', {name: 'Access token', exact: true}).fill(connection.token)
