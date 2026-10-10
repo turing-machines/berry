@@ -260,6 +260,7 @@ class OwnedProcess implements ProcessHandle {
   #offset = 0
   #pages: OwnerJournal['pages'] = []
   #unavailable: string | undefined
+  #stopping: Promise<void> | undefined
   constructor(directory: string, identity: OwnerIdentity, clock: Clock) {
     this.#directory = directory; this.#identity = identity
     this.ready = this.#refresh()
@@ -330,9 +331,14 @@ class OwnedProcess implements ProcessHandle {
     await this.#request({action: 'write', chars, end}, signal)
   }
   async resize(cols: number, rows: number) {await this.#request({action: 'resize', cols, rows})}
-  async stop() {
-    if (this.#unavailable) throw new OwnerUnavailable(this.#unavailable)
-    if (!this.#finished) {await this.#request({action: 'stop'}); await this.#refresh()}
-    if (this.#cleanupFailure) throw this.#cleanupFailure
+  stop(): Promise<void> {
+    return this.#stopping ??= (async () => {
+      if (this.#unavailable) throw new OwnerUnavailable(this.#unavailable)
+      // Cleanup has the host operation's allowance, not a status read's three
+      // seconds. Reserve time for the final observation inside its 35s bound.
+      // A lost receipt stays uncertain; concurrent callers share this one use.
+      if (!this.#finished) {await this.#request({action: 'stop'}, AbortSignal.timeout(30000)); await this.#refresh()}
+      if (this.#cleanupFailure) throw this.#cleanupFailure
+    })()
   }
 }

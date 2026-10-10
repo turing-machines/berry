@@ -27,21 +27,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with: {persist-credentials: false}
-      - name: Read the selected public Cloud client revision
-        id: cloud
-        shell: bash
-        run: |
-          revision=$(git rev-parse HEAD:cloud)
-          [[ "$revision" =~ ^[a-f0-9]{40}$ ]]
-          echo "revision=$revision" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          repository: turing-machines/berry-cloud
-          ref: ${{ steps.cloud.outputs.revision }}
-          token: ${{ secrets.CLOUD_DISPATCH_TOKEN }}
-          persist-credentials: false
-          path: cloud
-          sparse-checkout: client
+      # The public Cloud client is the integrity-pinned vendor archive in
+      # package-lock.json. Verification needs no private server checkout.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 24.21.0
@@ -91,21 +78,8 @@ jobs:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with: {persist-credentials: false}
-      - name: Read the selected public Cloud client revision
-        id: cloud
-        shell: bash
-        run: |
-          revision=$(git rev-parse HEAD:cloud)
-          [[ "$revision" =~ ^[a-f0-9]{40}$ ]]
-          echo "revision=$revision" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          repository: turing-machines/berry-cloud
-          ref: ${{ steps.cloud.outputs.revision }}
-          token: ${{ secrets.CLOUD_DISPATCH_TOKEN }}
-          persist-credentials: false
-          path: cloud
-          sparse-checkout: client
+      # The public Cloud client is the integrity-pinned vendor archive in
+      # package-lock.json. Verification needs no private server checkout.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 24.21.0

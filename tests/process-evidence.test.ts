@@ -2,6 +2,8 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import fs, {mkdtemp, mkdir, writeFile, readFile, rm, symlink, readdir, unlink, rename} from 'node:fs/promises'
 import {syncBuiltinESMExports} from 'node:module'
+import {createServer} from 'node:http'
+import {setTimeout as delay} from 'node:timers/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {ProcessOwners, ownerRead, type OwnerIdentity} from '../components/computer/owner.ts'
@@ -17,6 +19,45 @@ const token='a'.repeat(64),version='accepted-version'
 const identity=(cwd:string)=>({token,version,context:{cwd,deadline:1000}})
 const observation={stdout:'retained output',stderr:'',cursor:1,more:false,state:'exited',exitCode:0,signal:null,timedOut:false,truncated:false}
 const journal=()=>({token,version,finished:true,offset:0,pages:[{after:0,value:observation}],observation})
+
+test('process stop allows the original bounded cleanup to finish beyond the observation timeout', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'berry-owner-slow-stop-'))
+  const directory = join(root, address('original').slice(7))
+  await mkdir(directory, {mode: 0o700})
+  let finished = false, stops = 0
+  const server = createServer((request, response) => {void (async () => {
+    assert.equal(request.headers.authorization, 'Bearer ' + token)
+    const input = JSON.parse(Buffer.concat(await Array.fromAsync(request)).toString())
+    response.setHeader('x-berry-owner', token)
+    if (input.action === 'stop') {
+      stops++
+      await delay(3200) // Valid cleanup can exceed a status observation's three seconds.
+      finished = true
+      response.end(JSON.stringify({value: {stopped: true}}))
+    } else {
+      assert.equal(input.action, 'status')
+      response.end(JSON.stringify({value: {...journal(), finished,
+        observation: {...observation, state: finished ? 'exited' : 'running'}}}))
+    }
+  })().catch(error => {response.writeHead(500); response.end(JSON.stringify({error: String(error)}))})})
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(async () => {
+    server.closeAllConnections()
+    await new Promise<void>(resolve => server.close(() => resolve()))
+    await rm(root, {recursive: true, force: true})
+  })
+  await writeFile(join(directory, 'owner.json'), JSON.stringify({...identity(root), port: (server.address() as {port: number}).port}))
+  const owners = new ProcessOwners(root, {version, component: 'computer', directory: root, environment: {}}, new SystemClock())
+  const handle = await owners.attach('original')
+  const stopping = handle.stop()
+  assert.equal(handle.stop(), stopping, 'Concurrent cleanup shares its original acknowledgement')
+  await stopping
+  await handle.done
+  assert.equal(stops, 1, 'Cleanup is dispatched once; waiting never repeats the original command')
+  assert.equal(handle.finished, true)
+  assert.equal(handle.cleanupFailure, undefined)
+  assert.equal((await handle.read()).state, 'exited')
+})
 
 test('process evidence reads an atomically published regular file after metadata inspection', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-owner-race-'))
