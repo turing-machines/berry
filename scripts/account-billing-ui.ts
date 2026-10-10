@@ -12,6 +12,7 @@ import {ComponentAccess} from '../composition/component-access.ts'
 import {SecretVault} from '../components/secrets/vault.ts'
 import {Secrets} from '../machine/secrets.ts'
 import {readAccount} from '../server/account.ts'
+import {isObject} from '../machine/memory/value.ts'
 
 // Explicit real sandbox acceptance. No user profile, default dev instance or staging.
 await guardWorkload()
@@ -81,7 +82,7 @@ try {
     const view = readAccount(await account.read(AbortSignal.timeout(10000)))
     for (const purchase of view.billing?.purchases ?? []) if (purchase.phase === 'open') {
       const payment = await account.send({action: 'payment', id: purchase.id}, AbortSignal.timeout(20000))
-      assert.ok(payment && typeof payment === 'object' && !Array.isArray(payment) && typeof payment.clientSecret === 'string', 'Retain an uncertain purchase for inspection')
+      assert.ok(isObject(payment) && typeof payment.clientSecret === 'string', 'Retain an uncertain purchase for inspection')
       const session = await stripe(`checkout/sessions/${payment.clientSecret.split('_secret_')[0]}`)
       assert.equal(session.client_reference_id, purchase.id); assert.equal(session.metadata.berry_checkout, purchase.id)
       if (session.status === 'open') await stripe(`checkout/sessions/${session.id}/expire`, 'POST', {})
