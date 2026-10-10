@@ -89,7 +89,7 @@ export default async function run(session: DesktopSession) {
     // catalog/billing refresh settles. Observe that refresh; do not issue one
     // from the fixture or mistake its intermediate phase for a lost login.
     const held = await connectedAccount(), prior = account
-    for (const key of ['accountId', 'enrollmentId', 'revision', 'phase']) assert.deepEqual(held[key], prior[key])
+    for (const key of ['accountId', 'enrollmentId', 'revision', 'phase'] as const) assert.deepEqual(held[key], prior[key])
     const retained = await session.api.resource('components', signal) as ComponentSnapshot
     assert.deepEqual(retained.selections.map(({id, selection}) => ({id, selection})), configuration.selections.map(({id, selection}) => ({id, selection})))
     assert.deepEqual(retained.permissions.selected.permissions, configuration.permissions.selected.permissions)
