@@ -5,19 +5,20 @@ import {cp, mkdir, readFile, writeFile} from 'node:fs/promises'
 import {resolve, join} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
 import {guardWorkload} from './workload.ts'
-import {instanceUIFixture} from '../tests/fixtures/instance-ui.ts'
-import {Host} from '../composition/host.ts'
-import {CloudAccount} from '../composition/cloud-account.ts'
-import {ComponentAccess} from '../composition/component-access.ts'
-import {SecretVault} from '../components/secrets/vault.ts'
-import {Secrets} from '../machine/secrets.ts'
-import {readAccount} from '../server/account.ts'
-import {isObject} from '../utils/object.ts'
 
 // Explicit real sandbox acceptance. No user profile, default dev instance or staging.
 await guardWorkload()
 assert.ok(process.env.STRIPE_SECRET_KEY?.startsWith('sk_test_') && process.env.STRIPE_PUBLISHABLE_KEY?.startsWith('pk_test_'))
 assert.equal(spawnSync('npm', ['run', 'client:build'], {stdio: 'inherit', timeout: 600000}).status, 0, 'Build the exact shared application before its journey')
+// Runtime imports consume the generated UI catalog, which a fresh checkout lacks.
+const {instanceUIFixture} = await import('../tests/fixtures/instance-ui.ts')
+const {Host} = await import('../composition/host.ts')
+const {CloudAccount} = await import('../composition/cloud-account.ts')
+const {ComponentAccess} = await import('../composition/component-access.ts')
+const {SecretVault} = await import('../components/secrets/vault.ts')
+const {Secrets} = await import('../machine/secrets.ts')
+const {readAccount} = await import('../server/account.ts')
+const {isObject} = await import('../utils/object.ts')
 const source = resolve(process.env.BERRY_ACCOUNT_TEST_CLOUD ?? 'cloud'), run = randomUUID(), instance = `billing-${run.slice(0, 12)}`
 const directory = resolve('artifacts/subscription-lifecycle', run), port = '8794', origin = `http://127.0.0.1:${port}`
 await mkdir(directory, {recursive: true, mode: 0o700})
