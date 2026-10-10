@@ -30,16 +30,16 @@ for await (const line of input) {
   else {process.stdout.write(JSON.stringify({jsonrpc: '2.0', id: message.id, error: {code: -32601, message: 'Unknown method'}}) + '\\n'); continue;}
   process.stdout.write(JSON.stringify({jsonrpc: '2.0', id: message.id, result}) + '\\n');
 }`
-const entry = `import {Component, MCPConnections} from './berry-sdk.mjs';
+const entry = `import {Component, MCPConnections, computerResource} from './berry-sdk.mjs';
 import {fileURLToPath} from 'node:url';
 export default class Solution extends Component {
   constructor(host, record, dependencies) {
     super(record.id, [...dependencies.values()]); this.host = host;
-    this.computer = dependencies.get('computer').resource;
+    this.computer = dependencies.get('computer');
   }
-  start() {
+  start(context) {
     this.client = new MCPConnections({component: this.id}, {servers: [{id: 'helper', transport: 'stdio', command: process.execPath,
-      args: [fileURLToPath(new URL('./server.mjs', import.meta.url))], tools: ['process']}]}, this.computer, this.host.secrets, fetch, this.host.access);
+      args: [fileURLToPath(new URL('./server.mjs', import.meta.url))], tools: ['process']}]}, computerResource(context, this.computer), this.host.secrets, fetch, this.host.access);
     const operation = this.client.tool;
     return {bindings: [{id: 'solution.run', version: 'solution-operation', tool: {
       definition: {name: 'solution.run', description: 'Invoke the packaged solution helper', input: {type: 'object', properties: {value: {type: 'string'}}, required: ['value'], additionalProperties: false}},

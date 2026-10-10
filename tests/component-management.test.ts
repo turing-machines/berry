@@ -156,7 +156,13 @@ test('sandbox is an independently selected dependency and host isolation cannot 
   const sandbox = await manager.read('docker-sandbox')
   await manager.select('docker-sandbox', sandbox.version, null)
   assert.equal((await manager.plan()).get('computer')?.available, false)
-  assert.throws(() => new LocalComputerComponent({clock: new SystemClock(), environment: {}, sandbox: configuration}, {id: 'computer', version: 1, selection: {package: LocalComputerComponent.package, enabled: true, dependencies: {}, configuration: {}}}), /must retain the sandbox/)
+  const computer = new LocalComputerComponent({clock: new SystemClock(), environment: {}, sandbox: configuration},
+    {id: 'computer', version: 1, selection: {package: LocalComputerComponent.package, enabled: true, dependencies: {}, configuration: {}}})
+  const scope = new ComponentScope([computer])
+  t.after(() => scope.close())
+  assert.throws(() => scope.get(computer), /unavailable/)
+  await assert.rejects(scope.activate(computer), /must retain the sandbox/)
+  assert.throws(() => scope.get(computer), /unavailable/, 'A refused activation cannot publish an unsandboxed process resource')
 })
 
 test('HTTP-only MCP activates without Computer while a process transport refuses the missing executor', async t => {

@@ -30,6 +30,7 @@ import {packageBundle} from '../machine/package.ts'
 import {buildComposition} from '../native/build.ts'
 import {SecretVault} from './fixtures/secrets.ts'
 import type {ComponentSnapshot} from '../machine/components.ts'
+import type {SecretsSnapshot} from '../machine/secrets.ts'
 import {TestComponent} from './fixtures/component.ts'
 import type {ComponentContribution} from '../components/contracts.ts'
 import type {ComponentProfile} from '../components/profile.ts'
@@ -309,8 +310,19 @@ test('a packaged transcription owner supplies code and offered Tools through one
   const select = async (version: number, pkg: {id: string; revision: string}) => admin().send({id: 'speech', version,
     selection: {package: pkg.id, revision: pkg.revision, enabled: true, configuration: {connections: {server: {url, secret: 'MODEL'}}}}}, call('select').signal)
   await select(0, await release('one')); await reopen()
+  const unavailable = (await admin().read(call('inspect').signal) as ComponentSnapshot).activation.bindings.find(item => item.id === 'speech')!
+  assert.equal(unavailable.status, 'failed')
+  assert.match(unavailable.reason!, /Secret MODEL is unavailable/)
+  assert.equal(owner.host.admittedModels(owner.machine).filter(resource => resource instanceof TranscriptionResource).length, 0)
+  assert.equal(requests, 0, 'Stored ciphertext alone cannot authorize model dispatch')
+  const secrets = owner.host.channels(owner.machine).find(channel => channel.name === 'secrets')!
+  const observed = await secrets.read(call('inspect').signal) as SecretsSnapshot
+  assert.deepEqual(observed.entries, [])
+  const store = observed.stores.find(item => item.id === 'vault')!
+  await secrets.send({action: 'bind', name: 'MODEL', store: store.id, identity: store.identity, item: 'MODEL', revision: store.revision}, call('bind').signal)
+  await reopen()
   const resources = owner.host.admittedModels(owner.machine).filter(resource => resource instanceof TranscriptionResource)
-  assert.equal(resources.length, 1)
+  assert.equal(resources.length, 1, JSON.stringify(await admin().read(call('inspect').signal)))
   const resource = resources[0]!, original = modelBindingVersion(resource)
   assert.equal(owner.assembly.catalog.resolve({provider: 'speech', id: 'speech'}, {operation: 'transcription'}).resource, resource)
   assert.equal(owner.machine.targets.filter(target => target.id === 'speech.transcribe').length, 1)

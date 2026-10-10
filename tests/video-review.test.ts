@@ -15,9 +15,44 @@ import {isObject} from '../utils/object.ts'
 import {retainFile, fileLimits} from '../machine/files.ts'
 import {buildComposition} from '../native/build.ts'
 import {Site} from '../server/site.ts'
-const videoToolsPackage = () => readFile(new URL('./fixtures/video-tools-predecessor.bundle', import.meta.url))
 import type {ComponentSnapshot} from '../machine/components.ts'
 import type {SecretsSnapshot} from '../machine/secrets.ts'
+
+function rewritePackage(bytes: Uint8Array, edit: (source: string) => string): Uint8Array {
+  const bundle = importBundle(bytes), revised = new Memory(), rewritten = new Map<string, string>()
+  const rewrite = (ref: string): string => {
+    if (rewritten.has(ref)) return rewritten.get(ref)!
+    const visit = (value: Json): Json => {
+      if (typeof value === 'string') {
+        const source = Buffer.from(value, 'base64').toString(), changed = edit(source)
+        return changed === source ? value : Buffer.from(changed).toString('base64')
+      }
+      if (Array.isArray(value)) return value.map(visit)
+      if (!isObject(value)) return value
+      if (typeof value.$ref === 'string') return {$ref: rewrite(value.$ref)}
+      return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, visit(item)]))
+    }
+    const result = revised.put(visit(bundle.memory.get(ref))); rewritten.set(ref, result); return result
+  }
+  return exportBundle(revised, rewrite(bundle.root))
+}
+
+async function videoToolsPackage(): Promise<Uint8Array> {
+  const original = await readFile(new URL('./fixtures/video-tools-predecessor.bundle', import.meta.url))
+  let changed = 0
+  // Keep the historical bundle exact. This fixture authors a distinct package
+  // using the current supplier contract before any selection or acceptance.
+  const current = rewritePackage(original, source => {
+    if (!source.includes("this.computer = dependencies.get('computer')?.resource")) return source
+    changed++
+    return source.replace('import {Component,', 'import {Component, computerResource,')
+      .replace("this.computer = dependencies.get('computer')?.resource", "this.supplier = dependencies.get('computer')")
+      .replace('async start() {', 'async start(context) {\n    this.computer = computerResource(context, this.supplier)')
+  })
+  assert.equal(changed, 1)
+  assert.notEqual(importBundle(current).root, importBundle(original).root, 'Changed component code must have a distinct package identity')
+  return current
+}
 
 test('a scoped site seeks only the selected retained file chunks and denies other content', async t => {
   const memory = new Memory(), bytes = Buffer.alloc(3 * fileLimits.chunkBytes + 8)
@@ -79,6 +114,7 @@ for (const computer of [true, false]) test(`the actual solution review preserves
   const snapshot = await channel('components').read(signal()) as ComponentSnapshot
   await channel('components').send({action: 'permissions', version: snapshot.permissions.selected.version, permissions: grants}, signal())
   await reopen()
+  assert.ok(owner.machine.targets.some(target => target.id === 'video.review'), JSON.stringify(await channel('components').read(signal())))
   const retained = owner.machine.installations.find(item => item.root === predecessor)!
   assert.equal(retained.available, true, retained.reason)
   assert.deepEqual(retained.installation, original, 'Adding a service driver preserves an earlier preparation without rewriting its Target')
@@ -127,23 +163,12 @@ export default async function (input, tools) {
   assert.equal((await services()).find(service => service.id === result.next.id).status, 'running', 'The old Target cannot acquire a newly supplied driver')
   // An unrelated provider edit changes the acquired package. The unchanged
   // review driver and its replacement cohort must keep their exact Targets.
-  const bundle = importBundle(bytes), revised = new Memory(), rewritten = new Map<string, string>()
   let changed = false
-  const rewrite = (ref: string): string => {
-    if (rewritten.has(ref)) return rewritten.get(ref)!
-    const visit = (value: Json): Json => {
-      if (typeof value === 'string' && Buffer.from(value, 'base64').toString().includes('export class MediaProvider')) {
-        changed = true
-        return Buffer.from(Buffer.from(value, 'base64').toString() + '\n// Independent provider revision witness.\n').toString('base64')
-      }
-      if (Array.isArray(value)) return value.map(visit)
-      if (!isObject(value)) return value
-      if (typeof value.$ref === 'string') return {$ref: rewrite(value.$ref)}
-      return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, visit(item)]))
-    }
-    const result = revised.put(visit(bundle.memory.get(ref))); rewritten.set(ref, result); return result
-  }
-  const nextBytes = exportBundle(revised, rewrite(bundle.root))
+  const nextBytes = rewritePackage(bytes, source => {
+    if (!source.includes('export class MediaProvider')) return source
+    changed = true
+    return source + '\n// Independent provider revision witness.\n'
+  })
   assert.ok(changed)
   const nextSource = join(directory, 'updated.bundle'); await writeFile(nextSource, nextBytes)
   const updated = await channel('components').send({action: 'acquire', source: nextSource,
