@@ -43,17 +43,19 @@ export type AccountController = Omit<ReturnType<typeof useAccount>, 'scope'> & {
 /** Bounded observation of already accepted work; refreshing never submits a payment. */
 export function useBillingRefresh(value: Account | undefined, enabled: boolean, act: (input: Json) => Promise<unknown>, refreshVersion = 0) {
   const polling = useRef({scope: '', attempts: 0})
+  const pending = value?.billing?.purchases.some(item => ['prepared', 'uncertain', 'open'].includes(item.phase) || item.phase === 'complete' && item.fulfillment?.state === 'pending')
+    || value?.billing?.changes?.some(item => ['prepared', 'uncertain'].includes(item.phase))
+  // Billing can arrive after the session timestamp in the same refresh. Watch
+  // its semantic state, without restarting the timer on every unchanged read.
+  const scope = `${value?.origin}/${value?.accountId}/${refreshVersion}/` + (value?.billing?.purchases ?? []).map(item => `${item.id}/${item.phase}/${item.fulfillment?.state ?? ''}`).join(',') +
+    (value?.billing?.changes ?? []).map(item => `${item.id}/${item.phase}`).join(',')
   useEffect(() => {
     if (!enabled || value?.phase !== 'connected' || !value.billing) return
-    const pending = value.billing?.purchases.some(item => ['prepared', 'uncertain', 'open'].includes(item.phase) || item.phase === 'complete' && item.fulfillment?.state === 'pending')
-      || value.billing?.changes?.some(item => ['prepared', 'uncertain'].includes(item.phase))
     // An explicit refresh can be observing a change made in the secure portal.
     if (!pending && refreshVersion === 0) return
-    const scope = `${value.origin}/${value.accountId}/${refreshVersion}/` + value.billing!.purchases.map(item => `${item.id}/${item.phase}/${item.fulfillment?.state ?? ''}`).join(',') +
-      (value.billing!.changes ?? []).map(item => `${item.id}/${item.phase}`).join(',')
     if (polling.current.scope !== scope) polling.current = {scope, attempts: 0}
     if (polling.current.attempts >= 12) return
     const timer = setTimeout(() => {polling.current.attempts++; void act({action: 'refresh'})}, 5000)
     return () => clearTimeout(timer)
-  }, [enabled, value?.phase, value?.verifiedAt, act, refreshVersion])
+  }, [enabled, value?.phase, value?.verifiedAt, act, refreshVersion, scope, pending])
 }
