@@ -10,6 +10,7 @@ import type {Clock} from '../../machine/control/clock.ts'
 import type {BindingContext} from '../contracts.ts'
 import {isObject} from '../../utils/object.ts'
 import {validateBase64} from '../../utils/base64.ts'
+import {MediaType} from '../../utils/media-type.ts'
 
 const endpoint = 'https://openrouter.ai/api/v1'
 export const mediaImplementation = address([readFileSync(new URL('./media.ts', import.meta.url), 'utf8'),
@@ -185,12 +186,15 @@ export class OpenRouterMedia extends MediaGenerationResource {
     try {
       await this.authorize()
       const response = await this.#request('GET', '/videos/' + job + '/content', call.signal, undefined, true)
-      if (!response.ok || !response.body || response.headers.get('content-type')?.split(';')[0] !== 'video/mp4') throw new Error('Video download failed')
+      const mediaType = response.headers.get('content-type') ?? ''
+      try {
+        if (!response.ok || !response.body || new MediaType(mediaType).essence !== 'video/mp4') throw new Error('Video download failed')
+      } catch {await response.body?.cancel(); throw new Error('Video download failed')}
       const stream = response.body
       const source = async function* () {let bytes = 0; for await (const chunk of stream) {
         bytes += chunk.length; if (bytes > 256 * 1024 * 1024) throw new Error('Video exceeds the 256 MiB allowance'); yield chunk
       }}
-      const {file, manifest} = await retainFile(context.content.retain!.bind(context.content), source(), {mediaType: 'video/mp4', filename: 'clip.mp4'}, call.signal)
+      const {file, manifest} = await retainFile(context.content.retain!.bind(context.content), source(), {mediaType, filename: 'clip.mp4'}, call.signal)
       const completed: ToolResult = {isError: false, content: {file, bytes: manifest.bytes, mediaType: manifest.mediaType,
         sha256: manifest.sha256, model: this.descriptor.id, receipt, ...(receipt.usage === undefined ? {} : {usage: receipt.usage})}}
       await this.#write(call, {phase: 'complete', result: completed as unknown as Json}); return completed

@@ -3,7 +3,7 @@
 import {createRequire} from 'node:module'
 import {limits, monotonic, type WorkerInput, type WorkerOutput, type Observation} from './protocol.ts'
 import {verifyWebRTCNative} from './native.ts'
-import {gatherIce} from '../../utils/webrtc.ts'
+import {gatherIce} from '../../adapters/webrtc/gathering.ts'
 
 // The published addon declarations re-export undeclared browser globals. Keep
 // the narrow native ABI here instead of weakening the machine's type checking.

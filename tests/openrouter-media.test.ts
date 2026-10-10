@@ -62,7 +62,7 @@ test('an acknowledged video job survives host reopen and missing cost never beco
   let submissions = 0, polls = 0
   const fixture = await setup(t, async (_url, init) => {
     if (init?.method === 'POST') {submissions++; return Response.json({id: 'retained-job', status: 'pending'}, {status: 202})}
-    if (String(_url).endsWith('/content')) return new Response('retained-video-bytes', {headers: {'content-type': 'video/mp4'}})
+    if (String(_url).endsWith('/content')) return new Response('retained-video-bytes', {headers: {'content-type': 'Video/MP4; profile="original"'}})
     if (++polls === 1) return Response.json({error: 'Read failed'}, {status: 503})
     return Response.json({id: 'retained-job', status: 'completed'})
   })
@@ -73,6 +73,8 @@ test('an acknowledged video job survives host reopen and missing cost never beco
   await fixture.reopen()
   const retained = await operation().recover!(input, call)
   assert.equal(retained?.isError, false); assert.equal(submissions, 1); assert.equal(polls, 2)
+  const output = retained!.content as {file: {$ref: string}}
+  assert.equal(readFile(await fixture.current.machine.value(output.file.$ref)).mediaType, 'Video/MP4; profile="original"')
   const totals = await fixture.current.assembly.usage.read() as any
   assert.equal(totals.completed, 1); assert.equal(totals.usd, '0'); assert.equal(totals.unknown, 1); assert.equal(totals.stopped, true)
   assert.equal((await operation().execute(input, {...call, id: 'later-media-operation'})).isError, true)

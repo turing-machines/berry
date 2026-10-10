@@ -1,3 +1,4 @@
+import {utf8Length} from '../../utils/utf8.ts'
 import { digest, encode, immutable, type Json } from './value.ts'
 import { closure } from './closure.ts'
 
@@ -32,7 +33,7 @@ export function prepareValues(values: readonly Json[], has: (ref: string) => boo
   const refs = Object.freeze(supplied.map(value => {
     const encoded = encode(value)
     encodings.push(encoded)
-    sizes.push(new TextEncoder().encode(encoded).byteLength)
+    sizes.push(utf8Length(encoded))
     return digest(encoded)
   })), available = new Set(refs)
   const edges = supplied.map(value => references(value))

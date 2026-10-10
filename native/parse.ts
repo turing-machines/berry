@@ -1,3 +1,4 @@
+import {utf8Length} from '../utils/utf8.ts'
 import {validateTools, validateNext, toolNames, connection, type ToolLink, type Next} from './links.ts'
 import { hasKeys, isObject } from '../utils/object.ts'
 import {readFrontmatter, type SourceReference} from './references.ts'
@@ -26,7 +27,7 @@ export function readCodeRoutine(value: Json): CodeRoutineDefinition {
   if (raw.conversation !== undefined && (raw.conversation !== true || !raw.port?.input || !raw.port.output))
     throw new Error('Conversation requires both input and output ports')
   validateConnections(raw)
-  if (new TextEncoder().encode(raw.code).length > codeBytes) throw new Error('JavaScript source limit exceeded')
+  if (utf8Length(raw.code) > codeBytes) throw new Error('JavaScript source limit exceeded')
   if (/^\s*(?:`{3,}|~{3,})[^\r\n]*[\r\n]/.test(raw.code)) {
     throw new Error('JavaScript routine body is wrapped in a Markdown code fence. Remove the opening and closing fence lines; keep the YAML frontmatter and directly export default function(input, tools).')
   }
@@ -35,10 +36,10 @@ export function readCodeRoutine(value: Json): CodeRoutineDefinition {
   moduleImports(raw.code)
   if (raw.module !== undefined || raw.modules !== undefined) {
     if (typeof raw.module !== 'string' || moduleName(raw.module) !== raw.module || !isObject(raw.modules)) throw new Error('Invalid packaged code modules')
-    let bytes = new TextEncoder().encode(raw.code).length
+    let bytes = utf8Length(raw.code)
     for (const [name, body] of Object.entries(raw.modules)) {
       if (moduleName(name) !== name || name === raw.module || typeof body !== 'string') throw new Error('Invalid packaged module')
-      bytes += new TextEncoder().encode(body).length
+      bytes += utf8Length(body)
       if (bytes > codeBytes) throw new Error('JavaScript source limit exceeded')
     }
     const visited = new Set<string>(), pending = [[raw.module, raw.code]]

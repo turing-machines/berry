@@ -1,3 +1,4 @@
+import {utf8Length} from '../../utils/utf8.ts'
 import { encode, immutable, type Json } from './value.ts'
 
 // A derived, evictable cache. Its byte bound counts canonical UTF-8 payloads;
@@ -22,7 +23,7 @@ export class ValueCache {
   }
   put(ref: string, value: Json): void {
     if (this.#capacity === 0 || this.#values.has(ref)) return
-    const bytes = new TextEncoder().encode(encode(value)).byteLength
+    const bytes = utf8Length(encode(value))
     if (bytes > this.#capacity) return
     while (this.#bytes + bytes > this.#capacity || this.#values.size >= 1024) {
       const [key, previous] = this.#values.entries().next().value!

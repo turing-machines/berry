@@ -26,7 +26,7 @@ function compositionEvidence(source: ReturnType<typeof readComposition>, read: (
     resources: source.definition.resources ? readContentResources(read, source.definition.resources).map(resource => {
       const {blob, ...metadata} = resource
       const mime = new MediaType(resource.mimeType)
-      return /^(text\/|application\/(javascript|json|xml)|image\/svg\+xml)/.test(mime.essence)
+      return mime.textual
         && (mime.parameters.charset === undefined || ['utf-8', 'utf8'].includes(mime.parameters.charset.toLowerCase()))
         ? {...metadata, text: new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(Buffer.from(blob, 'base64'))}
         : resource

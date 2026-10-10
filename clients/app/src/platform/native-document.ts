@@ -1,6 +1,7 @@
+import {scriptValue} from '../../../../utils/html.ts'
+
 // The trusted outer document owns the native bridge. The application is always
 // a separate-origin sandboxed iframe, with no native or machine credentials.
-export const scriptValue = (value: unknown): string => JSON.stringify(value).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')
 
 export function nativeDocument(url: string, nonce: string): string {
   const parsed = new URL(url)

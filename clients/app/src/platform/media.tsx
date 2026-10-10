@@ -8,7 +8,7 @@ export function Media({ part, thumbnail = false }: { part: MediaSource['part']; 
   const mime = new MediaType(part.mediaType)
   const uri = 'raw' in part ? mime.dataURL(part.raw) : part.url
   const [text, setText] = useState('Loading preview…')
-  const textual = mime.type === 'text' || /(?:json|xml|javascript)$/.test(mime.essence)
+  const textual = mime.textual
   const charset = mime.parameters.charset ?? 'utf-8'
   useEffect(() => {
     if (!textual) return

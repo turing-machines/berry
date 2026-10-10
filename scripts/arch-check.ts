@@ -6,6 +6,8 @@ import * as ts from 'typescript/unstable/ast'
 const root = process.cwd()
 const roots = ['machine', 'server', 'adapters', 'components', 'native', 'bundles', 'composition', 'utils', 'clients/cli', 'bench/terminal-bench/src']
 const graph = new Map<string, string[]>()
+const pureUtilities = new Set(['utils/object.ts', 'utils/string.ts', 'utils/template.ts', 'utils/media-type.ts',
+  'utils/base64.ts', 'utils/error.ts', 'utils/utf8.ts', 'utils/html.ts'])
 const nativeIntegrations = new Set(['composition/build.ts',
   'composition/native.ts', 'composition/development.ts', 'composition/package.ts'])
 const languageIndependent = ['composition/context.ts', 'composition/ui-host.ts', 'composition/ui-actions.ts',
@@ -20,7 +22,7 @@ function files(directory: string): string[] {
 
 function allowed(from: string, to: string): boolean {
   // The two concrete WebRTC owners share the same finite candidate snapshot rule.
-  if (to === 'utils/webrtc.ts') return ['components/webrtc/worker.ts', 'clients/shared/browser-audio.ts'].includes(from)
+  if (to === 'adapters/webrtc/gathering.ts') return ['components/webrtc/worker.ts', 'clients/shared/browser-audio.ts'].includes(from)
   if (['server/protocol.ts', 'server/presentation.ts', 'server/observations.ts', 'server/account.ts'].includes(from)) return to.startsWith('server/')
     || ['machine/memory/json.ts', 'machine/control/call.ts', 'machine/control/execution.ts', 'machine/control/limits.ts', 'machine/installations.ts', 'machine/package.ts',
       'machine/ports/port.ts', 'machine/updates.ts', 'machine/ui/components.ts', 'machine/ui/content.ts', 'machine/services.ts',
@@ -44,16 +46,16 @@ function allowed(from: string, to: string): boolean {
   if (from === 'composition/instance.ts' && (to.startsWith('composition/ui-') || to.startsWith('machine/ui/') || to.startsWith('server/'))) return false
   if (to.startsWith('evals/')) return false
   if (to.startsWith('berry/') || to.startsWith('../')) return false
-  if (from.startsWith('clients/shared/')) return to.startsWith('clients/shared/') || ['eventsource-parser', 'server/protocol.ts', 'server/observations.ts', 'machine/memory/value.ts'].includes(to)
-    || from === 'clients/shared/connection.ts' && to === '@berry/cloud-client/machines'
   if (from.startsWith('bench/')) return to.startsWith('node:') || to === 'yaml' || to.startsWith('composition/')
     || to.startsWith('adapters/') || to.startsWith('components/computer/') || to.startsWith('utils/')
     || ['machine/machine.ts', 'machine/control/step.ts', 'components/openrouter/component.ts', 'machine/models/cost.ts'].includes(to)
-  if (from.startsWith('utils/')) return from === 'utils/yaml.ts' && to === 'yaml'
+  if (from.startsWith('utils/')) return pureUtilities.has(to) || from === 'utils/yaml.ts' && to === 'yaml'
     || from === 'utils/json-path.ts' && to === 'jsonpath-rfc9535/parser'
-  if (to.startsWith('utils/')) return ['utils/object.ts', 'utils/string.ts', 'utils/template.ts', 'utils/media-type.ts', 'utils/base64.ts', 'utils/error.ts'].includes(to)
+  if (to.startsWith('utils/')) return pureUtilities.has(to)
     || to === 'utils/yaml.ts' && (from.startsWith('native/') || from.startsWith('composition/') || from === 'components/models/descriptions.ts' || from === 'components/gemini-media/provider.mjs')
     || to === 'utils/json-path.ts' && (from.startsWith('native/') || ['composition/execution-data.ts', 'composition/machine-description.ts'].includes(from))
+  if (from.startsWith('clients/shared/')) return to.startsWith('clients/shared/') || ['eventsource-parser', 'server/protocol.ts', 'server/observations.ts', 'machine/memory/value.ts'].includes(to)
+    || from === 'clients/shared/connection.ts' && to === '@berry/cloud-client/machines'
   if (from.startsWith('clients/app/')) {
     // Read-only Port output profiles; neither exposes runtime owners or ACP.
     if (['machine/ports/report.ts', 'machine/ports/commands.ts', 'machine/ports/settings.ts', 'machine/ports/activity.ts'].includes(to)) return true

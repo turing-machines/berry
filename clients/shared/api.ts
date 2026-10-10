@@ -1,4 +1,6 @@
+import {utf8Length} from '../../utils/utf8.ts'
 import { createParser } from 'eventsource-parser'
+import {MediaType} from '../../utils/media-type.ts'
 import {connection as readConnection, hostedConnection, type Connection} from './connection.ts'
 export type {Connection} from './connection.ts'
 import type { Json } from '../../machine/memory/value.ts'
@@ -16,6 +18,17 @@ const pause = (signal: AbortSignal, milliseconds: number) => new Promise<void>((
   const timer = setTimeout(() => { signal.removeEventListener('abort', abort); resolve() }, milliseconds)
   signal.addEventListener('abort', abort, {once: true})
 })
+
+async function eventStream(response: Response, message: string) {
+  const body = response.body
+  try {
+    if (!body || new MediaType(response.headers.get('content-type')).essence !== 'text/event-stream') throw new Error(message)
+  } catch {
+    await body?.cancel().catch(() => {})
+    throw new Error(message)
+  }
+  return body.getReader()
+}
 
 export class ApiError extends Error {
   readonly status: number
@@ -94,7 +107,7 @@ export class Api {
 
   async #request(path: string, signal: AbortSignal, body?: Json, bundle?: Uint8Array, headers: Readonly<Record<string, string>> = {}): Promise<Response> {
     const text = bundle === undefined ? body === undefined ? undefined : JSON.stringify(body) : new TextDecoder('utf-8', {fatal: true}).decode(bundle)
-    if (bundle === undefined && text && new TextEncoder().encode(text).length > 8_388_608) throw new Error('Message exceeds the machine request limit')
+    if (bundle === undefined && text && utf8Length(text) > 8_388_608) throw new Error('Message exceeds the machine request limit')
     return this.#response(path, signal, {method: text === undefined ? 'GET' : 'POST',
       headers: {...headers, ...(text === undefined ? {} : {'content-type': 'application/json'})},
       ...(text === undefined ? {} : {body: text})})
@@ -292,8 +305,7 @@ export class Api {
       }
     }
     const response = await this.#request(`/resources/${encodeURIComponent(name)}/events`, signal)
-    if (!response.headers.get('content-type')?.startsWith('text/event-stream') || !response.body) throw new Error('Resource stream is unavailable')
-    const reader = response.body.getReader(), decoder = new TextDecoder()
+    const reader = await eventStream(response, 'Resource stream is unavailable'), decoder = new TextDecoder()
     const values: unknown[] = []
     const parser = createParser({ maxBufferSize: 2_097_152, onError: error => { throw error }, onEvent: event => { values.push(parse(event.data)) } })
     try {
@@ -369,8 +381,7 @@ export class Api {
       }
     }
     const response = await this.#request(`/ports/${encodeURIComponent(id)}/events?after=${after}&limit=64`, signal)
-    if (!response.headers.get('content-type')?.startsWith('text/event-stream') || !response.body) throw new Error('Machine did not open an event stream')
-    const reader = response.body.getReader()
+    const reader = await eventStream(response, 'Machine did not open an event stream')
     const decoder = new TextDecoder()
     const pages: Page[] = []
     let cursor = after

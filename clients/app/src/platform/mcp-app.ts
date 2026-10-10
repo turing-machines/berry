@@ -1,3 +1,4 @@
+import {utf8Length} from '../../../../utils/utf8.ts'
 import {AppBridge,McpUiHostContextSchema} from '@modelcontextprotocol/ext-apps/app-bridge'
 import {parseJSONRPCMessage,type Transport,type JSONRPCMessage} from '@modelcontextprotocol/client'
 import type {Json} from '../../../../machine/memory/value.ts'
@@ -17,14 +18,14 @@ class FrameTransport implements Transport {
   readonly #receive=(event:MessageEvent)=>{
     if(this.#closed || event.source!==this.#target || event.origin!==this.#origin)return
     try{
-      if(new TextEncoder().encode(JSON.stringify(event.data)).length>65536)throw Error('MCP App message exceeds 64 KiB')
+      if(utf8Length(JSON.stringify(event.data))>65536)throw Error('MCP App message exceeds 64 KiB')
       this.onmessage?.(parseJSONRPCMessage(event.data))
     }catch(error){this.onerror?.(error instanceof Error?error:Error('Invalid MCP App message'))}
   }
   async start(){window.addEventListener('message',this.#receive)}
   async send(message:JSONRPCMessage){
     if(this.#closed)throw Error('MCP App view is closed')
-    if(new TextEncoder().encode(JSON.stringify(message)).length>65536)throw Error('MCP App message exceeds 64 KiB')
+    if(utf8Length(JSON.stringify(message))>65536)throw Error('MCP App message exceeds 64 KiB')
     this.#target.postMessage(message,this.#origin)
   }
   async close(){this.#closed=true;window.removeEventListener('message',this.#receive);this.onclose?.()}

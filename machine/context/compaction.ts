@@ -1,3 +1,4 @@
+import {utf8Length} from '../../utils/utf8.ts'
 import { isObject } from '../../utils/object.ts'
 import { encode, immutable, type Json } from '../memory/value.ts'
 import { readContent, type Part } from '../ports/content.ts'
@@ -87,8 +88,7 @@ export class Compaction {
       if (!('text' in part)) { fragments.push({parts: [part]}); continue }
       let start = 0, length = 0, size = 0
       for (const character of part.text) {
-        const point = character.codePointAt(0)!
-        const bytes = point <= 0x7f ? 1 : point <= 0x7ff ? 2 : point <= 0xffff ? 3 : 4
+        const bytes = utf8Length(character)
         if (size + bytes > limit && length) {
           fragments.push(part.text.slice(start, start + length))
           start += length; length = 0; size = 0
@@ -104,7 +104,7 @@ export class Compaction {
 function textBytes(input: Json): number {
   const content = readContent(input)
   const text = content ? content.parts.flatMap(part => 'text' in part ? [part.text] : []).join('') : encode(input)
-  return new TextEncoder().encode(text).length
+  return utf8Length(text)
 }
 
 // The operation adapter measures every candidate's full prepared representation.

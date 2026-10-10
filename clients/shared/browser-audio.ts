@@ -1,6 +1,6 @@
 import type {Api} from './api.ts'
 import type {AudioSource, AudioState} from './audio.ts'
-import {gatherIce} from '../../utils/webrtc.ts'
+import {gatherIce} from '../../adapters/webrtc/gathering.ts'
 
 // One explicitly opened local use. No global inventory or reconnect policy.
 // Signaling stays ephemeral; semantic commands use the original admitted Port.

@@ -1,3 +1,5 @@
+import {utf8Length} from './utf8.ts'
+
 export type TemplatePart = string | Readonly<{ key: string; offset: number }>
 
 // Namespace selection belongs to the caller. Unrelated braces remain text.
@@ -6,7 +8,7 @@ export function parseTemplate(text: string, namespace: string | readonly string[
   const names = typeof namespace === 'string' ? [namespace] : namespace
   if (!names.length || names.some(name => name !== '$' && !/^[A-Za-z_][\w-]*$/.test(name))
     || new Set(names).size !== names.length) throw new Error('Invalid template namespace')
-  if (bytes(text) > maxBytes) throw new Error('Template input byte limit exceeded')
+  if (utf8Length(text) > maxBytes) throw new Error('Template input byte limit exceeded')
   const parts: TemplatePart[] = []
   const marker = new RegExp(`\\{\\{\\s*(?:${names.map(name => name === '$' ? '\\$' : name + '\\.').join('|')})`, 'g')
   let start = 0
@@ -54,7 +56,7 @@ export function renderTemplate(parts: readonly TemplatePart[], values: ReadonlyM
       const ref = part as Exclude<TemplatePart, string>
       throw new Error(`Missing string template value: ${ref.key} at offset ${ref.offset}`)
     }
-    size += bytes(value)
+    size += utf8Length(value)
     if (size > maxBytes) throw new Error('Template output byte limit exceeded')
     output.push(value)
   }
@@ -63,14 +65,4 @@ export function renderTemplate(parts: readonly TemplatePart[], values: ReadonlyM
 
 function checkLimit(limit: number): void {
   if (!Number.isSafeInteger(limit) || limit < 0) throw new Error('Invalid template byte limit')
-}
-
-// Count before allocation; TextEncoder would allocate the full candidate value.
-function bytes(text: string): number {
-  let size = 0
-  for (const character of text) {
-    const point = character.codePointAt(0)!
-    size += point <= 0x7f ? 1 : point <= 0x7ff ? 2 : point <= 0xffff ? 3 : 4
-  }
-  return size
 }

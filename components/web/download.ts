@@ -45,7 +45,7 @@ export function downloadTool(http: WebReader, {content, state}: BindingContext):
     if (response.status < 200 || response.status >= 300) return {isError: true, content: {error: 'Download returned an unsuccessful HTTP status', status: response.status},
       ...([408, 429, 502, 503, 504].includes(response.status) ? {retry: {kind: 'transient' as const, mode: 'recover' as const}} : {})}
     if (response.bytes.length > downloadLimits.bytes) throw new Error('Download exceeded its byte allowance')
-    const mediaType = response.headers['content-type']?.split(';', 1)[0]?.trim() || 'application/octet-stream'
+    const mediaType = response.headers['content-type'] ?? 'application/octet-stream'
     const {file, manifest} = await retainFile(retain, (async function* () {yield response.bytes})(), {mediaType, filename: input.filename}, signal)
     const result = {file, bytes: manifest.bytes, sha256: manifest.sha256, mediaType: manifest.mediaType, filename: manifest.filename}
     try {return accepted((await state.set('downloads', key, original.version, {input: inputHash, result}, call.signal)).value)!}

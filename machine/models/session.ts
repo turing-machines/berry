@@ -1,3 +1,4 @@
+import {utf8Length} from '../../utils/utf8.ts'
 import {hasKeys, isObject} from '../../utils/object.ts'
 import {encode, immutable, type Json} from '../memory/value.ts'
 import type {ToolResult} from '../control/tool.ts'
@@ -48,7 +49,7 @@ export interface ModelSession {
 }
 
 export function readSessionCommand(value: unknown): SessionCommand | ListenCommand | Readonly<{type: 'close'}> {
-  if (new TextEncoder().encode(encode(value)).length > 65536) throw new Error('Session command exceeds 65536 bytes')
+  if (utf8Length(encode(value)) > 65536) throw new Error('Session command exceeds 65536 bytes')
   if (isObject(value) && hasKeys(value, ['type']) && value.type === 'close') return {type: 'close'}
   if (isObject(value) && value.type === 'listen' && hasKeys(value, ['type', 'audio']) && isObject(value.audio)
     && hasKeys(value.audio, ['call', 'milliseconds']) && typeof value.audio.call === 'string' && value.audio.call.length > 0 && value.audio.call.length <= 256

@@ -1,3 +1,4 @@
+import {utf8Length} from '../../utils/utf8.ts'
 import { hasKeys, isObject } from '../../utils/object.ts'
 import { address, digest, encode, immutable, parse, type Json } from '../memory/value.ts'
 import type { Store, Commit, ResetStore } from './store.ts'
@@ -216,7 +217,7 @@ export class History {
       this.#roots.clear()
       this.#index = new Map()
       this.#cache.clear()
-      this.#publish(commit, hash, [commit], [hash], [new TextEncoder().encode(encode(commit)).byteLength], [[]], false)
+      this.#publish(commit, hash, [commit], [hash], [utf8Length(encode(commit))], [[]], false)
     } catch (error) { this.#failed = true; throw error }
     finally { this.#resetting = false }
   }

@@ -1,5 +1,6 @@
 import type { IncomingMessage } from 'node:http'
 import { isObject } from '../utils/object.ts'
+import {MediaType} from '../utils/media-type.ts'
 import type { Json } from '../machine/memory/value.ts'
 
 export class HTTPError extends Error {
@@ -13,8 +14,10 @@ export function object(value: unknown, keys: readonly string[]): Record<string, 
 }
 
 export async function bodyBytes(request: IncomingMessage, maximum = 8_388_608): Promise<Uint8Array> {
-  if (request.headers['content-type']?.split(';')[0]?.trim() !== 'application/json'
-    || request.headers['content-encoding'] !== undefined) throw new HTTPError(415, 'Expected uncompressed application/json')
+  try {
+    if (new MediaType(request.headers['content-type']).essence !== 'application/json'
+      || request.headers['content-encoding'] !== undefined) throw new Error('Unsupported representation')
+  } catch {throw new HTTPError(415, 'Expected uncompressed application/json')}
   const chunks: Buffer[] = []
   let bytes = 0
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {

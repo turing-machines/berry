@@ -1,3 +1,4 @@
+import {utf8Length} from '../../utils/utf8.ts'
 import { hasKeys, isObject } from '../../utils/object.ts'
 import { address, immutable, encode, type Json } from '../memory/value.ts'
 import { isReference, type Reference } from '../memory/memory.ts'
@@ -243,7 +244,7 @@ export class Surfaces {
   async accept(source: SurfaceReference, actionName: string, input: Json, requestId: string, signal?: AbortSignal): Promise<Interaction> {
     source = immutable(readSurface(source))
     const held = immutable(input)
-    if (!/^[a-zA-Z0-9._:-]{1,128}$/.test(requestId) || new TextEncoder().encode(encode(held)).length > maximum.inputBytes) throw new UIRefusal('Invalid UI action request')
+    if (!/^[a-zA-Z0-9._:-]{1,128}$/.test(requestId) || utf8Length(encode(held)) > maximum.inputBytes) throw new UIRefusal('Invalid UI action request')
     const id = `ui:${address([source.surface, requestId]).slice(7)}`
     return this.#serialize(async () => {
       signal?.throwIfAborted()
@@ -290,7 +291,7 @@ export class Surfaces {
     await this.resolve(source)
     const prefix = `draft:${source.surface}:${source.revision}:`, key = prefix + name
     if (!held) return this.#state.get(namespace, key)
-    if (new TextEncoder().encode(encode(held.value)).length > maximum.inputBytes) throw new UIRefusal('UI draft exceeds 64 KiB')
+    if (utf8Length(encode(held.value)) > maximum.inputBytes) throw new UIRefusal('UI draft exceeds 64 KiB')
     return this.#serialize(async () => {
       const head = await this.#head(source.surface)
       if (!head.publication?.active || head.publication.revision !== source.revision) throw new UIRefusal('Historical UI drafts are read-only')
