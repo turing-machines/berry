@@ -22,7 +22,7 @@ export async function serveAssets(directory, port = 17891) {
       const bytes = await readFile(file)
       response.writeHead(200, { 'content-type': types[extname(file)] ?? 'application/octet-stream',
         'content-length': bytes.length, 'x-content-type-options': 'nosniff', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer',
-        'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self' data: http://127.0.0.1:* http://localhost:* https:; media-src 'self' data: blob: https:; frame-src 'self' data: blob: http://127.0.0.1:* https:; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" })
+        'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self' data: blob: http://127.0.0.1:* http://localhost:* https:; media-src 'self' data: blob: https:; frame-src 'self' data: blob: http://127.0.0.1:* https:; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" })
       response.end(request.method === 'HEAD' ? undefined : bytes)
     })().catch(() => { if (!response.headersSent) response.writeHead(404); response.end() })
   })

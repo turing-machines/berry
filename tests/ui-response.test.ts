@@ -15,6 +15,22 @@ async function output(f:Awaited<ReturnType<typeof uiResponseFixture>>,id:string,
   return {operation:'response',format:'json-render',executionId:id,recordId:record.id}
 }
 
+test('model-authored reference chips use ordinary recorded Gen UI output and carry no invocation authority', async t => {
+  const spec = {root: 'chip', state: {}, elements: {chip: {type: 'ReferenceChip', props: {
+    title: 'A user-installed agent', detail: 'Continue reading the existing task', reference: {kind: 'instance', id: 'machine/execution/42'},
+  }}}}
+  const text = 'Task accepted.\n```spec\n' + Object.entries(spec).map(([key, value]) => JSON.stringify({op: 'add', path: '/' + key, value})).join('\n') + '\n```'
+  const f = await uiResponseFixture({text}); t.after(f.close)
+  const id = await f.start(); assert.equal((await f.machine.run(id)).status, 'completed')
+  const request = await output(f, id), shown = await f.ui.resource.send(request, signal()) as {source: SurfaceReference; before: string}
+  assert.equal(shown.before, 'Task accepted.')
+  assert.deepEqual((await f.ui.surfaces.resolve(shown.source)).actions, [])
+  assert.deepEqual(f.machine.inspect(id).calls.map(call => call.target?.id), ['model'])
+  assert.deepEqual(await f.ui.resource.send(request, signal()), shown)
+  assert.equal((await f.ui.surfaces.list()).length, 1)
+  assert.match(await (await fetch(await f.ui.mount(shown.source, 'reference-test'))).text(), /ReferenceChip/)
+})
+
 test('native inline UI uses exact recorded output; two agents share the renderer and actions replay once',async t=>{
   const f=await uiResponseFixture();t.after(f.close)
   const id=await f.start();assert.equal((await f.machine.run(id)).status,'completed')

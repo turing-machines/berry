@@ -16,6 +16,9 @@ test('UI catalog bytes depend on declared renderer sources rather than unrelated
     for (const name of ['build.mjs', 'catalog.mjs', 'client.jsx', 'stream.mjs', 'style.css', 'diagram.mjs'])
       await copyFile(resolve('clients/ui-kit', name), join(kit, name))
     await symlink(await realpath('clients/ui-kit/node_modules'), join(kit, 'node_modules'), 'junction')
+    await mkdir(join(root, 'clients/app/src/components'), {recursive: true})
+    await copyFile(resolve('clients/app/src/components/reference-chip.tsx'), join(root, 'clients/app/src/components/reference-chip.tsx'))
+    await symlink(await realpath('clients/app/node_modules'), join(root, 'clients/app/node_modules'), 'junction')
     if (variant === 'unrelated-source') await writeFile(join(kit, 'unrelated.jsx'),
       'export const unrelated = <div className="w-[137px] text-fuchsia-950 rotate-[17deg]" />\n')
     await promisify(execFile)(process.execPath, ['build.mjs'], {cwd: kit, timeout: 60000})

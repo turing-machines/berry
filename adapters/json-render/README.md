@@ -45,6 +45,18 @@ elements. `stream.ts` uses the pinned upstream patch parser/runtime. It adds the
 finite profile's bounds and validates each complete snapshot using `readDocument`.
 Ordinary JSON prose and quoted examples are not a second document language.
 
+`ReferenceChip` is an installed catalog component. Its `reference` names an
+existing public instance or carries an ordinary retained file part. It uses the
+same visual leaf as attachment chips, and the enclosing Surface handles opening
+through the shared workspace/viewer. There is no delegation strip, call poller,
+agent-name branch or separate chip protocol in message content. A chip occupies
+its original output position in the conversation, including after reopening.
+Its title/detail are authored message data, not live execution status. Instance
+existence and the current machine generation are checked before navigation;
+opening cannot invoke Tools, send input or create an instance. Content `$ref`
+objects remain literal data; validation does not dereference them. Drafts, preview
+inertness and historical publication rules are unchanged.
+
 `UIResponses` follows recorded output connections to the exact admitted native
 generation, checks its captured `show_ui` capability/version and permissions,
 and derives UI without changing model providers or Control. Complete responses

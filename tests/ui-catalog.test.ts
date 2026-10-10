@@ -8,10 +8,11 @@ import {validateForms} from '../adapters/a2ui/protocol.ts'
 import {a2uiSnapshotHTML} from '../adapters/a2ui/html.ts'
 import type {Json} from '../machine/memory/value.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
+import {readUIReference} from '../clients/app/src/ui-reference.ts'
 
 const bytes=(value:unknown)=>Buffer.from(JSON.stringify(value))
 test('installed catalog admits typed components and refuses missing, stale, unsafe and unbounded content',()=>{
-  assert.equal(Object.keys(descriptor.components).length,36)
+  assert.equal(Object.keys(descriptor.components).length,37)
   assert.deepEqual(readDocument(bytes(document)).actions,['save'])
   const invalid=[{...document,catalogId:'remote'}, {...document,catalogVersion:'old'},
     {...document,spec:{...document.spec,elements:{...document.spec.elements,note:{type:'Unknown',props:{}}}}},
@@ -23,6 +24,23 @@ test('installed catalog admits typed components and refuses missing, stale, unsa
   ]
   for(const value of invalid)assert.throws(()=>readDocument(bytes(value)),/JSON-render/)
   assert.throws(()=>readDocument(Buffer.alloc(262145)),/256 KiB/)
+})
+
+test('catalog reference chips accept existing work and files without action bindings or executable destinations', () => {
+  const references = [{kind: 'instance', id: 'machine/execution/42'},
+    {kind: 'file', part: {file: {$ref: 'sha256:' + 'a'.repeat(64)}, mediaType: 'text/plain', filename: 'notes.txt', bytes: 14}}]
+  const publication = (reference: unknown) => ({catalogId: descriptor.id, catalogVersion: descriptor.version,
+    spec: {root: 'ref', state: {}, elements: {ref: {type: 'ReferenceChip', props: {title: 'Observed work', detail: 'Open retained data', reference}}}}})
+  for (const reference of references) {
+    assert.deepEqual(readDocument(bytes(publication(reference))).actions, [])
+    assert.deepEqual(readUIReference(reference), reference)
+  }
+  for (const reference of [{kind: 'agent', id: 'create-new'}, {kind: 'instance', id: 'javascript:alert(1)'},
+    {...references[0], tool: 'start_execution'}, {kind: 'file', part: {url: 'https://example.com/run', mediaType: 'text/plain'}},
+    {kind: 'file', part: {...references[1]!.part, file: {$ref: 'not-content'}}}]) {
+    assert.throws(() => readDocument(bytes(publication(reference))), /JSON-render/)
+    assert.throws(() => readUIReference(reference))
+  }
 })
 
 test('two existing agents reuse a catalog without building or installing; actions retain exact inputs through restart',async t=>{

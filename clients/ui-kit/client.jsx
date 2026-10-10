@@ -5,9 +5,20 @@ import {defineCatalog,getByPath} from '@json-render/core'
 import {schema} from '@json-render/react/schema'
 import {shadcnComponents} from '@json-render/shadcn'
 import {componentDefinitions} from './catalog.mjs'
+import {ReferenceChip} from '../app/src/components/reference-chip.tsx'
+
+function Reference({props}){
+  const [error,setError]=React.useState('')
+  const {title,detail,reference}=props
+  return <div><ReferenceChip title={title} detail={detail} testID="catalog-reference"
+    color={{border:'var(--berry-border)',fill:'var(--berry-muted)',panel:'var(--berry-card)',ink:'var(--berry-foreground)',secondary:'var(--berry-muted-foreground)',muted:'var(--berry-muted-foreground)'}}
+    hint={reference.kind==='instance'?'Open agent workspace':'Open file preview'}
+    onOpen={()=>{void berryUI.openReference(reference).then(()=>setError('')).catch(error=>setError(error.message))}} />
+    {error && <p role="alert">{error}</p>}</div>
+}
 
 // This code is installed by the host. The model supplies only a validated spec.
-const {registry}=defineRegistry(defineCatalog(schema,{components:componentDefinitions,actions:{}}),{components:shadcnComponents})
+const {registry}=defineRegistry(defineCatalog(schema,{components:componentDefinitions,actions:{}}),{components:{...shadcnComponents,ReferenceChip:Reference}})
 if(document.documentElement.dataset.preview==='true'){
   const root=createRoot(document.getElementById('ui-root'))
   addEventListener('message',event=>{

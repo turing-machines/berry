@@ -49,6 +49,26 @@ witness pass. The original failing run remains in the qualification evidence.
 See docs/ENTITY_ARCHITECTURE_AUDIT_2026_10_10.md and
 artifacts/entity-audit-2026-10-10/qualification.json for exact source and limits.
 
+Gen UI reference correction (2026-10-10): ReferenceChip belongs to the installed
+json-render catalog. Model spec output and explicit show_ui publication follow
+the same UIHost/Surfaces/ConversationFeed path, at the output's chronological
+position. Native attachment chips share its visual implementation. The separate
+WorkReferences strip, polling and call-to-instance API projection are removed;
+the preceding workspace artifact does not qualify the corrected presentation.
+Opening checks the current machine generation and public instance and uses the
+shared workspace/file viewer; it never starts or sends work. Authored chip labels
+are message observations, not another live status owner. Literal Content refs
+remain data. Desktop file preview permits reading its local blob URLs.
+The frozen source passes both typechecks, the 510-file architecture check, sixty
+focused checks and the chronological workspace/file browser journey. The isolated
+Windows candidate passes 63 checks and the packaged UI journey. Integration with
+the subsequent utility refactor passes both typechecks and 65 focused checks.
+Delivery is not qualified: the new exact show_ui Target differs for retained Assistant
+and Claude Code preparations. Do not alias those Targets or silently replace
+their accepted programs. See artifacts/agent-workspace-delivery-2026-10-10/ for
+the original failed checks, frozen-source evidence and catalog compatibility
+comparison. The user runtime has not been stopped or updated by this correction.
+
 Delegated agent workspace (2026-10-10): Agents projects Communication's original
 public message openings alongside launcher/Development opens. Authenticated call
 observations expose instanceId only from original opening/input receipts and exact

@@ -245,31 +245,6 @@ export class Agents {
       || /^(conversation|instance|message):[a-f0-9]{64}$/.test(execution.requestId ?? '')
   }
 
-  // Public work references are proved by the original admission receipt, not
-  // by Tool names or by a model returning an object that looks like a receipt.
-  // These are the existing Communication/Development request identities.
-  callInstance(owner: string, callId: string): string | undefined {
-    const machine = this.#machine
-    const call = machine.inspect(owner).calls.find(call => call.id === callId)
-    if (!call) return
-    const key = address(callId).slice(7)
-    let id = machine.queries.request(`message:${key}`) ?? machine.queries.request(`instance:${key}`)
-    if (!id) {
-      const result = call.outcome
-      const receipt = result?.status === 'completed' && isObject(result.content) ? result.content : undefined
-      if (typeof receipt?.executionId !== 'string') return
-      try {machine.inspect(receipt.executionId)} catch {return}
-      const first = machine.queries.first(receipt.executionId)
-      const delivery = machine.queries.inputReceipt(first, `message:${callId}`)
-      if (!delivery || delivery.executionId !== receipt.executionId) return
-      const record = machine.inspect(delivery.executionId).ports[delivery.executionId]?.records[delivery.sequence - 1]
-      if (record?.source?.call !== callId || record.source.execution !== owner) return
-      id = first
-    }
-    const initial = machine.inspect(id)
-    return this.#opened(initial) ? initial.id : undefined
-  }
-
   #retained(initial: ExecutionView) {
     const inherited = this.#machine.executionOrigin(initial.id)
     if (inherited !== undefined) initial = {...initial, origin: inherited}
