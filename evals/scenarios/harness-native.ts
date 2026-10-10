@@ -20,7 +20,7 @@ import {packageBundle} from '../../machine/package.ts'
 import type {InputRequest} from '../../machine/ui/input.ts'
 import type {SurfaceReference} from '../../machine/ui/content.ts'
 
-export default scenario({id: 'harness-native', version: '3', boundary: 'api', modelMode: 'live', resources: ['native-harness'], timeoutMs: 360000, evidenceBytes: 67108864,
+export default scenario({id: 'harness-native', version: '4', boundary: 'api', modelMode: 'live', resources: ['native-harness'], timeoutMs: 360000, evidenceBytes: 67108864,
   description: 'An explicitly selected native account uses a captured Berry Tool through MCP and recalls its independent result after an isolated Berry restart. No credential file is read or copied by the evaluator.',
   async run(context) {
     const {profile, executable, nativeHome} = context.input
@@ -58,8 +58,9 @@ export default scenario({id: 'harness-native', version: '3', boundary: 'api', mo
     const selection = owner.machine.selections.find(item => item.id === receipt.installation)!
     const prepared = owner.machine.installations.find(item => item.root === selection.preparation)!, original = prepared.installation
     const permissions = [...original.permissions, 'read_text_file']
-    const source = (await readFile('bundles/acp/conversation.md', 'utf8')).replace('tools:\n', 'tools:\n  - read_text_file\n')
-    const root = await owner.machine.prepare(packageBundle(buildComposition([{path:'conversation.md',content:source}], 'conversation', [], ['acp.session', ...permissions]),
+    const source = await readFile('bundles/acp/conversation.md', 'utf8')
+    const resourceTool = {path: 'call_tool.md', content: await readFile('bundles/acp/call_tool.md', 'utf8')}
+    const root = await owner.machine.prepare(packageBundle(buildComposition([{path:'conversation.md',content:source}, resourceTool], 'conversation', [], ['acp.session', ...permissions]),
       {name:prepared.package!.name,version:'2'}, {conversation:{entry:'conversation',title:'Native MCP',description:'Explicit read-only delegation'}}), permissions, original.connections)
     await owner.machine.selectInstallation(selection.id, selection.version, root)
     let agents = new Agents(owner.machine, {limits: owner.assembly.limits}, clock)
@@ -109,18 +110,20 @@ export default scenario({id: 'harness-native', version: '3', boundary: 'api', mo
         assert.equal((await machine.run(action.executionId)).status,'completed')
       }
     }
+    const delegatedCalls = (id: string): Awaited<ReturnType<typeof owner.machine.inspect>>['calls'] => owner.machine.inspect(id).calls.flatMap(call => [call, ...(call.childId ? delegatedCalls(call.childId) : [])])
+    const readPrompt = (file: string) => `Use only the Berry MCP call_tool to first inspect id "read_text_file" (omit arguments), then call the same id with arguments set to the JSON string ${JSON.stringify(JSON.stringify({path:file}))}. Do not use native file or terminal tools, inspect other paths or delegate. Remember the file's marker and reply with that marker only.`
     if (scopes) {
       const counterPermissions = [...original.permissions, 'word-count']
       const counterRoot = await owner.machine.prepare(packageBundle(buildComposition([{path:'conversation.md',
-        content:source.replace('  - read_text_file\n','  - word-count\n')}], 'conversation', [], ['acp.session', ...counterPermissions]),
+        content:source}, resourceTool], 'conversation', [], ['acp.session', ...counterPermissions]),
       {name:'test/native-counter',version:'1'}, {conversation:{entry:'conversation',title:'Counter',description:'A distinct captured catalog in the same native workspace'}}),counterPermissions,original.connections)
       await owner.machine.selectInstallation('native-counter',0,counterRoot)
       const counter = await agents.open(agentId('native-counter','conversation'))
       const phrase = 'one two berry-' + randomBytes(8).toString('hex') + ' four five'
       const jobs = [{id, tool:'read_text_file', scope:file,
-        prompt:`Use only the Berry MCP read_text_file tool to read ${file} with input {"path":"${file}"}. Do not use native file/terminal tools or delegate. Reply with the file marker only.`},
+        prompt:readPrompt(file)},
       {id:counter, tool:'word-count', scope:phrase,
-        prompt:`Use only the Berry MCP word-count tool with the string input ${JSON.stringify(phrase)}. Do not use native file/terminal tools or any other tool. Reply with the resulting number only.`}]
+        prompt:`Use only the Berry MCP call_tool to inspect id "word-count" (omit arguments), then call that id with arguments set to the JSON string ${JSON.stringify(JSON.stringify(phrase))}. Do not use native file/terminal tools or any other tool. Reply with the resulting number only.`}]
       const running = jobs.map(job => owner.machine.run(job.id).catch(()=>{}))
       context.defer('scoped-conversations',async()=>{await close();await Promise.all(running)})
       await Promise.all(jobs.map(job => owner.machine.send(job.id,{id:'native-scope-' + job.tool,content:job.prompt})))
@@ -142,7 +145,7 @@ export default scenario({id: 'harness-native', version: '3', boundary: 'api', mo
       assert.ok(completed.get(id)!.includes(marker)); assert.match(completed.get(counter)!, /\b5\b/)
       const results = []
       for (const job of jobs) {
-        const calls = owner.machine.inspect(job.id).calls.filter(call=>extra.includes(call.target?.id ?? ''))
+        const calls = delegatedCalls(job.id).filter(call=>extra.includes(call.target?.id ?? ''))
         assert.equal(calls.length,1); assert.equal(calls[0]!.target!.id,job.tool); assert.equal(calls[0]!.outcome?.status,'completed')
         const args = await owner.machine.value(calls[0]!.args!)
         assert.deepEqual(args,job.tool==='word-count' ? phrase : {path:file})
@@ -156,7 +159,7 @@ export default scenario({id: 'harness-native', version: '3', boundary: 'api', mo
     }
     let completedCount = 0
     for (const [index, text] of [
-      `Use only the Berry MCP read_text_file tool to read the relative path ${file} with input {"path":"${file}"}. Do not use your native file or terminal tools, inspect other paths or delegate. Remember the file's marker and reply with that marker only.`,
+      readPrompt(file),
       'Do not use tools or inspect files. What exact marker did I ask you to remember in my previous message? Reply with the marker only.',
     ].entries()) {
       const machine = owner.machine, running = machine.run(id)
@@ -181,7 +184,7 @@ export default scenario({id: 'harness-native', version: '3', boundary: 'api', mo
       }
       await context.evidence.json('turn-' + index, {reply: replies[index], marker})
       assert.ok(replies[index]!.includes(marker), 'Native reply did not complete the connection check; no second turn will be sent')
-      const delegated = machine.inspect(id).calls.filter(call => call.target?.id === 'read_text_file')
+      const delegated = delegatedCalls(id).filter(call => call.target?.id === 'read_text_file')
       assert.equal(delegated.length, 1, 'The native harness must call the captured Berry Tool exactly once')
       assert.equal(delegated[0]!.outcome?.status, 'completed')
       assert.ok(JSON.stringify(delegated[0]!.outcome).includes(marker))
@@ -193,7 +196,7 @@ export default scenario({id: 'harness-native', version: '3', boundary: 'api', mo
     }
     await context.evidence.json('result', {profile, marker, replies, sameInstance: true, delegated: true, instances: (await agents.instances()).items.length})
   },
-  graders: [{id: 'native-continuation', version: '3', required: true, async assess(evidence) {
+  graders: [{id: 'native-continuation', version: '4', required: true, async assess(evidence) {
     const scopes = await evidence.json<{scopes?:boolean;sameWorkspace?:boolean;results?:{instance:string;tool:string;outcome:{status:string}}[]}>('result')
     if (scopes.scopes) return {status:scopes.sameWorkspace && scopes.results?.length===2 && new Set(scopes.results.map(item=>item.instance)).size===2
       && scopes.results.every(item=>item.outcome.status==='completed') && new Set(scopes.results.map(item=>item.tool)).size===2 ? 'pass' : 'fail',

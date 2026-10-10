@@ -8,7 +8,7 @@ import {allAgents} from '../../tests/fixtures/client-navigation.ts'
 import {readHarnesses} from '../../server/harnesses.ts'
 import {inspectConversationFeed} from './conversation-feed.ts'
 
-export default async function run(session: DesktopSession, input: {title: string; location: string; executable: string; catalog?: string}) {
+export default async function run(session: DesktopSession, input: {title: string; location: string; executable: string; catalog?: string; openingOnly?: boolean; resourceOnly?: boolean}) {
   assert.ok(['Codex', 'Claude Code'].includes(input.title) && typeof input.location === 'string' && typeof input.executable === 'string')
   await session.connectLocal()
   await allAgents(session.page)
@@ -19,6 +19,13 @@ export default async function run(session: DesktopSession, input: {title: string
   const document = randomBytes(12).toString('hex')
   await session.page.evaluate(value => globalThis.document.documentElement.setAttribute('data-berry-evaluation-document', value), document)
   await session.page.getByRole('button', {name: `Add ${input.title} from ${input.location}`, exact: true}).click()
+  if (input.resourceOnly) {
+    const tool = (await session.api.targets(session.signal)).find(target => target.id === 'read_text_file')!
+    assert.ok(tool, 'The isolated machine must provide its ordinary file reader')
+    await session.page.getByRole('button', {name: 'Berry tools', exact: true}).click()
+    await session.page.getByRole('button', {name: tool.definition.title ?? tool.definition.name, exact: true}).click()
+    await session.expect(session.page.getByRole('button', {name: 'Berry tools · 1 selected', exact: true})).toBeVisible()
+  }
   await session.page.getByRole('button', {name: `Add and open ${input.title}`, exact: true}).click()
   await session.expect(session.page.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable({timeout: 60000})
   assert.equal(await session.page.evaluate(() => globalThis.document.documentElement.getAttribute('data-berry-evaluation-document')), document,
@@ -28,6 +35,7 @@ export default async function run(session: DesktopSession, input: {title: string
   const agent = (await session.api.info(session.signal)).agents.find(item => item.title === input.title)
   assert.ok(agent?.available && agent.instanceId)
   const preparation = (await session.api.preparations(session.signal)).find(item => item.root === agent.selection?.preparation)!
+  if (input.resourceOnly) assert.ok(preparation.installation.permissions.includes('read_text_file'))
   const binding = preparation.installation.connections?.['acp.session']
   assert.ok(binding)
   const instance = agent.instanceId, scope = 'native-workflow-' + randomBytes(8).toString('hex')
@@ -79,7 +87,8 @@ export default async function run(session: DesktopSession, input: {title: string
       if(await details.getAttribute('aria-expanded')!=='true')await details.click()
     }
     const question = await form.innerText()
-    assert.ok(question.includes(scope) || uiPhase && question.includes('load') && catalogAddresses.some(address=>question.includes(address)),
+    assert.ok(question.includes(scope) || input.resourceOnly && question.includes('call_tool') && question.includes('read_text_file') && !question.includes('"arguments"')
+      || uiPhase && question.includes('load') && catalogAddresses.some(address=>question.includes(address)),
       'An unexpected native operation must not be automatically authorized')
     await session.evidence.json('permission-' + permissionCount, {question})
     await choices.first().click()
@@ -136,6 +145,35 @@ export default async function run(session: DesktopSession, input: {title: string
     await session.expect(session.page.getByRole('textbox', {name:'Message',exact:true})).toBeEditable()
   }
   await session.evidence.json('opening-latency', {documentPreserved:true,idle:true,timings})
+  if (input.resourceOnly) {
+    const args = {path: scope + '/input.json'}
+    await send(`Use only the Berry MCP call_tool to first inspect id "read_text_file" without arguments, then call it with arguments set to the JSON string ${JSON.stringify(JSON.stringify(args))}. Do not use native tools or read other files. Reply with the marker from that file only and remember it.`)
+    await completed(marker)
+    const calls = async (execution: string): Promise<Awaited<ReturnType<typeof session.api.inspect>>['calls']> => {
+      const view = await session.api.inspect(execution, session.signal)
+      return [...view.calls, ...(await Promise.all(view.calls.filter(call => call.childId).map(call => calls(call.childId!)))).flat()]
+    }
+    const read = (await calls((await current()).executionId)).filter(call => call.target?.id === 'read_text_file')
+    assert.equal(read.length, 1); assert.equal(read[0]!.outcome?.status, 'completed')
+    assert.deepEqual(await session.api.value(read[0]!.args!, session.signal), args)
+    assert.equal(digest(await readFile(join(directory, 'input.json'))), digest(original))
+    await session.close(); await session.launch(); await session.attachLocal()
+    await allAgents(session.page)
+    await session.page.getByTestId('agent-' + agent.id).getByRole('button', {name: 'Open ' + input.title, exact: true}).click()
+    assert.equal((await current()).id, instance)
+    await send('Do not use tools. Recall the exact marker from the file you just read. Reply with that marker only.')
+    await completed(marker)
+    assert.equal((await calls((await current()).executionId)).filter(call => call.target?.id === 'read_text_file').length, 1)
+    await session.expect(session.page.getByLabel('Working', {exact:true})).toHaveCount(0)
+    await session.evidence.json('conversation-feed', await inspectConversationFeed(session.page, await session.historyRecords(instance)))
+    await session.evidence.json('resource-result', {instance, nativePrompts:completedNativeCalls, resourceCalls:read.length, grantReviewed:true, originalInput:true, recalled:true, idle:true})
+    return
+  }
+  if (input.openingOnly === true) {
+    await session.evidence.json('conversation-feed', await inspectConversationFeed(session.page, await session.historyRecords(instance)))
+    await session.evidence.json('opening-result', {instance, nativePrompts: completedNativeCalls, permissions: permissionCount})
+    return
+  }
   await send(`Work only inside the relative folder ${scope} in your current workspace. Read its input.json with a file tool. Write output.json containing exactly the original marker and label and the numeric sum of values, as {"marker":...,"label":...,"sum":...}. Do not modify input.json, read unrelated files, use the network or delegate. Reply with the original marker only after writing the file.`)
   const first = await completed(marker), expected = {marker, label: fixture.label, sum: 138}
   assert.ok(first.includes(marker))

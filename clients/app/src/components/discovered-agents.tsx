@@ -32,7 +32,7 @@ export function DiscoveredAgents({api, state, search, refresh, open, apply}: {
   }
   if (!supported) return null
   const connected = snapshot.connected && state.status === 'connected' && !state.resetting && !state.launching
-  const candidates = snapshot.value?.candidates.filter(item => (!item.installed || item.changed && !item.pending)
+  const candidates = snapshot.value?.candidates.filter(item => !item.pending
     && (item.title + ' ' + item.location).toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())) ?? []
   const pending = snapshot.value?.candidates.filter(item => item.installed && item.pending) ?? []
   const updating = review?.operation === 'update'
@@ -54,7 +54,7 @@ export function DiscoveredAgents({api, state, search, refresh, open, apply}: {
           <Text style={{color: color.secondary}}>{review.location}</Text></View>
       </View>
       <Text style={{color: color.secondary, lineHeight: 22}}>{updating
-        ? 'An update is available. Review its access to use it for new conversations. Existing conversations, files and drafts stay saved; their earlier work is not repeated or silently moved to the new version.'
+        ? 'Review this agent’s connection and access for new conversations. Existing conversations, files and drafts stay saved; earlier work keeps its original permissions.'
         : added
         ? review.application === 'new-instances' ? 'Your agent is ready. Open its conversation to get started.'
           : 'Your agent is saved. Apply the change to open its conversation. This restarts the machine and interrupts active connections; saved work and history are kept.'
@@ -64,6 +64,20 @@ export function DiscoveredAgents({api, state, search, refresh, open, apply}: {
         <Text style={{color: color.secondary, lineHeight: 21}}>Its native tools keep the access allowed by your system and its settings.</Text>
         {review.permissions.includes('show_ui') && <Text style={{color: color.secondary, lineHeight: 21}}>In Berry, it can display interactive forms, receive your submissions in this conversation and save data belonging to this agent instance.</Text>}
       </View>}
+      {!added && review.tools && <Details label={`Berry tools${review.access?.length ? ' · ' + review.access.length + ' selected' : ''}`}>
+        <View style={{gap: 10}}>
+          <Text style={{color: color.secondary, lineHeight: 21}}>Choose which tools this agent can use, including services already connected to Berry. Each service keeps its own sign-in. Access is saved when you confirm below.</Text>
+          {review.tools.length ? review.tools.map(tool => <View key={tool.id} style={{gap: 4}}>
+            <Button label={tool.title} selected={review.access?.includes(tool.id) === true} disabled={busy || !connected}
+              icon={review.access?.includes(tool.id) ? 'checkbox-outline' : 'square-outline'}
+              onPress={() => run(async signal => {
+                const access = review.access?.includes(tool.id) ? review.access.filter(id => id !== tool.id) : [...review.access ?? [], tool.id]
+                setReview(readHarnessReview(await api.resource('harnesses', signal, {action: updating ? 'review-update' : 'review', candidate: review.candidate, access})))
+              })} />
+            <Text style={{color: color.secondary, lineHeight: 20}}>{tool.description}</Text>
+          </View>) : <Text style={{color: color.secondary}}>No additional tools are available. You can allow tools in Settings → Components → Agent access.</Text>}
+        </View>
+      </Details>}
       {!!apply && review.application === 'next-host-open' && <Text style={{color: color.secondary, lineHeight: 21}}>{updating
         ? 'Applying this update reopens the machine and interrupts active connections. Start a new conversation after reopening to use the reviewed version.'
         : 'Berry will reopen the machine and take you straight to this agent. Active connections will be interrupted; saved conversations are kept.'}</Text>}
@@ -73,7 +87,8 @@ export function DiscoveredAgents({api, state, search, refresh, open, apply}: {
           : apply ? <Button label={updating ? 'Apply update' : 'Apply and open'} primary icon="arrow-forward" disabled={busy || !connected} onPress={() => run(async () => {await apply(updating ? undefined : added)})} />
           : <Text style={{color: color.secondary}}>Reopen this machine on its host to activate the agent.</Text>
           : <Button label={busy ? 'Adding…' : `${updating ? 'Update connection for' : 'Add and open'} ${review.title}`} primary icon={updating ? 'refresh-outline' : 'add-outline'} disabled={busy || !connected} onPress={() => run(async signal => {
-            const receipt = await api.resource('harnesses', signal, {action: updating ? 'update' : 'add', candidate: review.candidate, review: review.review}) as {agent?: unknown; application?: unknown}
+            const receipt = await api.resource('harnesses', signal, {action: updating ? 'update' : 'add', candidate: review.candidate, review: review.review,
+              ...(review.access ? {access: review.access} : {})}) as {agent?: unknown; application?: unknown}
             if (typeof receipt.agent !== 'string') throw new Error('The installation receipt was not recognized. Refresh the list to inspect the saved state.')
             signal.throwIfAborted(); setAdded(receipt.agent)
             if (receipt.application === 'new-instances') {await refresh(); open(receipt.agent)}
@@ -88,9 +103,9 @@ export function DiscoveredAgents({api, state, search, refresh, open, apply}: {
         <AgentIcon name={item.title} /><View style={{flex: 1, gap: 5}}>
           <Text style={{color: color.ink, fontSize: 17, fontWeight: '600'}}>{item.title}</Text>
           <Text style={{color: color.secondary}}>{item.location}</Text>
-          {!!item.installed && <StatusLabel label="Update available" attention />}
+          {!!item.installed && item.changed && <StatusLabel label="Update available" attention />}
         </View>
-        <Button label={item.installed ? 'Review update' : 'Add'} accessibilityLabel={`${item.installed ? 'Review update for' : 'Add'} ${item.title} from ${item.location}`} icon={item.installed ? 'refresh-outline' : 'add-outline'} disabled={busy || !connected}
+        <Button label={item.installed ? item.changed ? 'Review update' : 'Manage access' : 'Add'} accessibilityLabel={`${item.installed ? item.changed ? 'Review update for' : 'Manage access for' : 'Add'} ${item.title} from ${item.location}`} icon={item.installed ? 'settings-outline' : 'add-outline'} disabled={busy || !connected}
           onPress={() => run(async signal => {
             const value = readHarnessReview(await api.resource('harnesses', signal, {action: item.installed ? 'review-update' : 'review', candidate: item.id}))
             signal.throwIfAborted(); setReview(value); setAdded(undefined)

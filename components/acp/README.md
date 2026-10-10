@@ -360,6 +360,41 @@ launcher supports `.cmd` in this slice; other Windows profiles require native
 bounds, without loading shell startup files. Discovery is not an exhaustive disk
 search and does not qualify every installation layout.
 
+The Claude release has a reviewed build correction in `bridges/release.ts`.
+Upstream launches background `claude auth status --json` at initialize and before
+each prompt. The native command can start token refresh and exit before saving
+its result. The correction removes those two probes; the actual native session
+owns authentication and still reports its account through the SDK. Berry does
+not copy native credentials, delete refresh locks or implement native refresh.
+Run `npm run acp:build` after installing the bridge dependencies. Desktop runtime
+builds apply the same source-hash checked correction. Its directory and bridge
+identity differ from upstream; the original exact distribution remains available
+to retained selections until an ordinary connection review. Codex's identity is
+unchanged. No runtime patching, prototype override or package installation occurs.
+
+Conversation version 9 exposes the authored `call_tool` routine over the existing
+scoped MCP connection. It loads an already granted Tool's exact Native interface,
+then calls it through ordinary Control when explicit JSON arguments are supplied.
+This supports configured OAuth services without handing their credentials to the
+native process or creating a second provider connection. The component retains
+provider authentication, catalog and connection ownership. ACP session access,
+upstream OAuth readiness and the preparation's operation grants stay separate.
+There are no vendor branches in Conversation or the MCP projection.
+
+Add/Manage access reviews offer current Tools under the saved machine ceiling.
+Selected access is part of the same reviewed Installations transaction; neither
+service login nor discovery grants it. Revocation or a changed review refuses
+before selection. Existing conversations keep their original exact preparations;
+new conversations use the explicitly reviewed access. The native host-account
+permissions of the external executable remain a separate boundary.
+
+`tests/oauth.test.ts` exercises two ACP conversations sharing one configured
+OAuth service, one refused preparation, one rotating refresh, provider disconnect,
+ordinary nested Control calls and absence of credentials in native/History output.
+`tests/acp-bridge-release.test.ts` uses unchanged upstream as a positive control
+for the removed native probes. These controlled checks do not certify every
+provider's optional MCP capabilities or native credential implementation.
+
 Review rehashes the selected entrypoint, captures its working/account scope and
 shows native access. Add combines the existing Components, MachinePermissions
 and Installations proposals in one State/History transaction. Until the next

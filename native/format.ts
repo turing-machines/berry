@@ -10,19 +10,19 @@ import {instructionTemplateContract} from './template.ts'
 // Field inventories are the same ones used by admission. The receiving native
 // implementation captures this text in the ordinary preparation environment.
 export function nativeFormat(): string {
-  return format(true, true, true, true, true, true, true)
+  return format(true, true, true, true, true, true, true, true)
 }
 
 // Additive session, code-conversation and funding requirements leave predecessor
 // contracts supported. Recognize complete predecessor text, never old fragments.
 // Other changes to this generated contract still require explicit validation.
 export function supportsNativeFormat(value: string): boolean {
-  return value === nativeFormat() || value === format(true, true, true, true, true, true) || value === format(true, true, true, true, true) || value === format(true, true, true, true) || value === format(true, true, true, false)
+  return value === nativeFormat() || value === format(true, true, true, true, true, true, true) || value === format(true, true, true, true, true, true) || value === format(true, true, true, true, true) || value === format(true, true, true, true) || value === format(true, true, true, false)
     || value === format(true, true, false, false)
     || value === format(true, false, false, false) || value === format(false, false, false, false)
 }
 
-function format(sessions: boolean, live: boolean, codeConversation: boolean, funding: boolean, catalog = false, machine = false, toolReader = false): string {
+function format(sessions: boolean, live: boolean, codeConversation: boolean, funding: boolean, catalog = false, machine = false, toolReader = false, codeTools = false): string {
   return `Berry native source contract
 
 Source: Markdown with strict YAML 1.2 between opening and closing --- lines,
@@ -219,8 +219,13 @@ next model decision. Use get_machine for current discovery; discovery grants no
 access, and loading never invokes the Tool. async:true uses ordinary Control
 receipts and completion notifications. The complete captured Targets survive
 restart; later host permissions cannot widen an accepted preparation. A changed
-resource implementation requires ordinary preparation review. This reader does
-not add dynamic method lookup to JavaScript or a native model-session bridge.
+resource implementation requires ordinary preparation review. ${codeTools ? `A newly prepared
+JavaScript routine declaring the native load_tool can call tools[result.value.name]
+with the input specified by JSON.parse(result.value.definition). Only its exact
+captured interfaces are callable; context.catalog() still lists declared Tools.
+Retained code without this capability keeps its original construction. Native
+model sessions do not support this reader.` : `This reader does
+not add dynamic method lookup to JavaScript or a native model-session bridge.`}
 ` : ''}
 Build returns retained content without preparation or installation. prepare_agent binds
 exact resources and grants; start_agent invokes a prepared export and returns its

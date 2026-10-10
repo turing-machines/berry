@@ -16,7 +16,8 @@ import {contextManagement, type ContextManagement, type ContextPolicy} from '../
 import { resolveName } from './names.ts'
 import type { CompiledSource } from './compile.ts'
 import type { Content } from '../machine/content.ts'
-import type { Dependency } from './content.ts'
+import {contentTools, type Dependency} from './content.ts'
+import {reference} from '../machine/memory/memory.ts'
 import { UnavailableBinding, UnavailableResource } from '../machine/control/bindings.ts'
 import { generationFeedbackPolicy } from './retry.ts'
 import {resourceRetryPolicy} from '../machine/control/retry.ts'
@@ -109,11 +110,23 @@ export function composeRoutines(management: ContextManagement, definitions: read
       if (!code) throw new UnavailableResource('JavaScript runtime is unavailable')
       if (policies.has(source.definition.name)) throw new Error('Generation context policy cannot be used for code')
       const tools = new Set(toolNames(source))
+      // Code may use the exact interfaces supplied by its native Tool reader.
+      // Keep schemas out of catalog(); the reader supplies them on demand. A
+      // retained pre-extension routine keeps its original callable surface.
+      const reader = imports.get('load_tool')
+      const codeInterfaces = tools.has('load_tool') && reader && content?.readers.has(reader.binding.id)
+        && (captured === undefined || isObject(retained) && retained.codeInterfaces !== undefined)
+        ? [...contentTools([...content.interfaces.keys()].map(reference), {content: content.reader, interfaces: content.interfaces, readers: content.readers}, reader.permissions)]
+          .sort((a, b) => compare(a.name!, b.name!)) : undefined
       for (const id of toolNames(source)) {
         const short = id.split('.').at(-1)!
         try { if (resolveName(short, new Set(toolNames(source)), source.definition.name) === id) tools.add(short) } catch { /* Ambiguous names stay qualified. */ }
       }
-      return { source, model: undefined, configuration: undefined, environment: undefined,
+      for (const dependency of codeInterfaces ?? []) {
+        if (tools.has(dependency.name!)) throw new UnavailableBinding('Loaded interface conflicts with a declared code Tool: ' + dependency.name)
+        tools.add(dependency.name!)
+      }
+      return { source, model: undefined, configuration: undefined, environment: undefined, codeInterfaces,
         instructions: undefined, template: undefined, templateParts: undefined,
         compiled: code.compile(source.code, {tools: [...tools], ...(source.next ? {continuation: true} : {}), ...(source.port ? {port: source.port} : {}),
         ...(source.catalog ? {catalog:toolNames(source).map(name=>{
@@ -219,7 +232,8 @@ export function composeRoutines(management: ContextManagement, definitions: read
     retry: resourceRetryPolicy,
     feedback: generationFeedbackPolicy,
     ...(content ? { content: content.reader.root } : {}),
-    routines: nodes.map(({ source, model, environment, configuration, template }) => ({ source, ...(model ? { model: modelExecution(model.descriptor), settings: model.settings } : { runtime: code!.version }),
+    routines: nodes.map(({ source, model, environment, configuration, template, codeInterfaces }) => ({ source, ...(model ? { model: modelExecution(model.descriptor), settings: model.settings } : { runtime: code!.version }),
+      ...(codeInterfaces === undefined ? {} : {codeInterfaces}),
       ...(template ? {templates: 'singular-jsonpath'} : {}),
       ...(configuration ? {configuration: configuration.snapshot} : {}),
       ...(environment && Object.keys(environment).length ? { environment } : {}),
@@ -293,13 +307,15 @@ export function composeRoutines(management: ContextManagement, definitions: read
     return {target: adapter ? targetOf(adapter) : target, args: route.args,
       permissions: granted(adapter ? source.definition.name : route.name)}
   }
-  const routines = nodes.map(({ source, model, compiled, instructions, configuration, template, templateParts }) => {
+  const routines = nodes.map(({ source, model, compiled, instructions, configuration, template, templateParts, codeInterfaces }) => {
     if ('code' in source && compiled) return new CodeRoutine(source, compiled, identity(source.definition.name), version,
       granted(source.definition.name), (call, index) => {
           if (!call || typeof call.target !== 'string' || !call.target.trim()) {
             throw new Error(`Invalid JavaScript adapter proposal: calls[${index}].target must name a declared tool`)
           }
           if (call.permissions !== undefined) throw new Error('Code call cannot override dependency permissions')
+          const loaded = codeInterfaces?.find(dependency => dependency.name === call.target)
+          if (loaded) {const {name: _name, ...dependency} = loaded; return {...call, ...dependency}}
           const name = resolveName(call.target, new Set(toolNames(source)), source.definition.name)
           return { ...call, target: targets.get(name)!, permissions: granted(name), ...connection(source, name) }
       }, source.next ? transfer(source) : undefined)

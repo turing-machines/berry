@@ -157,6 +157,66 @@ test('on-demand Tool interfaces execute through Control under captured grants an
   } finally {await control.close()}
 })
 
+test('code loads exact granted interfaces on demand without advertising the resource catalog or widening retained authority', async () => {
+  let effects = 0
+  const local = tool(async args => {effects++; return {isError: false, content: args as Json}}, 'service.mcp')
+  const foreign = tool(async () => {throw Error('Foreign service was invoked')}, 'foreign.mcp')
+  const bytes = buildComposition([source('main', `export default async function(input, tools, context) {
+    const catalog = context.catalog();
+    if (catalog.length !== 1 || catalog[0].name !== 'load_tool') throw new Error('Ambient schema disclosure');
+    const loaded = await tools.load_tool({id: input.id});
+    return await tools[loaded.value.name](input.args);
+  }`, {language: 'javascript', tools: ['load_tool'], catalog: true})], 'main')
+  const {root, memory} = importBundle(bytes), read = (ref: string) => memory.get(ref), catalog = new ModelCatalog([])
+  const b = loadComposition(read, root, catalog, [local, foreign], [local.id], javascript)
+  const captures = new Map(b.captures!.map(value => [address(value), value]))
+  const restored = loadComposition(read, root, catalog, [foreign, local], [local.id, foreign.id], javascript, true, new Map(), captures)
+  assert.deepEqual(restored.exports, b.exports)
+  assert.deepEqual(restored.captures, b.captures)
+  assert.throws(() => loadComposition(read, root, catalog, [{...local, version: 'changed'}], [local.id], javascript, true, new Map(), captures), /exact granted implementations/)
+  const {control, history} = await setup(restored.bindings)
+  try {
+    await history.admit(bytes)
+    for (const value of restored.captures!) await history.retain(value)
+    const entry = restored.exports[0]!
+    const id = await control.start(entry.target, {id: local.id, args: {text: 'Original request'}}, entry.permissions, limits)
+    assert.deepEqual(await control.run(id), {status: 'completed', content: {text: 'Original request'}})
+    assert.equal(effects, 1)
+    assert.equal(control.view(id).calls.filter(call => call.target?.id === local.id).length, 1)
+    const refused = await control.start(entry.target, {id: foreign.id, args: {}}, entry.permissions, limits)
+    assert.equal((await control.run(refused)).status, 'failed')
+    assert.equal(effects, 1)
+    assert.equal(control.view(refused).calls.some(call => call.target?.id === foreign.id), false)
+  } finally {await control.close()}
+})
+
+test('retained code without callable content keeps its complete predecessor construction', () => {
+  const local = tool(async () => ({isError: false, content: 'Retained'}), 'service.mcp')
+  const bytes = buildComposition([source('main', `export default async function(input, tools) { return await tools.load_tool({id: input}); }`,
+    {language: 'javascript', tools: ['load_tool']})], 'main')
+  const {root, memory} = importBundle(bytes), read = (ref: string) => memory.get(ref), catalog = new ModelCatalog([])
+  const b = loadComposition(read, root, catalog, [local], [local.id], javascript)
+  const captures = b.captures!.map(value => {
+    if ((value as any).implementation !== 'routine-v1') return value
+    const held = structuredClone(value) as any
+    for (const routine of held.routines) delete routine.codeInterfaces
+    return held
+  })
+  const held = captures.find(value => (value as any).implementation === 'routine-v1')!
+  const restored = loadComposition(read, root, catalog, [local], [local.id], javascript, true, new Map(), new Map(captures.map(value => [address(value), value])))
+  assert.equal(restored.exports[0]!.target, address(held) + '/main')
+  assert.deepEqual(restored.captures, captures)
+})
+
+test('a loaded code interface cannot shadow an explicitly declared Tool with the same label', () => {
+  const resource = tool(async () => ({isError: false, content: 'Resource'}), 'service.run')
+  const colliding = tool(async () => ({isError: false, content: 'Declared'}), contentToolName(targetOf(resource)))
+  const bytes = buildComposition([source('main', `export default function() {return 'No effect';}`,
+    {language: 'javascript', tools: ['load_tool', colliding.id]})], 'main', [], [colliding.id])
+  const {root, memory} = importBundle(bytes)
+  assert.throws(() => loadComposition(ref => memory.get(ref), root, new ModelCatalog([]), [resource, colliding], [resource.id, colliding.id], javascript), /conflicts with a declared code Tool/)
+})
+
 test('an asynchronously loaded Tool keeps the conversation responsive and retains its original completion', async () => {
   let finish!: () => void, effects = 0
   const pending = new Promise<void>(resolve => {finish = resolve})

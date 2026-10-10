@@ -1,8 +1,5 @@
-import {createHash} from 'node:crypto'
-import {readFileSync} from 'node:fs'
 import {realpath} from 'node:fs/promises'
 import {dirname} from 'node:path'
-import {fileURLToPath} from 'node:url'
 import {Component} from '../../machine/component.ts'
 import type {ComponentRecord} from '../../machine/components.ts'
 import type {ComponentContribution} from '../contracts.ts'
@@ -14,7 +11,8 @@ import {validateValue, type Schema} from '../../machine/control/tool-definition.
 import {isObject} from '../../utils/object.ts'
 import {acpConfiguration, finiteACPConfiguration, acpTimeout, readACPConfiguration, type ACPConfiguration} from './configuration.ts'
 import {ACPResource, type ACPExecution} from './resource.ts'
-import {harnessProfiles, type HarnessProfile} from './profiles.ts'
+import {harnessProfiles} from './profiles.ts'
+import {bridgeEntry} from './bridges/release.ts'
 
 export type HarnessConfiguration = ACPConfiguration & Readonly<{location: Readonly<{kind: 'local'}> | HostEndpoint; bridge: string}>
 const hostProperties: NonNullable<Schema['properties']> = {
@@ -26,11 +24,6 @@ export const harnessConfiguration: Schema = {...acpConfiguration, properties: {.
 export const finiteHarnessConfiguration: Schema = {...finiteACPConfiguration, properties: {...finiteACPConfiguration.properties, ...hostProperties},
   required: [...finiteACPConfiguration.required!, 'location', 'bridge']}
 
-export function bridgeIdentity(profile: HarnessProfile): string {
-  const lock = readFileSync(fileURLToPath(new URL('./bridges/package-lock.json', import.meta.url)))
-  return address({profile: profile.id, args: profile.args, bridge: profile.bridge ?? null,
-    dependencies: 'sha256:' + createHash('sha256').update(lock).digest('hex')})
-}
 function configuration(input: Json): HarnessConfiguration {
   validateValue(input, harnessConfiguration)
   const value = immutable(input) as HarnessConfiguration
@@ -42,7 +35,8 @@ function configuration(input: Json): HarnessConfiguration {
     || location.kind === 'windows' && Object.keys(location).length !== 2)
     throw new Error('Harness execution scope is invalid')
   const profile = harnessProfiles.find(profile => profile.id === value.runtime.candidate.profile)
-  if (!profile || bridge !== bridgeIdentity(profile)) throw new Error('The selected harness bridge changed; review this installation before new work')
+  if (!profile) throw new Error('The selected harness profile is unavailable')
+  bridgeEntry(profile, bridge)
   if (value.runtime.candidate.platform === 'win32' && /["%!^\r\n]/.test(value.runtime.candidate.path))
     throw new Error('The native adapter cannot safely launch this Windows path')
   return value
@@ -73,7 +67,7 @@ export class HarnessComponent extends Component<ComponentContribution> {
         if ((config.location.kind !== 'local') !== !!remote) throw new Error('The selected Computer does not match the reviewed execution scope')
         if (remote && address(remote.location) !== address(config.location)) throw new Error('The selected native execution location changed')
         const localSource = new LocalExecutableSource(host.workspace!.root, host.environment, config.home)
-        const bridge = profile.bridge ? fileURLToPath(new URL(`./bridges/node_modules/${profile.bridge.package}/dist/index.js`, import.meta.url)) : undefined
+        const bridge = bridgeEntry(profile, config.bridge)
         const executable = remote ? remote.runtime : process.execPath
         const entry = bridge ? remote ? await remote.hostFile(bridge, signal) : bridge : undefined
         const execution: ACPExecution = {
@@ -85,7 +79,8 @@ export class HarnessComponent extends Component<ComponentContribution> {
             const profiles = [profile.discovery]
             const reviewed = remote ? await remote.inspectRuntime(configuration.runtime.candidate, profiles, config.cwd, signal)
               : await localSource.review(configuration.runtime.candidate, profiles, signal)
-            if (reviewed.integrity !== configuration.runtime.integrity || bridgeIdentity(profile) !== config.bridge)
+            bridgeEntry(profile, config.bridge)
+            if (reviewed.integrity !== configuration.runtime.integrity)
               throw new Error('The selected harness or bridge changed; no native prompt was sent')
           },
           launch: async (configuration, cwd, _signal, limits = {inputBytes: 1048576, bytes: 1048576}) => ({launch: {

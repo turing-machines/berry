@@ -81,6 +81,34 @@ test('adding a discovered agent activates its new dependency closure without reo
   await machine.cancel(id)
 })
 
+test('native agent access is explicitly reviewed within the saved machine ceiling and retained conversations keep their grants', linux, async t => {
+  const f = await fixture(t, new MemoryStore(), [], true)
+  const ceiling = await f.owner.authority.read()
+  await f.owner.authority.select(ceiling.version, [...ceiling.permissions, 'read_text_file'])
+  await f.reopen()
+  const initial = await f.review()
+  assert.deepEqual(initial.access, [])
+  assert.ok(initial.tools?.some(tool => tool.id === 'read_text_file'))
+  assert.ok(!initial.permissions.includes('read_text_file'))
+  await assert.rejects(f.owner.discovery.send({action: 'review', candidate: initial.candidate, access: ['not-granted']}, signal()), /currently available tools/)
+  const review = readHarnessReview(await f.owner.discovery.send({action: 'review', candidate: initial.candidate, access: ['read_text_file']}, signal()))
+  assert.ok(review.permissions.includes('read_text_file'))
+  await assert.rejects(f.owner.discovery.send({action: 'add', candidate: review.candidate, review: initial.review, access: ['read_text_file']}, signal()), /review/i)
+  await f.owner.discovery.send({action: 'add', candidate: review.candidate, review: review.review, access: ['read_text_file']}, signal())
+  const before = f.owner.machine.selections.find(item => item.id === review.installation)!.preparation!
+  const original = f.owner.machine.installations.find(item => item.root === before)!
+  assert.ok(original.installation.permissions.includes('read_text_file'))
+  const update = readHarnessReview(await f.owner.discovery.send({action: 'review-update', candidate: review.candidate, access: []}, signal()))
+  assert.ok(!update.permissions.includes('read_text_file'))
+  await f.owner.discovery.send({action: 'update', candidate: review.candidate, review: update.review, access: []}, signal())
+  await f.reopen()
+  const selected = f.owner.machine.selections.find(item => item.id === review.installation)!
+  assert.notEqual(selected.preparation, before)
+  assert.ok(!f.owner.machine.installations.find(item => item.root === selected.preparation)!.installation.permissions.includes('read_text_file'))
+  assert.ok(f.owner.machine.installations.find(item => item.root === before)!.available, 'Review does not rewrite accepted work')
+  assert.deepEqual(await f.trace(), [], 'Review, permission changes and reconstruction do not submit a prompt')
+})
+
 test('an external conversation reads fresh machine facts through its captured Tool without widening permissions', linux, async t => {
   const f = await fixture(t, new MemoryStore(), [], true), review = await f.review()
   assert.ok(review.permissions.includes('get_machine'))
@@ -352,7 +380,7 @@ for (const version of ['1','2','3','4','5','6','7']) test(`reviewed version-${ve
   await f.reopen()
   const next = f.owner.machine.selections.find(item => item.id === selected.id)!
   assert.notEqual(next.preparation, original)
-  assert.equal(f.owner.machine.installations.find(item => item.root === next.preparation)?.package?.version, '8')
+  assert.equal(f.owner.machine.installations.find(item => item.root === next.preparation)?.package?.version, '9')
   assert.deepEqual(f.owner.machine.installations.find(item => item.root === next.preparation)?.installation.connections,
     {'acp.session': connection}, 'The new selection must use the file-capable binding')
   assert.deepEqual(f.owner.machine.inspect(instance).target, target)

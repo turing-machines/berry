@@ -6,6 +6,7 @@ catalog: true
 conversation: true
 tools:
   - get_machine
+  - call_tool
   - acp.session: {async: true}
   - read_call
   - send_call
