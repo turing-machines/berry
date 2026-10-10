@@ -262,11 +262,15 @@ test('the personal assistant continues after SIGKILL with retained context, medi
           function: { name: 'read_text_file', arguments: JSON.stringify({ path: 'note.txt' }) } }] }
         reason = 'tool_calls'
       } else {
-        const exchange = JSON.parse(body.messages.at(-2).content)
-        assert.equal(exchange.type, 'recorded_exchange')
-        assert.equal(exchange.response.calls[0].name, 'read_text_file')
-        assert.equal(exchange.results[0].outcome.status, 'completed')
-        assert.match(JSON.stringify(exchange.results[0].outcome.content), /Project evidence: blue/)
+        assert.equal(body.messages[0].content, requests[1].messages[0].content,
+          'Reading a file does not change machine orientation or invalidate native continuation')
+        assert.deepEqual(body.messages.at(-3), {role: 'assistant', content: 'Reading the note.',
+          tool_calls: [{id: 'read-note', type: 'function', function: {name: 'read_text_file', arguments: JSON.stringify({path: 'note.txt'})}}]},
+        'The new exchange retains its exact provider continuation under the unchanged prefix')
+        const result = body.messages.at(-2)
+        assert.equal(result.role, 'tool')
+        assert.equal(result.tool_call_id, 'read-note')
+        assert.match(result.content, /Project evidence: blue/)
         delta = { role: 'assistant', content: 'Project Cedar uses blue; the note confirms it.' }
       }
       response.setHeader('content-type', 'text/event-stream')
@@ -275,7 +279,9 @@ test('the personal assistant continues after SIGKILL with retained context, medi
         + 'data: [DONE]\n\n')
     } catch (error) {
       failures.push(error)
-      response.writeHead(500).end()
+      // A fixture assertion is not a transient provider outage. Fail once so
+      // the original contract mismatch is not buried under retry failures.
+      response.writeHead(400).end()
     }
   })
   await new Promise<void>(resolve => model.listen(0, '127.0.0.1', resolve))
@@ -284,7 +290,9 @@ test('the personal assistant continues after SIGKILL with retained context, medi
     await model.close()
   })
   const endpoint = `http://127.0.0.1:${(model.address() as { port: number }).port}`
-  const args = ['tests/fixtures/assistant-process.ts', w.state, project, endpoint]
+  const bundle = join(w.directory, 'assistant.bundle')
+  writeFileSync(bundle, await buildAssembly('assemblies/assistant.yaml'))
+  const args = ['tests/fixtures/assistant-process.ts', w.state, project, endpoint, bundle]
   const first = await launch(t, args), id = first.executionId!, encoded = encodeURIComponent(id)
   const observe = async (owner: typeof first, until: (page: any) => boolean, after = 0) => owner.observe(id, until, after).catch(async error => {
     const view = await owner.request(`/executions/${encoded}`)

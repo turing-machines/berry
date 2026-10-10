@@ -1,13 +1,14 @@
 import { HostComponents } from '../../composition/components.ts'
-import { buildAssembly, openAssembly, startAssembly } from '../../composition/assembly.ts'
+import { openAssembly, startAssembly } from '../../composition/assembly.ts'
+import { readFileSync } from 'node:fs'
 import { Host } from '../../composition/host.ts'
 import { SystemClock } from '../../adapters/clock/system.ts'
 import { token } from './server-bindings.ts'
 
-const [state, workspace, endpoint] = process.argv.slice(2)
-if (!state || !workspace || !endpoint) throw new Error('Missing assistant witness arguments')
+const [state, workspace, endpoint, bundle] = process.argv.slice(2)
+if (!state || !workspace || !endpoint || !bundle) throw new Error('Missing assistant witness arguments')
 const installed = await new HostComponents({ workspace, state, environment: { PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: 'C.UTF-8' } }).open()
-const { assembly, machine } = await openAssembly(state, await buildAssembly('assemblies/assistant.yaml'), installed,
+const { assembly, machine } = await openAssembly(state, readFileSync(bundle), installed,
   { openrouter: 'fixture' }, (_url, init) => fetch(endpoint, init), installed.code)
 const executionId = (await startAssembly(machine, assembly, Date.now()))!
 const server = new Host(machine, { entry: assembly.entry, entrySelection: assembly.entrySelection, startup: assembly.startup, limits: assembly.limits, token, executionId }, new SystemClock())
