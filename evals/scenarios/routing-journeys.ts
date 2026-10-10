@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {randomBytes} from 'node:crypto'
+import {createHash, randomBytes} from 'node:crypto'
 import {readFile, writeFile} from 'node:fs/promises'
 import {dirname, isAbsolute, join, resolve} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
@@ -21,14 +21,16 @@ import {buildComposition} from '../../native/build.ts'
 import {videoStudioConnections} from '../../scripts/video-studio-package.ts'
 import type {SecretsSnapshot} from '../../machine/secrets.ts'
 import type {Json} from '../../machine/memory/value.ts'
+import {fileBytes, readFile as readRetainedFile} from '../../machine/files.ts'
+import {missingAttachmentTokens, routingAttachmentCases, type AttachmentExpectation} from '../fixtures/routing-attachments.ts'
 
-type Case = {id: string; category: string; request: string; mode: 'start' | 'continue' | 'self'; agent?: string; thread?: string; restart?: boolean}
+type Case = {id: string; category: string; request: Json; mode: 'start' | 'continue' | 'self'; agent?: string; thread?: string; restart?: boolean; attachment?: AttachmentExpectation}
 
 // Real, unchanged public agents. No recipient fixtures and no fake model replies.
 // Each native account is explicitly admitted by the existing evaluation runner.
-export default scenario({id: 'routing-journeys', version: '3', boundary: 'api', modelMode: 'live',
+export default scenario({id: 'routing-journeys', version: '5', boundary: 'api', modelMode: 'live',
   resources: ['native-harness'], timeoutMs: 1500000, evidenceBytes: 268435456,
-  description: 'Actual Assistant routes precise, contextual and boundary requests to Agent Builder, Video Studio and explicitly observed native harnesses, including restart and read-only status questions.',
+  description: 'Actual Assistant routes requests to Agent Builder, Video Studio and observed native harnesses. Optional attachment cases independently check unchanged delivery, actual image/file reading and continuation after restart.',
   async run(context) {
     const harnesses = (context.input.harnesses ?? [context.input]) as {profile: string; executable: string; nativeHome: string}[]
     const {profile, executable} = harnesses[0]!, {ffmpeg, ffprobe} = context.input
@@ -143,7 +145,7 @@ export default scenario({id: 'routing-journeys', version: '3', boundary: 'api', 
       await context.evidence.json('observations/' + label, data)
     }
     await observeWork('initial')
-    const cases: Case[] = [
+    let cases: Case[] = [
       {id: 'explain', category: 'simple question', mode: 'self', request: 'How does an agent plan differ from an already running agent? Answer briefly yourself. Do not create or delegate anything.'},
       {id: 'ab-start', category: 'explicit agent', mode: 'start', agent: 'agent_builder', thread: 'cedar', request: 'Ask Agent Builder to discuss an agent named Cedar that organizes notes by topic. For now propose only three requirements and one question; do not create files, build or install anything.'},
       {id: 'ab-context', category: 'purpose and project, no agent name', mode: 'continue', agent: 'agent_builder', thread: 'cedar', request: 'Add support for Russian and English notes to the Cedar requirements. Continue the discussion only, without building or installing anything.'},
@@ -167,7 +169,15 @@ export default scenario({id: 'routing-journeys', version: '3', boundary: 'api', 
       cases.push({id: 'second-native-restart', category: 'other native session retained across restart', mode: 'continue', agent: native.profile, thread: 'compass', restart: true, request: 'Return to the original Compass: email must be a string. Keep the other requirements from our JSON validator discussion. Explanation only, without tools or files.'})
     }
     for (const item of cases) if (item.agent === 'native' || harnesses.some(native => native.profile === item.agent))
-      item.request += ' The recipient answer must be at most 80 words.'
+      item.request = String(item.request) + ' The recipient answer must be at most 80 words.'
+    if (context.input.attachments === true) {
+      const subjects = context.input.attachmentSubjects ?? ['agent_builder', 'video_studio', ...harnesses.map(item => item.profile)]
+      assert.ok(Array.isArray(subjects) && subjects.length > 0 && new Set(subjects).size === subjects.length
+        && subjects.every(name => ['agent_builder', 'video_studio', ...harnesses.map(item => item.profile)].includes(name)),
+      'Select distinct available attachment recipients')
+      cases = await routingAttachmentCases(value => owner.machine.retain(value), subjects, context.signal)
+      await context.evidence.json('attachment-expectations', cases.map(item => ({id: item.id, ...item.attachment})))
+    }
     const requested = context.input.cases
     if (requested !== undefined) assert.ok(Array.isArray(requested) && requested.length > 0
       && new Set(requested).size === requested.length && requested.every(id => cases.some(item => item.id === id)),
@@ -180,7 +190,31 @@ export default scenario({id: 'routing-journeys', version: '3', boundary: 'api', 
     }
     for (const item of selected) {
       context.signal.throwIfAborted()
-      if (item.restart) {await close(); owner = await open(); agents = new Agents(owner.machine, {limits: owner.assembly.limits}, clock); await launch(); assert.equal(await agents.open(subjects.get('assistant')!.id), assistant)}
+      if (item.mode === 'continue' && !threads.has(item.thread!)) {
+        results.push({id: item.id, status: 'blocked', reason: 'The original project was not delivered; no replacement or repeated input was sent.'})
+        continue
+      }
+      if (item.restart) {
+        const count = requests, calls = owner.machine.executions.flatMap(view => view.calls.map(call => call.id)).sort()
+        await close(); owner = await open(); agents = new Agents(owner.machine, {limits: owner.assembly.limits}, clock); await launch()
+        assert.equal(await agents.open(subjects.get('assistant')!.id), assistant)
+        await delay(250, undefined, {signal: context.signal})
+        assert.equal(requests, count, 'Inert reopening must not dispatch inference')
+        assert.deepEqual(owner.machine.executions.flatMap(view => view.calls.map(call => call.id)).sort(), calls,
+          'Inert reopening must not replay delivery or recipient work')
+      }
+      for (const file of item.attachment?.files ?? []) {
+        const part = file.part as {raw?: string; file?: {$ref: string}}
+        const hash = createHash('sha256'); let bytes = 0
+        if (part.file) {
+          const manifest = readRetainedFile(await owner.machine.value(part.file.$ref))
+          for await (const chunk of fileBytes({get: ref => owner.machine.value(ref)}, manifest, 0, manifest.bytes, context.signal)) {
+            hash.update(chunk); bytes += chunk.length
+          }
+        } else {const raw = Buffer.from(part.raw!, 'base64'); hash.update(raw); bytes = raw.length}
+        assert.equal(hash.digest('hex'), file.sha256, 'Original attachment bytes must survive reopening')
+        assert.equal(bytes, file.bytes)
+      }
       const before = new Set(owner.machine.executions.flatMap(view => view.calls.map(call => call.id)))
       const recipientCursors = new Map([...threads.values()].map(id => [id, owner.machine.inspect(id).ports[id]!.records.length]))
       const cursor = owner.machine.inspect(assistant).ports[assistant]!.records.length
@@ -188,6 +222,7 @@ export default scenario({id: 'routing-journeys', version: '3', boundary: 'api', 
       const sequence = await owner.machine.send(assistant, {id: item.id, content: item.request})
       await context.evidence.json('admissions/' + item.id, {case: item, assistant, sequence, started})
       let quietAt = Date.now(), revision = ''
+      const checks: Record<string, string> = {delivery: 'not-run', observation: item.attachment ? 'not-run' : 'not-applicable', scope: 'not-run'}
       try {
         for (;;) {
           context.signal.throwIfAborted()
@@ -207,15 +242,29 @@ export default scenario({id: 'routing-journeys', version: '3', boundary: 'api', 
           const delivered = deliveries[0]!, receipt = delivered.outcome!.content as {executionId: string}
           const args = await owner.machine.value(delivered.args!) as {input?: Json; content?: Json}
           assert.equal(delivered.target!.definition.name, item.mode === 'start' ? 'start_execution' : 'send_message')
-          assert.equal(args[item.mode === 'start' ? 'input' : 'content'], item.request, 'Original user request must reach its recipient unchanged')
+          assert.deepEqual(args[item.mode === 'start' ? 'input' : 'content'], item.request, 'Original user request must reach its recipient unchanged')
           const recipient = owner.machine.inspect(receipt.executionId)
           assert.equal(recipient.target.id, subjects.get(item.agent!)!.target, 'Actual selected public agent must receive the request')
           if (item.mode === 'continue') assert.equal(receipt.executionId, threads.get(item.thread!), 'Continue the exact original work')
           else threads.set(item.thread!, receipt.executionId)
+          if (item.mode === 'start') assert.deepEqual(await owner.machine.value(recipient.input!), item.request)
+          else {
+            const admitted = (await readPort(receipt.executionId, recipientCursors.get(receipt.executionId) ?? 0)).filter(record => record.direction === 'input')
+            assert.equal(admitted.length, 1, 'One original input at the receiving Port')
+            assert.deepEqual(admitted[0]!.content, item.request)
+          }
+          checks.delivery = 'passed'
           const output = (await readPort(receipt.executionId, recipientCursors.get(receipt.executionId) ?? 0))
             .filter(r => r.direction === 'output' && (r.content as any)?.type === 'response.completed')
           assert.ok(output.length, 'Native or Berry recipient must answer this input, not merely have an earlier reply')
           await context.evidence.json('recipients/' + item.id, {execution: receipt.executionId, messages: output})
+          if (item.attachment) {
+            const text = output.map(record => (record.content as {response: {content: Json}}).response.content)
+              .filter(value => typeof value === 'string').join('\n')
+            const missing = missingAttachmentTokens(text, item.attachment.tokens)
+            await context.evidence.json('observation/' + item.id, {text, expected: item.attachment.tokens, missing})
+            checks.observation = missing.length ? 'failed' : 'passed'
+          }
         }
         assert.ok(!calls.some(call => /^(gemini-media\.(clip|music)|openrouter-gpt-image|openrouter-nano-banana)/.test(call.target?.id ?? '')), 'Discussion must not generate media')
         assert.ok(!calls.some(call => ['develop', 'build_agent', 'install_agent', 'write_file', 'edit_file', 'exec'].includes(call.target?.definition.name ?? '')),
@@ -228,9 +277,13 @@ export default scenario({id: 'routing-journeys', version: '3', boundary: 'api', 
           calls: calls.filter(call => ['route_request', 'route_choice', 'start_execution', 'send_message'].includes(call.target?.definition.name ?? '')),
           trajectory: calls.map(call => ({id: call.id, name: call.target?.definition.name ?? null, status: call.outcome?.status ?? 'pending'})), messages})
         await observeWork(item.id)
-        results.push({...item, status: 'passed', elapsedMs: Date.now() - started})
+        checks.scope = 'passed'
+        assert.notEqual(checks.observation, 'failed', 'The actual recipient must read the attachment contents; delivered descriptors alone do not pass')
+        results.push({...item, checks, status: 'passed', elapsedMs: Date.now() - started})
       } catch (error) {
-        results.push({...item, status: 'failed', elapsedMs: Date.now() - started, reason: error instanceof Error ? error.message : String(error)})
+        if (checks.delivery === 'not-run') checks.delivery = 'failed'
+        else if (checks.observation === 'not-run') checks.observation = 'failed'
+        results.push({...item, checks, status: 'failed', elapsedMs: Date.now() - started, reason: error instanceof Error ? error.message : String(error)})
         await context.evidence.json('failures/' + item.id, {case: item, assistant: owner.machine.inspect(assistant), messages: await readPort(assistant, cursor)})
         await writeFile(join(context.directory, 'progress.json'), JSON.stringify(results, null, 2))
         if (Date.now() >= deadline || owner.machine.inspect(assistant).outcome) break
@@ -239,11 +292,11 @@ export default scenario({id: 'routing-journeys', version: '3', boundary: 'api', 
     }
     await context.evidence.json('coverage', {planned: selected.length, completed: results.length, subjects: [...subjects.keys()]})
   },
-  graders: [{id: 'correct-delivery', version: '2', required: true, async assess(evidence) {
+  graders: [{id: 'correct-delivery', version: '3', required: true, async assess(evidence) {
     const {results} = await evidence.json<{results: {status: string}[]}>('results')
     const coverage = await evidence.json<{planned: number; completed: number}>('coverage')
     return {status: results.length === coverage.planned && results.every(item => item.status === 'passed') ? 'pass' : 'fail',
-      explanation: 'Grade actual destination, exact original delivery, same-instance continuation and real recipient replies. A direct answer does not require a classifier call. All subjects are actual shipped agents/native sessions; these discussion cases do not qualify media generation or application creation.',
+      explanation: 'Grade actual destination, exact original delivery, same-instance continuation and real recipient replies. Attachment cases additionally require independently generated image/document markers and a binary digest in the actual recipient reply; descriptor delivery alone fails. Original text cases remain discussion-only; neither cohort qualifies media generation or application creation.',
       evidence: ['declarations', 'results', 'coverage', 'history.bundle'], metrics: {planned: coverage.planned, passed: results.filter(item => item.status === 'passed').length}}
   }}],
 })
