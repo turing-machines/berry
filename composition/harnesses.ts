@@ -23,7 +23,7 @@ import {buildFile} from './build.ts'
 const communication = ['read_call', 'send_call', 'cancel_call', 'request_user_input', 'request_user_interaction', 'request_user_terminal', 'unpublish_ui']
 const presentation = ['show_ui', 'send_instance_input', 'get_instance_context', 'get_instance_state', 'set_instance_state']
 const capabilities = [...communication, ...presentation]
-const conversationVersion = '4'
+const conversationVersion = '5'
 type Observed = {source: ExecutableSource; runtime: RuntimeCandidate; profile: HarnessProfile; component: string; installation: string}
 type Sources = Awaited<ReturnType<typeof executableSources>>
 
@@ -37,6 +37,7 @@ export class HarnessDiscovery implements HostChannel {
   readonly #authority: MachinePermissions
   readonly #clock: Clock
   readonly #sources: (signal: AbortSignal) => Promise<Sources>
+  readonly #activate: ((ids: readonly string[], signal: AbortSignal) => Promise<void>) | undefined
   readonly #lifetime = new AbortController()
   #observed = new Map<string, Observed>()
   #unavailable: readonly string[] = []
@@ -46,9 +47,11 @@ export class HarnessDiscovery implements HostChannel {
   #observedAt: number | null = null
   #attemptedAt: number | null = null
   constructor(machine: Machine, components: ComponentManager, authority: MachinePermissions, clock: Clock,
-    workspace: string, environment: Readonly<Record<string, string>>, sources?: (signal: AbortSignal) => Promise<Sources>) {
+    workspace: string, environment: Readonly<Record<string, string>>, sources?: (signal: AbortSignal) => Promise<Sources>,
+    activate?: (ids: readonly string[], signal: AbortSignal) => Promise<void>) {
     this.#machine = machine; this.#components = components; this.#authority = authority; this.#clock = clock
     this.#sources = sources ?? (signal => executableSources(workspace, environment, signal))
+    this.#activate = activate
   }
   #scan(): Promise<void> {
     if (this.#scanning) return this.#scanning
@@ -105,7 +108,7 @@ export class HarnessDiscovery implements HostChannel {
         return {id, title: item.profile.title, location: item.source.location.label, path: item.runtime.path,
           ...(selected ? {installed: agentId(item.installation, 'conversation'), pending: !selected.preparation,
             changed: !!saved && (saved.runtime.candidate.id !== item.runtime.id || saved.bridge !== bridgeIdentity(item.profile)
-              || packaged?.name === 'berry/harness-' + item.profile.id && ['1','2','3'].includes(packaged.version))} : {})}
+              || packaged?.name === 'berry/harness-' + item.profile.id && ['1','2','3','4'].includes(packaged.version))} : {})}
       }))}
   }
   async open(): Promise<void> {
@@ -144,7 +147,7 @@ export class HarnessDiscovery implements HostChannel {
       if (prepared.permissions.some(permission => !ceiling.permissions.includes(permission)))
         throw new Error('This agent requires access that is no longer granted. Review its permissions in settings before updating')
       const packaged = machinePackage(machine, selected.preparation)
-      const upgrade = packaged?.name === 'berry/harness-' + profile.id && ['1','2','3'].includes(packaged.version)
+      const upgrade = packaged?.name === 'berry/harness-' + profile.id && ['1','2','3','4'].includes(packaged.version)
       const permissions = upgrade ? [...new Set([...prepared.permissions, ...presentation])] : prepared.permissions
       const config = {...saved, runtime: runtimeReview, bridge: bridgeIdentity(profile)}
       if (address(config) === address(saved) && !upgrade) throw new Error('This connection already uses the reviewed runtime')
@@ -159,7 +162,7 @@ export class HarnessDiscovery implements HostChannel {
         activation: 'next-host-open', conditions}, request, {operation, runtime: runtimeReview, configuration: config, related})
       const view: HarnessReview = {candidate: id, title: profile.title, location: source.location.label, path: runtime.path,
         workspace: config.cwd, review: update.review, installation, permissions, operation, application: 'next-host-open'}
-      return {view, update, request, related}
+      return {view, update, request, related, components: [component]}
     }
     const related: StateWrite[] = []
     let computer: string
@@ -193,10 +196,11 @@ export class HarnessDiscovery implements HostChannel {
     const evidence = {candidate: id, runtime: runtimeReview, configuration: config, related, request}
     if (conditions.some(condition => machine.state!.version(condition.namespace) !== condition.version))
       throw new Error('Machine setup changed during review; review this agent again')
-    const update = reviewUpdate({owner: 'component', machineId: machine.id, generation: machine.generation, activation: 'next-host-open', conditions}, request, evidence)
+    const application = this.#activate ? 'new-instances' : 'next-host-open'
+    const update = reviewUpdate({owner: 'component', machineId: machine.id, generation: machine.generation, activation: application, conditions}, request, evidence)
     const view: HarnessReview = {candidate: id, title: profile.title, location: source.location.label, path: runtime.path,
-      workspace: config.cwd, review: update.review, installation, permissions, application: 'next-host-open'}
-    return {view, update, request, related}
+      workspace: config.cwd, review: update.review, installation, permissions, application}
+    return {view, update, request, related, components: [component]}
   }
   async #bundle({profile, source}: Observed, signal: AbortSignal) {
     const bytes = await buildFile(distribution.manifest('berry/acp-conversation@1')!, ['acp.session', ...capabilities], signal)
@@ -219,7 +223,12 @@ export class HarnessDiscovery implements HostChannel {
     const {request} = prepared
     const selected = await this.#machine.selectInstallation(request.id, request.version, request.root, request.permissions, request.connections,
       {conditions: prepared.update.update.conditions, related: prepared.related})
-    return immutable({installation: selected.id, agent: agentId(selected.id, 'conversation'), application: 'next-host-open'})
+    if (prepared.view.application === 'new-instances') {
+      await this.#activate!(prepared.components, signal)
+      if (!this.#machine.selections.find(item => item.id === selected.id)?.preparation)
+        throw new Error('The agent was saved but could not be prepared. Review its connection in Agents.')
+    }
+    return immutable({installation: selected.id, agent: agentId(selected.id, 'conversation'), application: prepared.view.application})
   }
   async *subscribe(signal: AbortSignal) {
     while (!signal.aborted) {yield await this.read(signal); await this.#clock.wait(1000, signal)}

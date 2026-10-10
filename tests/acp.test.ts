@@ -115,22 +115,144 @@ test('one native output burst admits every original chunk before its terminal re
 })
 
 test('a stalled notification admission stops the original burst and keeps later continuation blocked',linux,async t=>{
-  const f=await fixture(t),binding=f.resource.delegatedBinding,signal=new AbortController().signal,channel=port(signal)
+  const f=await fixture(t),binding=f.resource.delegatedBinding,signal=new AbortController().signal,controller=new AbortController(),channel=port(controller.signal)
   assert.ok('tool' in binding)
   const emit=channel.io.emit,gate=Promise.withResolvers<void>()
   channel.io.emit=async value=>{
     const update=(value.content as {native?:{update?:{content?:{text?:string}}}}).native?.update
-    if(update?.content?.text==='chunk-3;')await gate.promise
+    if(update?.content?.text==='chunk-3;') {setTimeout(()=>controller.abort(),50);await gate.promise}
     return emit(value)
   }
   await assert.rejects(binding.tool.execute({operation:'prompt',content:'notification-burst',tools:[]},
-    {id:'stalled-burst',signal,port:channel.io}),/continuity/)
+    {id:'stalled-burst',signal:controller.signal,port:channel.io}),/continuity/)
   const original=channel.events.filter(event=>(event.content as {native?:{update?:{sessionUpdate:string}}}).native?.update?.sessionUpdate==='agent_message_chunk')
   assert.equal(original.length,3)
   gate.resolve()
   await assert.rejects(binding.tool.execute({operation:'prompt',session:'stalled-burst',content:'Never repeat',tools:[]},
     {id:'blocked-burst',signal,port:port(signal).io}),/continuity/)
   assert.equal((await f.trace()).filter(event=>event.type==='prompt').length,1)
+})
+
+test('slow durable admission backpressures a healthy native response without truncating it',linux,async t=>{
+  const f=await fixture(t),binding=f.resource.delegatedBinding,signal=AbortSignal.timeout(12000),channel=port(signal)
+  assert.ok('tool' in binding)
+  const emit=channel.io.emit
+  channel.io.emit=async value=>{
+    const update=(value.content as {native?:{update?:{content?:{text?:string}}}}).native?.update
+    if(update?.content?.text==='chunk-3;')await delay(2300)
+    return emit(value)
+  }
+  const result=await binding.tool.execute({operation:'prompt',content:'notification-burst',tools:[]},
+    {id:'slow-admission',signal,port:channel.io})
+  assert.equal(result.isError,false)
+  assert.equal((result.content as {text:string}).text,Array.from({length:96},(_,index)=>'chunk-'+index+';').join(''))
+  assert.equal((await f.trace()).filter(event=>event.type==='prompt').length,1)
+})
+
+test('an opened native conversation reuses one process across confirmed turns and call Port closure',linux,async t=>{
+  const f=await fixture(t),binding=f.resource.delegatedBinding
+  assert.ok('tool' in binding)
+  let session:string|undefined
+  for(const [index,content] of [undefined,'First ping','Second ping'].entries()) {
+    const controller=new AbortController(),channel=port(controller.signal)
+    const operation=content===undefined ? {operation:'inspect'} : {operation:'prompt',content}
+    const outcome=await binding.tool.execute({...operation,...(session ? {session} : {}),tools:[]},
+      {id:'warm-'+index,signal:controller.signal,port:channel.io})
+    assert.equal(outcome.isError,false)
+    session=(outcome.content as {session:string}).session
+    controller.abort() // Control closes the completed Tool Port, not its resource.
+  }
+  const trace=await f.trace()
+  assert.equal(trace.filter(event=>event.type==='new').length,1)
+  assert.equal(trace.filter(event=>event.type==='load').length,0)
+  assert.deepEqual(trace.filter(event=>event.type==='prompt').map(event=>event.text),['First ping','Second ping'])
+  assert.equal(new Set(trace.filter(event=>event.type==='prompt').map(event=>event.native)).size,1)
+  await f.resource.close()
+  const reopened=f.open().delegatedBinding
+  assert.ok('tool' in reopened)
+  const signal=new AbortController().signal
+  const result=await reopened.tool.execute({operation:'prompt',session,content:'After host close',tools:[]},
+    {id:'warm-reopened',signal,port:port(signal).io})
+  assert.equal(result.isError,false)
+  const restored=await f.trace()
+  assert.equal(restored.filter(event=>event.type==='new').length,1)
+  assert.equal(restored.filter(event=>event.type==='load').length,1)
+  assert.deepEqual(restored.filter(event=>event.type==='prompt').map(event=>event.text),['First ping','Second ping','After host close'])
+})
+
+test('a losing warm-session claimant cannot close or evict the CAS winner connection',linux,async t=>{
+  const f=await fixture(t),signal=new AbortController().signal
+  const both=Promise.withResolvers<void>(),reused=Promise.withResolvers<void>(),release=Promise.withResolvers<void>()
+  let racing=false,reads=0
+  const owner:ComponentState={
+    get:async(collection,key)=>{
+      const value=await f.state.get(collection,key)
+      if(racing&&collection==='sessions'&&++reads<=2){if(reads===2)both.resolve();await both.promise}
+      return value
+    },
+    set:async(collection,key,version,value,signal)=>{
+      if((value as {pending?:string}).pending==='racer-loser')await reused.promise
+      return f.state.set(collection,key,version,value,signal)
+    },keys:f.state.keys.bind(f.state),
+  }
+  const binding=f.open(owner).delegatedBinding;assert.ok('tool' in binding)
+  const opened=await binding.tool.execute({operation:'inspect',tools:[]},{id:'race-opening',signal,port:port(signal).io})
+  const session=(opened.content as {session:string}).session,channel=port(signal),emit=channel.io.emit
+  channel.io.emit=async value=>{
+    if((value.content as {type?:string}).type==='acp.reused'){reused.resolve();await release.promise}
+    return emit(value)
+  }
+  racing=true
+  const winner=binding.tool.execute({operation:'prompt',session,tools:[],content:'Winning prompt'},{id:'racer-winner',signal,port:channel.io})
+  void winner.catch(()=>{})
+  const loser=binding.tool.execute({operation:'prompt',session,tools:[],content:'Never dispatch'},{id:'racer-loser',signal,port:port(signal).io})
+  await assert.rejects(loser,/continuity/);release.resolve()
+  assert.equal((await winner).isError,false)
+  const next=port(signal)
+  assert.equal((await binding.tool.execute({operation:'prompt',session,tools:[],content:'Next prompt'},
+    {id:'after-race',signal,port:next.io})).isError,false)
+  assert.ok(next.events.some(event=>(event.content as {type?:string}).type==='acp.reused'))
+  const trace=await f.trace()
+  assert.equal(trace.filter(event=>event.type==='new').length,1)
+  assert.equal(trace.filter(event=>event.type==='load').length,0)
+  assert.deepEqual(trace.filter(event=>event.type==='prompt').map(event=>event.text),['Winning prompt','Next prompt'])
+})
+
+test('lost release acknowledgment and old Port closure cannot end the next admitted warm use',linux,async t=>{
+  const f=await fixture(t),first=new AbortController(),signal=new AbortController().signal
+  let armed=false,next:Promise<unknown>|undefined
+  const owner:ComponentState={get:f.state.get.bind(f.state),keys:f.state.keys.bind(f.state),
+    set:async(collection,key,version,value,writeSignal)=>{
+      const saved=await f.state.set(collection,key,version,value,writeSignal)
+      if(armed&&(value as {pending?:string|null}).pending===null){
+        armed=false
+        const channel=port(signal),emit=channel.io.emit
+        channel.io.emit=async value=>{
+          if((value.content as {type?:string}).type==='acp.reused')first.abort()
+          return emit(value)
+        }
+        assert.ok('tool' in binding)
+        next=binding.tool.execute({operation:'prompt',session:key,tools:[],content:'Next admitted turn'},
+          {id:'release-next',signal,port:channel.io})
+        await next
+        assert.ok(channel.events.some(event=>(event.content as {type?:string}).type==='acp.reused'))
+        throw new Error('Lost release acknowledgment')
+      }
+      return saved
+    }}
+  const binding=f.open(owner).delegatedBinding;assert.ok('tool' in binding)
+  const opened=await binding.tool.execute({operation:'inspect',tools:[]},{id:'release-opening',signal,port:port(signal).io})
+  const session=(opened.content as {session:string}).session
+  armed=true
+  await assert.rejects(binding.tool.execute({operation:'prompt',session,tools:[],content:'Original turn'},
+    {id:'release-original',signal:first.signal,port:port(first.signal).io}),/continuity/)
+  assert.ok(next);assert.equal((await next as {isError:boolean}).isError,false)
+  assert.equal((await binding.tool.execute({operation:'prompt',session,tools:[],content:'Last turn'},
+    {id:'release-last',signal,port:port(signal).io})).isError,false)
+  const trace=await f.trace()
+  assert.equal(trace.filter(event=>event.type==='new').length,1)
+  assert.equal(trace.filter(event=>event.type==='load').length,0)
+  assert.deepEqual(trace.filter(event=>event.type==='prompt').map(event=>event.text),['Original turn','Next admitted turn','Last turn'])
 })
 
 test('native sign-in uses declared methods and exact pending RPC correlation without replaying a prompt',linux,async t=>{
@@ -349,11 +471,32 @@ test('the shipped conversation delegates only its captured tools across simultan
   assert.ok(responses.includes('Berry tool refused'));assert.ok(responses.some(text=>text.startsWith('Berry tool: ')))
   assert.deepEqual(invocations,['echo'])
   const offered=(await f.trace()).filter(event=>event.type==='mcp-tools').map(event=>event.names)
-  assert.equal(offered.length,4)
+  assert.equal(offered.length,2,'Each opened conversation keeps its original scoped MCP connection for its next turn')
   for(const names of offered){
     assert.deepEqual(names.filter((name:string)=>!presentation.includes(name) && name!=='load'),names.includes('echo') ? ['echo'] : ['beta'])
     for(const name of [...presentation,'load'])assert.ok(names.includes(name))
   }
+  const interrupted=ids[0]!
+  await machine.send(interrupted,{id:'cancelled-work',content:'hanging'})
+  for(let i=0;i<1000 && !(await f.trace()).some(event=>event.type==='prompt'&&event.text==='hanging');i++)await delay(10)
+  assert.ok((await f.trace()).some(event=>event.type==='prompt'&&event.text==='hanging'))
+  await machine.cancel(interrupted)
+  const continued=await agents.resume(interrupted)
+  runs.push(machine.run(continued).catch(()=>{}))
+  await machine.send(continued,{id:'continue-after-stop',content:'Do not repeat'})
+  for(let i=0;i<1000;i++){
+    if((await machine.read(continued,0,100)).records.some(record=>(record.content as {recovery?:string}).recovery==='restart-session'))break
+    await delay(10)
+  }
+  assert.ok((await machine.read(continued,0,100)).records.some(record=>(record.content as {recovery?:string}).recovery==='restart-session'))
+  const refused=machine.inspect(continued).calls.filter(call=>call.outcome?.status==='failed')
+  // A completed read can precede the terminal native result in recorded replay.
+  // Its next read remains fenced by the original invocation; no new mutation
+  // or cancellation may be dispatched against that old child.
+  assert.ok(refused.every(call=>call.target?.id==='read_call'
+    && String((call.outcome!.content as {error:string}).error).includes('owned by this invocation')))
+  assert.ok(refused.length<=1)
+  assert.equal((await f.trace()).filter(event=>event.type==='prompt'&&event.text==='hanging').length,1)
 })
 
 test('ACP file callbacks use the reviewed workspace, exact line windows and observed-version replacement',linux,async t=>{

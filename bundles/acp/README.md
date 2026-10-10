@@ -16,7 +16,7 @@ this bundle, connecting its abstract `acp.session` name to the exact `acp.delega
 binding. Select the public conversation
 through Installations. Discovered installations use the existing Agents Add flow
 with `berry/harness@1` and a captured binding for that exact installation.
-New Add reviews include these capabilities. The explicit version-1/2/3 to version-4
+New Add reviews include these capabilities. The explicit version-1/2/3/4 to version-5
 conversation update shows its UI access before changing the selected package and
 ceiling atomically. Existing preparations, native associations and conversations
 remain exact; only a new conversation uses the reviewed package. Revoked existing
@@ -64,7 +64,14 @@ oversized requests refuse without clipping operation data or granting access.
 Details are retained with the original publication, outside editable answer
 drafts. Existing input and interaction Tool definitions/Targets remain exact.
 
-Opening inspects declared settings without sending a prompt. Select/boolean
+Opening inspects declared settings without sending a prompt. Its root
+`conversation.activity` distinguishes preparation from responding; the existing
+Control execution observation determines whether any work is still running.
+An idle observation clears the shared client indicator even when no new Port
+message accompanies it. Reopening retained history does not imply active work.
+The delegated Resource may retain its bounded idle native connection between
+confirmed uses; the conversation does not own another process or session registry.
+Select/boolean
 controls use ordinary recorded input and the same durable client outbox as Send;
 they preserve the unsent draft. Configuration input is retained in the existing
 code continuation and explicitly supplied to later operations. Each operation
@@ -79,6 +86,13 @@ new explicit input. An uncertain operation instead blocks continuity. Oversized
 permission descriptions refuse before approval. An uncertain turn blocks further
 prompts; restarting the machine does not repeat it. Ordinary code continuation
 restores prior receipts and outputs without dispatching accepted calls again.
+Version 5 offers an explicit `conversation.restart` input after uncertain native
+continuity. It keeps the Berry instance, messages and unsent draft, and prepares
+a fresh native session without repeating the interrupted request. The old claim
+stays unresolved in its original State/History; no native continuity is invented.
+Restart uses the ordinary durable outbox, including delivery and acknowledgment
+loss. Its protocol envelope is retained as input but is not rendered as a chat
+message. A later user message is a separate admitted prompt.
 The composition projects native text chunks immediately, commits text before
 intervening reports/questions, and preserves partial text before a failure notice.
 Loaded native transcript stays in child History; it cannot duplicate chat output.

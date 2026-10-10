@@ -126,6 +126,9 @@ type Attachment = {
   environment: ReadonlyMap<string, string>;
   observations(): readonly ComponentObservation[]
   refreshResources(id: string, signal: AbortSignal): Promise<void>
+  activate(ids: readonly string[], signal: AbortSignal): Promise<void>
+  activating?: Promise<void>
+  administration?: readonly HostChannel[]
   models(): readonly ModelOperationResource[]
   services?: Services
   scope: ComponentScope
@@ -439,6 +442,61 @@ export class HostComponents implements MachineComponents {
       const held: Attachment = {secrets, manager, authority, permissions, scope, retainedBindings: new Map(),
         channels: [new MachineConfiguration(machine, manager, this.#clock, configuration.limits)], views: [], owners: [...modules, secrets, scope, ...attachments], providers: contributions.flatMap(({value}) => value.providers ?? []),
         unavailable: [], environment: new Map(contributions.flatMap(({value}) => Object.entries(value.environment ?? {}))),
+        activate: async (ids, signal) => {
+          signal.throwIfAborted()
+          if (this.#closing || !machine.available) throw new Error('Machine components are closing')
+          const current = await authority.read(), next = await manager.plan()
+          if (held.permissions.permissions.some(id => !current.permissions.includes(id)))
+            throw new Error('Host permissions changed; reopen before applying this selection')
+          const needed = new Set<string>()
+          const visit = (id: string) => {
+            if (needed.has(id)) return
+            needed.add(id)
+            const entry = next.get(id), previous = observations.find(item => item.id === id)
+            if (!entry?.available || !entry.record.selection) throw new Error('Selected component is unavailable: ' + id)
+            if (previous) {
+              if (previous.appliedVersion !== entry.record.version || previous.status !== 'ready')
+                throw new Error('An existing component changed; reopen before applying this selection: ' + id)
+              return
+            }
+            for (const dependency of Object.values(entry.record.selection.dependencies)) visit(dependency)
+          }
+          ids.forEach(visit)
+          plan = next; grants = current.permissions
+          const fresh = [...needed].filter(id => !observations.some(item => item.id === id))
+          for (const id of fresh) {
+            const entry = plan.get(id)!
+            observations.push({id, revision: entry.record.selection!.package.revision,
+              appliedVersion: entry.record.version, status: 'pending'})
+          }
+          const before = contributions.length, releases = attachments.length
+          try {
+            for (const id of fresh) await this.#construct(id, plan, instances, machine, grants, implementations, secrets, account?.accountConnection.bind(account))
+            scope.add(fresh.map(id => instances.get(id)!))
+            for (const item of scope.inspect().filter(item => fresh.includes(item.id))) await activate(registration(instances.get(item.id)!))
+            signal.throwIfAborted()
+            const added = contributions.slice(before)
+            for (const id of fresh) if (observations.find(item => item.id === id)?.status === 'failed')
+              throw new Error(observations.find(item => item.id === id)!.reason)
+            // Live additions may supply independent Tools and their channels.
+            // Model/service/environment changes still need their own admission.
+            if (added.some(item => item.models.length || item.value.providers?.length || item.value.drivers?.length
+              || item.value.secrets || Object.keys(item.value.environment ?? {}).length || item.value.views?.length
+              || [...item.value.bindings ?? [], ...item.attached?.value.bindings ?? [], ...item.scoped].some(binding => 'tool' in binding && binding.tool.metering)))
+              throw new Error('This component contribution requires reopening the host')
+            const channels = added.flatMap(item => [...item.value.channels ?? [], ...item.attached?.value.channels ?? []])
+            for (const channel of channels) await channel.open?.()
+            machine.supply(added.flatMap(item => [...item.value.bindings ?? [], ...item.attached?.value.bindings ?? [], ...item.scoped]))
+            held.channels.push(...channels)
+            held.permissions = current
+            for (const id of fresh) {
+              const observation = observations.find(item => item.id === id)!, supplied = added.find(item => item.registration.component.id === id)!
+              observation.status = 'ready'
+              observation.capabilities = [...supplied.value.bindings ?? [], ...supplied.attached?.value.bindings ?? [], ...supplied.scoped].map(binding => binding.id)
+            }
+            await machine.prepareRequestedInstallations()
+          } finally {held.owners.push(...attachments.slice(releases))}
+        },
         models: () => Object.freeze([...contributions.flatMap(item => item.models), ...[...packages]
           .filter(([id]) => observations.find(item => item.id === id)?.status === 'ready')
           .flatMap(([, component]) => packageScope.get(component).models)]),
@@ -603,6 +661,10 @@ export class HostComponents implements MachineComponents {
   unavailable(machine: Machine) {return this.#attachments.get(machine)!.unavailable}
   environment(machine: Machine) {return this.#attachments.get(machine)!.environment}
   permissions(machine: Machine) {return this.#attachments.get(machine)!.permissions.permissions}
+  activate(machine: Machine, ids: readonly string[], signal: AbortSignal): Promise<void> {
+    const held = this.#attachments.get(machine)!
+    return held.activating = (held.activating ?? Promise.resolve()).catch(() => {}).then(() => held.activate(ids, signal))
+  }
   bindingsFor(machine: Machine, bindings: readonly Binding[], expected: readonly Target[]): readonly Binding[] {
     const targets = new Map(expected.map(target => [target.id, target]))
     const retained = this.#attachments.get(machine)!.retainedBindings
@@ -623,15 +685,17 @@ export class HostComponents implements MachineComponents {
     const held = this.#attachments.get(machine)
     if (!held || this.#closing) throw new Error('Machine components are unavailable')
     if (this.#options && !this.#options.sandbox && !this.#options.hostedAccount && !held.channels.some(channel => channel.name === 'harnesses')) {
-      const discovery = new HarnessDiscovery(machine, held.manager, held.authority, this.#clock, this.#workspace!.root, this.#context!.environment)
+      const discovery = new HarnessDiscovery(machine, held.manager, held.authority, this.#clock, this.#workspace!.root, this.#context!.environment,
+        undefined, (ids, signal) => this.activate(machine, ids, signal))
       held.harnesses = discovery
       held.channels.push(discovery); held.owners.push(discovery)
     }
-    return [new ComponentAdministration(held.manager, machine, this.#clock, this.#profiles, held.authority, held.permissions, async (signal, refresh) => {
+    held.administration ??= [new ComponentAdministration(held.manager, machine, this.#clock, this.#profiles, held.authority, () => held.permissions, async (signal, refresh) => {
       signal.throwIfAborted()
       if (refresh !== undefined) await held.refreshResources(refresh, signal)
       return {bindings: held.observations(), views: held.views, services: held.services ? await held.services.list() : []}
-    }), new SecretAdministration(held.secrets, this.#clock), ...held.channels]
+    }), new SecretAdministration(held.secrets, this.#clock)]
+    return [...held.administration, ...held.channels]
   }
   inspect() {
     return {host: [...this.#host?.inspect() ?? [], ...[...this.#attachments.values()].flatMap(held => held.scope.inspect())].filter(item => item.status !== 'configured'),

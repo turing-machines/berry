@@ -11,7 +11,7 @@ export class Host {
   readonly server: Server
   readonly closed: Promise<void>
   readonly #machine: Machine
-  readonly #resources: readonly HostChannel[]
+  readonly #resources: () => readonly HostChannel[]
   readonly #listeners = new Set<Pick<Server, 'closed' | 'close'>>()
   readonly #unwatch: () => void
   readonly #settle: (error?: unknown) => void
@@ -21,13 +21,14 @@ export class Host {
   #stopping = false
   #fault: unknown
 
-  constructor(machine: Machine, configuration: AgentConfiguration & ServerConfiguration, clock: Clock, resources: readonly HostChannel[] = [], reset?: () => void) {
+  constructor(machine: Machine, configuration: AgentConfiguration & ServerConfiguration, clock: Clock, resources: readonly HostChannel[] | (() => readonly HostChannel[]) = [], reset?: () => void) {
     this.#machine = machine
     const agents = new Agents(machine, { ...(configuration.entry ? {entry: configuration.entry} : {}), limits: configuration.limits,
       ...(configuration.entrySelection ? {entrySelection: configuration.entrySelection} : {}),
       ...(configuration.startup ? {startup: configuration.startup} : {}),
       ...(configuration.executionId ? { executionId: configuration.executionId } : {}) }, clock)
-    this.#resources = [...resources, agUI(machine, agents)]
+    const source = typeof resources === 'function' ? resources : () => resources, channel = agUI(machine, agents)
+    this.#resources = () => [...source(), channel]
     this.server = new Server(machine, agents, { token: configuration.token, limits: configuration.limits,
       ...(configuration.bind === undefined ? {} : {bind: configuration.bind}),
       ...(configuration.clientOrigin ? { clientOrigin: configuration.clientOrigin } : {}) }, clock, this.#resources,
@@ -47,7 +48,7 @@ export class Host {
   }
 
   async listen(port = 0): Promise<string> {
-    for (const resource of this.#resources) await resource.open?.()
+    for (const resource of this.#resources()) await resource.open?.()
     const url = await this.server.listen(port)
     this.#ready = true
     this.#drive()
@@ -82,7 +83,7 @@ export class Host {
     this.#closing = (async () => {
       const stopped = await Promise.allSettled([...this.#listeners].map(listener => listener.close()))
       for (const result of stopped) if (result.status === 'rejected') this.#fault ??= result.reason
-      for (const resource of [...this.#resources].reverse()) {
+      for (const resource of [...this.#resources()].reverse()) {
         try { await resource.close?.() } catch (error) { this.#fault ??= error }
       }
       try { await this.#machine.close() } catch (error) { this.#fault ??= error }

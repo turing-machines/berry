@@ -49,6 +49,14 @@ export async function snapshot(root: string, destination: string): Promise<Snaps
       await mkdir(join(destination, directory), {recursive: true})
       const source = await realpath(path), target = join(destination, directory, 'node_modules')
       dependencies.push(source)
+      // A qualified source can itself be a snapshot with package symlinks.
+      // Landlock needs their actual read-only targets, not just the overlay.
+      for (const entry of await readdir(source, {withFileTypes: true})) {
+        const packagePath = join(source, entry.name)
+        if (entry.isSymbolicLink()) dependencies.push(await realpath(packagePath))
+        else if (entry.isDirectory() && entry.name.startsWith('@')) for (const scoped of await readdir(packagePath, {withFileTypes:true}))
+          if (scoped.isSymbolicLink()) dependencies.push(await realpath(join(packagePath, scoped.name)))
+      }
       if (!directory && cloudClient) {
         // An ordinary workspace link would follow mutable source outside the
         // trial. Overlay this one package with its captured bytes instead.
@@ -59,7 +67,7 @@ export async function snapshot(root: string, destination: string): Promise<Snaps
       } else await symlink(source, target, 'junction')
     }
   }
-  const result = {directory: destination, hash: digest(JSON.stringify(files)), commit, files, dependencies}
+  const result = {directory: destination, hash: digest(JSON.stringify(files)), commit, files, dependencies: [...new Set(dependencies)]}
   await writeJson(join(destination, 'snapshot.json'), result)
   return result
 }

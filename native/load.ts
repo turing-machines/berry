@@ -48,12 +48,13 @@ function selectedConnections(read: (ref: string) => Json, root: string, input?: 
   return selected
 }
 
-export function compositionLoader(management: ContextManagement, catalog: ModelCatalog, ceiling: readonly string[], code?: CodeRuntime,
+export function compositionLoader(management: ContextManagement, catalog: ModelCatalog, ceiling: readonly string[] | (() => readonly string[]), code?: CodeRuntime,
   environment: ReadonlyMap<string, string> = new Map()): CompositionLoader {
-  const granted = Object.freeze([...ceiling])
+  const current = typeof ceiling === 'function' ? ceiling : () => ceiling
   management = contextManagement(management)
   const snapshot = new Map(environment)
   const load: CompositionLoader = (read, root, permissions, resources, _expected, captures, connections) => {
+    const granted = Object.freeze([...current()])
     if (new Set(permissions).size !== permissions.length) throw new Error('Duplicate installation permissions')
     const denied = permissions.find(id => !granted.includes(id))
     if (denied !== undefined) throw new UnavailableBinding(`Installation permission exceeds the machine grant: ${denied}`)
@@ -66,6 +67,7 @@ export function compositionLoader(management: ContextManagement, catalog: ModelC
     return {...(entry === null ? {} : {entry}), ...(resources ? {resources} : {}), ...(interfaces ? {interfaces} : {})}
   }
   load.inspect = (read, root, resources, connections) => {
+    const granted = Object.freeze([...current()])
     const definition = read(root)
     if (!isObject(definition) || definition.implementation !== 'composition-v1') return undefined
     const selected = selectedConnections(read, root, connections)

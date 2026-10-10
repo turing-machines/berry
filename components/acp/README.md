@@ -168,23 +168,37 @@ selection, not filesystem isolation or a guarantee about native subprocesses.
 
 ## Continuity and uncertainty
 
-One admitted operation opens one finite owned process and negotiates ACP v1.
-A prompt creates or loads its exact native session and sends one prompt. Explicit load or
-resume support is required. Optional method support is never inferred from a
-runtime name. Idle conversations hold no process or Tool slot.
+One admitted operation uses one owned ACP v1 connection. The delegated conversation
+profile reuses its exact initialized process, native session and captured Tool
+catalog across confirmed turns. ACPResource owns at most four idle connections;
+they occupy no Tool slot and accept no callbacks without another admitted use.
+An idle connection closes after five minutes. Its original finite process deadline
+is six hours (or the operation allowance if greater), with at most 128 uses;
+insufficient remaining time retires it before accepting another turn. Reopening
+loads only confirmed native history and never resends a prompt. The predecessor
+non-delegated profiles retain their finite process-per-use behavior. Explicit load
+or resume support is required; optional methods are not inferred from runtime names.
 
 The resource stores its native association in installation-scoped State/History.
 It claims the original call with CAS before launch/load and retains a newly
 acknowledged native ID before prompt dispatch. That claim is an external session
 ownership fact, not a duplicate Control outcome. Only an observed native terminal
-reply, admitted original output and confirmed process cleanup release it. A
+reply, admitted original output and confirmed per-use callback cleanup release it.
+An idle connection retains the exact original Computer owner IDs. Host reopening
+stops those original owners before loading history. A
 lost claim acknowledgement or unfinished native operation leaves the claim pending.
 Later calls cannot enter that session, including after reconstruction. If the
 release itself was committed before its acknowledgement was lost, reconstruction
 keeps that accepted native-continuity fact; it does not invent a Control outcome.
+Before release, a reusable connection becomes idle and detaches the completed
+use's cancellation signal. A lost acknowledgment or later closure of that old
+Port cannot close a new claimant's connection. If release did not commit, the
+idle connection remains fenced by the pending State claim and expires normally.
 The conversation still blocks on its original unknown Tool outcome. Recovery can
 attach and stop the original process; it cannot send another prompt or clear
-uncertain continuity. There is no automatic migration, retry, fallback or repair.
+uncertain continuity. The conversation can offer an explicit fresh native session
+inside the same Berry instance. This preserves its messages and the old unresolved
+claim; it sends neither the interrupted request nor historical prompts again.
 
 Failed calls retain the failing boundary and a numeric SDK JSON-RPC error code
 in Control's existing error cause. A protocol `auth_required` identifies native
@@ -230,25 +244,34 @@ publication's exact surface/revision before sending a selected native option.
 Its question includes the complete bounded native tool-call description; an
 operation too large for that UI is refused, not truncated into misleading consent.
 While waiting, at most eight ordinary user messages are deferred in the existing
-code continuation. An unknown turn blocks further native prompts in this
-conversation. The predecessor text operation still refuses attachments. The
+code continuation. An unknown turn blocks further prompts into that native session.
+The predecessor text operation still refuses attachments. The
 session operation gates them on the peer's prompt capabilities.
 
 There are at most four active turns per resource, one active turn per native
 association, one pending permission and 16 permissions per turn. Other limits:
 64 KiB text input, 256 KiB protocol frame, 1,024 input lines, 4 MiB observed process output, 1 MiB
 Computer retention, 512 admitted events/2 MiB event content, 32 queued emissions,
-two-second IO/admission waits and 1 MiB collected reply text. Storage pressure
-closes the original connection; late admission remains original History evidence.
+two-second stdin writes and 1 MiB collected reply text. Event admission follows
+the original operation deadline and cancellation, without a separate two-second
+storage timer. Late admission remains original History evidence.
 The transport applies backpressure between parsed `session/update` notifications:
 the next frame waits for the current notification's original admission. Native
 bursts therefore cannot fill the queue merely because the SDK dispatches handlers
 concurrently. It does not batch, drop or rewrite native observations. Requests
 still run independently, so human answers and tool responses cannot deadlock
 behind their own pending request. A malformed or unadmitted notification reaches
-the same bounded failure path. After a terminal response, the original process
+the same bounded failure path. In the finite profile, after a terminal response the original process
 is stopped and its already buffered output is drained before the protocol
 consumer closes; final-phase observations never append to the completed answer.
+The reusable profile resets its bounded ACP framing allowance at each confirmed
+use boundary. Its captured MCP helper retains its original finite allowance and
+exact implementation identity. After a turn uses a Berry MCP Tool, the connection
+closes with confirmed cleanup; the next use restores confirmed native history
+with a fresh scoped endpoint. Turns that do not invoke Berry Tools can reuse the
+same native connection. The CAS winner alone may borrow or retire that connection;
+a losing claimant cannot close another admitted operation. Idle updates
+are bounded inert observations; current settings are revalidated before inference.
 The composition needs ordinary concurrency for ACP, read/writes and UI actions;
 the integration witness uses four Tool slots. It creates no separate scheduler.
 
@@ -478,8 +501,9 @@ the existing conservative continuity rules. No automatic retry is requested.
 
 The shipped composition projects these outcomes through common
 `conversation.settings.recovery` values. `agent-settings` offers connection review;
-`new-conversation` disables sending into the interrupted session and offers an
-explicit fresh conversation while keeping history and drafts. Neither action
+`restart-session` disables sending into the interrupted native session and offers
+an explicit fresh native session inside the same Berry conversation. The older
+`new-conversation` value remains readable for accepted predecessor programs. Neither action
 replays the previous message or imports native account credentials. Previously
 accepted behavioral packages retain their original source until an ordinary
 reviewed package update; editing this bundle cannot rewrite those instances.
@@ -498,12 +522,14 @@ The opened ACP use measures elapsed phase time with a monotonic clock. Native
 session creation, restoration and configuration consume setup; an admitted prompt
 consumes work. Explicit permission, elicitation and terminal-login interactions
 consume one cumulative human budget. Returning from a question resumes the
-remaining earlier budget. Repeated questions cannot renew it. Computer retains
-the finite sum as its process wall-clock ceiling, and Control's caller deadline
+remaining earlier budget. Repeated questions cannot renew it. For finite profiles,
+Computer retains the finite sum as its process wall-clock ceiling. The delegated
+profile uses the bounded connection lifetime described above; each use still has
+its original independent allowance. Control's caller deadline
 can end the use earlier. Cancellation, bounded cleanup and unknown-effect rules
 remain unchanged. No restart or timed-out prompt is retried.
 
 Longer time does not enlarge byte, frame, event, callback or Port allowances.
 These independent limits may end a verbose operation before its time budget;
-partial original output remains retained. Idle conversations hold no native
-process. This profile is bounded foreground work, not unattended indefinite jobs.
+partial original output remains retained. Reusable idle connections authorize no
+work and expire within five minutes. This remains bounded foreground work.

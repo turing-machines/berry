@@ -34,7 +34,8 @@ export class Server {
   readonly #configuration: Configuration
   readonly #http: HTTPServer
   readonly #settle: (error?: unknown) => void
-  readonly #resources: ReadonlyMap<string, HostChannel>
+  readonly #resourceSource: () => readonly HostChannel[]
+  #resources: ReadonlyMap<string, HostChannel> = new Map()
   readonly #reset: (() => void) | undefined
   #resetting = false
   #port: number | undefined
@@ -42,11 +43,10 @@ export class Server {
   #stopping = false
   #fault: unknown
 
-  constructor(machine: Machine, agents: Agents, configuration: Configuration, clock: Clock, resources: readonly HostChannel[] = [], reset?: () => void) {
+  constructor(machine: Machine, agents: Agents, configuration: Configuration, clock: Clock, resources: readonly HostChannel[] | (() => readonly HostChannel[]) = [], reset?: () => void) {
     this.#reset = reset
-    if (resources.some(resource => !/^[a-z][a-z0-9-]{0,63}$/.test(resource.name))
-      || new Set(resources.map(resource => resource.name)).size !== resources.length) throw new Error('Invalid host resources')
-    this.#resources = new Map(resources.map(resource => [resource.name, resource]))
+    this.#resourceSource = typeof resources === 'function' ? resources : () => resources
+    this.#readResources()
     if (!/^[\x21-\x7e]{32,256}$/.test(configuration.token)) throw new Error('Server requires a 32–256 character bearer token')
     if (configuration.bind !== undefined && !['loopback', 'all-ipv4'].includes(configuration.bind)) {
       throw new Error('Server bind must be loopback or all-ipv4')
@@ -137,6 +137,13 @@ export class Server {
     return true
   }
 
+  #readResources(): void {
+    const resources = this.#resourceSource()
+    if (resources.some(resource => !/^[a-z][a-z0-9-]{0,63}$/.test(resource.name))
+      || new Set(resources.map(resource => resource.name)).size !== resources.length) throw new Error('Invalid host resources')
+    this.#resources = new Map(resources.map(resource => [resource.name, resource]))
+  }
+
   async #handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
     const lifetime = new AbortController()
     const closed = () => lifetime.abort()
@@ -155,6 +162,7 @@ export class Server {
       lifetime.abort(new Error('HTTP response allowance expired'))
     }, 15000)
     try {
+      this.#readResources()
       if (this.#stopping || this.#resetting || !this.#machine.available) throw new HTTPError(503, 'Machine is unavailable')
       if (this.#origin(request, response)) return
       const callback = /^\/resources\/([a-z][a-z0-9-]{0,63})\/callback\?/.exec(request.url ?? '')

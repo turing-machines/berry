@@ -285,7 +285,7 @@ export async function openAssembly(path: string | Store, bytes: Uint8Array, inst
         const restored = 'bind' in installed ? installed.bindingsFor?.(machine, resources, expected) ?? resources : resources
         const metered = restored.map(binding => usage.bindTool(binding))
         return development ? development.resources(metered, expected) : metered
-      })
+      }, 'bind' in installed ? () => installed.permissions?.(machine) ?? ceiling : undefined)
     return assembly.bindings
   }
   const load: CompositionLoader = (...args) => assembly.load(...args)
@@ -337,7 +337,8 @@ function bindAssembly(bytes: Uint8Array, { memory, data }: ReturnType<typeof rea
   usage: Usage,
   catalog: ModelCatalog, runtime?: CodeRuntime,
   environment: ReadonlyMap<string, string> = new Map(), unavailable: readonly string[] = [], managed = false, ceiling: readonly string[] = data.permissions,
-  bindingsFor: (bindings: readonly Binding[], expected: readonly Target[]) => readonly Binding[] = bindings => bindings): Assembly {
+  bindingsFor: (bindings: readonly Binding[], expected: readonly Target[]) => readonly Binding[] = bindings => bindings,
+  currentCeiling?: () => readonly string[]): Assembly {
 
   const supplied = new Map(installed.map(binding => [binding.id, binding]))
   if (supplied.size !== installed.length) throw new Error('Duplicate installed component ID')
@@ -354,7 +355,7 @@ function bindAssembly(bytes: Uint8Array, { memory, data }: ReturnType<typeof rea
   // Host entry selection does not change a bundle's declared launcher or flow.
   const steps = new Set(code.filter(binding => !('tool' in binding)).map(binding => binding.id))
   const grants = ceiling.filter(id => !steps.has(id))
-  const native = compositionLoader(catalog, ceiling, runtime, environment)
+  const native = compositionLoader(catalog, currentCeiling ?? ceiling, runtime, environment)
   const load: CompositionLoader = (read, root, permissions, resources, expected, captures, connections) => native(read, root, permissions,
     bindingsFor(resources, expected ?? []), expected, captures, connections)
   if (native.describe) load.describe = native.describe

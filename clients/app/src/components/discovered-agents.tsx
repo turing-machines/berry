@@ -8,8 +8,8 @@ import {useTheme} from '../theme.tsx'
 import {Button} from './button.tsx'
 import {AgentIcon, Details, StatusLabel} from './collection.tsx'
 
-export function DiscoveredAgents({api, state, search, refresh, apply}: {
-  api: Api; state: Snapshot; search: string; refresh(): Promise<void>; apply?(id?: string): Promise<void>
+export function DiscoveredAgents({api, state, search, refresh, open, apply}: {
+  api: Api; state: Snapshot; search: string; refresh(): Promise<void>; open(id: string): void; apply?(id?: string): Promise<void>
 }) {
   const {color} = useTheme(), supported = state.resources?.includes('harnesses') === true
   const snapshot = useResource(api, 'harnesses', supported, readHarnesses)
@@ -56,28 +56,28 @@ export function DiscoveredAgents({api, state, search, refresh, apply}: {
       <Text style={{color: color.secondary, lineHeight: 22}}>{updating
         ? 'An update is available. Review its access to use it for new conversations. Existing conversations, files and drafts stay saved; their earlier work is not repeated or silently moved to the new version.'
         : added
-        ? 'Your agent is saved. Apply the change to open its conversation. This restarts the machine and interrupts active connections; saved work and history are kept.'
+        ? review.application === 'new-instances' ? 'Your agent is ready. Open its conversation to get started.'
+          : 'Your agent is saved. Apply the change to open its conversation. This restarts the machine and interrupts active connections; saved work and history are kept.'
         : `${review.title} will use its existing sign-in, settings and tools. You can chat here and answer permission requests. Removing it from Berry keeps its original installation and data.`}</Text>
       {!added && <View style={{gap: 5}}><Text style={{color: color.ink, fontWeight: '600'}}>Working folder</Text>
         <Text selectable style={{color: color.secondary, lineHeight: 21}}>{review.workspace}</Text>
         <Text style={{color: color.secondary, lineHeight: 21}}>Its native tools keep the access allowed by your system and its settings.</Text>
         {review.permissions.includes('show_ui') && <Text style={{color: color.secondary, lineHeight: 21}}>In Berry, it can display interactive forms, receive your submissions in this conversation and save data belonging to this agent instance.</Text>}
       </View>}
-      {!!apply && <Text style={{color: color.secondary, lineHeight: 21}}>{updating
+      {!!apply && review.application === 'next-host-open' && <Text style={{color: color.secondary, lineHeight: 21}}>{updating
         ? 'Applying this update reopens the machine and interrupts active connections. Start a new conversation after reopening to use the reviewed version.'
         : 'Berry will reopen the machine and take you straight to this agent. Active connections will be interrupted; saved conversations are kept.'}</Text>}
       <Details label="Connection details"><Text selectable style={{color: color.secondary}}>{review.path}</Text></Details>
       <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>
-        {added ? apply ? <Button label={updating ? 'Apply update' : 'Apply and open'} primary icon="arrow-forward" disabled={busy || !connected} onPress={() => run(async () => {await apply(updating ? undefined : added)})} />
+        {added ? review.application === 'new-instances' ? <Button label="Open conversation" primary icon="arrow-forward" disabled={busy || !connected} onPress={() => open(added)} />
+          : apply ? <Button label={updating ? 'Apply update' : 'Apply and open'} primary icon="arrow-forward" disabled={busy || !connected} onPress={() => run(async () => {await apply(updating ? undefined : added)})} />
           : <Text style={{color: color.secondary}}>Reopen this machine on its host to activate the agent.</Text>
-          : <Button label={busy ? 'Saving…' : `${updating ? 'Update connection for' : apply ? 'Add and open' : 'Add'} ${review.title}`} primary icon={updating ? 'refresh-outline' : 'add-outline'} disabled={busy || !connected} onPress={() => run(async signal => {
-            const receipt = await api.resource('harnesses', signal, {action: updating ? 'update' : 'add', candidate: review.candidate, review: review.review}) as {agent?: unknown}
+          : <Button label={busy ? 'Adding…' : `${updating ? 'Update connection for' : 'Add and open'} ${review.title}`} primary icon={updating ? 'refresh-outline' : 'add-outline'} disabled={busy || !connected} onPress={() => run(async signal => {
+            const receipt = await api.resource('harnesses', signal, {action: updating ? 'update' : 'add', candidate: review.candidate, review: review.review}) as {agent?: unknown; application?: unknown}
             if (typeof receipt.agent !== 'string') throw new Error('The installation receipt was not recognized. Refresh the list to inspect the saved state.')
             signal.throwIfAborted(); setAdded(receipt.agent)
-            // Refresh can replace this view with the re-added agent's pending
-            // details and abort its lifetime. Activate the accepted selection
-            // first; the reconnect publishes its authoritative new projection.
-            if (apply) await apply(updating ? undefined : receipt.agent)
+            if (receipt.application === 'new-instances') {await refresh(); open(receipt.agent)}
+            else if (apply) await apply(updating ? undefined : receipt.agent)
             else await refresh()
           })} />}
         <Button label={added ? 'Done' : 'Cancel'} disabled={busy} onPress={() => {setReview(undefined); setAdded(undefined); setError('')}} />

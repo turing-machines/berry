@@ -20,13 +20,14 @@ export class ComponentAdministration implements HostChannel {
   readonly #profiles: readonly ComponentProfile[]
   readonly #observe: (signal: AbortSignal, refresh?: string) => Promise<ComponentActivation>
   readonly #authority: MachinePermissions
-  readonly #applied: PermissionSelection
+  readonly #permissions: () => PermissionSelection
+  get #applied(): PermissionSelection {return this.#permissions()}
   constructor(manager: ComponentManager, machine: Machine, clock: Clock, profiles: readonly ComponentProfile[],
-    authority: MachinePermissions, applied: PermissionSelection,
+    authority: MachinePermissions, applied: PermissionSelection | (() => PermissionSelection),
     observe: (signal: AbortSignal, refresh?: string) => Promise<ComponentActivation>) {
     this.#manager = manager; this.#machine = machine; this.#clock = clock
     this.#profiles = profiles; this.#observe = observe
-    this.#authority = authority; this.#applied = applied
+    this.#authority = authority; this.#permissions = typeof applied === 'function' ? applied : () => applied
   }
   async read(signal: AbortSignal): Promise<ComponentSnapshot> {
     signal.throwIfAborted()

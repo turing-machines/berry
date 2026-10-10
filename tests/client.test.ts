@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Api, ApiError, TransportError } from '../clients/shared/api.ts'
 import { Client } from '../clients/app/src/client.ts'
+import {conversationWorking} from '../clients/app/src/conversation.ts'
 import type {Storage} from '../clients/app/src/client-storage.ts'
 import { Host } from '../composition/host.ts'
 import {Agents} from '../machine/agents.ts'
@@ -310,6 +311,72 @@ test('recorded recovery prevents sending into an interrupted session and retains
   await restored.conversation!.send()
   assert.equal(restored.conversation!.snapshot().draft.text, 'Keep my next task')
   assert.equal((await f.machine.read(f.id)).records.filter(record => record.direction === 'input').length, 0)
+})
+
+test('same-execution idle observations clear working without another output message, including reopening', async t => {
+  const gates = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+  let uses=0
+  const worker:Binding={id:'worker',version:'1',tool:{definition:{name:'worker',description:'Controlled setup and turn'},execute:async()=>{
+    await gates[uses++]!.promise;return {isError:false,content:null}
+  }}}
+  const program:Binding={...chat,step:({state,messages,results})=>{
+    if(!state || messages.length)return {state:'working',consume:[],calls:[{target:'worker'}],wait:true,
+      consumeMessages:messages.map(message=>message.id),updates:[{kind:!state?'message':'progress',content:{type:'conversation.activity',state:!state?'preparing':'responding'}},
+        ...messages.map(message=>({kind:'message' as const,content:{type:'response.completed',response:{id:message.id+':answer',content:'Retained answer'}}}))]}
+    return {state:'idle',consume:results.map(result=>result.id),calls:[],wait:true}
+  }}
+  const f=await fixture(t,fetch,program,[worker]),client=f.create();await client.connect()
+  await until(()=>client.conversation!.snapshot().activity==='preparing')
+  assert.equal(conversationWorking(client.conversation!.snapshot()),false)
+  gates[0]!.resolve()
+  await until(()=>client.conversation!.snapshot().execution?.status==='idle',4000)
+  await client.conversation!.edit({text:'Work',attachments:[]});await client.conversation!.send()
+  await until(()=>conversationWorking(client.conversation!.snapshot()))
+  gates[1]!.resolve()
+  await until(()=>client.conversation!.snapshot().execution?.status==='idle',4000)
+  assert.equal(conversationWorking(client.conversation!.snapshot()),false)
+  client.close();const restored=f.create();await restored.connect()
+  assert.equal(restored.conversation!.snapshot().messages.length,2)
+  assert.equal(conversationWorking(restored.conversation!.snapshot()),false)
+})
+
+for (const accepted of [false,true]) test(`explicit native restart survives ${accepted?'acknowledgement':'delivery'} loss, keeps the same instance and preserves the draft`, async t => {
+  const settings={type:'conversation.settings',revision:null,options:[],attachments:[],recovery:'restart-session'}
+  const program:Binding={...chat,step:({state,messages})=>({state:true,consume:[],calls:[],wait:true,
+    consumeMessages:messages.map(message=>message.id),updates:!state?[{kind:'message',content:settings}]:messages.map(()=>({kind:'message',
+      content:{type:'conversation.settings',revision:'ready',options:[],attachments:[]}}))})}
+  let lose=true
+  const sent:string[]=[]
+  const request:typeof fetch=async(url,init)=>{
+    if(String(url).endsWith('/messages')){
+      sent.push(JSON.parse(String(init!.body)).id)
+      if(lose&&!accepted){lose=false;throw new Error('Lost restart delivery')}
+    }
+    const response=await fetch(url,init)
+    if(String(url).endsWith('/messages')&&lose){lose=false;await response.text();throw new Error('Lost restart acknowledgement')}
+    return response
+  }
+  const f=await fixture(t,request,program),client=f.create();await client.connect()
+  await until(()=>client.conversation!.snapshot().settings?.recovery==='restart-session')
+  await client.conversation!.edit({text:'Keep my next task',attachments:[]})
+  await client.conversation!.send()
+  assert.equal((await f.machine.read(f.id)).records.filter(record=>record.direction==='input').length,0)
+  await client.conversation!.restartSession()
+  if(!accepted){
+    assert.ok(client.conversation!.snapshot().pending)
+    assert.equal((await f.machine.read(f.id)).records.filter(record=>record.direction==='input').length,0)
+    await client.conversation!.send()
+    assert.equal(sent.length,2);assert.equal(sent[0],sent[1])
+  }
+  await until(()=>client.conversation!.snapshot().settings?.revision==='ready')
+  assert.equal(client.conversation!.snapshot().instanceId,f.id)
+  assert.equal(client.conversation!.snapshot().messages.length,0)
+  assert.equal(client.conversation!.snapshot().draft.text,'Keep my next task')
+  const records=(await f.machine.read(f.id)).records.filter(record=>record.direction==='input')
+  assert.equal(records.length,1);assert.deepEqual(records[0]!.content,{type:'conversation.restart'})
+  client.close();const restored=f.create();await restored.connect()
+  assert.equal(restored.conversation!.snapshot().draft.text,'Keep my next task')
+  assert.equal(restored.conversation!.snapshot().messages.length,0)
 })
 
 test('an unaccepted setting change is not restored as draft text or replayed into a continuation', async t => {

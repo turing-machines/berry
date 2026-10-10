@@ -1,7 +1,7 @@
 import {realpath} from 'node:fs/promises'
 import {readFileSync} from 'node:fs'
 import {fileURLToPath} from 'node:url'
-import {client, PROTOCOL_VERSION, RequestError, type ClientConnection, type RequestPermissionResponse} from '@agentclientprotocol/sdk'
+import {PROTOCOL_VERSION, RequestError, type ClientConnection, type RequestPermissionResponse} from '@agentclientprotocol/sdk'
 import {Resource} from '../../machine/resource.ts'
 import {address, encode, immutable, type Json} from '../../machine/memory/value.ts'
 import type {Binding} from '../../machine/control/step.ts'
@@ -21,6 +21,7 @@ import {isObject, hasKeys} from '../../utils/object.ts'
 import {verifyACPRuntime, acpTimeout, type ACPConfiguration} from './configuration.ts'
 import {ACPDeadline} from './deadline.ts'
 import {ACPTransport} from './transport.ts'
+import {ACPConnection} from './connection.ts'
 import {readSessionOperation, sessionConfiguration, sessionInputBytes, sessionPrompt, sessionSettings, type SessionMetadata, type SessionOperation} from './session.ts'
 import {elicitationRequest} from './interaction.ts'
 import {readInteractionAnswer, readInteractionRequest, type InteractionRequest} from '../../machine/ui/interaction.ts'
@@ -29,7 +30,7 @@ import {terminalAuthentication, authenticationObservation} from './authenticatio
 
 const inherited = ['PATH', 'LANG', 'LC_ALL', 'SystemRoot', 'TEMP', 'TMP', 'PATHEXT']
 const cancelled: RequestPermissionResponse = {outcome: {outcome: 'cancelled'}}
-type Association = {implementation: string; native: string | null; pending: string | null; processes?: string[]}
+type Association = {implementation: string; native: string | null; pending: string | null; processes?: string[]; owner?: string}
 type ACPComputer = ProcessResource & CommandComputer & {directory(path: string): Promise<string>; readonly sandboxed: false}
 
 // A concrete runtime profile pins its bridge and resolves paths in its original
@@ -64,6 +65,7 @@ export class ACPResource extends Resource {
   readonly #execution: ACPExecution | undefined
   readonly #lifetime = new AbortController()
   readonly #uses = new Map<string, Promise<ToolResult>>()
+  readonly #connections = new Map<string, ACPConnection>()
   readonly #terminals = new Map<string, ReturnType<typeof terminalControl>>()
   readonly #clock: Clock | undefined
   readonly terminalChannel: HostChannel
@@ -134,8 +136,9 @@ export class ACPResource extends Resource {
   async #recover(id: string, session?: string): Promise<undefined> {
     // A surviving owner may be stopped, never asked to repeat its operation.
     const association=session ? (await this.#state.get('sessions',session)).value : undefined
+    const owner = isObject(association) && typeof association.owner === 'string' ? association.owner : id
     const ids=isObject(association) && association.pending===id && Array.isArray(association.processes)
-      && association.processes.length<=13 && association.processes.every(value=>typeof value==='string' && ([id,id+':login',id+':authenticated',id+':mcp:1',id+':mcp:2'].includes(value) || Array.from({length:8},(_,index)=>id+':terminal:'+(index+1)).includes(value))) ? association.processes as string[] : [id]
+      && association.processes.length<=13 && association.processes.every(value=>typeof value==='string' && ([owner,owner+':authenticated',owner+':mcp:1',owner+':mcp:2',id,id+':login',id+':authenticated',id+':mcp:1',id+':mcp:2'].includes(value) || Array.from({length:8},(_,index)=>id+':terminal:'+(index+1)).includes(value))) ? association.processes as string[] : [id]
     const outcomes=await Promise.allSettled(ids.map(async owner=>{
       const process=await this.#computer.attach(owner)
       await process.stop(); await process.done
@@ -147,6 +150,9 @@ export class ACPResource extends Resource {
   async close(): Promise<void> {
     this.#lifetime.abort()
     await Promise.allSettled(this.#uses.values())
+    const connections = await Promise.allSettled([...this.#connections.values()].map(connection => connection.close()))
+    this.#connections.clear()
+    if (connections.some(result => result.status === 'rejected')) this.#cleanupFailed = true
     if (this.#cleanupFailed) throw new Error('ACP process cleanup is unconfirmed')
   }
   #execute(args: unknown, call: Parameters<Tool['execute']>[1]): Promise<ToolResult> {
@@ -175,12 +181,15 @@ export class ACPResource extends Resource {
     const deadline = config.timeouts ? new ACPDeadline(config.timeouts, () => performance.now()) : undefined
     const signal = AbortSignal.any([call.signal, this.#lifetime.signal, AbortSignal.timeout(acpTimeout(config)), ...(deadline ? [deadline.signal] : [])])
     let connection: ClientConnection | undefined, transport: ACPTransport | undefined, native: string | undefined
+    let retained: ACPConnection | undefined, keep = false, retainedIdle = false
     let login: ProcessHandle | undefined, files: ACPFiles | undefined, terminals: ACPTerminals | undefined, mcp:ACPToolBridge|undefined
-    let created = false, prompted = false
+    let prompted = false
     let phase: 'setup' | 'history' | 'turn' | 'finished' = 'setup'
     let opening = false, openingSession: string | undefined
     let tail = Promise.resolve(), queued = 0, count = 0, bytes = 0, answer = '', permission = false, permissionNumber = 0
     let failed = false, cancelling = false, cancellationTimer: ReturnType<typeof setTimeout> | undefined
+    const admissionEnd = new AbortController()
+    const admissionSignal = AbortSignal.any([this.#lifetime.signal, admissionEnd.signal])
     let operation = 'validate directories', failureReason = ''
     let agentTitle = 'Native agent', interactions = 0
     const links = new Set<string>()
@@ -195,12 +204,14 @@ export class ACPResource extends Resource {
       if (++count > 512 || ++queued > 32 || bytes > (request ? 8 : 2) * 1048576) {stop('event allowance exceeded'); return Promise.reject(new Error('ACP event allowance exceeded'))}
       const id = 'acp-' + count
       const pending = tail.then(async () => {
-        let timer: ReturnType<typeof setTimeout> | undefined
+        let abort: () => void = () => {}
         try {
+          admissionSignal.throwIfAborted()
           await Promise.race([port.emit({id, kind: 'message', content}), new Promise<never>((_, reject) => {
-            timer = setTimeout(() => reject(new Error('ACP event admission timed out')), 2000)
+            abort = () => reject(new Error('ACP event admission was interrupted'))
+            admissionSignal.addEventListener('abort', abort, {once: true})
           })])
-        } finally {clearTimeout(timer); queued--}
+        } finally {admissionSignal.removeEventListener('abort', abort); queued--}
       })
       tail = pending
       void pending.catch(() => stop('event admission failed'))
@@ -229,7 +240,7 @@ export class ACPResource extends Resource {
       cancelling = true
       if (native && phase === 'turn') void connection?.agent.notify('session/cancel', {sessionId: native}).catch(() => stop('cancellation notification failed'))
       // ACP cancellation is cooperative. Finite grace is not remote completion.
-      cancellationTimer ??= setTimeout(() => stop('cancellation grace expired', true), 500)
+      cancellationTimer ??= setTimeout(() => {admissionEnd.abort(); stop('cancellation grace expired', true)}, 500)
     }
     const ask = async (presentation: InteractionRequest, original: Json, requestSignal: AbortSignal, link?: string, socket = true, counted = false) => {
         if (failed || cancelling || signal.aborted || permission || !counted && interactions>=16) throw new Error('ACP interaction is no longer available')
@@ -266,26 +277,39 @@ export class ACPResource extends Resource {
     signal.addEventListener('abort', cancel, {once: true})
     try {
       signal.throwIfAborted()
-      const cwd = await this.#computer.directory(config.cwd)
-      const home = this.#execution ? await this.#execution.home(config.home, signal) : await realpath(config.home)
-      if (cwd !== config.cwd || home !== config.home) throw new Error('ACP directory changed')
+      const cwd = config.cwd
       operation = 'claim native session'
       const observed = await this.#state.get('sessions', session)
       let association: Association
+      let candidate: ACPConnection | undefined, oldProcesses: string[] = []
       if (previous) {
         const value = observed.value
-        if (!isObject(value) || !hasKeys(value, ['implementation', 'native', 'pending'],connected ? ['processes'] : []) || value.implementation !== implementation
+        if (!isObject(value) || !hasKeys(value, ['implementation', 'native', 'pending'],connected ? ['processes', 'owner'] : []) || value.implementation !== implementation
           || !(typeof value.native === 'string' && value.native || request && value.native === null) || value.pending !== null)
           throw new Error('ACP continuation is unavailable or its prior native operation is unconfirmed')
         association = {implementation, native: value.native as string | null, pending: call.id}
+        candidate = this.#connections.get(session)
+        if (candidate && !candidate.reusable(acpTimeout(config))) candidate = undefined
+        if (candidate && candidate.tools !== address(request?.tools ?? null)) throw new Error('The captured native tool catalog changed')
+        if (Array.isArray(value.processes)) {
+          if (!value.processes.every(id => typeof id === 'string')) throw new Error('Invalid native process owner')
+          oldProcesses = value.processes as string[]
+          association = {...association, processes: oldProcesses, ...(typeof value.owner === 'string' ? {owner:value.owner} : {})}
+        }
       } else {
         if (observed.version) throw new Error('ACP original opening already has a retained claim')
         association = {implementation, native: null, pending: call.id}
       }
-      if(connected)association={...association,processes:[call.id]}
-      operation = 'verify runtime'
-      if (this.#execution) await this.#execution.verify(config, signal)
-      else await verifyACPRuntime(config, this.#workspace, signal)
+      if(connected)association={...association,processes:candidate?.processes ?? association.processes ?? [call.id], ...(candidate ? {owner: candidate.owner} : {})}
+      if (!candidate) {
+        operation = 'validate directories'
+        const directory = await this.#computer.directory(cwd)
+        const home = this.#execution ? await this.#execution.home(config.home, signal) : await realpath(config.home)
+        if (directory !== cwd || home !== config.home) throw new Error('ACP directory changed')
+        operation = 'verify runtime'
+        if (this.#execution) await this.#execution.verify(config, signal)
+        else await verifyACPRuntime(config, this.#workspace, signal)
+      }
       const inputBytes = request ? sessionInputBytes : 1048576
       const processBytes = (request ? 8 : 1) * 1048576
       const selected = this.#execution ? await this.#execution.launch(config, cwd, signal, {inputBytes, bytes: processBytes}) : {launch: {command: config.runtime.candidate.path,
@@ -295,13 +319,45 @@ export class ACPResource extends Resource {
       // Claim before launch/load; uncertain acceptance still blocks reuse.
       operation = 'claim native session'
       let held = await this.#state.set('sessions', session, observed.version, association, signal)
+      // Only the CAS winner owns an idle connection or its cleanup. A losing
+      // caller must neither retire the winner's process nor remove its cache.
+      retained = candidate ?? this.#connections.get(session)
+      if (retained) this.#connections.delete(session)
+      if (!candidate) {
+        operation = 'retire original native processes'
+        await retained?.close(); retained = undefined
+        for (const id of oldProcesses) {
+          const original = await this.#computer.attach(id)
+          await original.stop(); await original.done
+          if (original.cleanupFailure) throw new Error('Idle native cleanup is unconfirmed')
+        }
+        if (connected && oldProcesses.length) {
+          association = {...association, processes:[call.id], owner:call.id}
+          held = await this.#state.set('sessions', session, held.version, association, signal)
+        }
+      }
       operation = 'open native process'
-      const process = await this.#computer.own(call.id, selected.launch, selected.environment, signal)
-      transport = new ACPTransport(process, this.#lifetime.signal, request ? {frameBytes: sessionInputBytes, outputBytes: sessionInputBytes, totalBytes: 16 * 1048576} : undefined, connected)
-      const app = client({name: 'Berry'})
+      let idle: readonly Json[] = []
+      if (retained) {
+        transport = retained.transport; metadata = retained.metadata; native = retained.native; mcp = retained.mcp
+        idle = retained.begin()
+      } else {
+        if (this.#connections.size >= 4) {
+          const available = [...this.#connections].find(([, connection]) => !connection.active)
+          if (!available) throw new Error('Native connection capacity is occupied')
+          await available[1].close(); this.#connections.delete(available[0])
+        }
+        const process = await this.#computer.own(call.id, {...selected.launch,
+          ...(request?.tools !== undefined ? {timeout: Math.max(acpTimeout(config), 21600000)} : {})}, selected.environment, this.#lifetime.signal)
+        transport = new ACPTransport(process, this.#lifetime.signal, request ? {frameBytes: sessionInputBytes, outputBytes: sessionInputBytes, totalBytes: 16 * 1048576} : undefined, connected)
+      }
+      const app = retained ?? new ACPConnection(transport, call.id, address(request?.tools ?? null))
+      retained = app
+      app
         .onNotification('session/update', async ({params}) => {
           const observed=transport
           try {
+            if (failed || admissionSignal.aborted) return
             // Some agents advertise commands during session/new, before its reply.
             // Retain them inertly and compare their session once new acknowledges.
             if (opening && !native) {
@@ -402,22 +458,33 @@ export class ACPResource extends Resource {
           .onRequest('terminal/kill',({params,signal:requestSignal})=>terminals!.kill(params.sessionId,params.terminalId,AbortSignal.any([signal,requestSignal])))
           .onRequest('terminal/release',({params,signal:requestSignal})=>terminals!.release(params.sessionId,params.terminalId,AbortSignal.any([signal,requestSignal])))
       }
-      connection = app.connect(transport.stream)
+      app.activate()
+      connection = app.connect()
+      for (const observation of idle) {
+        const update = (observation as {native?: {update?: import('@agentclientprotocol/sdk').SessionUpdate}}).native?.update
+        if (update?.sessionUpdate === 'config_option_update') metadata = {...metadata, configOptions: update.configOptions}
+        if (update?.sessionUpdate === 'current_mode_update' && metadata.modes)
+          metadata = {...metadata, modes: {...metadata.modes, currentModeId: update.currentModeId}}
+        await emit({type:'acp.update', phase:'idle', native:(observation as {native:Json}).native})
+      }
       if (signal.aborted) {stop('opening cancelled'); signal.throwIfAborted()}
       operation = 'initialize protocol'
       const initialize=()=>connection!.agent.request('initialize', {protocolVersion: PROTOCOL_VERSION,
         clientInfo: {name: 'Berry', version: '1'}, clientCapabilities: request ? {session: {configOptions: {boolean: {}}},...(interactive ? {elicitation:{form:{},url:{}}} : {}),
           ...(connected && this.#clock ? {auth:{terminal:true}} : {}),...(textAccess ? {fs:{readTextFile:true,writeTextFile:true}} : {}),...(terminalAccess ? {terminal:true} : {})} : {}})
-      let initialized = await initialize()
+      let initialized = app.initialized ?? await initialize()
       if (interactive && initialized.agentInfo?.name) agentTitle=initialized.agentInfo.name.slice(0,256)
-      await emit({type: 'acp.initialized', native: immutable(connected ? authenticationObservation(initialized) : initialized) as Json})
+      await emit(app.initialized ? {type:'acp.reused',session} : {type:'acp.initialized',native:immutable(connected ? authenticationObservation(initialized) : initialized) as Json})
       if (initialized.protocolVersion !== PROTOCOL_VERSION || (!initialized.agentCapabilities?.loadSession && !initialized.agentCapabilities?.sessionCapabilities?.resume))
         throw new Error('ACP requires protocol v1 and explicit native load or resume support')
       let mcpServers:import('@agentclientprotocol/sdk').McpServer[]=[]
       let mcpGeneration=0
       const openMCP=async()=>{if(request?.tools?.length){
+        if (mcp) {
+          mcp.bind(()=>!failed && !cancelling && !signal.aborted && phase==='turn',emit,()=>stop('scoped MCP transport unconfirmed'))
+          return
+        }
         if(++mcpGeneration>2)throw new Error('Scoped MCP setup allowance exceeded')
-        await mcp?.close()
         operation='resolve scoped MCP helper'
         const local=fileURLToPath(new URL('../../adapters/mcp/delegation-worker.ts',import.meta.url)),remote=hostComputerAccess(this.#computer)
         const worker=remote ? await remote.hostFile(local,signal) : local
@@ -427,7 +494,8 @@ export class ACPResource extends Resource {
         association={...association,processes:[...association.processes!,owner]}
         held=await this.#state.set('sessions',session,held.version,association,signal)
         operation='launch scoped MCP process'
-        const process=await this.#computer.own(owner,{...selected.launch,command:this.#computer.runtime,args:[worker],inputBytes:262144,bytes:1048576},selected.environment,signal)
+        const process=await this.#computer.own(owner,{...selected.launch,command:this.#computer.runtime,args:[worker],inputBytes:262144,bytes:1048576,
+          timeout:Math.max(acpTimeout(config),21600000)},selected.environment,this.#lifetime.signal)
         mcp=new ACPToolBridge(process,request.tools,()=>!failed && !cancelling && !signal.aborted && phase==='turn',emit,()=>stop('scoped MCP transport unconfirmed'))
         operation='await scoped MCP readiness'
         const ready=await mcp.ready
@@ -435,7 +503,14 @@ export class ACPResource extends Resource {
           : [{name:'berry',command:this.#computer.runtime,args:[worker,'--stdio-client'],env:[{name:'BERRY_SCOPED_MCP_URL',value:ready.url},{name:'BERRY_SCOPED_MCP_TOKEN',value:ready.token}]}]
       }}
       await openMCP()
-      if (association.native) {
+      if (app.native) {
+        native = app.native
+        if (association.native !== native) {
+          association = {...association, native}
+          held = await this.#state.set('sessions', session, held.version, association, signal)
+        }
+      } else if (association.native) {
+        app.prompted = true
         operation = 'restore native session'
         native = association.native; phase = 'history'
         const restored = initialized.agentCapabilities?.sessionCapabilities?.resume
@@ -447,7 +522,6 @@ export class ACPResource extends Resource {
         }
       } else {
         operation = 'create native session'
-        created = true
         opening = true
         let opened
         try {opened = await connection.agent.request('session/new', {cwd, mcpServers})}
@@ -503,7 +577,7 @@ export class ACPResource extends Resource {
             operation='reinitialize after native sign-in'
             const authenticated=await this.#computer.own(call.id+':authenticated',selected.launch,selected.environment,signal)
             transport=new ACPTransport(authenticated,this.#lifetime.signal,{frameBytes:sessionInputBytes,outputBytes:sessionInputBytes,totalBytes:16*1048576},true)
-            connection=app.connect(transport.stream)
+            connection=app.connect(transport)
             initialized=await initialize()
             if(initialized.protocolVersion!==PROTOCOL_VERSION || (!initialized.agentCapabilities?.loadSession && !initialized.agentCapabilities?.sessionCapabilities?.resume))throw new Error('Protocol changed after native authentication')
             await emit({type:'acp.reinitialized',native:immutable(authenticationObservation(initialized)) as Json})
@@ -577,6 +651,7 @@ export class ACPResource extends Resource {
         signal.throwIfAborted()
         operation = 'native prompt'
         prompted = true
+        app.prompted = true
         result = immutable(await connection.agent.request('session/prompt', {sessionId: native, prompt})) as Json
       } else if (!refusal && request?.operation === 'configure') {
         const settings = sessionSettings(session, metadata, capabilities, embeddedBlob), option = settings.options.find(option => option.id === request.id)
@@ -588,26 +663,55 @@ export class ACPResource extends Resource {
       await tail
       if (failed || permission || files?.pending || terminals?.pending || mcp?.pending) throw new Error('ACP final response arrived before the original callbacks completed')
       phase = 'finished'
+      if (cancelling) {
+        // The peer acknowledged its terminal response within the cooperative
+        // grace. Slow local cleanup cannot retroactively make that response
+        // unconfirmed; final admission retains a finite cleanup allowance.
+        clearTimeout(cancellationTimer)
+        cancellationTimer = setTimeout(() => admissionEnd.abort(), 5000)
+      }
       operation = 'retain native result'
       await emit({type: 'acp.result', native: result})
       operation = 'close native process'
-      await terminals?.close();await files?.close();await mcp?.close();await transport.drain()
-      connection.close()
+      await terminals?.close();await files?.close()
+      if (connected) association = {...association, processes: association.processes!.filter(id => !id.includes(':terminal:'))}
+      keep = request?.tools !== undefined && !signal.aborted && !connection.signal.aborted && !mcp?.used
+      if (!keep) {await mcp?.close();await transport.drain();connection.close()}
       await tail
       if (failed) throw new Error('ACP final observations were not accepted')
       const settings = request ? sessionSettings(session, metadata, capabilities, embeddedBlob) : undefined
       if (settings) await emit({type: 'acp.settings', settings})
       // Native terminal response, output admission and cleanup are all observed
       // before releasing continuity. Failure of any one keeps the claim pending.
-      operation = 'release native session claim'
       // ACP new does not guarantee a resumable transcript before the first
       // prompt. Metadata-only openings are disposable after confirmed cleanup;
       // their exact native observations remain in History. Once prompted, the
       // association is never substituted, even if a later native load fails.
-      await this.#state.set('sessions', session, held.version, {...association, ...(request && created && !prompted ? {native: null} : {}), pending: null,...(connected ? {processes:[]} : {})})
+      if (keep) {
+        if (this.#connections.size >= 4) {
+          const [old, connection] = this.#connections.entries().next().value!
+          await connection.close(); this.#connections.delete(old)
+        }
+        signal.throwIfAborted()
+        // Detach this completed use before publishing the idle connection. A
+        // later claimant may start as soon as State accepts the release, even
+        // if this caller loses its acknowledgment or closes its original Port.
+        signal.removeEventListener('abort', cancel); clearTimeout(cancellationTimer); deadline?.close()
+        app.initialized = initialized; app.metadata = metadata; app.native = native
+        if (mcp) app.mcp = mcp
+        app.processes = association.processes ?? [call.id]
+        app.idle(); this.#connections.set(session, app); retainedIdle = true
+      }
+      operation = 'release native session claim'
+      await this.#state.set('sessions', session, held.version, {...association, ...(request && !app.prompted && !prompted ? {native: null} : {}), pending: null,
+        ...(connected ? {processes: keep ? association.processes! : [], ...(keep ? {owner: app.owner} : {})} : {})})
       return {isError: false, content: {session, text: answer, result,
         ...(request ? {status: refusal ? 'refused' : 'completed', ...(refusal ? {message: refusal} : {}), settings: settings!, configuration: sessionConfiguration(metadata)} : {})}}
     } catch (error) {
+      // A lost release receipt cannot close a connection already acquired by
+      // another winner. If release never committed, State still fences this
+      // idle owner; its bounded idle lifetime cleans it without admitting work.
+      keep = retainedIdle
       if (request && !signal.aborted && ['validate directories', 'verify runtime'].includes(operation)) {
         return {isError: true, content: {error: {type: 'acp_setup_refused',
           message: 'The installed agent or its host connection is unavailable or changed. Review it in Agents. Your message was not sent to the native agent.'}}}
@@ -623,19 +727,25 @@ export class ACPResource extends Resource {
       const cause = Object.assign(new Error(`ACP ${operation}: ${reason}; external message withheld`), code === undefined ? {} : {code})
       throw new Error('ACP turn did not complete with confirmed continuity. Original events remain in this call; effects may be unknown. No prompt was retried.', {cause})
     } finally {
-      deadline?.close()
-      signal.removeEventListener('abort', cancel); clearTimeout(cancellationTimer)
       incomingEnd.abort();await incoming
-      connection?.close()
+      if (!keep) {
+        if (retained && this.#connections.get(session) === retained) this.#connections.delete(session)
+        connection?.close()
+      }
       try {
-        const cleanup=await Promise.allSettled([mcp?.close(),terminals?.close(),files?.close(),transport?.close(),(async()=>{
+        const cleanup=await Promise.allSettled([!keep ? retained?.close() ?? transport?.close() : undefined,
+          !keep ? mcp?.close() : undefined,terminals?.close(),files?.close(),(async()=>{
           await this.#terminals.get(call.id)?.close();this.#terminals.delete(call.id)
           if(login){await login.stop();await login.done;if(login.cleanupFailure)throw new Error('Native authentication cleanup is unconfirmed')}
         })()])
         if(cleanup.some(result=>result.status==='rejected'))throw new Error('ACP owner cleanup is unconfirmed')
       }
       catch {this.#cleanupFailed = true; throw new Error('ACP process cleanup is unconfirmed; native continuity remains pending')}
-      finally {await tail.catch(() => {})}
+      finally {
+        await tail.catch(() => {})
+        admissionEnd.abort();deadline?.close()
+        signal.removeEventListener('abort', cancel);clearTimeout(cancellationTimer)
+      }
     }
   }
 }

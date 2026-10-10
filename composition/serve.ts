@@ -56,10 +56,11 @@ try {
       let executionId: string | undefined
       try {
         executionId = await startAssembly(machine, assembly, Date.now())
+        const usage = usageResource(assembly.usage)
         host = new Host(machine, { entry: assembly.entry, limits: assembly.limits, token, bind,
           entrySelection: assembly.entrySelection, startup: assembly.startup,
           ...(process.env.BERRY_CLIENT_ORIGIN === undefined ? {} : { clientOrigin: process.env.BERRY_CLIENT_ORIGIN }),
-          ...(executionId === undefined ? {} : { executionId }) }, new SystemClock(), [...installed.channels(machine), usageResource(assembly.usage)])
+          ...(executionId === undefined ? {} : { executionId }) }, new SystemClock(), () => [...installed!.channels(machine), usage])
       } catch (error) {await machine.close(); throw error}
       try {
         if (stopping) await host.close()

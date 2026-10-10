@@ -52,9 +52,10 @@ try {
     try {
       progress('restoring')
       const executionId = await startAssembly(machine, assembly, Date.now(), true)
+      const usage = usageResource(assembly.usage)
       host = new Host(machine, { entry: assembly.entry, limits: assembly.limits, token, clientOrigin: origin,
         entrySelection: assembly.entrySelection, startup: assembly.startup,
-        ...(executionId ? { executionId } : {}) }, new SystemClock(), [...installed.channels(machine), usageResource(assembly.usage)],
+        ...(executionId ? { executionId } : {}) }, new SystemClock(), () => [...installed!.channels(machine), usage],
       () => reset.request(machine.id, machine.generation))
     } catch (error) { await machine.close(); throw error }
     progress('services')

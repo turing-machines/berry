@@ -24,7 +24,7 @@ import type {SurfaceReference} from '../machine/ui/content.ts'
 
 const linux = {skip: process.platform !== 'linux'}, clock = new SystemClock()
 const signal = () => AbortSignal.timeout(20000)
-async function fixture(t: TestContext, initial: Store = new MemoryStore(), omittedCapabilities: readonly string[] = []) {
+async function fixture(t: TestContext, initial: Store = new MemoryStore(), omittedCapabilities: readonly string[] = [], live = false) {
   const root = await mkdtemp(join(tmpdir(), 'berry-harness-')), workspace = join(root, 'workspace'), home = join(root, 'home'), bin = join(home, '.local', 'bin')
   await mkdir(workspace); await mkdir(bin, {recursive: true})
   const command = join(bin, 'opencode'), state = join(root, 'machine.sqlite')
@@ -41,7 +41,7 @@ async function fixture(t: TestContext, initial: Store = new MemoryStore(), omitt
     const manager = new ComponentManager(machine.state!, distribution.types.map(type => type.package)), authority = new MachinePermissions(machine.state!)
     const discovery = new HarnessDiscovery(machine, manager, authority, clock, workspace, {}, async () => ({
       sources: [new LocalExecutableSource(workspace, {PATH: bin}, home)], unavailable: [],
-    }))
+    }), live ? (ids, signal) => host.activate(machine, ids, signal) : undefined)
     return {host, machine, assembly, manager, authority, discovery}
   }
   let owner = await open()
@@ -59,6 +59,27 @@ async function fixture(t: TestContext, initial: Store = new MemoryStore(), omitt
     trace: async () => (await readFile(join(home, 'native.log'), 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).map(line => JSON.parse(line)),
   }
 }
+
+test('adding a discovered agent activates its new dependency closure without reopening the machine',linux,async t=>{
+  const f=await fixture(t,new MemoryStore(),[],true), machine=f.owner.machine
+  const before=machine.targets, generation=machine.generation
+  const review=await f.review()
+  assert.equal(review.application,'new-instances')
+  const receipt=await f.add(review) as {agent:string;application:string}
+  assert.equal(receipt.application,'new-instances')
+  assert.equal(machine.generation,generation)
+  for(const target of before)assert.ok(machine.hasTarget(target),'Existing accepted Targets stay available')
+  const agents=new Agents(machine,{limits:f.owner.assembly.limits},clock)
+  const agent=agents.list().find(item=>item.id===receipt.agent)
+  assert.equal(agent?.available,true,JSON.stringify(agents.pending()))
+  assert.deepEqual(await f.trace(),[],'Adding an agent cannot submit a native prompt')
+  const id=await agents.open(receipt.agent)
+  void machine.run(id).catch(()=>{})
+  for(let i=0;i<400 && !machine.inspect(id).waitingInput;i++)await delay(10)
+  assert.equal(machine.inspect(id).waitingInput,true)
+  assert.equal((await f.trace()).filter(event=>event.type==='prompt').length,0)
+  await machine.cancel(id)
+})
 
 test('discovery and review remain inert; Add atomically selects existing owners and reopen publishes an ordinary agent', linux, async t => {
   const f = await fixture(t), cached = await f.owner.discovery.snapshot(signal())
@@ -295,7 +316,7 @@ for (const version of ['1','2','3']) test(`reviewed version-${version} presentat
   await f.reopen()
   const next = f.owner.machine.selections.find(item => item.id === selected.id)!
   assert.notEqual(next.preparation, original)
-  assert.equal(f.owner.machine.installations.find(item => item.root === next.preparation)?.package?.version, '4')
+  assert.equal(f.owner.machine.installations.find(item => item.root === next.preparation)?.package?.version, '5')
   assert.deepEqual(f.owner.machine.inspect(instance).target, target)
   assert.deepEqual(f.owner.machine.installations.find(item => item.root === original)?.installation.permissions, permissions)
   assert.equal((await f.scan()).candidates.find(item => item.id === candidate.id)!.changed, false)

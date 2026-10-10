@@ -18,9 +18,9 @@ export function delegatedTools(value:unknown):readonly ToolDefinition[]{
 export class ACPToolBridge {
   readonly #process:ProcessHandle
   readonly #tools:ReadonlyMap<string,ToolDefinition>
-  readonly #active:()=>boolean
-  readonly #emit:(value:Json)=>Promise<void>
-  readonly #fail:()=>void
+  #active:()=>boolean
+  #emit:(value:Json)=>Promise<void>
+  #fail:()=>void
   readonly #lifetime=new AbortController()
   readonly #pending=new Map<string,{name:string;cancelled:boolean}>()
   readonly #seen=new Set<string>()
@@ -40,6 +40,13 @@ export class ACPToolBridge {
     void this.#write({type:'configure',tools} as Json).catch(()=>this.#failed())
   }
   get pending(){return this.#pending.size>0}
+  get used(){return this.#seen.size>0}
+  bind(active:()=>boolean,emit:(value:Json)=>Promise<void>,fail:()=>void):void {
+    // The captured helper has one finite call allowance. An unused endpoint
+    // can accompany warm native turns; a used one must finish with its use.
+    if(this.used || this.pending || this.#closing)throw new Error('Scoped MCP connection requires a fresh native use')
+    this.#active=active;this.#emit=emit;this.#fail=fail
+  }
   #failed(){this.#reject(new Error('Original scoped MCP transport is unconfirmed'));this.#fail()}
   async #read(){
     let cursor=0,buffer='',bytes=0,lines=0

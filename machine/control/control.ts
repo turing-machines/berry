@@ -11,7 +11,7 @@ import { eventJson, readEvent, validateReconciliation, type Event } from './even
 import { Execution, executionPermissions, type ExecutionView } from './execution.ts'
 import { Executions } from './executions.ts'
 import { childLimits, validateLimits, type Limits } from './limits.ts'
-import { type Step } from './step.ts'
+import { type Step, type Binding } from './step.ts'
 import { Bindings } from './bindings.ts'
 import { executionObservation } from './observation.ts'
 import { validateDefinition, validateInput, validateOutput } from './tool-definition.ts'
@@ -98,6 +98,11 @@ export class Control {
   get generation(): number { return this.#history.generation }
   get executions(): readonly ExecutionView[] { return this.#executions.all() }
   get targets() { return this.#bindings.targets }
+  supply(bindings: readonly Binding[]): void {
+    this.#available()
+    this.#bindings.prepare(bindings)()
+    this.#subscriptions.notify('machine')
+  }
   hasTarget(target: Target): boolean { return this.#bindings.get(target) !== undefined }
   canResume(id: string): boolean { return this.#continuation(this.view(id)) !== undefined }
   watch(notify: (error?: Error) => void): () => void {

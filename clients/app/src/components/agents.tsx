@@ -149,7 +149,7 @@ export function Agents({api, environment, state, pendingAgents, offers, renderOf
       description={search ? 'Try a different name or clear your search.' : 'No agents are configured on this machine.'}>
       {search && <Button label="Clear search" onPress={() => setSearch('')} />}
     </CollectionEmpty>}
-    <DiscoveredAgents api={api} state={state} search={search} refresh={refresh} {...(apply ? {apply} : {})} />
+    <DiscoveredAgents api={api} state={state} search={search} refresh={refresh} open={open} {...(apply ? {apply} : {})} />
     {!!state.error && <View accessibilityRole="alert"><Text style={{color: color.danger}}>The agent could not be opened. Try again or review its setup.</Text><Details><Text selectable style={{color: color.secondary}}>{state.error}</Text></Details></View>}
   </CollectionPage>
 }

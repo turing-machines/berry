@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { ActivityIndicator, Platform, Pressable, ScrollView, Text, TextInput, View, type TextStyle } from 'react-native'
-import { type Conversation, type Snapshot } from '../conversation.ts'
+import { conversationWorking, type Conversation, type Snapshot } from '../conversation.ts'
 import type { Environment } from '../platform/contracts.ts'
 import { useTheme } from '../theme.tsx'
 import { Button } from './button.tsx'
@@ -21,7 +21,7 @@ export function Composer({ conversation, state, environment, onHeight, newConver
   const [transfer, setTransfer] = useState('')
   const pickingRef = useRef(false)
   const input = useRef<TextInput>(null)
-  const busy = state.execution?.status === 'running'
+  const busy = conversationWorking(state)
   const editable = !!state.machineId && state.status !== 'closed' && !state.selecting
   const agent = state.agent
   const prefix = /^\/([^\s]*)$/u.exec(state.draft.text)?.[1]
@@ -36,6 +36,7 @@ export function Composer({ conversation, state, environment, onHeight, newConver
   })
   const canSend = editable && state.status === 'connected' && agent?.conversation && agent.available
     && state.settings?.recovery !== 'new-conversation'
+    && state.settings?.recovery !== 'restart-session'
     && (!('acceptsInput' in agent) || agent.acceptsInput) && !unsupported && !picking && !state.pending && !state.sending && (!!state.draft.text.trim() || !!state.draft.attachments.length)
   const attach = async () => {
     if (pickingRef.current) return
@@ -67,6 +68,9 @@ export function Composer({ conversation, state, environment, onHeight, newConver
       paddingHorizontal: 10, paddingVertical: 7, gap: 6, boxShadow: `0 5px 16px ${color.shadow}` }}>
       {!!state.settings?.notice && <View style={{padding: 8, gap: 8}}>
         <Text accessibilityRole="alert" style={{color: color.secondary, fontSize: 13, lineHeight: 19}}>{state.settings.notice}</Text>
+        {state.settings.recovery === 'restart-session' && <Button label="Continue here" icon="refresh-outline"
+          disabled={state.status !== 'connected' || !!state.selecting || state.sending || !!state.pending}
+          onPress={() => {void conversation.restartSession()}} />}
         {state.settings.recovery === 'new-conversation' && newConversation && <Button label="Continue in a new conversation" icon="add-outline"
           disabled={state.status !== 'connected' || !!state.selecting || state.sending} onPress={newConversation} />}
         {state.settings.recovery === 'agent-settings' && manage && <Button label="Review agent connection" icon="options-outline"

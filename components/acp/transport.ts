@@ -15,6 +15,8 @@ export class ACPTransport {
   #notification: (() => void) | undefined
   readonly #drained = Promise.withResolvers<void>()
   readonly #requests = new Map<string | number | null, string>()
+  get deadline(): number | null {return this.#process.context?.deadline ?? null}
+  begin(): void {this.#bytes = 0; this.#frames = 0}
   pendingRequest(id: string | number | null): string | undefined { return this.#requests.get(id) }
   notificationHandled(): void { this.#notification?.() }
   constructor(process: ProcessHandle, signal: AbortSignal, limits = {frameBytes: 262144, outputBytes: 262145, totalBytes: 4 * 1048576}, correlate = false) {
@@ -69,16 +71,16 @@ export class ACPTransport {
         if(done){this.#drained.resolve();controller.close();return}
         if (!('method' in message) || 'id' in message || message.method!=='session/update') {controller.enqueue(message);return}
         this.#signal.throwIfAborted()
-        let timer:ReturnType<typeof setTimeout>|undefined
         let abort:()=>void=()=>{}
         const handled=new Promise<void>((resolve,reject)=>{
           this.#notification=resolve
           abort=()=>reject(new Error('ACP notification admission was interrupted'))
-          timer=setTimeout(()=>reject(new Error('ACP notification admission timed out')),2000)
           this.#signal.addEventListener('abort',abort,{once:true})
         })
         controller.enqueue(message)
-        try {await handled} finally {clearTimeout(timer);this.#signal.removeEventListener('abort',abort);this.#notification=undefined}
+        // Backpressure has one bound: the admitted operation's lifetime. A
+        // healthy History write may exceed a wall-clock UI latency target.
+        try {await handled} finally {this.#signal.removeEventListener('abort',abort);this.#notification=undefined}
       } catch(error){this.#drained.reject(error);controller.error(error)}
     },cancel:async reason=>{
       this.#drained.reject(new Error('ACP output drain was interrupted'))

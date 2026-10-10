@@ -25,6 +25,7 @@ port:
   limits: {messages: 4096, bytes: 8388608, pending: 16}
 ---
 export default async function(_, tools, context) {
+  context.emit({type: 'conversation.activity', state: 'preparing'}, 'progress');
   const instance = await tools.get_instance_context({});
   const controls = new Set(['acp.session', 'read_call', 'send_call', 'cancel_call', 'request_user_input', 'request_user_interaction', 'request_user_terminal', 'unpublish_ui', 'get_instance_context']);
   const a2uiReply = 'For this prepared A2UI input handler, use show_ui format:"a2ui", not a catalog or renderer version. The document is an array: {version:"v0.9.1",createSurface:{surfaceId:"form",catalogId:theLoadedCatalogId}}, {version:"v0.9.1",updateComponents:{surfaceId:"form",components:yourComponents}}, {version:"v0.9.1",updateDataModel:{surfaceId:"form",value:{note:""}}}. Define root and all children using the loaded component schemas. Set the Button action to {event:{name:yourBoundActionName,context:{content:{path:"/note"}}}}. The user click produces the original A2UI envelope; a2ui_input validates it and forwards its content text.';
@@ -40,18 +41,24 @@ export default async function(_, tools, context) {
   for (;;) {
     // Explicitly opening this agent inspects its native session without a prompt.
     // Reopening the client reads the same retained execution, not a new session.
-    const initial = opening; opening = false;
-    const message = initial ? {id: 'session-opening', content: null} : queued.length ? queued.shift() : await take();
+    const starting = opening; opening = false;
+    const message = starting ? {id: 'session-opening', content: null} : queued.length ? queued.shift() : await take();
+    const restart = blocked && message.content && typeof message.content === 'object'
+      && message.content.type === 'conversation.restart' && Object.keys(message.content).length === 1;
+    if (restart) {session = undefined; configuration = undefined; blocked = false;}
+    const initial = starting || restart;
     if (message.content && typeof message.content === 'object' && (message.content.inputResponse || message.content.interactionResponse)) continue;
-    if (blocked) {reply(message, 'The previous native turn is unconfirmed. See Activity for its original events. This conversation will not send another prompt into that session.'); continue;}
+    if (blocked) continue;
     const change = message.content && typeof message.content === 'object' && message.content.type === 'conversation.configure';
     const request = initial ? {operation: 'inspect'} : change ? {operation: 'configure', session,
       revision: message.content.revision, id: message.content.id, value: message.content.value, ...(configuration ? {configuration} : {})}
       : {operation: 'prompt', content: message.content, ...(session ? {session} : {}), ...(configuration ? {configuration} : {})};
     if (request.operation === 'prompt') context.emit({type: 'conversation.commands', commands: []});
     context.emit({type: 'conversation.settings', revision: null, options: [], attachments: []});
+    context.emit({type: 'conversation.activity', state: request.operation === 'prompt' ? 'responding' : 'preparing'}, 'progress');
     const work = tools['acp.session']({...request, tools: catalog});
-    void work.catch(() => {});
+    let ended = false, failedWork;
+    void work.then(() => {ended = true;}, error => {ended = true; failedWork = error;});
     const receipt = await context.receipt(work);
     let finished = false;
     const delegated = new Map();
@@ -124,6 +131,9 @@ export default async function(_, tools, context) {
     try {
       let after = 0;
       for (;;) {
+        // A retained cancelled/unknown result is already final. Its receipt is
+        // replay evidence, not authority to read or cancel an old child anew.
+        if (failedWork) throw failedWork;
         const page = await tools.read_call({call: receipt.callId, after, limit: 8,
           wait: [...delegated.values()].some(item => !item.done) ? 250 : 5000});
         after = page.cursor;
@@ -238,16 +248,16 @@ export default async function(_, tools, context) {
       blocked = !refused;
       const notice = refused
         ? 'Check this agent in Agents. Its installed program or host connection changed. Your message was not sent; you can send a new message after fixing the connection.'
-        : 'This session was interrupted. Its history and partial results are saved. Start a new conversation to continue; the previous operation will not be repeated.';
+        : 'The connection was interrupted. Continue here with a fresh agent session. Your messages stay saved; the interrupted request will not be sent again.';
       context.emit({type: 'conversation.settings', revision: null, options: [], attachments: [],
-        notice, recovery: refused ? 'agent-settings' : 'new-conversation'});
-      reply(message, refused ? notice : 'The native turn could not be completed with confirmed continuity. See Activity for the original events. No prompt was retried.');
+        notice, recovery: refused ? 'agent-settings' : 'restart-session'});
     } finally {
+      context.emit({type: 'conversation.activity', state: 'waiting'}, 'progress');
       if (!finished) {
-        try {await tools.cancel_call({call: receipt.callId});} catch (_) {}
+        if (!ended) {try {await tools.cancel_call({call: receipt.callId});} catch (_) {}}
         for (const original of delegated.values()) {
           original.cancel = true;
-          if (original.call) {try {await tools.cancel_call({call: original.call});} catch (_) {}}
+          if (original.call && !original.done) {try {await tools.cancel_call({call: original.call});} catch (_) {}}
         }
         await Promise.all([...delegated.values()].map(item => item.work));
         try {await work;} catch (_) {}

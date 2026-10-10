@@ -2,6 +2,7 @@ import { Control } from './control/control.ts'
 import type { Json } from './memory/value.ts'
 import type { Limits } from './control/limits.ts'
 import type {Target} from './control/call.ts'
+import type {Binding} from './control/step.ts'
 import type { Message } from './ports/port.ts'
 import type { Installations, InstallationChange, InstallationConnections } from './installations.ts'
 import type { BundleLimits } from './memory/bundle.ts'
@@ -36,6 +37,7 @@ export class Machine {
   }
   watch(notify: (error?: Error) => void): () => void { return this.#control.watch(notify) }
   get targets() { return this.#control.targets }
+  supply(bindings: readonly Binding[]): void {this.#control.supply(bindings)}
   hasTarget(target: Target): boolean { return this.#control.hasTarget(target) }
   get unresolvedCalls() { return this.#control.unresolvedCalls }
   start(target: string, input: Json | undefined, permissions: readonly string[], limits: Limits, requestId?: string, origin?: Json): Promise<string> {

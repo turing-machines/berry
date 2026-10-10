@@ -1,6 +1,7 @@
 import {createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode} from 'react'
 import {ActivityIndicator, FlatList, KeyboardAvoidingView, Platform, Text, View, type LayoutChangeEvent, type StyleProp, type ViewStyle} from 'react-native'
-import {type Conversation, type MessageView, type ReadingAnchor} from '../conversation.ts'
+import {conversationWorking, type Conversation, type MessageView, type ReadingAnchor} from '../conversation.ts'
+import {readConversationConfigure, readConversationRestart} from '../../../../machine/ports/settings.ts'
 import type {Environment} from '../platform/contracts.ts'
 import type {Api} from '../../../shared/api.ts'
 import {metrics, useTheme} from '../theme.tsx'
@@ -70,7 +71,7 @@ export function ConversationFeed({conversation, api, environment, onOpen, newCon
   const gesture = useReadingGesture(list, () => {restoring.current = null; following.current = false})
   const position = useRef(0), size = useRef({height: 0, viewport: 0}), frame = useRef<number | undefined>(undefined)
   const [atBottom, setAtBottom] = useState(following.current), [composerHeight, setComposerHeight] = useState(85)
-  const working = state.execution?.status === 'running' && !conversation.hasNewer
+  const working = conversationWorking(state) && !conversation.hasNewer
   const remember = () => {
     if (restoring.current || current.current.loadingHistory) return
     const measured = readingAnchor(list)
@@ -180,7 +181,8 @@ export function ConversationFeed({conversation, api, environment, onOpen, newCon
       ListFooterComponent={<View style={{gap: 10}}>
         {conversation.hasNewer && <Button label={state.loadingHistory ? 'Loading messages…' : 'Later messages'} disabled={!!state.loadingHistory} icon="arrow-down"
           onPress={() => {remember(); void conversation.history('newer')}} />}
-        {state.pending && !state.messages.some(message => message.id === state.pending!.id) && <View style={{gap: 5, alignItems: 'flex-end'}}>
+        {state.pending && !readConversationConfigure(state.pending.content) && !readConversationRestart(state.pending.content)
+          && !state.messages.some(message => message.id === state.pending!.id) && <View style={{gap: 5, alignItems: 'flex-end'}}>
           <Message value={state.pending.content} mine provisional onOpen={onOpen} /><Text style={{color: color.muted, fontSize: 11}}>{state.sending ? 'Sending…' : 'Delivery unconfirmed'}</Text>
         </View>}
         {!!state.preview && <Message value={state.preview} mine={false} provisional onOpen={onOpen} api={api} source={state.previewSource} renderSurface={() => null} />}
