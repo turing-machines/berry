@@ -6,6 +6,22 @@ evaluations locally through the existing bounded workload guard. Do not dispatch
 GitHub Actions or use staging as a test/build worker. Earlier remote evidence
 remains historical; it does not authorize further access to staging.
 
+Harness verification follow-up (2026-10-10): the locally built candidate
+`874e72833496df02c56b76a66724e7b1d1f30b056dc1b3a7edec277b1f242a6f`
+includes command advertisement retention, bounded permission details and replay
+operand/fingerprint reuse. The original failed step produces the exact predecessor
+proposal without another native dispatch. Both local typechecks, 39 focused checks
+and the complete controlled browser journey pass. Its Claude WSL desktop journey
+was stopped by the Windows supervisor at an observed 103 C after files, reopening
+and attachments; this is not passing native acceptance. Codex, Windows Claude and
+the final local full suite were not reached. Do not replay that thermal cancellation
+automatically or claim production readiness. The candidate was not delivered.
+Another task installed `d5d1c537623bf1227ea95a0b26ade6d370a8926c6a73b987731e4f8c78be4b58`
+while qualification was running; preserve that intervening work before any later
+delivery. Original failures, unsealed SQLite evidence, diagnostic-only recovery,
+full feed review and cleanup are retained in
+`artifacts/harness-completion-2026-10-10/qualification.json`.
+
 Harness opening and continuity correction (2026-10-10): Control execution status
 is authoritative even when no new Port output arrives; the shared Conversation
 merges same-execution observations and reads generic root conversation.activity.
