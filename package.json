@@ -71,7 +71,9 @@
     "eval:control-flow": "node --env-file-if-exists=.env scripts/control-flow-eval.ts",
     "eval:communication": "node --env-file-if-exists=.env scripts/communication-eval.ts",
     "eval:semantic-routing": "node --env-file-if-exists=.env scripts/semantic-routing-live.ts",
-    "test:eval:windows": "node scripts/evaluation-windows.ts"
+    "test:eval:windows": "node scripts/evaluation-windows.ts",
+    "workload": "node scripts/workload.ts",
+    "workload:status": "node scripts/workload.ts --status"
   },
   "devDependencies": {
     "@ag-ui/client": "1.0.1",

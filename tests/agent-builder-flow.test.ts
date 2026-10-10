@@ -115,6 +115,7 @@ test('a malformed candidate report is corrected by the builder before any observ
 
 test('a spent allowance ends at a checkpoint and the conversation continues at that position under a new one', async t => {
   let root = ''
+  const calls = 17 // Includes recorded machine reads in the parent conversation.
   const run = await builderMachine(t, {
     // The builder lists the workspace until its allowance is nearly spent, then reports under the
     // final tool-free call. The observer has no call left: the chain checkpoints at verify, and the
@@ -125,7 +126,7 @@ test('a spent allowance ends at a checkpoint and the conversation continues at t
     },
     verify: () => ({answer: observation('passed', 'Started the prepared candidate with abc and read abc.')}),
     evaluate: ['accepted'],
-  }, {calls: 9})
+  }, {calls})
   root = await run.sample()
   const outcome = await run.ask(goal)
   assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
@@ -136,7 +137,7 @@ test('a spent allowance ends at a checkpoint and the conversation continues at t
   assert.equal(develops.length, 1)
   assert.equal(resumes.length, 1, 'The conversation continued once, through resume')
   const first = run.machine.inspect(develops[0]!.childId!)
-  assert.equal(first.limits.calls, 9, 'The child allowance is the declared one, clamped to the caller')
+  assert.equal(first.limits.calls, calls, 'The child allowance is the declared one, clamped to the caller')
   assert.equal(first.outcome!.status, 'failed')
   const checkpoint = first.outcome!.content as {reason: string; position: string; input: {goal: string; candidate: {plan: unknown[]}}}
   assert.equal(checkpoint.reason, 'Call allowance exhausted before inference')
@@ -148,7 +149,7 @@ test('a spent allowance ends at a checkpoint and the conversation continues at t
   const continued = resumed.calls.find(call => call.target?.definition.name === 'verify')!
   assert.deepEqual(await run.machine.value(continued.args!), checkpoint.input, 'The code continues the named position with the exact checkpoint input')
   const chain = run.machine.inspect(continued.childId!)
-  assert.equal(chain.limits.calls, 9)
+  assert.equal(chain.limits.calls, calls)
   assert.equal(chain.target.definition.name, 'verify', 'The continued chain starts at the observer')
   assert.equal(chain.position?.target.definition.name, 'install_agent', 'and ends with the accepted installation')
   assert.deepEqual(resumes[0]!.outcome, {status: 'completed', content: {status: 'completed', result: outcome.content}})

@@ -5,6 +5,7 @@ language: javascript
 catalog: true
 conversation: true
 tools:
+  - get_machine
   - acp.session: {async: true}
   - read_call
   - send_call

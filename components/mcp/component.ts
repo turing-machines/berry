@@ -38,7 +38,7 @@ export class MCPComponent extends Component<ComponentContribution> {
     return {bindings: connections ? [{id: 'mcp', version: connections.version, tool: connections.tool}] : [],
       ...(this.#authorization ? {channels: [this.#authorization.channel], views: [{id: 'authorization', title: 'Resource connections',
         profile: 'oauth-connections-v1', resource: this.#authorization.channel.name}]} : {}),
-      get resources() {return connections?.resources ?? []}, ...(connections ? {scope: connections.scope.bind(connections)} : {})}
+      get resources() {return connections?.resources ?? []}, ...(connections ? {scope: connections.scope.bind(connections), observe: connections.observe.bind(connections)} : {})}
   }
   override async close(): Promise<void> {await this.#authorization?.channel.close?.(); await this.#connections?.close()}
 }

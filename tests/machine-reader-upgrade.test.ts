@@ -38,14 +38,14 @@ test('an existing machine can authorize the newly supplied reader without granti
     const id = await reopened.machine.invoke(root, 'read', null, {calls: 4, steps: 12, concurrency: 1, deadline: Date.now() + 30000})
     const result = await reopened.machine.run(id)
     assert.equal(result.status, 'completed')
-    assert.equal((result.content as any).values['$.machine.summary'].contract, 'machine-description-v3')
+    assert.equal((result.content as any).values['$.machine.summary'].contract, 'machine-description-v4')
   } finally {await reopenedHost.close(); await reopened.machine.close()}
 })
 
-test('reader upgrade retains the exact accepted v2 contract while fresh preparations use root agents', async t => {
+for (const revision of [2, 3] as const) test(`reader upgrade retains the exact accepted v${revision} contract while fresh preparations use the current reader`, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-reader-upgrade-')), runtime = new JavaScript()
   t.after(async () => {await runtime.close(); await rm(directory, {recursive: true, force: true})})
-  const expected = JSON.parse(await readFile(new URL('./fixtures/machine-reader-v2.json', import.meta.url), 'utf8'))
+  const expected = JSON.parse(await readFile(new URL(`./fixtures/machine-reader-v${revision}.json`, import.meta.url), 'utf8'))
   const limits = {calls: 4, steps: 12, concurrency: 1, deadline: Date.now() + 30000}
   const noNetwork: typeof fetch = async () => {throw new Error('No external work in this witness')}
   const sources: Parameters<typeof machineTool>[1] = {host: {platform: 'linux', architecture: 'x64', mode: 'local'},
@@ -55,7 +55,7 @@ test('reader upgrade retains the exact accepted v2 contract while fresh preparat
   const program = buildComposition([{path: 'read.md', content: '---\nname: read\ndescription: Read the selected contract\nlanguage: javascript\ninput: {type: object}\ntools: [get_machine]\n---\nexport default (input, tools) => tools.get_machine(input)'}], 'read', [], ['get_machine'])
   let store = new MemoryStore()
   const original = await openAssembly(store, bytes, {bind: async machine => {
-    const reader = machineTool(machine, sources, 2)
+    const reader = machineTool(machine, sources, revision)
     assert.deepEqual(targetOf(reader), expected, 'Frozen Target captured from the installed predecessor')
     return [reader]
   }}, {}, noNetwork, runtime)
@@ -77,10 +77,12 @@ test('reader upgrade retains the exact accepted v2 contract while fresh preparat
     const old = await machine.run(before)
     assert.equal(old.status, 'completed')
     const oldValue = (old.content as any).values['$.machine']
-    assert.equal(oldValue.observation.contract, 'machine-description-v2')
-    assert.ok(oldValue.software.agents)
-    assert.equal(oldValue.agents, undefined)
-    assert.equal(oldValue.work, undefined)
+    assert.equal(oldValue.observation.contract, `machine-description-v${revision}`)
+    if (revision === 2) {
+      assert.ok(oldValue.software.agents)
+      assert.equal(oldValue.agents, undefined)
+      assert.equal(oldValue.work, undefined)
+    } else {assert.ok(oldValue.agents && oldValue.work); assert.equal(oldValue.summary.components, undefined)}
     assert.deepEqual(machine.inspect(before).calls[0]!.target, expected)
     const fresh = await machine.prepare(program, ['get_machine'])
     assert.notEqual(fresh, root)
@@ -88,7 +90,7 @@ test('reader upgrade retains the exact accepted v2 contract while fresh preparat
     const current = await machine.run(next)
     assert.equal(current.status, 'completed')
     const value = (current.content as any).values['$.machine']
-    assert.equal(value.observation.contract, 'machine-description-v3')
+    assert.equal(value.observation.contract, 'machine-description-v4')
     assert.ok(value.agents && value.work)
     assert.equal(value.software.agents, undefined, 'No alias in the current contract')
     assert.match((current.content as any).unavailable['$.machine.software.agents'], /unavailable/)

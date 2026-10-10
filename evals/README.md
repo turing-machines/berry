@@ -1671,3 +1671,12 @@ restart, Reset and disconnect verify ordinary configuration and Secrets custody.
 Real-provider compatibility, hosted browser sessions and mobile callbacks remain
 separate boundaries. Both scenarios permit reassessment of retained evidence
 without repeating external operations.
+
+`resource-discovery` reuses that controlled authorization journey with an
+ordinary conversation granted only `get_machine`. It checks current public
+connection observations before login, after login, after restart, after Reset
+and after disconnect. The original conversation survives login/reopening;
+Reset retains its configured agent and creates fresh work. Every recorded call
+must be a machine read: retained authorization neither opens an MCP transport
+nor grants the conversation access to it. This tests the packaged conversation
+and resource owners, not a model's routing quality or a live vendor's health.

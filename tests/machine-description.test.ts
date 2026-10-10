@@ -14,6 +14,7 @@ import {exportBundle} from '../machine/memory/bundle.ts'
 
 async function fixture(t: TestContext, platform = 'linux', mode: 'local' | 'hosted' = 'local', load?: CompositionLoader, bundle?: Uint8Array) {
   let observations: ComponentObservation[] = [], selections: ComponentRecord[] = [], reads = 0, fault = false
+  const detailReads: boolean[] = []
   const environment = new Map([['host.platform', platform], ['host.runtime', '/runtime/node'],
     ['composition.workspace', '/work'], ['SECRET', 'do-not-disclose']])
   const read: Binding = {id: 'reader', version: '1', definition: {name: 'reader', description: 'Read metadata'},
@@ -22,11 +23,11 @@ async function fixture(t: TestContext, platform = 'linux', mode: 'local' | 'host
   const machine = await compose(new MemoryStore(), machine => [read, machineTool(machine, {
     host: {platform, architecture: 'x64', mode}, environment,
     components: async () => {reads++; if (fault) throw new Error('private-source-secret'); return selections},
-    observations: () => observations, harnesses: async () => undefined, now: () => 1000,
+    observations: (_signal, details) => {detailReads.push(details === true); return observations}, harnesses: async () => undefined, now: () => 1000,
   }), {id: 'dangerous', version: '1', tool: {definition: {name: 'dangerous', description: 'Does work'},
     execute: async () => {throw new Error('Metadata must not execute capabilities')}}}], 2, {...(load ? {load} : {}), ...(bundle ? {bundle} : {})})
   t.after(() => machine.close())
-  return {machine, environment, get reads() {return reads}, set observations(value: ComponentObservation[]) {observations = value},
+  return {machine, environment, detailReads, get reads() {return reads}, set observations(value: ComponentObservation[]) {observations = value},
     set selections(value: ComponentRecord[]) {selections = value}, set fault(value: boolean) {fault = value},
     async run(args: Json = {select: ['$.machine']}, grants = ['get_machine']) {
       const id = await machine.start('reader', args, grants, {calls: 4, steps: 8, concurrency: 2, deadline: Date.now() + 5000})
@@ -55,6 +56,86 @@ test('one recorded projection serves all selected paths and never lends host gra
   const denied = await f.run({}, [])
   assert.equal(denied.outcome.status, 'failed')
   assert.equal(f.reads, 2, 'Denied reads perform no metadata IO')
+})
+
+test('machine discovery finds configured connections before use and exposes details only on request', async t => {
+  const f = await fixture(t)
+  f.selections = [{id: 'film-account', version: 2, selection: {enabled: true, dependencies: {},
+    configuration: {secret: 'PRIVATE_CUSTODY_REFERENCE'}, package: {id: 'supplier', revision: '1', dependencies: [], capabilities: ['{id}.mcp'],
+      presentation: {name: 'Studio Provider', description: 'Media generation', publisher: 'Fixture', version: '1', family: 'integration'}}}}]
+  f.observations = [{id: 'film-account', revision: '1', appliedVersion: 2, status: 'ready', resources: [], capabilities: ['film-account.mcp'],
+    details: [{status: 'observed', value: {connections: [{id: 'site', state: 'configured', authorization: {kind: 'oauth', status: 'ready'}, permittedTools: []}]}}]}]
+  const path = '$.machine.software.components'
+  const brief = (await f.run({query: {path, text: 'studio provider'}})).outcome
+  assert.equal(brief.status, 'completed')
+  const row = (brief.content as any).values[path].items[0]
+  assert.equal(row.id, 'film-account'); assert.equal(row.details, undefined)
+  assert.deepEqual(row.declaredCapabilities, ['film-account.mcp'])
+  const result = await f.run({query: {path, id: 'film-account', details: true}})
+  assert.equal((result.outcome.content as any).values[path].items[0].details[0].value.connections[0].authorization.status, 'ready')
+  assert.doesNotMatch(JSON.stringify(result.outcome), /PRIVATE_CUSTODY_REFERENCE/)
+  assert.deepEqual(f.machine.inspect(result.id).calls.map(call => call.target?.id), ['get_machine'])
+  const summary = (await f.run({})).outcome.content as any
+  assert.equal(summary.values['$.machine.summary'].components.items[0].title, 'Studio Provider')
+  assert.deepEqual(f.detailReads, [false, true, false], 'Public custody detail is read only when requested, never for the default prompt')
+})
+
+test('search traverses the full projection with bounded pages and invalidates changed queries and grants', async t => {
+  const f = await fixture(t), path = '$.machine.resources.other'
+  const resources = Array.from({length: 5000}, (_, i) => ({component: 'local', id: String(i).padStart(5, '0'), identity: 'scope-' + i,
+    interfaces: [{name: 'fixture.local', version: 1}]}))
+  f.observations = [{id: 'local', revision: '1', appliedVersion: 1, status: 'ready', resources}]
+  const exact = (await f.run({query: {path, id: '04999'}})).outcome.content as any
+  assert.equal(exact.values[path].items[0].id, '04999')
+  const query = {path, component: 'local', interface: 'fixture.local', text: 'scope', limit: 100}
+  const first = (await f.run({query})).outcome.content as any, page = first.values[path]
+  assert.equal(page.items.length, 100); assert.equal(page.total, 5000); assert.equal(page.complete, false)
+  const second = (await f.run({query: {...query, cursor: page.next}})).outcome.content as any
+  assert.equal(second.values[path].items[0].id, '00100')
+  for (const [request, grants] of [[{...query, text: 'different', cursor: page.next}, ['get_machine']],
+    [{...query, cursor: page.next}, ['get_machine', 'dangerous']]] as const) {
+    const result = (await f.run({query: request}, [...grants])).outcome
+    assert.equal(result.status, 'failed'); assert.match(String(result.content), /cursor is stale/)
+  }
+  resources.pop()
+  const changed = (await f.run({query: {...query, cursor: page.next}})).outcome
+  assert.equal(changed.status, 'failed'); assert.match(String(changed.content), /cursor is stale/)
+  const none = (await f.run({query: {path, text: 'does not exist'}})).outcome.content as any
+  assert.deepEqual(none.values[path].items, []); assert.equal(none.values[path].complete, true)
+})
+
+test('Tool schema discovery is explicit and never turns metadata permission into admission', async t => {
+  const f = await fixture(t), path = '$.machine.tools'
+  const brief = (await f.run({query: {path, id: 'dangerous'}})).outcome.content as any
+  assert.equal(brief.values[path].items[0].definition, undefined)
+  const result = await f.run({query: {path, id: 'dangerous', permission: 'not-granted', details: true}})
+  const row = (result.outcome.content as any).values[path].items[0]
+  assert.equal(row.definition.description, 'Does work'); assert.equal(row.permission, 'not-granted')
+  assert.deepEqual(f.machine.inspect(result.id).calls.map(call => call.target?.id), ['get_machine'])
+  assert.equal((await f.run({select: ['$.machine'], query: {path}})).outcome.status, 'failed')
+  assert.equal((await f.run({query: {path: '$.machine.resources.other', permission: 'granted-name'}})).outcome.status, 'failed')
+  const reads = f.reads
+  assert.equal((await f.run({query: {path, text: 'x'.repeat(513)}})).outcome.status, 'failed')
+  assert.equal(f.reads, reads, 'Invalid queries refuse before reading component owners')
+})
+
+test('page byte bounds retain whole rows and oversized detail refuses without a stuck cursor', async t => {
+  const f = await fixture(t), path = '$.machine.resources.other'
+  f.observations = [{id: 'large', revision: '1', appliedVersion: 1, status: 'ready', resources: [0, 1, 2].map(index => ({
+    component: 'large', id: String(index), identity: 'x'.repeat(20000), interfaces: [{name: 'fixture.large', version: 1}],
+  }))}]
+  const first = (await f.run({query: {path}})).outcome.content as any
+  assert.equal(first.values[path].items.length, 2)
+  assert.ok(Buffer.byteLength(JSON.stringify(first)) <= 64 * 1024)
+  const second = (await f.run({query: {path, cursor: first.values[path].next}})).outcome.content as any
+  assert.equal(second.values[path].items[0].id, '2'); assert.equal(second.values[path].complete, true)
+  f.observations = [{id: 'oversized', revision: '1', appliedVersion: 1, status: 'ready', resources: [{
+    component: 'oversized', id: 'one', identity: 'x'.repeat(50000), interfaces: [],
+  }]}]
+  const refused = (await f.run({query: {path}})).outcome
+  assert.equal(refused.status, 'failed'); assert.match(String(refused.content), /exceeds 48 KiB/)
+  const detail = (await f.run({select: [path + '.items[0].id']})).outcome.content as any
+  assert.equal(detail.values[path + '.items[0].id'], 'one')
 })
 
 test('agents are a root section of individual declarations, including pending selections, rather than packages', async t => {

@@ -54,6 +54,76 @@ runs do not qualify hardware safety, and Windows-launched WSL owners are outside
 proven parent-cgroup containment. See
 `artifacts/harness-opening-2026-10-10/qualification.json` and both ACP READMEs.
 
+Laptop thermal measurements (2026-10-10): the user requires timestamped CPU
+temperature and workload evidence during local testing. Record bounded test/eval
+sessions, with a short baseline and cooldown; do not leave a 24/7 collector.
+Retain explicit missing/stale sensor states rather than zero-degree readings.
+Low CPU utilization alone does not authorize increasing load on this laptop.
+The diagnostic collector and initial one/two-CPU pilot are in
+`artifacts/thermal-harness-study-2026-10-10/`; these short trials do not qualify
+sustained thermal safety. The configured host now automatically guards ordinary
+Berry/Cloud npm test, check, eval and build commands; see `evals/host/README.md`.
+It owns aggregate OS CPU/memory limits, session-only temperature evidence and
+bounded cleanup. Use `npm run workload -- <command>` for other direct heavy
+commands and `npm run workload:status` for a read-only status. Do not bypass the
+host or replay a thermally cancelled evaluation automatically. Windows/device
+leases remain required; GPU/privileged containers and unmanaged model servers
+are not qualified by CPU containment. Verification evidence is retained in
+`artifacts/thermal-host-2026-10-10/`; this does not establish BSOD root-cause repair.
+The guarded root check passed both typechecks and the 499-file architecture check,
+then was cancelled at an observed 80 C (exit 125) after 322 completed top-level
+checks. It is not a green full suite. The user's subsequent correction rejects
+80–85 C as an automatic CPU cancellation condition. The revised CPU policy admits
+warm operation, backs off after sustained 90 C, and cancels at 95 C for 30 seconds
+or 100 C immediately; see the host README for hysteresis and evidence limits.
+These provisional settings are not measured BSOD temperatures or OEM guidance.
+The correction passed focused root checks (14 policy checks, both typechecks,
+499-file architecture check), a 180-sample decision replay, and Windows synthetic
+parity/lifetime witnesses; see `artifacts/thermal-policy-correction-2026-10-10/`.
+These results do not establish that a full suite passes under a new physical load.
+Validate policy changes with recorded/synthetic traces and bounded checks, not
+by heating this laptop until a crash or replaying uncertain evaluation effects.
+The original check's temperature peak coincided with Windows
+System/vmmemWSL CPU activity; that does not identify a particular driver.
+
+Capacity tuning evidence (2026-10-10, through 04:32 Moscow): 958 recent sensor
+samples include two real 100–101 C episodes and five thermally cancelled commands
+while Cloud checks, web builds and root checks overlapped. The latest session's
+mean Linux workload CPU was only 0.192 CPU; Windows VM/kernel work is a separate
+accounting scope. A focused 107-test run passed in 91 seconds with temperature
+p95 78 C and peak 91 C. The aggregate Linux ceiling remains three CPUs; neither
+an optimal throughput setting nor extra thermal headroom is established. Compare
+fixed workloads and queue time separately before increasing capacity. See
+`artifacts/thermal-tuning-2026-10-10/findings.json` and its retained journals.
+
+Thermal usability follow-up (2026-10-10): the user explicitly requested weaker
+restrictions and rejected a six-second critical-temperature confirmation window.
+Policy revision 4 permits brief 100–102 C CPU peaks; cancellation requires 15
+seconds continuously at least 100 C, 30 seconds at least 95 C, or 103 C immediately.
+Fresh sensor timestamps, gaps and independent Windows lifetime checks still apply.
+These provisional limits are not a measured BSOD boundary or OEM recommendation.
+IO PSI closes admission but no longer reduces CPU for already running work;
+fractional aggregate CPU quotas allow ceil(quota) invocation slots, without
+raising the three-CPU Linux budget. Keep Windows/device leases and cancellation
+semantics. A temperature drop after an earlier cancellation does not prove that
+the same work would have cooled had it continued. The newer recorded period had
+eight cancellations in five episodes, and reached 103 C even with no active
+guarded job. See `artifacts/thermal-tuning-followup-2026-10-10/` for the original
+journal, comparative graph and bounded validation. Earlier dated settings and
+evidence above describe their own runs, not the current installed policy.
+
+CPU cancellation boundary correction (2026-10-10): the user explicitly requires
+running tests to continue at CPU temperatures up to and including 100 C, regardless
+of duration. Policy revision 5 removes the former 95 C/30-second cancellation and
+starts its 15-second timer only strictly above 100 C; returning to 100 C resets it.
+The immediate 103 C condition, admission/backoff, sensor freshness and independent
+GPU rule remain. Linux and Windows must use the same CPU boundary. Earlier dated
+records retain their original results; see `artifacts/thermal-cpu-100-2026-10-10/`
+for this correction and its actual installed/running revision evidence.
+The updated workload client waits before submitting to an older running policy,
+allowing that service to drain accepted work and retire without interruption.
+Nested commands already admitted to its cgroup retain their existing reservation.
+
 Resource access foundation (2026-10-10): configured MCP revision 3 adds explicit
 provider OAuth through managed Secrets and an ordinary component HostChannel/view.
 Revision 2 and existing selections remain exact. Pending exchange/refresh intent

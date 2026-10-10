@@ -1,0 +1,26 @@
+{
+  "id": "get_machine",
+  "version": "sha256:12ccd6e7e7a359e3f8d436691fd1a4fb5ad7adbc37bb074f8a63043e8ac2e6c1",
+  "kind": "tool",
+  "definition": {
+    "description": "Read current machine observations. Default: $.machine.summary, a compact orientation capped at 4 KiB. Select $.machine.agents for declarations, $.machine.work for permitted work with original request and latest public input/output previews, $.machine.resources.devices, $.machine.resources.models or $.machine.tools for details. $.machine explicitly selects the full bounded projection. select accepts 1-128 singular JSONPaths rooted at $.machine. Lists disclose omissions; work.more reports incomplete traversal. No scan, connection or use is started. Metadata and granted names do not replace exact accepted Targets or authorize operations. Missing fields are returned under unavailable.",
+    "input": {
+      "additionalProperties": false,
+      "properties": {
+        "select": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 128,
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "name": "get_machine",
+    "output": {
+      "type": "object"
+    }
+  }
+}

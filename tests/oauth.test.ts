@@ -15,6 +15,7 @@ import {HostComponents} from '../composition/components.ts'
 import {Host} from '../composition/host.ts'
 import {SystemClock} from '../adapters/clock/system.ts'
 import type {SecretsSnapshot} from '../machine/secrets.ts'
+import {MCPConnections} from '../components/mcp/connections.ts'
 
 const signal = () => AbortSignal.timeout(15000)
 async function fixture(t: TestContext) {
@@ -139,6 +140,34 @@ test('OAuth uses real managed custody, PKCE and resource indicators; concurrent 
   await restored.disconnect(signal())
   await assert.rejects(restored.use(signal(), original.grant), /original ready grant/)
   assert.equal(f.counts().refreshes, 1)
+})
+
+test('public connection observations follow the original OAuth owner without refreshing, connecting or disclosing credentials', async t => {
+  const f = await fixture(t), client = f.open()
+  const connections = new MCPConnections({component: 'fixture'}, {servers: [{id: 'remote', transport: 'http', url: f.resource,
+    tools: [], authorization: {secret: 'RESOURCE_OAUTH', issuer: f.origin, scopes: ['read']}}]}, undefined,
+  {version: 'fixture', async use() {throw new Error('Public reads cannot obtain credentials')}},
+  async () => {throw new Error('Public reads cannot contact the provider')}, new Map([['remote', client]]))
+  t.after(() => connections.close())
+  const read = async () => (await connections.observe(signal()) as any).connections[0]
+  assert.equal((await read()).authorization.status, 'disconnected')
+  const pending = await client.begin(f.origin + '/callback', await f.select(), signal())
+  assert.equal((await read()).authorization.status, 'pending')
+  await client.complete(f.approve(pending.url), signal())
+  const before = f.counts(), saved = await Array.fromAsync(f.store.read())
+  const connected = await read()
+  assert.equal(connected.authorization.status, 'ready')
+  assert.equal(connected.state, 'configured', 'A retained grant is not an opened transport')
+  assert.deepEqual(connected.permittedTools, [])
+  assert.deepEqual(connections.resources, [])
+  f.advance(); await read()
+  assert.deepEqual(f.counts(), before, 'Reading after token expiry cannot refresh credentials')
+  assert.deepEqual(await Array.fromAsync(f.store.read()), saved, 'Observation is read-only')
+  const evidence = JSON.stringify(connected)
+  assert.ok(f.tokens.every(token => !evidence.includes(token)))
+  assert.doesNotMatch(evidence, /RESOURCE_OAUTH|refresh-private/)
+  await client.disconnect(signal())
+  assert.equal((await read()).authorization.status, 'disconnected')
 })
 
 test('independent OAuth owners cannot both refresh one selected grant after reading the same ready revision', async t => {

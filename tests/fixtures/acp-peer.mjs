@@ -177,7 +177,12 @@ for await (const line of createInterface({input: process.stdin})) {
         _meta:{document:data},rawOutput:{document:data}}}})
       update('Large native report retained');result(prompt,{stopReason:'end_turn'});continue
     }
-    if(text==='berry-tool') {
+    if(text==='berry-machine') {
+      const response=await mcp('tools/call',{name:'get_machine',arguments:{input:{query:{path:'$.machine.software.components',details:true}}}})
+      log({type:'machine-read',result:response.result,error:response.error})
+      update(response.error ? 'Machine read refused' : response.result.content[0].text)
+      result(prompt,{stopReason:'end_turn'})
+    } else if(text==='berry-tool') {
       const response=await mcp('tools/call',mcpNames.includes('read_text_file')
         ? {name:'read_text_file',arguments:{input:{path:'acp-note.txt'}}} : {name:'echo',arguments:{input:'Native tool input'}})
       log({type:'mcp-result',result:response.result,error:response.error})

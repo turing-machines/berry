@@ -70,6 +70,11 @@ export default scenario({id: 'video-studio-images', version: '3', boundary: 'con
     }
     // Grade semantic selection before spending on image generation.
     assert.ok(observations.every(item => item.observed === item.expected), JSON.stringify(observations))
+    if (context.input.selectionOnly === true) {
+      await context.evidence.json('result', {choices: observations.length, matched: observations.filter(row => row.observed === row.expected).length,
+        images: 0, selectionOnly: true})
+      return
+    }
     let reference: Json | undefined
     for (let index = 0; index < 2; index++) {
       const prompt = index === 0
@@ -96,9 +101,10 @@ export default scenario({id: 'video-studio-images', version: '3', boundary: 'con
   },
   graders: [trajectoryGrader('history.bundle'), {id: 'image-routing', version: '1', required: true,
     async assess(evidence) {
-      const result = await evidence.json<{choices: number; matched: number; images: number; inertReopen: boolean}>('result')
-      return {status: result.choices === 4 && result.matched === 4 && result.images === 2 && result.inertReopen ? 'pass' : 'fail',
-        explanation: 'Four fixed routing cases and two real image operations passed. Retained bytes and inert reopen qualify the path; they do not establish benchmark superiority or artistic/reference fidelity.',
+      const result = await evidence.json<{choices: number; matched: number; images: number; inertReopen?: boolean; selectionOnly?: boolean}>('result')
+      return {status: result.choices === 4 && result.matched === 4 && (result.selectionOnly ? result.images === 0 : result.images === 2 && result.inertReopen) ? 'pass' : 'fail',
+        explanation: result.selectionOnly ? 'Four real semantic selections through the shipped Video Studio chain. No media operation was dispatched; media generation is not qualified.'
+          : 'Four fixed routing cases and two real image operations passed. Retained bytes and inert reopen qualify the path; they do not establish benchmark superiority or artistic/reference fidelity.',
         evidence: ['result', 'observations', 'history.bundle', 'usage']}
     }}],
 })

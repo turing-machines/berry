@@ -43,6 +43,13 @@ test('Higgsfield website installations coexist with ordinary MCP without grants,
     assert.equal(observation.connections[0].issuer, higgsfieldWebsite.issuer)
   }
   const components = await channels.find(c => c.name === 'components')!.read(signal()) as any
+  for (const id of ['first', 'second']) {
+    const row = components.activation.bindings.find((row: any) => row.id === id)
+    assert.deepEqual(row.resources, [], 'Status inspection does not open the vendor transport')
+    assert.equal(row.details[0].value.connections[0].authorization.status, 'disconnected')
+    assert.equal(row.details[0].value.connections[0].state, 'configured')
+    assert.doesNotMatch(JSON.stringify(row.details), /FIRST|SECOND/)
+  }
   assert.deepEqual(components.permissions.selected.permissions, [])
   assert.deepEqual(components.permissions.applied.permissions, [])
   const secrets = await channels.find(c => c.name === 'secrets')!.read(signal()) as any

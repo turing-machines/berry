@@ -6,7 +6,7 @@ import {settings, history} from '../../tests/fixtures/client-navigation.ts'
 import {oauthFixture} from '../fixtures/oauth.ts'
 import {systemBrowser} from '../fixtures/system-browser.ts'
 
-export default async function run(session: DesktopSession) {
+export default async function run(session: DesktopSession, options: {observe?: (phase: string) => Promise<void>} = {}) {
   const peer = await oauthFixture()
   let browser: Awaited<ReturnType<typeof systemBrowser>> | undefined
   try {
@@ -34,8 +34,10 @@ export default async function run(session: DesktopSession) {
       await session.page.getByRole('button', {name: 'Tools', exact: true}).click()
       await session.page.getByRole('button', {name: 'Open Resource connections', exact: true}).click()
     }
+    const observe = async (phase: string) => {if (options.observe) {await options.observe(phase); await open()}}
     await open()
     await session.expect(session.page.getByText('Not connected', {exact: true})).toBeVisible()
+    await observe('before')
     // Initialize the trial's fresh Chrome profile before testing the external
     // handoff. The user's browser profile is outside this witness.
     browser = await systemBrowser(session.profile, peer.origin + '/browser-ready')
@@ -45,6 +47,7 @@ export default async function run(session: DesktopSession) {
     await session.expect(session.page.getByRole('button', {name: 'Continue in browser', exact: true})).toBeVisible()
     await session.page.getByRole('button', {name: 'Continue in browser', exact: true}).click()
     await session.expect(session.page.getByText('Connected', {exact: true})).toBeVisible({timeout: 60000})
+    await observe('connected')
     assert.equal(peer.browsers.length, 1)
     assert.match(peer.browsers[0]!, /Mozilla\//)
     assert.ok(!peer.browsers[0]!.includes('Electron/'))
@@ -55,6 +58,7 @@ export default async function run(session: DesktopSession) {
     await session.evidence.save('connected.png', await session.page.screenshot(), 'image/png')
     await session.close(); await session.launch(); await session.attachLocal(); await open()
     await session.expect(session.page.getByText('Connected', {exact: true})).toBeVisible()
+    await observe('restarted')
     assert.deepEqual(peer.counts(), {exchanges: 1, registrations: 1})
     await settings(session.page)
     await session.page.getByRole('button', {name: 'Advanced settings', exact: true}).click()
@@ -68,6 +72,7 @@ export default async function run(session: DesktopSession) {
     await session.expect(session.page.getByRole('button', {name: 'Finish setup', exact: true})).toBeVisible()
     await session.attachLocal(); await open()
     await session.expect(session.page.getByText('Connected', {exact: true})).toBeVisible()
+    await observe('reset')
     const restored = await session.api.resource('components', session.signal) as ComponentSnapshot
     assert.deepEqual(restored.selections.find(item => item.id === 'mcp')!.selection, snapshot.selections.find(item => item.id === 'mcp')!.selection)
     const custody = await session.api.resource('secrets', session.signal) as SecretsSnapshot
@@ -76,6 +81,7 @@ export default async function run(session: DesktopSession) {
     assert.ok(peer.tokens.every(token => !exported.includes(token)))
     await session.page.getByRole('button', {name: 'Disconnect', exact: true}).click()
     await session.expect(session.page.getByText('Not connected', {exact: true})).toBeVisible()
+    await observe('disconnected')
     assert.deepEqual(peer.counts(), {exchanges: 1, registrations: 1})
     await session.evidence.json('result', {connected: true, restarted: true, resetRetained: true, disconnected: true,
       secretsExcluded: true, permissionsUnchanged: true, ...peer.counts(), browsers: peer.browsers, handoff: 'desktop-system-browser'})
