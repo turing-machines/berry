@@ -46,7 +46,8 @@ export class Bindings {
       const implementation: Binding = 'tool' in binding
         ? Object.freeze({ ...common, tool: Object.freeze({ definition: target.definition, execute: binding.tool.execute.bind(binding.tool),
           ...(binding.tool.unavailable === undefined ? {} : {unavailable: binding.tool.unavailable}),
-          ...(binding.tool.content ? {content:Object.freeze({root:binding.tool.content.root,get:binding.tool.content.get.bind(binding.tool.content)})} : {}),
+          ...(binding.tool.content ? {content:Object.freeze({root:binding.tool.content.root,get:binding.tool.content.get.bind(binding.tool.content),
+            ...(binding.tool.content.retained ? {retained:Object.freeze(binding.tool.content.retained.map(content=>Object.freeze({root:content.root,get:content.get.bind(content)})))} : {})})} : {}),
           ...(binding.tool.metering ? {metering: Object.freeze({descriptor: immutable(binding.tool.metering.descriptor),
             estimate: binding.tool.metering.estimate.bind(binding.tool.metering), measure: binding.tool.metering.measure.bind(binding.tool.metering)})} : {}),
           ...(binding.tool.observe ? {observe: binding.tool.observe.bind(binding.tool)} : {}),
