@@ -261,7 +261,3 @@ require additional capacity. No autonomous inference, audio attachment or replay
 of a lost session is implied. Inspect the selected descriptor's session limits.
 `
 }
-
-export function supportsNativeFormat(value: string): boolean {
-  return value === nativeFormat()
-}
