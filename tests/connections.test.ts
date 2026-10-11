@@ -15,9 +15,16 @@ import {buildComposition, readComposition} from '../native/build.ts'
 import {loadComposition} from '../composition/native.ts'
 import {parseSource} from '../native/parse.ts'
 import {SourceCapture} from '../composition/build.ts'
+import {validateTools} from '../native/links.ts'
 import {setup, flush, tool} from './helpers.ts'
 
 const javascript = new JavaScript()
+
+test('connection presentation requires distinct own fields, not a delimiter collision', () => {
+  const inherited = Object.assign(Object.create({when: 'accepted', value: null}), {'value,when': true})
+  assert.throws(() => validateTools([{child: {presentation: inherited}}]), /Tool connection options/)
+  assert.doesNotThrow(() => validateTools([{child: {presentation: {when: 'accepted', value: null}}}]))
+})
 after(() => javascript.close())
 const common = {version:'1', provider:'controlled', input_modalities:['text'], output_modalities:['text'],
   interaction:'request' as const, context_length:100000, settings:{type:'object' as const, additionalProperties:false}, defaults:{},

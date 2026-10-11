@@ -3,7 +3,7 @@ import {address, type Json} from '../../machine/memory/value.ts'
 import type {ManagedCredentials, CredentialStoreSelection} from '../../machine/secrets.ts'
 import type {Clock} from '../../machine/control/clock.ts'
 import type {HostChannel} from '../../server/channel.ts'
-import {isObject} from '../../utils/object.ts'
+import {hasKeys, isObject} from '../../utils/object.ts'
 import type {MCPOptions} from './configuration.ts'
 
 // Concrete consumers may decode their documented export format. This protocol
@@ -38,7 +38,7 @@ export function mcpAuthorization(component: string, options: MCPOptions, credent
       if (value.action === 'disconnect') {await client.disconnect(signal); return channel.read(signal)}
       let store: CredentialStoreSelection | undefined
       if (value.store !== undefined) {
-        if (!isObject(value.store) || Object.keys(value.store).sort().join(',') !== 'identity,revision,store'
+        if (!isObject(value.store) || !hasKeys(value.store, ['identity', 'revision', 'store'])
           || Object.values(value.store).some(item => typeof item !== 'string' || !item)) throw new Error('Select exact current credential storage')
         store = value.store as CredentialStoreSelection
       }

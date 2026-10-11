@@ -5,6 +5,7 @@ import {dirname} from 'node:path'
 import { reference } from '../../machine/memory/memory.ts'
 import {address, encode} from '../../machine/memory/value.ts'
 import type {StoreBoundary} from '../../machine/history/store.ts'
+import {hasKeys} from '../../utils/object.ts'
 
 const applicationId = 0x42455259
 const schema = `CREATE TABLE commits (sequence INTEGER PRIMARY KEY, record TEXT NOT NULL) STRICT;
@@ -136,13 +137,13 @@ export class SqliteStore {
     const info = lstatSync(intent)
     if (!info.isFile() || info.isSymbolicLink() || info.size > 65536) throw new Error('Invalid history replacement intent')
     const value = JSON.parse(readFileSync(intent, 'utf8')) as {sequence: number; previous: string; record: string}
-    if (!value || Object.keys(value).sort().join(',') !== 'previous,record,sequence'
+    if (!value || !hasKeys(value, ['previous', 'record', 'sequence'])
       || !Number.isSafeInteger(value.sequence) || value.sequence < 1 || typeof value.record !== 'string')
       throw new Error('Invalid history replacement intent')
     reference(value.previous)
     const origin = JSON.parse(value.record)
-    if (!origin || Object.keys(origin).sort().join(',') !== 'commit,hash,values' || !origin.commit
-      || Object.keys(origin.commit).sort().join(',') !== 'events,machineId,previous,sequence,values,version'
+    if (!origin || !hasKeys(origin, ['commit', 'hash', 'values']) || !origin.commit
+      || !hasKeys(origin.commit, ['events', 'machineId', 'previous', 'sequence', 'values', 'version'])
       || origin.commit.version !== 1 || origin.commit.sequence !== value.sequence || origin.commit.previous !== null
       || typeof origin.commit.machineId !== 'string' || !/^[a-zA-Z0-9-]{1,128}$/.test(origin.commit.machineId)
       || !Array.isArray(origin.commit.events) || origin.commit.events.length !== 0

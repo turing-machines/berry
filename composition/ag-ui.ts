@@ -2,7 +2,7 @@ import type {Machine} from '../machine/machine.ts'
 import type {Agents} from '../machine/agents.ts'
 import type {HostChannel} from '../server/channel.ts'
 import {address,encode} from '../machine/memory/value.ts'
-import {isObject} from '../utils/object.ts'
+import {hasKeys, isObject} from '../utils/object.ts'
 import {runInput,event,textEvents,TextProjection} from '../adapters/ag-ui/protocol.ts'
 
 // One protocol run invokes one ordinary finite export. History already owns
@@ -14,7 +14,7 @@ export function agUI(machine:Machine,agents:Agents):HostChannel {
       targets:agents.list().filter(item=>!item.conversation),clientTools:false,interrupts:false,
       disconnect:'observation-only',retry:'same target, threadId, runId and complete input'}),
     send:async(value,signal)=>{
-      if(!isObject(value) || Object.keys(value).sort().join(',')!=='operation,runId,target,threadId' || value.operation!=='cancel'
+      if(!isObject(value) || !hasKeys(value,['operation','runId','target','threadId']) || value.operation!=='cancel'
         || typeof value.target!=='string' || typeof value.threadId!=='string' || typeof value.runId!=='string')throw Error('Expected an explicit AG-UI run cancellation')
       const request=`instance:${address([value.target,identity(value.target,value.threadId,value.runId)]).slice(7)}`
       const id=machine.queries.request(request)

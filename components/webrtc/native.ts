@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto'
 import {existsSync, readFileSync} from 'node:fs'
 import {createRequire} from 'node:module'
 import {dirname, join} from 'node:path'
+import {hasKeys} from '../../utils/object.ts'
 
 export const windowsNativeOriginal = 'ca5d94c351e2cff49df4aedb7b3a22f7e8aee19926d0b6bbe9e60689153196e7'
 export const windowsNativeCorrected = '3b907070a8cb78aaf1f7a2c5cb63332bd6a8c4fe717e3e922f81da76851721ac'
@@ -15,7 +16,7 @@ export const sourceNative = Object.freeze({
 const selectionPath = new URL('./native-selection.json', import.meta.url)
 const selection = existsSync(selectionPath) ? JSON.parse(readFileSync(selectionPath, 'utf8')) as {platform: string; arch: string; sha256: string} : undefined
 if (selection !== undefined && (!selection || typeof selection !== 'object' || Array.isArray(selection)
-  || Object.keys(selection).sort().join(',') !== 'arch,platform,sha256'
+  || !hasKeys(selection, ['arch', 'platform', 'sha256'])
   || selection.platform !== process.platform || selection.arch !== process.arch
   || sourceNative[`${selection.platform}-${selection.arch}` as keyof typeof sourceNative] !== selection.sha256))
   throw new Error('The selected native WebRTC distribution does not match this host or a reviewed source artifact')

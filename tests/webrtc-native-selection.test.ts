@@ -10,7 +10,11 @@ import {sourceNative} from '../components/webrtc/native.ts'
 test('a present malformed native selection cannot fall back to a predecessor implementation', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-native-selection-'))
   t.after(() => rm(directory, {recursive: true, force: true}))
-  const module = join(directory, 'native.ts'), selection = join(directory, 'native-selection.json')
+  const component = join(directory, 'components', 'webrtc')
+  await mkdir(component, {recursive: true})
+  await mkdir(join(directory, 'utils'))
+  await copyFile(new URL('../utils/object.ts', import.meta.url), join(directory, 'utils', 'object.ts'))
+  const module = join(component, 'native.ts'), selection = join(component, 'native-selection.json')
   await copyFile(new URL('../components/webrtc/native.ts', import.meta.url), module)
   const url = pathToFileURL(module).href
   const absent = await import(url + '?absent')

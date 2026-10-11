@@ -1,5 +1,5 @@
 import type { ChildLimits } from '../machine/control/limits.ts'
-import {isObject} from '../utils/object.ts'
+import {hasKeys, isObject} from '../utils/object.ts'
 import type {Json} from '../machine/memory/value.ts'
 import {evaluate, choose, validateValue, validatePath, type ValueExpression} from './values.ts'
 
@@ -10,7 +10,7 @@ const limitFields = Object.freeze(['calls', 'steps', 'concurrency', 'timeout'])
 // A connection may give the child an allowance of its own; the machine bounds
 // it by the caller's limits at admission. Here only the shape is checked.
 const validConnectionOption = (key: string, value: unknown): boolean => key === 'presentation'
-  ? isObject(value) && Object.keys(value).sort().join(',') === 'value,when'
+  ? isObject(value) && hasKeys(value, ['value', 'when'])
     && ['accepted', 'completed'].includes(String(value.when)) && validPresentationValue(value.value)
   : key === 'limits'
   ? isObject(value) && limitFields.every(field => Number.isSafeInteger(value[field]) && (value[field] as number) >= (field === 'calls' ? 0 : 1))
