@@ -279,7 +279,10 @@ export default async function run(session: DesktopSession) {
   assert.deepEqual(secretsAfterReset.imports, secretsBeforeReset.imports)
   await expect.poll(() => page.evaluate(() => Object.values(localStorage).some(value => value.includes('Retained account gate draft')))).toBe(false)
   await expect(page.getByTestId('account-entry')).toHaveCount(0)
-  const refusedMachine = await session.api.resource('account', session.signal, {action: 'refresh'}) as {phase: string; access: unknown}
+  // Observe the automatic post-Reset refresh. Dispatching another refresh
+  // here races the client's admitted action and bypasses its disabled button.
+  const refusedMachine = await session.wait(async () => await read() as Observation & {access: unknown},
+    value => value.phase === 'pending' && !value.busy)
   assert.equal(refusedMachine.phase, 'pending'); assert.ok(refusedMachine.access)
   await expect(page.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable()
   await expect(page.getByTestId('account-gate')).toHaveCount(0)
