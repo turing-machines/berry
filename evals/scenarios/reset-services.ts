@@ -10,7 +10,7 @@ export default scenario({id: 'reset-services', version: '1', boundary: 'desktop'
   },
   graders: [trajectoryGrader('desktop/history.bundle'), {id: 'reset-services', version: '1', required: true, async assess(evidence) {
     const result = await evidence.json<Record<string, unknown>>('desktop/result')
-    const checks = ['failedServiceCloseExercised', 'accountRetained', 'configurationRetained', 'automaticHome', 'draftErased',
+    const checks = ['failedServiceCloseExercised', 'accountRetained', 'configurationRetained', 'quietReset', 'automaticHome', 'draftErased',
       'workspaceErased', 'evidenceRetained', 'repeatedReset', 'restarted']
     return {status: checks.every(key => result[key] === true) ? 'pass' : 'fail',
       explanation: 'Actual packaged Reset crosses a controlled lost-terminal-receipt failure in an isolated profile, without model inference.',

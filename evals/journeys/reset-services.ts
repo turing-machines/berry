@@ -75,6 +75,9 @@ export default async function run(session: DesktopSession) {
     await session.page.getByRole('button', {name: 'Reset machine', exact: true}).click()
     const started = Date.now()
     await session.page.getByRole('button', {name: 'Erase and restart', exact: true}).click()
+    await expect(session.page.getByRole('progressbar', {name: 'Loading', exact: true})).toBeVisible()
+    assert.equal((await session.page.locator('body').innerText()).trim(), '')
+    await session.evidence.save('quiet-reset-'+round+'.png', await session.page.screenshot(), 'image/png')
     await session.wait(async () => {try {return (await session.api.info(signal)).generation} catch {return generation}}, value => value > generation)
     await expect(session.page.getByRole('textbox', {name: 'Message', exact: true})).toBeEditable()
     await expect(session.page.getByRole('textbox', {name: 'Message', exact: true})).toHaveValue('')
@@ -110,5 +113,5 @@ export default async function run(session: DesktopSession) {
   assert.equal((await session.api.info(signal)).home!.instanceId, home); assert.deepEqual(counts(), auth)
   await session.evidence.save('fresh-home.png', await session.page.screenshot(), 'image/png')
   await session.evidence.json('result', {durations, failedServiceCloseExercised: true, accountRetained: true, configurationRetained: true,
-    automaticHome: true, draftErased: true, workspaceErased: true, evidenceRetained: true, repeatedReset: true, restarted: true})
+    automaticHome: true, quietReset: true, draftErased: true, workspaceErased: true, evidenceRetained: true, repeatedReset: true, restarted: true})
 }
