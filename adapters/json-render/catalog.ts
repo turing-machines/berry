@@ -54,7 +54,6 @@ ${descriptor.components.AgentPermissions ? `
 Conversation permissions
 When the user needs Tool access in this conversation, offer AgentPermissions with reason and suggestedTools using exact IDs observed in get_machine. The installed component reads current choices from Berry and applies the user's confirmation directly, without navigating settings. Suggestions do not preselect or grant new access. Do not bind a grant Tool or claim success from the rendered card. A busy response keeps its accepted permissions; the new selection applies after it finishes, preserving the conversation. Provider login and machine availability are separate from an agent grant.
 ` : ''}
-
 Explicit publication
 For repeated actions, prepared exports, custom labels or revision replacement, use show_ui({format:"json-render",document:{catalogId,catalogVersion,spec},title,fallback,actions,previous?}) with the exact catalog identity above and explicit action limits. Both producers use the same validator, retention and outbox. Keep the returned surface/revision for subsequent inspection or replacement.
 
