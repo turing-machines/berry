@@ -4,7 +4,7 @@ import { useTheme } from '../theme.tsx'
 import { selectedAgent, type Client } from '../client.ts'
 import type { Environment } from '../platform/contracts.ts'
 import { Button } from './button.tsx'
-import {startupPhases} from './startup.tsx'
+import {Loading} from './startup.tsx'
 import type { Api, PendingAgent } from '../../../shared/api.ts'
 import { useResource } from '../resource.ts'
 import {readComponents, readUI, readSchedules} from '../../../../server/observations.ts'
@@ -150,6 +150,7 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
       icon: 'albums-outline', status: 'Open', attention: false, selected: place === 'surface', disabled: false,
       open: () => setPlace('surface')})
   }
+  if (state.resetting) return <Loading />
   return <View style={{ flex: 1, minHeight: 0, backgroundColor: color.ground }}>
     {!!viewState.error && <View accessibilityRole="alert" style={{padding: 12, gap: 4, backgroundColor: color.notice}}>
       <Text style={{color: color.noticeInk}}>Your view preferences could not be saved or restored.</Text>
@@ -216,8 +217,7 @@ export function Workspace({ client, api, environment, disconnect, reopen, presen
         {confirmReset && <Text style={{ color: color.danger }}>This cannot be undone. Files outside the machine workspace are not affected.</Text>}
         <View style={{ flexDirection: 'row', gap: 8 }}>
           {confirmReset ? <>
-            <Button label={state.resetting ? 'Resetting machine…' : 'Erase and restart'} disabled={!!state.resetting} onPress={() => { void client.reset().then(() => { setConfirmReset(false); if (client.snapshot().status === 'connected') setPlace('home') }) }} />
-            {state.resetting && state.resetPhase && <Text accessibilityLiveRegion="polite" style={{color: color.secondary}}>{startupPhases[state.resetPhase] ?? 'Restarting your machine'}</Text>}
+            <Button label="Erase and restart" onPress={() => { void client.reset().then(() => { setConfirmReset(false); if (client.snapshot().status === 'connected') setPlace('home') }) }} />
             <Button label="Cancel reset" disabled={!!state.resetting} onPress={() => setConfirmReset(false)} />
           </> : <Button label="Reset machine" icon="trash-outline" disabled={state.status !== 'connected'} onPress={() => setConfirmReset(true)} />}
         </View>

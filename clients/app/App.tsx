@@ -174,7 +174,7 @@ function ClientView() {
     finally { setStarting(false) }
   }
   return <SafeAreaView style={{ flex: 1, backgroundColor: color.ground }}>
-    {!ready || starting || localFailure && !remote ? <Startup state={startup} error={localFailure ? error : undefined}
+    {!ready || starting || localFailure && !remote ? <Startup error={localFailure ? error : undefined}
       retry={() => { void startLocal() }} remote={() => { setRemote(true); setLocalFailure(false); setError('') }} />
       : environment.browserAccount && (!endpoint || endpoint.settings.hosted) && !manual && !environment.presentation.error
       ? <BrowserAccountView environment={environment} connection={endpoint?.settings} destination={target} forget={disconnect} connect={() => setManual(true)} open={connect}
