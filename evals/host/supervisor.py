@@ -12,7 +12,7 @@ import struct
 import time
 import uuid
 from policy import Policy
-from settings import load
+from settings import load, implementation
 from journal import retain
 
 
@@ -33,6 +33,7 @@ def kv(path):
 class Host:
     def __init__(self, config):
         self.config = config
+        self.implementation = implementation()
         self.limits, self.policy_identity = load()
         self.session = uuid.uuid4().hex
         self.directory = Path(config['windowsDirectory'])
@@ -144,16 +145,18 @@ class Host:
         except (OSError, ValueError) as error:
             sensor_error = str(error)[:200]
         try:
-            sensor = self.last_sensor or {}
+            sensor = self.last_sensor if isinstance(self.last_sensor, dict) else {}
             age = time.time() - sensor['unixMs'] / 1000
             if sensor.get('cpuTemperatureValid'):
                 temperature = sensor['cpuC']
             sensor_session = sensor.get('hostSession')
             gpu = sensor.get('gpuLenovoC')
-        except (OSError, ValueError, KeyError):
-            pass
+        except (OSError, ValueError, KeyError, TypeError):
+            temperature, gpu, age = None, None, float('inf')
+        if not isinstance(temperature, (float, int)) or isinstance(temperature, bool): temperature = None
+        if not isinstance(gpu, (float, int)) or isinstance(gpu, bool): gpu = None
         if sensor_session != self.session:
-            temperature = None
+            temperature, gpu = None, None
         memory = kv(Path('/proc/meminfo'))
         available = int(memory['MemAvailable:'].split()[0]) * 1024
         pressure = {}
@@ -167,8 +170,8 @@ class Host:
             busy = 1 - (idle-self.previous_cpu[1])/(total-self.previous_cpu[0])
         self.previous_cpu = total, idle
         decision = self.policy.observe(time.monotonic(), temperature, age, available, pressure, bool(self.queue or self.active), busy,
-                                       sensor.get('unixMs', 0) / 1000)
-        if gpu is not None and gpu >= self.limits['temperature']['gpuStopC']:
+                                       (sensor.get('unixMs', 0) / 1000) if isinstance(sensor.get('unixMs'), (int, float)) else None)
+        if gpu is not None and 0 <= age <= self.limits['temperature']['freshSeconds'] and gpu >= self.limits['temperature']['gpuStopC']:
             decision.update(admit=False, stop=True, reason='gpu-temperature-stop')
         return {'cpuC': temperature, 'gpuC': gpu, 'sensorAgeSeconds': age if age != float('inf') else None,
                 'sensorReadError': sensor_error, 'policySha256': self.policy_identity, 'policyUpdateError': self.policy_error,
@@ -303,18 +306,29 @@ class Host:
         self.server = await asyncio.start_unix_server(self.accept, path=str(self.socket), limit=self.limits['lifecycle']['requestBytes'])
         self.socket.chmod(0o600)
         self.record('host-start', maximumCpus=self.policy.maximum, policySha256=self.policy_identity)
-        atomic(self.directory/'host.json', {'session':self.session,'time':utc(),'unixMs':int(time.time()*1000),'active':[],'queued':0})
+        atomic(self.directory/'host.json', {'session':self.session,'implementation':self.implementation,'time':utc(),'unixMs':int(time.time()*1000),'active':[],'queued':0})
         ready_deadline = time.monotonic() + self.limits['lifecycle']['sensorStartupSeconds']
         tasks = set()
         try:
+            # This sole host has not admitted any work yet. A collector kept
+            # alive by the widget can adopt installed code here without racing
+            # accepted jobs or an external idle-window watcher.
             await self.command(self.config['powershell'], '-NoProfile', '-NonInteractive', '-Command',
-                               'Start-ScheduledTask -TaskName BerryWorkloadTelemetry -ErrorAction Stop')
+                r"$ErrorActionPreference='Stop';"
+                r"$task=Get-ScheduledTask -TaskName BerryWorkloadTelemetry;"
+                r"$source=Join-Path $env:ProgramData 'BerryWorkloads\telemetry.ps1';"
+                r"if($task.Actions.Arguments -notlike ('*'+$source+'*')){throw 'Unexpected collector task'};"
+                r"$expected=(Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant();"
+                "$latest=Join-Path '" + self.config['windowsPath'].replace("'", "''") + "' 'latest.json';"
+                r"$observed=$null;try{$observed=Get-Content -Raw -LiteralPath $latest|ConvertFrom-Json}catch{};"
+                r"if($task.State -eq 'Running' -and $observed.implementation -ne $expected){Stop-ScheduledTask -TaskName BerryWorkloadTelemetry};"
+                r"Start-ScheduledTask -TaskName BerryWorkloadTelemetry -ErrorAction Stop")
             while True:
                 if self.failure: raise RuntimeError('Workload supervision failed: ' + self.failure)
                 retain(self.directory, Path(self.events.name), limits=self.limits)
                 status = self.observe()
                 (self.slice/'cpu.max').write_text(str(int(status['cpus']*100000))+' 100000')
-                document = {'session':self.session,'time':utc(),'unixMs':int(time.time()*1000),
+                document = {'session':self.session,'implementation':self.implementation,'time':utc(),'unixMs':int(time.time()*1000),
                             'active':list(self.active),'queued':len(self.queue),'decision':status, 'linux': self.evidence()}
                 atomic(self.directory/'host.json', document)
                 for job in list(self.active.values()):
@@ -346,7 +360,7 @@ class Host:
             for job in list(self.active.values()):
                 await self.cancel(job, 'host-stopped')
             if tasks: await asyncio.gather(*tasks, return_exceptions=True)
-            atomic(self.directory/'host.json', {'session':self.session,'time':utc(),'unixMs':int(time.time()*1000),'stopped':True})
+            atomic(self.directory/'host.json', {'session':self.session,'implementation':self.implementation,'time':utc(),'unixMs':int(time.time()*1000),'stopped':True})
             self.record('host-stop')
             self.events.close()
             self.socket.unlink(missing_ok=True)

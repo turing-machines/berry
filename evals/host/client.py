@@ -10,7 +10,7 @@ import subprocess
 import sys
 import time
 from policy import POLICY_REVISION
-from settings import LIMITS
+from settings import LIMITS, implementation
 
 
 def configured():
@@ -30,12 +30,13 @@ def wait_for_policy(config):
     receipt = Path(config['windowsDirectory']) / 'host.json'
     deadline = time.monotonic() + LIMITS['lifecycle']['queueSeconds']
     announced = False
+    expected = implementation()
     while True:
         try:
             host = json.loads(receipt.read_text())
         except FileNotFoundError:
             return
-        if host.get('stopped') or host.get('decision', {}).get('policyRevision', 0) >= POLICY_REVISION:
+        if host.get('stopped') or host.get('implementation') == expected:
             return
         # A stale receipt cannot keep a dead service from starting anew.
         if subprocess.run(['/usr/bin/systemctl', 'is-active', '--quiet', 'berry-workloads.service']).returncode != 0:

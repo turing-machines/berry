@@ -1,5 +1,5 @@
 {
-  "revision": 9,
+  "revision": 10,
   "cpu": {
     "initial": 2,
     "maximum": 8,
@@ -17,7 +17,8 @@
     "maximumC": 125,
     "freshSeconds": 6,
     "gpuStopC": 78,
-    "backoffAboveC": 105
+    "backoffAboveC": 105,
+    "recoverySeconds": 30
   },
   "pressure": {
     "minimumAvailableBytes": 4294967296,
@@ -64,7 +65,8 @@
     "fileBytes": 8388608,
     "retentionSeconds": 30,
     "topProcesses": 8,
-    "maximumFanRpm": 15000
+    "maximumFanRpm": 15000,
+    "pendingSamples": 16
   },
   "storage": {
     "maintenanceSeconds": 3600,

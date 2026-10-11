@@ -41,33 +41,54 @@ public static class EvaluationJob {
       return cpu > HostPolicy.Current.N("temperature.backoffAboveC") ? "temperature-backoff" : null;
     }
   }
-  static bool Temperature(string path, string session, CpuTemperature thermal) {
-    var policy=HostPolicy.Current;
-    string text = null;
-    for (int attempt = 0; attempt < 3; attempt++) {
-      try {
-        using (var stream = new FileStream(Path.Combine(path, "guard.txt"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-        using (var reader = new StreamReader(stream)) text = reader.ReadToEnd();
-        break;
-      } catch (IOException) { if (attempt == 2) throw; Thread.Sleep(20); }
+  // The same bounded availability policy as the Linux host. Repeated or
+  // malformed receipts cannot move the original monotonic recovery deadline.
+  public sealed class SensorAvailability {
+    double? stamp, deadline;
+    public string Observe(double now, double sampleStamp, double age, bool valid) {
+      var policy=HostPolicy.Current;
+      if(policy.N("temperature.recoverySeconds")<=policy.N("temperature.freshSeconds"))throw new InvalidDataException("Sensor recovery must exceed the freshness interval");
+      if(valid) {
+        if(!stamp.HasValue || sampleStamp>stamp.Value) {
+          stamp=sampleStamp;
+          deadline=now+policy.N("temperature.recoverySeconds")-age;
+        }
+        return null;
+      }
+      return deadline.HasValue && now<deadline.Value ? "sensor-recovering" : "temperature-unavailable";
     }
-    string[] fields = text.Trim().Split(' ');
-    if (fields.Length != 4) throw new InvalidOperationException("Invalid temperature receipt");
-    double stamp = double.Parse(fields[0], CultureInfo.InvariantCulture);
-    double age = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - stamp;
-    double cpu = double.Parse(fields[1], CultureInfo.InvariantCulture);
-    double gpu = double.Parse(fields[2], CultureInfo.InvariantCulture);
-    if (double.IsNaN(cpu) || double.IsNaN(gpu) || double.IsNaN(age) || fields[3] != session || age < 0 || age > policy.N("temperature.freshSeconds")*1000 || cpu < policy.N("temperature.minimumC") || cpu > policy.N("temperature.maximumC") || gpu < 0 || gpu >= policy.N("temperature.gpuStopC"))
-      throw new InvalidOperationException("Invalid workload temperature receipt: CPU=" + cpu + ", GPU=" + gpu + ", ageMs=" + age + "; no automatic retry");
-    return thermal.Observe(stamp / 1000, cpu) != null;
   }
-  static void ThermalRate(IntPtr job, bool backoff) {
+  static string Temperature(string path, string session, CpuTemperature thermal, SensorAvailability sensor, double now) {
+    var policy=HostPolicy.Current;
+    double stamp=Double.NaN, cpu=Double.NaN, gpu=Double.NaN, age=Double.NaN;
+    bool valid=false;
+    try {
+      string text;
+      using(var stream=new FileStream(Path.Combine(path,"guard.txt"),FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete))
+      using(var reader=new StreamReader(stream))text=reader.ReadToEnd();
+      string[] fields=text.Trim().Split(' ');
+      if(fields.Length==4 && fields[3]==session &&
+         Double.TryParse(fields[0],NumberStyles.Float,CultureInfo.InvariantCulture,out stamp) &&
+         Double.TryParse(fields[1],NumberStyles.Float,CultureInfo.InvariantCulture,out cpu) &&
+         Double.TryParse(fields[2],NumberStyles.Float,CultureInfo.InvariantCulture,out gpu)) {
+        age=(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()-stamp)/1000;
+        bool fresh=age>=0 && age<=policy.N("temperature.freshSeconds");
+        if(fresh && gpu>=policy.N("temperature.gpuStopC"))throw new InvalidOperationException("gpu-temperature-stop; no automatic retry");
+        valid=fresh && cpu>=policy.N("temperature.minimumC") && cpu<=policy.N("temperature.maximumC") && gpu>=0 && !Double.IsInfinity(gpu);
+      }
+    } catch(IOException) {} catch(UnauthorizedAccessException) {}
+    string reason=sensor.Observe(now,stamp/1000,age,valid);
+    if(reason=="temperature-unavailable")
+      throw new InvalidOperationException("temperature-unavailable: no fresh measurement within the recovery deadline; CPU="+cpu+", GPU="+gpu+", ageSeconds="+age+"; no automatic retry");
+    return reason ?? thermal.Observe(stamp/1000,cpu);
+  }
+  static void ThermalRate(IntPtr job, string reason) {
     // This private job's rate is relative to the shared one-CPU parent.
     // Changing only our child avoids peers racing to reset a shared quota.
-    CpuRate rate = new CpuRate(); rate.flags = 0x1 | 0x4; rate.rate = backoff ? (uint)(HostPolicy.Current.N("windows.criticalShare")*10000) : 10000u;
+    CpuRate rate = new CpuRate(); rate.flags = 0x1 | 0x4; rate.rate = reason != null ? (uint)(HostPolicy.Current.N("windows.criticalShare")*10000) : 10000u;
     Check(SetInformationJobObject(job, 15, ref rate, Marshal.SizeOf(typeof(CpuRate))));
-    Console.Error.WriteLine(backoff ? "[host] temperature-backoff; continuing with " + (HostPolicy.Current.N("windows.criticalShare")*100).ToString(CultureInfo.InvariantCulture) + "% of the shared Windows CPU budget"
-      : "[host] temperature-recovered; continuing with the shared Windows CPU budget");
+    Console.Error.WriteLine(reason != null ? "[host] " + reason + "; continuing with " + (HostPolicy.Current.N("windows.criticalShare")*100).ToString(CultureInfo.InvariantCulture) + "% of the shared Windows CPU budget"
+      : "[host] observation-recovered; continuing with the shared Windows CPU budget");
   }
   public static int Main(string[] args) {
     IntPtr job = IntPtr.Zero, budget = IntPtr.Zero, list = IntPtr.Zero, handles = IntPtr.Zero;
@@ -75,12 +96,14 @@ public static class EvaluationJob {
     try {
       if (args.Length != 3 && args.Length != 5) throw new ArgumentException("Expected timeout, working directory, command line and optional telemetry directory/session");
       bool guarded = args.Length == 5;
-      bool backoff = false;
+      string backoff = null;
       string policyIdentity = null;
       var thermal = new CpuTemperature();
+      var sensor = new SensorAvailability();
+      var clock = System.Diagnostics.Stopwatch.StartNew();
       int timeout = int.Parse(args[0]); if (timeout <= 0) throw new ArgumentException("Invalid deadline");
       if (guarded) {
-        backoff = Temperature(args[3], args[4], thermal);
+        backoff = Temperature(args[3], args[4], thermal, sensor, clock.Elapsed.TotalSeconds);
         policyIdentity = HostPolicy.Current.Sha256;
         // All overlapping guarded evaluations share this named parent. Linux
         // reserves one logical CPU for it outside the WSL slice's ceiling.
@@ -104,14 +127,13 @@ public static class EvaluationJob {
       Check(SetHandleInformation(start.startup.output, 1, 1)); Check(SetHandleInformation(start.startup.error, 1, 1));
       Check(CreateProcess(null, new System.Text.StringBuilder(args[2]), IntPtr.Zero, IntPtr.Zero, true, 0x80000 | 0x8000000,
         IntPtr.Zero, args[1], ref start, out child));
-      if (guarded && backoff) ThermalRate(job, true);
+      if (guarded && backoff != null) ThermalRate(job, backoff);
       var lost = new ManualResetEvent(false);
       var reader = new Thread(() => { try { while (Console.Read() != -1) {} } catch {} finally { lost.Set(); } });
       reader.IsBackground = true; reader.Start();
-      var clock = System.Diagnostics.Stopwatch.StartNew();
       while (WaitForSingleObject(child.process, 100) == 258) {
         if (guarded) {
-          bool next = Temperature(args[3], args[4], thermal);
+          string next = Temperature(args[3], args[4], thermal, sensor, clock.Elapsed.TotalSeconds);
           string identity = HostPolicy.Current.Sha256;
           if(identity != policyIdentity) {
             CpuRate shared = new CpuRate();shared.flags=0x1|0x4;shared.rate=(uint)Math.Max(1,10000*HostPolicy.Current.N("windows.maximumCpus")/Environment.ProcessorCount);

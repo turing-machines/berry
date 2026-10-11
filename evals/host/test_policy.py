@@ -9,7 +9,7 @@ from journal import retain
 import client
 import copy
 import json
-from settings import LIMITS, load
+from settings import LIMITS, load, implementation
 
 docker = importlib.machinery.SourceFileLoader('workload_docker', str(Path(__file__).with_name('docker'))).load_module()
 
@@ -105,6 +105,36 @@ class PolicyTests(unittest.TestCase):
                 self.assertFalse(decision['admit']); self.assertTrue(decision['stop'])
                 self.assertEqual(decision['reason'], 'temperature-unavailable')
 
+    def test_recorded_6110ms_gap_keeps_original_work_at_minimum_capacity(self):
+        policy = Policy(); policy.cpus = 8
+        self.sample(policy, now=0, age=0, sample_time=100)
+        gap = self.sample(policy, now=6.110, age=6.110, sample_time=100)
+        self.assertEqual((gap['reason'], gap['admit'], gap['stop'], gap['cpus']),
+                         ('sensor-recovering', False, False, .25))
+        recovered = self.sample(policy, now=7, age=0, sample_time=107)
+        self.assertFalse(recovered['stop']); self.assertTrue(recovered['admit'])
+        self.assertEqual(recovered['cpus'], 8)
+
+    def test_missing_invalid_and_duplicate_samples_cannot_extend_recovery(self):
+        for value, age in [(None, 0), (float('nan'), 0), (60, float('inf')), (60, -1), (0, 0)]:
+            policy = Policy()
+            self.sample(policy, now=0, age=2, sample_time=100)
+            for now in [3, 6.1, 20, 27.999]:
+                decision = self.sample(policy, now=now, temperature=value, age=age, sample_time=100)
+                self.assertFalse(decision['stop']); self.assertFalse(decision['admit'])
+            self.assertTrue(self.sample(policy, now=28, temperature=value, age=age, sample_time=100)['stop'])
+        policy = Policy()
+        self.sample(policy, now=0, age=0, sample_time=100)
+        for now in range(1, 7): self.sample(policy, now=now, age=now, sample_time=100)
+        self.assertTrue(self.sample(policy, now=30, age=30, sample_time=100)['stop'])
+
+    def test_new_fresh_measurement_rearms_only_its_own_deadline(self):
+        policy = Policy()
+        self.sample(policy, now=0, age=0, sample_time=100)
+        self.sample(policy, now=25, age=0, sample_time=125)
+        self.assertFalse(self.sample(policy, now=40, temperature=None)['stop'])
+        self.assertTrue(self.sample(policy, now=55, temperature=None)['stop'])
+
     def test_memory_and_pressure_prevent_growth(self):
         for available, pressure in [(1024**3, None),(20*1024**3, {'cpu':21,'io':0,'memory':0}),
                                     (20*1024**3, {'cpu':0,'io':0,'memory':2})]:
@@ -167,6 +197,19 @@ class PolicyUpdateTests(unittest.TestCase):
                 client.wait_for_policy({'windowsDirectory': directory})
                 wait.assert_called_once_with(1)
 
+    def test_same_policy_revision_does_not_claim_new_executable_code(self):
+        with tempfile.TemporaryDirectory() as directory:
+            receipt = Path(directory)/'host.json'
+            old = {'decision': {'policyRevision': POLICY_REVISION}, 'implementation': 'older-code', 'active': ['original'], 'queued': 2}
+            receipt.write_text(json.dumps(old))
+            def retire(_):
+                self.assertEqual(json.loads(receipt.read_text()), old)
+                receipt.write_text(json.dumps({'stopped': True}))
+            with patch.object(client.subprocess, 'run') as state, patch.object(client.time, 'sleep', side_effect=retire) as wait:
+                state.return_value.returncode = 0
+                client.wait_for_policy({'windowsDirectory': directory})
+                wait.assert_called_once_with(1)
+
     def test_missing_stopped_current_and_dead_hosts_do_not_block_startup(self):
         import json
         with tempfile.TemporaryDirectory() as directory:
@@ -174,7 +217,7 @@ class PolicyUpdateTests(unittest.TestCase):
             with patch.object(client.time, 'sleep') as wait, patch.object(client.subprocess, 'run') as state:
                 state.return_value.returncode = 3
                 client.wait_for_policy(config)
-                for host in [{'stopped': True}, {'decision': {'policyRevision': POLICY_REVISION}}, {'decision': {'policyRevision': 3}}]:
+                for host in [{'stopped': True}, {'implementation': implementation(), 'decision': {'policyRevision': POLICY_REVISION}}, {'decision': {'policyRevision': 3}}]:
                     receipt.write_text(json.dumps(host)); client.wait_for_policy(config)
                 wait.assert_not_called()
                 state.assert_called_once()
@@ -183,7 +226,7 @@ class PolicyUpdateTests(unittest.TestCase):
         import json
         with tempfile.TemporaryDirectory() as directory:
             receipt = Path(directory)/'host.json'; receipt.write_text('{}')
-            def ready(_): receipt.write_text(json.dumps({'decision': {'policyRevision': POLICY_REVISION}}))
+            def ready(_): receipt.write_text(json.dumps({'implementation': implementation(), 'decision': {'policyRevision': POLICY_REVISION}}))
             with patch.object(client.subprocess, 'run') as state, patch.object(client.time, 'sleep', side_effect=ready) as wait:
                 state.return_value.returncode = 0
                 client.wait_for_policy({'windowsDirectory': directory})

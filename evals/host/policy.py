@@ -36,6 +36,8 @@ class Policy:
         self.cool_since = None
         self.last_change = float('-inf')
         self.thermal = CpuTemperature(self.limits)
+        self.sensor_deadline = None
+        self.sensor_stamp = None
 
     def configure(self, limits):
         self.limits = limits
@@ -46,21 +48,30 @@ class Policy:
     def observe(self, now, temperature, age, available, pressure, queued, cpu_busy=None, sample_time=None):
         c, t, p = (self.limits[key] for key in ('cpu', 'temperature', 'pressure'))
         reason = None
-        stop = reduce = False
+        reduce = False
         if temperature is None or not math.isfinite(temperature) or not t['minimumC'] <= temperature <= t['maximumC'] or not 0 <= age <= t['freshSeconds']:
-            reason, stop = 'temperature-unavailable', True
-            self.thermal = CpuTemperature(self.limits)
+            # One missing observation must not destroy accepted work. Keep the
+            # original process at minimum capacity while the collector recovers.
+            # Only a new valid measurement renews this monotonic deadline.
+            recovering = self.sensor_deadline is not None and now < self.sensor_deadline
+            self.cool_since = None
+            return {'policyRevision': self.limits['revision'], 'cpus': min(self.cpus, c['critical']),
+                    'slots': 1, 'admit': False, 'stop': not recovering,
+                    'reason': 'sensor-recovering' if recovering else 'temperature-unavailable'}
         else:
-            stamp = now if sample_time is None else sample_time
+            stamp = now - age if sample_time is None else sample_time
+            if self.sensor_stamp is None or stamp > self.sensor_stamp:
+                self.sensor_stamp = stamp
+                self.sensor_deadline = now + t['recoverySeconds'] - age
             if self.thermal.previous is None or not 0 <= stamp - self.thermal.previous <= t['freshSeconds']:
                 self.cool_since = None
             reason = self.thermal.observe(stamp, temperature)
-        if not stop and available < p['minimumAvailableBytes']:
+        if available < p['minimumAvailableBytes']:
             reason, reduce = 'memory-reserve', True
         # CPU PSI includes our own quota waiting; require actual host contention.
-        elif not stop and (pressure['memory'] > p['memoryPsiPercent'] or pressure['cpu'] > p['cpuPsiPercent'] and (cpu_busy is None or cpu_busy > p['cpuBusyFraction'])):
+        elif (pressure['memory'] > p['memoryPsiPercent'] or pressure['cpu'] > p['cpuPsiPercent'] and (cpu_busy is None or cpu_busy > p['cpuBusyFraction'])):
             reason, reduce = 'resource-pressure', True
-        elif not stop and pressure['io'] > p['ioPsiPercent']:
+        elif pressure['io'] > p['ioPsiPercent']:
             reason = 'io-pressure'
         if reason:
             self.cool_since = None
@@ -79,4 +90,4 @@ class Policy:
         admit = reason is None or reason == 'temperature-backoff'
         slots = max(1, math.ceil(cpus))
         return {'policyRevision': self.limits['revision'], 'cpus': cpus, 'slots': slots,
-                'admit': admit, 'reason': reason, 'stop': stop}
+                'admit': admit, 'reason': reason, 'stop': False}

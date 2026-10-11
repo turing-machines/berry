@@ -61,9 +61,14 @@ activation; per-invocation limits apply when the next invocation is admitted.
 Sensor scheduling, journal retention and widget timing reload through their
 own observation loops; service construction settings apply on the next start. A code update
 uses `--install-code`; an older host without parameter reload drains its accepted
-work normally before new code starts. No service/task restart is forced.
+work normally before new code starts. No active service is restarted. New submissions compare the installed executable
+host identity, not just the numeric policy revision, and wait for an older owner's
+accepted queue to drain. At the next ordinary host start, before admitting any
+work, that sole owner rotates an outdated collector kept alive by the widget.
+The collector reports its captured source identity in each observation. No
+external idle-window watcher can race admission.
 
-Revision 8 starts with two logical CPUs of aggregate WSL execution time and
+Revision 10 starts with two logical CPUs of aggregate WSL execution time and
 permits growth by 0.5 CPU every ten seconds, up to eight CPUs/eight invocation
 slots. Every valid, fresh CPU reading up to and including **105 C** has identical
 admission, capacity and growth behavior. There are no hidden 80/95/98/100 C
@@ -99,8 +104,13 @@ waiting is not evidence of CPU saturation; repeated quota reductions for IO alon
 previously starved some runs down to 0.25 CPU.
 The separate GPU policy is unchanged: an available GPU reading at
 least 78 C cancels active work. The CPU specification does not qualify a GPU
-temperature increase. A CPU sample missing/stale by more than six seconds also
-cancels active work.
+temperature increase. A CPU sample missing/stale by more than six seconds closes new admission and
+caps already accepted work at the same minimum CPU allowance. The original
+process continues while the collector recovers. A new valid measurement restores
+ordinary policy; copied, malformed or repeated observations cannot renew the
+monotonic recovery deadline. Thirty seconds from the last valid measurement
+without recovery cancels work. A new Windows evaluation still requires a fresh
+measurement before creating its child. No operation is replayed.
 GPU zero is unknown, not a zero-degree reading. Fresh receipts must match the
 current host session. Windows helpers independently check that receipt.
 
@@ -116,8 +126,7 @@ The Node test runner reads its worker ceiling from the same document; a guarded 
 chooses its lower worker count from the initial admitted allowance. The OS quota
 changes while it runs. Individual Node file concurrency is not resized mid-run.
 Independent invocation slots round fractional allowances up: 1.25 CPU permits two
-jobs to share that 1.25 CPU, and 2.25 permits three to share 2.25 CPU. At most four
-jobs run under this host's four-CPU ceiling. During thermal backoff only one
+jobs to share that 1.25 CPU, and 2.25 permits three to share 2.25 CPU. Invocation slots never exceed the configured aggregate CPU ceiling. During thermal backoff only one
 invocation slot is offered; existing peers retain their place and share the
 lower quota until completion. Memory/pressure admission conditions still apply.
 Low utilization alone never authorizes growth.
@@ -142,8 +151,10 @@ calling it; such a server requires its own qualified resource limit.
 `evals/windows/job.cs` retains each evaluation's original unnamed lifetime job and
 adds a common named CPU-budget parent when telemetry arguments are supplied. Both
 jobs are assigned atomically at process creation. Closing one evaluation does not
-kill its peers. Missing/invalid/stale telemetry or the separate GPU limit refuses
-creation or closes that evaluation's job, including detached descendants. High
+kill its peers. Missing/invalid/stale telemetry refuses initial creation. During accepted work,
+a short observation gap reduces the private CPU rate; expiry of the original
+recovery deadline or the separate GPU limit closes that evaluation's job,
+including detached descendants. High
 CPU temperature lowers the private job's CPU rate and continues execution.
 This is CPU rate containment,
 not a GPU power limit.
@@ -172,8 +183,11 @@ The installed journal is
 `events-*.jsonl` retains admission, cancellation and final job counters;
 `windows-*.jsonl` retains temperature/resource samples. Individual files rotate at
 8 MiB. Age/size retention removes closed logs after seven days or to stay within
-64 MiB, retaining a write margin and the current journals. A collector flushes
-every row; a sudden power loss may still lose the final in-flight sample. Only
+64 MiB, retaining a write margin and the current journals. Temperature publication is independent of process census, retention and journal
+flush. One diagnostic worker consumes a bounded queue of sixteen observations;
+when it falls behind, oldest diagnostic rows are dropped and the count is exposed
+in subsequent samples. Sensor timestamps are never refreshed by this handoff.
+The worker flushes every retained row; a sudden power loss may still lose the final in-flight sample. Only
 this dedicated directory's JSONL files are rotated. Evidence copied into an
 evaluation artifact directory is not part of that retention policy.
 
