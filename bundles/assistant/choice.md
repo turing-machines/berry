@@ -1,6 +1,9 @@
 ---
 name: route_choice
-description: Select a recipient for an explicitly requested delegation: start independent work, continue an observed work item, or identify missing recipient evidence. This decision grants no access and sends no messages.
+description: >-
+  Select a recipient for an explicitly requested delegation: start independent
+  work, continue an observed work item, or identify missing recipient evidence.
+  This decision grants no access and sends no messages.
 model:
   select:
     operation: classification
