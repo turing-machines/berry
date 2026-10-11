@@ -161,7 +161,9 @@ function readDocument(bytes:Uint8Array):{spec:CatalogSpec;actions:string[]} {
   return {spec,actions:[...actions]}
 }
 
-return {descriptor,clientBytes,styleBytes,instructions,documentSchema,readDocument}
+// Verified artifact bytes remain private; each consumer owns its materialization.
+return Object.freeze({descriptor,get clientBytes(){return Buffer.from(clientBytes)},
+  get styleBytes(){return Buffer.from(styleBytes)},instructions,documentSchema,readDocument})
 }
 export type JsonRenderCatalog=ReturnType<typeof createCatalog>
 export const catalog=createCatalog(readCatalogArtifacts())
