@@ -60,7 +60,7 @@ export default async function run(session: DesktopSession) {
   await expect(page.getByRole('button', {name: 'Continue with Google', exact: true})).toBeDisabled()
   await session.evidence.save('welcome.png', await page.screenshot(), 'image/png')
   await page.setViewportSize({width: 390, height: 760})
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth > innerWidth), {timeout: 5000}).toBe(false)
   await expect(page.getByTestId('cloud-server')).toHaveCount(0)
   const developmentSettings = page.getByRole('button', {name: 'Developer settings', exact: true})
   await developmentSettings.click()
