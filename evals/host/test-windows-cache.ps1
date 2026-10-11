@@ -69,6 +69,14 @@ try {
   Assert $blocked 'concurrent cache mutation is fenced'
   $two=[IO.File]::Open($path,'OpenOrCreate','ReadWrite','None');$two.Dispose()
   Assert $true 'kernel fence is reusable after owner release'
+  $receipt=Join-Path $root 'desktop-cache-cleanup.json'
+  Write-DesktopCacheReceipt $root @{deleted=@('first');errors=@()}
+  $first=[IO.File]::ReadAllBytes($receipt)
+  Write-DesktopCacheReceipt $root @{deleted=@('second');errors=@()}
+  Assert ((Get-Content -Raw -LiteralPath $receipt|ConvertFrom-Json).deleted[0] -eq 'second') 'repeated maintenance replaces the original receipt'
+  Assert ([Convert]::ToBase64String([IO.File]::ReadAllBytes($receipt+'.previous')) -eq [Convert]::ToBase64String($first)) 'original receipt bytes survive atomic replacement'
+  Write-DesktopCacheReceipt $root @{deleted=@('third');errors=@()}
+  Assert ((Get-Content -Raw -LiteralPath ($receipt+'.previous')|ConvertFrom-Json).deleted[0] -eq 'second' -and -not (Test-Path ($receipt+'.new'))) 'receipt retention is bounded to one predecessor'
   $result=@{passed=$checks.Count;checks=$checks}
   if($Evidence){$result|ConvertTo-Json -Depth 5|Set-Content -LiteralPath $Evidence -Encoding UTF8}
   $result|ConvertTo-Json -Depth 5

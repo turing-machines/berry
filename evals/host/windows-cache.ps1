@@ -69,6 +69,15 @@ function Clear-DesktopCache($Root, $Limits, [bool]$Delete, $Now=[DateTime]::UtcN
   return $result
 }
 
+function Write-DesktopCacheReceipt($Root, $Cleaned) {
+  $receipt=Join-Path $Root 'desktop-cache-cleanup.json'
+  $Cleaned.at=[DateTimeOffset]::UtcNow.ToString('o')
+  [IO.File]::WriteAllText(($receipt+'.new'),($Cleaned|ConvertTo-Json -Depth 5),[Text.UTF8Encoding]::new($false))
+  # Windows PowerShell converts $null to an empty string for this .NET string
+  # parameter. Use one bounded predecessor file, as the sensor publisher does.
+  if(Test-Path -LiteralPath $receipt){[IO.File]::Replace(($receipt+'.new'),$receipt,($receipt+'.previous'))}else{[IO.File]::Move(($receipt+'.new'),$receipt)}
+}
+
 if($Library){return}
 if(-not $Policy) {
   $Policy="$env:ProgramData\BerryWorkloads\limits.json"
@@ -95,10 +104,7 @@ try {
   try {
     $cleaned=Clear-DesktopCache $root $limits.storage ([bool]($Apply -or $Prepare))
     if(($Apply -or $Prepare) -and ($cleaned.deleted.Count -or $cleaned.errors.Count)) {
-      $receipt=Join-Path $root 'desktop-cache-cleanup.json'
-      $cleaned.at=[DateTimeOffset]::UtcNow.ToString('o')
-      [IO.File]::WriteAllText(($receipt+'.new'),($cleaned|ConvertTo-Json -Depth 5),[Text.UTF8Encoding]::new($false))
-      if(Test-Path -LiteralPath $receipt){[IO.File]::Replace(($receipt+'.new'),$receipt,$null)}else{[IO.File]::Move(($receipt+'.new'),$receipt)}
+      Write-DesktopCacheReceipt $root $cleaned
     }
   }
   catch {
