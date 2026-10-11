@@ -65,7 +65,7 @@ export class FileStore implements Store {
     return reply.boundaries
   }
   async initialize(records: readonly Readonly<{ sequence: number; record: string }>[]): Promise<void> {
-    await this.#request({ operation: 'initialize', records })
+    await this.#request({ operation: 'initialize', records: records.map(({sequence, record}) => ({sequence, record})) })
   }
 
   close(): Promise<void> {

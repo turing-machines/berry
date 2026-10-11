@@ -81,7 +81,7 @@ export class ContainerServiceDriver extends Resource implements ServiceDriver {
   async start(id: string, value: Json, signal: AbortSignal): Promise<ServiceHandle> {
     const selected = configuration(value)
     await this.#docker.local(signal)
-    const prior = await this.#receipt(id, value)
+    const prior = await this.#receipt(id, selected)
     if (prior.receipt && !prior.receipt.closed) throw new ServiceUncertain('An earlier container start is unconfirmed; inspect its original identity')
     const system = JSON.parse(await this.#docker.run(['info', '--format', '{{json .}}'], signal)) as {OSType?: string; MemoryLimit?: boolean; PidsLimit?: boolean; CpuCfsQuota?: boolean}
     if (system.OSType !== 'linux' || !system.MemoryLimit || !system.PidsLimit || !system.CpuCfsQuota) throw new Error('Container services require a Linux engine with memory, PID and CPU limits')
@@ -95,13 +95,13 @@ export class ContainerServiceDriver extends Resource implements ServiceDriver {
       if (!(error instanceof DockerFailure) || !error.absent || !selected.image.includes('@sha256:')) throw error
       await this.#docker.run(['image', 'pull', '--quiet', selected.image], signal, 1800000)
     }
-    const pending = await this.#state.set('containers', id, prior.held.version, {configuration: address(value), endpoint: this.#docker.endpoint, container: null, closed: false}, signal)
+    const pending = await this.#state.set('containers', id, prior.held.version, {configuration: address(selected), endpoint: this.#docker.endpoint, container: null, closed: false}, signal)
     const directory = await mkdtemp(join(tmpdir(), 'berry-container-env-'))
     try {
       await writeFile(join(directory, 'environment'), Object.entries(resolved.environment).map(([key, value]) => key + '=' + value).join('\n'), {flag: 'wx', mode: 0o600})
       const memory = String(selected.memoryMB ?? 2048) + 'm'
       const args = ['container', 'create', '--pull=never', '--name', 'berry-service-' + address([this.#owner, id]).slice(7, 39),
-        '--label', 'berry.service=' + id, '--label', 'berry.configuration=' + address(value), '--init', '--restart=no',
+        '--label', 'berry.service=' + id, '--label', 'berry.configuration=' + address(selected), '--init', '--restart=no',
         '--cap-drop=ALL', '--security-opt=no-new-privileges', '--memory', memory, '--memory-swap', memory,
         '--cpus', String(selected.cpus ?? 1), '--pids-limit', '256', '--log-driver=local', '--log-opt=max-size=10m', '--log-opt=max-file=2',
         '--env-file', join(directory, 'environment')]
@@ -111,14 +111,15 @@ export class ContainerServiceDriver extends Resource implements ServiceDriver {
       args.push(selected.image, ...selected.command ?? [])
       const container = (await this.#docker.run(args, signal)).trim()
       if (!/^[a-f0-9]{64}$/.test(container)) throw new ServiceUncertain('Container creation returned no exact identity')
-      await this.#state.set('containers', id, pending.version, {configuration: address(value), endpoint: this.#docker.endpoint, container, closed: false}, signal)
+      await this.#state.set('containers', id, pending.version, {configuration: address(selected), endpoint: this.#docker.endpoint, container, closed: false}, signal)
       await this.#docker.run(['container', 'start', container], signal)
-      return await this.#handle(id, value, signal)
+      return await this.#handle(id, selected, signal)
     } catch (error) {
       throw new ServiceUncertain('Container start is unconfirmed; no replay is allowed. ' + (error instanceof Error ? error.message : 'Missing acknowledgement'))
     } finally {await rm(directory, {recursive: true, force: true})}
   }
   async recover(id: string, value: Json, signal: AbortSignal, desired: Service['desired']): Promise<ServiceHandle> {
+    value = immutable(value)
     const {receipt} = await this.#receipt(id, value)
     const absent = (): ServiceHandle => ({read: () => ({id: receipt!.container, state: 'absent'}), close: () => this.#close(id, value)})
     if (desired === 'stopped' && receipt?.closed) return absent()
@@ -131,7 +132,7 @@ export class ContainerServiceDriver extends Resource implements ServiceDriver {
     if (desired === 'running' && observed.state === 'created') throw new ServiceUncertain('Original container exists but its start was not observed; recovery does not start it')
     return this.#handle(id, value, signal)
   }
-  async inspect(id: string, value: Json): Promise<Json> {return this.#observe(id, value)}
+  async inspect(id: string, value: Json): Promise<Json> {return this.#observe(id, immutable(value))}
   async #close(id: string, value: Json): Promise<void> {
     const {receipt, held} = await this.#receipt(id, value)
     if (receipt?.closed) return

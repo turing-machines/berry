@@ -87,6 +87,10 @@ Normalized tokens are admitted by the shared OAuth client directly into managed
 Secrets, using the observed credential version; values never enter agent input,
 History or saved UI drafts. Import creates a new grant; token refresh keeps it.
 A lost import response cannot overwrite a later rotation with the original export.
+The host channel captures the original command and reviewed version before
+resource discovery. OAuth captures import tokens, expiry, selected custody and
+callback parameters before queueing; later caller mutation cannot redirect a
+pending operation or replace its reviewed grant.
 Provider-specific formats, client IDs and scopes belong to their own components.
 An imported credential must have one refresh owner; running two clients with a
 copied rotating refresh token is not a supported shared-session contract. No new

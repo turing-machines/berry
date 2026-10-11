@@ -31,6 +31,26 @@ class PausedStore extends MemoryStore {
   }
 }
 
+test('file restoration owns the submitted records before waiting for its worker', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-restore-admission-'))
+  const source = new MemoryStore(), history = await History.open(source, () => 'restore-admission')
+  await history.commit(1, [{type: 'original'}])
+  const records = []
+  for await (const record of source.read()) records.push({sequence: records.length, record})
+  const expected = records.map(({record}) => record)
+  const path = join(directory, 'history.sqlite'), store = new FileStore(path)
+  t.after(async () => {await store.close(); await history.close(); await rm(directory, {recursive: true, force: true})})
+  const restoring = store.initialize(records)
+  records[0]!.record = records[0]!.record.replace('restore-admission', 'replacement')
+  records.pop()
+  await restoring
+  assert.deepEqual(await Array.fromAsync(store.read()), expected)
+  await store.close()
+  const reopened = await History.open(new FileStore(path), () => {throw new Error('Original identity must survive')})
+  try {assert.deepEqual(reopened.commits[1]!.events, [{type: 'original'}])}
+  finally {await reopened.close()}
+})
+
 test('delayed storage keeps accepted reads and the event loop available; concurrent starts publish in order', { timeout: 5000 }, async t => {
   const store = new PausedStore(), history = await History.open(store, () => 'async-start')
   const control = (await Control.open(history, new Bindings([program(batch)]), new TestClock(), 4))
@@ -115,6 +135,25 @@ test('closing joins accepted persistence and prevents a Tool from starting after
   await closing
   await stopped
   assert.equal(effects, 0)
+})
+
+test('reentrant Tool cancellation joins the original close and preserves its finalizer', async t => {
+  const history = await History.open(new MemoryStore(), () => 'close-owner')
+  const entered = Promise.withResolvers<void>(), released = Promise.withResolvers<{isError: boolean; content: string}>()
+  let nested: Promise<void> | undefined, finalized = 0
+  const control = await Control.open(history, new Bindings([program(batch), tool(async (_, call) => {
+    call.signal.addEventListener('abort', () => {nested = control.close(); released.resolve({isError: false, content: 'released'})}, {once: true})
+    entered.resolve()
+    return released.promise
+  })]), new TestClock(), 1)
+  t.after(async () => {released.resolve({isError: false, content: 'cleanup'}); await control.close()})
+  await control.start('main', undefined, ['echo'], limits)
+  await control.pump()
+  await entered.promise
+  const closing = control.close(async () => {finalized++})
+  await closing
+  assert.equal(finalized, 1)
+  assert.equal(nested, closing)
 })
 
 test('a transaction cannot release its admission slot while an unjoined write remains pending', { timeout: 5000 }, async t => {

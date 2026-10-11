@@ -1,5 +1,5 @@
 import {OAuthClient, oauthURL, type OAuthImport} from '../../adapters/oauth/client.ts'
-import {address, type Json} from '../../machine/memory/value.ts'
+import {address, immutable, type Json} from '../../machine/memory/value.ts'
 import type {ManagedCredentials, CredentialStoreSelection} from '../../machine/secrets.ts'
 import type {Clock} from '../../machine/control/clock.ts'
 import type {HostChannel} from '../../server/channel.ts'
@@ -31,6 +31,7 @@ export function mcpAuthorization(component: string, options: MCPOptions, credent
       return {contract: 'oauth-connections-v1', connections} as Json
     },
     async send(value, originalSignal) {
+      value = immutable(value)
       const signal = AbortSignal.any([originalSignal, stop.signal])
       if (!isObject(value) || typeof value.connection !== 'string' || !clients.has(value.connection)
         || Object.keys(value).some(key => !['action', 'connection', 'redirectUri', 'store', 'credential', 'version'].includes(key))) throw new Error('Select a configured OAuth connection')

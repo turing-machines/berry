@@ -16,6 +16,26 @@ import {address, type Json} from '../machine/memory/value.ts'
 import {Resource} from '../machine/resource.ts'
 import {Component} from '../machine/component.ts'
 
+test('container admission and its handle retain the original configuration', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'berry-container-admission-'))
+  const machine = await compose(new MemoryStore(), [], 1), clock = new SystemClock(), docker = new ControlledDocker()
+  t.after(async () => {await machine.close(); await rm(directory, {recursive: true, force: true})})
+  docker.missingStartReply = false
+  const state = new ComponentAccess(machine, clock, 'container').state
+  const driver = new ContainerServiceDriver('container', docker, state, new SecretVault(join(directory, 'custody')), machine.id)
+  const configuration = {image: 'example.com/stack@sha256:' + 'a'.repeat(64)}, original = {...configuration}
+  const pending = driver.start('original', configuration, AbortSignal.timeout(10000))
+  configuration.image = 'example.com/replacement@sha256:' + 'b'.repeat(64)
+  const handle = await pending
+  t.after(() => handle.close())
+  assert.equal(((await state.get('containers', 'original')).value as {configuration: string}).configuration, address(original))
+  configuration.image = 'example.com/another@sha256:' + 'c'.repeat(64)
+  assert.equal((await handle.read() as {configuration: string}).configuration, address(original))
+  await handle.close()
+  assert.equal(docker.created, 1)
+  assert.equal(docker.removed, 1)
+})
+
 test('container recovery retains exact ownership after a missing start acknowledgement and never recreates it', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'berry-container-contract-'))
   t.after(() => rm(directory, {recursive: true, force: true}))

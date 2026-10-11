@@ -144,6 +144,36 @@ async function fixture(t: TestContext, publicResult = false) {
       {version: 'no-static-credentials', async use() {throw new Error('OAuth cannot fall back to static credentials')}}, fetch, client)}
 }
 
+test('OAuth login retains the selected custody before queueing', async t => {
+  const f = await fixture(t), client = f.open(), selected = await f.select()
+  const pending = client.begin(f.origin + '/callback', selected, signal())
+  selected.identity = 'replacement-custody'
+  const start = await pending
+  await client.complete(f.approve(start.url), signal())
+  assert.equal((await client.inspect()).status, 'ready')
+})
+
+test('OAuth callback retains the submitted code before queueing and exchange', async t => {
+  const f = await fixture(t), client = f.open()
+  const start = await client.begin(f.origin + '/callback', await f.select(), signal())
+  const parameters = f.approve(start.url), pending = client.complete(parameters, signal())
+  parameters.code = randomUUID()
+  await pending
+  assert.equal((await client.inspect()).status, 'ready')
+  assert.equal(f.counts().exchanges, 1)
+})
+
+test('OAuth import owns tokens and expiry before queueing', async t => {
+  const f = await fixture(t), client = f.openImported()
+  const value = {tokens: {access_token: 'original-fixture-token', token_type: 'Bearer', scope: 'read'}, expiresAt: null as number | null}
+  const pending = client.import(value, null, await f.select(), signal())
+  value.tokens.access_token = 'replacement-fixture-token'
+  value.expiresAt = 1
+  await pending
+  assert.equal((await client.use(signal())).token, 'original-fixture-token')
+  assert.deepEqual(f.counts(), {exchanges: 0, refreshes: 0, registrations: 0})
+})
+
 test('OAuth observation distinguishes an owned exchange from an abandoned durable intent', {timeout: 20000}, async t => {
   const f = await fixture(t), client = f.open(), gate = Promise.withResolvers<void>()
   t.after(() => gate.resolve())
@@ -249,6 +279,9 @@ test('The shared resource channel imports only the configured format and does no
   assert.ok(result.connections[0].import.version)
   assert.doesNotMatch(JSON.stringify(result), /access_token|refresh_token|fixture-client|private-/)
   await assert.rejects(owner.channel.send!(value, signal()), /custody changed/)
+  const changed = {...value, version: null as string | null}, pending = owner.channel.send!(changed, signal())
+  changed.version = result.connections[0].import.version
+  await assert.rejects(pending, /custody changed/)
   assert.equal((await owner.clients.get('remote')!.use(signal())).token, original.tokens.access_token)
   await owner.channel.send!({action: 'disconnect', connection: 'remote'}, signal())
   assert.equal((await owner.channel.read(signal()) as any).connections[0].status, 'disconnected')

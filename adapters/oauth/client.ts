@@ -3,7 +3,7 @@ import {discoverAuthorizationServerMetadata, discoverOAuthProtectedResourceMetad
 import type {AuthorizationServerMetadata, OAuthClientInformationFull, OAuthTokens} from '@modelcontextprotocol/sdk/shared/auth.js'
 import {OAuthTokensSchema} from '@modelcontextprotocol/sdk/shared/auth.js'
 import type {CredentialStoreSelection, ManagedCredential, ManagedCredentials} from '../../machine/secrets.ts'
-import {address, type Json} from '../../machine/memory/value.ts'
+import {address, immutable, type Json} from '../../machine/memory/value.ts'
 import {isObject} from '../../utils/object.ts'
 
 export type OAuthConfiguration = Readonly<{issuer: string; resource: string; clientId?: string; scopes: readonly string[]}>
@@ -129,7 +129,9 @@ export class OAuthClient {
   // Explicit host setup transfers a known public client's grant into existing
   // managed custody. The observed version prevents a lost import reply from
   // overwriting a subsequently refreshed credential with the original tokens.
-  import(value: OAuthImport, version: string | null, store: CredentialStoreSelection | undefined, signal: AbortSignal): Promise<void> {
+  async import(value: OAuthImport, version: string | null, store: CredentialStoreSelection | undefined, signal: AbortSignal): Promise<void> {
+    value = immutable(value)
+    store = store === undefined ? undefined : immutable(store)
     return this.#run(signal, async signal => {
       const c = this.#configuration
       if (!c.clientId) throw new Error('Credential import requires an explicitly configured original OAuth client')
@@ -160,7 +162,8 @@ export class OAuthClient {
     } catch {throw new Error('The resource does not advertise the configured OAuth issuer and exact audience')}
   }
 
-  begin(redirectUri: string, store: CredentialStoreSelection | undefined, signal: AbortSignal): Promise<{url: string}> {
+  async begin(redirectUri: string, store: CredentialStoreSelection | undefined, signal: AbortSignal): Promise<{url: string}> {
+    store = store === undefined ? undefined : immutable(store)
     oauthURL(redirectUri)
     return this.#run(signal, async signal => {
       const prior = await this.#read(), grant: Grant = {contract: 'oauth-pkce-v1', configuration: this.#identity, id: randomUUID(), phase: 'preparing'}
@@ -191,7 +194,8 @@ export class OAuthClient {
     })
   }
 
-  complete(parameters: Readonly<Record<string, string>>, signal: AbortSignal): Promise<void> {
+  async complete(parameters: Readonly<Record<string, string>>, signal: AbortSignal): Promise<void> {
+    parameters = immutable(parameters)
     return this.#run(signal, async signal => {
       const current = await this.#read(), grant = current?.grant
       if (!current || grant?.phase !== 'authorizing' || grant.state !== parameters.state || !parameters.code || parameters.code.length > 4096
