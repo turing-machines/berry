@@ -65,7 +65,7 @@ export default scenario({id: 'routing-journeys', version: '8', boundary: 'api', 
     }
     const open = async () => {
       const host = await new HostComponents({workspace: context.workspace, state, environment: {PATH: dirname(String(executable)) + ':' + (process.env.PATH ?? '')}, credentialEnvironment: {}}, undefined, configuration).open()
-      const loaded = await openAssembly(state, bytes, host, {openrouter: process.env.OPENROUTER_API_KEY!}, send, host.code, undefined, host.files, '5')
+      const loaded = await openAssembly(state, bytes, host, {openrouter: process.env.OPENROUTER_API_KEY!}, send, host.code, undefined, host.files, context.executionProfile?.budgetUSD ?? '5')
       return {host, ...loaded}
     }
     let owner = await open()
