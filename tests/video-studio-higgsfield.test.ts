@@ -16,7 +16,7 @@ import type {Binding} from '../machine/control/step.ts'
 // Runs the shipped worker, its authored provider module and Native's actual
 // captured load_tool interfaces. Only external services and media encoding are
 // controlled here; real transport/media qualification is a separate journey.
-for (const scenario of ['text', 'image', 'input-preview', 'final-input-preview', 'foreign-job', 'foreign-model', 'seedance', 'invalid-bool', 'invalid-parameter', 'missing-upload', 'unknown-upload', 'unknown-submit', 'failed-job', 'collect-failure', 'credit-cap', 'preset', 'preset-quote-failure', 'preset-repeated', 'preset-contradictory', 'preset-unadvertised', 'preset-with-job'] as const)
+for (const scenario of ['text', 'image', 'input-preview', 'final-input-preview', 'foreign-job', 'foreign-model', 'seedance', 'invalid-bool', 'invalid-parameter', 'missing-upload', 'unknown-upload', 'recovered-upload', 'mismatched-upload', 'unknown-submit', 'failed-job', 'collect-failure', 'credit-cap', 'preset', 'preset-quote-failure', 'preset-repeated', 'preset-contradictory', 'preset-unadvertised', 'preset-with-job'] as const)
 test(`Higgsfield film uses captured resources and original jobs: ${scenario}`, {timeout: 60000}, async t => {
   const names = ['main.md', 'higgsfield_clip.md', 'higgsfield_preflight.md', 'higgsfield.mjs', 'revise_shot.md']
   const sources = await Promise.all(names.map(async path => ({path, content: await readFile(new URL('../bundles/video-studio/' + path, import.meta.url), 'utf8')})))
@@ -36,7 +36,7 @@ export default async (input, tools) => {
   if (first) revised = await tools.revise_shot({index: 0, instruction: 'Keep the scene; shift to a lower camera angle'});
   return {first, error, held, continued, recoveryError, revised};
 }`})
-  const images = scenario.startsWith('preset') || ['image', 'input-preview', 'final-input-preview', 'missing-upload', 'unknown-upload'].includes(scenario)
+  const images = scenario.startsWith('preset') || ['image', 'input-preview', 'final-input-preview', 'missing-upload', 'unknown-upload', 'recovered-upload', 'mismatched-upload'].includes(scenario)
   const directory = scenario === 'image' ? await mkdtemp(join(tmpdir(), 'berry-higgsfield-film-')) : undefined
   const calls: string[] = [], requests: any[] = [], renders: any[] = []
   const jobs = new Map<string, number>()
@@ -67,7 +67,7 @@ export default async (input, tools) => {
       let output: any
       if (input.tool === 'models_explore') output = model
       else if (input.tool === 'media_upload') output = {uploads: [{method: 'PUT', media_id: 'uploaded-reference',
-        upload_url: 'https://upload.example.com/original', content_type: 'image/png'}]}
+        upload_url: 'https://upload.example.com/original', url: 'https://media.example.com/original.png', content_type: 'image/png'}]}
       else if (input.tool === 'media_confirm') {
         assert.equal(args.media_id, 'uploaded-reference'); output = {results: [{media_id: args.media_id, status: 'uploaded'}]}
       } else if (input.tool === 'generate_video') {
@@ -108,11 +108,19 @@ export default async (input, tools) => {
     const bindings = [...instanceTools(machine), mcp,
       ...(scenario === 'missing-upload' ? [] : [tool('upload_file', input => {
         assert.ok(input.file.$ref)
-        if (scenario === 'unknown-upload') throw Error('Upload reply lost after original dispatch')
+        if (['unknown-upload', 'recovered-upload', 'mismatched-upload'].includes(scenario)
+          && calls.filter(name => name === 'upload_file').length === 1) throw Error('Upload reply lost after original dispatch')
         return {accepted: true, status: 200}
       })]),
-      tool('download_file', async input => ({file: await file(input.url), mediaType: 'video/mp4'})),
-      tool('read_file', () => ({mediaType: 'image/png', filename: 'frame.png'})),
+      tool('download_file', async input => {
+        if (input.url === 'https://media.example.com/original.png') {
+          if (scenario === 'unknown-upload') throw Error('Original uploaded object is still unavailable')
+          return {file: await file('observed-original-upload'), mediaType: 'image/png', bytes: 100,
+            sha256: 'sha256:' + (scenario === 'mismatched-upload' ? 'b' : 'a').repeat(64)}
+        }
+        return {file: await file(input.url), mediaType: 'video/mp4'}
+      }),
+      tool('read_file', () => ({mediaType: 'image/png', filename: 'frame.png', bytes: 100, sha256: 'sha256:' + 'a'.repeat(64)})),
       tool('plan_film', () => {throw Error('Supplied plan must remain exact')}),
       tool('prepare_image', input => ({request: input})), tool('generate_image', async () => ({file: await file('generated-frame-' + calls.length)})),
       tool('video.clip', () => {throw Error('Higgsfield selection cannot fall back to another provider')}),
@@ -141,11 +149,21 @@ export default async (input, tools) => {
   if (scenario === 'invalid-parameter' || scenario === 'invalid-bool' || scenario === 'missing-upload') {
     assert.ok(value.error); assert.equal(value.first, null); assert.equal(value.held, null)
     assert.equal(calls.filter(name => name === 'video.music' || name === 'generate_image' || name === 'provider:generate_video').length, 0)
-  } else if (scenario === 'unknown-upload') {
+  } else if (scenario === 'unknown-upload' || scenario === 'mismatched-upload') {
     assert.ok(value.error); assert.ok(value.recoveryError)
     assert.equal(value.held.pending.higgsfield.phase, 'uploading')
     assert.equal(calls.filter(name => name === 'upload_file').length, 1)
+    assert.equal(calls.filter(name => name === 'provider:media_confirm').length, 0)
     assert.equal(requests.length, 0); assert.equal(renders.length, 0)
+  } else if (scenario === 'recovered-upload') {
+    assert.ok(value.error); assert.equal(value.recoveryError, null)
+    assert.equal(value.held.pending.higgsfield.phase, 'uploading')
+    assert.ok(value.continued); assert.equal(value.continued.project.pending, null)
+    assert.equal(requests.length, 2); assert.equal(renders.length, 1)
+    // One uncertain PUT for the first shot, one ordinary PUT for the second.
+    assert.equal(calls.filter(name => name === 'upload_file').length, 2)
+    assert.equal(calls.filter(name => name === 'provider:media_upload').length, 2)
+    assert.equal(calls.filter(name => name === 'provider:media_confirm').length, 2)
   } else if (['final-input-preview', 'foreign-job', 'foreign-model'].includes(scenario)) {
     assert.ok(value.error); assert.ok(value.recoveryError)
     assert.equal(requests.length, 1); assert.equal(value.held.pending.higgsfield.jobId, 'original-job-1')

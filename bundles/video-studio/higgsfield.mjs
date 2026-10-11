@@ -114,9 +114,26 @@ export async function higgsfieldClip(tools, project, save, args) {
   if (operation.model !== profile.model) throw new Error('The saved shot belongs to another selected model');
   if (operation.phase === 'submitting' && !operation.jobId)
     throw new Error('The original Higgsfield submission has no confirmed job ID. Inspect its original call; do not submit it again.');
-  if (operation.phase === 'uploading')
-    throw new Error('The original reference upload has no confirmed receipt. Inspect the original upload and provider media before continuing.');
   if (!operation.jobId) {
+    if (operation.phase === 'uploading') {
+      // A lost PUT reply is not permission to repeat that write. Observe the
+      // original provider object through the machine's ordinary GET resource.
+      // Exact retained bytes establish upload completion without inventing a
+      // PUT receipt or allocating another media ID.
+      if (typeof operation.upload?.url !== 'string' || !operation.upload.media_id)
+        throw new Error('The original reference upload has no observable provider object');
+      const expected = await tools.read_file({file: operation.reference});
+      if (typeof expected.sha256 !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(expected.sha256)
+        || !Number.isSafeInteger(expected.bytes) || expected.bytes <= 0)
+        throw new Error('The original reference has no complete retained file identity');
+      const downloader = await tools.load_tool({id: 'download_file'});
+      const observed = await tools[downloader.value.name]({url: operation.upload.url, filename: expected.filename});
+      if (observed.sha256 !== expected.sha256 || observed.bytes !== expected.bytes)
+        throw new Error('The original provider upload does not match the retained reference; do not repeat the upload or generate video');
+      operation.uploadObservation = observed;
+      operation.phase = 'uploaded';
+      await save();
+    }
     if (operation.reference && !operation.mediaId && operation.phase === 'prepared') {
       const metadata = await tools.read_file({file: operation.reference});
       if (!['image/png', 'image/jpeg', 'image/webp'].includes(metadata.mediaType)) throw new Error('The starting frame must be a retained raster image');

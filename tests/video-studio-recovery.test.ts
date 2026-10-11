@@ -90,7 +90,8 @@ export default async function (input, tools) {
   }
 })
 
-for (const recovery of ['retained', 'image', 'higgsfield-job', 'higgsfield-model', 'higgsfield-unconfirmed', 'prepared', 'prepared-submitted', 'prepared-reference'])
+for (const recovery of ['retained', 'image', 'higgsfield-job', 'higgsfield-model', 'higgsfield-unconfirmed', 'prepared', 'prepared-submitted', 'prepared-reference',
+  'uploading', 'uploaded', 'uploaded-observed', 'prepared-observed', 'observed-content', 'observed-claim'])
 test(`Video Studio restores exact project operands and refuses overwrite or inconsistent recovery: ${recovery}`, {timeout: 60000}, async t => {
   const restore = await readFile(new URL('../bundles/video-studio/restore_project.md', import.meta.url), 'utf8')
   const witness = `---
@@ -107,12 +108,16 @@ export default async (input, tools) => {
   try { await tools.restore_project({}) } catch (error) { repeated = String(error) }
   return {invalid, repeated, empty: empty.value ?? null, result, saved: await tools.get_instance_state({key: 'project'})};
 }`
-  let checks = 0, contextReads = 0
+  let checks = 0, contextReads = 0, invalidChecks = 0
   let project: any
   const invalidProject = () => ({...project, pending: recovery === 'image' ? {...project.pending, index: 50} : recovery === 'retained' ? {kind: 'clip'} : {...project.pending,
     higgsfield: {...project.pending.higgsfield, ...(recovery === 'higgsfield-job' ? {jobId: 'another-job'}
       : recovery === 'higgsfield-model' ? {model: 'another-model'} : recovery === 'prepared-submitted' ? {submission: {id: 'unknown'}}
       : recovery === 'prepared-reference' ? {uploadReceipt: {accepted: true, status: 200, file: project.character}}
+      : recovery === 'uploading' ? {upload: {...project.pending.higgsfield.upload, method: 'POST'}}
+      : recovery === 'uploaded' ? {uploadReceipt: null}
+      : recovery === 'observed-content' ? {uploadObservation: {...project.pending.higgsfield.uploadObservation, file: project.character}}
+      : recovery.includes('observed') || recovery === 'observed-claim' ? {uploadObservation: {...project.pending.higgsfield.uploadObservation, bytes: 23}}
       : {phase: 'submitting', jobId: null})}}})
   const machine = await compose(new MemoryStore(), machine => {
     const bindings: Binding[] = [...instanceTools(machine), {id: 'get_context', version: 'controlled', tool: {
@@ -120,7 +125,7 @@ export default async (input, tools) => {
       execute: async () => ({isError: false, content: {messages: [{content: {operation: 'restore_project', source: 'Original execution and exact successful outcomes',
         project: ++contextReads === 1 ? invalidProject() : project}}]}})}}, {id: 'read_file', version: 'controlled', tool: {
       definition: {name: 'read_file', description: 'Metadata for the explicit original operand'},
-      execute: async input => {checks++; return {isError: false, content: await machine.value((input as any).file.$ref)}}}}]
+      execute: async input => {checks++; if (contextReads === 1) invalidChecks++; return {isError: false, content: await machine.value((input as any).file.$ref)}}}}]
     const {routines} = composeRoutines([restore, witness].map(parseRoutine), new ModelCatalog([]), bindings,
       [...bindings.map(binding => binding.id), 'restore_project'], new Map(), false, new Map(), evaluator)
     return [...bindings, ...routines.map(routine => routine.binding)]
@@ -139,11 +144,24 @@ export default async (input, tools) => {
       model: 'kling3_0', request: {params: {model: 'kling3_0'}}, reference: project.character,
       submission: {id: 'original-job', model: 'kling3_0', status: 'pending'}, quote: {credits_exact: 9}}}
   }
-  if (recovery.startsWith('prepared')) {
-    const reference = {$ref: await machine.retain({mediaType: 'image/png', bytes: 22})}
+  if (recovery.startsWith('prepared') || recovery.startsWith('upload') || recovery.startsWith('observed')) {
+    const metadata = {mediaType: 'image/png', bytes: 22, sha256: 'sha256:' + 'a'.repeat(64)}
+    const reference = {$ref: await machine.retain(metadata)}
     project.pending.higgsfield = {phase: 'prepared', model: 'kling3_0', reference, mediaId: 'original-upload',
       uploadReceipt: {accepted: true, status: 200, file: reference},
       request: {params: {model: 'kling3_0', prompt: 'Original shot', duration: 6, count: 1, use_unlim: false}}}
+    const operation = project.pending.higgsfield
+    if (recovery.startsWith('upload')) {
+      operation.phase = recovery === 'uploading' ? 'uploading' : 'uploaded'
+      operation.upload = {method: 'PUT', media_id: 'original-upload', content_type: 'image/png',
+        url: 'https://media.example.com/original.png', upload_url: 'https://upload.example.com/original'}
+      delete operation.mediaId
+    }
+    if (recovery.includes('observed')) {
+      operation.uploadObservation = {...metadata, file: {$ref: await machine.retain({...metadata, filename: 'downloaded.png'})}}
+      delete operation.uploadReceipt
+    }
+    if (recovery === 'uploading') delete operation.uploadReceipt
   }
   const id = await machine.start('restore_witness', {project, source: 'Original execution and exact successful outcomes'}, machine.targets.map(target => target.id),
     {calls: 30, steps: 120, concurrency: 2, deadline: Date.now() + 45000})
@@ -153,7 +171,7 @@ export default async (input, tools) => {
   assert.ok(result.invalid); assert.ok(result.repeated); assert.equal(result.empty, null)
   assert.deepEqual(result.saved.value, project)
   assert.equal(result.result.generated, false)
-  assert.equal(checks, recovery === 'retained' ? 2 : 3)
+  assert.equal(checks - invalidChecks, recovery === 'retained' ? 2 : recovery.includes('observed') ? 4 : 3)
 })
 
 for (const boundary of ['authorized', 'stale', 'active', 'video'])

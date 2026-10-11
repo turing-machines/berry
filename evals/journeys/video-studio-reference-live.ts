@@ -166,13 +166,50 @@ export default async function run(session: DesktopSession, input: ReferenceTrial
         assert.equal(pending.kind, 'clip'); assert.equal(pending.role, 'clip')
         assert.equal(pending.index, originalProject.shots.length)
         const operation = pending.higgsfield
-        assert.ok(operation && ['prepared', 'collecting'].includes(operation.phase))
+        assert.ok(operation && ['prepared', 'collecting', 'uploading'].includes(operation.phase))
         const prepared = operation.phase === 'prepared'
+        const uploading = operation.phase === 'uploading'
+        if (uploading) {
+          assert.equal(operation.jobId, undefined); assert.equal(operation.quote, undefined)
+          assert.equal(operation.upload.method, 'PUT'); assert.equal(typeof operation.upload.url, 'string')
+          const registrations = [], uploads = []
+          for (const call of held.calls.values()) {
+            if (!call.args) continue
+            const args = object(await held.history.value(call.args)), outcome = held.outcomes.get(call.id)
+            if (call.target?.id === 'upload_file' && args.url === operation.upload.upload_url) {
+              assert.deepEqual(args.file, operation.reference); uploads.push(call.id)
+            }
+            if (call.target?.id !== originalProject.videoProvider.connection || args.action !== 'call') continue
+            if (args.tool === 'generate_video') {
+              const params = object(JSON.parse(String(args.arguments))).params
+              assert.ok(isObject(params))
+              assert.ok(!Array.isArray(params.medias) || !params.medias.some(media => isObject(media) && media.value === operation.upload.media_id),
+                'Uncertain reference recovery cannot repeat an original video submission')
+            }
+            if (args.tool !== 'media_upload' || outcome?.status !== 'completed') continue
+            const parts = object(outcome.content).parts
+            assert.ok(Array.isArray(parts) && isObject(parts[0]) && typeof parts[0].text === 'string')
+            const response = JSON.parse(parts[0].text).result?.structuredContent
+            if (response?.uploads?.some((item: {media_id: string}) => item.media_id === operation.upload.media_id)) {
+              assert.deepEqual(response.uploads, [operation.upload]); registrations.push(call.id)
+            }
+          }
+          assert.equal(registrations.length, 1); assert.equal(uploads.length, 1)
+          let dispatched = false
+          for (const commit of held.history.commits) for (const raw of commit.events) if (isObject(raw) && raw.type === 'call.dispatched') {
+            const event = await readEvent(raw, ref => held.history.value(ref))
+            if (event.type === 'call.dispatched' && event.callId === uploads[0]) dispatched = true
+          }
+          assert.ok(dispatched, 'Observe the original dispatched upload; do not invent a receipt')
+          await session.evidence.json('upload-recovery', {source: input.restore.sha256, originalCall: uploads[0],
+            originalPutOutcome: held.outcomes.get(uploads[0]!)?.status ?? 'unknown',
+            strategy: 'Agent reads the original provider object and compares retained byte count and SHA-256 before confirmation; no repeated PUT'})
+        }
         if (prepared) {
           for (const key of ['jobId', 'submission', 'quote', 'upload']) assert.equal(Object.hasOwn(operation, key), false)
           assert.ok(operation.mediaId && operation.uploadReceipt?.accepted && operation.uploadReceipt.status === 200)
           assert.deepEqual(operation.uploadReceipt.file, operation.reference)
-        } else assert.equal(operation.submission.id, operation.jobId)
+        } else if (!uploading) assert.equal(operation.submission.id, operation.jobId)
         let confirmations = 0, quotations = 0
         for (const call of held.calls.values()) {
           if (call.target?.id !== originalProject.videoProvider.connection || !call.args) continue
@@ -198,7 +235,7 @@ export default async function run(session: DesktopSession, input: ReferenceTrial
             job.id === pending.higgsfield.jobId && job.model === pending.higgsfield.model && job.type === 'video').length ?? 0
         }
         if (prepared) assert.equal(quotations, 1, 'Prepared recovery requires the original quote-only refusal and no submitted generation')
-        else assert.equal(confirmations, 1, 'Recovery requires the original accepted video submission, not only a project-shaped claim')
+        else if (!uploading) assert.equal(confirmations, 1, 'Recovery requires the original accepted video submission, not only a project-shaped claim')
       }
       assert.equal(originalProject.brief, input.request)
       assert.equal(originalProject.seconds, input.durationSeconds)

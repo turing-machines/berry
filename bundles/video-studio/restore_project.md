@@ -35,15 +35,24 @@ export default async function (_input, tools) {
     && Number.isFinite(profile.maxCredits) && profile.maxCredits > 0
     && Number.isFinite(project.higgsfieldCredits ?? 0) && (project.higgsfieldCredits ?? 0) >= 0
     && (project.higgsfieldCredits ?? 0) <= profile.maxCredits
-  const providerPrepared = providerIdentity && operation.phase === 'prepared'
-    && !['jobId', 'submission', 'quote', 'upload'].some(key => Object.hasOwn(operation, key))
+  const providerUnsubmitted = providerIdentity
+    && !['jobId', 'submission', 'quote'].some(key => Object.hasOwn(operation, key))
     && operation.request.params.count === 1 && operation.request.params.use_unlim === false
     && operation.request.params.get_cost === undefined
     && typeof operation.request.params.prompt === 'string' && operation.request.params.prompt.trim()
     && Number.isInteger(operation.request.params.duration) && operation.request.params.duration >= plan?.shots?.[pending.index]?.seconds
-    && (!operation.reference || typeof operation.mediaId === 'string' && operation.mediaId.trim()
-      && operation.uploadReceipt?.accepted === true && operation.uploadReceipt.status === 200
-      && operation.uploadReceipt.file?.$ref === operation.reference.$ref)
+  const uploadReceipt = operation?.uploadReceipt?.accepted === true && operation.uploadReceipt.status === 200
+    && operation.uploadReceipt.file?.$ref === operation.reference?.$ref
+  const uploadObservation = /^sha256:[a-f0-9]{64}$/.test(operation?.uploadObservation?.file?.$ref)
+    && /^sha256:[a-f0-9]{64}$/.test(operation.uploadObservation.sha256)
+    && Number.isSafeInteger(operation.uploadObservation.bytes) && operation.uploadObservation.bytes > 0
+  const providerPrepared = providerUnsubmitted && operation.phase === 'prepared' && !Object.hasOwn(operation, 'upload')
+    && (!operation.reference || typeof operation.mediaId === 'string' && operation.mediaId.trim() && (uploadReceipt || uploadObservation))
+  const providerUpload = providerUnsubmitted && ['uploading', 'uploaded'].includes(operation.phase)
+    && operation.reference && !operation.mediaId && operation.upload?.method === 'PUT'
+    && typeof operation.upload.media_id === 'string' && operation.upload.media_id.trim()
+    && /^https:\/\//.test(operation.upload.url) && /^https:\/\//.test(operation.upload.upload_url)
+    && (operation.phase === 'uploading' || uploadReceipt || uploadObservation)
   const providerJob = providerIdentity && operation.phase === 'collecting'
     && typeof operation.jobId === 'string' && operation.jobId.trim()
     && operation.submission?.id === operation.jobId && operation.submission.model === profile.model
@@ -52,7 +61,7 @@ export default async function (_input, tools) {
   if (!input.source?.trim() || project?.format !== 'video-studio/2'
     || project.pending && !unresolvedImage && (project.pending.kind !== 'clip' || !['clip', 'revision-clip'].includes(project.pending.role)
       || !Number.isInteger(project.pending.index) || project.pending.index < 0 || project.pending.index >= plan?.shots?.length
-      || !retainedJob && !providerJob && !providerPrepared)
+      || !retainedJob && !providerJob && !providerPrepared && !providerUpload)
     || typeof project.brief !== 'string' || !Number.isSafeInteger(project.seconds) || project.seconds < 1
     || !['image_to_video', 'text_to_video'].includes(project.visualMode)
     || !['once', 'loop'].includes(project.musicMode ?? 'once')
@@ -65,15 +74,26 @@ export default async function (_input, tools) {
     || !Array.isArray(project.edits) || !Array.isArray(project.reviews)
     || project.reviews.length > project.edits.length
     || project.shots.some((shot, index) => shot.index !== index || shot.seconds !== plan.shots[index].seconds))
-    throw new Error('Restore requires a complete original project and an exact retained job or unsubmitted prepared request for any unresolved clip')
+    throw new Error('Restore requires a complete original project and an exact retained job, original upload or unsubmitted prepared request for any unresolved clip')
   const check = async (file, prefix) => {
     if (!/^sha256:[a-f0-9]{64}$/.test(file?.$ref)) throw new Error('Restore requires an exact retained file operand')
     const metadata = await tools.read_file({file})
     if (!metadata.mediaType?.startsWith(prefix)) throw new Error('Restored media does not match its project role')
+    return metadata
   }
   if (project.music) await check(project.music, 'audio/')
   if (project.character) await check(project.character, 'image/')
-  if (operation?.reference) await check(operation.reference, 'image/')
+  if (operation?.reference) {
+    const reference = await check(operation.reference, 'image/')
+    if (providerUpload && operation.upload.content_type !== reference.mediaType)
+      throw new Error('The original upload must match the retained reference media type')
+    if (operation.uploadObservation) {
+      const observed = await check(operation.uploadObservation.file, 'image/')
+      if (!uploadObservation || observed.sha256 !== operation.uploadObservation.sha256 || observed.bytes !== operation.uploadObservation.bytes
+        || observed.sha256 !== reference.sha256 || observed.bytes !== reference.bytes)
+        throw new Error('The original upload observation must match the actual retained reference bytes')
+    }
+  }
   if (unresolvedImage && pending.image.request.reference) await check(pending.image.request.reference, 'image/')
   for (const file of Object.values(project.frames ?? {})) await check(file, 'image/')
   if (project.revisionFrame) await check(project.revisionFrame, 'image/')
