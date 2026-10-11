@@ -45,7 +45,7 @@ test(`Video Studio separates exact restoration from generation: ${mode}`, {timeo
       value: ref => machine.value(ref), describeState: view => machine.describeState(view)}),
       machineTool(machine, {host: {platform: 'linux', architecture: 'x64', mode: 'local'}, environment: new Map(),
         components: async () => [], observations: () => [], harnesses: async () => undefined, now: () => Date.now()}),
-      ...['load_tool', 'plan_film', 'video_studio', 'inspect_project', 'inspect_file', 'revise_shot', 'open_review', 'read_file'].map(name => ({
+      ...['load_tool', 'plan_film', 'video_studio', 'replace_pending_image', 'inspect_project', 'inspect_file', 'revise_shot', 'open_review', 'read_file'].map(name => ({
         id: name, version: 'controlled', tool: {definition: {name, description: 'Observed effect'}, execute: async () => {
           effects.push(name); return {isError: false, content: {observed: name}}
         }},

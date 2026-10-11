@@ -32,6 +32,7 @@ tools:
   - inspect_project
   - inspect_file
   - restore_project
+  - replace_pending_image
   - revise_shot:
       async: true
       limits:
@@ -146,6 +147,12 @@ if inspect_project shows pending.job or pending.higgsfield.jobId, resume:true co
 before continuing at the saved position. It never submits that scene again.
 Without a confirmed original job, do not repeat an uncertain paid submission. A refused or failed call is not proof
 that the provider charged zero. Preserve the original error and retained work.
+If an image result is unresolved and cannot be collected, explain that its original
+effect and charge remain unknown. Only after the user explicitly authorizes a
+separate replacement, call inspect_project and then replace_pending_image with
+its exact version and the user's reason. The original intent remains recorded;
+this operation generates nothing and never clears Usage. Continue production
+only within that explicit replacement authorization and the existing budget.
 
 The Interface button opens this instance's declared graphical review immediately,
 including a new empty project. It reads the latest saved project on opening;

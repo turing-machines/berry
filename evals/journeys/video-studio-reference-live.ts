@@ -13,11 +13,12 @@ import {isObject} from '../../utils/object.ts'
 import {allAgents} from '../../tests/fixtures/client-navigation.ts'
 import {references} from '../../machine/memory/memory.ts'
 import {retainedProject} from '../fixtures/video-studio-budget-recovery.ts'
+import {readEvent} from '../../machine/control/events.ts'
 
 export type ReferenceTrial = {reference: {path: string; filename: string; bytes: number; sha256: string};
   ffmpeg: string; ffprobe: string; request: string; durationSeconds: number; budgetUSD: string; retainedMediaRoot?: string;
   higgsfield?: {model: string; parameters: Record<string, string | number | boolean>; maxCredits: number};
-  restore?: {path: string; sha256: string}; planning?: {path: string; sha256: string}}
+  restore?: {path: string; sha256: string}; planning?: {path: string; sha256: string}; replaceUnresolvedImage?: {reason: string}}
 export type ReferenceResult = {reference: {sha256: string; bytes: number}; expected: {sha256: string; bytes: number};
   seconds: number; requestedSeconds: number; playbackSeconds: number; samples: number; imageDelivered: boolean;
   statusWhilePending: boolean; workers: number; restoredWithoutGeneration: boolean; uploads: number;
@@ -33,6 +34,7 @@ export function validateInput(input: ReferenceTrial) {
   for (const path of [input.ffmpeg, input.ffprobe]) assert.match(path, /^[a-zA-Z]:\\/)
   if (input.retainedMediaRoot !== undefined) assert.match(input.retainedMediaRoot, /^sha256:[a-f0-9]{64}$/)
   if (input.restore) {assert.ok(win32.isAbsolute(input.restore.path)); assert.match(input.restore.sha256, /^sha256:[a-f0-9]{64}$/)}
+  if (input.replaceUnresolvedImage) assert.ok(input.restore && input.replaceUnresolvedImage.reason?.trim(), 'Replacement requires an explicit operator decision and original project')
   if (input.planning) {
     assert.ok(input.restore && win32.isAbsolute(input.planning.path)); assert.match(input.planning.sha256, /^sha256:[a-f0-9]{64}$/)
   }
@@ -142,7 +144,24 @@ export default async function run(session: DesktopSession, input: ReferenceTrial
       // Continue this exact partial project without clearing an uncertain effect,
       // changing old accounting or generating its retained soundtrack again.
       originalProject = held.project
-      if (originalProject.pending) {
+      if (originalProject.pending?.kind === 'image') {
+        assert.ok(input.replaceUnresolvedImage, 'Do not replay an unresolved image without separately authorized replacement')
+        const pending = originalProject.pending
+        assert.equal(pending.role, 'frame'); assert.equal(pending.index, originalProject.shots.length)
+        const generation = [...held.calls.values()].filter(call => call.target?.definition.name === 'generate_image').at(-1)
+        assert.ok(generation?.args && !held.outcomes.has(generation.id))
+        assert.deepEqual(await held.history.value(generation.args), pending.image)
+        let provider: string | undefined, dispatched = false
+        for (const commit of held.history.commits) for (const raw of commit.events) if (isObject(raw) && ['execution.stepped', 'call.dispatched'].includes(String(raw.type))) {
+          const event = await readEvent(raw, ref => held.history.value(ref))
+          if (event.type === 'execution.stepped' && event.executionId === generation.childId)
+            provider ??= event.calls.find(call => call.target?.id?.startsWith('openrouter-gpt-image-'))?.id
+          if (event.type === 'call.dispatched' && event.callId === provider) dispatched = true
+        }
+        assert.ok(provider && !held.outcomes.has(provider) && dispatched, 'Retain the original dispatched operation with unknown outcome')
+        await session.evidence.json('replacement-authorization', {source: input.restore!.sha256, reason: input.replaceUnresolvedImage.reason,
+          originalCall: provider, outcome: 'unknown', originalAccountingUnchanged: true})
+      } else if (originalProject.pending) {
         const pending = originalProject.pending
         assert.equal(pending.kind, 'clip'); assert.equal(pending.role, 'clip')
         assert.equal(pending.index, originalProject.shots.length)
@@ -202,6 +221,18 @@ export default async function run(session: DesktopSession, input: ReferenceTrial
     const restored = (await api.calls(opened.executionId, signal)).calls.find(call => call.name === 'restore_project')!
     assert.deepEqual(object(restored.outcome!.content).project, originalProject)
     await session.wait(() => api.inspect(opened.executionId, signal), view => view.waitingInput && view.calls.every(call => call.outcome))
+    assert.ok(!(await api.calls(opened.executionId, signal)).calls.some(call => call.name === 'video_studio'), 'Restoration must not start production')
+    if (input.replaceUnresolvedImage) {
+      // A separate original user command carries the explicit operator decision.
+      // Code preserves the unknown intent; no fixture rewrites project State.
+      await composer.fill(JSON.stringify({operation: 'replace_pending_image', reason: input.replaceUnresolvedImage.reason,
+        instruction: 'Inspect the project, then allow this one replacement using its exact version. Generate nothing yet; wait for my creative request.'}))
+      await composer.press('Enter')
+      await expect.poll(async () => (await api.calls(opened.executionId, signal)).calls
+        .filter(call => call.name === 'replace_pending_image' && call.outcome?.status === 'completed').length, {timeout: 180000}).toBe(1)
+      await session.wait(() => api.inspect(opened.executionId, signal), view => view.waitingInput && view.calls.every(call => call.outcome))
+      assert.ok(!(await api.calls(opened.executionId, signal)).calls.some(call => call.name === 'video_studio'), 'Replacement authorization generates no media')
+    }
   }
   if (input.higgsfield) {
     // This is an explicit earlier user decision in the same conversation. The

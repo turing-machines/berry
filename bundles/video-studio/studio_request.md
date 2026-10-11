@@ -12,7 +12,7 @@ export default async function (input, tools) {
     const text = typeof message === 'string' ? message : message.parts.map(part => part.text ?? '').join('\n')
     try { document = JSON.parse(text) } catch { return {} }
   }
-  if (document?.operation !== 'restore_project') return {}
-  const inspection = ['get_machine', 'inspect_project', 'inspect_file', 'restore_project', 'open_review']
+  if (!['restore_project', 'replace_pending_image'].includes(document?.operation)) return {}
+  const inspection = ['get_machine', 'inspect_project', 'inspect_file', document.operation, 'open_review']
   return {tools: input.request.tools.filter(name => inspection.includes(name))}
 }

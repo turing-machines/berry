@@ -23,6 +23,11 @@ export default async function (_input, tools) {
   const project = input.project, plan = project?.plan
   const pending = project?.pending, operation = pending?.higgsfield, profile = project?.videoProvider
   const retainedJob = !operation && /^sha256:[a-f0-9]{64}$/.test(pending?.job?.$ref)
+  const unresolvedImage = pending?.kind === 'image' && ['reference', 'frame', 'revision-frame'].includes(pending.role)
+    && !pending.job && !operation && typeof pending.image?.profile === 'string' && pending.image.profile.trim()
+    && typeof pending.image.request?.prompt === 'string' && pending.image.request.prompt.trim()
+    && (pending.role === 'reference' ? pending.index === undefined
+      : Number.isInteger(pending.index) && pending.index >= 0 && pending.index < plan?.shots?.length)
   const providerJob = !pending?.job && operation?.phase === 'collecting'
     && typeof operation.jobId === 'string' && operation.jobId.trim()
     && profile?.kind === 'higgsfield' && typeof profile.connection === 'string' && profile.connection.trim()
@@ -33,7 +38,7 @@ export default async function (_input, tools) {
     && Number.isFinite(project.higgsfieldCredits) && project.higgsfieldCredits >= operation.quote.credits_exact
     && Number.isFinite(profile.maxCredits) && profile.maxCredits > 0 && project.higgsfieldCredits <= profile.maxCredits
   if (!input.source?.trim() || project?.format !== 'video-studio/2'
-    || project.pending && (project.pending.kind !== 'clip' || !['clip', 'revision-clip'].includes(project.pending.role)
+    || project.pending && !unresolvedImage && (project.pending.kind !== 'clip' || !['clip', 'revision-clip'].includes(project.pending.role)
       || !Number.isInteger(project.pending.index) || project.pending.index < 0 || project.pending.index >= plan?.shots?.length
       || !retainedJob && !providerJob)
     || typeof project.brief !== 'string' || !Number.isSafeInteger(project.seconds) || project.seconds < 1
@@ -57,6 +62,7 @@ export default async function (_input, tools) {
   if (project.music) await check(project.music, 'audio/')
   if (project.character) await check(project.character, 'image/')
   if (operation?.reference) await check(operation.reference, 'image/')
+  if (unresolvedImage && pending.image.request.reference) await check(pending.image.request.reference, 'image/')
   for (const file of Object.values(project.frames ?? {})) await check(file, 'image/')
   if (project.revisionFrame) await check(project.revisionFrame, 'image/')
   for (const shot of project.shots) {await check(shot.file, 'video/'); if (shot.frame) await check(shot.frame, 'image/')}

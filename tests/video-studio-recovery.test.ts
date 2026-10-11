@@ -90,7 +90,7 @@ export default async function (input, tools) {
   }
 })
 
-for (const recovery of ['retained', 'higgsfield-job', 'higgsfield-model', 'higgsfield-unconfirmed'])
+for (const recovery of ['retained', 'image', 'higgsfield-job', 'higgsfield-model', 'higgsfield-unconfirmed'])
 test(`Video Studio restores exact project operands and refuses overwrite or inconsistent recovery: ${recovery}`, {timeout: 60000}, async t => {
   const restore = await readFile(new URL('../bundles/video-studio/restore_project.md', import.meta.url), 'utf8')
   const witness = `---
@@ -109,7 +109,7 @@ export default async (input, tools) => {
 }`
   let checks = 0, contextReads = 0
   let project: any
-  const invalidProject = () => ({...project, pending: recovery === 'retained' ? {kind: 'clip'} : {...project.pending,
+  const invalidProject = () => ({...project, pending: recovery === 'image' ? {...project.pending, index: 50} : recovery === 'retained' ? {kind: 'clip'} : {...project.pending,
     higgsfield: {...project.pending.higgsfield, ...(recovery === 'higgsfield-job' ? {jobId: 'another-job'}
       : recovery === 'higgsfield-model' ? {model: 'another-model'} : {phase: 'submitting', jobId: null})}}})
   const machine = await compose(new MemoryStore(), machine => {
@@ -128,7 +128,9 @@ export default async (input, tools) => {
     plan: {title: 'City', style: 'Cyberpunk', character: 'Amber knot', music: 'Instrumental', shots: [{seconds: 6, image: 'City', motion: 'Pan', caption: 'City wakes'}]},
     music: {$ref: await machine.retain({mediaType: 'audio/mpeg', bytes: 10})}, character: {$ref: await machine.retain({mediaType: 'image/jpeg', bytes: 20})},
     shots: [], edits: [], reviews: [], generations: [{role: 'reference', result: {billingUnknown: true, receipt: {$ref: await machine.retain('original incomplete counters')}}}]}
-  if (recovery !== 'retained') {
+  if (recovery === 'image') project.pending = {kind: 'image', role: 'frame', index: 0,
+    image: {profile: 'sunburst_final', request: {prompt: 'Original image request', reference: project.character}}}
+  else if (recovery !== 'retained') {
     project.videoProvider = {kind: 'higgsfield', connection: 'higgsfield.mcp', model: 'kling3_0', maxCredits: 20}
     project.higgsfieldCredits = 9
     project.pending = {kind: 'clip', role: 'clip', index: 0, higgsfield: {phase: 'collecting', jobId: 'original-job',
@@ -144,4 +146,47 @@ export default async (input, tools) => {
   assert.deepEqual(result.saved.value, project)
   assert.equal(result.result.generated, false)
   assert.equal(checks, recovery === 'retained' ? 2 : 3)
+})
+
+for (const boundary of ['authorized', 'stale', 'active', 'video'])
+test(`Video Studio retains unknown image effects before an explicit replacement: ${boundary}`, {timeout: 30000}, async t => {
+  const replacement = await readFile(new URL('../bundles/video-studio/replace_pending_image.md', import.meta.url), 'utf8')
+  const witness = `---
+name: witness
+description: Explicit replacement boundary
+language: javascript
+tools: [get_instance_state, set_instance_state, replace_pending_image]
+---
+export default async (input, tools) => {
+  const saved = await tools.set_instance_state({key: 'project', version: 0, value: input.project});
+  let result, error;
+  try {result = await tools.replace_pending_image({version: input.stale ? 0 : saved.version, reason: 'User explicitly authorized a separate replacement'});}
+  catch (failure) {error = String(failure)}
+  return {result: result ?? null, error: error ?? null, saved: await tools.get_instance_state({key: 'project'})};
+}`
+  const machine = await compose(new MemoryStore(), machine => {
+    const bindings: Binding[] = [...instanceTools(machine), {id: 'get_context', version: 'controlled', tool: {
+      definition: {name: 'get_context', description: 'Original caller work'}, execute: async () => ({isError: false,
+        content: {values: {'$.parent.calls': boundary === 'active' ? [{name: 'video_studio', status: 'running'}] : []}}})}}]
+    const {routines} = composeRoutines([replacement, witness].map(parseRoutine), new ModelCatalog([]), bindings,
+      [...bindings.map(binding => binding.id), 'replace_pending_image'], new Map(), false, new Map(), evaluator)
+    return [...bindings, ...routines.map(routine => routine.binding)]
+  }, 2)
+  t.after(() => machine.close())
+  const project = {music: 'original music', shots: ['original clip'], generations: [{role: 'music', result: {billingUnknown: true}}],
+    pending: {kind: boundary === 'video' ? 'clip' : 'image', role: 'frame', index: 1,
+      image: {profile: 'sunburst_final', request: {prompt: 'Original unresolved image'}}}}
+  const id = await machine.start('witness', {project, stale: boundary === 'stale'}, machine.targets.map(target => target.id),
+    {calls: 20, steps: 80, concurrency: 2, deadline: Date.now() + 20000})
+  const outcome = await machine.run(id); assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
+  const result = outcome.content as any
+  if (boundary !== 'authorized') {assert.ok(result.error); assert.deepEqual(result.saved.value, project); return}
+  assert.equal(result.result.generated, false); assert.equal(result.error, null)
+  assert.deepEqual(result.saved.value.shots, project.shots); assert.equal(result.saved.value.music, project.music)
+  assert.deepEqual(result.saved.value.generations.slice(0, 1), project.generations)
+  assert.equal(result.saved.value.pending, null)
+  const original = result.saved.value.generations[1]
+  assert.deepEqual(original.request, project.pending.image)
+  assert.equal(original.outcome.status, 'unknown'); assert.equal(original.outcome.content.billingUnknown, true)
+  assert.ok(original.replacement.version > 0)
 })

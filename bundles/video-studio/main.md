@@ -191,7 +191,7 @@ export default async function (input, tools) {
     await save()
   }
   if (images && !project.character && supplied.length < plan.shots.length) {
-    await generate('image', {prompt: `${plan.style}\n${plan.character}\nVisual reference for this film's recurring subject or motif. Follow its described form and environment. No added person, body or pose. No text.`}, 'reference')
+    await generate('image', {prompt: `${plan.style}\n${plan.character}\nVisual reference for this film's recurring subject or motif. Follow its described form and environment. Include the described subjects; do not invent additional people. No text.`}, 'reference')
     return checkpoint()
   }
   for (const [index, shot] of plan.shots.entries()) {
