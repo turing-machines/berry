@@ -28,11 +28,12 @@ export function sessionReserve(descriptor: ModelDescriptor, usage?: unknown): st
   return addUSD(price(inputRate, input), price(outputRate, output))
 }
 
-// A finite inference has one bounded input window and one bounded output. For
+// A finite inference has one bounded input window. For
 // an unreported failed attempt, retain the most expensive supported token rate
 // across cache/modality/prompt tiers. This is exposure, never reported usage.
-export function finiteReserve(descriptor: ModelDescriptor): string | undefined {
-  if (descriptor.funding === 'account-quota' || descriptor.operation !== 'generation' || descriptor.interaction === 'session') return undefined
+export function finiteReserve(descriptor: ModelDescriptor): Readonly<{usd: string; capacity: {input: number; output?: number}}> | undefined {
+  if (descriptor.funding === 'account-quota' || descriptor.operation !== 'generation' && descriptor.operation !== 'classification'
+    || descriptor.interaction === 'session') return undefined
   const rates = descriptor.pricing
   if (!rates?.length || rates.some(rate => rate.currency !== 'USD' || rate.unit !== 'million_tokens'
     || !['input_tokens', 'input_cache_read', 'input_cache_write', 'input_audio_tokens', 'output_tokens', 'output_audio_tokens'].includes(rate.quantity))) return undefined
@@ -40,7 +41,14 @@ export function finiteReserve(descriptor: ModelDescriptor): string | undefined {
   const maximum = (prefix: string) => rates.filter(rate => rate.quantity.startsWith(prefix)).reduce((amount, rate) =>
     atLeastUSD(rate.amount, amount) ? rate.amount : amount, '0')
   const price = (rate: string, tokens: number) => {const value = decimal(rate); return format(value.units * BigInt(tokens), value.scale + 6)}
-  return addUSD(price(maximum('input_'), descriptor.context_length), price(maximum('output_'), descriptor.max_output_tokens))
+  // Classification declares a whole-request input bound, but no output bound.
+  // Only an explicitly free output tariff can therefore bound its exposure.
+  const outputRate = maximum('output_')
+  if (descriptor.operation === 'classification' && decimal(outputRate).units !== 0n) return undefined
+  const capacity = descriptor.operation === 'classification'
+    ? {input: descriptor.max_input_tokens ?? descriptor.context_length}
+    : {input: descriptor.context_length, output: descriptor.max_output_tokens}
+  return {usd: addUSD(price(maximum('input_'), capacity.input), price(outputRate, capacity.output ?? 0)), capacity}
 }
 
 export type Cost = Readonly<{usd: string; basis: 'catalog_estimate' | 'provider_reported'; quantities: Readonly<Record<string, number>>}>

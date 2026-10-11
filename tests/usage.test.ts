@@ -31,7 +31,7 @@ test('a qualified failed finite inference retains its maximum original exposure 
   await usage.bind(descriptor, {...operation, execute: async () => failure}).execute({}, call('failed'))
   const before = await usage.read() as any
   assert.equal(before.unknown, 1); assert.equal(before.uncovered, 0)
-  assert.equal(before.provisional_usd, finiteReserve(descriptor)); assert.equal(before.stopped, false)
+  assert.equal(before.provisional_usd, finiteReserve(descriptor)?.usd); assert.equal(before.stopped, false)
   assert.equal((await usage.bind(descriptor, operation).execute({}, {...call('failed'), attempt: {id: 'failed/attempt/1', number: 1}})).isError, false)
   const after = await usage.read() as any
   assert.equal(after.unknown, 1); assert.equal(after.usd, '0.2')
@@ -39,6 +39,61 @@ test('a qualified failed finite inference retains its maximum original exposure 
   const saved = (await state.get('model-usage', address('failed'))).value as any
   assert.deepEqual(saved.evidence, failure.content)
   assert.equal(saved.cost.usd, null); assert.equal(saved.covered, true)
+})
+
+test('failed classification retains its whole-request exposure, original unknown charge and budget across reopen', async t => {
+  const classification = catalog.models.find(d => d.operation === 'classification')!
+  assert.equal(classification.operation, 'classification')
+  if (classification.operation !== 'classification') throw new Error('Missing classification fixture')
+  const store = new MemoryStore(), history = await History.open(store, () => 'classification-exposure'), state = new State(history)
+  t.after(() => history.close())
+  const usage = new Usage(state, 0, '0.005'), failure = {isError: true,
+    content: {error: {type: 'api_error', message: 'OpenRouter classification connection failed', status: null, retryable: true}}}
+  await usage.bind(classification, {...operation, execute: async () => failure}).execute({}, call('first'))
+  const before = await usage.read() as any
+  assert.equal(before.provisional_usd, '0.002688'); assert.equal(before.unknown, 1)
+  assert.equal(before.uncovered, 0); assert.equal(before.stopped, false)
+  const receipt = (await state.get('model-usage', address('first'))).value as any
+  assert.deepEqual(receipt.capacity, {input: 64000}, 'Use total request capacity, not the smaller per-question window')
+  assert.equal(receipt.cost.usd, null); assert.deepEqual(receipt.evidence, failure.content)
+  const restored = await History.open(new MemoryStore(await Array.fromAsync(store.read())), () => 'reopened-exposure')
+  t.after(() => restored.close())
+  const reopened = new Usage(new State(restored), 0, '0.005')
+  assert.deepEqual(await reopened.read(), before)
+  await reopened.bind(classification, {...operation, execute: async () => failure}).execute({}, call('second'))
+  const after = await reopened.read() as any
+  assert.equal(after.provisional_usd, '0.005376'); assert.equal(after.unknown, 2); assert.equal(after.stopped, true)
+  let dispatched = false
+  const refused = await reopened.bind(classification, {...operation, execute: async () => {dispatched = true; return response}}).execute({}, call('third'))
+  assert.equal(refused.isError, true); assert.equal(dispatched, false)
+  assert.deepEqual((await new State(restored).get('model-usage', address('first'))).value, receipt)
+})
+
+test('classification exposure refuses unknown output bounds and unsupported tariffs', () => {
+  const classification = catalog.models.find(d => d.operation === 'classification')!
+  const rates = classification.pricing!
+  for (const pricing of [rates.filter(rate => rate.quantity !== 'output_tokens'),
+    rates.map(rate => rate.quantity === 'output_tokens' ? {...rate, amount: '0.1'} : rate),
+    [...rates, {quantity: 'output_tokens', unit: 'million_tokens', currency: 'USD', amount: '1', min_prompt_tokens: 32000}],
+    [...rates, {quantity: 'requests', unit: 'request', currency: 'USD', amount: '1'}]])
+    assert.equal(finiteReserve({...classification, pricing}), undefined)
+  assert.equal(finiteReserve({...classification, funding: 'account-quota', pricing: null}), undefined)
+})
+
+test('settled uncovered classification evidence cannot be retroactively covered or dispatched again', async t => {
+  const classification = catalog.models.find(d => d.operation === 'classification')!
+  const history = await History.open(new MemoryStore(), () => 'original-uncovered'), state = new State(history)
+  t.after(() => history.close())
+  const usage = new Usage(state, 0, '5')
+  await usage.bind(classification, {...operation, execute: async () => ({isError: true, content: 'Missing original response'})}).execute({}, call('original'))
+  const before = await usage.read() as any, original = (await state.get('model-usage', address('original'))).value
+  assert.equal(before.uncovered, 1); assert.equal(before.stopped, true)
+  const recovery = usage.bind(classification, {...operation, recover: async () => ({isError: true,
+    content: {error: {type: 'api_error', message: 'Later evidence', status: 503, retryable: true, retry_after_ms: null}}})})
+  await recovery.recover!({}, call('original'))
+  assert.deepEqual(await usage.read(), before)
+  assert.deepEqual((await state.get('model-usage', address('original'))).value, original)
+  assert.equal((await recovery.execute({}, call('original'))).isError, true)
 })
 const audio: TranscriptionDescriptor = {connection: 'controlled.audio', provider: 'controlled', id: 'speech', version: 'one', operation: 'transcription',
   input_modalities: ['audio'], output_modalities: ['text'], interaction: 'request',

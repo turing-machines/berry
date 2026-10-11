@@ -44,6 +44,8 @@ test('evaluation selection pins generation and classification before compilation
   assert.ok(!selected.permissions.some((name: string) => name.includes('gpt-') || name.includes('claude')))
   assert.deepEqual(selected.limits, parse(original).limits)
   assert.equal(await readFile('assemblies/assistant.yaml', 'utf8'), original)
+  assert.equal(await profileAssembly('assemblies/assistant.yaml', directory, {budgetUSD: '5'}), 'assemblies/assistant.yaml',
+    'A spending limit alone must preserve the shipped models and assembly')
 })
 
 test('a captured Cloud client resolves its own immutable bytes instead of the live workspace package link', async () => {
