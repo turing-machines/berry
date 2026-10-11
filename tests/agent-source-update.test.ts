@@ -16,7 +16,7 @@ import {Host} from '../composition/host.ts'
 
 const limits = {calls: 32, steps: 64, concurrency: 2, timeout: 30000}
 const grants = ['openrouter-haiku', 'higgsfield.mcp']
-const source = (instructions: string, implementation = 'model') => packageBundle(buildComposition([{path: 'main.md', content: `---
+const source = (instructions: string, implementation = 'model', welcome = false) => packageBundle(buildComposition([{path: 'main.md', content: `---
 name: main
 description: Keep the conversation and use explicitly granted tools.
 ${implementation === 'model' ? 'model: {select: {operation: generation}}' : 'language: javascript'}
@@ -25,7 +25,8 @@ port: {input: true, output: true, limits: {messages: 64, bytes: 65536, pending: 
 tools: [load_tool]
 ---
 ${instructions}`}], 'main'), {name: 'test/source-update', version: '1'},
-{assistant: {title: 'Assistant', description: 'Retained conversation.', entry: 'main'}})
+{assistant: {title: 'Assistant', description: 'Retained conversation.', entry: 'main',
+  ...(welcome ? {welcome: {text: 'What would you like to work on?', suggestions: ['Help me plan my day']}} : {})}})
 
 for (const instructions of ['Offer AgentPermissions directly in the feed.', 'Offer AgentPermissions in {{env.place}}.']) {
   test('an explicit model source update refreshes instructions and preserves conversation settings: ' + instructions, async t => {
@@ -61,7 +62,7 @@ for (const instructions of ['Offer AgentPermissions directly in the feed.', 'Off
     const settings = await agents.settings(id)
     await agents.configure(id, settings.version, grants)
     const before = machine.queries.latest(id), history = address(machine.inspect(before).calls)
-    const updated = await machine.prepare(source(instructions), grants)
+    const updated = await machine.prepare(source(instructions, 'model', true), grants)
     selected = await machine.selectInstallation('assistant', selected.version, updated)
     assert.equal(machine.queries.latest(id), before, 'Selecting new defaults does not replace a running instance')
     const stale = agents.reviewContinuation(id, before, updated)
