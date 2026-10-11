@@ -96,6 +96,9 @@ test('retained content readers keep exact documentation when the documented Tool
   assert.deepEqual(restored.bindings.map(targetOf), first.bindings.map(targetOf))
   assert.deepEqual(restored.exports, first.exports)
   assert.throws(() => loadComposition(read, decoded.root, f.catalog, [changed], ['model'], javascript, true, new Map(), captures), /documentation.*unavailable/)
+  const unrelated = importBundle(buildComposition([main({}, 'A separately authored routine.')], 'main'))
+  assert.doesNotThrow(() => loadComposition(ref => unrelated.memory.get(ref), unrelated.root, f.catalog, [changed], permissions,
+    javascript, true, new Map(), captures), 'Another composition constructor cannot select or refuse this documentation')
 })
 async function until(control: Awaited<ReturnType<typeof setup>>['control'], condition: () => boolean) {
   for (let i = 0; i < 100; i++) {

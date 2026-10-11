@@ -166,8 +166,11 @@ export function loadComposition(management: ContextManagement, read: (ref: strin
     // its Target need not occur in the accepted preparation's callable bindings.
     // Reconstruct the original Content root from installed immutable snapshots;
     // matching the whole recorded root never replaces a callable Target or grant.
+    const authored = address(source.routines)
     const contentRoots = new Set([...captures.values()].flatMap(value => isObject(value)
-      && value.implementation === 'routine-v1' && typeof value.content === 'string' ? [value.content] : []))
+      && value.implementation === 'routine-v1' && typeof value.content === 'string' && Array.isArray(value.routines)
+      && value.routines.every(item => isObject(item) && item.source !== undefined)
+      && address(value.routines.map(item => (item as {source: Json}).source)) === authored ? [value.content] : []))
     const rootsFor = (items: typeof documents) => [reference(ref), ...items.map(document => reference(document.root)), ...[...(dynamic?.values.keys() ?? [])].map(reference)]
     const rootFor = (items: typeof documents) => {const roots = rootsFor(items); return roots.length > 1 ? address(roots) : ref}
     if (contentRoots.size && !contentRoots.has(rootFor(documents))) {
