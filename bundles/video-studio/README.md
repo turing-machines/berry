@@ -32,7 +32,12 @@ Provider-specific payloads stay here; generic MCP has no Higgsfield branch.
 
 Collection advances through ordinary Native checkpoints in the asynchronous
 worker. Status failures can continue from the original job; unknown submissions
-and unknown uploads never authorize duplicate effects. A completed download is
+and unknown uploads never authorize duplicate effects. After a lost upload reply,
+the agent can download the original registered provider object through Web and
+compare its complete byte count and SHA-256 with the retained reference. Only an
+exact match allows confirmation of the original media ID; it neither repeats the
+PUT nor invents a receipt for it. An unavailable or different object stays unresolved.
+A completed download is
 retained as Content and follows the existing FFmpeg montage/review path. A scene
 revision keeps the same provider/model, all other scenes and the soundtrack.
 Higgsfield credits are separate from USD accounting. The allowance is a conservative
@@ -143,9 +148,13 @@ beat alignment, lip sync or author-level artistic quality.
 conversation through existing instance State. Call it with no arguments after a
 message containing a JSON document with `operation: restore_project`, `project`
 and `source`. The routine reads that exact message through the frozen
-`get_context` reader, so the model never transcribes large plans or hashes. It validates retained file roles,
-refuses pending generations and overwrite, and performs no inference or media
-work. Code preserves the exact plan, operands, receipts and source provenance. This is solution-level project transfer, not mutation of
+`get_context` reader, so the model never transcribes large plans or hashes. It validates retained file roles
+and exact recovery operands, and refuses overwrite. Retained jobs, original
+uploads, unsubmitted prepared requests and unresolved image intents can be
+restored without starting them or clearing uncertainty. A retained upload
+observation is checked against the actual original and downloaded file metadata.
+Restoration itself performs no inference or media generation. Code preserves the
+exact plan, operands, receipts and source provenance. This is solution-level project transfer, not mutation of
 an old accepted conversation or reconciliation of its Usage.
 
 ## Installation and preparation
