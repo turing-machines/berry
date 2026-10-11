@@ -68,9 +68,9 @@ export async function configureReferenceMachine(session: DesktopSession, input: 
   for (const [id, extra] of [
     ['files', {}], ...(!input.retainedMediaRoot ? [['gemini-media', {configuration: {secret: 'evaluation-media'}}] as const] : []),
     ['ffmpeg', {dependencies: {computer: 'computer'}, configuration: {ffmpeg: input.ffmpeg, ffprobe: input.ffprobe}}],
-  ] as const) await api.resource('components', signal, {id, version: 0, selection: {
+  ] as const) await api.resource('components', signal, {id, version: components.selections.find(item => item.id === id)?.version ?? 0, selection: {
     package: id, revision: components.packages.find(item => item.id === id)!.revision, enabled: true, ...extra}})
-  if (input.higgsfield) await api.resource('components', signal, {id: 'higgsfield', version: 0, selection: {
+  if (input.higgsfield) await api.resource('components', signal, {id: 'higgsfield', version: components.selections.find(item => item.id === 'higgsfield')?.version ?? 0, selection: {
     package: 'higgsfield', revision: components.packages.find(item => item.id === 'higgsfield')!.revision, enabled: true,
     configuration: {authorization: 'evaluation-higgsfield', authentication: 'cli',
       tools: ['balance', 'models_explore', 'generate_video', 'job_status', 'media_upload', 'media_confirm']}}})
