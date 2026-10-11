@@ -69,7 +69,7 @@ test('ten independent views share work, keep separate drafts and navigate during
     openingRequests.push(`${init?.method ?? 'GET'} ${new URL(String(input)).pathname}`)
     return fetch(input, init)
   }, 'poll')
-  await assert.rejects(openDestination(openingApi, {...target, machineId: 'different'}, signal), /another machine/)
+  await assert.rejects(openDestination(openingApi, {...target, machineId: 'different'}, AbortSignal.timeout(20000)), /another machine/)
   assert.deepEqual(openingRequests, ['GET /machine'], 'A different machine destination cannot submit work')
   replaced = true
   await first.connect()

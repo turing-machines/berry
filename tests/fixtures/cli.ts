@@ -26,9 +26,17 @@ export async function cli(args: string[], env: NodeJS.ProcessEnv = {}, success =
   let output = '', errors = ''
   child.stdout.on('data', chunk => { output += chunk })
   child.stderr.on('data', chunk => { errors += chunk })
-  const timer = setTimeout(() => child.kill('SIGKILL'), 20000)
+  // This bounds the entire child, including module loading under host backoff;
+  // command-specific deadlines still belong to the CLI and machine owners.
+  let timedOut = false
+  const timer = setTimeout(() => {timedOut = true; child.kill('SIGKILL')}, 120000)
   try {
-    const code = await new Promise<number | null>((resolve, reject) => {child.once('error', reject); child.once('exit', resolve)})
+    const {code, signal} = await new Promise<{code: number | null; signal: NodeJS.Signals | null}>((resolve, reject) => {
+      child.once('error', reject)
+      child.once('close', (code, signal) => resolve({code, signal}))
+    })
+    assert.equal(timedOut, false, `CLI ${args[0]} exceeded its 120-second fixture deadline\n${errors}${output}`)
+    assert.equal(signal, null, `CLI ${args[0]} terminated with ${signal}\n${errors}${output}`)
     if (!success) { assert.notEqual(code, 0); return errors }
     assert.equal(code, 0, errors + output)
     return JSON.parse(output)
