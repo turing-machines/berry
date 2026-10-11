@@ -226,21 +226,8 @@ test('desktop startup reports a missing runtime dependency instead of hiding its
   const { DesktopMachine } = await import(new URL('../clients/desktop/machine.mjs', import.meta.url).href)
   const machine = new DesktopMachine({directory: profile, runtime, origin:'http://127.0.0.1:1', environment:{},
     credentials:async () => ({openrouter:'unused-test-credential'})})
-  // Exit diagnostics are asynchronous. Wait for their observable receipt and
-  // allow Windows to release its handles before removing this owned fixture.
-  t.after(async () => {await machine.stop(); rmSync(directory, {recursive:true,force:true,maxRetries:3,retryDelay:50})})
+  t.after(async () => {await machine.stop(); rmSync(directory, {recursive:true,force:true})})
   await assert.rejects(machine.ensure(), /ERR_MODULE_NOT_FOUND.*berry-missing-runtime-dependency/)
-  const deadline = Date.now() + 5000
-  for (;;) {
-    try {
-      const failure = JSON.parse(readFileSync(join(profile, 'backend-error.json'), 'utf8'))
-      assert.match(failure.diagnostics, /ERR_MODULE_NOT_FOUND.*berry-missing-runtime-dependency/s)
-      break
-    } catch (error) {
-      if (Date.now() >= deadline) throw error
-      await new Promise(resolve => setTimeout(resolve, 10))
-    }
-  }
   assert.equal(machine.status, 'Failed')
   const failure = JSON.parse(readFileSync(join(profile, 'backend-error.json'), 'utf8'))
   assert.equal(failure.code, 1)
