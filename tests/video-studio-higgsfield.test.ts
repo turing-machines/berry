@@ -16,7 +16,7 @@ import type {Binding} from '../machine/control/step.ts'
 // Runs the shipped worker, its authored provider module and Native's actual
 // captured load_tool interfaces. Only external services and media encoding are
 // controlled here; real transport/media qualification is a separate journey.
-for (const scenario of ['text', 'image', 'invalid-parameter', 'missing-upload', 'unknown-upload', 'unknown-submit', 'failed-job', 'collect-failure', 'credit-cap'] as const)
+for (const scenario of ['text', 'image', 'seedance', 'invalid-bool', 'invalid-parameter', 'missing-upload', 'unknown-upload', 'unknown-submit', 'failed-job', 'collect-failure', 'credit-cap'] as const)
 test(`Higgsfield film uses captured resources and original jobs: ${scenario}`, {timeout: 60000}, async t => {
   const names = ['main.md', 'higgsfield_clip.md', 'higgsfield_preflight.md', 'higgsfield.mjs', 'revise_shot.md']
   const sources = await Promise.all(names.map(async path => ({path, content: await readFile(new URL('../bundles/video-studio/' + path, import.meta.url), 'utf8')})))
@@ -41,7 +41,10 @@ export default async (input, tools) => {
   const calls: string[] = [], requests: any[] = [], renders: any[] = []
   const jobs = new Map<string, number>()
   let statusFailure = scenario === 'collect-failure'
-  const model = {id: 'kling3_0', output_type: 'video', parameters: [
+  const seedance = scenario === 'seedance' || scenario === 'invalid-bool'
+  const model = {id: seedance ? 'seedance_2_5' : 'kling3_0', output_type: 'video', parameters: seedance ? [
+    {name: 'duration', type: 'number', min: 4, max: 30}, {name: 'mode', type: 'string', options: ['t2v', 'omni_reference']},
+    {name: 'generate_audio', type: 'bool'}, {name: 'draft', type: 'bool'}] : [
     {name: 'duration', type: 'number', min: 3, max: 15}, {name: 'mode', type: 'string', options: ['std', 'pro']},
     {name: 'sound', type: 'string', options: ['on', 'off']}],
   aspect_ratios: ['16:9'], medias: [{type: 'image', roles: ['start_image']}]}
@@ -66,6 +69,7 @@ export default async (input, tools) => {
         assert.equal(args.media_id, 'uploaded-reference'); output = {results: [{media_id: args.media_id, status: 'uploaded'}]}
       } else if (input.tool === 'generate_video') {
         assert.equal(args.params.model, model.id); assert.equal(args.params.use_unlim, false)
+        if (seedance) {assert.equal(args.params.generate_audio, false); assert.equal(args.params.draft, false)}
         if (images) assert.deepEqual(args.params.medias, [{value: 'uploaded-reference', role: 'start_image'}])
         if (args.params.get_cost) output = {cost: {credits: 2, credits_exact: 2}}
         else {
@@ -109,13 +113,14 @@ export default async (input, tools) => {
     shots: [{seconds: 2, image: 'Wide city', motion: 'Slow pan', caption: 'Начало'}, {seconds: 6, image: 'Close motif', motion: 'Slow approach', caption: 'Свет'}]}
   const id = await machine.start('witness', {brief: 'Сделай 8-секундный фильм', durationSeconds: 8, plan,
     visualMode: images ? 'image_to_video' : 'text_to_video',
-    videoProvider: {kind: 'higgsfield', connection: 'studio-higgsfield.mcp', model: 'kling3_0', maxCredits: scenario === 'credit-cap' ? 3 : 20,
-      parameters: {mode: 'pro', sound: scenario === 'invalid-parameter' ? true : 'off'}}}, machine.targets.map(target => target.id),
+    videoProvider: {kind: 'higgsfield', connection: 'studio-higgsfield.mcp', model: model.id, maxCredits: scenario === 'credit-cap' ? 3 : 20,
+      parameters: seedance ? {mode: 't2v', generate_audio: scenario === 'invalid-bool' ? 'false' : false, draft: false}
+        : {mode: 'pro', sound: scenario === 'invalid-parameter' ? true : 'off'}}}, machine.targets.map(target => target.id),
   {calls: 600, steps: 1800, concurrency: 3, deadline: Date.now() + 45000})
   const outcome = await machine.run(id)
   assert.equal(outcome.status, 'completed', JSON.stringify(outcome))
   const value = outcome.content as any
-  if (scenario === 'invalid-parameter' || scenario === 'missing-upload') {
+  if (scenario === 'invalid-parameter' || scenario === 'invalid-bool' || scenario === 'missing-upload') {
     assert.ok(value.error); assert.equal(value.first, null); assert.equal(value.held, null)
     assert.equal(calls.filter(name => name === 'video.music' || name === 'generate_image' || name === 'provider:generate_video').length, 0)
   } else if (scenario === 'unknown-upload') {
@@ -143,7 +148,7 @@ export default async (input, tools) => {
     assert.ok(result, JSON.stringify(value)); assert.equal(result.seconds, 8)
     assert.deepEqual(result.project.plan, plan)
     assert.equal(requests.length, scenario === 'collect-failure' ? 2 : 3)
-    assert.deepEqual(requests.slice(0, 2).map(input => input.params.duration), [3, 6])
+    assert.deepEqual(requests.slice(0, 2).map(input => input.params.duration), [seedance ? 4 : 3, 6])
     assert.equal(calls.filter(name => name === 'video.music').length, 1)
     assert.deepEqual(renders[0].shots.map((shot: any) => shot.seconds), [2, 6])
     if (value.revised) {

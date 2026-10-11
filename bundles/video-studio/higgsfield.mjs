@@ -57,9 +57,12 @@ function selectedRequest(profile, model, seconds, reference) {
   if (!parameters || typeof parameters !== 'object' || Array.isArray(parameters)) throw new Error('Video model parameters must be an object');
   for (const [name, value] of Object.entries(parameters)) {
     const parameter = model.parameters.find(item => item.name === name);
+    // The provider's model catalog spells Boolean parameters "bool"; its MCP
+    // request still carries JSON booleans. Keep this vocabulary in the agent.
+    const type = parameter?.type === 'bool' ? 'boolean' : parameter?.type;
     if (!parameter || ['model', 'prompt', 'duration', 'count', 'aspect_ratio', 'medias', 'get_cost', 'use_unlim', 'folder_id'].includes(name)
-      || !['number', 'integer', 'string', 'boolean'].includes(parameter.type)
-      || (parameter.type === 'integer' ? !Number.isSafeInteger(value) : typeof value !== parameter.type)
+      || !['number', 'integer', 'string', 'boolean'].includes(type)
+      || (type === 'integer' ? !Number.isSafeInteger(value) : typeof value !== type)
       || parameter.options && !parameter.options.includes(value)
       || parameter.min !== undefined && !(typeof value === 'number' && value >= parameter.min)
       || parameter.max !== undefined && !(typeof value === 'number' && value <= parameter.max))
