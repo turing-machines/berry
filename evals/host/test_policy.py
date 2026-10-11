@@ -194,8 +194,16 @@ class PolicyUpdateTests(unittest.TestCase):
                 receipt.write_text(json.dumps({'stopped': True}))
             with patch.object(client.subprocess, 'run') as state, patch.object(client.time, 'sleep', side_effect=finish) as wait:
                 state.return_value.returncode = 0
-                client.wait_for_policy({'windowsDirectory': directory})
+                client.wait_for_policy({'windowsDirectory': directory, 'bin': str(Path(__file__).parent)})
                 wait.assert_called_once_with(1)
+
+    def test_checkout_changes_do_not_require_a_different_installed_host(self):
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory)/'host.json').write_text(json.dumps({'implementation': 'installed-owner'}))
+            with patch.object(client, 'implementation', return_value='installed-owner') as identity, patch.object(client.time, 'sleep') as wait:
+                client.wait_for_policy({'windowsDirectory': directory, 'bin': '/installed-owner'})
+                identity.assert_called_once_with('/installed-owner')
+                wait.assert_not_called()
 
     def test_same_policy_revision_does_not_claim_new_executable_code(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -207,13 +215,13 @@ class PolicyUpdateTests(unittest.TestCase):
                 receipt.write_text(json.dumps({'stopped': True}))
             with patch.object(client.subprocess, 'run') as state, patch.object(client.time, 'sleep', side_effect=retire) as wait:
                 state.return_value.returncode = 0
-                client.wait_for_policy({'windowsDirectory': directory})
+                client.wait_for_policy({'windowsDirectory': directory, 'bin': str(Path(__file__).parent)})
                 wait.assert_called_once_with(1)
 
     def test_missing_stopped_current_and_dead_hosts_do_not_block_startup(self):
         import json
         with tempfile.TemporaryDirectory() as directory:
-            config = {'windowsDirectory': directory}; receipt = Path(directory)/'host.json'
+            config = {'windowsDirectory': directory, 'bin': str(Path(__file__).parent)}; receipt = Path(directory)/'host.json'
             with patch.object(client.time, 'sleep') as wait, patch.object(client.subprocess, 'run') as state:
                 state.return_value.returncode = 3
                 client.wait_for_policy(config)
@@ -229,7 +237,7 @@ class PolicyUpdateTests(unittest.TestCase):
             def ready(_): receipt.write_text(json.dumps({'implementation': implementation(), 'decision': {'policyRevision': POLICY_REVISION}}))
             with patch.object(client.subprocess, 'run') as state, patch.object(client.time, 'sleep', side_effect=ready) as wait:
                 state.return_value.returncode = 0
-                client.wait_for_policy({'windowsDirectory': directory})
+                client.wait_for_policy({'windowsDirectory': directory, 'bin': str(Path(__file__).parent)})
                 wait.assert_called_once_with(1)
 
 

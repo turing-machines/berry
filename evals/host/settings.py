@@ -51,9 +51,10 @@ def load(path=PATH):
 LIMITS, IDENTITY = load()
 
 
-def implementation():
+def implementation(directory=None):
     """Identity of executable host inputs, independent of hot numeric settings."""
+    directory = Path(directory) if directory is not None else Path(__file__).parent
     digest = hashlib.sha256()
     for name in ('settings.py', 'policy.py', 'supervisor.py', 'client.py', 'journal.py', 'cleanup.py', 'fence.py', 'npm-shell', 'docker'):
-        digest.update(name.encode() + b'\0' + Path(__file__).with_name(name).read_bytes() + b'\0')
+        digest.update(name.encode() + b'\0' + (directory / name).read_bytes() + b'\0')
     return digest.hexdigest()

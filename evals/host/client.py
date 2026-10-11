@@ -30,8 +30,8 @@ def wait_for_policy(config):
     receipt = Path(config['windowsDirectory']) / 'host.json'
     deadline = time.monotonic() + LIMITS['lifecycle']['queueSeconds']
     announced = False
-    expected = implementation()
     while True:
+        expected = implementation(config['bin'])
         try:
             host = json.loads(receipt.read_text())
         except FileNotFoundError:
