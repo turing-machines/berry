@@ -14,6 +14,8 @@ import {CloudGeminiLiveResource, cloudSessionDescriptor} from '../components/gem
 import type {HostChannel} from '../server/channel.ts'
 import type {ComponentState, ComponentContent} from '../components/contracts.ts'
 import {hasKeys, isObject} from '../utils/object.ts'
+import {errorDiagnostic} from '../utils/error.ts'
+import {transportError} from '../adapters/models/transport.ts'
 import type {Machine} from '../machine/machine.ts'
 import type {Secrets} from '../machine/secrets.ts'
 import type {ComponentManager} from '../machine/components.ts'
@@ -202,6 +204,7 @@ export class CloudAccount implements HostChannel, ModelProvider {
   #busy = false
   #phase = 'saved'
   #message = 'Refresh to verify the saved connection with Cloud.'
+  #connectionFailure: Json = null
   #feedback: 'info' | 'success' | 'error' = 'info'
   #quotas: Json = []
   #verifiedAt: string | null = null
@@ -403,8 +406,13 @@ export class CloudAccount implements HostChannel, ModelProvider {
     let response: Response
     try {response = await fetch(this.#origin + path, {method, redirect: 'error', signal: AbortSignal.any([this.#stop.signal, AbortSignal.timeout(15000)]),
       headers: {origin: this.#origin, authorization: `Bearer ${session}`, ...(input === undefined ? {} : {'content-type': 'application/json'})}, ...(input === undefined ? {} : {body: JSON.stringify(input)})})}
-    catch {throw new CloudFailure(0)}
+    catch (error) {
+      this.#connectionFailure = {at: this.#host.clock.now(), path: path.split('?')[0]!, method, stage: 'transport', status: null,
+        cause: errorDiagnostic(transportError(error)) as unknown as Json}
+      throw new CloudFailure(0)
+    }
     if (!response.ok) {
+      this.#connectionFailure = {at: this.#host.clock.now(), path: path.split('?')[0]!, method, stage: 'response', status: response.status}
       let detail: string | undefined
       if (path.startsWith('/api/mailboxes') || path.startsWith('/api/hosted-machines') || path === '/api/hosting') {
         try {
@@ -416,7 +424,11 @@ export class CloudAccount implements HostChannel, ModelProvider {
       } else await response.body?.cancel()
       throw new CloudFailure(response.status, detail, authority)
     }
-    return responseBody(response, path.startsWith('/api/mailboxes') ? 524288 : 262144)
+    try {return await responseBody(response, path.startsWith('/api/mailboxes') ? 524288 : 262144)}
+    catch (error) {
+      this.#connectionFailure = {at: this.#host.clock.now(), path: path.split('?')[0]!, method, stage: 'body', status: response.status}
+      throw error
+    }
   }
 
   async #machineAccess(input: Record<string, Json>, signal: AbortSignal): Promise<Json> {
@@ -908,6 +920,7 @@ export class CloudAccount implements HostChannel, ModelProvider {
       ...(this.#hosted ? {hosted: this.#hosted} : {}),
       ...(server ? {server} : {}),
       phase, message, feedback: this.#feedback, busy: this.#busy, email: identity.email, accountId: identity.accountId, enrollmentId: identity.enrollmentId,
+      connectionFailure: this.#connectionFailure,
       access: this.#access && this.#access.until > this.#host.clock.now() ? {until: this.#access.until} : null,
       expiresAt: credential?.expiresAt ?? null, revision: credential?.revision ?? null, verifiedAt: this.#verifiedAt,
       models: {observedAt: models.observedAt, available: models.active.length, applied: this.#models?.active.length ?? 0,

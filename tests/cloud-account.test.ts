@@ -862,6 +862,22 @@ test('temporary Cloud loss preserves only the original verified lease and recove
   assert.equal((await f.send({action: 'session'})).access, null, 'Confirmed revocation still takes effect immediately')
 })
 
+test('account refusal retains bounded route and status diagnostics without credential material or another request', async t => {
+  const f = await fixture(t)
+  await f.login()
+  f.state.unavailable = '/api/auth/get-session'
+  const checks = f.state.sessionChecks
+  await f.send({action: 'session'})
+  const view = await f.channel().read(signal()) as Record<string, Json>
+  const failure = view.connectionFailure as Record<string, Json>
+  assert.equal(failure.path, '/api/auth/get-session')
+  assert.equal(failure.method, 'GET'); assert.equal(failure.stage, 'response'); assert.equal(failure.status, 503)
+  assert.equal(f.state.sessionChecks, checks + 1)
+  assert.equal(typeof failure.at, 'number')
+  assert.ok(!JSON.stringify(failure).includes(f.state.active))
+  assert.ok(!JSON.stringify(failure).includes('disableRefresh'))
+})
+
 test('account details and resume checks cannot turn temporary transport loss into logout', async t => {
   const f = await fixture(t), original = await f.login()
   let now = Date.now()

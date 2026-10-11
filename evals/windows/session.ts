@@ -279,6 +279,11 @@ export class DesktopSession {
         {bytes: this.evidence.remainingBytes, values: 200000}), 'application/json'))
       await capture('machine', async () => this.evidence.json('machine', await this.api.info(AbortSignal.timeout(5000))))
       await capture('instances', async () => this.evidence.json('instances', await this.api.instances(AbortSignal.timeout(5000))))
+      await capture('account', async () => {
+        const account = await this.api.resource('account', AbortSignal.timeout(5000)) as Record<string, unknown>
+        await this.evidence.json('account', Object.fromEntries(['phase', 'busy', 'access', 'feedback', 'message', 'origin',
+          'machineId', 'accountId', 'enrollmentId', 'revision', 'connectionFailure'].map(key => [key, account[key] ?? null])))
+      })
     }
     for (const [index, page] of (this.#application?.windows() ?? []).entries()) {
       await capture('page', async () => this.evidence.text(`pages/${index}/text`, await page.locator('body').innerText({timeout: 5000})))
