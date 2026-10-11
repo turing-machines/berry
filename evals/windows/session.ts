@@ -17,6 +17,19 @@ import {History} from '../../machine/history/history.ts'
 import {State} from '../../machine/history/state.ts'
 import {FileStore} from '../../adapters/stores/file.ts'
 
+export async function desktopScreenshot(page: Pick<Page, 'screenshot' | 'isClosed'>, signal: AbortSignal, deadline: number,
+  retry: (error: Error) => void): Promise<Buffer> {
+  try {return await page.screenshot({timeout: 5000})}
+  catch (error) {
+    signal.throwIfAborted()
+    if (!(error instanceof Error) || error.name !== 'TimeoutError' || page.isClosed() || deadline <= Date.now()) throw error
+    // An inert observation may retry once; preserve its first failure and the
+    // original deadline. Never focus the window or repeat a journey operation.
+    retry(error)
+    return page.screenshot({timeout: Math.max(1, Math.min(20000, deadline - Date.now()))})
+  }
+}
+
 export type DesktopConfiguration = {
   runtime: DesktopRuntime; directory: string; source: string; dependencies: string; deadline: number;
   environment: Record<string, string>; evidenceBytes: number
@@ -291,7 +304,11 @@ export class DesktopSession {
     for (const [index, page] of (this.#application?.windows() ?? []).entries()) {
       await capture('page', async () => this.evidence.text(`pages/${index}/text`, await page.locator('body').innerText({timeout: 5000})))
       // Native guest capture cannot run while hidden; do not alter focus to capture it.
-      await capture('screenshot', async () => this.evidence.save(`pages/${index}/screenshot.png`, await page.screenshot({timeout: 5000}), 'image/png'))
+      await capture('screenshot', async () => {
+        const bytes = await desktopScreenshot(page, this.signal, this.deadline,
+          error => this.#diagnose({type: 'screenshot-retry', at: Date.now(), page: index, error: this.#redactor.error(error)}))
+        await this.evidence.save(`pages/${index}/screenshot.png`, bytes, 'image/png')
+      })
     }
     await this.evidence.json('diagnostics', this.#diagnostics)
     if (this.#overflow) await this.evidence.gap('Desktop diagnostic allowance exceeded')

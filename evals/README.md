@@ -1460,6 +1460,9 @@ bounded twenty-second cleanup allowance. If History export is absent, even from
 a sealed evidence index, the collector retains the original SQLite files as
 private diagnostic evidence. They do not replace the missing export or turn a
 failed trial into a pass.
+An uncancelled screenshot observation may retry once after a timeout, within the
+original deadline. The diagnostic journal retains the first failure; retry never
+focuses the window or repeats a journey operation.
 No extra guest browser connection dismisses dialogs or supplies focus behavior.
 Native hidden/minimized capture keeps its existing unsupported boundary.
 Credentials never appear in command arguments; transient private configuration

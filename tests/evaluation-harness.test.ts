@@ -12,6 +12,7 @@ import {buildComposition} from '../native/build.ts'
 import {lease} from '../evals/lease.ts'
 import {isolation} from '../evals/isolation.ts'
 import {collectDesktopEvidence, retainUnsealedState} from '../evals/drivers/desktop.ts'
+import {desktopScreenshot} from '../evals/windows/session.ts'
 import {authorSource} from '../scripts/fixtures/web-authoring.ts'
 import {parseSource} from '../native/parse.ts'
 import {parseTemplate} from '../utils/template.ts'
@@ -133,6 +134,31 @@ test('sealed desktop diagnostics preserve durable state when the original Histor
   assert.ok(reader.index.gaps.includes('Desktop: history.bundle: original export timed out'))
   assert.ok(!reader.index.entries.some(entry => entry.name === 'desktop/history.bundle'))
   assert.deepEqual(await readFile(join(session, 'profile', 'machine', 'machine.sqlite')), original)
+})
+
+test('desktop screenshot timeout retries only the observation and retains the original failure', async () => {
+  const original = Object.assign(new Error('The original capture timed out'), {name: 'TimeoutError'})
+  const observed: Error[] = [], allowances: number[] = [], pixels = Buffer.from('captured original page')
+  let attempts = 0
+  const page = {isClosed: () => false, screenshot: async (options?: {timeout?: number}) => {
+    allowances.push(options!.timeout!)
+    if (++attempts === 1) throw original
+    return pixels
+  }}
+  assert.deepEqual(await desktopScreenshot(page, new AbortController().signal, Date.now() + 10000, e => observed.push(e)), pixels)
+  assert.deepEqual(observed, [original]); assert.equal(attempts, 2)
+  assert.ok(allowances[1]! > 0 && allowances[1]! <= 10000)
+  for (const condition of ['cancelled', 'closed', 'expired', 'other-error', 'second-timeout']) {
+    const cancellation = new AbortController(); let calls = 0, retries = 0
+    const failure = condition === 'other-error' ? new Error('Protocol closed') : original
+    const subject = {isClosed: () => condition === 'closed', screenshot: async () => {
+      calls++; if (condition === 'cancelled') cancellation.abort(failure)
+      throw failure
+    }}
+    await assert.rejects(desktopScreenshot(subject, cancellation.signal, Date.now() + (condition === 'expired' ? -1 : 10000), () => retries++), e => e === failure)
+    assert.equal(calls, condition === 'second-timeout' ? 2 : 1)
+    assert.equal(retries, condition === 'second-timeout' ? 1 : 0)
+  }
 })
 
 test('trial failures preserve evidence and cannot become successful grades', async () => {
