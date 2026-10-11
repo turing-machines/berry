@@ -151,13 +151,17 @@ export class DesktopMachine {
     })
     // Keep a bounded host failure after the process and its HTTP endpoint are
     // gone. This is diagnostic evidence, never another machine state owner.
+    let diagnosticWrite = Promise.resolve()
     child.once('exit', (code, signal) => {
       if (code === 0 && signal === null) return
-      void writeFile(join(options.directory, 'backend-error.json'), JSON.stringify({at: Date.now(), code, signal,
+      diagnosticWrite = writeFile(join(options.directory, 'backend-error.json'), JSON.stringify({at: Date.now(), code, signal,
         diagnostics: redact(diagnostics)}), {mode: 0o600}).catch(() => {})
     })
     this.#exited = new Promise(resolve => {
-      const exited = () => {
+      const exited = async () => {
+        // A stopped owner must not leave a profile write racing Reset, deletion
+        // or the next owner. The exit listener above starts this bounded write.
+        await diagnosticWrite
         if (this.#child === child) {
           this.#child = undefined; this.#connection = undefined
           if (!this.#stopping && (child.exitCode !== 0 || child.signalCode)) this.#failure ??= 'Local machine process stopped unexpectedly'
