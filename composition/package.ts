@@ -84,7 +84,7 @@ function skillLibrary(files: ReadonlyMap<string, Uint8Array>, skills: readonly S
 // installation are deliberately separate and owned by the existing machine API.
 export async function decodePackage(input: Uint8Array, options: PackageInput, signal: AbortSignal): Promise<Uint8Array> {
   signal.throwIfAborted()
-  const bytes = input.slice()
+  const bytes = new Uint8Array(input)
   verifyPackageBytes(bytes, options.integrity)
   if (options.package !== undefined) readPackageMetadata(options.package)
   if (options.format === 'bundle') {

@@ -99,6 +99,20 @@ test('streaming preserves canonical UTF-8 bytes and stops traversing when its bu
   assert.equal(memory.reads, 0, 'A rejected frame must not traverse content')
 })
 
+test('incremental bundle admission owns incomplete Buffer fragments after each write', () => {
+  const memory = new Memory(), value = {text: 'Retained 🫐 evidence'}, root = memory.put(value)
+  const bundle = exportBundle(memory, root), reader = new BundleReader(), received: Json[] = []
+  const transport = Buffer.alloc(7)
+  for (let offset = 0; offset < bundle.length; offset += transport.length) {
+    const chunk = bundle.subarray(offset, offset + transport.length)
+    transport.set(chunk)
+    received.push(...reader.write(transport.subarray(0, chunk.length)).map(item => item.value))
+    transport.fill(0)
+  }
+  assert.equal(reader.finish(), root)
+  assert.deepEqual(received, [value])
+})
+
 test('incremental bundle admission preserves byte boundaries and refuses invalid closure or trailing data', () => {
   const memory = new Memory()
   const leaf = memory.put({text: 'Quoted \\\" brackets ]}, and emoji 🫐', data: [true, false, null, 1.25]})

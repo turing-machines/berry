@@ -40,6 +40,15 @@ const library = (version: string) => packageBundle(buildComposition([code('echo'
 const app = (version: string) => packageBundle(buildComposition([code('main', 'export default async function(input, tools) {return tools.echo(input)}', ['echo'])],
   'main', [], [], [{name: 'echo', bundle: library(version), export: 'echo'}]), {name: 'example/app', version})
 const pluginManifest = { $schema: 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json', name: 'sample', version: '1.0.0' }
+
+test('decoded package bytes cannot be replaced through the caller Buffer after validation', async () => {
+  const original = app('1.0.0'), supplied = Buffer.from(original)
+  const pending = decodePackage(supplied, {format: 'bundle'}, signal())
+  supplied.fill(0)
+  const decoded = await pending
+  assert.deepEqual(Buffer.from(decoded), Buffer.from(original))
+  assert.doesNotThrow(() => importBundle(decoded))
+})
 const skill = (name = 'sample') => `---\nname: ${name}\ndescription: Analyze a document.\nallowed-tools: Bash(secret)\n---\nRead references/guide.txt. Keep {{env.secret}}, {{unresolved}}, [[unresolved]] and $HOME literal.\n`
 
 // Small standards-based ZIP writer for malformed-input witnesses; production

@@ -179,7 +179,7 @@ export class History {
   }
 
   async admit(bytes: Uint8Array): Promise<string> {
-    const snapshot = bytes.slice()
+    const snapshot = new Uint8Array(bytes)
     return this.transaction(transaction => transaction.admit(snapshot))
   }
 

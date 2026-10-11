@@ -183,6 +183,6 @@ export class BundleReader {
   }
 
   #append(bytes: Uint8Array): void {
-    if (bytes.length) {this.#parts.push(bytes.slice()); this.#length += bytes.length}
+    if (bytes.length) {this.#parts.push(new Uint8Array(bytes)); this.#length += bytes.length}
   }
 }

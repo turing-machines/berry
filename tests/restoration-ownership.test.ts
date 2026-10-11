@@ -3,6 +3,22 @@ import assert from 'node:assert/strict'
 import {History} from '../machine/history/history.ts'
 import {MemoryStore} from '../adapters/stores/memory.ts'
 import {compose} from '../composition/compose.ts'
+import {Memory} from '../machine/memory/memory.ts'
+import {exportBundle} from '../machine/memory/bundle.ts'
+
+test('queued content admission retains the supplied Buffer before its caller reuses it', async () => {
+  const memory = new Memory(), original = memory.put({text: 'original'}), replacement = memory.put({text: 'replaced'})
+  const supplied = Buffer.from(exportBundle(memory, original)), changed = exportBundle(memory, replacement)
+  assert.equal(supplied.length, changed.length)
+  const history = await History.open(new MemoryStore(), () => 'content-owner')
+  try {
+    const admission = history.admit(supplied)
+    supplied.set(changed)
+    assert.equal(await admission, original)
+    assert.deepEqual(await history.value(original), {text: 'original'})
+    assert.equal(history.has(replacement), false)
+  } finally {await history.close()}
+})
 
 async function snapshot(id: string): Promise<Uint8Array> {
   const history = await History.open(new MemoryStore(), () => id)

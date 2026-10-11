@@ -313,7 +313,7 @@ function bindAssembly(bytes: Uint8Array, { memory, data }: ReturnType<typeof rea
   const entry = data.entry === null || selected ? undefined : configured.get(data.entry)?.target
   if (data.entry !== null && !selected && entry?.kind !== 'step') throw new Error('Assembly entry must name an installation or configured step')
   if (data.startup && entry) validateInput(entry.definition, undefined)
-  return Object.freeze({ bundle: bytes.slice(), catalog, usage,
+  return Object.freeze({ bundle: new Uint8Array(bytes), catalog, usage,
     load, grants, bindings: Object.freeze(configured.implementations),
     installations: data.packages.flatMap(item => item.content ? [{id: item.id, bundle: exportBundle(memory, item.content.$ref)}] : []),
     ...(selected ? {entrySelection: selected} : {}),
