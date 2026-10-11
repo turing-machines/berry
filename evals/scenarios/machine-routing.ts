@@ -23,6 +23,7 @@ import type {Machine} from '../../machine/machine.ts'
 import type {Binding} from '../../machine/control/step.ts'
 import type {Json} from '../../machine/memory/value.ts'
 import type {BoundComposition} from '../../machine/installations.ts'
+import {assertSemanticDelivery} from '../fixtures/semantic-delivery.ts'
 
 // The assistant body, semantic selector and transport policy are shipped code.
 // Only its offered tools/model are narrowed for this matrix. Recipient programs
@@ -121,7 +122,9 @@ export default scenario({id: 'machine-routing', version: '2', boundary: 'api', m
               if (expected !== 'clarify') {
                 const call = deliveries[0]!, args = await machine!.value(call.args!) as {input?: Json; content?: Json}
                 assert.equal(call.target!.definition.name, expected === 'start' ? 'start_execution' : 'send_message')
-                assert.equal(args[expected === 'start' ? 'input' : 'content'], content, 'Preserve the original request')
+                const route = added.find(c => c.target?.definition.name === 'route_request' && c.outcome?.status === 'completed')!
+                const handoff = await machine!.value(route.args!) as {message: string}
+                assertSemanticDelivery(args[expected === 'start' ? 'input' : 'content'], handoff.message, content)
               }
               let page = await machine!.read(id, cursor, 128)
               const records = [...page.records]

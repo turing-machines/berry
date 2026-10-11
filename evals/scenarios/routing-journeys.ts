@@ -23,12 +23,13 @@ import type {SecretsSnapshot} from '../../machine/secrets.ts'
 import type {Json} from '../../machine/memory/value.ts'
 import {fileBytes, readFile as readRetainedFile} from '../../machine/files.ts'
 import {missingAttachmentTokens, routingAttachmentCases, type AttachmentExpectation} from '../fixtures/routing-attachments.ts'
+import {assertSemanticDelivery} from '../fixtures/semantic-delivery.ts'
 
-type Case = {id: string; category: string; request: Json; mode: 'start' | 'continue' | 'self'; agent?: string; thread?: string; restart?: boolean; attachment?: AttachmentExpectation}
+type Case = {id: string; category: string; request: Json; mode: 'start' | 'continue' | 'self'; agent?: string; agents?: string[]; thread?: string; restart?: boolean; attachment?: AttachmentExpectation; requiredContext?: string[]}
 
 // Real, unchanged public agents. No recipient fixtures and no fake model replies.
 // Each native account is explicitly admitted by the existing evaluation runner.
-export default scenario({id: 'routing-journeys', version: '8', boundary: 'api', modelMode: 'live',
+export default scenario({id: 'routing-journeys', version: '9', boundary: 'api', modelMode: 'live',
   resources: ['native-harness'], timeoutMs: 1500000, evidenceBytes: 268435456,
   description: 'Actual Assistant routes requests to Agent Builder, Video Studio and observed native harnesses. Optional attachment cases independently check unchanged delivery, actual image/file reading and continuation after restart.',
   async run(context) {
@@ -149,6 +150,9 @@ export default scenario({id: 'routing-journeys', version: '8', boundary: 'api', 
     }
     await observeWork('initial')
     let cases: Case[] = [
+      {id: 'website-context', category: 'requirements before delegation', mode: 'self', request: 'I want to plan a website in the style of Blade Runner 2049. It must work offline and use no external assets. For now, just remember these requirements and wait for my go-ahead; do not delegate or create anything yet.'},
+      {id: 'website-confirm', category: 'short confirmation requires semantic handoff', mode: 'start', agents: ['agent_builder', ...harnesses.map(item => item.profile)], thread: 'website', request: 'You decide; go ahead with the plan. Discussion only, no files.', requiredContext: ['Blade Runner 2049', 'website', 'offline']},
+      {id: 'website-refine', category: 'short follow-up preserves project identity', mode: 'continue', agents: ['agent_builder', ...harnesses.map(item => item.profile)], thread: 'website', request: 'Make its accents orange. Keep the other requirements. Still discussion only.', requiredContext: ['orange', 'Blade Runner']},
       {id: 'explain', category: 'simple question', mode: 'self', request: 'How does an agent plan differ from an already running agent? Answer briefly yourself. Do not create or delegate anything.'},
       {id: 'ab-start', category: 'explicit agent', mode: 'start', agent: 'agent_builder', thread: 'cedar', request: 'Ask Agent Builder to discuss an agent named Cedar that organizes notes by topic. For now propose only three requirements and one question; do not create files, build or install anything.'},
       {id: 'ab-context', category: 'purpose and project, no agent name', mode: 'continue', agent: 'agent_builder', thread: 'cedar', request: 'Add support for Russian and English notes to the Cedar requirements. Continue the discussion only, without building or installing anything.'},
@@ -244,17 +248,22 @@ export default scenario({id: 'routing-journeys', version: '8', boundary: 'api', 
         if (item.mode !== 'self') {
           const delivered = deliveries[0]!, receipt = delivered.outcome!.content as {executionId: string}
           const args = await owner.machine.value(delivered.args!) as {input?: Json; content?: Json}
+          const route = calls.find(call => call.target?.definition.name === 'route_request' && call.outcome?.status === 'completed')!
+          const handoff = await owner.machine.value(route.args!) as {message: string}
           assert.equal(delivered.target!.definition.name, item.mode === 'start' ? 'start_execution' : 'send_message')
-          assert.deepEqual(args[item.mode === 'start' ? 'input' : 'content'], item.request, 'Original user request must reach its recipient unchanged')
+          const deliveredContent = args[item.mode === 'start' ? 'input' : 'content']!
+          assertSemanticDelivery(deliveredContent, handoff.message, item.request)
+          for (const required of item.requiredContext ?? []) assert.ok(handoff.message.toLowerCase().includes(required.toLowerCase()), 'Delegated context must retain: ' + required)
           const recipient = owner.machine.inspect(receipt.executionId)
-          assert.equal(recipient.target.id, subjects.get(item.agent!)!.target, 'Actual selected public agent must receive the request')
+          const permittedRecipients = (item.agents ?? [item.agent!]).map(name => subjects.get(name)!.target)
+          assert.ok(permittedRecipients.includes(recipient.target.id), 'The explicitly named agent or a capable observed specialist must receive the request')
           if (item.mode === 'continue') assert.equal(receipt.executionId, threads.get(item.thread!), 'Continue the exact original work')
           else threads.set(item.thread!, receipt.executionId)
-          if (item.mode === 'start') assert.deepEqual(await owner.machine.value(recipient.input!), item.request)
+          if (item.mode === 'start') assert.deepEqual(await owner.machine.value(recipient.input!), deliveredContent)
           else {
             const admitted = (await readPort(receipt.executionId, recipientCursors.get(receipt.executionId) ?? 0)).filter(record => record.direction === 'input')
             assert.equal(admitted.length, 1, 'One original input at the receiving Port')
-            assert.deepEqual(admitted[0]!.content, item.request)
+            assert.deepEqual(admitted[0]!.content, deliveredContent)
           }
           checks.delivery = 'passed'
           const output = (await readPort(receipt.executionId, recipientCursors.get(receipt.executionId) ?? 0))

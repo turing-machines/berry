@@ -50,34 +50,41 @@ for (const installed of [false, true]) test(`ordinary native router preserves re
     installed ? undefined : {version: 'test', entries: () => [
       {name: 'project_designer', target: peerId, permissions: []}, {name: 'translator', target: translatorId, permissions: []},
     ]})
-  const received: {id: string; value: Json}[] = [], decisions: string[] = [], evidencePages: {incomplete: boolean; candidates: unknown[]}[] = []
+  const received: {id: string; value: Json}[] = [], decisions: string[] = [], evidencePages: {request: Json; original: Json; incomplete: boolean; candidates: unknown[]}[] = []
   let explicitRecipient = '', retryRefusal = false
   const generator: Generation = {definition: {name: 'generate', description: 'Controlled conversation'}, prepare: input => input,
     async execute(args) {
       const input = args as GenerationInput
+      const current = input.messages?.find(message => !message.source)?.content
+      let message = typeof current === 'string' ? current : (current as {parts?: {text?: string}[]} | undefined)?.parts?.find(part => part.text)?.text ?? ''
+      if (message === 'You decide') {
+        assert.ok(input.turns.some(turn => turn.messages?.some(item => item.content === 'A website in the style of Blade Runner 2049; choose the details')))
+        message = 'Create a website in the style of Blade Runner 2049. Choose the details; the user delegated those decisions.'
+      }
+      if (message === 'Make its accents orange') message = 'In the Blade Runner 2049 website, change the accent color to orange. Keep its original cinematic style.'
       if (input.messages?.some(message => message.content === 'Exercise original routing failure')) {
         retryRefusal = true
-        return {isError: false, content: {...answer('Route'), status: 'tool_calls', calls: [{id: 'original-refusal', name: 'route_request', args: {}}]}}
+        return {isError: false, content: {...answer('Route'), status: 'tool_calls', calls: [{id: 'original-refusal', name: 'route_request', args: {message}}]}}
       }
       if (retryRefusal) {
         retryRefusal = false
-        return {isError: false, content: {...answer('Read the original failure'), status: 'tool_calls', calls: [{id: 'repeated-refusal', name: 'route_request', args: {}}]}}
+        return {isError: false, content: {...answer('Read the original failure'), status: 'tool_calls', calls: [{id: 'repeated-refusal', name: 'route_request', args: {message: 'Exercise original routing failure'}}]}}
       }
       return {isError: false, content: input.messages?.some(message => !message.source)
         ? {...answer('Routing'), status: 'tool_calls', calls: [
           ...(input.messages.some(message => message.content === 'Create a food diary') ? [{id: 'invalid-route', name: 'route_request',
-            args: {execution: 'not-supplied-by-user', content: 'MUTATED REQUEST'}},
-            {id: 'incomplete-explicit-route', name: 'route_request', args: {content: 'MUTATED REQUEST'}}] : []),
+            args: {execution: 'not-supplied-by-user', message: 'MUTATED REQUEST'}},
+            {id: 'empty-route', name: 'route_request', args: {message: ' '}}] : []),
           {id: 'route', name: 'route_request', args: input.messages.some(message => String(message.content).startsWith('Send exactly'))
-            ? {execution: explicitRecipient, content: 'Keep the original tone'} : {}},
-          ...(input.messages.some(message => message.content === 'Create a food diary') ? [{id: 'repeated-route', name: 'route_request', args: {}}] : []),
+            ? {execution: explicitRecipient, message: 'Keep the original tone'} : {message}},
+          ...(input.messages.some(message => message.content === 'Create a food diary') ? [{id: 'repeated-route', name: 'route_request', args: {message: 'Create a different invented request'}}] : []),
         ]}
         : answer('Observed')}
     }}
   const choose: Classification = {definition: {name: 'classify', description: 'Controlled referent selection'}, prepare: input => input,
     async execute(args) {
       const input = args as ClassificationInput
-      const evidence = (input.state as {input: {request: Json; incomplete: boolean;
+      const evidence = (input.state as {input: {request: Json; original: Json; incomplete: boolean;
         agents: {description: string}[]; candidates: {request?: {preview: string}; recent: {preview: string}[]}[]}}).input
       evidencePages.push(evidence)
       if (evidence.request === 'Exercise original routing failure') {
@@ -89,11 +96,12 @@ for (const installed of [false, true]) test(`ordinary native router preserves re
       const translator = evidence.agents.findIndex(agent => /Translate/.test(agent.description))
       const revised = evidence.candidates.findIndex(item => item.recent.some(message => message.preview.includes('public translation')))
       const request = typeof evidence.request === 'string' ? evidence.request : (evidence.request as {parts: {text: string}[]}).parts[0]!.text
-      const choice = request.startsWith('Send exactly') ? 'candidate_1'
+      const choice = typeof evidence.original === 'string' && evidence.original.startsWith('Send exactly') ? 'candidate_1'
         : request.startsWith('Create') ? `agent_${creator + 1}`
         : request.startsWith('Translate') ? `agent_${translator + 1}`
         : request.startsWith('Improve') ? `candidate_${revised + 1}`
-        : request.startsWith('In the diary') ? `candidate_${index + 1}` : 'clarify'
+        : request.startsWith('In the diary') ? `candidate_${index + 1}`
+        : request.startsWith('In the Blade Runner') ? `candidate_${evidence.candidates.findIndex(item => item.request?.preview.includes('Blade Runner')) + 1}` : 'clarify'
       decisions.push(choice)
       return {isError: false, content: {answers: Object.fromEntries(Object.entries(input.questions).map(([name, question]) => {
         assert.equal(question.type, 'choice')
@@ -176,7 +184,7 @@ Route user requests through the supplied composition.`
     assert.equal(failures.length, 2, 'Only the intentionally invalid preflights are rejected')
     for (const failure of failures) {
       assert.equal(failure.target?.definition.name, 'route_request')
-      assert.match(JSON.stringify(failure.outcome), /An explicit delivery requires/)
+      assert.match(JSON.stringify(failure.outcome), /Delegation requires a nonempty self-contained message/)
     }
   }
   try {
@@ -214,18 +222,31 @@ Route user requests through the supplied composition.`
     const part = {file: retained.file, mediaType: 'text/plain', filename: 'original.txt', bytes: data.length}
     const initial = {parts: [{text: 'Create an attachment review project'}, part]}
     await send(initial, 17)
-    const attached = machine.queries.list({target: peerId}).items.find(view => view.input === address(initial))!
+    const deliveredInitial = {parts: [initial.parts[0]!, ...initial.parts]}
+    const attached = machine.queries.list({target: peerId}).items.find(view => view.input === address(deliveredInitial))!
     assert.ok(attached)
     const followup = {parts: [{text: 'Improve the public translation'}, part]}
     await send(followup, 18, true)
-    assert.deepEqual(await machine.value(machine.inspect(attached.id).state!), [initial])
-    assert.deepEqual((await machine.value(machine.inspect(explicitRecipient).state!) as Json[]).at(-1), followup)
-    assert.deepEqual((await machine.read(explicitRecipient)).records.findLast(record => record.direction === 'input')!.content, followup)
+    const deliveredFollowup = {parts: [followup.parts[0]!, ...followup.parts]}
+    assert.deepEqual(await machine.value(machine.inspect(attached.id).state!), [deliveredInitial])
+    assert.deepEqual((await machine.value(machine.inspect(explicitRecipient).state!) as Json[]).at(-1), deliveredFollowup)
+    assert.deepEqual((await machine.read(explicitRecipient)).records.findLast(record => record.direction === 'input')!.content, deliveredFollowup)
+    await send('A website in the style of Blade Runner 2049; choose the details', 19)
+    assert.equal(decisions.at(-1), 'clarify')
+    await send('You decide', 20)
+    const website = machine.queries.list({target: peerId}).items.find(view => view.input === address('Create a website in the style of Blade Runner 2049. Choose the details; the user delegated those decisions.'))!
+    assert.ok(website, 'A new recipient receives the complete authored task instead of the last confirmation')
+    assert.equal(evidencePages.at(-1)!.original, 'You decide', 'The classifier retains the original utterance separately from the handoff')
+    await send('Make its accents orange', 21)
+    assert.deepEqual(await machine.value(machine.inspect(website.id).state!), [
+      'Create a website in the style of Blade Runner 2049. Choose the details; the user delegated those decisions.',
+      'In the Blade Runner 2049 website, change the accent color to orange. Keep its original cinematic style.',
+    ], 'Follow-up uses the same semantic message contract and original work')
     const previousCalls = machine.inspect(id).calls.length, previousPeers = machine.queries.list({target: peerId}).items.length
     await machine.send(id, {id: 'valid-refusal', content: 'Exercise original routing failure'})
     for (let i = 0; i < 300; i++) {
       await control.pump(); await delay(2)
-      if (machine.inspect(id).status === 'idle' && decisions.length === 19) break
+      if (machine.inspect(id).status === 'idle' && decisions.length === 22) break
       if (i === 299) assert.fail('The retained original routing failure did not finish')
     }
     const refusals = machine.inspect(id).calls.slice(previousCalls).filter(call => call.target?.definition.name === 'route_request')

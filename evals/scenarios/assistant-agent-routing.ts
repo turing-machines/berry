@@ -3,6 +3,7 @@ import {scenario} from '../scenario.ts'
 import {MachineDriver} from '../drivers/machine.ts'
 import {trajectory} from '../graders/trajectory.ts'
 import {buildComposition} from '../../native/build.ts'
+import {assertSemanticDelivery} from '../fixtures/semantic-delivery.ts'
 
 export default scenario({id: 'assistant-agent-routing', version: '1', boundary: 'api', modelMode: 'live',
   timeoutMs: 600000, evidenceBytes: 134217728,
@@ -47,9 +48,10 @@ export default scenario({id: 'assistant-agent-routing', version: '1', boundary: 
       const records = await driver.api.read(receipt.executionId, 0, context.signal)
       await context.evidence.json('peer/' + name, records)
       const opening = await driver.api.calls(receipt.executionId, context.signal)
-      assert.ok(name === 'plan' ? opening.input === content
-        : records.records.some(record => record.direction === 'input' && record.content === content),
-      'Original request must reach the selected public agent unchanged, as invocation input or a continued Port message')
+      const route = added.find(call => call.name === 'route_request' && call.outcome?.status === 'completed')!
+      const handoff = route.args as {message: string}
+      const received = name === 'plan' ? opening.input : records.records.findLast(record => record.direction === 'input')?.content
+      assertSemanticDelivery(received, handoff.message, content)
       return receipt
     }
     const first = await ask('plan', 'Have the available agent-development specialist plan a new note-formatting agent. Discuss requirements only; do not create files, build, install or edit anything.')

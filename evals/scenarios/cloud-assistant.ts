@@ -57,7 +57,7 @@ export default scenario({id: 'cloud-assistant', version: '1', boundary: 'contrac
         const routed = input.input.some((item: {type?: string}) => item.type === 'function_call_output')
         const output = routed ? [{id: 'msg-1', type: 'message', role: 'assistant', status: 'completed',
           content: [{type: 'output_text', text: 'The original Cloud decision was retained.', annotations: []}]}]
-          : [{id: 'fc-1', type: 'function_call', call_id: 'route-once', name: 'route_request', arguments: '{}', status: 'completed'}]
+          : [{id: 'fc-1', type: 'function_call', call_id: 'route-once', name: 'route_request', arguments: JSON.stringify({message: 'Answer the current question in this conversation.'}), status: 'completed'}]
         const events = [{type: 'response.created', response: {id: 'gen-controlled'}}, {type: 'response.completed', response: {
           id: 'gen-controlled', model: profile.model, status: 'completed', output, usage: {input_tokens: 200, output_tokens: 20, total_tokens: 220}}}]
         const body = events.map((event, sequence_number) => `data: ${JSON.stringify({...event, sequence_number})}\n\n`).join('')

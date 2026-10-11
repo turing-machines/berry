@@ -1,2 +1,2 @@
-# Independent routing evaluation; does not widen the application's public exports.
-exports: [route_choice]
+# Reusable semantic messaging composition; transport remains in Communication.
+exports: [route_request, route_choice, assistant_messaging]

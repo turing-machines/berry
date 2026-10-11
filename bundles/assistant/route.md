@@ -1,16 +1,17 @@
 ---
 name: route_request
-description: Route the current original user request once to observed work or an available agent. Call route_request({}) for ordinary requests; the original request is read automatically. Only when the user explicitly supplies an execution ID and exact text, provide both execution and content copied from that request. Start/continue already includes delivery. Never repeat delivery to poll.
+description: Delegate a self-contained message to an available agent or continue its existing work. Compose message from the conversation's goal, constraints, decisions and current request; resolve short confirmations before calling. Original current attachments are included unchanged. The classifier selects the recipient; acceptance includes delivery and observation. Call once per user input, never to poll. Only supply execution when the user explicitly requests literal delivery to that exact execution ID.
 language: javascript
 input:
   type: object
   properties:
+    message:
+      type: string
+      description: A self-contained task or follow-up for the recipient. Include the relevant goal, constraints, prior decisions and requested result from this conversation. Resolve short confirmations and references; do not merely copy the latest fragment. Preserve exact identifiers, quotations, uncertainty and the user's scope. Do not invent requirements or claim unperformed work.
     execution:
       type: string
       description: Only an exact execution ID explicitly supplied by the user. Omit for ordinary routing, including references to earlier work by name or purpose.
-    content:
-      type: string
-      description: Only exact text the user explicitly asks to send to the supplied execution ID. Omit for ordinary routing; the routine reads the original request itself.
+  required: [message]
   additionalProperties: false
 tools:
   - get_context
@@ -62,11 +63,12 @@ export default async function (input, tools) {
   const requestEvidence = observedMessages.length === 1 ? observedMessages[0].content
     : observedMessages.length ? observedMessages.map(message => message.content) : context.evidence.input
   if (request === undefined) return {decision: 'self', reason: 'No current user request.'}
-  const explicit = Object.hasOwn(input, 'execution') || Object.hasOwn(input, 'content') ? input : undefined
-  const validRequest = args => !Object.hasOwn(args, 'execution') && !Object.hasOwn(args, 'content')
-    || typeof request === 'string' && args.execution && args.content && request.includes(args.execution) && request.includes(args.content)
+  const explicit = Object.hasOwn(input, 'execution') ? input : undefined
+  const validRequest = args => typeof args.message === 'string' && args.message.trim().length > 0
+    && (!Object.hasOwn(args, 'execution')
+      || typeof request === 'string' && args.execution && request.includes(args.execution) && request.includes(args.message))
   if (!validRequest(input))
-    throw new Error('An explicit delivery requires its exact execution ID and unmodified text in the current user request. Ordinary routing uses route_request({}) with no arguments.')
+    throw new Error('Delegation requires a nonempty self-contained message. An explicit execution additionally requires its exact ID and literal message in the current user request.')
   const boundary = messages.length ? context.turns.find(turn => turn.messages?.some(message => message.id === messages[0].id))?.id : context.turns[0]?.id
   const current = context.calls.find(call => call.id === context.callId)
   const peers = context.calls.slice(context.calls.findIndex(call => call.id === (boundary ?? context.pending.id)) + 1)
@@ -122,7 +124,7 @@ export default async function (input, tools) {
   const recent = context.turns.slice(-3).map(turn => ({messages: turn.messages ?? [], response: turn.response.text ?? ''}))
   // Classification needs semantic evidence, not transport IDs or Content
   // pointers. Slot resolution below still uses the original owner observations.
-  const choice = await tools.route_choice({request: requestEvidence, recent,
+  const choice = await tools.route_choice({request: input.message, original: requestEvidence, recent,
     candidates: candidates.map(item => ({description: item.description, status: item.status,
       agent: item.agent ? {name: item.agent.name, title: item.agent.title} : null,
       request: item.request ? {preview: item.request.preview, truncated: item.request.truncated} : null,
@@ -132,12 +134,18 @@ export default async function (input, tools) {
   if (choice.operation === 'self' || choice.operation === 'clarify') return {decision: choice.operation, candidates}
   if (choice.operation === 'start' && choice.agent === 'none' || choice.operation === 'continue' && choice.work === 'none')
     return {decision: 'clarify', candidates, reason: 'The classifier found no unique available recipient for the requested operation.'}
+  // The model authors the handoff, never binary data. Reuse original Content
+  // parts so files retain their exact identity and ordinary recipient scope.
+  const originals = Array.isArray(request) ? request : [request]
+  const parts = originals.flatMap(value => value && typeof value === 'object' && Array.isArray(value.parts) ? value.parts : [])
+  const content = parts.some(part => !Object.hasOwn(part, 'text'))
+    ? {parts: [{text: input.message}, ...parts]} : input.message
   const filter = {type: 'object', properties: {type: {const: 'response.completed'}}, required: ['type']}
   if (choice.operation === 'start') {
     if (explicit) throw new Error('An explicit delivery cannot start a different agent. No message was sent.')
     const selected = agents[Number(choice.agent.slice('agent_'.length)) - 1]
     if (!selected) throw new Error('Routing selected an unavailable agent; no work was started.')
-    const receipt = await tools.start_execution({target: selected.destination, input: request})
+    const receipt = await tools.start_execution({target: selected.destination, input: content})
     const observation = await tools.subscribe_execution({execution: receipt.executionId, output: true, settled: true,
       ...(selected.conversation ? {filter} : {}), messages: 16})
     return {decision: 'start', agent: selected.id, reference: {kind: 'instance', id: receipt.executionId}, ...receipt, ...observation}
@@ -148,7 +156,7 @@ export default async function (input, tools) {
     reason:'The classifier selected this existing child work. It has no input port; its coordinator must use the retained outcome for a continuation, or wait while the original work is pending. No duplicate work was started.'}
   const recipient=selected.parentCallId===null?selected.instance:selected.executionId
   const reference={kind:selected.parentCallId===null?'instance':'execution',id:recipient}
-  const receipt = await tools.send_message({execution: recipient, instance: selected.parentCallId===null, content: explicit ? explicit.content : request})
+  const receipt = await tools.send_message({execution: recipient, instance: selected.parentCallId===null, content})
   const observed = await tools.inspect_execution({execution: receipt.executionId})
   const existing = observed.subscriptions.find(item => ['active', 'blocked'].includes(item.status) && item.request.output && item.request.settled)
   if (existing) return {decision: 'continue', reference, ...receipt, subscriptionId: existing.id, status: existing.status}

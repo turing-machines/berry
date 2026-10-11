@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import {assertSemanticDelivery} from '../fixtures/semantic-delivery.ts'
 import {setTimeout as delay} from 'node:timers/promises'
 import {allAgents} from '../../tests/fixtures/client-navigation.ts'
 import {buildComposition} from '../../native/build.ts'
@@ -92,7 +93,9 @@ export default async function run(session: DesktopSession) {
     const delivery = deliveries[0]!, receipt = delivery.outcome!.content as {executionId: string}
     assert.equal(delivery.target!.definition.name, item.mode === 'start' ? 'start_execution' : 'send_message')
     const args = await session.api.value(delivery.args!, signal) as {input?: string; content?: string}
-    assert.equal(args[item.mode === 'start' ? 'input' : 'content'], item.text)
+    const route = calls.find(call => call.target?.definition.name === 'route_request' && call.outcome?.status === 'completed')!
+    const handoff = await session.api.value(route.args!, signal) as {message: string}
+    assertSemanticDelivery(args[item.mode === 'start' ? 'input' : 'content'], handoff.message, item.text)
     const recipient = await session.api.inspect(receipt.executionId, signal)
     assert.equal(recipient.target.id, builder.target)
     if (item.mode === 'continue') assert.equal(receipt.executionId, originalRecipient)
