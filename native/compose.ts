@@ -25,7 +25,7 @@ import {resourceRetryPolicy} from '../machine/control/retry.ts'
 import { renderTemplate } from '../utils/template.ts'
 import { bundleLimits } from '../machine/memory/bundle.ts'
 import {GenerationConfiguration} from '../machine/models/configuration.ts'
-import {nativeFormat, supportsNativeFormat} from './format.ts'
+import {nativeFormat} from './format.ts'
 import {InstructionTemplate} from './template.ts'
 import {isObject} from '../utils/object.ts'
 import type {InstallationConnections} from '../machine/installations.ts'
@@ -180,14 +180,12 @@ export function composeRoutines(management: ContextManagement, definitions: read
     }
     let instructions: string, templateParts: ReturnType<InstructionTemplate['bind']>
     const selectedEnvironment = new Map(snapshot)
-    // Catalog descriptions are observations captured for this preparation.
+    // Catalog descriptions and authoring guidance are captured prompt data.
     // Host platform/workspace must still reproduce their original values.
-    // Captured language guidance requires complete recognized contract support.
-    for (const key of ['machine.tools', 'machine.models']) if (isObject(held) && typeof held[key] === 'string') selectedEnvironment.set(key, held[key])
-    if (isObject(held) && typeof held['native.format'] === 'string') {
-      if (!supportsNativeFormat(held['native.format'])) throw new UnavailableBinding('Retained native format contract is not supported')
-      selectedEnvironment.set('native.format', held['native.format'])
-    }
+    // Source admission, executable dependencies and the complete reconstructed
+    // Target enforce support; prose equality is not a language version gate.
+    for (const key of ['machine.tools', 'machine.models', 'native.format'])
+      if (isObject(held) && typeof held[key] === 'string') selectedEnvironment.set(key, held[key])
     try {
       templateParts = template.bind(selectedEnvironment)
       instructions = renderTemplate(templateParts, new Map([...template.paths.keys()].map(path => [path, '{{ ' + path + ' }}'])), bundleLimits.bytes)
