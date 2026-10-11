@@ -15,21 +15,25 @@ function Rotate {
 }
 function Record($value) {
     $json = $value | ConvertTo-Json -Depth 12 -Compress
-    $bytes = $utf8.GetBytes($json + "`n")
-    if (-not $script:stream -or $script:stream.Length + $bytes.Length -gt 8MB) { Rotate }
-    $script:stream.Write($bytes, 0, $bytes.Length); $script:stream.Flush($true)
     if ($value.type -eq 'sample') {
         $latest = Join-Path $Directory 'latest.json'
         [IO.File]::WriteAllText($latest + '.tmp', $json, $utf8)
         if ([IO.File]::Exists($latest)) { [IO.File]::Replace($latest + '.tmp', $latest, $latest + '.bak') }
         else { [IO.File]::Move($latest + '.tmp', $latest) }
-        $guard = Join-Path $Directory 'guard.txt'
-        $cpu = if ($value.cpuTemperatureValid) { [string]$value.cpuC } else { '0' }
-        $gpu = if ($null -ne $value.gpuLenovoC) { [string]$value.gpuLenovoC } else { '0' }
-        [IO.File]::WriteAllText($guard + '.tmp', ([string]$value.unixMs + ' ' + $cpu + ' ' + $gpu + ' ' + $value.hostSession), $utf8)
-        if ([IO.File]::Exists($guard)) { [IO.File]::Replace($guard + '.tmp', $guard, $guard + '.bak') }
-        else { [IO.File]::Move($guard + '.tmp', $guard) }
+        if ($value.hostSession) {
+            $guard = Join-Path $Directory 'guard.txt'
+            $cpu = if ($value.cpuTemperatureValid) { [string]$value.cpuC } else { '0' }
+            $gpu = if ($null -ne $value.gpuLenovoC) { [string]$value.gpuLenovoC } else { '0' }
+            [IO.File]::WriteAllText($guard + '.tmp', ([string]$value.unixMs + ' ' + $cpu + ' ' + $gpu + ' ' + $value.hostSession), $utf8)
+            if ([IO.File]::Exists($guard)) { [IO.File]::Replace($guard + '.tmp', $guard, $guard + '.bak') }
+            else { [IO.File]::Move($guard + '.tmp', $guard) }
+        }
     }
+    # Publish the original sample before durable journal IO. A slow disk must
+    # not hold a fresh safety observation behind its diagnostic log flush.
+    $bytes = $utf8.GetBytes($json + "`n")
+    if (-not $script:stream -or $script:stream.Length + $bytes.Length -gt 8MB) { Rotate }
+    $script:stream.Write($bytes, 0, $bytes.Length); $script:stream.Flush($true)
 }
 try {
     $other = $null; $sensorError = $null
