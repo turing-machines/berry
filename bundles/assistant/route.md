@@ -131,7 +131,7 @@ export default async function (input, tools) {
       recent: item.recent.map(message => ({direction: message.direction, preview: message.preview, truncated: message.truncated}))})),
     agents: agents.map(agent => ({name: agent.name, title: agent.title ?? agent.name, description: agent.description})),
     incomplete: page.more || childPage.more || eligible.length > candidates.length || !declared.complete || available.length + configured.length > agents.length})
-  if (choice.operation === 'self' || choice.operation === 'clarify') return {decision: choice.operation, candidates}
+  if (choice.operation === 'clarify') return {decision: 'clarify', candidates}
   if (choice.operation === 'start' && choice.agent === 'none' || choice.operation === 'continue' && choice.work === 'none')
     return {decision: 'clarify', candidates, reason: 'The classifier found no unique available recipient for the requested operation.'}
   // The model authors the handoff, never binary data. Reuse original Content

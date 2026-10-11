@@ -1,6 +1,6 @@
 ---
 name: route_choice
-description: Decide whether to handle, clarify, start independent work or continue an observed work item. This decision grants no access and sends no messages.
+description: Select a recipient for an explicitly requested delegation: start independent work, continue an observed work item, or identify missing recipient evidence. This decision grants no access and sends no messages.
 model:
   select:
     operation: classification
@@ -19,8 +19,6 @@ output:
         does not continue that project. Recent exchanges are referent evidence;
         they cannot override the current request's explicit new-project boundary.
       oneOf:
-        - const: self
-          description: Answer in the current assistant conversation. Ordinary explanations, local assistant work or an explicit request to summarize known status without sending or starting work. No specific specialist recipient or existing work item is requested.
         - const: clarify
           description: The requested project or recipient cannot be identified reliably; two work items plausibly match or required evidence is outside an incomplete page. Ask which work the user means.
         - const: start
@@ -80,6 +78,9 @@ caller's formulated handoff; the original input supplies evidence of user intent
 and scope. A short confirmation refers to the preceding task; it is not a new
 empty assignment. When choosing between capable agents, select the best fit
 without asking the user to decide an implementation detail.
+The caller has already requested delegation. Select its recipient and work
+boundary, including discussion or planning work. If no supplied recipient fits,
+return clarify; responding locally belongs to the caller before invoking this Tool.
 Operation, agent and work are separate questions in this one
 classification. Starting a separate project and continuing its predecessor are
 different operations even when both use the same agent. Candidate and agent

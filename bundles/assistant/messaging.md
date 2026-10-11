@@ -30,6 +30,8 @@ change or question; preserve constraints that still apply. Keep quotations,
 identifiers and uncertainty exact. Do not expand authorization or invent details.
 Original current attachments are added by the routine without model copying.
 This is the same Tool for starting work and communicating with it afterwards.
+Calling it requests delivery. Decide to answer locally before invoking it; the
+classifier then owns only recipient selection and the start/continue boundary.
 
 The declared connection publishes a catalog ReferenceChip after task acceptance
 or a successful agent opening. Acknowledge the receipt briefly in text; do not
