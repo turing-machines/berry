@@ -1,6 +1,7 @@
 import { Memory, reference, references } from './memory.ts'
 import {closure} from './closure.ts'
 import { address, encode, immutable, type Json } from './value.ts'
+import {decodeUtf8} from '../../utils/utf8.ts'
 
 export type BundleLimits = Readonly<{ bytes: number; values: number }>
 export const bundleLimits: BundleLimits = Object.freeze({ bytes: 64 * 1024 * 1024, values: 100_000 })
@@ -140,7 +141,7 @@ export class BundleReader {
         const bytes = new Uint8Array(this.#length)
         let offset = 0
         for (const part of this.#parts) {bytes.set(part, offset); offset += part.length}
-        const text = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(bytes)
+        const text = decodeUtf8(bytes)
         const value = JSON.parse(text) as Json
         if (encode(value) !== text) throw new Error('Invalid canonical bundle value')
         const ref = address(value)

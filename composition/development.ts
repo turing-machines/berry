@@ -16,6 +16,7 @@ import { decodePackage, packageFormats } from './package.ts'
 import { buildManifest, type BuildInput } from './build.ts'
 import { createHash } from 'node:crypto'
 import {hasKeys, isObject} from '../utils/object.ts'
+import {decodeUtf8} from '../utils/utf8.ts'
 import type {Target} from '../machine/control/call.ts'
 import { readDirectory, type Directory } from '../adapters/workspace/directory.ts'
 
@@ -28,7 +29,7 @@ function compositionEvidence(source: ReturnType<typeof readComposition>, read: (
       const mime = new MediaType(resource.mimeType)
       return mime.textual
         && (mime.parameters.charset === undefined || ['utf-8', 'utf8'].includes(mime.parameters.charset.toLowerCase()))
-        ? {...metadata, text: new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(Buffer.from(blob, 'base64'))}
+        ? {...metadata, text: decodeUtf8(Buffer.from(blob, 'base64'))}
         : resource
     }) : []}
 }

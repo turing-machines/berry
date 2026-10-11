@@ -1,5 +1,6 @@
 import { hasKeys } from '../utils/object.ts'
 import { compare } from '../utils/string.ts'
+import {decodeUtf8} from '../utils/utf8.ts'
 import { address, immutable, type Json } from './memory/value.ts'
 import { Memory, reference, isReference, type Reference } from './memory/memory.ts'
 import { bundleLimits } from './memory/bundle.ts'
@@ -76,7 +77,7 @@ export class ContentResourceReader implements Tool {
       const { uri, encoding } = args as { uri: string; encoding?: string }
       const resource = this.#contents.get(uri)!
       const content = encoding === 'utf8'
-        ? { parts: [{ text: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.from(resource.blob, 'base64')) }] }
+        ? { parts: [{ text: decodeUtf8(Buffer.from(resource.blob, 'base64')) }] }
         : { parts: [{ mediaType: resource.mimeType, raw: resource.blob }] }
       return { isError: false, content }
     } catch (error) {

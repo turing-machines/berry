@@ -4,6 +4,7 @@ import {readContent, type Part} from '../../machine/ports/content.ts'
 import {mediaEvidence} from '../../machine/context/evidence.ts'
 import {readConversationSettings, type ConversationSettings, type ConversationSetting} from '../../machine/ports/settings.ts'
 import {hasKeys, isObject} from '../../utils/object.ts'
+import {decodeUtf8} from '../../utils/utf8.ts'
 import {MediaType} from '../../utils/media-type.ts'
 import type {ToolDefinition} from '../../machine/control/tool-definition.ts'
 
@@ -87,7 +88,7 @@ export function sessionPrompt(content: Json, capabilities: AgentCapabilities, em
       const bytes = Buffer.from(part.raw, 'base64')
       if (charset === 'us-ascii' && bytes.some(byte => byte > 127)) throw new Error('The attachment is not valid US-ASCII. Nothing was sent.')
       let text: string
-      try {text = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(bytes)}
+      try {text = decodeUtf8(bytes)}
       catch {throw new Error('The attachment is not valid UTF-8 text. Nothing was sent.')}
       return {type: 'resource', resource: {...resource, text}}
     }

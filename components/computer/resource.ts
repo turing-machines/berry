@@ -3,7 +3,7 @@ import {delimiter, join, resolve} from 'node:path'
 import type {Clock} from '../../machine/control/clock.ts'
 import {address, immutable} from '../../machine/memory/value.ts'
 import {Process} from './process.ts'
-import {ProcessResource, type Launch, type ProcessHandle} from '../../machine/computer.ts'
+import {ProcessResource, type ProcessExecutor, type Launch, type ProcessHandle} from '../../machine/computer.ts'
 import {Pty} from './pty.ts'
 import type {SecretResolver} from '../../machine/secrets.ts'
 import {resolveEnvironment, SecretGuard} from '../../adapters/secrets/environment.ts'
@@ -52,7 +52,7 @@ function environmentLaunch(launch: Launch): Launch {
 
 // One host launch boundary shared by finite commands and owned services.
 // Resource custody is configured by the host, never inferred from a caller ID.
-export class LocalComputerResource extends ProcessResource {
+export class LocalComputerResource extends ProcessResource implements ProcessExecutor {
   readonly commands: Processes | undefined
   readonly #workspace: Workspace | undefined
   readonly #interfaces: readonly ResourceInterface[]
@@ -78,7 +78,7 @@ export class LocalComputerResource extends ProcessResource {
     if (directory) this.#owners = new ProcessOwners(directory, {version: this.version, component, directory: resolve(directory), environment: this.#environment, ...(workspace ? {workspace: workspace.version} : {}),
       ...(secrets ? {secretNamespace: secrets.version} : {})}, clock)
     this.#workspace = workspace
-    this.#interfaces = Object.freeze([...super.interfaces, Object.freeze({name: 'berry.process.environment', version: 1}),Object.freeze({name:'berry.process.ordered-output',version:1}), ...(directory ? [Object.freeze({name: 'berry.durable-local-process', version: 1})] : []),
+    this.#interfaces = Object.freeze([Object.freeze({name: 'berry.process', version: 1}), Object.freeze({name: 'berry.process.environment', version: 1}),Object.freeze({name:'berry.process.ordered-output',version:1}), ...(directory ? [Object.freeze({name: 'berry.durable-local-process', version: 1})] : []),
       ...(workspace ? [Object.freeze({name: 'berry.workspace', version: 1}),Object.freeze({name:'berry.workspace.text',version:1})] : [])])
     this.commands = workspace ? new Processes(workspace, clock, this) : undefined
   }

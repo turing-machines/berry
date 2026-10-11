@@ -12,6 +12,7 @@ import { immutable } from '../machine/memory/value.ts'
 import { packageBundle, readPackageMetadata, readAgents, type AgentDeclarations, type PackageMetadata } from '../machine/package.ts'
 import { hasKeys, isObject } from '../utils/object.ts'
 import { compare } from '../utils/string.ts'
+import {decodeUtf8} from '../utils/utf8.ts'
 import { parseYaml } from '../utils/yaml.ts'
 import type { Workspace } from '../adapters/workspace/workspace.ts'
 
@@ -141,7 +142,7 @@ export class SourceCapture {
 }
 
 function sourceText(bytes: Uint8Array, path: string): string {
-  try { return new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(bytes) }
+  try { return decodeUtf8(bytes) }
   catch { throw new Error(`${path}: expected UTF-8 source text`) }
 }
 

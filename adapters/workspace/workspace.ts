@@ -1,4 +1,5 @@
 import { compare } from '../../utils/string.ts'
+import {decodeUtf8} from '../../utils/utf8.ts'
 import { constants, realpathSync, statSync } from 'node:fs'
 import { lstat, open, opendir, mkdtemp, mkdir, link, rename, rm } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
@@ -113,7 +114,7 @@ export class Workspace {
   async read(path: string, signal: AbortSignal) {
     const value = await this.bytes(path, signal)
     let content: string
-    try { content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(value.content) }
+    try { content = decodeUtf8(value.content) }
     catch { throw new Refusal('File is not valid UTF-8') }
     if (content.includes('\0')) throw new Refusal('Binary files are not supported')
     return { ...value, content }

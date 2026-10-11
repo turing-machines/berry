@@ -2,6 +2,7 @@ import {Component, type ComponentContext} from '../../machine/component.ts'
 import type {ComponentContribution, BindingContext} from '../contracts.ts'
 import type {SecretResolver} from '../../machine/secrets.ts'
 import {computerResource} from '../computer/contract.ts'
+import {processExecutor} from '../../machine/computer.ts'
 import {MCPConnections, type MCPOptions} from './connections.ts'
 import type {ComponentHost} from '../host.ts'
 import type {ComponentRecord} from '../../machine/components.ts'
@@ -36,7 +37,9 @@ export class MCPComponent extends Component<ComponentContribution> {
     }
   }
   start(context: ComponentContext): ComponentContribution {
-    const custody = this.#custody, computer = this.#computer ? computerResource(context, this.#computer) : undefined
+    const custody = this.#custody, computer = this.#computer ? processExecutor(computerResource(context, this.#computer)) : undefined
+    if (!computer && this.#configuration.servers?.some(server => server.transport === 'stdio'))
+      throw new Error('MCP stdio requires direct process execution from its Computer dependency')
     const connections = this.#connections = custody ? new MCPConnections({component: this.id}, this.#configuration, computer, custody, fetch, this.#access, this.#authorization?.clients) : undefined
     return {bindings: connections ? [{id: 'mcp', version: connections.version, tool: connections.tool}] : [],
       ...(this.#authorization ? {channels: [this.#authorization.channel], views: [{id: 'authorization', title: 'Resource connections',

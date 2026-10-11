@@ -4,6 +4,7 @@ import {validateInput, type Schema} from '../../machine/control/tool-definition.
 import {address, byteDigest, type Json} from '../../machine/memory/value.ts'
 import {fileBytes, fileLimits, readFile, retainFile} from '../../machine/files.ts'
 import {Workspace, Refusal, workspacePath} from './workspace.ts'
+import {decodeUtf8} from '../../utils/utf8.ts'
 
 const file: Schema = {type: 'object', properties: {$ref: {type: 'string'}}, required: ['$ref'], additionalProperties: false,
   description: 'Explicit retained file reference received from retain_file or from the caller. A bare address string grants no read access.'}
@@ -59,7 +60,7 @@ export function retainedFileTools(workspace: Workspace, retain: (value: Json) =>
       const bytes = Buffer.concat(await Array.fromAsync(fileBytes(call.memory, manifest, offset, length, call.signal)))
       const encoding = input.encoding ?? 'utf8'
       let text: string
-      try {text = encoding === 'hex' ? bytes.toString('hex') : new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(bytes)}
+      try {text = encoding === 'hex' ? bytes.toString('hex') : decodeUtf8(bytes)}
       catch {return {isError: true, content: {error: 'Selected bytes are not complete UTF-8. Read a range on UTF-8 character boundaries or use hex; no text was substituted.', offset, length}}}
       const {chunks: _, type: __, format: ___, ...metadata} = manifest
       const hash = byteDigest(); hash.update(bytes)

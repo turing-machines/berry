@@ -48,6 +48,8 @@ configuration and cleanup. Family bases own real shared behavior or operations:
 - `computer/contract.ts`: consumers borrow one ProcessResource from their
   activated Component dependency through ComponentContext, without a separate
   ComputerComponent inheritance family.
+  Consumers require their actual role: `processExecutor(resource)` checks direct
+  launch, while durable `own`/`attach` access does not promise `start`.
   `machine/computer.ts` owns the process-only family and handle contract; it
   promises no local filesystem, GUI or isolation. LocalComputerResource in
   `computer/resource.ts` owns local execution, command sessions and durable-owner

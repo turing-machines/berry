@@ -9,6 +9,7 @@ import {readComposition} from '../native/build.ts'
 import {parseYaml} from '../utils/yaml.ts'
 import {isObject} from '../utils/object.ts'
 import {compare} from '../utils/string.ts'
+import {decodeUtf8} from '../utils/utf8.ts'
 
 export const packageFormats = ['bundle', 'skill', 'agent-plugin'] as const
 export type PackageInput = Readonly<{format: typeof packageFormats[number]; package?: PackageMetadata; integrity?: string}>
@@ -20,10 +21,9 @@ export async function acquirePackage(source: string, options: PackageInput, sign
 type Skill = Readonly<{name: string; description: string; path: string}>
 const pluginSchema = 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json'
 const skillName = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
-const utf8 = (bytes: Uint8Array) => new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(bytes)
 
 function readSkill(path: string, bytes: Uint8Array): Skill {
-  const source = utf8(bytes), frontmatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(source)
+  const source = decodeUtf8(bytes), frontmatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(source)
   if (!frontmatter) throw new Error(`${path}: expected SKILL.md YAML frontmatter`)
   const data = parseYaml(frontmatter[1]!, `${path}: invalid Agent Skills YAML`)
   if (!isObject(data) || Object.keys(data).some(key => !['name', 'description', 'license', 'compatibility', 'metadata', 'allowed-tools'].includes(key))
@@ -42,7 +42,7 @@ function readSkill(path: string, bytes: Uint8Array): Skill {
 function readPlugin(files: ReadonlyMap<string, Uint8Array>): {metadata: Omit<PackageMetadata, 'version'> & {version?: string}; skills: Skill[]} {
   const bytes = files.get('plugin.json')
   if (!bytes) throw new Error('Agent Plugins archive requires plugin.json at its root')
-  const data: unknown = JSON.parse(utf8(bytes))
+  const data: unknown = JSON.parse(decodeUtf8(bytes))
   if (!isObject(data) || data.$schema !== pluginSchema || typeof data.name !== 'string' || data.name.length > 64
     || !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(data.name) || /--|\.\./.test(data.name)
     || Object.keys(data).some(key => !['$schema', 'name', 'version', 'description', 'author', 'homepage', 'repository', 'license', 'keywords', 'extensions'].includes(key))

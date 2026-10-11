@@ -43,7 +43,7 @@ export class HostComputerResource extends ProcessResource {
   get location() {return this.#endpoint}
   readonly #handles = new Set<HostProcess>()
   override get interfaces() {return Object.freeze([
-    {name: 'berry.process', version: 1}, {name: 'berry.process.environment', version: 1},
+    {name: 'berry.process.environment', version: 1},
     {name: 'berry.durable-host-process', version: 1}, {name: 'berry.workspace', version: 1},
     {name: 'berry.host-filesystem', version: 1},
     {name: 'berry.workspace.text', version: 1},
@@ -110,7 +110,6 @@ export class HostComputerResource extends ProcessResource {
     if('refused' in value)throw new Refusal('Native workspace write was refused; read its current version before replacing an existing file')
     return value
   }
-  start(): Promise<ProcessHandle> {return Promise.reject(new Error('This host scope requires an admitted durable call identity'))}
   async own(id: string, launch: Launch, environment: Environment = [], signal = AbortSignal.timeout(35000)): Promise<ProcessHandle> {
     const captured = immutable(launch), selected = immutable(environment)
     signal.throwIfAborted()

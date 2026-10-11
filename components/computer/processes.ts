@@ -2,7 +2,7 @@ import type { Clock } from '../../machine/control/clock.ts'
 import type { Tool, ToolResult } from '../../machine/control/tool.ts'
 import { address, digest, encode } from '../../machine/memory/value.ts'
 import { Workspace, Refusal } from '../../adapters/workspace/workspace.ts'
-import type { ProcessHandle } from '../../machine/computer.ts'
+import type { ProcessHandle, ProcessExecutor } from '../../machine/computer.ts'
 import type {CommandComputer} from './contract.ts'
 import type {Environment} from '../../machine/secrets.ts'
 
@@ -19,7 +19,7 @@ export class Processes {
   get runtime() {return this.#computer.runtime}
   get description() {return this.#computer.description}
   readonly #workspace: Workspace
-  readonly #computer: CommandComputer
+  readonly #computer: CommandComputer & ProcessExecutor
   readonly #clock: Clock
   readonly #sessions = new Map<string, Session>()
   readonly #recovering = new Map<string, Promise<Session>>()
@@ -29,7 +29,7 @@ export class Processes {
   #closed = false
   #starting = 0
 
-  constructor(workspace: Workspace, clock: Clock, computer: CommandComputer) {
+  constructor(workspace: Workspace, clock: Clock, computer: CommandComputer & ProcessExecutor) {
     this.#workspace = workspace
     this.#computer = computer
     this.#clock = clock
